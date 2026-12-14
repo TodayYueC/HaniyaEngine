@@ -1,0 +1,26 @@
+{
+  "version":1, "revision":0, "script":"Scripts/Glide.lua",
+  "entities":[
+    {"id":"ice","kind":"rect","position":[480,270,0],"size":[960,540,1],"color":"#19365C"},
+    {"id":"lower","kind":"rect","position":[280,390,0],"size":[360,120,1],"color":"#386C96"},
+    {"id":"ramp","kind":"rect","position":[400,270,0],"size":[120,240,1],"color":"#386C96"},
+    {"id":"upper","kind":"rect","position":[600,150,0],"size":[520,120,1],"color":"#386C96"},
+    {"id":"north","kind":"rect","position":[480,80,0],"size":[796,20,1],"color":"#A4E3FA","body":"static"},
+    {"id":"south","kind":"rect","position":[480,460,0],"size":[796,20,1],"color":"#A4E3FA","body":"static"},
+    {"id":"west","kind":"rect","position":[90,270,0],"size":[20,360,1],"color":"#A4E3FA","body":"static"},
+    {"id":"east","kind":"rect","position":[870,270,0],"size":[20,360,1],"color":"#A4E3FA","body":"static"},
+    {"id":"westIce","kind":"rect","position":[220,210,0],"size":[240,240,1],"color":"#255080","body":"static"},
+    {"id":"eastIce","kind":"rect","position":[660,330,0],"size":[400,240,1],"color":"#255080","body":"static"},
+    {"id":"edgeA","kind":"rect","position":[334,210,0],"size":[12,240,1],"color":"#89BEDC"},
+    {"id":"edgeB","kind":"rect","position":[220,324,0],"size":[240,12,1],"color":"#89BEDC"},
+    {"id":"edgeC","kind":"rect","position":[466,330,0],"size":[12,240,1],"color":"#89BEDC"},
+    {"id":"edgeD","kind":"rect","position":[660,216,0],"size":[400,12,1],"color":"#89BEDC"},
+    {"id":"one","kind":"disc","position":[400,390,0],"size":[40,40,1],"color":"#FFCA63","trigger":"collect"},
+    {"id":"two","kind":"disc","position":[400,150,0],"size":[40,40,1],"color":"#FFCA63","trigger":"collect"},
+    {"id":"three","kind":"disc","position":[600,150,0],"size":[40,40,1],"color":"#FFCA63","trigger":"collect"},
+    {"id":"goal","kind":"disc","position":[800,150,0],"size":[84,84,1],"color":"#79A5C1","trigger":"finish"},
+    {"id":"socket","kind":"disc","position":[800,150,0],"size":[64,64,1],"color":"#19365C"},
+    {"id":"player","kind":"disc","position":[160,390,0],"size":[42,42,1],"color":"#62FFDA","body":"kinematic"},
+    {"id":"shine","kind":"disc","parent":"player","position":[-5,-6,0],"size":[12,12,1],"color":"#E0FFF8"}
+  ]
+}

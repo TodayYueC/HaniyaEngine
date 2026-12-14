@@ -4,6 +4,7 @@
 #include "Hierarchy.hpp"
 #include "Objectives.hpp"
 #include "SpriteAnimator.hpp"
+#include "Script.hpp"
 #include <cstddef>
 #include <span>
 
@@ -30,6 +31,7 @@ public:
     std::uint64_t ticks() const noexcept { return ticks_; }
     std::span<const Contact> contacts() const noexcept { return contacts_; }
     const Objectives& objectives() const noexcept { return objectives_; }
+    nlohmann::json metrics() const { return script_.metrics(); }
     void step(Input input = {});
     void advance(double elapsed, Input input = {});
 
@@ -40,6 +42,7 @@ private:
     SpriteAnimator animator_{world_};
     CollisionWorld collision_;
     Objectives objectives_;
+    Script script_{world_};
     std::vector<Contact> contacts_;
     std::vector<std::size_t> moving_;
     std::vector<std::size_t> kinematic_;

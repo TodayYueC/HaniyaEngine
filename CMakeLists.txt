@@ -15,7 +15,21 @@ FetchContent_Declare(json
 FetchContent_Declare(raylib
   URL https://codeload.github.com/raysan5/raylib/tar.gz/refs/tags/5.5
   URL_HASH SHA256=aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e)
-FetchContent_MakeAvailable(json raylib)
+FetchContent_Declare(lua
+  URL https://www.lua.org/ftp/lua-5.4.8.tar.gz
+  URL_HASH SHA256=4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae)
+FetchContent_MakeAvailable(json raylib lua)
+
+# Only the VM, auxiliary API and math library. No OS, file or native module libraries.
+set(lua_units lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject
+  lopcodes lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lmathlib)
+list(TRANSFORM lua_units PREPEND "${lua_SOURCE_DIR}/src/")
+list(TRANSFORM lua_units APPEND ".c")
+add_library(haniya_lua STATIC ${lua_units})
+target_include_directories(haniya_lua PUBLIC "${lua_SOURCE_DIR}/src")
+if(UNIX)
+  target_link_libraries(haniya_lua PUBLIC m)
+endif()
 
 if(MSVC)
   add_compile_options(/utf-8 /W4 /permissive- /MP)
@@ -23,10 +37,10 @@ else()
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 add_library(haniya_core Engine/Scene.cpp Engine/Simulation.cpp Engine/Collision.cpp
-  Engine/Hierarchy.cpp Engine/Objectives.cpp Engine/Replay.cpp)
+  Engine/Hierarchy.cpp Engine/Objectives.cpp Engine/Replay.cpp Engine/Script.cpp)
 target_include_directories(haniya_core PUBLIC ${PROJECT_SOURCE_DIR})
 target_compile_features(haniya_core PUBLIC cxx_std_20)
-target_link_libraries(haniya_core PUBLIC nlohmann_json::nlohmann_json)
+target_link_libraries(haniya_core PUBLIC nlohmann_json::nlohmann_json PRIVATE haniya_lua)
 add_library(haniya_graphics Graphics/Viewport.cpp Graphics/Textures.cpp Graphics/RenderAssets.cpp Engine/Glb.cpp)
 target_link_libraries(haniya_graphics PUBLIC haniya_core raylib)
 
@@ -54,6 +68,7 @@ install(TARGETS player RUNTIME DESTINATION . COMPONENT Game)
 install(FILES "${HANIYA_SCENE}" DESTINATION . RENAME scene.json COMPONENT Game)
 install(FILES LICENSE ThirdParty.md "${notices}" DESTINATION licenses COMPONENT Game)
 install(FILES "${json_SOURCE_DIR}/LICENSE.MIT" DESTINATION licenses RENAME json.txt COMPONENT Game)
+install(FILES "${lua_SOURCE_DIR}/src/lua.h" DESTINATION licenses RENAME lua.txt COMPONENT Game)
 install(FILES "${raylib_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME raylib.txt COMPONENT Game)
 install(FILES "${raylib_SOURCE_DIR}/src/external/glfw/LICENSE.md" DESTINATION licenses RENAME glfw.txt COMPONENT Game)
 
@@ -61,7 +76,7 @@ if(BUILD_TESTING)
   add_executable(GlbTests Tests/GlbTests.cpp)
   target_link_libraries(GlbTests PRIVATE haniya_graphics)
   add_test(NAME Glb COMMAND GlbTests)
-  foreach(suite Scene Simulation Collision Hierarchy Objectives Animation Replay)
+  foreach(suite Scene Simulation Collision Hierarchy Objectives Animation Replay ScriptState)
     add_executable(${suite}Tests Tests/${suite}Tests.cpp)
     target_link_libraries(${suite}Tests PRIVATE haniya_core)
     add_test(NAME ${suite} COMMAND ${suite}Tests)
@@ -69,7 +84,7 @@ if(BUILD_TESTING)
   add_test(NAME Agent COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
     $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json)
   option(HANIYA_GRAPHICS_TESTS "Test GPU readback and picking on a desktop" OFF)
-  foreach(suite Textures Models)
+  foreach(suite Textures Models Script)
     add_test(NAME ${suite} COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/${suite}.py
       $<TARGET_FILE:haniya> $<TARGET_FILE:assetpack> $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)
   endforeach()

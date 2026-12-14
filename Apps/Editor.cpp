@@ -59,13 +59,20 @@ void edit(const std::filesystem::path& file) {
         if (IsKeyPressed(KEY_SPACE)) {
             if (play) play.reset();
             else {
-                try { play.emplace(current); }
-                catch (const std::invalid_argument& error) { status = error.what(); }
+                try {
+                    loadScript(current,file);
+                    play.emplace(current);
+                } catch (const std::exception& error) { status = error.what(); }
             }
         }
         if (play) {
-            if (IsKeyPressed(KEY_R)) play.emplace(current);
-            play->advance(GetFrameTime(), keyboard());
+            try {
+                if (IsKeyPressed(KEY_R)) play.emplace(current);
+                play->advance(GetFrameTime(), keyboard());
+            } catch (const std::exception& error) {
+                play.reset();
+                status = error.what();
+            }
         } else try {
             const auto camera = viewCamera(view.camera);
             const float wheel = GetMouseWheelMove();

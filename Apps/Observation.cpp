@@ -112,7 +112,7 @@ Json observe(const Simulation& sim, const RenderAssets& assets, const char* mask
     Json report = {{"viewport",{width,height}}, {"revision",sim.world().revision},
                    {"ticks",sim.ticks()}, {"camera",cameraJson(sim.world().camera)}, {"backgroundPixels",stats[0].pixels},
                    {"objects",std::move(objects)}, {"layer","scene"}, {"render",drawStats(frame.stats)},
-                   {"poses",spritePoses(sim.world())}};
+                   {"poses",spritePoses(sim.world())}, {"metrics",sim.metrics()}};
     if (maskPath) {
         frame.save(maskPath);
         report["mask"] = maskPath;

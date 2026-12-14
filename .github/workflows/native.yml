@@ -22,11 +22,14 @@ jobs:
       - run: cmake --install build --config Release --component Game --prefix out/Orchard
       - run: cmake -S . -B build -DHANIYA_SCENE:FILEPATH=Samples/Valley.json
       - run: cmake --install build --config Release --component Game --prefix out/Valley
+      - run: cmake -S . -B build -DHANIYA_SCENE:FILEPATH=Samples/Glide.json
+      - run: cmake --install build --config Release --component Game --prefix out/Glide
       - if: runner.os == 'Linux'
         run: |
           xvfb-run -a ctest --test-dir build -C Release --output-on-failure
           xvfb-run -a ./out/Harbor/player --smoke
           xvfb-run -a ./out/Orchard/player --verify-win Samples/Orchard.replay.json
           xvfb-run -a ./out/Valley/player --verify-win Samples/Valley.replay.json
+          xvfb-run -a ./out/Glide/player --verify-win Samples/Glide.replay.json
       - if: runner.os == 'Windows'
         run: ctest --test-dir build -C Release --output-on-failure

@@ -65,6 +65,8 @@ struct Scene {
     std::uint64_t revision{};
     std::vector<Entity> entities;
     CameraRig camera{};
+    std::string script{};
+    std::shared_ptr<const std::string> scriptSource{};
 };
 
 nlohmann::json cameraJson(const CameraRig& camera);

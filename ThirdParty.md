@@ -5,6 +5,10 @@ fetches unmodified archives pinned by SHA-256 in CMakeLists.txt.
 
 * [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0):
   MIT, Niels Lohmann and contributors. Scene and command serialization.
+* [Lua 5.4.8](https://www.lua.org/ftp/lua-5.4.8.tar.gz):
+  MIT, Copyright (C) 1994-2025 Lua.org, PUC-Rio. The VM, auxiliary API and
+  math module are linked statically. The original copyright and license are
+  included at the end of `licenses/lua.txt` in each game installation.
 * [raylib 5.5](https://github.com/raysan5/raylib/tree/5.5):
   zlib/libpng, Ramon Santamaria and contributors. Desktop windowing, input,
   OpenGL and PNG. Its bundled GLFW is zlib/libpng licensed.

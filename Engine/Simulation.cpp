@@ -19,7 +19,8 @@ Simulation::Simulation(Scene initial)
             const auto overlaps = collision_.overlaps(entity);
             if (!overlaps.empty())
                 throw std::invalid_argument(entity.id + " starts inside " + world_.entities[overlaps.front()].id);
-            if (entity.velocity != Vec3{} || entity.id == "player") kinematic_.push_back(i);
+            if (entity.velocity != Vec3{} || entity.id == "player" || !world_.script.empty())
+                kinematic_.push_back(i);
         } else if (entity.body == Body::Static) {
             if (entity.velocity != Vec3{} || entity.id == "player")
                 throw std::invalid_argument("invalid static body: " + entity.id);
@@ -32,6 +33,7 @@ void Simulation::step(Input input) {
     if (!std::isfinite(input.right) || !std::isfinite(input.forward))
         throw std::invalid_argument("input axes must be finite");
     constexpr float dt = static_cast<float>(tickSeconds);
+    if (!world_.script.empty()) script_.step(world_,ticks_+1,input,objectives_.collected());
     contacts_.clear();
     const Vec3 start = objectives_.active() ? world_.entities.at(player_).position : Vec3{};
     for (auto index : moving_) {

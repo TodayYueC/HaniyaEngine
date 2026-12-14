@@ -153,6 +153,37 @@ haniya pick Samples/Switchback.json 800 132 Samples/Switchback.replay.json
 `Switchback.replay.json` 在第 429 步通关，`Switchback.loss.json` 在第 276 步触发 `red3`。
 两者可用于检查 Agent 是否真正验证关卡结果，而不只是验证最终位置。
 
+## Lua 玩法脚本
+
+运行 `player Samples/Glide.json`。冰面滑行示例通过 [Glide.lua](Samples/Scripts/Glide.lua)
+实现加速、惯性、终点脉冲和速度反馈。修改脚本后重新打开游戏，或在编辑器中停止并
+重新进入预览，无需重编 C++。场景顶层 `script` 引用场景目录内一个 `.lua` 文件。
+补丁操作 `{"op":"script","path":"Scripts/Glide.lua"}` 更换脚本，`path:null` 解除绑定。
+
+脚本返回一个函数，每个 60 Hz 模拟步在运动和碰撞前调用。`tick` 从 1 开始，`dt`
+单位为秒，`right` 和 `forward` 为输入轴，`collected` 是上一步结束时已收集的数量。
+函数可返回替换后的两个输入轴（各在 `[-1,1]`），不返回则沿用默认控制器。
+使用 `velocity` 接管玩家时返回 `0,0`，避免叠加默认位移。每局有独立 Lua 状态。
+
+- `position(id)` 返回步开始时的世界坐标 x、y、z。
+- `velocity(id,x,y,z)` 设置运动体速度，单位/秒，单轴绝对值不超过 1,000,000。
+- `tint(id,r,g,b)` 设置乘色，通道为 0–255 整数。速度和颜色在回调成功后按顺序提交。
+- `metric(name,number)` 写入数值指标，名称为 1–48 个非空格可打印 ASCII 字符，最多
+  64 项。`simulate`、`observe` 和 `capture` 的 `metrics` 字段可查询。
+
+```sh
+haniya assets Samples/Glide.json
+haniya simulate Samples/Glide.json Samples/Glide.replay.json --tick 61
+haniya simulate Samples/Glide.json Samples/Glide.replay.json
+```
+
+第 61 步 `speed` 为 220，第 239 步胜利，第 256 步速度归零。
+`assets`、补丁验证和打包编译检查脚本，不运行玩法；启动模拟会执行脚本顶层。
+只开放上述接口和去掉随机数的 Lua `math` 库。仅接受文本源码（最多 256 KiB），
+VM 分配上限 4 MiB，初始化和每次更新分别限约十万条 Lua 指令，每步最多 1024 次
+速度或颜色写入。超限会停止本局。限制不能替代进程隔离，只运行可信项目。
+发行包保留 Lua 源文件，当前不支持多脚本模块和脚本状态存档。
+
 ## 实时输入录制和逐步复现
 
 ```sh
@@ -169,8 +200,8 @@ haniya capture Samples/Switchback.json finish.png route.json --tick 429
 旁的 `scene.json`。`--replay 文件 [场景]` 按 60 Hz 回放，Space 暂停，暂停时按右方向键
 单步，R 从头开始，播完退出。`--verify-win` 仍可直接验证录制结果。
 
-录制文件合并连续相同输入，包含版本、场景 revision 和规范化场景 JSON 的 FNV-1a
-校验值。它只用于检测场景变化，不校验贴图、模型字节或程序版本。原有动作数组仍
+录制文件合并连续相同输入，包含版本、场景 revision 及规范化场景 JSON 和 Lua 源码的
+FNV-1a 校验值。它只用于检测场景变化，不校验贴图、模型字节或程序版本。原有动作数组仍
 可使用，不绑定场景；`bind` 可把它保存为绑定记录。`simulate`、`capture`、`pick`、
 `observe` 和 `profile` 在指定回放时都可追加 `--tick N`，从头模拟至第 N 步，
 0 为初始状态，超过录制长度会报错。这里记录的是模拟输入，不是视频或完整存档。

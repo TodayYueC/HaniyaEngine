@@ -95,7 +95,13 @@ nlohmann::json inspectAssets(const Scene& scene, const fs::path& sceneFile) {
         models.push_back({{"path",path}, {"entities",ids}, {"sourceSize",geometry.sourceSize},
                           {"triangles",geometry.vertices.size()/3}});
     }
-    return {{"revision",scene.revision},{"textures",std::move(textures)},{"models",std::move(models)}};
+    auto scripts = nlohmann::json::array();
+    if (!scene.script.empty()) {
+        if (!scene.scriptSource) throw std::invalid_argument("unresolved script: " + scene.script);
+        scripts.push_back({{"path",scene.script},{"bytes",scene.scriptSource->size()}});
+    }
+    return {{"revision",scene.revision},{"textures",std::move(textures)},{"models",std::move(models)},
+            {"scripts",std::move(scripts)}};
 }
 
 RenderAssets::RenderAssets(const Scene& scene, const fs::path& sceneFile, Usage usage)

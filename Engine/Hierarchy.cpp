@@ -61,7 +61,8 @@ std::vector<Node> resolve(const Scene& scene, std::vector<Follow>* followers) {
             const auto& e = entities[child];
             auto& node = nodes[child];
             node.position = e.position;
-            node.moves = e.id == "player" || e.velocity != Vec3{};
+            node.moves = e.id == "player" || e.velocity != Vec3{} ||
+                         (!scene.script.empty() && e.body == Body::Kinematic);
             if (!e.parent.empty()) {
                 const auto p = ids.at(e.parent);
                 if (e.flat() != entities[p].flat())

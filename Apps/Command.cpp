@@ -35,7 +35,8 @@ Json describe() {
         {"coordinates", "3D: Y up; 2D: pixel center from top left; size: full extents; velocity: units/s"},
         {"scene", Json::parse(R"({"version":1,"revision":0,"entities":[{"id":"player","kind":"disc","position":[120,80,0],"size":[24,24,1],"color":"#67D9CE"}]})")},
         {"patch", Json::parse(R"({"revision":0,"ops":[{"op":"set","id":"player","changes":{"velocity":[50,0,0]}}]})")},
-        {"operations", {"add: entity", "remove: id", "set: id, changes", "camera: changes"}},
+        {"operations", {"add: entity", "remove: id", "set: id, changes", "camera: changes", "script: path or null"}},
+        {"script", "Scene-relative .lua returning function(tick,dt,right,forward,collected). API: position(id), velocity(id,x,y,z), tint(id,r,g,b), metric(name,value), math. Optional return right,forward."},
         {"camera",cameraJson(CameraRig{})},
         {"cameraHelp","perspective fov 1..175 degrees, orthographic span 0.001..1000000 vertical units. With follow set, position and target are offsets from a 3D entity."},
         {"replay", Json::parse(R"([{"ticks":60,"right":1,"forward":0}])")},
@@ -93,12 +94,14 @@ Json run(int argc, char** argv) {
         return serialize(scene);
     }
     if (cmd == "edit" && argc == 3) edit(path);
-    auto scene = load(path);
+    const bool editing = cmd == "apply" || cmd == "preview" || cmd == "inspect";
+    auto scene = editing ? parseScene(readDocument(path)) : load(path);
     if (cmd == "assets" && argc == 3)
         return inspectAssets(scene,path);
     if ((cmd == "inspect" || cmd == "edit") && argc == 3) return serialize(scene);
     if ((cmd == "apply" || cmd == "preview") && argc == 4) {
         auto next = haniya::apply(scene, readDocument(argv[3]));
+        loadScript(next,path);
         inspectAssets(next, path);
         if (cmd == "apply") save(path, next, scene.revision);
         return serialize(next);
@@ -148,7 +151,7 @@ Json run(int argc, char** argv) {
             contacts.push_back({{"mover", entities[hit.mover].id},
                                 {"obstacle", entities[hit.obstacle].id}, {"normal", hit.normal}});
         return {{"ticks", sim.ticks()}, {"scene", serialize(sim.world())}, {"contacts", contacts},
-                {"game",gameState(sim)}, {"poses",spritePoses(sim.world())}};
+                {"game",gameState(sim)}, {"poses",spritePoses(sim.world())}, {"metrics",sim.metrics()}};
     }
     if (cmd == "observe" && argc <= 5) {
         Window window("Observe", true);
@@ -160,7 +163,7 @@ Json run(int argc, char** argv) {
         RenderAssets assets(sim.world(),path,RenderAssets::Usage::Game);
         capture(sim, assets, argv[3]);
         return {{"image", argv[3]}, {"ticks", sim.ticks()}, {"revision", sim.world().revision},
-                {"game",gameState(sim)}, {"poses",spritePoses(sim.world())}};
+                {"game",gameState(sim)}, {"poses",spritePoses(sim.world())}, {"metrics",sim.metrics()}};
     }
     if (cmd == "pick" && (argc == 5 || argc == 6)) {
         const int x = integer(argv[3], width), y = integer(argv[4], height);

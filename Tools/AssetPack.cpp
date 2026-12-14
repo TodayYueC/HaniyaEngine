@@ -23,7 +23,9 @@ int main(int argc, char** argv) try {
     };
     for (const auto& asset : assets.at("textures")) copy(asset);
     for (const auto& asset : assets.at("models")) copy(asset);
-    std::printf("Packed %zu textures and %zu models\n", assets.at("textures").size(), assets.at("models").size());
+    for (const auto& asset : assets.at("scripts")) copy(asset);
+    std::printf("Packed %zu textures, %zu models and %zu scripts\n", assets.at("textures").size(),
+                assets.at("models").size(), assets.at("scripts").size());
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "Asset pack failed: %s\n", error.what());

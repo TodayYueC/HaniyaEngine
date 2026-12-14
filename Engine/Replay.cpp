@@ -8,13 +8,17 @@ namespace haniya {
 namespace {
 using Json = nlohmann::json;
 
-// Non-cryptographic drift check over normalized authoring data, not asset bytes.
+// Non-cryptographic drift check over normalized authoring data and gameplay source.
 std::string fingerprint(const Scene& scene) {
     std::uint64_t hash = 14695981039346656037ull;
-    for (unsigned char byte : serialize(scene).dump()) {
-        hash ^= byte;
-        hash *= 1099511628211ull;
-    }
+    auto append = [&](std::string_view text) {
+        for (unsigned char byte : text) {
+            hash ^= byte;
+            hash *= 1099511628211ull;
+        }
+    };
+    append(serialize(scene).dump());
+    if (scene.scriptSource) append(*scene.scriptSource);
     std::string result(16,'0');
     for (int i = 15; i >= 0; --i) {
         result[i] = "0123456789abcdef"[hash & 15u];

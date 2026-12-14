@@ -10,6 +10,7 @@
 #endif
 
 #include "Scene.hpp"
+#include "Script.hpp"
 #include "Document.hpp"
 #include "AssetPath.hpp"
 #include "Hierarchy.hpp"
@@ -131,6 +132,17 @@ SpriteSheet parseSheet(const Json& value, const std::string& where) {
     return sheet;
 }
 
+void validateReference(const std::string& name, const std::string& where, const char* extension) {
+    const auto path = assetPath(name);
+    require(name.ends_with(extension) && name.find_first_of("\\:") == std::string::npos &&
+            name.find('\0') == std::string::npos && !path.has_root_path() &&
+            name.find("//") == std::string::npos, where + " requires relative/path" + extension);
+    for (const auto& part : path)
+        require(part != "." && part != ".." && !part.empty() &&
+                part.native().back() != ' ' && part.native().back() != '.',
+                where + " contains invalid path component");
+}
+
 Entity entity(const Json& value, const std::string& where) {
     fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model", "animation"});
     Entity e;
@@ -144,14 +156,7 @@ Entity entity(const Json& value, const std::string& where) {
         if (!value.contains(key) || value.at(key).is_null()) return {};
         auto name = text(value, key, where);
         require(e.kind == kind, where + "." + key + " requires " + kind);
-        const auto path = assetPath(name);
-        require(name.ends_with(extension) && name.find_first_of("\\:") == std::string::npos &&
-                name.find('\0') == std::string::npos && !path.has_root_path() &&
-                name.find("//") == std::string::npos, where + "." + key + " requires relative/path" + extension);
-        for (const auto& part : path)
-            require(part != "." && part != ".." && !part.empty() &&
-                    part.native().back() != ' ' && part.native().back() != '.',
-                    where + "." + key + " contains invalid path component");
+        validateReference(name,where+"."+key,extension);
         return name;
     };
     e.texture = reference("texture", "rect", ".png");
@@ -298,9 +303,13 @@ Json cameraJson(const CameraRig& rig) {
 }
 
 Scene parseScene(const Json& document) {
-    fields(document, "scene", {"version", "revision", "entities", "camera"});
+    fields(document, "scene", {"version", "revision", "entities", "camera", "script"});
     require(integer(document, "version", "scene") == 1, "unsupported scene version");
     Scene result;
+    if (document.contains("script") && !document.at("script").is_null()) {
+        result.script = text(document,"script","scene");
+        validateReference(result.script,"scene.script",".lua");
+    }
     if (document.contains("camera")) result.camera = parseCamera(document.at("camera"));
     result.revision = integer(document, "revision", "scene");
     const auto& items = field(document, "entities", "scene");
@@ -325,8 +334,13 @@ Json serialize(const Scene& scene) {
         items.push_back(encode(e));
         entity(items.back(), "entity " + e.id);
     }
-    return {{"version", 1}, {"revision", scene.revision}, {"entities", std::move(items)},
-            {"camera",cameraJson(scene.camera)}};
+    Json result = {{"version", 1}, {"revision", scene.revision}, {"entities", std::move(items)},
+                   {"camera",cameraJson(scene.camera)}};
+    if (!scene.script.empty()) {
+        validateReference(scene.script,"scene.script",".lua");
+        result["script"] = scene.script;
+    }
+    return result;
 }
 
 Scene apply(const Scene& scene, const Json& patch) {
@@ -350,6 +364,13 @@ Scene apply(const Scene& scene, const Json& patch) {
         const auto& op = ops[i];
         const auto where = "ops[" + std::to_string(i) + "]";
         const auto action = text(op, "op", where);
+        if (action == "script") {
+            fields(op,where,{"op","path"});
+            result.script = field(op,"path",where).is_null() ? "" : text(op,"path",where);
+            if (!result.script.empty()) validateReference(result.script,where+".path",".lua");
+            result.scriptSource.reset();
+            continue;
+        }
         if (action == "camera") {
             fields(op, where, {"op","changes"});
             const auto& changes = field(op, "changes", where);
@@ -415,7 +436,9 @@ void createDocument(const fs::path& path, const Json& document) {
 }
 
 Scene load(const fs::path& path) {
-    return parseScene(readDocument(path));
+    auto scene = parseScene(readDocument(path));
+    loadScript(scene,path);
+    return scene;
 }
 
 void save(const fs::path& path, const Scene& scene, std::optional<std::uint64_t> expected) {
@@ -424,7 +447,7 @@ void save(const fs::path& path, const Scene& scene, std::optional<std::uint64_t>
     const auto bytes = serialize(scene).dump(2) + "\n";
     WriteLock lock(path);
     if (expected) {
-        if (load(path).revision != *expected) throw std::runtime_error("save revision conflict");
+        if (parseScene(readDocument(path)).revision != *expected) throw std::runtime_error("save revision conflict");
     } else if (fs::exists(path)) {
         throw std::runtime_error("scene already exists");
     }
