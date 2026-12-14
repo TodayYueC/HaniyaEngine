@@ -18,18 +18,19 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHANIYA_GRAPHICS_TESTS=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
       - run: cmake --build build --config Release --parallel 4
       - run: cmake --install build --config Release --component Game --prefix out/Harbor
-      - run: cmake -S . -B build -DHANIYA_SCENE:FILEPATH=Samples/Orchard.json
-      - run: cmake --install build --config Release --component Game --prefix out/Orchard
-      - run: cmake -S . -B build -DHANIYA_SCENE:FILEPATH=Samples/Valley.json
-      - run: cmake --install build --config Release --component Game --prefix out/Valley
-      - run: cmake -S . -B build -DHANIYA_SCENE:FILEPATH=Samples/Glide.json
-      - run: cmake --install build --config Release --component Game --prefix out/Glide
       - if: runner.os == 'Linux'
         run: |
           xvfb-run -a ctest --test-dir build -C Release --output-on-failure
           xvfb-run -a ./out/Harbor/player --smoke
-          xvfb-run -a ./out/Orchard/player --verify-win Samples/Orchard.replay.json
-          xvfb-run -a ./out/Valley/player --verify-win Samples/Valley.replay.json
-          xvfb-run -a ./out/Glide/player --verify-win Samples/Glide.replay.json
+          for game in Orchard Valley Glide; do
+            xvfb-run -a python3 Tools/Export.py build "Samples/$game.json" "out/$game.zip" \
+              --build-dir build --reuse-build --replay "Samples/$game.replay.json"
+          done
       - if: runner.os == 'Windows'
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: |
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($game in "Orchard","Valley","Glide") {
+            python Tools/Export.py build "Samples/$game.json" "out/$game.zip" --build-dir build --reuse-build --package-only
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }

@@ -65,11 +65,15 @@ add_custom_command(OUTPUT "${notices}" COMMAND Python3::Interpreter
 add_custom_target(notices_file DEPENDS "${notices}")
 add_dependencies(player notices_file assetpack)
 install(CODE "
-  execute_process(COMMAND \"$<TARGET_FILE:assetpack>\" \"${HANIYA_SCENE}\"
+  set(scene \"${HANIYA_SCENE}\")
+  if(DEFINED ENV{HANIYA_EXPORT_SCENE})
+    set(scene \"\$ENV{HANIYA_EXPORT_SCENE}\")
+  endif()
+  execute_process(COMMAND \"$<TARGET_FILE:assetpack>\" \"\${scene}\"
     \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\" COMMAND_ERROR_IS_FATAL ANY)
+  file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}\" TYPE FILE RENAME scene.json FILES \"\${scene}\")
 " COMPONENT Game)
 install(TARGETS player RUNTIME DESTINATION . COMPONENT Game)
-install(FILES "${HANIYA_SCENE}" DESTINATION . RENAME scene.json COMPONENT Game)
 install(FILES LICENSE ThirdParty.md "${notices}" DESTINATION licenses COMPONENT Game)
 install(FILES "${json_SOURCE_DIR}/LICENSE.MIT" DESTINATION licenses RENAME json.txt COMPONENT Game)
 install(FILES "${lua_SOURCE_DIR}/src/lua.h" DESTINATION licenses RENAME lua.txt COMPONENT Game)
@@ -91,6 +95,9 @@ if(BUILD_TESTING)
   add_test(NAME Agent COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
     $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json)
   option(HANIYA_GRAPHICS_TESTS "Test GPU readback and picking on a desktop" OFF)
+  add_test(NAME Export COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Export.py
+    "${PROJECT_BINARY_DIR}" "$<CONFIG>" $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)
+  set_tests_properties(Export PROPERTIES RUN_SERIAL TRUE)
   foreach(suite Textures Models Script Audio)
     add_test(NAME ${suite} COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/${suite}.py
       $<TARGET_FILE:haniya> $<TARGET_FILE:assetpack> $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)

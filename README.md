@@ -326,7 +326,33 @@ out/Valley/player --verify-win Samples/Valley.replay.json
 暂不支持外部引用、贴图、顶点色、骨骼、动画、压缩扩展或稀疏访问器。
 单文件限制 64 MiB，JSON 2 MiB，4096 个节点，展开后最多 100 万个三角形。
 
-## 独立包与基准
+## 一条命令导出原生游戏
+
+在目标系统上使用 Python 3.9+、CMake 和 C++20 工具链执行：
+
+```sh
+python Tools/Export.py build Samples/Valley.json out/Valley.zip --replay Samples/Valley.replay.json
+python Tools/Export.py verify out/Valley.zip
+```
+
+`build` 默认使用 `build-export` 目录，增量构建 Release 播放器和资源工具。可传
+`--config Debug|RelWithDebInfo|Release|MinSizeRel` 和 `--build-dir build`。
+`--reuse-build` 完全跳过编译，只适合已确认该配置和源码一致的本机构建。
+场景只在本次安装时指定，不会改写 CMake 缓存中的默认场景。
+
+导出器在空目录中收集场景、原生播放器、被引用的 PNG、GLB、WAV、Lua 及许可证，
+按固定路径顺序、时间戳和权限写 ZIP，生成包含文件大小和 SHA-256 的 `manifest.json`。
+相同输入字节和压缩器版本应产生相同 ZIP；不保证不同编译器或重新链接后的程序字节相同。
+导出会逐项校验压缩包，再解压到单独临时目录，从游戏目录以外启动包内播放器，
+隐藏窗口绘制一帧。提供 `--replay` 时还必须通关。使用 `--package-only` 可在无图形
+环境中只打包和检查文件，不能同时要求通关。只有所有要求的检查通过才创建最终 ZIP，
+不覆盖同名文件；输出文件系统需要支持硬链接。
+
+`verify` 只读检查归档内容，不解压也不启动程序。清单用于检测文件不一致，
+不等同于发行签名或来源认证。两条命令向 stdout 输出 JSON，构建日志走 stderr。
+`runtime: "not run"` 仅表示文件检查通过。发布前还需在目标设备解压测试。
+
+## 独立目录与基准
 
 ```sh
 cmake -S . -B build -DHANIYA_SCENE:FILEPATH=Samples/Harbor.json

@@ -27,6 +27,8 @@ Json describe() {
                       "observe scene [mask.png|-] [replay]", "profile scene frames [replay]", "mix scene output.wav replay",
                       "pick scene x y [replay]", "bind scene replay output.json", "bench scene ticks", "edit scene",
                       "studio scene screenshot.png [selectedId [move|size|rotate]]"}},
+        {"export", {{"build","python Tools/Export.py build scene.json game.zip [--replay route.json]"},
+                    {"verify","python Tools/Export.py verify game.zip"}}},
         {"playback","Append --tick N to simulate, observe, capture, profile or pick with a replay to stop at tick N. Tick 0 is the initial scene."},
         {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
         {"kinds", {"box", "sphere", "rect", "disc"}},
