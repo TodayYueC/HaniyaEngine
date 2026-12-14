@@ -1,0 +1,14 @@
+# v1 行为基线
+
+按[手册 B0](../ImplementationPlan.md#commands)先构建当前源码。以下命令在仓库根目录运行，输出留在构建目录。每条都应返回 0。
+
+```sh
+python Tests/Baseline.py build-foundation --config Release > build-foundation/base1.json
+python Tests/Baseline.py build-foundation --config Release --expect build-foundation/base1.json > build-foundation/base2.json
+```
+
+脚本读取 CMakeCache，拒绝不匹配的源码根和单配置类型。它不重新编译。保留原始报告、构建日志和工作区状态一起复核。`behavior` 是可以在相同图形开关下重复对照的语义结果。性能、构建尺寸和执行耗时只记录，不作逐字节对照。跨版本比较时先核对 inputs、tests、commands 的差异，尤其是旧 Dispatch、Feedback 与本地 Focus。不要将新增的缺测项算作通过。
+
+默认核对五个样例的结果。传入 `--expect` 时使用指定报告的 behavior。复制预期报告，把 `behavior["Glide.speed61"]` 改为 221 后重跑，应返回 1，输出 `behavior.Glide.speed61` 的预期和实际。不要改样例原件。
+
+脚本运行完整 CTest，并在临时目录导出 Valley 和校验清单。图形 ON 时还检查 Harbor 像素、Valley 剔除差异并实际解包启动和通关。OFF 时报告 skipped、只打包。两种配置分开建档。历史回归保护仅针对 v1 入口，v2 迁移时通过比较器复用它。报告可能含本机路径，不放入玩家包。
