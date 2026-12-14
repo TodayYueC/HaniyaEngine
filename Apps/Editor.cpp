@@ -101,7 +101,8 @@ void controls(Session& s, const RenderAssets& assets, Action action, Vector2 poi
 }
 }
 
-void edit(const std::filesystem::path& file, const char* screenshot, const char* selection) {
+void edit(const std::filesystem::path& file, const char* screenshot, const char* selection,
+          std::string_view tool) {
     using namespace studio;
     Session session(file);
     if (selection) session.select(selection);
@@ -122,6 +123,9 @@ void edit(const std::filesystem::path& file, const char* screenshot, const char*
     SetTextureFilter(canvas.texture.texture,TEXTURE_FILTER_BILINEAR);
     Panels panels;
     Gizmo gizmo;
+    if (tool == "rotate") gizmo.tool = Tool::Rotate;
+    else if (tool == "size") gizmo.tool = Tool::Resize;
+    else if (tool != "move") throw std::invalid_argument("expected move, size or rotate");
     std::optional<Simulation> play;
     std::optional<Playback> audio;
     bool closing = false;
@@ -161,7 +165,12 @@ void edit(const std::filesystem::path& file, const char* screenshot, const char*
         Action action;
         {
             Pass pass(canvas.texture);
-            action = panels.draw(session,target.texture.texture,mouse,name,status,play.has_value(),closing,
+            const auto* selected = session.selection();
+            const bool rotate = gizmo.tool == Tool::Rotate && selected && status == ready;
+            const auto message = rotate ? TextFormat("Rotate world %c    /    Local XYZ   %.2f   %.2f   %.2f deg    /    Drag clockwise for positive angles",
+                "XYZ"[selected->flat() ? 2 : gizmo.rotationAxis],selected->rotation[0],
+                selected->rotation[1],selected->rotation[2]) : status.c_str();
+            action = panels.draw(session,target.texture.texture,mouse,name,message,play.has_value(),closing,
                                  !screenshot && !handled && IsMouseButtonPressed(MOUSE_LEFT_BUTTON),gizmo.tool);
         }
         if (screenshot) { saveTarget(canvas,screenshot); break; }
@@ -198,8 +207,15 @@ void edit(const std::filesystem::path& file, const char* screenshot, const char*
                 audio->update(*play);
             } else if (!closing) {
                 if (action.op != Op::None || IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) status = ready;
-                if (action.op == Op::Move || IsKeyPressed(KEY_G)) gizmo.tool = Tool::Move;
-                else if (action.op == Op::Resize || IsKeyPressed(KEY_T)) gizmo.tool = Tool::Resize;
+                const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+                if (action.op == Op::Move || IsKeyPressed(KEY_G)) { gizmo.tool = Tool::Move; status = ready; }
+                else if (action.op == Op::Resize || IsKeyPressed(KEY_T)) { gizmo.tool = Tool::Resize; status = ready; }
+                else if (action.op == Op::Rotate || IsKeyPressed(KEY_R)) { gizmo.tool = Tool::Rotate; status = ready; }
+                else if (!ctrl && gizmo.tool == Tool::Rotate && session.selection() && !session.selection()->flat() &&
+                         (IsKeyPressed(KEY_X) || IsKeyPressed(KEY_Y) || IsKeyPressed(KEY_Z))) {
+                    gizmo.rotationAxis = IsKeyPressed(KEY_X) ? 0 : IsKeyPressed(KEY_Y) ? 1 : 2;
+                    status = ready;
+                }
                 else controls(session,assets,std::move(action),mouse);
             }
         } catch (const std::exception& error) {

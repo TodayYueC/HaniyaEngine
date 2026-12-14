@@ -19,6 +19,9 @@ int main(int argc, char** argv) try {
     CHECK(click(240,24).op == Op::None);
     CHECK(click(603,75).op == Op::Move);
     CHECK(click(715,75).op == Op::Resize);
+    CHECK(click(810,75).op == Op::Rotate);
+    CHECK(click(810,75,true).op == Op::None);
+    CHECK(click(810,75,false,true).op == Op::None);
     CHECK(click(715,75,true).op == Op::None);
     const auto small = CanvasFit(720,480).local({349,233});
     CHECK(small.x-viewport.x == 480 && small.y-viewport.y == 270);

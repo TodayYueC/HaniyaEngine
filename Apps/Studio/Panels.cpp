@@ -154,8 +154,9 @@ Action Panels::draw(const Session& s, Texture2D image, Vector2 pointer, const st
     if (!playing) {
         button(570,63,91,"Move  G",{Op::Move},true,tool == Tool::Move);
         button(667,63,91,"Size  T",{Op::Resize},true,tool == Tool::Resize);
+        button(764,63,91,"Rotate  R",{Op::Rotate},true,tool == Tool::Rotate);
     }
-    text(782,69,"960 x 540",muted,15);
+    else text(782,69,"960 x 540",muted,15);
     button(906,63,116,s.scene().camera.orthographic ? "Orthographic" : "Perspective",{Op::Projection});
     button(1030,63,148,"Focus selection",{Op::Focus},s.selection() && !s.selection()->flat());
     DrawTextureRec(image,{0,0,float(width),-float(height)},{viewport.x,viewport.y},WHITE);
@@ -167,6 +168,7 @@ Action Panels::draw(const Session& s, Texture2D image, Vector2 pointer, const st
         bx += 89;
     }
     text(704,679,playing ? "WASD  Move      R  Restart      Space  Stop" :
+         tool == Tool::Rotate ? "Drag ring    /    3D: X Y Z    /    2D: Z    /    Ctrl: 15 deg" :
          "Q / E  Orbit      Wheel  Zoom      Home  Reset      Space  Play",muted,15);
     inspector(s);
     DrawLine(0,734,canvasW,734,line);

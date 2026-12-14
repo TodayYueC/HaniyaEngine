@@ -86,3 +86,13 @@ with TemporaryDirectory() as folder:
         assert state["objects"][1]["pixels"] == 1600
         assert state["poses"] == call("simulate",installed,replay)["poses"]
         assert state["poses"] == call("capture",installed,package / "pose.png",replay)["poses"]
+        actor.update(rotation=[0,0,90],size=[40,20,1])
+        installed.write_text(json.dumps(dict(version=1,revision=0,entities=[tile,actor])))
+        replay.write_text('[{"ticks":1,"right":-1,"forward":0}]')
+        assert call("observe",installed)["objects"][1]["bounds"] == [90,100,20,20]
+        rotated = call("observe",installed,"-",replay)
+        assert rotated["objects"][1]["bounds"] == [86,80,20,20]
+        assert call("pick",installed,"94","88",replay)["id"] == "player"
+        actor.update(rotation=[1,0,0])
+        installed.write_text(json.dumps(dict(version=1,revision=0,entities=[tile,actor])))
+        assert "rotation" in call("inspect",installed,ok=False)

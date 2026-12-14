@@ -55,6 +55,7 @@ struct Entity {
     std::string model{};
     std::shared_ptr<const SpriteSheet> animation{};
     Pose pose{};
+    Vec3 rotation{}; // Local Euler angles in degrees, applied X then Y then Z.
 
     bool flat() const noexcept { return kind == "rect" || kind == "disc"; }
 };

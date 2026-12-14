@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Scene.hpp"
+#include "Rotation.hpp"
 #include <cstddef>
 
 namespace haniya {
@@ -26,7 +27,16 @@ private:
         std::size_t first, last;
         std::size_t left = 0, right = 0;
     };
-    struct Leaf { Bounds bounds; std::size_t index; };
+    struct Box {
+        Rotation basis;
+        Vec3 half;
+        bool oriented;
+        explicit Box(const Entity& entity);
+        Bounds bounds(Vec3 center) const;
+    };
+    struct Leaf { Bounds bounds; std::size_t index; Box box; Vec3 center; };
+    struct Sweep { double enter, exit; Vec3 normal; };
+    static Sweep intersect(const Box& box, Vec3 start, Vec3 delta, const Leaf& obstacle, int dims);
     struct Tree {
         std::vector<Leaf> leaves;
         std::vector<Node> nodes;
@@ -34,7 +44,6 @@ private:
         template<class Visitor>
         void query(std::size_t node, const Bounds& area, int dimensions, Visitor& visitor) const;
     };
-    static Bounds bounds(const Entity& entity);
     Tree flat_, spatial_;
 };
 }

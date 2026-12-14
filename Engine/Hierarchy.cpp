@@ -1,4 +1,5 @@
 #include "Hierarchy.hpp"
+#include "Rotation.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -9,6 +10,8 @@ namespace haniya {
 namespace {
 struct Node {
     Vec3 position{};
+    Vec3 velocity{};
+    Rotation orientation{};
     bool moves = false;
     enum { New, Visiting, Done } state = New;
 };
@@ -19,6 +22,8 @@ std::vector<Node> resolve(const Scene& scene, std::vector<Follow>* followers) {
     bool hasParents = false;
     bool hasTriggers = false;
     for (const auto& e : entities) {
+        if (e.flat() && (e.rotation[0] != 0 || e.rotation[1] != 0))
+            throw std::invalid_argument(e.id + ": 2D objects only rotate around Z");
         if (e.id == "player") player = &e;
         hasParents |= !e.parent.empty();
         hasTriggers |= e.trigger != Trigger::None;
@@ -61,22 +66,28 @@ std::vector<Node> resolve(const Scene& scene, std::vector<Follow>* followers) {
             const auto& e = entities[child];
             auto& node = nodes[child];
             node.position = e.position;
+            node.velocity = e.velocity;
+            node.orientation = rotation(e.rotation);
             node.moves = e.id == "player" || e.velocity != Vec3{} ||
                          (!scene.script.empty() && e.body == Body::Kinematic);
             if (!e.parent.empty()) {
                 const auto p = ids.at(e.parent);
                 if (e.flat() != entities[p].flat())
                     throw std::invalid_argument(e.id + ": parent dimension mismatch");
+                const auto& basis = nodes[p].orientation;
+                node.position = basis.apply(e.position);
+                node.velocity = basis.apply(e.velocity);
+                node.orientation = basis * node.orientation;
                 if (nodes[p].moves) {
                     if (e.body != Body::None || e.id == "player" || e.trigger != Trigger::None)
                         throw std::invalid_argument(e.id + ": body, player or trigger cannot inherit motion");
                     node.moves = true;
-                    if (followers) followers->push_back({child, p, e.position});
+                    if (followers) followers->push_back({child, p, node.position});
                 }
                 for (int a = 0; a < 3; ++a) {
                     node.position[a] += nodes[p].position[a];
-                    if (!std::isfinite(node.position[a]))
-                        throw std::invalid_argument(e.id + ": world position overflow");
+                    if (!std::isfinite(node.position[a]) || !std::isfinite(node.velocity[a]))
+                        throw std::invalid_argument(e.id + ": world transform overflow");
                 }
             }
             node.state = Node::Done;
@@ -134,6 +145,9 @@ Scene worldSpace(Scene scene, std::vector<Follow>* followers, std::optional<Came
     const auto binding = bindCamera(scene, nodes);
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         scene.entities[i].position = nodes[i].position;
+        scene.entities[i].velocity = nodes[i].velocity;
+        if (!scene.entities[i].parent.empty())
+            scene.entities[i].rotation = nodes[i].orientation.degrees();
         scene.entities[i].parent.clear();
     }
     if (followers) *followers = std::move(ordered);

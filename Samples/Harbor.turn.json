@@ -1,0 +1,8 @@
+{
+  "revision": 0,
+  "ops": [
+    {"op":"set","id":"tower","changes":{"rotation":[0,38,0]}},
+    {"op":"set","id":"meter","changes":{"rotation":[0,0,12]}},
+    {"op":"set","id":"jetty","changes":{"rotation":[0,-12,0]}}
+  ]
+}

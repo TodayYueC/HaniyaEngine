@@ -11,7 +11,8 @@
 #include <iostream>
 
 namespace haniya {
-void edit(const std::filesystem::path& file, const char* screenshot, const char* selection);
+void edit(const std::filesystem::path& file, const char* screenshot, const char* selection,
+          std::string_view tool = "move");
 }
 
 namespace {
@@ -25,7 +26,7 @@ Json describe() {
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
                       "observe scene [mask.png|-] [replay]", "profile scene frames [replay]", "mix scene output.wav replay",
                       "pick scene x y [replay]", "bind scene replay output.json", "bench scene ticks", "edit scene",
-                      "studio scene screenshot.png [selectedId]"}},
+                      "studio scene screenshot.png [selectedId [move|size|rotate]]"}},
         {"playback","Append --tick N to simulate, observe, capture, profile or pick with a replay to stop at tick N. Tick 0 is the initial scene."},
         {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
         {"kinds", {"box", "sphere", "rect", "disc"}},
@@ -34,7 +35,8 @@ Json describe() {
         {"model", "box only: relative static GLB, e.g. Models/tree.glb. Fitted to size. Null restores the primitive."},
         {"trigger", "none, collect, finish or hazard. Stationary non-blocking zones test the player center. Collect all before finish; hazard loses. simulate returns game.events."},
         {"parent", "Optional same-dimension entity ID; null detaches. inspect returns local positions, world and simulate return flattened positions."},
-        {"body", "Optional none (default), static or kinematic. Separate 2D/3D AABBs; static blocks kinematic. simulate returns contacts for the last tick."},
+        {"body", "Optional none (default), static or kinematic. Separate 2D/3D swept boxes; static blocks kinematic. simulate returns contacts for the last tick."},
+        {"rotation", "Optional local degrees [X,Y,Z] applied in that order. 2D only accepts [0,0,Z], positive clockwise."},
         {"coordinates", "3D: Y up; 2D: pixel center from top left; size: full extents; velocity: units/s"},
         {"scene", Json::parse(R"({"version":1,"revision":0,"entities":[{"id":"player","kind":"disc","position":[120,80,0],"size":[24,24,1],"color":"#67D9CE"}]})")},
         {"patch", Json::parse(R"({"revision":0,"ops":[{"op":"set","id":"player","changes":{"velocity":[50,0,0]}}]})")},
@@ -98,8 +100,8 @@ Json run(int argc, char** argv) {
         return serialize(scene);
     }
     if (cmd == "edit" && argc == 3) edit(path,nullptr,nullptr);
-    if (cmd == "studio" && (argc == 4 || argc == 5)) {
-        edit(path,argv[3],argc == 5 ? argv[4] : nullptr);
+    if (cmd == "studio" && argc >= 4 && argc <= 6) {
+        edit(path,argv[3],argc >= 5 ? argv[4] : nullptr,argc == 6 ? argv[5] : "move");
         return {{"image",argv[3]}};
     }
     const bool editing = cmd == "apply" || cmd == "preview" || cmd == "inspect";

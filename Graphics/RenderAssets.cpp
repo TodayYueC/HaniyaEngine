@@ -1,6 +1,7 @@
 #include "RenderAssets.hpp"
 #include "Engine/AssetPath.hpp"
 #include "Engine/Glb.hpp"
+#include "Engine/Rotation.hpp"
 #include "raymath.h"
 #include "rlgl.h"
 #include <algorithm>
@@ -45,8 +46,16 @@ void main() { finalColor = colDiffuse; }
 )";
 
 Matrix transform(const Entity& e) {
-    return MatrixMultiply(MatrixScale(e.size[0],e.size[1],e.size[2]),
-                          MatrixTranslate(e.position[0],e.position[1],e.position[2]));
+    if (e.rotation == Vec3{})
+        return MatrixMultiply(MatrixScale(e.size[0],e.size[1],e.size[2]),
+                              MatrixTranslate(e.position[0],e.position[1],e.position[2]));
+    // raylib stores matrix rows in declaration order. Scale the local axes
+    // before rotation; DrawMesh derives the inverse-transpose normal matrix.
+    const auto [x,y,z] = rotation(e.rotation).axes;
+    return {x[0]*e.size[0], y[0]*e.size[1], z[0]*e.size[2], e.position[0],
+            x[1]*e.size[0], y[1]*e.size[1], z[1]*e.size[2], e.position[1],
+            x[2]*e.size[0], y[2]*e.size[1], z[2]*e.size[2], e.position[2],
+            0, 0, 0, 1};
 }
 
 void upload(Mesh& mesh, const Geometry& source, Textures::Usage usage) {

@@ -1,4 +1,5 @@
 #include "Objectives.hpp"
+#include "Rotation.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -24,10 +25,14 @@ double entry(const Entity& zone, Vec3 start, Vec3 end) {
         const double t = c / (-b + std::sqrt(discriminant));
         return t <= 1 ? t : -1;
     }
+    const auto axes = rotation(zone.rotation).axes;
     double first = 0, last = 1;
     for (int i = 0; i < dims; ++i) {
-        const double p = double(start[i]) - zone.position[i];
-        const double d = double(end[i]) - start[i];
+        double p = 0, d = 0;
+        for (int a = 0; a < dims; ++a) {
+            p += (double(start[a]) - zone.position[a])*axes[i][a];
+            d += (double(end[a]) - start[a])*axes[i][a];
+        }
         const double half = .5 * zone.size[i];
         if (d == 0) {
             if (std::abs(p) > half) return -1;

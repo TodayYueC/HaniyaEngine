@@ -1,5 +1,6 @@
 #include "Gizmo.hpp"
 #include "Apps/Window.hpp"
+#include "Engine/Rotation.hpp"
 #include "raymath.h"
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,7 @@ namespace haniya::studio {
 namespace {
 constexpr int centerHandle = 3;
 constexpr float arm = 76;
+constexpr float radius = 64;
 constexpr Color colors[] = {{250,94,102,255},{77,225,158,255},{86,156,255,255}};
 constexpr Vector3 basis[] = {{1,0,0},{0,1,0},{0,0,1}};
 struct Axis {
@@ -58,9 +60,11 @@ Handles project(const Scene& world, std::size_t index) {
     return h;
 }
 
-int hit(const Handles& h, Vector2 pixel) {
+int hit(const Handles& h, Vector2 pixel, Tool tool, int rotationAxis) {
     if (!h.visible) return -1;
     const auto delta = Vector2Subtract(pixel,h.center);
+    if (tool == Tool::Rotate)
+        return std::abs(Vector2Length(delta)-radius) <= 8 ? rotationAxis : -1;
     if (Vector2Length(delta) <= 10) return centerHandle;
     int best = -1;
     float distance = 9;
@@ -73,6 +77,10 @@ int hit(const Handles& h, Vector2 pixel) {
     }
     return best;
 }
+
+const Vec3& property(const Entity& e, Tool tool) {
+    return tool == Tool::Move ? e.position : tool == Tool::Rotate ? e.rotation : e.size;
+}
 }
 
 const Scene& Gizmo::view(const Session& s) const {
@@ -83,9 +91,13 @@ bool Gizmo::begin(const Session& s, Vector2 pixel) {
     const auto* e = s.selection();
     if (!e || active() || pixel.x < 0 || pixel.y < 0 || pixel.x >= width || pixel.y >= height) return false;
     const auto index = std::size_t(e-s.scene().entities.data());
-    const int axis = hit(project(s.view(),index),pixel);
-    if (axis < 0) return false;
-    Drag drag{s.view(),index,{},axis,pixel,tool == Tool::Move ? e->position : e->size,tool};
+    const int axis = hit(project(s.view(),index),pixel,tool,e->flat() ? 2 : rotationAxis);
+    if (axis < 0 || (tool == Tool::Rotate && axis > 2)) return false;
+    Drag drag{s.view(),index,{},axis,pixel,property(*e,tool),tool};
+    if (!e->parent.empty()) {
+        for (const auto& parent : s.view().entities)
+            if (parent.id == e->parent) { drag.parentRotation = parent.rotation; break; }
+    }
     // Session rows are in parent-first order, so a subtree is one contiguous range.
     std::size_t depth = 0;
     for (auto row : s.rows()) {
@@ -103,6 +115,38 @@ void Gizmo::update(const Session& s, Vector2 pixel, bool snap) {
     auto& d = *drag_;
     const auto& original = s.scene().entities[d.index];
     const auto h = project(s.view(),d.index);
+    if (d.tool == Tool::Rotate) {
+        const auto from = Vector2Subtract(d.start,h.center);
+        const auto to = Vector2Subtract(pixel,h.center);
+        if (Vector2Length(to) < 4) return; // Direction is undefined at the pivot.
+        d.angle = std::atan2(from.x*to.y-from.y*to.x,Vector2DotProduct(from,to))*RAD2DEG;
+        if (snap) d.angle = std::round(d.angle/15)*15;
+        d.value = original.rotation;
+        const auto& world = s.view().entities;
+        if (d.angle == 0) {
+            for (auto i : d.subtree) {
+                d.preview.entities[i].position = world[i].position;
+                d.preview.entities[i].rotation = world[i].rotation;
+            }
+            return;
+        }
+        const auto& pivot = world[d.index].position;
+        Vec3 angles{};
+        angles[d.axis] = d.angle;
+        const auto turn = rotation(angles);
+        for (auto i : d.subtree) {
+            auto& out = d.preview.entities[i];
+            auto offset = world[i].position;
+            for (int a = 0; a < 3; ++a) offset[a] -= pivot[a];
+            offset = turn.apply(offset);
+            for (int a = 0; a < 3; ++a) out.position[a] = pivot[a]+offset[a];
+            if (original.flat()) out.rotation[2] = world[i].rotation[2]+d.angle;
+            else out.rotation = (turn*rotation(world[i].rotation)).degrees();
+        }
+        if (original.flat()) d.value[2] += d.angle;
+        else d.value = (rotation(d.parentRotation).inverted()*turn*rotation(world[d.index].rotation)).degrees();
+        return;
+    }
     const auto offset = Vector2Subtract(pixel,d.start);
     const float increment = original.flat() ? 8.f : .25f;
     auto quantize = [&](float value) { return snap ? std::round(value/increment)*increment : value; };
@@ -120,7 +164,8 @@ void Gizmo::update(const Session& s, Vector2 pixel, bool snap) {
     }
     if (d.tool == Tool::Move) {
         d.value = original.position;
-        for (int a = 0; a < 3; ++a) d.value[a] += delta[a];
+        const auto local = rotation(d.parentRotation).inverse(delta);
+        for (int a = 0; a < 3; ++a) d.value[a] += local[a];
         for (auto i : d.subtree) {
             const auto& start = s.view().entities[i].position;
             for (int a = 0; a < 3; ++a) d.preview.entities[i].position[a] = start[a]+delta[a];
@@ -148,17 +193,23 @@ void Gizmo::update(const Session& s, Vector2 pixel, bool snap) {
 void Gizmo::finish(Session& s) {
     if (!drag_) return;
     const auto value = drag_->value;
-    const bool move = drag_->tool == Tool::Move;
+    const auto mode = drag_->tool;
     const auto& original = s.scene().entities[drag_->index];
-    const bool changed = value != (move ? original.position : original.size);
+    const bool changed = value != property(original,mode);
     cancel();
-    if (changed) s.change({{move ? "position" : "size",value}});
+    const char* key = mode == Tool::Move ? "position" : mode == Tool::Rotate ? "rotation" : "size";
+    if (changed) s.change({{key,value}});
 }
 
 std::string Gizmo::description() const {
     if (!drag_) return {};
     char line[160];
     const auto& v = drag_->value;
+    if (drag_->tool == Tool::Rotate) {
+        std::snprintf(line,sizeof(line),"Rotate world %c   %+.1f deg    /    Local XYZ   %.2f   %.2f   %.2f    /    Ctrl  Snap 15 deg    /    Esc  Cancel",
+                      "XYZ"[drag_->axis],drag_->angle,v[0],v[1],v[2]);
+        return line;
+    }
     std::snprintf(line,sizeof(line),"%s    %.3f   %.3f   %.3f      /      Ctrl  Snap      /      Esc  Cancel",
                   drag_->tool == Tool::Move ? "Position" : "Size",v[0],v[1],v[2]);
     return line;
@@ -169,8 +220,25 @@ void Gizmo::draw(const Session& s, Vector2 pixel) const {
     if (!e) return;
     const auto h = project(view(s),std::size_t(e-s.scene().entities.data()));
     if (!h.visible) return;
-    const int highlight = drag_ ? drag_->axis : hit(h,pixel);
+    const int axis = e->flat() ? 2 : rotationAxis;
+    const int highlight = drag_ ? drag_->axis : hit(h,pixel,tool,axis);
     const Color border{14,21,30,235};
+    if (tool == Tool::Rotate) {
+        if (axis < 0 || axis > 2) return;
+        const auto color = highlight == axis ? GOLD : colors[axis];
+        DrawRing(h.center,radius-4,radius+4,0,360,96,border);
+        DrawRing(h.center,radius-2,radius+2,0,360,96,color);
+        if (drag_) {
+            const auto start = Vector2Subtract(drag_->start,h.center);
+            const auto end = Vector2Add(h.center,Vector2Rotate(start,drag_->angle*DEG2RAD));
+            DrawLineEx(h.center,drag_->start,2,WHITE);
+            DrawLineEx(h.center,end,2,color);
+            DrawCircleV(end,5,color);
+        }
+        DrawCircleV(h.center,10,border);
+        DrawText(axis == 0 ? "X" : axis == 1 ? "Y" : "Z",int(h.center.x)-4,int(h.center.y)-6,12,color);
+        return;
+    }
     for (int a = 0; a < 3; ++a) {
         if (!h.axes[a].pixelsPerUnit) continue;
         const auto dir = h.axes[a].direction;

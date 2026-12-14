@@ -1,5 +1,6 @@
 #include "Session.hpp"
 #include "Engine/Hierarchy.hpp"
+#include "Engine/Rotation.hpp"
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
@@ -103,12 +104,19 @@ void Session::reparent(const std::string& parent) {
     const auto* child = find(view_,selected());
     if (!child) return;
     auto local = child->position;
+    auto angles = child->rotation;
+    auto velocity = child->velocity;
     if (!parent.empty()) {
         const auto* p = find(view_,parent);
         if (!p) throw std::invalid_argument("Unknown parent");
         for (int a = 0; a < 3; ++a) local[a] -= p->position[a];
+        const auto inverse = rotation(p->rotation).inverted();
+        local = inverse.apply(local);
+        velocity = inverse.apply(velocity);
+        angles = (inverse * rotation(angles)).degrees();
     }
-    change({{"parent",parent.empty() ? Json(nullptr) : Json(parent)},{"position",local}});
+    change({{"parent",parent.empty() ? Json(nullptr) : Json(parent)},{"position",local},
+            {"rotation",angles},{"velocity",velocity}});
 }
 
 void Session::restore(History& from, History& to) {

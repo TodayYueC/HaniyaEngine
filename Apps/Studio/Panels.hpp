@@ -20,7 +20,7 @@ struct CanvasFit {
 };
 
 enum class Op { None, Play, Save, Undo, Redo, Select, Create, Clone, Delete,
-                Adjust, Color, Parent, Detach, Body, Discard, Cancel, Projection, Focus, Move, Resize };
+                Adjust, Color, Parent, Detach, Body, Discard, Cancel, Projection, Focus, Move, Resize, Rotate };
 struct Action {
     Op op = Op::None;
     std::string value{};

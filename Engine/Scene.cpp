@@ -170,7 +170,7 @@ void updateCues(AudioCues& cues, const Json& value) {
 }
 
 Entity entity(const Json& value, const std::string& where) {
-    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model", "animation"});
+    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model", "animation", "rotation"});
     Entity e;
     e.id = text(value, "id", where);
     if (value.contains("parent") && !value.at("parent").is_null())
@@ -193,6 +193,11 @@ Entity entity(const Json& value, const std::string& where) {
         e.pose.frame = e.animation->idle.first;
     }
     e.position = vector3(field(value, "position", where), where + ".position");
+    if (value.contains("rotation")) {
+        e.rotation = vector3(value.at("rotation"),where+".rotation");
+        require(!e.flat() || (e.rotation[0] == 0 && e.rotation[1] == 0),
+                where + ".rotation: 2D objects only rotate around Z");
+    }
     e.size = vector3(field(value, "size", where), where + ".size");
     for (float size : e.size) require(size > 0, where + ".size must be positive");
     if (value.contains("velocity")) e.velocity = vector3(value.at("velocity"), where + ".velocity");
@@ -226,6 +231,7 @@ Json encode(const Entity& e) {
     if (!e.parent.empty()) result["parent"] = e.parent;
     if (!e.texture.empty()) result["texture"] = e.texture;
     if (!e.model.empty()) result["model"] = e.model;
+    if (e.rotation != Vec3{}) result["rotation"] = e.rotation;
     if (e.animation) {
         const auto& sheet = *e.animation;
         auto clip = [](Clip c) -> Json { return {{"first",c.first},{"count",c.count},{"ticks",c.ticks}}; };
@@ -442,7 +448,7 @@ Scene apply(const Scene& scene, const Json& patch) {
         } else {
             fields(op, where, {"op", "id", "changes"});
             const auto& changes = field(op, "changes", where);
-            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model", "animation"});
+            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model", "animation", "rotation"});
             require(!changes.empty(), where + ".changes must not be empty");
             auto updated = encode(target);
             updated.update(changes);

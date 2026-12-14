@@ -51,6 +51,15 @@ with TemporaryDirectory() as folder:
         fixture.write_text(json.dumps(scene))
         actual = call("observe",fixture)["objects"][0]["pixels"]
         assert 0 < actual < full == 270*270
+        box.update(size=[1,3,1],rotation=[0,0,90])
+        fixture.write_text(json.dumps(scene))
+        rotated = call("observe",fixture)["objects"][0]
+        assert rotated["bounds"][2] > rotated["bounds"][3]*2
+        box.update(rotation=[20,30,65],position=[4,0,0])
+        fixture.write_text(json.dumps(scene))
+        profile = call("profile",fixture,"2")
+        assert profile["differentColorPixels"] == profile["differentIdPixels"] == 0
+        assert profile["culled"]["render"]["modelDraws"] == 1
     patch = destination / "bad.json"
     (destination / "bad.glb").write_bytes(b"not a model")
     for path in ("bad.glb", "../fox.glb", "missing.glb", "Models/tree.png"):

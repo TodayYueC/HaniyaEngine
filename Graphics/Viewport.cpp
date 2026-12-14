@@ -1,5 +1,6 @@
 #include "Viewport.hpp"
 #include "Frustum.hpp"
+#include "Engine/Rotation.hpp"
 
 #include "raymath.h"
 #include "rlgl.h"
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace haniya {
 namespace {
@@ -39,17 +41,27 @@ bool overlay(const Entity& e) {
     return e.size[0] > 0 && (e.kind == "disc" || (e.kind == "rect" && e.size[1] > 0));
 }
 
-Rectangle bounds(const Entity& e) {
-    return {e.position[0] - e.size[0]*0.5f, e.position[1] - e.size[1]*0.5f,
+Rectangle bounds(const Entity& e, bool local = false) {
+    return {(local ? 0 : e.position[0]) - e.size[0]*0.5f,
+            (local ? 0 : e.position[1]) - e.size[1]*0.5f,
             e.size[0], e.size[1]};
 }
 
-void drawOverlay(const Entity& e, Color color, float margin) {
+// rlgl applies this transform to submitted vertices on the CPU, including
+// raylib's outline helpers, without changing the batch view matrix.
+void pushLocal(const Rotation& r, Vector3 center) {
+    const auto& [x,y,z] = r.axes;
+    const float matrix[] = {x[0], x[1], x[2], 0, y[0], y[1], y[2], 0,
+                            z[0], z[1], z[2], 0, center.x, center.y, center.z, 1};
+    rlPushMatrix();
+    rlMultMatrixf(matrix);
+}
+
+void drawOverlay(const Entity& e, Rectangle r, Color color, float margin) {
     if (e.kind == "disc") {
         DrawCircleSector({e.position[0], e.position[1]}, e.size[0]*0.5f + margin,
                          0, 360, 0, color);
     } else {
-        auto r = bounds(e);
         DrawRectangleRec({r.x - margin, r.y - margin, r.width + 2*margin, r.height + 2*margin}, color);
     }
 }
@@ -79,14 +91,17 @@ void vertex(Vector3 p, Color c) {
     rlVertex3f(p.x, p.y, p.z);
 }
 
-void box(Vector3 center, Vector3 half, Color base, bool unlit) {
-    constexpr Vector3 axes[] = {{1,0,0}, {0,1,0}, {0,0,1}};
+void box(Vector3 center, Vector3 half, const Rotation* r, Color base, bool unlit) {
+    Vector3 axes[] = {{1,0,0}, {0,1,0}, {0,0,1}};
+    if (r) for (int i = 0; i < 3; ++i) axes[i] = xyz(r->axes[i]);
+    const Vector3 edges[] = {Vector3Scale(axes[0], half.x), Vector3Scale(axes[1], half.y),
+                             Vector3Scale(axes[2], half.z)};
     for (int i = 0; i < 3; ++i) {
         for (float sign : {-1.0f, 1.0f}) {
             const auto n = Vector3Scale(axes[i], sign);
-            const auto face = Vector3Add(center, Vector3Multiply(n, half));
-            const auto u = Vector3Multiply(axes[(i + 1)%3], half);
-            const auto v = Vector3Scale(Vector3Multiply(axes[(i + 2)%3], half), sign);
+            const auto face = Vector3Add(center, Vector3Scale(edges[i], sign));
+            const auto u = edges[(i + 1)%3];
+            const auto v = Vector3Scale(edges[(i + 2)%3], sign);
             const auto a = Vector3Subtract(Vector3Subtract(face, u), v);
             const auto b = Vector3Subtract(Vector3Add(face, u), v);
             const auto c = Vector3Add(Vector3Add(face, u), v);
@@ -139,7 +154,8 @@ void sphere(Vector3 center, float radius, Color base, bool unlit) {
 }
 
 // Decorative grid and soft contact shadows never occlude selectable geometry.
-void ground(const Scene& scene, const Frustum* frustum, DrawStats& stats) {
+void ground(const Scene& scene, const Frustum* frustum, DrawStats& stats,
+            std::vector<Rotation>& rotations) {
     rlDisableDepthTest();
     rlBegin(RL_LINES);
     for (int i = -15; i <= 15; ++i) {
@@ -158,18 +174,35 @@ void ground(const Scene& scene, const Frustum* frustum, DrawStats& stats) {
     for (const auto& e : scene.entities) {
         if (!solid(e)) continue;
         const bool round = e.kind == "sphere";
-        const float height = round ? e.size[0] : e.size[1];
-        const float gap = std::max(0.0f, e.position[1] - height*0.5f);
+        float height = round ? e.size[0] : e.size[1];
         const Vector3 center{e.position[0], 0, e.position[2]};
-        const Vector3 scale{0.83f*e.size[0], 0, 0.83f*(round ? e.size[0] : e.size[2])};
+        Vector3 scale{0.83f*e.size[0], 0, 0.83f*(round ? e.size[0] : e.size[2])};
+        float shear = 0, depth = scale.z;
+        if (!round && e.rotation != Vec3{}) {
+            const auto& r = rotations.emplace_back(rotation(e.rotation));
+            height = r.extent(e.size)[1];
+            // Project the soft ellipsoid onto XZ. The row lengths bound the
+            // ellipse, and their dot product preserves its tilt under yaw.
+            const auto& [a,b,c] = r.axes;
+            const Vector3 x{a[0]*e.size[0], b[0]*e.size[1], c[0]*e.size[2]};
+            const Vector3 z{a[2]*e.size[0], b[2]*e.size[1], c[2]*e.size[2]};
+            scale = {0.83f*Vector3Length(x), 0, 0.83f*Vector3Length(z)};
+            const auto unit = Vector3Normalize(x);
+            shear = 0.83f*Vector3DotProduct(unit, z);
+            depth = 0.83f*Vector3Length(Vector3CrossProduct(unit, z));
+        }
+        const float gap = std::max(0.0f, e.position[1] - height*0.5f);
         // A shadow can remain on-screen when its caster is above the viewport.
         if (frustum && !frustum->intersects(center, scale)) continue;
         ++stats.shadows;
         const Color shadow{3, 7, 15, static_cast<unsigned char>(155/(1 + gap))};
+        const auto edge = [&](Vector3 p) {
+            return Vector3Add(center, {scale.x*p.x, 0, shear*p.x + depth*p.z});
+        };
         for (int i = 0; i < slices; ++i) {
             vertex(center, shadow);
-            vertex(Vector3Add(center, Vector3Multiply(scale, circle[(i + 1)%slices].normal)), BLANK);
-            vertex(Vector3Add(center, Vector3Multiply(scale, circle[i].normal)), BLANK);
+            vertex(edge(circle[(i + 1)%slices].normal), BLANK);
+            vertex(edge(circle[i].normal), BLANK);
         }
     }
     rlEnd();
@@ -205,8 +238,13 @@ double hitDepth(const Entity& e, Ray ray) {
         return disc < 0 ? miss : (-b - std::sqrt(disc))/a;
     }
 
-    const Vec3 origin{delta.x, delta.y, delta.z};
-    const Vec3 dir{ray.direction.x, ray.direction.y, ray.direction.z};
+    Vec3 origin{delta.x, delta.y, delta.z};
+    Vec3 dir{ray.direction.x, ray.direction.y, ray.direction.z};
+    if (e.rotation != Vec3{}) {
+        const auto r = rotation(e.rotation);
+        origin = r.inverse(origin);
+        dir = r.inverse(dir);
+    }
     double enter = -miss, leave = miss;
     for (int i = 0; i < 3; ++i) {
         const double h = e.size[i]*0.5;
@@ -256,14 +294,26 @@ static void renderSolids(const Scene& scene, const RenderAssets& assets, Camera3
                          std::string_view selected, bool ids, bool cull, DrawStats& stats) {
     BeginMode3D(camera);
     const Frustum frustum(MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection()));
-    if (!ids) ground(scene, cull ? &frustum : nullptr, stats);
+    // Ground records only rotated boxes, in scene order before any culling.
+    std::vector<Rotation> rotations;
+    if (!ids) ground(scene, cull ? &frustum : nullptr, stats, rotations);
+    std::size_t nextRotation = 0;
     bool batching = false;
     for (std::size_t i = 0; i < scene.entities.size(); ++i) {
         const auto& e = scene.entities[i];
         if (!solid(e)) continue;
         const bool round = e.kind == "sphere";
         const auto half = round ? Vector3Scale({1,1,1}, e.size[0]*.5f) : Vector3Scale(xyz(e.size),.5f);
-        if (cull && !frustum.intersects(xyz(e.position), half)) {
+        Rotation idRotation;
+        const Rotation* r = nullptr;
+        if (!round && e.rotation != Vec3{}) {
+            if (!ids) r = &rotations[nextRotation++];
+            else if (cull || e.model.empty()) {
+                idRotation = rotation(e.rotation);
+                r = &idRotation;
+            }
+        }
+        if (cull && !frustum.intersects(xyz(e.position), r ? xyz(r->extent({half.x,half.y,half.z})) : half)) {
             ++stats.culled3D;
             continue;
         }
@@ -285,7 +335,7 @@ static void renderSolids(const Scene& scene, const RenderAssets& assets, Camera3
             batching = true;
         }
         if (round) sphere(xyz(e.position), half.x, base, ids);
-        else box(xyz(e.position), half, base, ids);
+        else box(xyz(e.position), half, r, base, ids);
         stats.triangles3D += round ? 2*slices*(stacks-1) : 12;
     }
     if (batching) rlEnd();
@@ -296,6 +346,10 @@ static void renderSolids(const Scene& scene, const RenderAssets& assets, Camera3
             if (e.kind == "sphere") {
                 for (Vector3 axis : {Vector3{1,0,0}, Vector3{0,1,0}, Vector3{0,0,1}})
                     DrawCircle3D(p, e.size[0]*0.51f, axis, axis.z ? 0.0f : 90.0f, accent);
+            } else if (e.rotation != Vec3{}) {
+                pushLocal(rotation(e.rotation), p);
+                DrawCubeWiresV({}, Vector3Scale(xyz(e.size), 1.01f), accent);
+                rlPopMatrix();
             } else {
                 DrawCubeWiresV(p, Vector3Scale(xyz(e.size), 1.01f), accent);
             }
@@ -315,8 +369,16 @@ static DrawStats render(const Scene& scene, const RenderAssets& assets, Camera3D
     for (std::size_t i = 0; i < scene.entities.size(); ++i) {
         const auto& e = scene.entities[i];
         if (!overlay(e)) continue;
-        const float dx = e.size[0]*.5f;
-        const float dy = e.kind == "disc" ? dx : e.size[1]*.5f;
+        float dx = e.size[0]*.5f;
+        float dy = e.kind == "disc" ? dx : e.size[1]*.5f;
+        const bool rotated = e.kind == "rect" && e.rotation[2] != 0;
+        Rotation r;
+        if (rotated) {
+            r = rotation({0,0,e.rotation[2]});
+            const auto half = r.extent({dx,dy,0});
+            dx = half[0];
+            dy = half[1];
+        }
         if (cull && selected != e.id &&
             (e.position[0]+dx < 0 || e.position[0]-dx > width ||
              e.position[1]+dy < 0 || e.position[1]-dy > height)) {
@@ -325,18 +387,21 @@ static DrawStats render(const Scene& scene, const RenderAssets& assets, Camera3D
         }
         ++stats.submitted2D;
         const auto tint = ids ? objectColor(i) : parseColor(e.color);
+        const auto rect = bounds(e, rotated);
+        if (rotated) pushLocal(r, {e.position[0],e.position[1],0});
         if (!e.texture.empty()) {
             const auto texture = assets.sprites.get(e);
             const Rectangle source = Textures::source(e,texture);
-            DrawTexturePro(texture, source, bounds(e), {}, 0, tint);
-            if (selected == e.id) DrawRectangleLinesEx(bounds(e), 2, accent);
-            continue;
+            DrawTexturePro(texture, source, rect, {}, 0, tint);
+            if (selected == e.id) DrawRectangleLinesEx(rect, 2, accent);
+        } else {
+            if (!selected.empty() && selected == e.id) {
+                drawOverlay(e, rect, backdrop, 4);
+                drawOverlay(e, rect, accent, 3);
+            }
+            drawOverlay(e, rect, tint, 0);
         }
-        if (!selected.empty() && selected == e.id) {
-            drawOverlay(e, backdrop, 4);
-            drawOverlay(e, accent, 3);
-        }
-        drawOverlay(e, tint, 0);
+        if (rotated) rlPopMatrix();
     }
     return stats;
 }
@@ -356,14 +421,22 @@ std::string pick(const Scene& scene, const RenderAssets& assets, Camera3D camera
     for (auto it = scene.entities.rbegin(); it != scene.entities.rend(); ++it) {
         const auto& e = *it;
         if (!overlay(e)) continue;
-        if (!e.texture.empty()) {
-            const auto r = bounds(e);
-            if (assets.sprites.hit(e, (std::floor(pixel.x)+.5f-r.x)/r.width,
-                                (std::floor(pixel.y)+.5f-r.y)/r.height)) return e.id;
+        if (e.kind == "disc") {
+            if (CheckCollisionPointCircle(pixel, {e.position[0], e.position[1]}, e.size[0]*0.5f)) return e.id;
             continue;
         }
-        if (e.kind == "disc" ? CheckCollisionPointCircle(pixel, {e.position[0], e.position[1]}, e.size[0]*0.5f)
-                             : CheckCollisionPointRec(pixel, bounds(e))) return e.id;
+        Vector2 sample = pixel;
+        if (!e.texture.empty()) sample = {std::floor(pixel.x)+.5f, std::floor(pixel.y)+.5f};
+        const bool rotated = e.rotation[2] != 0;
+        if (rotated) {
+            const auto local = rotation({0,0,e.rotation[2]}).inverse(
+                {sample.x-e.position[0], sample.y-e.position[1], 0});
+            sample = {local[0], local[1]};
+        }
+        const auto r = bounds(e, rotated);
+        if (e.texture.empty() ? CheckCollisionPointRec(sample, r)
+                              : assets.sprites.hit(e, (sample.x-r.x)/r.width, (sample.y-r.y)/r.height))
+            return e.id;
     }
 
     const Ray ray = pixelRay(camera, width, height, pixel);

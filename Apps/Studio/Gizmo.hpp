@@ -3,12 +3,13 @@
 #include "raylib.h"
 
 namespace haniya::studio {
-enum class Tool { Move, Resize };
+enum class Tool { Move, Resize, Rotate };
 
 // Coordinates here are always native viewport pixels, not window or panel pixels.
 class Gizmo {
 public:
     Tool tool = Tool::Move;
+    int rotationAxis = 2; // World X/Y/Z; flat selections always use Z.
     bool active() const { return drag_.has_value(); }
     const Scene& view(const Session& session) const;
     bool begin(const Session& session, Vector2 pixel);
@@ -26,6 +27,8 @@ private:
         Vector2 start;
         Vec3 value;
         Tool tool;
+        Vec3 parentRotation{};
+        float angle = 0;
     };
     std::optional<Drag> drag_;
 };
