@@ -1,0 +1,20 @@
+{
+  "version":1, "revision":0,
+  "entities":[
+    {"id":"floor","kind":"rect","position":[480,270,0],"size":[960,540,1],"color":"#121C32"},
+    {"id":"track","kind":"rect","position":[480,270,0],"size":[816,400,1],"color":"#203653"},
+    {"id":"top","kind":"rect","position":[480,70,0],"size":[832,16,1],"color":"#5795BC","body":"static"},
+    {"id":"bottom","kind":"rect","position":[480,470,0],"size":[832,16,1],"color":"#5795BC","body":"static"},
+    {"id":"left","kind":"rect","position":[72,270,0],"size":[16,400,1],"color":"#5795BC","body":"static"},
+    {"id":"right","kind":"rect","position":[888,270,0],"size":[16,400,1],"color":"#5795BC","body":"static"},
+    {"id":"gate1","kind":"rect","position":[280,214,0],"size":[24,280,1],"color":"#5795BC","body":"static"},
+    {"id":"gate2","kind":"rect","position":[480,326,0],"size":[24,280,1],"color":"#5795BC","body":"static"},
+    {"id":"gate3","kind":"rect","position":[680,214,0],"size":[24,280,1],"color":"#5795BC","body":"static"},
+    {"id":"mark1","kind":"disc","position":[280,408,0],"size":[12,12,1],"color":"#97BDDE"},
+    {"id":"mark2","kind":"disc","position":[480,132,0],"size":[12,12,1],"color":"#97BDDE"},
+    {"id":"mark3","kind":"disc","position":[680,408,0],"size":[12,12,1],"color":"#97BDDE"},
+    {"id":"goal","kind":"disc","position":[800,132,0],"size":[56,56,1],"color":"#FFC166"},
+    {"id":"ring","kind":"disc","position":[800,132,0],"size":[40,40,1],"color":"#203653"},
+    {"id":"player","kind":"rect","position":[160,132,0],"size":[32,32,1],"color":"#5FE5BD","body":"kinematic"}
+  ]
+}

@@ -78,7 +78,7 @@ Vec3 vector3(const Json& value, const std::string& where) {
 }
 
 Entity entity(const Json& value, const std::string& where) {
-    fields(value, where, {"id", "kind", "position", "size", "velocity", "color"});
+    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body"});
     Entity e;
     e.id = text(value, "id", where);
     e.kind = text(value, "kind", where);
@@ -88,6 +88,14 @@ Entity entity(const Json& value, const std::string& where) {
     e.size = vector3(field(value, "size", where), where + ".size");
     for (float size : e.size) require(size > 0, where + ".size must be positive");
     if (value.contains("velocity")) e.velocity = vector3(value.at("velocity"), where + ".velocity");
+    if (value.contains("body")) {
+        const auto mode = text(value, "body", where);
+        if (mode == "static") e.body = Body::Static;
+        else if (mode == "kinematic") e.body = Body::Kinematic;
+        else require(mode == "none", where + ".body must be none, static or kinematic");
+        require(e.body != Body::Static || (e.velocity == Vec3{} && e.id != "player"),
+                where + ": static body cannot have velocity or be player");
+    }
     e.color = text(value, "color", where);
     require(e.color.size() == 7 && e.color[0] == '#' &&
             e.color.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos,
@@ -96,8 +104,11 @@ Entity entity(const Json& value, const std::string& where) {
 }
 
 Json encode(const Entity& e) {
-    return {{"id", e.id}, {"kind", e.kind}, {"position", e.position},
+    Json result = {{"id", e.id}, {"kind", e.kind}, {"position", e.position},
             {"size", e.size}, {"velocity", e.velocity}, {"color", e.color}};
+    if (e.body == Body::Static) result["body"] = "static";
+    if (e.body == Body::Kinematic) result["body"] = "kinematic";
+    return result;
 }
 
 // Lock a stable name: locking the scene itself would lose exclusion on rename.
@@ -249,7 +260,7 @@ Scene apply(const Scene& scene, const Json& patch) {
         } else {
             fields(op, where, {"op", "id", "changes"});
             const auto& changes = field(op, "changes", where);
-            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color"});
+            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body"});
             require(!changes.empty(), where + ".changes must not be empty");
             auto updated = encode(target);
             updated.update(changes);

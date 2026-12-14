@@ -12,6 +12,7 @@
 namespace haniya {
 
 using Vec3 = std::array<float, 3>;
+enum class Body { None, Static, Kinematic };
 
 struct Entity {
     std::string id;
@@ -20,6 +21,9 @@ struct Entity {
     Vec3 size{};
     Vec3 velocity{};
     std::string color;
+    Body body = Body::None;
+
+    bool flat() const noexcept { return kind == "rect" || kind == "disc"; }
 };
 
 struct Scene {

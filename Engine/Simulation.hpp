@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Engine/Scene.hpp"
+#include "Collision.hpp"
 #include <cstddef>
 #include <span>
 
@@ -17,12 +17,16 @@ public:
     explicit Simulation(Scene initial);
     const Scene& world() const noexcept { return world_; }
     std::uint64_t ticks() const noexcept { return ticks_; }
+    std::span<const Contact> contacts() const noexcept { return contacts_; }
     void step(Input input = {});
     void advance(double elapsed, Input input = {});
 
 private:
     Scene world_;
+    CollisionWorld collision_;
+    std::vector<Contact> contacts_;
     std::vector<std::size_t> moving_;
+    std::vector<std::size_t> kinematic_;
     std::size_t player_;
     std::uint64_t ticks_ = 0;
     double remainder_ = 0;

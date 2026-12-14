@@ -31,11 +31,29 @@ with TemporaryDirectory() as folder:
     assert result["ticks"] == 60
     assert abs(result["scene"]["entities"][0]["position"][0] - 410) < .001
     assert call("inspect", scene) == preview
+    sample = Path(sys.argv[2])
+    maze = sample.with_name("Switchback.json")
+    route = sample.with_name("Switchback.replay.json")
+    for level, wall, stop in [(sample, "post", 1.94), (maze, "gate1", 252)]:
+        assert call("overlaps", level)["overlaps"] == []
+        blocked = call("simulate", level, replay)
+        assert blocked["contacts"] == [{"mover":"player", "obstacle":wall, "normal":[-1,0,0]}]
+        player = next(e for e in blocked["scene"]["entities"] if e["id"] == "player")
+        assert abs(player["position"][0] - stop) < .0001
+    finished = call("simulate", maze, route)
+    assert finished["ticks"] == 436
+    assert finished["scene"]["entities"][-1]["position"] == [800,132,0]
+    invalid = Path(folder) / "overlap.json"
+    doc = call("inspect", maze)
+    doc["entities"][-1]["position"][0] = 280
+    invalid.write_text(json.dumps(doc))
+    assert call("overlaps", invalid)["overlaps"] == [{"mover":"player", "obstacle":"gate1"}]
+    assert "gate1" in call("simulate", invalid, replay, ok=False)
     replay.write_text('[{"ticks":-1,"right":0,"forward":0}]')
     call("simulate", scene, replay, ok=False)
     assert call("bench", sys.argv[2], "100")["ticks"] == 100
     if "--graphics" in sys.argv:
-        sample = sys.argv[2]
+        assert call("pick", maze, "800", "132", route)["id"] == "player"
         image = Path(folder) / "frame.png"
         call("capture", sample, image)
         png = image.read_bytes()

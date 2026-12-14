@@ -41,7 +41,10 @@ void edit(const std::filesystem::path& file) {
     while (!WindowShouldClose()) {
         if (IsKeyPressed(KEY_SPACE)) {
             if (play) play.reset();
-            else play.emplace(current);
+            else {
+                try { play.emplace(current); }
+                catch (const std::invalid_argument& error) { status = error.what(); }
+            }
         }
         if (play) {
             play->advance(GetFrameTime(), keyboard());

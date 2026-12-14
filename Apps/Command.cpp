@@ -18,9 +18,10 @@ Json describe() {
     return {
         {"version", 1}, {"viewport", {width, height}}, {"tickHz", 60},
         {"commands", {"init scene", "inspect scene", "preview scene patch", "apply scene patch",
-                      "simulate scene replay", "capture scene image.png [replay]",
+                      "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
                       "pick scene x y [replay]", "bench scene ticks", "edit scene"}},
         {"kinds", {"box", "sphere", "rect", "disc"}},
+        {"body", "Optional none (default), static or kinematic. Separate 2D/3D AABBs; static blocks kinematic. simulate returns contacts for the last tick."},
         {"coordinates", "3D: Y up; 2D: pixel center from top left; size: full extents; velocity: units/s"},
         {"scene", Json::parse(R"({"version":1,"revision":0,"entities":[{"id":"player","kind":"disc","position":[120,80,0],"size":[24,24,1],"color":"#67D9CE"}]})")},
         {"patch", Json::parse(R"({"revision":0,"ops":[{"op":"set","id":"player","changes":{"velocity":[50,0,0]}}]})")},
@@ -109,11 +110,26 @@ Json run(int argc, char** argv) {
         if (cmd == "apply") save(path, next, scene.revision);
         return serialize(next);
     }
+    if (cmd == "overlaps" && argc == 3) {
+        CollisionWorld collision(scene);
+        Json pairs = Json::array();
+        for (const auto& e : scene.entities) {
+            if (e.body != Body::Kinematic) continue;
+            for (auto other : collision.overlaps(e))
+                pairs.push_back({{"mover", e.id}, {"obstacle", scene.entities[other].id}});
+        }
+        return {{"revision", scene.revision}, {"overlaps", pairs}};
+    }
     Simulation sim(std::move(scene));
     if (cmd == "bench" && argc == 4) return benchmark(sim, integer(argv[3], 36001));
     if (cmd == "simulate" && argc == 4) {
         replay(sim, readJson(argv[3]));
-        return {{"ticks", sim.ticks()}, {"scene", serialize(sim.world())}};
+        Json contacts = Json::array();
+        const auto& entities = sim.world().entities;
+        for (const auto& hit : sim.contacts())
+            contacts.push_back({{"mover", entities[hit.mover].id},
+                                {"obstacle", entities[hit.obstacle].id}, {"normal", hit.normal}});
+        return {{"ticks", sim.ticks()}, {"scene", serialize(sim.world())}, {"contacts", contacts}};
     }
     if (cmd == "capture" && (argc == 4 || argc == 5)) {
         if (argc == 5) replay(sim, readJson(argv[4]));

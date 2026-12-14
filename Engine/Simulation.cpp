@@ -6,10 +6,18 @@
 
 namespace haniya {
 Simulation::Simulation(Scene initial)
-    : world_(std::move(initial)), player_(world_.entities.size()) {
+    : world_(std::move(initial)), collision_(world_), player_(world_.entities.size()) {
     for (std::size_t i = 0; i < world_.entities.size(); ++i) {
         const auto& entity = world_.entities[i];
-        if (entity.velocity != Vec3{}) moving_.push_back(i);
+        if (entity.body == Body::Kinematic) {
+            const auto overlaps = collision_.overlaps(entity);
+            if (!overlaps.empty())
+                throw std::invalid_argument(entity.id + " starts inside " + world_.entities[overlaps.front()].id);
+            if (entity.velocity != Vec3{} || entity.id == "player") kinematic_.push_back(i);
+        } else if (entity.body == Body::Static) {
+            if (entity.velocity != Vec3{} || entity.id == "player")
+                throw std::invalid_argument("invalid static body: " + entity.id);
+        } else if (entity.velocity != Vec3{}) moving_.push_back(i);
         if (entity.id == "player") player_ = i;
     }
 }
@@ -18,18 +26,28 @@ void Simulation::step(Input input) {
     if (!std::isfinite(input.right) || !std::isfinite(input.forward))
         throw std::invalid_argument("input axes must be finite");
     constexpr float dt = static_cast<float>(tickSeconds);
+    contacts_.clear();
     for (auto index : moving_) {
         auto& e = world_.entities[index];
         for (int axis = 0; axis < 3; ++axis)
             e.position[axis] += dt * e.velocity[axis];
     }
+    Vec3 control{};
     if (player_ < world_.entities.size()) {
         auto& e = world_.entities[player_];
-        const bool flat = e.kind == "rect" || e.kind == "disc";
+        const bool flat = e.flat();
         const float length = std::max(1.f, std::hypot(input.right, input.forward));
         const float distance = (flat ? 240.f : 4.f) * dt / length;
-        e.position[0] += input.right * distance;
-        e.position[flat ? 1 : 2] -= input.forward * distance;
+        control[0] = input.right * distance;
+        control[flat ? 1 : 2] = -input.forward * distance;
+        if (e.body == Body::None)
+            for (int a = 0; a < 3; ++a) e.position[a] += control[a];
+    }
+    for (auto index : kinematic_) {
+        auto& e = world_.entities[index];
+        Vec3 delta = index == player_ ? control : Vec3{};
+        for (int a = 0; a < 3; ++a) delta[a] += dt * e.velocity[a];
+        if (delta != Vec3{}) collision_.move(e, index, delta, contacts_);
     }
     ++ticks_;
 }

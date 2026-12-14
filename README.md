@@ -67,6 +67,25 @@ haniya pick scene.json 410 80 replay.json
 保存通过同目录 `.lock` 和临时文件替换协调写入者。不要在写入期间删除锁文件。
 `capture` 只写新 PNG。`pick` 使用几何测试，球体边缘可能与离散三角网格相差少量像素。
 
+## 运动与阻挡
+
+实体的可选 `body` 字段支持 `none`（默认）、`static`（固定障碍）和 `kinematic`
+（输入或速度驱动）。静态对象不能是 `player` 或有非零速度。2D 与 3D 分别建立静态
+BVH；2D 只比较 X/Y。碰撞体均为轴对齐包围盒，圆和球使用外接方框或立方体。
+每步合并输入与速度，连续扫掠至最早碰撞面，沿切线继续剩余位移。
+运动体之间互不阻挡；不含重力、质量、旋转或反弹。起始穿插会拒绝运行，仍可编辑。
+
+```sh
+haniya overlaps Samples/Switchback.json
+haniya simulate Samples/Switchback.json Samples/Switchback.replay.json
+haniya pick Samples/Switchback.json 800 132 Samples/Switchback.replay.json
+```
+
+`overlaps` 返回起始穿插的运动体与障碍 ID，贴面不算穿插。`simulate` 的 `contacts`
+仅报告最后一步阻挡的双方 ID 和法线，不是历史事件。示例按 WASD 绕过三道墙；
+436 步后应在橙色圆环中心拾取到 `player`。直接向右则在 X=252 被 `gate1` 挡住。
+3D 的 `Harbor.json` 直接向右在 X≈1.94 被 `post` 挡住。
+
 ## 独立包与基准
 
 ```sh
@@ -85,7 +104,7 @@ cmake --install build --config Release --component Game --prefix out/Harbor
 ## 模块约束与后续验收
 
 - `Engine`：版本化场景、事务、持久化与 60 Hz 模拟。无窗口依赖；回放直接逐步执行，
-  实时模式限制每帧最多追赶 8 步。当前只支持平移和速度，未实现刚体。
+  实时模式限制每帧最多追赶 8 步。当前支持运动体与静态障碍，未实现动态刚体。
 - `Graphics`：raylib 是首个桌面后端。3D 使用 Y 向上、全尺寸 box 与按 X 直径的 sphere；
   rect / disc 使用 960×540 左上原点像素坐标、中心定位、按列表顺序覆盖 3D。
   颜色为 `#RRGGBB`。当前为基础明暗，非 PBR。
