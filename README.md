@@ -1,0 +1,96 @@
+# HaniyaEngine
+
+原生 2D / 3D 引擎，MIT。当前是 **0.1 开发基线**，不适合商业发行。
+产品目标见 [设计草案](Docs/HaniyaEngine.md)，依赖与授权见 [ThirdParty.md](ThirdParty.md)。
+
+## 构建与运行
+
+需要 CMake ≥ 3.24、Python ≥ 3.9、C++20 编译器及 OpenGL 3.3 桌面。
+首次配置联网下载 SHA-256 固定的依赖。Windows 使用 VS 2022 的 C++ 桌面开发工具：
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DHANIYA_GRAPHICS_TESTS=ON
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+build\Release\haniya.exe edit Samples/Harbor.json
+build\Release\player.exe Samples/Harbor.json
+```
+
+Ubuntu 24.04：
+
+```sh
+sudo apt install build-essential cmake python3 libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libxinerama-dev libxcursor-dev
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHANIYA_GRAPHICS_TESTS=ON
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+./build/haniya edit Samples/Harbor.json
+./build/player Samples/Harbor.json
+```
+
+无图形环境时关闭 `HANIYA_GRAPHICS_TESTS`，或使用 Xvfb + Mesa 运行。
+编辑器单击选中，方向键移动 X/Y，PageUp/Down 移动 Z，Ctrl+Z/Y 撤销重做，Ctrl+S 保存。
+Space 进入或退出独立预览副本，WASD 控制 `player`。Esc 直接退出，不自动保存。
+保存使用磁盘 revision 检查；外部文本工具修改时也应递增 revision。
+遇到冲突不会覆盖文件，目前需手工合并并重新打开。
+
+## Agent 接口
+
+运行 `haniya describe` 查看命令、类型和 JSON 示例。每次调用输出一行 JSON，
+成功返回 `ok:true,result`，错误返回 `ok:false,error,help` 与非零退出码。
+以下用 `haniya` 代表对应平台的可执行文件：
+
+```sh
+haniya init scene.json
+haniya inspect scene.json
+haniya preview scene.json patch.json
+haniya apply scene.json patch.json
+haniya simulate scene.json replay.json
+haniya capture scene.json after.png replay.json
+haniya pick scene.json 410 80 replay.json
+```
+
+`patch.json` 示例：
+
+```json
+{"revision":0,"ops":[{"op":"set","id":"player","changes":{"velocity":[50,0,0]}}]}
+```
+
+`replay.json` 示例：
+
+```json
+[{"ticks":60,"right":1,"forward":0}]
+```
+
+从初始位置 (120,80) 出发，1 秒后应在 (410,80) 拾取到 `player`。
+`preview` 仅返回候选场景；`apply` 按顺序执行整批操作，成功时只增加一次 revision。
+`add` 提供 `entity`，`remove` 提供 `id`，`set` 提供 `id` 和 `changes`。
+保存通过同目录 `.lock` 和临时文件替换协调写入者。不要在写入期间删除锁文件。
+`capture` 只写新 PNG。`pick` 使用几何测试，球体边缘可能与离散三角网格相差少量像素。
+
+## 独立包与基准
+
+```sh
+cmake --install build --config Release --component Game --prefix out/Harbor
+```
+
+运行 `out/Harbor/player`（Windows 为 `player.exe`），`--smoke` 隐藏窗口运行一帧后退出。
+换场景时重新配置 `-DHANIYA_SCENE=场景绝对路径`，重新构建并安装到新目录。
+整个目录一起分发，包括 `scene.json` 与 `licenses`；不需要编辑器、Python 或 AI 服务。
+目前只打包单场景，不做资产烘焙、签名、商店集成或跨平台交叉编译。
+
+`python Tools/Benchmark.py build/Release/haniya.exe` 测量 1k/10k/50k 移动对象各 1200 次
+固定步更新的中位数与 P95，Linux 改用 `build/haniya`。不含加载、渲染、碰撞或 GPU 时间，
+不能据此推算游戏帧率。
+
+## 模块约束与后续验收
+
+- `Engine`：版本化场景、事务、持久化与 60 Hz 模拟。无窗口依赖；回放直接逐步执行，
+  实时模式限制每帧最多追赶 8 步。当前只支持平移和速度，未实现刚体。
+- `Graphics`：raylib 是首个桌面后端。3D 使用 Y 向上、全尺寸 box 与按 X 直径的 sphere；
+  rect / disc 使用 960×540 左上原点像素坐标、中心定位、按列表顺序覆盖 3D。
+  颜色为 `#RRGGBB`。当前为基础明暗，非 PBR。
+- `Apps`：编辑器和命令共享场景操作，播放器不链接编辑器。`Tests` 覆盖并发保存、
+  回放、命令及视口拾取。跨平台验收使用 `.github/workflows/native.yml`。
+- 接下来以可玩的 2D / 3D 工程推进碰撞与空间查询、层级与预制体、资产导入、
+  游戏行为、动画、音频、UI、可编辑相机及灯光。仍需实现渲染批处理与诊断、
+  网络、导航、权限、完整构建发行，并按设计草案第 13 节做双平台实机验收。

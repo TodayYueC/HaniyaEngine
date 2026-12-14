@@ -1,0 +1,65 @@
+cmake_minimum_required(VERSION 3.24)
+project(Haniya VERSION 0.1.0 LANGUAGES C CXX)
+
+include(CTest)
+include(FetchContent)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(json
+  URL https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0
+  URL_HASH SHA256=4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187)
+FetchContent_Declare(raylib
+  URL https://codeload.github.com/raysan5/raylib/tar.gz/refs/tags/5.5
+  URL_HASH SHA256=aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e)
+FetchContent_MakeAvailable(json raylib)
+
+if(MSVC)
+  add_compile_options(/utf-8 /W4 /permissive- /MP)
+else()
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+add_library(haniya_core Engine/Scene.cpp Engine/Simulation.cpp)
+target_include_directories(haniya_core PUBLIC ${PROJECT_SOURCE_DIR})
+target_compile_features(haniya_core PUBLIC cxx_std_20)
+target_link_libraries(haniya_core PUBLIC nlohmann_json::nlohmann_json)
+add_library(haniya_graphics Graphics/Viewport.cpp)
+target_link_libraries(haniya_graphics PUBLIC haniya_core raylib)
+
+add_executable(player Apps/Player.cpp)
+add_executable(haniya Apps/Command.cpp Apps/Editor.cpp)
+target_link_libraries(player PRIVATE haniya_graphics)
+target_link_libraries(haniya PRIVATE haniya_graphics)
+
+set(HANIYA_SCENE "${PROJECT_SOURCE_DIR}/Samples/Harbor.json" CACHE FILEPATH "Scene for the standalone player")
+find_package(Python3 3.9 COMPONENTS Interpreter REQUIRED)
+set(notices "${PROJECT_BINARY_DIR}/raylib-external.txt")
+add_custom_command(OUTPUT "${notices}" COMMAND Python3::Interpreter
+  "${PROJECT_SOURCE_DIR}/Tools/Notices.py" "${raylib_SOURCE_DIR}/src/external" "${notices}"
+  DEPENDS Tools/Notices.py CMakeLists.txt VERBATIM)
+add_custom_target(notices_file DEPENDS "${notices}")
+add_dependencies(player notices_file)
+install(TARGETS player RUNTIME DESTINATION . COMPONENT Game)
+install(FILES "${HANIYA_SCENE}" DESTINATION . RENAME scene.json COMPONENT Game)
+install(FILES LICENSE ThirdParty.md "${notices}" DESTINATION licenses COMPONENT Game)
+install(FILES "${json_SOURCE_DIR}/LICENSE.MIT" DESTINATION licenses RENAME json.txt COMPONENT Game)
+install(FILES "${raylib_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME raylib.txt COMPONENT Game)
+install(FILES "${raylib_SOURCE_DIR}/src/external/glfw/LICENSE.md" DESTINATION licenses RENAME glfw.txt COMPONENT Game)
+
+if(BUILD_TESTING)
+  foreach(suite Scene Simulation)
+    add_executable(${suite}Tests Tests/${suite}Tests.cpp)
+    target_link_libraries(${suite}Tests PRIVATE haniya_core)
+    add_test(NAME ${suite} COMMAND ${suite}Tests)
+  endforeach()
+  add_test(NAME Agent COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
+    $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json)
+  option(HANIYA_GRAPHICS_TESTS "Test GPU readback and picking on a desktop" OFF)
+  if(HANIYA_GRAPHICS_TESTS)
+    add_test(NAME Graphics COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
+      $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json --graphics)
+  endif()
+endif()

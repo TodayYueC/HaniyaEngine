@@ -1,0 +1,26 @@
+name: Native
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libxinerama-dev libxcursor-dev xvfb xauth
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHANIYA_GRAPHICS_TESTS=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
+      - run: cmake --build build --config Release --parallel 4
+      - run: cmake --install build --config Release --component Game --prefix out/Harbor
+      - if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a ctest --test-dir build -C Release --output-on-failure
+          xvfb-run -a ./out/Harbor/player --smoke
+      - if: runner.os == 'Windows'
+        run: ctest --test-dir build -C Release --output-on-failure

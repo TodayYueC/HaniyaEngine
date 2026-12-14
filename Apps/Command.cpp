@@ -1,0 +1,143 @@
+#include "Window.hpp"
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+
+namespace haniya {
+void edit(const std::filesystem::path& file);
+}
+
+namespace {
+using namespace haniya;
+using Json = nlohmann::json;
+
+Json describe() {
+    return {
+        {"version", 1}, {"viewport", {width, height}}, {"tickHz", 60},
+        {"commands", {"init scene", "inspect scene", "preview scene patch", "apply scene patch",
+                      "simulate scene replay", "capture scene image.png [replay]",
+                      "pick scene x y [replay]", "bench scene ticks", "edit scene"}},
+        {"kinds", {"box", "sphere", "rect", "disc"}},
+        {"coordinates", "3D: Y up; 2D: pixel center from top left; size: full extents; velocity: units/s"},
+        {"scene", Json::parse(R"({"version":1,"revision":0,"entities":[{"id":"player","kind":"disc","position":[120,80,0],"size":[24,24,1],"color":"#67D9CE"}]})")},
+        {"patch", Json::parse(R"({"revision":0,"ops":[{"op":"set","id":"player","changes":{"velocity":[50,0,0]}}]})")},
+        {"operations", {"add: entity", "remove: id", "set: id, changes"}},
+        {"replay", Json::parse(R"([{"ticks":60,"right":1,"forward":0}])")},
+        {"input", "axes [-1,1] control entity 'player'; maximum 36000 ticks"}
+    };
+}
+
+Json readJson(const char* file) {
+    std::ifstream stream(file);
+    if (!stream) throw std::runtime_error(std::string("cannot open ") + file);
+    return Json::parse(stream);
+}
+
+int integer(std::string_view text, int limit) {
+    int value = 0;
+    auto end = text.data() + text.size();
+    auto result = std::from_chars(text.data(), end, value);
+    if (result.ec != std::errc{} || result.ptr != end || value < 0 || value >= limit)
+        throw std::invalid_argument("expected integer in [0," + std::to_string(limit) + ")");
+    return value;
+}
+
+void replay(Simulation& sim, const Json& sequence) {
+    if (!sequence.is_array()) throw std::invalid_argument("expected replay array");
+    for (const auto& action : sequence) {
+        if (!action.is_object() || action.size() != 3 || !action.at("ticks").is_number_integer()
+            || !action.at("right").is_number() || !action.at("forward").is_number())
+            throw std::invalid_argument("expected ticks, right, forward");
+        const Input input{action.at("right").get<float>(), action.at("forward").get<float>()};
+        if (action.at("ticks") < 1 || action.at("ticks") > 36000 - sim.ticks()
+            || std::abs(input.right) > 1 || std::abs(input.forward) > 1)
+            throw std::invalid_argument("invalid replay duration or axis");
+        for (int i = action.at("ticks").get<int>(); i > 0; --i) sim.step(input);
+    }
+}
+
+Json benchmark(Simulation& sim, int ticks) {
+    using Clock = std::chrono::steady_clock;
+    if (!ticks) throw std::invalid_argument("ticks must be positive");
+    std::vector<double> samples;
+    samples.reserve(ticks);
+    for (int i = 0; i < ticks; ++i) {
+        const auto start = Clock::now();
+        sim.step();
+        samples.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());
+    }
+    std::sort(samples.begin(), samples.end());
+    return {{"ticks", ticks}, {"entities", sim.world().entities.size()},
+            {"simulation_us_p50", samples[ticks / 2]}, {"simulation_us_p95", samples[ticks * 95 / 100]}};
+}
+
+void capture(const Scene& scene, const char* path) {
+    if (std::filesystem::path(path).extension() != ".png" || std::filesystem::exists(path))
+        throw std::invalid_argument("choose a new .png output path");
+    const auto target = LoadRenderTexture(width, height);
+    if (!IsRenderTextureValid(target)) throw std::runtime_error("render target unavailable");
+    BeginTextureMode(target);
+    drawScene(scene, defaultCamera(), width, height);
+    EndTextureMode();
+    Image image = LoadImageFromTexture(target.texture);
+    UnloadRenderTexture(target);
+    if (!IsImageValid(image)) throw std::runtime_error("GPU readback failed");
+    ImageFlipVertical(&image);
+    const bool ok = ExportImage(image, path);
+    UnloadImage(image);
+    if (!ok) throw std::runtime_error("PNG export failed");
+}
+
+Json run(int argc, char** argv) {
+    const std::string_view cmd = argc > 1 ? argv[1] : "describe";
+    if (cmd == "describe" && argc <= 2) return describe();
+    if (argc < 3) throw std::invalid_argument("missing scene path");
+    const std::filesystem::path path(argv[2]);
+    if (cmd == "init" && argc == 3) {
+        const auto scene = parseScene(describe().at("scene"));
+        save(path, scene);
+        return serialize(scene);
+    }
+    if (cmd == "edit" && argc == 3) edit(path);
+    auto scene = load(path);
+    if ((cmd == "inspect" || cmd == "edit") && argc == 3) return serialize(scene);
+    if ((cmd == "apply" || cmd == "preview") && argc == 4) {
+        auto next = haniya::apply(scene, readJson(argv[3]));
+        if (cmd == "apply") save(path, next, scene.revision);
+        return serialize(next);
+    }
+    Simulation sim(std::move(scene));
+    if (cmd == "bench" && argc == 4) return benchmark(sim, integer(argv[3], 36001));
+    if (cmd == "simulate" && argc == 4) {
+        replay(sim, readJson(argv[3]));
+        return {{"ticks", sim.ticks()}, {"scene", serialize(sim.world())}};
+    }
+    if (cmd == "capture" && (argc == 4 || argc == 5)) {
+        if (argc == 5) replay(sim, readJson(argv[4]));
+        Window window("Capture", true);
+        capture(sim.world(), argv[3]);
+        return {{"image", argv[3]}, {"ticks", sim.ticks()}, {"revision", sim.world().revision}};
+    }
+    if (cmd == "pick" && (argc == 5 || argc == 6)) {
+        const Vector2 pixel{float(integer(argv[3], width)), float(integer(argv[4], height))};
+        if (argc == 6) replay(sim, readJson(argv[5]));
+        Window window("Pick", true);
+        auto id = pick(sim.world(), defaultCamera(), width, height, pixel);
+        return {{"id", id.empty() ? Json(nullptr) : Json(id)}, {"ticks", sim.ticks()},
+                {"revision", sim.world().revision}};
+    }
+    throw std::invalid_argument("unknown command or wrong argument count");
+}
+}
+
+int main(int argc, char** argv) try {
+    std::cout << Json{{"ok", true}, {"result", run(argc, argv)}}.dump() << '\n';
+    return 0;
+} catch (const std::exception& error) {
+    std::cout << Json{{"ok", false}, {"error", error.what()}, {"help", "haniya describe"}}
+        .dump(-1, ' ', false, Json::error_handler_t::replace) << '\n';
+    return 1;
+}

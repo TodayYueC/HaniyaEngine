@@ -1,0 +1,40 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace haniya {
+
+using Vec3 = std::array<float, 3>;
+
+struct Entity {
+    std::string id;
+    std::string kind;
+    Vec3 position{};
+    Vec3 size{};
+    Vec3 velocity{};
+    std::string color;
+};
+
+struct Scene {
+    std::uint64_t revision{};
+    std::vector<Entity> entities;
+};
+
+Scene parseScene(const nlohmann::json& document);
+nlohmann::json serialize(const Scene& scene);
+// Applies all operations in order, advancing the revision once on success.
+Scene apply(const Scene& scene, const nlohmann::json& patch);
+Scene load(const std::filesystem::path& path);
+// Create only, or replace an existing matching revision with a newer one.
+// Writers coordinate through a persistent sibling .lock file.
+void save(const std::filesystem::path& path, const Scene& scene,
+          std::optional<std::uint64_t> expected = std::nullopt);
+
+} // namespace haniya

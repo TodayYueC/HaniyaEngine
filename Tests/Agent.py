@@ -1,0 +1,47 @@
+"""Black-box contract tests. Run with --graphics on a desktop or under Xvfb."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+def call(*args, ok=True):
+    result = subprocess.run([sys.argv[1], *args], capture_output=True, timeout=15)
+    response = json.loads(result.stdout)
+    if result.returncode != int(not ok) or response["ok"] != ok:
+        raise RuntimeError((args, response, result.stderr))
+    return response["result" if ok else "error"]
+
+
+with TemporaryDirectory() as folder:
+    scene = Path(folder) / "scene.json"
+    patch = Path(folder) / "patch.json"
+    replay = Path(folder) / "replay.json"
+    spec = call("describe")
+    original = call("init", scene)
+    call("init", scene, ok=False)
+    patch.write_text(json.dumps(spec["patch"]))
+    preview = call("preview", scene, patch)
+    assert call("inspect", scene) == original
+    assert call("apply", scene, patch) == preview
+    assert "conflict" in call("apply", scene, patch, ok=False)
+    replay.write_text(json.dumps(spec["replay"]))
+    result = call("simulate", scene, replay)
+    assert result["ticks"] == 60
+    assert abs(result["scene"]["entities"][0]["position"][0] - 410) < .001
+    assert call("inspect", scene) == preview
+    replay.write_text('[{"ticks":-1,"right":0,"forward":0}]')
+    call("simulate", scene, replay, ok=False)
+    assert call("bench", sys.argv[2], "100")["ticks"] == 100
+    if "--graphics" in sys.argv:
+        sample = sys.argv[2]
+        image = Path(folder) / "frame.png"
+        call("capture", sample, image)
+        png = image.read_bytes()
+        assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 4000
+        assert call("pick", sample, "501", "266")["id"] == "player"
+        assert call("pick", sample, "80", "75")["id"] == "charge"
+        assert call("pick", sample, "1", "1")["id"] is None
+        replay.write_text(json.dumps(spec["replay"]))
+        assert call("pick", scene, "410", "80", replay)["id"] == "player"

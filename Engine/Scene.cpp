@@ -1,0 +1,294 @@
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
+#include "Scene.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <initializer_list>
+#include <limits>
+#include <stdexcept>
+#include <string_view>
+#include <system_error>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace haniya {
+namespace {
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+
+void require(bool valid, const std::string& message) {
+    if (!valid) throw std::invalid_argument(message);
+}
+
+void fields(const Json& value, const std::string& where,
+            std::initializer_list<std::string_view> allowed) {
+    require(value.is_object(), where + " must be an object");
+    for (const auto& [key, item] : value.items()) {
+        require(std::find(allowed.begin(), allowed.end(), key) != allowed.end(),
+                where + ": unknown field " + key);
+    }
+}
+
+const Json& field(const Json& value, const char* key, const std::string& where) {
+    require(value.contains(key), where + ": missing " + key);
+    return value.at(key);
+}
+
+std::string text(const Json& value, const char* key, const std::string& where) {
+    const auto& item = field(value, key, where);
+    require(item.is_string(), where + "." + key + " must be a string");
+    auto result = item.get<std::string>();
+    require(result.find_first_not_of(" \t\r\n") != std::string::npos,
+            where + "." + key + " must not be blank");
+    return result;
+}
+
+std::uint64_t integer(const Json& value, const char* key, const std::string& where) {
+    const auto& item = field(value, key, where);
+    require(item.is_number_unsigned() ||
+            (item.is_number_integer() && item.get<std::int64_t>() >= 0),
+            where + "." + key + " must be a nonnegative integer");
+    return item.get<std::uint64_t>();
+}
+
+Vec3 vector3(const Json& value, const std::string& where) {
+    require(value.is_array() && value.size() == 3, where + " must have three components");
+    Vec3 result{};
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        require(value[i].is_number(), where + " must contain numbers");
+        const double n = value[i].get<double>();
+        require(std::isfinite(n) && std::abs(n) <= std::numeric_limits<float>::max(),
+                where + " component outside finite float range");
+        result[i] = static_cast<float>(n);
+    }
+    return result;
+}
+
+Entity entity(const Json& value, const std::string& where) {
+    fields(value, where, {"id", "kind", "position", "size", "velocity", "color"});
+    Entity e;
+    e.id = text(value, "id", where);
+    e.kind = text(value, "kind", where);
+    require(e.kind == "box" || e.kind == "sphere" || e.kind == "rect" || e.kind == "disc",
+            where + ": invalid kind " + e.kind);
+    e.position = vector3(field(value, "position", where), where + ".position");
+    e.size = vector3(field(value, "size", where), where + ".size");
+    for (float size : e.size) require(size > 0, where + ".size must be positive");
+    if (value.contains("velocity")) e.velocity = vector3(value.at("velocity"), where + ".velocity");
+    e.color = text(value, "color", where);
+    require(e.color.size() == 7 && e.color[0] == '#' &&
+            e.color.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos,
+            where + ".color must be #RRGGBB");
+    return e;
+}
+
+Json encode(const Entity& e) {
+    return {{"id", e.id}, {"kind", e.kind}, {"position", e.position},
+            {"size", e.size}, {"velocity", e.velocity}, {"color", e.color}};
+}
+
+// Lock a stable name: locking the scene itself would lose exclusion on rename.
+class WriteLock {
+#ifdef _WIN32
+    HANDLE handle;
+#else
+    int fd;
+#endif
+public:
+    explicit WriteLock(fs::path path) {
+        path += ".lock";
+#ifdef _WIN32
+        handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE)
+            throw std::system_error(GetLastError(), std::system_category(), "open scene lock");
+        OVERLAPPED offset{};
+        if (!LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset)) {
+            const auto error = GetLastError();
+            CloseHandle(handle);
+            throw std::system_error(error, std::system_category(), "lock scene");
+        }
+#else
+        fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+        if (fd < 0) throw std::system_error(errno, std::generic_category(), "open scene lock");
+        if (::flock(fd, LOCK_EX) != 0) {
+            const int error = errno;
+            ::close(fd);
+            throw std::system_error(error, std::generic_category(), "lock scene");
+        }
+#endif
+    }
+    WriteLock(const WriteLock&) = delete;
+    WriteLock& operator=(const WriteLock&) = delete;
+    ~WriteLock() {
+#ifdef _WIN32
+        OVERLAPPED offset{};
+        UnlockFileEx(handle, 0, 1, 0, &offset);
+        CloseHandle(handle);
+#else
+        ::close(fd);
+#endif
+    }
+};
+
+void publish(const fs::path& path, const std::string& bytes, bool replace) {
+    auto temp = path;
+#ifdef _WIN32
+    temp += ".tmp." + std::to_string(GetCurrentProcessId());
+    std::FILE* file = nullptr;
+    const auto error = _wfopen_s(&file, temp.c_str(), L"wbx");
+    if (error) throw std::system_error(error, std::generic_category(), "create temporary scene");
+#else
+    temp += ".tmp." + std::to_string(::getpid());
+    auto* file = std::fopen(temp.c_str(), "wbx");
+    if (!file) throw std::system_error(errno, std::generic_category(), "create temporary scene");
+#endif
+    try {
+        const auto written = std::fwrite(bytes.data(), 1, bytes.size(), file);
+        if (std::fclose(file) != 0 || written != bytes.size())
+            throw std::runtime_error("failed writing temporary scene");
+#ifdef _WIN32
+        if (!MoveFileExW(temp.c_str(), path.c_str(), replace ? MOVEFILE_REPLACE_EXISTING : 0))
+            throw std::system_error(GetLastError(), std::system_category(), "publish scene");
+#else
+        if (replace) {
+            fs::rename(temp, path);
+        } else {
+            fs::create_hard_link(temp, path);
+            std::error_code ignored;
+            fs::remove(temp, ignored);
+        }
+#endif
+    } catch (...) {
+        std::error_code ignored;
+        fs::remove(temp, ignored);
+        throw;
+    }
+}
+} // namespace
+
+Scene parseScene(const Json& document) {
+    fields(document, "scene", {"version", "revision", "entities"});
+    require(integer(document, "version", "scene") == 1, "unsupported scene version");
+    Scene result;
+    result.revision = integer(document, "revision", "scene");
+    const auto& items = field(document, "entities", "scene");
+    require(items.is_array(), "scene.entities must be an array");
+    std::unordered_set<std::string> ids;
+    result.entities.reserve(items.size());
+    for (const auto& item : items) {
+        auto e = entity(item, "entities[" + std::to_string(result.entities.size()) + "]");
+        require(ids.insert(e.id).second, "duplicate entity id: " + e.id);
+        result.entities.push_back(std::move(e));
+    }
+    return result;
+}
+
+Json serialize(const Scene& scene) {
+    Json items = Json::array();
+    std::unordered_set<std::string> ids;
+    for (const auto& e : scene.entities) {
+        require(ids.insert(e.id).second, "duplicate entity id: " + e.id);
+        items.push_back(encode(e));
+        entity(items.back(), "entity " + e.id);
+    }
+    return {{"version", 1}, {"revision", scene.revision}, {"entities", std::move(items)}};
+}
+
+Scene apply(const Scene& scene, const Json& patch) {
+    fields(patch, "patch", {"revision", "ops"});
+    if (integer(patch, "revision", "patch") != scene.revision)
+        throw std::runtime_error("patch revision conflict");
+    const auto& ops = field(patch, "ops", "patch");
+    require(ops.is_array() && !ops.empty(), "patch.ops must be a nonempty array");
+    if (scene.revision == std::numeric_limits<std::uint64_t>::max())
+        throw std::overflow_error("scene revision exhausted");
+
+    Scene result = scene;
+    std::unordered_map<std::string, std::size_t> indices;
+    auto& entities = result.entities;
+    for (std::size_t i = 0; i < entities.size(); ++i) {
+        const auto& e = entities[i];
+        entity(encode(e), "entity " + e.id);
+        require(indices.emplace(e.id, i).second, "duplicate entity id: " + e.id);
+    }
+    for (std::size_t i = 0; i < ops.size(); ++i) {
+        const auto& op = ops[i];
+        const auto where = "ops[" + std::to_string(i) + "]";
+        const auto action = text(op, "op", where);
+        if (action == "add") {
+            fields(op, where, {"op", "entity"});
+            auto e = entity(field(op, "entity", where), where + ".entity");
+            require(indices.emplace(e.id, entities.size()).second, where + ": duplicate id " + e.id);
+            entities.push_back(std::move(e));
+            continue;
+        }
+        require(action == "remove" || action == "set", where + ": unknown operation " + action);
+        const auto id = text(op, "id", where);
+        const auto it = indices.find(id);
+        require(it != indices.end(), where + ": unknown entity " + id);
+        auto& target = entities[it->second];
+        if (action == "remove") {
+            fields(op, where, {"op", "id"});
+            target.id.clear(); // Tombstone; compact once to preserve order.
+            indices.erase(it);
+        } else {
+            fields(op, where, {"op", "id", "changes"});
+            const auto& changes = field(op, "changes", where);
+            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color"});
+            require(!changes.empty(), where + ".changes must not be empty");
+            auto updated = encode(target);
+            updated.update(changes);
+            target = entity(updated, where + ".changes");
+        }
+    }
+    std::erase_if(entities, [](const Entity& e) { return e.id.empty(); });
+    ++result.revision;
+    return result;
+}
+
+Scene load(const fs::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("cannot open scene for reading");
+    input.exceptions(std::ios::badbit);
+    std::vector<std::unordered_set<std::string>> keys;
+    auto uniqueKeys = [&](int, Json::parse_event_t event, Json& value) {
+        if (event == Json::parse_event_t::object_start) keys.emplace_back();
+        if (event == Json::parse_event_t::object_end) keys.pop_back();
+        if (event == Json::parse_event_t::key) {
+            const auto& key = value.get_ref<const std::string&>();
+            require(keys.back().insert(key).second, "duplicate JSON key: " + key);
+        }
+        return true;
+    };
+    return parseScene(Json::parse(input, uniqueKeys));
+}
+
+void save(const fs::path& path, const Scene& scene, std::optional<std::uint64_t> expected) {
+    require(path.has_filename(), "missing scene filename");
+    if (expected) require(scene.revision > *expected, "new scene revision must advance");
+    const auto bytes = serialize(scene).dump(2) + "\n";
+    WriteLock lock(path);
+    if (expected) {
+        if (load(path).revision != *expected) throw std::runtime_error("save revision conflict");
+    } else if (fs::exists(path)) {
+        throw std::runtime_error("scene already exists");
+    }
+    publish(path, bytes, expected.has_value());
+}
+
+} // namespace haniya
