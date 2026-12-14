@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 F05。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 F06。**
+
+- **F05 已通过 Windows 工作区验证** [v1 兼容入口](Contracts/V1.md)与 CLI 对照通过，五场景、五回放、脚本摘要和错误字段均已检查。完整回归 30/30。两条命令路径目前仍共享 v1 核心。
 
 - **F04 已通过 Windows 工作区验证** [公共值类型](Contracts/Base.md)支持四种独立 ID、带代次句柄、Tick、错误字段输出和只读字节切片。非法字符、零 ID、跨类型比较、溢出与越界已测。独立 2/2，完整 29/29。
 

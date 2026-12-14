@@ -145,6 +145,10 @@ foreach(component Editor Game)
 endforeach()
 
 if(BUILD_TESTING)
+  add_executable(haniya_v1 Compatibility/V1/Read.cpp)
+  target_link_libraries(haniya_v1 PRIVATE haniya_core)
+  add_test(NAME V1Compatibility COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/Tests/CompareV1.py" $<TARGET_FILE:haniya_v1> $<TARGET_FILE:haniya>)
   add_executable(ProjectsTests Tests/ProjectsTests.cpp)
   target_link_libraries(ProjectsTests PRIVATE haniya_operations)
   add_test(NAME Projects COMMAND ProjectsTests "${PROJECT_SOURCE_DIR}/Samples")
