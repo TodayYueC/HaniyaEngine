@@ -1,4 +1,5 @@
 #include "Window.hpp"
+#include "Observation.hpp"
 #include "Engine/Replay.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -20,7 +21,9 @@ Json describe() {
         {"version", 1}, {"viewport", {width, height}}, {"tickHz", 60},
         {"commands", {"init scene", "inspect scene", "world scene", "preview scene patch", "apply scene patch",
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
+                      "observe scene [mask.png|-] [replay]",
                       "pick scene x y [replay]", "bench scene ticks", "edit scene"}},
+        {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
         {"kinds", {"box", "sphere", "rect", "disc"}},
         {"trigger", "none, collect, finish or hazard. Stationary non-blocking zones test the player center. Collect all before finish; hazard loses. simulate returns game.events."},
         {"parent", "Optional same-dimension entity ID; null detaches. inspect returns local positions, world and simulate return flattened positions."},
@@ -78,23 +81,6 @@ Json gameState(const Simulation& sim) {
             {"required",goals.required()}, {"events",std::move(events)}};
 }
 
-void capture(const Simulation& sim, const char* path) {
-    if (std::filesystem::path(path).extension() != ".png" || std::filesystem::exists(path))
-        throw std::invalid_argument("choose a new .png output path");
-    const auto target = LoadRenderTexture(width, height);
-    if (!IsRenderTextureValid(target)) throw std::runtime_error("render target unavailable");
-    BeginTextureMode(target);
-    drawGame(sim, defaultCamera());
-    EndTextureMode();
-    Image image = LoadImageFromTexture(target.texture);
-    UnloadRenderTexture(target);
-    if (!IsImageValid(image)) throw std::runtime_error("GPU readback failed");
-    ImageFlipVertical(&image);
-    const bool ok = ExportImage(image, path);
-    UnloadImage(image);
-    if (!ok) throw std::runtime_error("PNG export failed");
-}
-
 Json run(int argc, char** argv) {
     const std::string_view cmd = argc > 1 ? argv[1] : "describe";
     if (cmd == "describe" && argc <= 2) return describe();
@@ -137,6 +123,11 @@ Json run(int argc, char** argv) {
         return {{"ticks", sim.ticks()}, {"scene", serialize(sim.world())}, {"contacts", contacts},
                 {"game",gameState(sim)}};
     }
+    if (cmd == "observe" && argc <= 5) {
+        if (argc == 5) replay(sim, readJson(argv[4]));
+        Window window("Observe", true);
+        return observe(sim, argc >= 4 && std::string_view(argv[3]) != "-" ? argv[3] : nullptr);
+    }
     if (cmd == "capture" && (argc == 4 || argc == 5)) {
         if (argc == 5) replay(sim, readJson(argv[4]));
         Window window("Capture", true);
@@ -145,10 +136,10 @@ Json run(int argc, char** argv) {
                 {"game",gameState(sim)}};
     }
     if (cmd == "pick" && (argc == 5 || argc == 6)) {
-        const Vector2 pixel{float(integer(argv[3], width)), float(integer(argv[4], height))};
+        const int x = integer(argv[3], width), y = integer(argv[4], height);
         if (argc == 6) replay(sim, readJson(argv[5]));
         Window window("Pick", true);
-        auto id = pick(sim.world(), defaultCamera(), width, height, pixel);
+        auto id = pixelId(sim, x, y);
         return {{"id", id.empty() ? Json(nullptr) : Json(id)}, {"ticks", sim.ticks()},
                 {"revision", sim.world().revision}};
     }

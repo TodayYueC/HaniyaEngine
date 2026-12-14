@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 namespace haniya {
 namespace {
@@ -77,7 +78,7 @@ void vertex(Vector3 p, Color c) {
     rlVertex3f(p.x, p.y, p.z);
 }
 
-void box(Vector3 center, Vector3 half, Color base) {
+void box(Vector3 center, Vector3 half, Color base, bool unlit) {
     constexpr Vector3 axes[] = {{1,0,0}, {0,1,0}, {0,0,1}};
     for (int i = 0; i < 3; ++i) {
         for (float sign : {-1.0f, 1.0f}) {
@@ -89,7 +90,7 @@ void box(Vector3 center, Vector3 half, Color base) {
             const auto b = Vector3Subtract(Vector3Add(face, u), v);
             const auto c = Vector3Add(Vector3Add(face, u), v);
             const auto d = Vector3Add(Vector3Subtract(face, u), v);
-            const Color tint = shade(base, light(n));
+            const Color tint = unlit ? base : shade(base, light(n));
             vertex(a, tint); vertex(b, tint); vertex(c, tint);
             vertex(a, tint); vertex(c, tint); vertex(d, tint);
         }
@@ -115,7 +116,7 @@ const auto& sphereSamples() {
     return samples;
 }
 
-void sphere(Vector3 center, float radius, Color base) {
+void sphere(Vector3 center, float radius, Color base, bool unlit) {
     struct Point { Vector3 p; Color color; };
     std::array<Point, slices> rings[2];
     auto emit = [](const Point& v) { vertex(v.p, v.color); };
@@ -125,7 +126,7 @@ void sphere(Vector3 center, float radius, Color base) {
         const auto& samples = sphereSamples()[j];
         for (int i = 0; i < slices; ++i) {
             const auto& s = samples[i];
-            row[i] = {Vector3Add(center, Vector3Scale(s.normal, radius)), shade(base, s)};
+            row[i] = {Vector3Add(center, Vector3Scale(s.normal, radius)), unlit ? base : shade(base, s)};
         }
         if (j == 0) continue;
         for (int i = 0; i < slices; ++i) {
@@ -223,19 +224,41 @@ Camera3D defaultCamera() {
     return {{9, 10, 13}, {0, 0, 0}, {0, 1, 0}, 42, CAMERA_PERSPECTIVE};
 }
 
-void drawScene(const Scene& scene, Camera3D camera, int width, int height, std::string_view selected) {
-    ClearBackground(backdrop);
+constexpr unsigned multiplier = 0x9e3779u;
+
+Color objectColor(std::size_t index) {
+    // Odd multiplication permutes 24-bit IDs without collisions; adjacent IDs look distinct.
+    const auto rgb = (static_cast<unsigned>(index) + 1u) * multiplier;
+    return GetColor((rgb << 8) | 255u);
+}
+
+unsigned objectCode(Color color) {
+    // Newton iteration doubles the number of valid low bits of the modular inverse.
+    constexpr unsigned inverse = [] {
+        unsigned x = 1;
+        for (int i = 0; i < 5; ++i) x *= 2u - multiplier*x;
+        return x;
+    }();
+    static_assert(multiplier * inverse == 1u);
+    const unsigned rgb = (unsigned(color.r) << 16) | (unsigned(color.g) << 8) | color.b;
+    return (rgb * inverse) & 0xffffffu;
+}
+
+static void render(const Scene& scene, Camera3D camera, int width, int height,
+                   std::string_view selected, bool ids) {
+    ClearBackground(ids ? BLACK : backdrop);
     if (width <= 0 || height <= 0) return;
-    DrawRectangleGradientV(0, 0, width, height, horizon, backdrop);
+    if (!ids) DrawRectangleGradientV(0, 0, width, height, horizon, backdrop);
     BeginMode3D(camera);
-    ground(scene);
+    if (!ids) ground(scene);
     rlBegin(RL_TRIANGLES);
-    for (const auto& e : scene.entities) {
+    for (std::size_t i = 0; i < scene.entities.size(); ++i) {
+        const auto& e = scene.entities[i];
         if (!solid(e)) continue;
-        Color base = parseColor(e.color);
+        Color base = ids ? objectColor(i) : parseColor(e.color);
         if (!selected.empty() && selected == e.id) base = ColorLerp(base, accent, 0.32f);
-        if (e.kind == "sphere") sphere(xyz(e.position), e.size[0]*0.5f, base);
-        else box(xyz(e.position), Vector3Scale(xyz(e.size), 0.5f), base);
+        if (e.kind == "sphere") sphere(xyz(e.position), e.size[0]*0.5f, base, ids);
+        else box(xyz(e.position), Vector3Scale(xyz(e.size), 0.5f), base, ids);
     }
     rlEnd();
     if (!selected.empty()) {
@@ -251,14 +274,24 @@ void drawScene(const Scene& scene, Camera3D camera, int width, int height, std::
         }
     }
     EndMode3D();
-    for (const auto& e : scene.entities) {
+    for (std::size_t i = 0; i < scene.entities.size(); ++i) {
+        const auto& e = scene.entities[i];
         if (!overlay(e)) continue;
         if (!selected.empty() && selected == e.id) {
             drawOverlay(e, backdrop, 4);
             drawOverlay(e, accent, 3);
         }
-        drawOverlay(e, parseColor(e.color), 0);
+        drawOverlay(e, ids ? objectColor(i) : parseColor(e.color), 0);
     }
+}
+
+void drawScene(const Scene& scene, Camera3D camera, int width, int height, std::string_view selected) {
+    render(scene, camera, width, height, selected, false);
+}
+
+void drawObjectIds(const Scene& scene, Camera3D camera, int width, int height) {
+    if (scene.entities.size() > 0xffffffu) throw std::length_error("object ID pass exceeds RGB24 capacity");
+    render(scene, camera, width, height, {}, true);
 }
 
 std::string pick(const Scene& scene, Camera3D camera, int width, int height, Vector2 pixel) {

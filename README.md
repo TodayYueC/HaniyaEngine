@@ -67,7 +67,24 @@ haniya pick scene.json 410 80 replay.json
 `preview` 仅返回候选场景；`apply` 按顺序执行整批操作，成功时只增加一次 revision。
 `add` 提供 `entity`，`remove` 提供 `id`，`set` 提供 `id` 和 `changes`。
 保存通过同目录 `.lock` 和临时文件替换协调写入者。不要在写入期间删除锁文件。
-`capture` 只写新 PNG。`pick` 使用几何测试，球体边缘可能与离散三角网格相差少量像素。
+`capture` 和 `observe` 仅创建新的 PNG，不覆盖已有文件。
+
+## GPU 场景感知
+
+```sh
+haniya observe Samples/Harbor.json harbor-ids.png
+haniya observe Samples/Switchback.json - Samples/Switchback.replay.json
+haniya pick Samples/Harbor.json 501 266
+```
+
+`observe scene [mask.png|-] [replay]` 在隐藏窗口中按实际网格、深度和 2D 绘制顺序
+渲染单采样对象 ID 图。省略输出路径或使用 `-` 仅返回 JSON。`objects` 中每项含
+`id`、世界坐标 `position`、图中 `rgb`、可见像素数 `pixels`、紧包围框
+`bounds=[左,上,宽,高]` 与保证落在对象上的 `sample=[x,y]`。完全遮挡或视口外
+均为零像素，后两项为 `null`。颜色按本帧列表分配，不是跨版本的对象标识。
+黑色代表背景；网格、投影、编辑器标记及玩法 HUD 不属于场景实体，不参与 ID 绘制。
+`capture` 则包含玩法 HUD。命令行 `pick` 使用相同的 ID 图，编辑器交互仍使用几何拾取，
+避免每次单击回读 GPU。ID 图最多支持 16,777,215 个对象，不作为运行时每帧开销。
 
 ## 场景层级
 

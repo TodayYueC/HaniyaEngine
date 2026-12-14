@@ -31,7 +31,7 @@ add_library(haniya_graphics Graphics/Viewport.cpp)
 target_link_libraries(haniya_graphics PUBLIC haniya_core raylib)
 
 add_executable(player Apps/Player.cpp)
-add_executable(haniya Apps/Command.cpp Apps/Editor.cpp)
+add_executable(haniya Apps/Command.cpp Apps/Editor.cpp Apps/Observation.cpp)
 target_link_libraries(player PRIVATE haniya_graphics)
 target_link_libraries(haniya PRIVATE haniya_graphics)
 

@@ -77,6 +77,32 @@ with TemporaryDirectory() as folder:
     call("simulate", scene, replay, ok=False)
     assert call("bench", sys.argv[2], "100")["ticks"] == 100
     if "--graphics" in sys.argv:
+        mask = Path(folder) / "ids.png"
+        observed = call("observe", sample, mask)
+        visible = {entry["id"]:entry for entry in observed["objects"]}
+        assert visible["charge"]["bounds"] == [31,70,108,10]
+        assert visible["charge"]["pixels"] == 1080
+        assert visible["meter"]["pixels"] == 146*18 - 1080
+        assert sum(e["pixels"] for e in visible.values()) + observed["backgroundPixels"] == 960*540
+        assert len({tuple(e["rgb"]) for e in visible.values()}) == len(visible)
+        px, py = visible["player"]["sample"]
+        assert call("pick", sample, str(px), str(py))["id"] == "player"
+        original_mask = mask.read_bytes()
+        call("capture", sample, mask, ok=False)
+        assert mask.read_bytes() == original_mask
+        after = call("observe", maze, "-", route)
+        assert after["ticks"] == 436 and after["objects"][-1]["bounds"] == [784,116,32,32]
+        # A nearer box hides a smaller one even when the smaller one is submitted last.
+        depth = Path(folder) / "depth.json"
+        outer = dict(id="outside",kind="box",position=[0,0,0],size=[4,4,4],color="#000000")
+        inner = dict(outer,id="inside",size=[1,1,1])
+        depth.write_text(json.dumps(dict(version=1,revision=0,entities=[outer,inner])))
+        front, back = call("observe", depth)["objects"]
+        assert front["pixels"] > 0 and back["pixels"] == 0
+        assert back["sample"] is None and back["bounds"] is None
+        cover = dict(outer,id="cover",kind="rect",position=[480,270,0],size=[960,540,1])
+        depth.write_text(json.dumps(dict(version=1,revision=0,entities=[cover,outer,inner])))
+        assert [e["pixels"] for e in call("observe", depth)["objects"]] == [960*540,0,0]
         assert call("capture", maze, Path(folder) / "win.png", route)["game"] == finished["game"]
         assert call("pick", maze, "800", "132", route)["id"] == "player"
         image = Path(folder) / "frame.png"
