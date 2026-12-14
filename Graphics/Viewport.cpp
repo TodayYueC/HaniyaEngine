@@ -220,8 +220,12 @@ double hitDepth(const Entity& e, Ray ray) {
 
 } // namespace
 
-Camera3D defaultCamera() {
-    return {{9, 10, 13}, {0, 0, 0}, {0, 1, 0}, 42, CAMERA_PERSPECTIVE};
+Camera3D viewCamera(const CameraRig& rig) {
+    const auto position = xyz(rig.position), target = xyz(rig.target);
+    const auto forward = Vector3Normalize(Vector3Subtract(target, position));
+    const auto up = std::abs(forward.y) > .99999f ? Vector3{0,0,-1} : Vector3{0,1,0};
+    return {position, target, up, rig.orthographic ? rig.span : rig.fov,
+            rig.orthographic ? CAMERA_ORTHOGRAPHIC : CAMERA_PERSPECTIVE};
 }
 
 constexpr unsigned multiplier = 0x9e3779u;

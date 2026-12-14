@@ -78,6 +78,30 @@ Vec3 vector3(const Json& value, const std::string& where) {
     return result;
 }
 
+CameraRig parseCamera(const Json& value) {
+    fields(value, "camera", {"position","target","projection","fov","span","follow"});
+    CameraRig rig;
+    if (value.contains("position")) rig.position = vector3(value.at("position"), "camera.position");
+    if (value.contains("target")) rig.target = vector3(value.at("target"), "camera.target");
+    if (value.contains("projection")) {
+        const auto mode = text(value, "projection", "camera");
+        require(mode == "perspective" || mode == "orthographic", "invalid camera.projection");
+        rig.orthographic = mode == "orthographic";
+    }
+    if (value.contains("follow") && !value.at("follow").is_null())
+        rig.follow = text(value, "follow", "camera");
+    auto number = [&](const char* key, float& result, double low, double high) {
+        if (!value.contains(key)) return;
+        const auto& v = value.at(key);
+        require(v.is_number() && v.get<double>() >= low && v.get<double>() <= high,
+                std::string("camera.") + key + " out of range");
+        result = v.get<float>();
+    };
+    number("fov", rig.fov, 1, 175);
+    number("span", rig.span, 0.001, 1000000);
+    return rig;
+}
+
 Entity entity(const Json& value, const std::string& where) {
     fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent", "trigger"});
     Entity e;
@@ -206,10 +230,18 @@ void publish(const fs::path& path, const std::string& bytes, bool replace) {
 }
 } // namespace
 
+Json cameraJson(const CameraRig& rig) {
+    return {{"position",rig.position}, {"target",rig.target},
+            {"projection",rig.orthographic ? "orthographic" : "perspective"},
+            {"fov",rig.fov}, {"span",rig.span},
+            {"follow",rig.follow.empty() ? Json(nullptr) : Json(rig.follow)}};
+}
+
 Scene parseScene(const Json& document) {
-    fields(document, "scene", {"version", "revision", "entities"});
+    fields(document, "scene", {"version", "revision", "entities", "camera"});
     require(integer(document, "version", "scene") == 1, "unsupported scene version");
     Scene result;
+    if (document.contains("camera")) result.camera = parseCamera(document.at("camera"));
     result.revision = integer(document, "revision", "scene");
     const auto& items = field(document, "entities", "scene");
     require(items.is_array(), "scene.entities must be an array");
@@ -233,7 +265,8 @@ Json serialize(const Scene& scene) {
         items.push_back(encode(e));
         entity(items.back(), "entity " + e.id);
     }
-    return {{"version", 1}, {"revision", scene.revision}, {"entities", std::move(items)}};
+    return {{"version", 1}, {"revision", scene.revision}, {"entities", std::move(items)},
+            {"camera",cameraJson(scene.camera)}};
 }
 
 Scene apply(const Scene& scene, const Json& patch) {
@@ -257,6 +290,15 @@ Scene apply(const Scene& scene, const Json& patch) {
         const auto& op = ops[i];
         const auto where = "ops[" + std::to_string(i) + "]";
         const auto action = text(op, "op", where);
+        if (action == "camera") {
+            fields(op, where, {"op","changes"});
+            const auto& changes = field(op, "changes", where);
+            require(changes.is_object() && !changes.empty(), where + ": expected camera changes");
+            auto merged = cameraJson(result.camera);
+            merged.update(changes);
+            result.camera = parseCamera(merged);
+            continue;
+        }
         if (action == "add") {
             fields(op, where, {"op", "entity"});
             auto e = entity(field(op, "entity", where), where + ".entity");

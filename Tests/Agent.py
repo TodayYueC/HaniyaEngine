@@ -32,6 +32,21 @@ with TemporaryDirectory() as folder:
     assert abs(result["scene"]["entities"][0]["position"][0] - 410) < .001
     assert call("inspect", scene) == preview
     sample = Path(sys.argv[2])
+    tracking = Path(folder) / "tracking.json"
+    tracking.write_bytes(sample.read_bytes())
+    camera_patch = sample.with_name("Harbor.camera.json")
+    preview = call("preview", tracking, camera_patch)
+    assert call("apply", tracking, camera_patch) == preview
+    assert call("inspect", tracking)["camera"]["follow"] == "player"
+    simulation = call("simulate", tracking, replay)
+    resolved = simulation["scene"]["camera"]
+    assert resolved["follow"] is None and abs(resolved["target"][0] - 1.94) < .0001
+    assert abs(resolved["position"][0] + 5.06) < .0001
+    for bad in ({"follow":"meter"}, {"follow":"missing"}, {"projection":"invalid"},
+                {"span":0}, {"fov":180}, {"position":[0,0,0]}, {"roll":4}):
+        patch.write_text(json.dumps(dict(revision=1,ops=[dict(op="camera",changes=bad)])))
+        assert "camera" in call("apply", tracking, patch, ok=False)
+    assert call("inspect", tracking) == preview
     flat = call("world", sample)
     assert all("parent" not in e for e in flat["entities"])
     flat_file = Path(folder) / "flat.json"
@@ -77,6 +92,15 @@ with TemporaryDirectory() as folder:
     call("simulate", scene, replay, ok=False)
     assert call("bench", sys.argv[2], "100")["ticks"] == 100
     if "--graphics" in sys.argv:
+        replay.write_text(json.dumps(spec["replay"]))
+        frame = call("observe", tracking, "-", replay)
+        assert frame["camera"] == resolved
+        assert call("pick", tracking, "480", "270", replay)["id"] == "player"
+        assert call("pick", tracking, "80", "75", replay)["id"] == "charge"
+        assert next(e for e in frame["objects"] if e["id"] == "player")["pixels"] > 2000
+        patch.write_text(json.dumps({"revision":1,"ops":[{"op":"camera","changes":{"position":[0,10,0]}}]}))
+        call("apply", tracking, patch)
+        assert call("pick", tracking, "480", "270")["id"] == "player"
         mask = Path(folder) / "ids.png"
         observed = call("observe", sample, mask)
         visible = {entry["id"]:entry for entry in observed["objects"]}

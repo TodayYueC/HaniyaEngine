@@ -30,8 +30,8 @@ public:
         Target target;
         {
             Pass pass(target.texture);
-            if (ids) drawObjectIds(sim.world(), defaultCamera(), width, height);
-            else drawGame(sim, defaultCamera());
+            if (ids) drawObjectIds(sim.world(), viewCamera(sim.world().camera), width, height);
+            else drawGame(sim);
         }
         image_ = LoadImageFromTexture(target.texture.texture);
         if (!IsImageValid(image_)) throw std::runtime_error("GPU readback failed");
@@ -124,7 +124,7 @@ Json observe(const Simulation& sim, const char* maskPath) {
         objects.push_back(std::move(item));
     }
     Json report = {{"viewport",{width,height}}, {"revision",sim.world().revision},
-                   {"ticks",sim.ticks()}, {"backgroundPixels",stats[0].pixels},
+                   {"ticks",sim.ticks()}, {"camera",cameraJson(sim.world().camera)}, {"backgroundPixels",stats[0].pixels},
                    {"objects",std::move(objects)}, {"layer","scene"}};
     if (maskPath) {
         frame.save(maskPath);

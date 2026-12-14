@@ -1,5 +1,6 @@
 #include "Window.hpp"
 #include <algorithm>
+#include <cmath>
 #include <deque>
 
 namespace haniya {
@@ -36,12 +37,10 @@ void edit(const std::filesystem::path& file) {
     Scene view = worldSpace(current);
     auto diskRevision = current.revision;
     Window window("Haniya Studio");
-    const auto camera = defaultCamera();
     History undo, redo;
     std::optional<Simulation> play;
     std::string selected, status = "Ready";
-    auto change = [&](const nlohmann::json& changes) {
-        const nlohmann::json op = {{"op","set"}, {"id",selected}, {"changes",changes}};
+    auto transact = [&](const nlohmann::json& op) {
         auto next = haniya::apply(current, {{"revision",current.revision},
                                            {"ops",nlohmann::json::array({op})}});
         auto nextView = worldSpace(next);
@@ -51,6 +50,9 @@ void edit(const std::filesystem::path& file) {
         current = std::move(next);
         view = std::move(nextView);
         status = "Unsaved";
+    };
+    auto change = [&](const nlohmann::json& changes) {
+        transact({{"op","set"}, {"id",selected}, {"changes",changes}});
     };
     while (!WindowShouldClose()) {
         if (IsKeyPressed(KEY_SPACE)) {
@@ -64,10 +66,37 @@ void edit(const std::filesystem::path& file) {
             if (IsKeyPressed(KEY_R)) play.emplace(current);
             play->advance(GetFrameTime(), keyboard());
         } else try {
+            const auto camera = viewCamera(view.camera);
+            const float wheel = GetMouseWheelMove();
+            auto pressed = [](int k) { return IsKeyPressed(k) || IsKeyPressedRepeat(k); };
+            const int orbit = pressed(KEY_E) - pressed(KEY_Q);
             const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
             const bool click = IsMouseButtonPressed(MOUSE_LEFT_BUTTON);
             const bool attach = click && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT));
-            if (!selected.empty() && (attach || IsKeyPressed(KEY_U))) {
+            if (orbit || wheel || IsKeyPressed(KEY_O) || IsKeyPressed(KEY_HOME) || IsKeyPressed(KEY_F)) {
+                auto rig = current.camera;
+                if (IsKeyPressed(KEY_HOME)) {
+                    rig = {};
+                } else if (IsKeyPressed(KEY_F)) {
+                    if (selected.empty()) throw std::invalid_argument("Select a 3D object first");
+                    for (int a = 0; a < 3; ++a) rig.position[a] -= rig.target[a];
+                    rig.target = {};
+                    rig.follow = selected;
+                } else {
+                    if (IsKeyPressed(KEY_O)) rig.orthographic = !rig.orthographic;
+                    const float zoom = std::pow(.88f, wheel);
+                    if (rig.orthographic) rig.span = std::clamp(rig.span * zoom, .01f, 1000.f);
+                    const float scale = rig.orthographic ? 1.f : zoom;
+                    const float angle = orbit * .15f;
+                    const float x = rig.position[0] - rig.target[0];
+                    const float z = rig.position[2] - rig.target[2];
+                    rig.position[0] = rig.target[0] + scale*(x*std::cos(angle) + z*std::sin(angle));
+                    rig.position[1] = rig.target[1] + scale*(rig.position[1] - rig.target[1]);
+                    rig.position[2] = rig.target[2] + scale*(z*std::cos(angle) - x*std::sin(angle));
+                }
+                transact({{"op","camera"}, {"changes",cameraJson(rig)}});
+                status = rig.orthographic ? "Orthographic / unsaved" : "Perspective / unsaved";
+            } else if (!selected.empty() && (attach || IsKeyPressed(KEY_U))) {
                 auto parent = attach ? pick(view, camera, width, height, GetMousePosition()) : std::string{};
                 if (attach && parent.empty()) throw std::invalid_argument("Pick a parent or press U to detach");
                 Vec3 local{}, origin{};
@@ -121,11 +150,11 @@ void edit(const std::filesystem::path& file) {
         }
         BeginDrawing();
         if (play) {
-            drawGame(*play, camera);
+            drawGame(*play);
             if (!play->objectives().active())
                 DrawText("PLAY    WASD move    Space stop", 14, 14, 16, RAYWHITE);
         } else {
-            drawScene(view, camera, width, height, selected);
+            drawScene(view, viewCamera(view.camera), width, height, selected);
             overlay(current, selected, status);
         }
         EndDrawing();

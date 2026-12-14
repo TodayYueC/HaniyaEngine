@@ -86,6 +86,26 @@ haniya pick Samples/Harbor.json 501 266
 `capture` 则包含玩法 HUD。命令行 `pick` 使用相同的 ID 图，编辑器交互仍使用几何拾取，
 避免每次单击回读 GPU。ID 图最多支持 16,777,215 个对象，不作为运行时每帧开销。
 
+## 3D 相机
+
+`camera` 是场景顶层配置。默认透视相机 `position=[9,10,13]`，`target=[0,0,0]`，
+Y 轴向上，垂直俯视时用负 Z 为屏幕上方。`projection` 取 `perspective`（垂直
+`fov` 1–175 度）或 `orthographic`（垂直 `span` 0.001–1000000 世界单位）。
+`follow` 为 3D 实体 ID 时，位置和目标都相对该实体，碰撞和层级更新后再跟随。
+`follow:null` 表示绝对坐标。`inspect` 查看配置，`world`、`simulate` 和 `observe`
+返回求解后的相机。2D 物体仍用屏幕像素坐标，不随 3D 相机移动。
+
+编辑器中 Q/E 水平环绕，滚轮缩放，O 切换投影，F 跟随选中的 3D 对象，Home 恢复
+默认相机。这些操作会进入撤销历史，Ctrl+S 后写入场景。Agent 可用 `camera` 操作
+一次更新多个字段，见 `Samples/Harbor.camera.json`。在 Harbor 的副本上试用：
+
+```sh
+haniya preview harbor-copy.json Samples/Harbor.camera.json
+haniya apply harbor-copy.json Samples/Harbor.camera.json
+haniya capture harbor-copy.json tracking.png
+haniya pick harbor-copy.json 480 270
+```
+
 ## 场景层级
 
 `parent` 是同维度实体的 ID，缺省或 `null` 表示根节点。`position` 为相对父级的

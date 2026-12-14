@@ -23,8 +23,8 @@ inline Input keyboard() {
             float(IsKeyDown(KEY_W) - IsKeyDown(KEY_S))};
 }
 
-inline void drawGame(const Simulation& game, Camera3D camera) {
-    drawScene(game.world(), camera, width, height);
+inline void drawGame(const Simulation& game) {
+    drawScene(game.world(), viewCamera(game.world().camera), width, height);
     const auto& objectives = game.objectives();
     if (!objectives.active()) return;
     const auto outcome = objectives.outcome();

@@ -8,7 +8,7 @@
 
 namespace haniya {
 
-Camera3D defaultCamera();
+Camera3D viewCamera(const CameraRig& rig);
 
 // Call inside BeginDrawing or BeginTextureMode, with the active target's dimensions.
 void drawScene(const Scene& scene, Camera3D camera, int width, int height,

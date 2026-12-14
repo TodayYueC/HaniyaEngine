@@ -29,11 +29,22 @@ struct Entity {
     bool flat() const noexcept { return kind == "rect" || kind == "disc"; }
 };
 
+struct CameraRig {
+    Vec3 position{9,10,13};
+    Vec3 target{};
+    float fov = 42;
+    float span = 14;
+    bool orthographic = false;
+    std::string follow{};
+};
+
 struct Scene {
     std::uint64_t revision{};
     std::vector<Entity> entities;
+    CameraRig camera{};
 };
 
+nlohmann::json cameraJson(const CameraRig& camera);
 Scene parseScene(const nlohmann::json& document);
 nlohmann::json serialize(const Scene& scene);
 // Applies all operations in order, advancing the revision once on success.

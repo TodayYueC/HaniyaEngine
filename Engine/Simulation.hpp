@@ -26,6 +26,7 @@ public:
 
 private:
     std::vector<Follow> followers_;
+    std::optional<CameraBinding> camera_;
     Scene world_;
     CollisionWorld collision_;
     Objectives objectives_;

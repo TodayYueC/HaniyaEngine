@@ -83,18 +83,64 @@ std::vector<Node> resolve(const Scene& scene, std::vector<Follow>* followers) {
     }
     return nodes;
 }
+
+void validateCamera(const CameraRig& rig) {
+    if (!(rig.fov >= 1 && rig.fov <= 175 && rig.span >= .001f && rig.span <= 1000000))
+        throw std::invalid_argument("invalid camera fov or span");
+    double distance2 = 0;
+    for (int i = 0; i < 3; ++i) {
+        const double d = double(rig.position[i]) - rig.target[i];
+        distance2 += d*d;
+    }
+    if (!(distance2 >= 1e-8 && distance2 <= 1e30))
+        throw std::invalid_argument("camera position and target must define a finite, nonzero view");
 }
 
-void validateHierarchy(const Scene& scene) { resolve(scene, nullptr); }
+std::optional<CameraBinding> bindCamera(const Scene& scene, const std::vector<Node>& nodes) {
+    const auto& rig = scene.camera;
+    validateCamera(rig);
+    if (rig.follow.empty()) return std::nullopt;
+    for (std::size_t i = 0; i < scene.entities.size(); ++i) {
+        const auto& e = scene.entities[i];
+        if (e.id != rig.follow) continue;
+        if (e.flat()) throw std::invalid_argument("camera.follow must reference a 3D entity");
+        const auto& anchor = nodes.empty() ? e.position : nodes[i].position;
+        auto resolved = rig;
+        for (int a = 0; a < 3; ++a) {
+            resolved.position[a] += anchor[a];
+            resolved.target[a] += anchor[a];
+        }
+        validateCamera(resolved);
+        return CameraBinding{i,rig.position,rig.target};
+    }
+    throw std::invalid_argument("unknown camera.follow entity: " + rig.follow);
+}
+}
 
-Scene worldSpace(Scene scene, std::vector<Follow>* followers) {
+void validateHierarchy(const Scene& scene) { bindCamera(scene, resolve(scene, nullptr)); }
+
+void CameraBinding::update(Scene& world) const {
+    const auto& point = world.entities[anchor].position;
+    for (int a = 0; a < 3; ++a) {
+        world.camera.position[a] = point[a] + position[a];
+        world.camera.target[a] = point[a] + target[a];
+    }
+}
+
+Scene worldSpace(Scene scene, std::vector<Follow>* followers, std::optional<CameraBinding>* camera) {
     std::vector<Follow> ordered;
     const auto nodes = resolve(scene, followers ? &ordered : nullptr);
+    const auto binding = bindCamera(scene, nodes);
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         scene.entities[i].position = nodes[i].position;
         scene.entities[i].parent.clear();
     }
     if (followers) *followers = std::move(ordered);
+    if (binding) {
+        binding->update(scene);
+        scene.camera.follow.clear();
+    }
+    if (camera) *camera = binding;
     return scene;
 }
 }

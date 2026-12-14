@@ -31,7 +31,9 @@ Json describe() {
         {"coordinates", "3D: Y up; 2D: pixel center from top left; size: full extents; velocity: units/s"},
         {"scene", Json::parse(R"({"version":1,"revision":0,"entities":[{"id":"player","kind":"disc","position":[120,80,0],"size":[24,24,1],"color":"#67D9CE"}]})")},
         {"patch", Json::parse(R"({"revision":0,"ops":[{"op":"set","id":"player","changes":{"velocity":[50,0,0]}}]})")},
-        {"operations", {"add: entity", "remove: id", "set: id, changes"}},
+        {"operations", {"add: entity", "remove: id", "set: id, changes", "camera: changes"}},
+        {"camera",cameraJson(CameraRig{})},
+        {"cameraHelp","perspective fov 1..175 degrees, orthographic span 0.001..1000000 vertical units. With follow set, position and target are offsets from a 3D entity."},
         {"replay", Json::parse(R"([{"ticks":60,"right":1,"forward":0}])")},
         {"input", "axes [-1,1] control entity 'player'; maximum 36000 ticks"}
     };

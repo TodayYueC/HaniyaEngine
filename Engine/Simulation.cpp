@@ -6,7 +6,7 @@
 
 namespace haniya {
 Simulation::Simulation(Scene initial)
-    : world_(worldSpace(std::move(initial), &followers_)), collision_(world_),
+    : world_(worldSpace(std::move(initial), &followers_, &camera_)), collision_(world_),
       objectives_(world_), player_(world_.entities.size()) {
     std::vector<bool> inherited;
     if (!followers_.empty()) {
@@ -65,6 +65,7 @@ void Simulation::step(Input input) {
             child.position[a] = parent.position[a] + link.local[a];
         }
     }
+    if (camera_) camera_->update(world_);
     ++ticks_;
     if (objectives_.active()) objectives_.update(world_, player_, start, contacts_, ticks_);
 }

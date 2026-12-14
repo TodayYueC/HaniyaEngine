@@ -1,0 +1,15 @@
+{
+  "revision": 0,
+  "ops": [
+    {
+      "op": "camera",
+      "changes": {
+        "projection": "orthographic",
+        "span": 9,
+        "follow": "player",
+        "position": [-7, 8, 12],
+        "target": [0, 0, 0]
+      }
+    }
+  ]
+}

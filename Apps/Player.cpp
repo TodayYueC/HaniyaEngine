@@ -13,13 +13,12 @@ int main(int argc, char** argv) try {
     auto file = std::filesystem::path(GetApplicationDirectory()) / "scene.json";
     if (!smoke && argc == 2) file = std::filesystem::path(argv[1]);
     Simulation game(load(file));
-    const auto camera = defaultCamera();
     if (verify) {
         std::ifstream input(argv[2]);
         if (!input) throw std::runtime_error("cannot open replay");
         replay(game, nlohmann::json::parse(input));
         BeginDrawing();
-        drawGame(game, camera);
+        drawGame(game);
         EndDrawing();
         if (game.objectives().outcome() != Outcome::Won) {
             std::fprintf(stderr, "Replay did not win the installed scene\n");
@@ -32,7 +31,7 @@ int main(int argc, char** argv) try {
         if (IsKeyPressed(KEY_R)) game = Simulation(load(file));
         game.advance(smoke ? tickSeconds : GetFrameTime(), keyboard());
         BeginDrawing();
-        drawGame(game, camera);
+        drawGame(game);
         EndDrawing();
     } while (!smoke && !WindowShouldClose());
     return 0;
