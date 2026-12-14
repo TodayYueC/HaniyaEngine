@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 F04。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 F05。**
+
+- **F04 已通过 Windows 工作区验证** [公共值类型](Contracts/Base.md)支持四种独立 ID、带代次句柄、Tick、错误字段输出和只读字节切片。非法字符、零 ID、跨类型比较、溢出与越界已测。独立 2/2，完整 29/29。
 
 - **F03 已通过 Windows 工作区验证** [导出测试](../Tests/Export.py)现生成嵌套、重复引用的 glTF 缓冲区，对照颜色及 ID、解包回放、缺失、截断、越界、损坏与原包保护。纯归档和图形两种路径通过，完整回归 29/29。
 

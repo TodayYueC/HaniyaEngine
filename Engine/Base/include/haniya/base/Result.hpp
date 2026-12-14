@@ -1,0 +1,34 @@
+#pragma once
+#include <string>
+#include <string_view>
+#include <variant>
+
+namespace haniya::base {
+enum class ErrorCode { InvalidId, OutOfRange, StaleHandle, Exhausted, Unknown };
+
+constexpr std::string_view codeName(ErrorCode code) noexcept {
+    switch (code) {
+    case ErrorCode::InvalidId: return "id.invalid";
+    case ErrorCode::OutOfRange: return "range.invalid";
+    case ErrorCode::StaleHandle: return "handle.stale";
+    case ErrorCode::Exhausted: return "counter.exhausted";
+    default: return "unknown";
+    }
+}
+
+struct Error {
+    ErrorCode code;
+    std::string path;
+    std::string message;
+};
+
+// The boundary adapter chooses its wire format. No JSON library crosses this API.
+template<class Sink>
+void writeError(const Error& error, Sink&& put) {
+    put("code", codeName(error.code));
+    put("path", std::string_view(error.path));
+    put("message", std::string_view(error.message));
+}
+
+template<class T> using Result = std::variant<T, Error>;
+}
