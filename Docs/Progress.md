@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D02。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D03。**
+
+- **D02 已通过 Windows 工作区验证** [组件注册表](Contracts/Schema.md)提供变换、显示和项目自定义字段描述，含默认值、数值范围、覆盖限制和未知负载保留。Identity 与 Schema 2/2，完整 32/32。F06 双平台四项 CI 均通过。
 
 - **D01 已通过 Windows 工作区验证** [身份索引](Contracts/Identity.md)支持场景与资产、成员键、别名、移动与强弱反向引用。独立 Identity 及完整 31/31 通过。F05 双平台及 F06 双平台基础库 CI 已通过。
 

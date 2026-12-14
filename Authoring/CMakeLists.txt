@@ -1,6 +1,7 @@
+add_subdirectory(../Engine/Schema "${CMAKE_CURRENT_BINARY_DIR}/Schema")
 add_library(haniya_authoring STATIC Identity.cpp)
 target_include_directories(haniya_authoring PUBLIC include)
-target_link_libraries(haniya_authoring PUBLIC haniya_base)
+target_link_libraries(haniya_authoring PUBLIC haniya_base haniya_schema)
 if(BUILD_TESTING)
   add_executable(IdentityTests ../Tests/Contracts/IdentityTests.cpp)
   target_link_libraries(IdentityTests PRIVATE haniya_authoring)

@@ -1,0 +1,8 @@
+add_library(haniya_schema STATIC Registry.cpp)
+target_include_directories(haniya_schema PUBLIC include)
+target_link_libraries(haniya_schema PUBLIC haniya_base)
+if(BUILD_TESTING)
+  add_executable(SchemaTests ../../Tests/Contracts/SchemaTests.cpp)
+  target_link_libraries(SchemaTests PRIVATE haniya_schema)
+  add_test(NAME Schema COMMAND SchemaTests)
+endif()
