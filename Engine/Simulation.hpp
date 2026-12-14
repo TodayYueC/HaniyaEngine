@@ -12,6 +12,14 @@ inline constexpr double tickSeconds = 1.0 / 60;
 struct Input {
     float right = 0;
     float forward = 0;
+    bool operator==(const Input&) const = default;
+};
+
+class FixedClock {
+public:
+    unsigned consume(double elapsed);
+private:
+    double remainder_ = 0;
 };
 
 // A simulation owns its snapshot. Play mode must never mutate authoring data.
@@ -37,6 +45,6 @@ private:
     std::vector<std::size_t> kinematic_;
     std::size_t player_;
     std::uint64_t ticks_ = 0;
-    double remainder_ = 0;
+    FixedClock clock_;
 };
 }

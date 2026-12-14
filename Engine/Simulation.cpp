@@ -71,14 +71,20 @@ void Simulation::step(Input input) {
     if (objectives_.active()) objectives_.update(world_, player_, start, contacts_, ticks_);
 }
 
-void Simulation::advance(double elapsed, Input input) {
+unsigned FixedClock::consume(double elapsed) {
     if (!std::isfinite(elapsed) || elapsed < 0)
         throw std::invalid_argument("elapsed seconds must be finite and non-negative");
-    // Bound catch-up after a breakpoint or window drag. Replays call step directly.
+    // Bound catch-up after a breakpoint or window drag.
     remainder_ += std::min(elapsed, 8 * tickSeconds);
+    unsigned ticks = 0;
     while (remainder_ >= tickSeconds) {
-        step(input);
+        ++ticks;
         remainder_ -= tickSeconds;
     }
+    return ticks;
+}
+
+void Simulation::advance(double elapsed, Input input) {
+    for (auto ticks = clock_.consume(elapsed); ticks; --ticks) step(input);
 }
 }

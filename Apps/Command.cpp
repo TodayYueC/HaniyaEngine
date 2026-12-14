@@ -1,11 +1,11 @@
 #include "Window.hpp"
 #include "Observation.hpp"
 #include "Engine/Replay.hpp"
+#include "Engine/Document.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <charconv>
 #include <chrono>
-#include <fstream>
 #include <iostream>
 
 namespace haniya {
@@ -22,7 +22,8 @@ Json describe() {
         {"commands", {"init scene", "inspect scene", "assets scene", "world scene", "preview scene patch", "apply scene patch",
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
                       "observe scene [mask.png|-] [replay]", "profile scene frames [replay]",
-                      "pick scene x y [replay]", "bench scene ticks", "edit scene"}},
+                      "pick scene x y [replay]", "bind scene replay output.json", "bench scene ticks", "edit scene"}},
+        {"playback","Append --tick N to simulate, observe, capture, profile or pick with a replay to stop at tick N. Tick 0 is the initial scene."},
         {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
         {"kinds", {"box", "sphere", "rect", "disc"}},
         {"texture", "rect only: scene-relative path like Art/hero.png; null removes. Color multiplies texture. Alpha zero is click-through."},
@@ -40,12 +41,6 @@ Json describe() {
         {"replay", Json::parse(R"([{"ticks":60,"right":1,"forward":0}])")},
         {"input", "axes [-1,1] control entity 'player'; maximum 36000 ticks"}
     };
-}
-
-Json readJson(const char* file) {
-    std::ifstream stream(file);
-    if (!stream) throw std::runtime_error(std::string("cannot open ") + file);
-    return Json::parse(stream);
 }
 
 int integer(std::string_view text, int limit) {
@@ -103,7 +98,7 @@ Json run(int argc, char** argv) {
         return inspectAssets(scene,path);
     if ((cmd == "inspect" || cmd == "edit") && argc == 3) return serialize(scene);
     if ((cmd == "apply" || cmd == "preview") && argc == 4) {
-        auto next = haniya::apply(scene, readJson(argv[3]));
+        auto next = haniya::apply(scene, readDocument(argv[3]));
         inspectAssets(next, path);
         if (cmd == "apply") save(path, next, scene.revision);
         return serialize(next);
@@ -120,17 +115,33 @@ Json run(int argc, char** argv) {
         }
         return {{"revision", scene.revision}, {"overlaps", pairs}};
     }
+    if (cmd == "bind" && argc == 5) {
+        auto tape = InputTape::load(scene,argv[3]);
+        tape.save(scene,argv[4]);
+        return {{"recording",argv[4]}, {"ticks",tape.size()}, {"revision",scene.revision}};
+    }
+    std::optional<std::size_t> requested;
+    if (argc >= 5 && std::string_view(argv[argc-2]) == "--tick") {
+        requested = integer(argv[argc-1], int(InputTape::limit)+1);
+        argc -= 2;
+    }
+    const bool hasReplay = (cmd == "simulate" && argc == 4) ||
+        ((cmd == "profile" || cmd == "observe" || cmd == "capture") && argc == 5) ||
+        (cmd == "pick" && argc == 6);
+    if (requested && !hasReplay) throw std::invalid_argument("--tick requires a replay");
+    InputTape tape;
+    if (hasReplay) tape = InputTape::load(scene, argv[argc-1]);
+    if (requested && *requested > tape.size()) throw std::invalid_argument("tick past replay end");
     Simulation sim(std::move(scene));
+    if (hasReplay) tape.play(sim, requested.value_or(tape.size()));
     if (cmd == "bench" && argc == 4) return benchmark(sim, integer(argv[3], 36001));
     if (cmd == "profile" && (argc == 4 || argc == 5)) {
         const int frames = integer(argv[3], 1001);
         if (!frames) throw std::invalid_argument("profile expects 1..1000 frames");
-        if (argc == 5) replay(sim, readJson(argv[4]));
         Window window("Profile", true);
         return profile(sim,path,frames);
     }
     if (cmd == "simulate" && argc == 4) {
-        replay(sim, readJson(argv[3]));
         Json contacts = Json::array();
         const auto& entities = sim.world().entities;
         for (const auto& hit : sim.contacts())
@@ -140,13 +151,11 @@ Json run(int argc, char** argv) {
                 {"game",gameState(sim)}, {"poses",spritePoses(sim.world())}};
     }
     if (cmd == "observe" && argc <= 5) {
-        if (argc == 5) replay(sim, readJson(argv[4]));
         Window window("Observe", true);
         RenderAssets assets(sim.world(),path,RenderAssets::Usage::IdMask);
         return observe(sim, assets, argc >= 4 && std::string_view(argv[3]) != "-" ? argv[3] : nullptr);
     }
     if (cmd == "capture" && (argc == 4 || argc == 5)) {
-        if (argc == 5) replay(sim, readJson(argv[4]));
         Window window("Capture", true);
         RenderAssets assets(sim.world(),path,RenderAssets::Usage::Game);
         capture(sim, assets, argv[3]);
@@ -155,7 +164,6 @@ Json run(int argc, char** argv) {
     }
     if (cmd == "pick" && (argc == 5 || argc == 6)) {
         const int x = integer(argv[3], width), y = integer(argv[4], height);
-        if (argc == 6) replay(sim, readJson(argv[5]));
         Window window("Pick", true);
         RenderAssets assets(sim.world(),path,RenderAssets::Usage::IdMask);
         auto id = pixelId(sim, assets, x, y);

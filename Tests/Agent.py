@@ -71,6 +71,17 @@ with TemporaryDirectory() as folder:
         player = next(e for e in blocked["scene"]["entities"] if e["id"] == "player")
         assert abs(player["position"][0] - stop) < .0001
     finished = call("simulate", maze, route)
+    tape = Path(folder) / "bound.json"
+    assert call("bind", maze, route, tape)["ticks"] == 436
+    saved = tape.read_bytes()
+    call("bind", maze, route, tape, ok=False)
+    assert tape.read_bytes() == saved
+    assert call("simulate", maze, tape) == finished
+    assert "does not match" in call("simulate", sample, tape, ok=False)
+    assert call("simulate", maze, tape, "--tick", "0")["ticks"] == 0
+    assert call("simulate", maze, tape, "--tick", "428")["game"]["state"] == "playing"
+    assert call("simulate", maze, tape, "--tick", "429")["game"]["state"] == "won"
+    call("simulate", maze, tape, "--tick", "437", ok=False)
     assert finished["ticks"] == 436
     assert finished["scene"]["entities"][-1]["position"] == [800,132,0]
     assert finished["game"]["state"] == "won"
@@ -92,6 +103,11 @@ with TemporaryDirectory() as folder:
     call("simulate", scene, replay, ok=False)
     assert call("bench", sys.argv[2], "100")["ticks"] == 100
     if "--graphics" in sys.argv:
+        assert call("pick",maze,"160","132",tape,"--tick","0")["id"] == "player"
+        assert call("observe",maze,"-",tape,"--tick","94")["ticks"] == 94
+        before = call("capture",maze,Path(folder)/"before.png",tape,"--tick","93")
+        assert before["game"]["collected"] == 0
+        assert call("profile",maze,"1",tape,"--tick","94")["ticks"] == 94
         replay.write_text(json.dumps(spec["replay"]))
         frame = call("observe", tracking, "-", replay)
         assert frame["camera"] == resolved

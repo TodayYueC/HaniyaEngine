@@ -10,6 +10,7 @@
 #endif
 
 #include "Scene.hpp"
+#include "Document.hpp"
 #include "AssetPath.hpp"
 #include "Hierarchy.hpp"
 
@@ -390,9 +391,9 @@ Scene apply(const Scene& scene, const Json& patch) {
     return result;
 }
 
-Scene load(const fs::path& path) {
+Json readDocument(const fs::path& path) {
     std::ifstream input(path, std::ios::binary);
-    if (!input) throw std::runtime_error("cannot open scene for reading");
+    if (!input) throw std::runtime_error("cannot open document: " + path.string());
     input.exceptions(std::ios::badbit);
     std::vector<std::unordered_set<std::string>> keys;
     auto uniqueKeys = [&](int, Json::parse_event_t event, Json& value) {
@@ -404,7 +405,17 @@ Scene load(const fs::path& path) {
         }
         return true;
     };
-    return parseScene(Json::parse(input, uniqueKeys));
+    return Json::parse(input, uniqueKeys);
+}
+
+void createDocument(const fs::path& path, const Json& document) {
+    require(path.has_filename(), "missing document filename");
+    if (fs::exists(path)) throw std::runtime_error("document already exists: " + path.string());
+    publish(path, document.dump(2) + "\n", false);
+}
+
+Scene load(const fs::path& path) {
+    return parseScene(readDocument(path));
 }
 
 void save(const fs::path& path, const Scene& scene, std::optional<std::uint64_t> expected) {

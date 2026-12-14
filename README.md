@@ -153,6 +153,28 @@ haniya pick Samples/Switchback.json 800 132 Samples/Switchback.replay.json
 `Switchback.replay.json` 在第 429 步通关，`Switchback.loss.json` 在第 276 步触发 `red3`。
 两者可用于检查 Agent 是否真正验证关卡结果，而不只是验证最终位置。
 
+## 实时输入录制和逐步复现
+
+```sh
+player --record session.json Samples/Switchback.json --ticks 1800
+player --replay session.json Samples/Switchback.json
+haniya simulate Samples/Switchback.json session.json --tick 60
+haniya bind Samples/Switchback.json Samples/Switchback.replay.json route.json
+haniya capture Samples/Switchback.json finish.png route.json --tick 429
+```
+
+`--record 文件 [场景] [--ticks N]` 从开局录制，按实际模拟步采集 WASD 双轴输入，
+最长 36,000 步（10 分钟）；按 R 丢弃本局并重录，Esc 或关窗提前保存。到达上限
+自动保存并退出。请选择新的可写文件，已有文件不会被覆盖。省略场景时使用播放器
+旁的 `scene.json`。`--replay 文件 [场景]` 按 60 Hz 回放，Space 暂停，暂停时按右方向键
+单步，R 从头开始，播完退出。`--verify-win` 仍可直接验证录制结果。
+
+录制文件合并连续相同输入，包含版本、场景 revision 和规范化场景 JSON 的 FNV-1a
+校验值。它只用于检测场景变化，不校验贴图、模型字节或程序版本。原有动作数组仍
+可使用，不绑定场景；`bind` 可把它保存为绑定记录。`simulate`、`capture`、`pick`、
+`observe` 和 `profile` 在指定回放时都可追加 `--tick N`，从头模拟至第 N 步，
+0 为初始状态，超过录制长度会报错。这里记录的是模拟输入，不是视频或完整存档。
+
 ## 2D 精灵和资产
 
 运行 `player Samples/Orchard.json`。用 WASD 收集五个苹果，穿过木桥，到达右上角
