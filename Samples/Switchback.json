@@ -10,10 +10,14 @@
     {"id":"gate1","kind":"rect","position":[280,214,0],"size":[24,280,1],"color":"#5795BC","body":"static"},
     {"id":"gate2","kind":"rect","position":[480,326,0],"size":[24,280,1],"color":"#5795BC","body":"static"},
     {"id":"gate3","kind":"rect","position":[680,214,0],"size":[24,280,1],"color":"#5795BC","body":"static"},
-    {"id":"mark1","kind":"disc","position":[280,408,0],"size":[12,12,1],"color":"#97BDDE"},
-    {"id":"mark2","kind":"disc","position":[480,132,0],"size":[12,12,1],"color":"#97BDDE"},
-    {"id":"mark3","kind":"disc","position":[680,408,0],"size":[12,12,1],"color":"#97BDDE"},
-    {"id":"goal","kind":"disc","position":[800,132,0],"size":[56,56,1],"color":"#FFC166"},
+    {"id":"mark1","kind":"disc","position":[280,408,0],"size":[40,40,1],"color":"#B6EFFF","trigger":"collect"},
+    {"id":"mark2","kind":"disc","position":[480,132,0],"size":[40,40,1],"color":"#B6EFFF","trigger":"collect"},
+    {"id":"mark3","kind":"disc","position":[680,408,0],"size":[40,40,1],"color":"#B6EFFF","trigger":"collect"},
+    {"id":"red1","kind":"rect","position":[230,270,0],"size":[76,24,1],"color":"#FF726E","trigger":"hazard"},
+    {"id":"red2","kind":"rect","position":[322,232,0],"size":[60,24,1],"color":"#FF726E","trigger":"hazard"},
+    {"id":"red3","kind":"rect","position":[622,274,0],"size":[92,24,1],"color":"#FF726E","trigger":"hazard"},
+    {"id":"red4","kind":"rect","position":[738,210,0],"size":[92,24,1],"color":"#FF726E","trigger":"hazard"},
+    {"id":"goal","kind":"disc","position":[800,132,0],"size":[56,56,1],"color":"#FFC166","trigger":"finish"},
     {"id":"ring","kind":"disc","position":[800,132,0],"size":[40,40,1],"color":"#203653"},
     {"id":"player","kind":"rect","position":[160,132,0],"size":[32,32,1],"color":"#5FE5BD","body":"kinematic"}
   ]

@@ -58,6 +58,15 @@ with TemporaryDirectory() as folder:
     finished = call("simulate", maze, route)
     assert finished["ticks"] == 436
     assert finished["scene"]["entities"][-1]["position"] == [800,132,0]
+    assert finished["game"]["state"] == "won"
+    assert finished["game"]["collected"] == finished["game"]["required"] == 3
+    assert [(e["id"], e["tick"]) for e in finished["game"]["events"]] == [
+        ("mark1",94), ("mark2",213), ("mark3",332), ("goal",429)]
+    lost = call("simulate", maze, sample.with_name("Switchback.loss.json"))
+    assert lost["scene"]["entities"][-1]["position"] == [800,132,0]
+    assert lost["game"]["state"] == "lost"
+    assert lost["game"]["events"][-1] == {"tick":276,"id":"red3","type":"hazard"}
+    assert lost["game"]["collected"] == 2
     invalid = Path(folder) / "overlap.json"
     doc = call("inspect", maze)
     doc["entities"][-1]["position"][0] = 280
@@ -68,6 +77,7 @@ with TemporaryDirectory() as folder:
     call("simulate", scene, replay, ok=False)
     assert call("bench", sys.argv[2], "100")["ticks"] == 100
     if "--graphics" in sys.argv:
+        assert call("capture", maze, Path(folder) / "win.png", route)["game"] == finished["game"]
         assert call("pick", maze, "800", "132", route)["id"] == "player"
         image = Path(folder) / "frame.png"
         call("capture", sample, image)

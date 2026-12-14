@@ -13,6 +13,7 @@ namespace haniya {
 
 using Vec3 = std::array<float, 3>;
 enum class Body { None, Static, Kinematic };
+enum class Trigger { None, Collect, Finish, Hazard };
 
 struct Entity {
     std::string id;
@@ -23,6 +24,7 @@ struct Entity {
     std::string color;
     Body body = Body::None;
     std::string parent{};
+    Trigger trigger = Trigger::None;
 
     bool flat() const noexcept { return kind == "rect" || kind == "disc"; }
 };

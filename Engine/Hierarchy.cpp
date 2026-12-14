@@ -15,8 +15,24 @@ struct Node {
 
 std::vector<Node> resolve(const Scene& scene, std::vector<Follow>* followers) {
     const auto& entities = scene.entities;
-    if (std::none_of(entities.begin(), entities.end(), [](const Entity& e) { return !e.parent.empty(); }))
-        return {};
+    const Entity* player = nullptr;
+    bool hasParents = false;
+    bool hasTriggers = false;
+    for (const auto& e : entities) {
+        if (e.id == "player") player = &e;
+        hasParents |= !e.parent.empty();
+        hasTriggers |= e.trigger != Trigger::None;
+    }
+    if (hasTriggers) {
+        for (const auto& e : entities) {
+            if (e.trigger == Trigger::None) continue;
+            if (!player || player == &e || player->flat() != e.flat())
+                throw std::invalid_argument(e.id + ": trigger needs a separate player in the same dimension");
+            if (e.body != Body::None || e.velocity != Vec3{})
+                throw std::invalid_argument(e.id + ": trigger must be stationary and non-blocking");
+        }
+    }
+    if (!hasParents) return {};
     std::unordered_map<std::string_view, std::size_t> ids;
     ids.reserve(entities.size());
     for (std::size_t i = 0; i < entities.size(); ++i)
@@ -51,8 +67,8 @@ std::vector<Node> resolve(const Scene& scene, std::vector<Follow>* followers) {
                 if (e.flat() != entities[p].flat())
                     throw std::invalid_argument(e.id + ": parent dimension mismatch");
                 if (nodes[p].moves) {
-                    if (e.body != Body::None || e.id == "player")
-                        throw std::invalid_argument(e.id + ": body or player cannot inherit motion");
+                    if (e.body != Body::None || e.id == "player" || e.trigger != Trigger::None)
+                        throw std::invalid_argument(e.id + ": body, player or trigger cannot inherit motion");
                     node.moves = true;
                     if (followers) followers->push_back({child, p, e.position});
                 }

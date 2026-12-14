@@ -141,7 +141,7 @@ void CollisionWorld::move(Entity& e, std::size_t index, Vec3 delta,
         e.position[axis] = outside(plane, sign);
         Vec3 normal{};
         normal[axis] = static_cast<float>(sign);
-        contacts.push_back({index, obstacle, normal});
+        contacts.push_back({index, obstacle, normal, e.position});
         delta[axis] = 0;
         for (float& value : delta) value *= static_cast<float>(1 - time);
         if (delta == Vec3{}) return;

@@ -6,7 +6,8 @@
 
 namespace haniya {
 Simulation::Simulation(Scene initial)
-    : world_(worldSpace(std::move(initial), &followers_)), collision_(world_), player_(world_.entities.size()) {
+    : world_(worldSpace(std::move(initial), &followers_)), collision_(world_),
+      objectives_(world_), player_(world_.entities.size()) {
     std::vector<bool> inherited;
     if (!followers_.empty()) {
         inherited.resize(world_.entities.size());
@@ -32,6 +33,7 @@ void Simulation::step(Input input) {
         throw std::invalid_argument("input axes must be finite");
     constexpr float dt = static_cast<float>(tickSeconds);
     contacts_.clear();
+    const Vec3 start = objectives_.active() ? world_.entities.at(player_).position : Vec3{};
     for (auto index : moving_) {
         auto& e = world_.entities[index];
         for (int axis = 0; axis < 3; ++axis)
@@ -64,6 +66,7 @@ void Simulation::step(Input input) {
         }
     }
     ++ticks_;
+    if (objectives_.active()) objectives_.update(world_, player_, start, contacts_, ticks_);
 }
 
 void Simulation::advance(double elapsed, Input input) {

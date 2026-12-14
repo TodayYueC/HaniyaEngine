@@ -79,7 +79,7 @@ Vec3 vector3(const Json& value, const std::string& where) {
 }
 
 Entity entity(const Json& value, const std::string& where) {
-    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent"});
+    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent", "trigger"});
     Entity e;
     e.id = text(value, "id", where);
     if (value.contains("parent") && !value.at("parent").is_null())
@@ -99,6 +99,13 @@ Entity entity(const Json& value, const std::string& where) {
         require(e.body != Body::Static || (e.velocity == Vec3{} && e.id != "player"),
                 where + ": static body cannot have velocity or be player");
     }
+    if (value.contains("trigger")) {
+        const auto mode = text(value, "trigger", where);
+        if (mode == "collect") e.trigger = Trigger::Collect;
+        else if (mode == "finish") e.trigger = Trigger::Finish;
+        else if (mode == "hazard") e.trigger = Trigger::Hazard;
+        else require(mode == "none", where + ".trigger must be none, collect, finish or hazard");
+    }
     e.color = text(value, "color", where);
     require(e.color.size() == 7 && e.color[0] == '#' &&
             e.color.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos,
@@ -112,6 +119,9 @@ Json encode(const Entity& e) {
     if (e.body == Body::Static) result["body"] = "static";
     if (e.body == Body::Kinematic) result["body"] = "kinematic";
     if (!e.parent.empty()) result["parent"] = e.parent;
+    if (e.trigger == Trigger::Collect) result["trigger"] = "collect";
+    if (e.trigger == Trigger::Finish) result["trigger"] = "finish";
+    if (e.trigger == Trigger::Hazard) result["trigger"] = "hazard";
     return result;
 }
 
@@ -266,7 +276,7 @@ Scene apply(const Scene& scene, const Json& patch) {
         } else {
             fields(op, where, {"op", "id", "changes"});
             const auto& changes = field(op, "changes", where);
-            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body", "parent"});
+            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body", "parent", "trigger"});
             require(!changes.empty(), where + ".changes must not be empty");
             auto updated = encode(target);
             updated.update(changes);

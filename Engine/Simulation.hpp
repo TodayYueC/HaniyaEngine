@@ -2,6 +2,7 @@
 
 #include "Collision.hpp"
 #include "Hierarchy.hpp"
+#include "Objectives.hpp"
 #include <cstddef>
 #include <span>
 
@@ -19,6 +20,7 @@ public:
     const Scene& world() const noexcept { return world_; }
     std::uint64_t ticks() const noexcept { return ticks_; }
     std::span<const Contact> contacts() const noexcept { return contacts_; }
+    const Objectives& objectives() const noexcept { return objectives_; }
     void step(Input input = {});
     void advance(double elapsed, Input input = {});
 
@@ -26,6 +28,7 @@ private:
     std::vector<Follow> followers_;
     Scene world_;
     CollisionWorld collision_;
+    Objectives objectives_;
     std::vector<Contact> contacts_;
     std::vector<std::size_t> moving_;
     std::vector<std::size_t> kinematic_;

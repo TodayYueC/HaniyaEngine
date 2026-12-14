@@ -8,6 +8,7 @@ struct Contact {
     std::size_t mover;
     std::size_t obstacle;
     Vec3 normal;
+    Vec3 position;
 };
 
 // Immutable bounds; indices refer to the snapshot used at construction.

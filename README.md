@@ -101,6 +101,21 @@ haniya pick Samples/Switchback.json 800 132 Samples/Switchback.replay.json
 436 步后应在橙色圆环中心拾取到 `player`。直接向右则在 X=252 被 `gate1` 挡住。
 3D 的 `Harbor.json` 直接向右在 X≈1.94 被 `post` 挡住。
 
+## 关卡与游戏事件
+
+运行 `player Samples/Switchback.json`。WASD 移动，收集三个浅蓝圆点，避开红条，
+进入金色圆环。R 重新开始。编辑器预览、独立播放器和 `capture` 共用同一状态显示。
+
+`trigger` 可设为 `collect`（一次性收集）、`hazard`（失败）、`finish`（集齐后胜利）
+或 `none`。触发区必须静止、无碰撞体且与 `player` 同维度。触发依据是玩家中心
+沿实际滑动路径经过的矩形、圆、盒或球，非玩家外接框。按路径先后处理，同一时刻
+按场景顺序处理。终局后允许继续移动，但判定、事件和成绩锁定到重开。
+
+`simulate` 和 `capture` 返回 `game.state`、`collected`、`required` 和 `events`，
+事件含 `id`、`type` 与从 1 开始的 `tick`。两条 436 步回放最终位置相同：
+`Switchback.replay.json` 在第 429 步通关，`Switchback.loss.json` 在第 276 步触发 `red3`。
+两者可用于检查 Agent 是否真正验证关卡结果，而不只是验证最终位置。
+
 ## 独立包与基准
 
 ```sh
@@ -109,6 +124,8 @@ cmake --install build --config Release --component Game --prefix out/Harbor
 
 运行 `out/Harbor/player`（Windows 为 `player.exe`），`--smoke` 隐藏窗口运行一帧后退出。
 换场景时重新配置 `-DHANIYA_SCENE=场景绝对路径`，重新构建并安装到新目录。
+安装 Switchback 后，执行 `out/Switchback/player --verify-win Samples/Switchback.replay.json`
+可在隐藏窗口回放并渲染最终帧；胜利返回 0，未胜利返回 2，输入或加载错误返回 1。
 整个目录一起分发，包括 `scene.json` 与 `licenses`；不需要编辑器、Python 或 AI 服务。
 目前只打包单场景，不做资产烘焙、签名、商店集成或跨平台交叉编译。
 

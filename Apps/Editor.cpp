@@ -61,6 +61,7 @@ void edit(const std::filesystem::path& file) {
             }
         }
         if (play) {
+            if (IsKeyPressed(KEY_R)) play.emplace(current);
             play->advance(GetFrameTime(), keyboard());
         } else try {
             const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
@@ -120,8 +121,9 @@ void edit(const std::filesystem::path& file) {
         }
         BeginDrawing();
         if (play) {
-            drawScene(play->world(), camera, width, height);
-            DrawText("PLAY    WASD move    Space stop", 14, 14, 16, RAYWHITE);
+            drawGame(*play, camera);
+            if (!play->objectives().active())
+                DrawText("PLAY    WASD move    Space stop", 14, 14, 16, RAYWHITE);
         } else {
             drawScene(view, camera, width, height, selected);
             overlay(current, selected, status);

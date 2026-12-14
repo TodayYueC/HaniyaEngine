@@ -1,4 +1,5 @@
 #include "Window.hpp"
+#include "Engine/Replay.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <charconv>
@@ -21,6 +22,7 @@ Json describe() {
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
                       "pick scene x y [replay]", "bench scene ticks", "edit scene"}},
         {"kinds", {"box", "sphere", "rect", "disc"}},
+        {"trigger", "none, collect, finish or hazard. Stationary non-blocking zones test the player center. Collect all before finish; hazard loses. simulate returns game.events."},
         {"parent", "Optional same-dimension entity ID; null detaches. inspect returns local positions, world and simulate return flattened positions."},
         {"body", "Optional none (default), static or kinematic. Separate 2D/3D AABBs; static blocks kinematic. simulate returns contacts for the last tick."},
         {"coordinates", "3D: Y up; 2D: pixel center from top left; size: full extents; velocity: units/s"},
@@ -47,20 +49,6 @@ int integer(std::string_view text, int limit) {
     return value;
 }
 
-void replay(Simulation& sim, const Json& sequence) {
-    if (!sequence.is_array()) throw std::invalid_argument("expected replay array");
-    for (const auto& action : sequence) {
-        if (!action.is_object() || action.size() != 3 || !action.at("ticks").is_number_integer()
-            || !action.at("right").is_number() || !action.at("forward").is_number())
-            throw std::invalid_argument("expected ticks, right, forward");
-        const Input input{action.at("right").get<float>(), action.at("forward").get<float>()};
-        if (action.at("ticks") < 1 || action.at("ticks") > 36000 - sim.ticks()
-            || std::abs(input.right) > 1 || std::abs(input.forward) > 1)
-            throw std::invalid_argument("invalid replay duration or axis");
-        for (int i = action.at("ticks").get<int>(); i > 0; --i) sim.step(input);
-    }
-}
-
 Json benchmark(Simulation& sim, int ticks) {
     using Clock = std::chrono::steady_clock;
     if (!ticks) throw std::invalid_argument("ticks must be positive");
@@ -76,13 +64,27 @@ Json benchmark(Simulation& sim, int ticks) {
             {"simulation_us_p50", samples[ticks / 2]}, {"simulation_us_p95", samples[ticks * 95 / 100]}};
 }
 
-void capture(const Scene& scene, const char* path) {
+Json gameState(const Simulation& sim) {
+    const auto& goals = sim.objectives();
+    Json events = Json::array();
+    for (const auto& event : goals.events()) {
+        auto type = event.trigger == Trigger::Collect ? "collect" :
+                    event.trigger == Trigger::Finish ? "finish" : "hazard";
+        events.push_back({{"tick",event.tick}, {"type",type}, {"id",sim.world().entities[event.entity].id}});
+    }
+    auto state = goals.outcome() == Outcome::Won ? "won" :
+                 goals.outcome() == Outcome::Lost ? "lost" : "playing";
+    return {{"active",goals.active()}, {"state",state}, {"collected",goals.collected()},
+            {"required",goals.required()}, {"events",std::move(events)}};
+}
+
+void capture(const Simulation& sim, const char* path) {
     if (std::filesystem::path(path).extension() != ".png" || std::filesystem::exists(path))
         throw std::invalid_argument("choose a new .png output path");
     const auto target = LoadRenderTexture(width, height);
     if (!IsRenderTextureValid(target)) throw std::runtime_error("render target unavailable");
     BeginTextureMode(target);
-    drawScene(scene, defaultCamera(), width, height);
+    drawGame(sim, defaultCamera());
     EndTextureMode();
     Image image = LoadImageFromTexture(target.texture);
     UnloadRenderTexture(target);
@@ -132,13 +134,15 @@ Json run(int argc, char** argv) {
         for (const auto& hit : sim.contacts())
             contacts.push_back({{"mover", entities[hit.mover].id},
                                 {"obstacle", entities[hit.obstacle].id}, {"normal", hit.normal}});
-        return {{"ticks", sim.ticks()}, {"scene", serialize(sim.world())}, {"contacts", contacts}};
+        return {{"ticks", sim.ticks()}, {"scene", serialize(sim.world())}, {"contacts", contacts},
+                {"game",gameState(sim)}};
     }
     if (cmd == "capture" && (argc == 4 || argc == 5)) {
         if (argc == 5) replay(sim, readJson(argv[4]));
         Window window("Capture", true);
-        capture(sim.world(), argv[3]);
-        return {{"image", argv[3]}, {"ticks", sim.ticks()}, {"revision", sim.world().revision}};
+        capture(sim, argv[3]);
+        return {{"image", argv[3]}, {"ticks", sim.ticks()}, {"revision", sim.world().revision},
+                {"game",gameState(sim)}};
     }
     if (cmd == "pick" && (argc == 5 || argc == 6)) {
         const Vector2 pixel{float(integer(argv[3], width)), float(integer(argv[4], height))};
