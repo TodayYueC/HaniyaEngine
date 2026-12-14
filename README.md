@@ -28,10 +28,23 @@ ctest --test-dir build --output-on-failure
 ```
 
 无图形环境时关闭 `HANIYA_GRAPHICS_TESTS`，或使用 Xvfb + Mesa 运行。
-编辑器单击选中，方向键移动 X/Y，PageUp/Down 移动 Z，Ctrl+Z/Y 撤销重做，Ctrl+S 保存。
-选中子对象后 Shift+单击新父对象进行挂接，U 解除挂接，P 选中父对象。
-挂接与解除时保持当前世界位置，底栏显示父对象、当前对象及局部坐标。
-Space 进入或退出独立预览副本，WASD 控制 `player`。Esc 直接退出，不自动保存。
+
+## Haniya Studio
+
+`haniya edit Samples/Harbor.json` 打开原生编辑器。窗口可缩放，游戏视口仍以
+960×540 渲染。`haniya studio Samples/Harbor.json studio.png tower` 在隐藏窗口
+生成编辑器截图（1440×768），可省略最后的选中 ID，命令不会修改场景。
+
+- 左侧层级树可滚轮浏览。单击树节点或视口选中对象，Shift+单击新父对象挂接，
+  U 解除挂接，P 选中父对象。挂接和解除时保持世界位置。
+- 右侧属性面板调整局部位置、尺寸、速度、颜色与碰撞体类型。方向键移动 X/Y，
+  PageUp/Down 移动 Z。底部创建基础物体，Ctrl+D 复制当前实体（不含子树），
+  Delete 删除。删除仍有子节点的父对象会报错，需要先解除依赖。
+- Ctrl+Z/Y 撤销重做，Ctrl+S 保存。Esc 或关闭窗口时如有未保存修改，
+  可选择保存后关闭、放弃或取消。编辑历史最多保留 64 步，不写入磁盘。
+- Space 或 Play 进入或退出预览副本，WASD 控制 `player`，R 重开。
+  预览期间属性面板显示编辑数据，停止预览后才可修改。
+
 保存使用磁盘 revision 检查；外部文本工具修改时也应递增 revision。
 遇到冲突不会覆盖文件，目前需手工合并并重新打开。
 

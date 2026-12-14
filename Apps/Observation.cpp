@@ -19,6 +19,11 @@ public:
             if (ids) stats = drawObjectIds(sim.world(), assets, viewCamera(sim.world().camera), width, height);
             else drawGame(sim, assets);
         }
+        read(target);
+    }
+    explicit Frame(const Target& target) { read(target); }
+private:
+    void read(const Target& target) {
         image_ = LoadImageFromTexture(target.texture.texture);
         if (!IsImageValid(image_)) throw std::runtime_error("GPU readback failed");
         if (image_.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) {
@@ -27,6 +32,7 @@ public:
         }
         ImageFlipVertical(&image_);
     }
+public:
     Frame(const Frame&) = delete;
     ~Frame() { UnloadImage(image_); }
     unsigned code(int x, int y) const {
@@ -70,6 +76,10 @@ struct Coverage {
         }
     }
 };
+}
+
+void saveTarget(const Target& target, const char* path) {
+    Frame(target).save(path);
 }
 
 void capture(const Simulation& sim, const RenderAssets& assets, const char* path) {

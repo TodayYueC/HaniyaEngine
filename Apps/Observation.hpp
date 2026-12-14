@@ -3,6 +3,8 @@
 
 namespace haniya {
 class RenderAssets;
+struct Target;
+void saveTarget(const Target& target, const char* path);
 struct DrawStats;
 nlohmann::json drawStats(const DrawStats& stats);
 nlohmann::json profile(const Simulation& sim, const std::filesystem::path& path, int frames);

@@ -6,10 +6,10 @@
 namespace haniya {
 inline constexpr int width = 960, height = 540;
 struct Window {
-    explicit Window(const char* title, bool hidden = false) {
+    explicit Window(const char* title, bool hidden = false, int w = width, int h = height, bool resize = false) {
         SetTraceLogLevel(LOG_NONE);
-        SetConfigFlags(hidden ? FLAG_WINDOW_HIDDEN : FLAG_MSAA_4X_HINT);
-        InitWindow(width, height, title);
+        SetConfigFlags(hidden ? FLAG_WINDOW_HIDDEN : (FLAG_MSAA_4X_HINT | (resize ? FLAG_WINDOW_RESIZABLE : 0)));
+        InitWindow(w, h, title);
         if (!IsWindowReady()) throw std::runtime_error("OpenGL window unavailable");
         if (!hidden) SetTargetFPS(60);
     }

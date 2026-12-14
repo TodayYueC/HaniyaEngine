@@ -11,7 +11,7 @@
 #include <iostream>
 
 namespace haniya {
-void edit(const std::filesystem::path& file);
+void edit(const std::filesystem::path& file, const char* screenshot, const char* selection);
 }
 
 namespace {
@@ -24,7 +24,8 @@ Json describe() {
         {"commands", {"init scene", "inspect scene", "assets scene", "world scene", "preview scene patch", "apply scene patch",
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
                       "observe scene [mask.png|-] [replay]", "profile scene frames [replay]", "mix scene output.wav replay",
-                      "pick scene x y [replay]", "bind scene replay output.json", "bench scene ticks", "edit scene"}},
+                      "pick scene x y [replay]", "bind scene replay output.json", "bench scene ticks", "edit scene",
+                      "studio scene screenshot.png [selectedId]"}},
         {"playback","Append --tick N to simulate, observe, capture, profile or pick with a replay to stop at tick N. Tick 0 is the initial scene."},
         {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
         {"kinds", {"box", "sphere", "rect", "disc"}},
@@ -96,7 +97,11 @@ Json run(int argc, char** argv) {
         save(path, scene);
         return serialize(scene);
     }
-    if (cmd == "edit" && argc == 3) edit(path);
+    if (cmd == "edit" && argc == 3) edit(path,nullptr,nullptr);
+    if (cmd == "studio" && (argc == 4 || argc == 5)) {
+        edit(path,argv[3],argc == 5 ? argv[4] : nullptr);
+        return {{"image",argv[3]}};
+    }
     const bool editing = cmd == "apply" || cmd == "preview" || cmd == "inspect";
     auto scene = editing ? parseScene(readDocument(path)) : load(path);
     if (cmd == "assets" && argc == 3)

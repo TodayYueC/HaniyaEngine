@@ -1,0 +1,132 @@
+#include "Session.hpp"
+#include "Engine/Hierarchy.hpp"
+#include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace haniya::studio {
+namespace {
+using Json = nlohmann::json;
+const Entity* find(const Scene& scene, const std::string& id) {
+    if (!id.empty())
+        for (const auto& e : scene.entities) if (e.id == id) return &e;
+    return nullptr;
+}
+}
+
+Session::Session(std::filesystem::path file) : file_(std::move(file)) {
+    current_.scene = load(file_);
+    diskRevision_ = scene().revision;
+    if (find(scene(),"player")) current_.selected = "player";
+    else if (!scene().entities.empty()) current_.selected = scene().entities.front().id;
+    rebuild();
+}
+
+void Session::rebuild() {
+    view_ = worldSpace(scene());
+    const auto& items = scene().entities;
+    std::unordered_map<std::string_view,std::vector<std::size_t>> children;
+    for (std::size_t i = 0; i < items.size(); ++i) children[items[i].parent].push_back(i);
+    std::vector<Row> pending;
+    auto push = [&](const std::string& parent, std::size_t depth) {
+        const auto it = children.find(parent);
+        if (it == children.end()) return;
+        for (auto i = it->second.rbegin(); i != it->second.rend(); ++i) pending.push_back({*i,depth});
+    };
+    rows_.clear();
+    push("",0);
+    while (!pending.empty()) {
+        const auto row = pending.back();
+        pending.pop_back();
+        rows_.push_back(row);
+        push(items[row.index].id,row.depth+1);
+    }
+}
+
+const Entity* Session::selection() const { return find(scene(),selected()); }
+
+void Session::select(std::string id) {
+    if (!id.empty() && !find(scene(),id)) throw std::invalid_argument("Unknown selection: "+id);
+    current_.selected = std::move(id);
+}
+
+void Session::commit(const Json& op, std::string selection) {
+    auto next = haniya::apply(scene(),{{"revision",scene().revision},{"ops",Json::array({op})}});
+    undo_.push_back(std::move(current_));
+    if (undo_.size() > 64) undo_.pop_front();
+    redo_.clear();
+    current_ = {std::move(next),std::move(selection),++serial_};
+    rebuild();
+}
+
+void Session::change(const Json& changes) {
+    if (selection()) commit({{"op","set"},{"id",selected()},{"changes",changes}},selected());
+}
+
+void Session::camera(const CameraRig& rig) {
+    commit({{"op","camera"},{"changes",cameraJson(rig)}},selected());
+}
+
+std::string Session::uniqueId(const std::string& base) const {
+    std::unordered_set<std::string_view> ids;
+    for (const auto& e : scene().entities) ids.insert(e.id);
+    for (std::size_t i = 1;; ++i) {
+        auto id = base + "_" + std::to_string(i);
+        if (!ids.contains(id)) return id;
+    }
+}
+
+void Session::add(std::string kind) {
+    auto id = uniqueId(kind);
+    const bool flat = kind == "rect" || kind == "disc";
+    Json object = {{"id",id},{"kind",kind},{"color","#5EDBC2"},
+        {"position",flat ? Vec3{480,270,0} : view_.camera.target},
+        {"size",flat ? Vec3{64,64,1} : Vec3{1,1,1}}};
+    commit({{"op","add"},{"entity",object}},id);
+}
+
+void Session::duplicate() {
+    const auto* e = selection();
+    if (!e) return;
+    auto id = uniqueId(e->id);
+    auto item = serialize(scene()).at("entities").at(std::size_t(e-scene().entities.data()));
+    item["id"] = id;
+    item["position"][0] = e->position[0] + (e->flat() ? 16.f : .5f);
+    commit({{"op","add"},{"entity",item}},id);
+}
+
+void Session::remove() {
+    if (const auto* e = selection()) commit({{"op","remove"},{"id",e->id}},e->parent);
+}
+
+void Session::reparent(const std::string& parent) {
+    const auto* child = find(view_,selected());
+    if (!child) return;
+    auto local = child->position;
+    if (!parent.empty()) {
+        const auto* p = find(view_,parent);
+        if (!p) throw std::invalid_argument("Unknown parent");
+        for (int a = 0; a < 3; ++a) local[a] -= p->position[a];
+    }
+    change({{"parent",parent.empty() ? Json(nullptr) : Json(parent)},{"position",local}});
+}
+
+void Session::restore(History& from, History& to) {
+    if (from.empty()) return;
+    to.push_back(std::move(current_));
+    current_ = std::move(from.back());
+    from.pop_back();
+    rebuild();
+}
+void Session::undo() { restore(undo_,redo_); }
+void Session::redo() { restore(redo_,undo_); }
+
+void Session::save() {
+    if (!dirty()) return;
+    auto next = scene();
+    next.revision = diskRevision_+1;
+    haniya::save(file_,next,diskRevision_);
+    current_.scene.revision = view_.revision = diskRevision_ = next.revision;
+    saved_ = current_.serial;
+}
+}

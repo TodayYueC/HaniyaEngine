@@ -103,6 +103,12 @@ with TemporaryDirectory() as folder:
     call("simulate", scene, replay, ok=False)
     assert call("bench", sys.argv[2], "100")["ticks"] == 100
     if "--graphics" in sys.argv:
+        screen = Path(folder) / "studio.png"
+        unchanged = grouped.read_bytes()
+        call("studio",grouped,screen,"tower")
+        assert screen.read_bytes()[16:24] == (1440).to_bytes(4,"big") + (768).to_bytes(4,"big")
+        call("studio",grouped,screen,"player",ok=False)
+        assert grouped.read_bytes() == unchanged
         assert call("pick",maze,"160","132",tape,"--tick","0")["id"] == "player"
         assert call("observe",maze,"-",tape,"--tick","94")["ticks"] == 94
         before = call("capture",maze,Path(folder)/"before.png",tape,"--tick","93")

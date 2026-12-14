@@ -1,184 +1,194 @@
-#include "Window.hpp"
+#include "Studio/Panels.hpp"
 #include "Audio/Playback.hpp"
+#include "Observation.hpp"
+#include "Offscreen.hpp"
 #include <algorithm>
 #include <cmath>
-#include <deque>
 
 namespace haniya {
 namespace {
-using History = std::deque<Scene>;
+using namespace studio;
 
-void restore(Scene& current, History& from, History& to) {
-    if (from.empty()) return;
-    to.push_back(std::move(current));
-    current = std::move(from.back());
-    from.pop_back();
+void adjust(Session& s, const Action& action) {
+    const auto* e = s.selection();
+    if (!e) return;
+    const auto& key = action.value;
+    auto v = key == "position" ? e->position : key == "size" ? e->size : e->velocity;
+    v[action.axis] += action.sign * (e->flat() ? 1.f : .1f);
+    s.change({{key,v}});
 }
 
-void overlay(const Scene& scene, const std::string& selection, const std::string& status) {
-    const Color panel{14, 21, 37, 235};
-    const Color mint{113, 237, 202, 255};
-    DrawRectangle(0, 0, width, 40, panel);
-    DrawText("HANIYA   /   SCENE", 14, 12, 16, mint);
-    DrawText("Shift-click parent   U detach   P up   Arrows/Pg move   Ctrl Z/Y undo/redo   Ctrl S save   Space play",
-             193, 14, 13, RAYWHITE);
-    DrawRectangle(0, height-34, width, 34, panel);
-    DrawText(status.c_str(), 14, height-24, 14, mint);
-    for (const auto& e : scene.entities) {
-        if (e.id != selection) continue;
-        DrawText(TextFormat("%s / %s    Local %.2f  %.2f  %.2f",
-                            e.parent.empty() ? "Root" : e.parent.c_str(), e.id.c_str(),
-                            e.position[0], e.position[1], e.position[2]), 420, height-24, 14, RAYWHITE);
+void cameraInput(Session& s, Op op, int orbit, float wheel) {
+    auto rig = s.scene().camera;
+    if (IsKeyPressed(KEY_HOME)) {
+        rig = {};
+    } else if (IsKeyPressed(KEY_F) || op == Op::Focus) {
+        if (!s.selection() || s.selection()->flat()) throw std::invalid_argument("Select a 3D object first");
+        for (int a = 0; a < 3; ++a) rig.position[a] -= rig.target[a];
+        rig.target = {};
+        rig.follow = s.selected();
+    } else {
+        if (IsKeyPressed(KEY_O) || op == Op::Projection) rig.orthographic = !rig.orthographic;
+        const float zoom = std::pow(.88f,wheel);
+        if (rig.orthographic) rig.span = std::clamp(rig.span * zoom,.01f,1000.f);
+        const float scale = rig.orthographic ? 1.f : zoom;
+        const float angle = orbit * .15f;
+        const float x = rig.position[0] - rig.target[0];
+        const float z = rig.position[2] - rig.target[2];
+        rig.position[0] = rig.target[0] + scale*(x*std::cos(angle) + z*std::sin(angle));
+        rig.position[1] = rig.target[1] + scale*(rig.position[1] - rig.target[1]);
+        rig.position[2] = rig.target[2] + scale*(z*std::cos(angle) - x*std::sin(angle));
+    }
+    s.camera(rig);
+}
+
+void controls(Session& s, const RenderAssets& assets, Action action, Vector2 pointer) {
+    const auto* e = s.selection();
+    const bool over = CheckCollisionPointRec(pointer,viewport);
+    const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    auto key = [](int k) { return IsKeyPressed(k) || IsKeyPressedRepeat(k); };
+    const int orbit = key(KEY_E) - key(KEY_Q);
+    const float wheel = over ? GetMouseWheelMove() : 0;
+    if (orbit || wheel || IsKeyPressed(KEY_O) || IsKeyPressed(KEY_HOME) || IsKeyPressed(KEY_F) ||
+        action.op == Op::Projection || action.op == Op::Focus) {
+        cameraInput(s,action.op,orbit,wheel);
+        return;
+    }
+    if (ctrl && IsKeyPressed(KEY_Z)) action.op = Op::Undo;
+    else if (ctrl && IsKeyPressed(KEY_Y)) action.op = Op::Redo;
+    else if (ctrl && IsKeyPressed(KEY_D)) action.op = Op::Clone;
+    else if (IsKeyPressed(KEY_DELETE)) action.op = Op::Delete;
+    else if (IsKeyPressed(KEY_P)) action.op = Op::Parent;
+    else if (IsKeyPressed(KEY_U)) action.op = Op::Detach;
+    else if (over && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
+        const auto pixel = Vector2{pointer.x-viewport.x,pointer.y-viewport.y};
+        action = {Op::Select,pick(s.view(),assets,viewCamera(s.view().camera),width,height,pixel)};
+    }
+    switch (action.op) {
+    case Op::Undo: s.undo(); break;
+    case Op::Redo: s.redo(); break;
+    case Op::Clone: s.duplicate(); break;
+    case Op::Delete: s.remove(); break;
+    case Op::Create: s.add(action.value); break;
+    case Op::Parent: if (e && !e->parent.empty()) s.select(e->parent); break;
+    case Op::Detach: if (e && !e->parent.empty()) s.reparent(""); break;
+    case Op::Select:
+        if (e && shift && !action.value.empty()) s.reparent(action.value);
+        else s.select(action.value);
+        break;
+    case Op::Adjust: adjust(s,action); break;
+    case Op::Color: s.change({{"color",action.value}}); break;
+    case Op::Body:
+        if (e) {
+            const auto mode = e->body == Body::Kinematic ? "none" :
+                e->body == Body::Static || e->id == "player" || e->velocity != Vec3{} ? "kinematic" : "static";
+            s.change({{"body",mode}});
+        }
+        break;
+    default:
+        if (e) {
+            const int x = key(KEY_RIGHT)-key(KEY_LEFT), y = key(KEY_UP)-key(KEY_DOWN);
+            const int z = key(KEY_PAGE_UP)-key(KEY_PAGE_DOWN);
+            if (!x && !y && !z) return;
+            auto pos = e->position;
+            pos[0] += x * (e->flat() ? 4.f : .1f);
+            pos[1] += y * (e->flat() ? -4.f : .1f);
+            pos[2] += z * .1f;
+            s.change({{"position",pos}});
+        }
     }
 }
 }
 
-void edit(const std::filesystem::path& file) {
-    Scene current = load(file);
-    Scene view = worldSpace(current);
-    auto diskRevision = current.revision;
-    Window window("Haniya Studio");
-    RenderAssets assets(current, file, RenderAssets::Usage::Editor);
-    History undo, redo;
+void edit(const std::filesystem::path& file, const char* screenshot, const char* selection) {
+    using namespace studio;
+    Session session(file);
+    if (selection) session.select(selection);
+    Window window("Haniya Studio",screenshot != nullptr,canvasW,canvasH,true);
+    if (!screenshot) {
+        SetExitKey(KEY_NULL);
+        SetWindowMinSize(900,480);
+        const auto monitor = GetCurrentMonitor();
+        const float fit = std::min({1.f,(GetMonitorWidth(monitor)-40.f)/canvasW,
+                                    (GetMonitorHeight(monitor)-100.f)/canvasH});
+        if (fit < 1.f) {
+            SetWindowSize(int(canvasW*fit),int(canvasH*fit));
+            SetWindowPosition(20,40);
+        }
+    }
+    RenderAssets assets(session.scene(),file,RenderAssets::Usage::Editor);
+    Target target, canvas(canvasW,canvasH);
+    SetTextureFilter(canvas.texture.texture,TEXTURE_FILTER_BILINEAR);
+    Panels panels;
     std::optional<Simulation> play;
     std::optional<Playback> audio;
-    std::string selected, status = "Ready";
-    auto transact = [&](const nlohmann::json& op) {
-        auto next = haniya::apply(current, {{"revision",current.revision},
-                                           {"ops",nlohmann::json::array({op})}});
-        auto nextView = worldSpace(next);
-        undo.push_back(std::move(current));
-        if (undo.size() > 64) undo.pop_front();
-        redo.clear();
-        current = std::move(next);
-        view = std::move(nextView);
-        status = "Unsaved";
-    };
-    auto change = [&](const nlohmann::json& changes) {
-        transact({{"op","set"}, {"id",selected}, {"changes",changes}});
-    };
-    while (!WindowShouldClose()) {
-        if (IsKeyPressed(KEY_SPACE)) {
-            if (play) {
-                audio.reset();
-                play.reset();
-            }
-            else {
-                try {
-                    loadScript(current,file);
-                    play.emplace(current);
-                    audio.emplace(current,file);
-                } catch (const std::exception& error) {
-                    play.reset();
-                    status = error.what();
-                }
-            }
+    bool closing = false;
+    const auto name = file.filename().string();
+    const std::string ready = "Click to select    /    Shift-click to parent    /    Arrow keys and PgUp/Dn to move    /    Ctrl+D to duplicate";
+    std::string status = ready;
+    for (;;) {
+        if (!screenshot && (WindowShouldClose() || IsKeyPressed(KEY_ESCAPE))) {
+            if (closing) closing = false;
+            else if (!session.dirty()) break;
+            else { closing = true; audio.reset(); play.reset(); }
         }
-        if (play) {
-            try {
+        const float scale = std::min(float(GetScreenWidth())/canvasW,float(GetScreenHeight())/canvasH);
+        const Rectangle dest{(GetScreenWidth()-canvasW*scale)/2,(GetScreenHeight()-canvasH*scale)/2,
+                             canvasW*scale,canvasH*scale};
+        Vector2 mouse{-1,-1};
+        if (!screenshot && scale > 0) mouse = {(GetMouseX()-dest.x)/scale,(GetMouseY()-dest.y)/scale};
+        {
+            Pass pass(target.texture);
+            if (play) drawGame(*play,assets);
+            else drawScene(session.view(),assets,viewCamera(session.view().camera),width,height,session.selected());
+        }
+        Action action;
+        {
+            Pass pass(canvas.texture);
+            action = panels.draw(session,target.texture.texture,mouse,name,status,play.has_value(),closing,
+                                 !screenshot && IsMouseButtonPressed(MOUSE_LEFT_BUTTON));
+        }
+        if (screenshot) { saveTarget(canvas,screenshot); break; }
+        try {
+            if (closing && action.op == Op::Discard) break;
+            if (closing && action.op == Op::Cancel) closing = false;
+            else if (!play && (action.op == Op::Save || ((IsKeyDown(KEY_LEFT_CONTROL) ||
+                IsKeyDown(KEY_RIGHT_CONTROL)) && IsKeyPressed(KEY_S)))) {
+                session.save();
+                if (closing) break;
+                status = "Saved";
+            } else if (!closing && (action.op == Op::Play || IsKeyPressed(KEY_SPACE))) {
+                if (play) { audio.reset(); play.reset(); status = ready; }
+                else {
+                    auto scene = session.scene();
+                    loadScript(scene,file);
+                    play.emplace(std::move(scene));
+                    audio.emplace(session.scene(),file);
+                    status = "Preview    /    WASD move    /    R restart    /    Space stop";
+                }
+            } else if (play) {
                 if (IsKeyPressed(KEY_R)) {
+                    auto scene = session.scene();
+                    loadScript(scene,file);
                     audio->reset();
-                    play.emplace(current);
+                    play.emplace(std::move(scene));
                 }
-                play->advance(GetFrameTime(), keyboard());
+                play->advance(GetFrameTime(),keyboard());
                 audio->update(*play);
-            } catch (const std::exception& error) {
-                audio.reset();
-                play.reset();
-                status = error.what();
-            }
-        } else try {
-            const auto camera = viewCamera(view.camera);
-            const float wheel = GetMouseWheelMove();
-            auto pressed = [](int k) { return IsKeyPressed(k) || IsKeyPressedRepeat(k); };
-            const int orbit = pressed(KEY_E) - pressed(KEY_Q);
-            const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-            const bool click = IsMouseButtonPressed(MOUSE_LEFT_BUTTON);
-            const bool attach = click && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT));
-            if (orbit || wheel || IsKeyPressed(KEY_O) || IsKeyPressed(KEY_HOME) || IsKeyPressed(KEY_F)) {
-                auto rig = current.camera;
-                if (IsKeyPressed(KEY_HOME)) {
-                    rig = {};
-                } else if (IsKeyPressed(KEY_F)) {
-                    if (selected.empty()) throw std::invalid_argument("Select a 3D object first");
-                    for (int a = 0; a < 3; ++a) rig.position[a] -= rig.target[a];
-                    rig.target = {};
-                    rig.follow = selected;
-                } else {
-                    if (IsKeyPressed(KEY_O)) rig.orthographic = !rig.orthographic;
-                    const float zoom = std::pow(.88f, wheel);
-                    if (rig.orthographic) rig.span = std::clamp(rig.span * zoom, .01f, 1000.f);
-                    const float scale = rig.orthographic ? 1.f : zoom;
-                    const float angle = orbit * .15f;
-                    const float x = rig.position[0] - rig.target[0];
-                    const float z = rig.position[2] - rig.target[2];
-                    rig.position[0] = rig.target[0] + scale*(x*std::cos(angle) + z*std::sin(angle));
-                    rig.position[1] = rig.target[1] + scale*(rig.position[1] - rig.target[1]);
-                    rig.position[2] = rig.target[2] + scale*(z*std::cos(angle) - x*std::sin(angle));
-                }
-                transact({{"op","camera"}, {"changes",cameraJson(rig)}});
-                status = rig.orthographic ? "Orthographic / unsaved" : "Perspective / unsaved";
-            } else if (!selected.empty() && (attach || IsKeyPressed(KEY_U))) {
-                auto parent = attach ? pick(view, assets, camera, width, height, GetMousePosition()) : std::string{};
-                if (attach && parent.empty()) throw std::invalid_argument("Pick a parent or press U to detach");
-                Vec3 local{}, origin{};
-                for (const auto& e : view.entities) {
-                    if (e.id == selected) local = e.position;
-                    if (e.id == parent) origin = e.position;
-                }
-                for (int a = 0; a < 3; ++a) local[a] -= origin[a];
-                change({{"parent", parent.empty() ? nlohmann::json(nullptr) : nlohmann::json(parent)},
-                        {"position",local}});
-            } else if (click) {
-                selected = pick(view, assets, camera, width, height, GetMousePosition());
-            } else if (IsKeyPressed(KEY_P)) {
-                for (const auto& e : current.entities)
-                    if (e.id == selected && !e.parent.empty()) { selected = e.parent; break; }
-            } else if (ctrl && IsKeyPressed(KEY_S)) {
-                Scene next = current;
-                next.revision = diskRevision + 1;
-                save(file, next, diskRevision);
-                current = std::move(next);
-                diskRevision = current.revision;
-                status = "Saved revision " + std::to_string(diskRevision);
-            } else if (ctrl && IsKeyPressed(KEY_Z) && !undo.empty()) {
-                restore(current, undo, redo);
-                view = worldSpace(current);
-                status = "Undo / unsaved";
-            } else if (ctrl && IsKeyPressed(KEY_Y) && !redo.empty()) {
-                restore(current, redo, undo);
-                view = worldSpace(current);
-                status = "Redo / unsaved";
-            } else if (!selected.empty()) {
-                auto key = [](int k) { return IsKeyPressed(k) || IsKeyPressedRepeat(k); };
-                int x = key(KEY_RIGHT) - key(KEY_LEFT);
-                int y = key(KEY_UP) - key(KEY_DOWN);
-                int z = key(KEY_PAGE_UP) - key(KEY_PAGE_DOWN);
-                if (x || y || z) {
-                    for (const auto& e : current.entities) {
-                        if (e.id != selected) continue;
-                        auto pos = e.position;
-                        const bool flat = e.kind == "rect" || e.kind == "disc";
-                        pos[0] += x * (flat ? 4.f : .1f);
-                        pos[1] += y * (flat ? -4.f : .1f);
-                        pos[2] += z * .1f;
-                        change({{"position",pos}});
-                        break;
-                    }
-                }
+            } else if (!closing) {
+                if (action.op != Op::None || IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) status = ready;
+                controls(session,assets,std::move(action),mouse);
             }
         } catch (const std::exception& error) {
+            audio.reset();
+            play.reset();
+            closing = false;
             status = error.what();
         }
         BeginDrawing();
-        if (play) {
-            drawGame(*play, assets);
-            if (!play->objectives().active())
-                DrawText("PLAY    WASD move    Space stop", 14, 14, 16, RAYWHITE);
-        } else {
-            drawScene(view, assets, viewCamera(view.camera), width, height, selected);
-            overlay(current, selected, status);
-        }
+        ClearBackground(BLACK);
+        DrawTexturePro(canvas.texture.texture,{0,0,float(canvasW),-float(canvasH)},dest,{},0,WHITE);
         EndDrawing();
     }
 }
