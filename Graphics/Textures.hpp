@@ -14,6 +14,7 @@ public:
     Textures(const Textures&) = delete;
     Textures& operator=(const Textures&) = delete;
     Texture2D get(const Entity& entity) const;
+    static Rectangle source(const Entity& entity, Texture2D texture);
     bool hit(const Entity& entity, float u, float v) const;
 
 private:

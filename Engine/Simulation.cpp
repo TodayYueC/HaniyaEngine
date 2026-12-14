@@ -66,6 +66,7 @@ void Simulation::step(Input input) {
         }
     }
     if (camera_) camera_->update(world_);
+    animator_.step(world_);
     ++ticks_;
     if (objectives_.active()) objectives_.update(world_, player_, start, contacts_, ticks_);
 }

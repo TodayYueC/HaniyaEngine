@@ -45,6 +45,10 @@ with TemporaryDirectory() as folder:
     metadata = call("assets",scene)["textures"]
     assert metadata == [dict(path="Art/test.png",width=2,height=2,rgbaBytes=16,entities=["hero","clone"])]
     original = scene.read_bytes()
+    sheet = dict(columns=1,rows=3,idle=dict(first=0,count=2,ticks=1))
+    patch.write_text(json.dumps(dict(revision=0,ops=[dict(op="set",id="clone",changes=dict(animation=sheet))])))
+    assert "grid" in call("apply",scene,patch,ok=False)
+    assert scene.read_bytes() == original
     for invalid in ("../test.png", "Art/bad.png", "missing.png", "/abs.png", "a\\b.png", "test.jpg"):
         patch.write_text(json.dumps(dict(revision=0,ops=[dict(op="set",id="hero",changes=dict(texture=invalid))])))
         call("apply", scene, patch, ok=False)
@@ -65,3 +69,20 @@ with TemporaryDirectory() as folder:
         assert call("pick", installed, "115", "85")["id"] == "hero"
         assert call("pick", installed, "285", "85")["id"] is None
         call("capture", installed, package / "render.png")
+        # Two 2x1 frames; the first has a transparent left half. Move left to flip it.
+        sheet.update(rows=2, faceMotion=True,move=dict(first=0,count=2,ticks=1))
+        actor = dict(sprite,id="player",animation=sheet)
+        installed.write_text(json.dumps(dict(version=1,revision=0,entities=[tile,actor])))
+        replay = package / "move.json"
+        replay.write_text('[{"ticks":1,"right":-1,"forward":0}]')
+        assert call("pick",installed,"85","100")["id"] == "tile"
+        assert call("pick",installed,"85","100",replay)["id"] == "player"
+        assert call("pick",installed,"110","100",replay)["id"] == "tile"
+        state = call("observe",installed,"-",replay)
+        assert state["poses"] == [{"id":"player","frame":0,"clip":"move","flipped":True}]
+        assert state["objects"][1]["bounds"] == [76,80,20,40]
+        replay.write_text('[{"ticks":2,"right":-1,"forward":0}]')
+        state = call("observe",installed,"-",replay)
+        assert state["objects"][1]["pixels"] == 1600
+        assert state["poses"] == call("simulate",installed,replay)["poses"]
+        assert state["poses"] == call("capture",installed,package / "pose.png",replay)["poses"]

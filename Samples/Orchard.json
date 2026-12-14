@@ -23,6 +23,6 @@
     {"id":"apple4","kind":"rect","position":[764,404,0],"size":[42,42,1],"color":"#FFFFFF","trigger":"collect","texture":"Art/sunapple.png"},
     {"id":"apple5","kind":"rect","position":[856,272,0],"size":[42,42,1],"color":"#FFFFFF","trigger":"collect","texture":"Art/sunapple.png"},
     {"id":"goal","kind":"rect","position":[856,148,0],"size":[96,88,1],"color":"#FFFFFF","trigger":"finish","texture":"Art/farmstand.png"},
-    {"id":"player","kind":"rect","position":[96,272,0],"size":[48,54,1],"color":"#FFFFFF","body":"kinematic","texture":"Art/pip.png"}
+    {"id":"player","kind":"rect","position":[96,272,0],"size":[48,54,1],"color":"#FFFFFF","body":"kinematic","animation":{"columns":8,"rows":2,"idle":{"first":0,"count":8,"ticks":12},"move":{"first":8,"count":8,"ticks":5},"faceMotion":true},"texture":"Art/pip.png"}
   ]
 }

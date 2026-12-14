@@ -60,7 +60,45 @@ def sprite(name, pattern, palette):
         for x, key in enumerate(row):
             if key != ".":
                 image.box(x, y, 1, 1, palette[key])
-    image.save(name)
+    if name == "pip":
+        courier_sheet(image).save(name)
+    else:
+        image.save(name)
+
+
+def courier_sheet(base):
+    """Eight idle frames above eight running frames. The scarf trails to the left."""
+    sheet = Canvas(base.w * 8, base.h * 2)
+    clear = bytes(4)
+    for index in range(16):
+        phase = index % 8
+        running = index >= 8
+        frame = [row[:] for row in base.rows]
+        if running:
+            stride = (0, 1, 2, 1, 0, -1, -2, -1)[phase]
+            for y in (15, 16):
+                feet = frame[y]
+                frame[y] = [clear] * base.w
+                for x, color in enumerate(feet):
+                    if color != clear:
+                        dx = -stride if x < 7 else stride
+                        frame[y][x+dx] = color
+            if phase in (1, 2, 5, 6):
+                # Compress the torso by one pixel and lift the heels.
+                frame[13:] = frame[14:] + [[clear] * base.w]
+            if phase in (2, 3, 6, 7):
+                for y in range(9, 13):
+                    frame[y][:3] = base.rows[y+1][:3]
+        else:
+            if phase in (2, 3, 4):
+                frame = [[clear] * base.w] + frame[:base.h-1]
+            if phase == 7:
+                for x in (5, 6, 10, 11):
+                    frame[6][x] = rgba(LIGHT)
+        for y, row in enumerate(frame):
+            left = phase * base.w
+            sheet.rows[(index//8)*base.h+y][left:left+base.w] = row
+    return sheet
 
 
 def sprites():
@@ -294,7 +332,9 @@ def level():
     for i, point in enumerate((2, 4, 5, 7, 9), 1):
         rect(f"apple{i}", *ROUTE[point], 21, 21, "sunapple", trigger="collect")
     rect("goal", *ROUTE[-1], 48, 44, "farmstand", trigger="finish")
-    rect("player", *ROUTE[0], 24, 27, "pip", body="kinematic")
+    rect("player", *ROUTE[0], 24, 27, "pip", body="kinematic",
+         animation=dict(columns=8, rows=2, idle=dict(first=0, count=8, ticks=12),
+                        move=dict(first=8, count=8, ticks=5), faceMotion=True))
     replay = []
     for (x, y), (u, v) in zip(ROUTE, ROUTE[1:]):
         ticks = (abs(u-x) + abs(v-y)) // 2  # Four display pixels per tick.

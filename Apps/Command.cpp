@@ -26,6 +26,7 @@ Json describe() {
         {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
         {"kinds", {"box", "sphere", "rect", "disc"}},
         {"texture", "rect only: scene-relative path like Art/hero.png; null removes. Color multiplies texture. Alpha zero is click-through."},
+        {"animation", "Optional PNG grid: columns, rows, idle, optional move and faceMotion. Clips use zero-based first, count and ticks per frame. simulate returns poses."},
         {"model", "box only: relative static GLB, e.g. Models/tree.glb. Fitted to size. Null restores the primitive."},
         {"trigger", "none, collect, finish or hazard. Stationary non-blocking zones test the player center. Collect all before finish; hazard loses. simulate returns game.events."},
         {"parent", "Optional same-dimension entity ID; null detaches. inspect returns local positions, world and simulate return flattened positions."},
@@ -136,7 +137,7 @@ Json run(int argc, char** argv) {
             contacts.push_back({{"mover", entities[hit.mover].id},
                                 {"obstacle", entities[hit.obstacle].id}, {"normal", hit.normal}});
         return {{"ticks", sim.ticks()}, {"scene", serialize(sim.world())}, {"contacts", contacts},
-                {"game",gameState(sim)}};
+                {"game",gameState(sim)}, {"poses",spritePoses(sim.world())}};
     }
     if (cmd == "observe" && argc <= 5) {
         if (argc == 5) replay(sim, readJson(argv[4]));
@@ -150,7 +151,7 @@ Json run(int argc, char** argv) {
         RenderAssets assets(sim.world(),path,RenderAssets::Usage::Game);
         capture(sim, assets, argv[3]);
         return {{"image", argv[3]}, {"ticks", sim.ticks()}, {"revision", sim.world().revision},
-                {"game",gameState(sim)}};
+                {"game",gameState(sim)}, {"poses",spritePoses(sim.world())}};
     }
     if (cmd == "pick" && (argc == 5 || argc == 6)) {
         const int x = integer(argv[3], width), y = integer(argv[4], height);

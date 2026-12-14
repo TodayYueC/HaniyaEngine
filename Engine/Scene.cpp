@@ -103,8 +103,35 @@ CameraRig parseCamera(const Json& value) {
     return rig;
 }
 
+SpriteSheet parseSheet(const Json& value, const std::string& where) {
+    fields(value, where, {"columns","rows","idle","move","faceMotion"});
+    SpriteSheet sheet;
+    const auto columns = integer(value,"columns",where), rows = integer(value,"rows",where);
+    require(columns && columns <= 8192 && rows && rows <= 8192, where + ": expected grid dimensions 1..8192");
+    sheet.columns = unsigned(columns);
+    sheet.rows = unsigned(rows);
+    const auto capacity = columns * rows;
+    auto clip = [&](const char* name) {
+        const auto& item = field(value,name,where);
+        const auto path = where + "." + name;
+        fields(item,path,{"first","count","ticks"});
+        const auto first = integer(item,"first",path), count = integer(item,"count",path);
+        const auto ticks = integer(item,"ticks",path);
+        require(first < capacity && count && count <= capacity-first, path + ": frames outside atlas");
+        require(ticks && ticks <= 36000, path + ".ticks must be 1..36000");
+        return Clip{unsigned(first),unsigned(count),unsigned(ticks)};
+    };
+    sheet.idle = clip("idle");
+    if (value.contains("move")) sheet.move = clip("move");
+    if (value.contains("faceMotion")) {
+        require(value.at("faceMotion").is_boolean(), where + ".faceMotion must be boolean");
+        sheet.faceMotion = value.at("faceMotion").get<bool>();
+    }
+    return sheet;
+}
+
 Entity entity(const Json& value, const std::string& where) {
-    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model"});
+    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model", "animation"});
     Entity e;
     e.id = text(value, "id", where);
     if (value.contains("parent") && !value.at("parent").is_null())
@@ -128,6 +155,11 @@ Entity entity(const Json& value, const std::string& where) {
     };
     e.texture = reference("texture", "rect", ".png");
     e.model = reference("model", "box", ".glb");
+    if (value.contains("animation") && !value.at("animation").is_null()) {
+        require(!e.texture.empty(), where + ".animation requires a texture");
+        e.animation = std::make_shared<const SpriteSheet>(parseSheet(value.at("animation"),where+".animation"));
+        e.pose.frame = e.animation->idle.first;
+    }
     e.position = vector3(field(value, "position", where), where + ".position");
     e.size = vector3(field(value, "size", where), where + ".size");
     for (float size : e.size) require(size > 0, where + ".size must be positive");
@@ -162,6 +194,14 @@ Json encode(const Entity& e) {
     if (!e.parent.empty()) result["parent"] = e.parent;
     if (!e.texture.empty()) result["texture"] = e.texture;
     if (!e.model.empty()) result["model"] = e.model;
+    if (e.animation) {
+        const auto& sheet = *e.animation;
+        auto clip = [](Clip c) -> Json { return {{"first",c.first},{"count",c.count},{"ticks",c.ticks}}; };
+        Json animation = {{"columns",sheet.columns},{"rows",sheet.rows},
+                          {"idle",clip(sheet.idle)},{"faceMotion",sheet.faceMotion}};
+        if (sheet.move) animation["move"] = clip(*sheet.move);
+        result["animation"] = std::move(animation);
+    }
     if (e.trigger == Trigger::Collect) result["trigger"] = "collect";
     if (e.trigger == Trigger::Finish) result["trigger"] = "finish";
     if (e.trigger == Trigger::Hazard) result["trigger"] = "hazard";
@@ -337,7 +377,7 @@ Scene apply(const Scene& scene, const Json& patch) {
         } else {
             fields(op, where, {"op", "id", "changes"});
             const auto& changes = field(op, "changes", where);
-            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model"});
+            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model", "animation"});
             require(!changes.empty(), where + ".changes must not be empty");
             auto updated = encode(target);
             updated.update(changes);

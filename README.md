@@ -159,11 +159,32 @@ haniya pick Samples/Switchback.json 800 132 Samples/Switchback.replay.json
 果摊。`Samples/Art` 内为原创 PNG；可用 Python 3.10+ 执行 `Tools/MakeOrchard.py`
 重新生成贴图、场景和回放（会覆盖示例文件）。正常构建不需要重新生成。
 
-`rect` 可以设置 `texture:"Art/pip.png"`，`null` 移除。路径相对场景目录，使用正斜线，
+`rect` 可以设置 `texture:"Art/citrus.png"`，`null` 移除。路径相对场景目录，使用正斜线，
 不允许 `..`、绝对路径或指向目录外的链接。PNG 上限 64 MiB，每边最多 8192 像素，
 总计最多 16,777,216 像素。按场景内相同路径复用纹理，最近邻采样，`size` 指定
 显示尺寸，`color` 乘以贴图颜色（白色保留原色）。透明度为零的像素可点穿，
 部分透明像素在 ID 图中归最上层对象。物理及触发器仍以整个矩形为准。
+
+有贴图的矩形可选用等分 PNG 图集。以下是 Orchard 角色的实体字段片段：
+
+```json
+{
+  "texture": "Art/pip.png",
+  "animation": {
+    "columns": 8, "rows": 2, "faceMotion": true,
+    "idle": {"first": 0, "count": 8, "ticks": 12},
+    "move": {"first": 8, "count": 8, "ticks": 5}
+  }
+}
+```
+
+列数和行数必须整除图片宽高。帧编号从左上角 0 开始，先向右再向下。
+`first` 为首帧，`count` 为循环帧数，`ticks` 为每帧持续的模拟步数（1–36000）。
+`idle` 必填。提供 `move` 时，根据碰撞及父级跟随后的实际 XY 位移切换片段；
+切换时从首帧开始。`faceMotion` 假定原图向右，向左移动时镜像，纵向移动或
+停步时保持朝向。未启用动画时显示完整图片。移除图集配置时设 `animation:null`。
+`simulate`、`capture`、`observe` 的 `poses` 返回当前片段、帧号及翻转状态。
+编辑模式预览待机首帧，按 Space 播放。图集只影响显示和拾取，不改变碰撞体。
 
 ```sh
 haniya assets Samples/Orchard.json

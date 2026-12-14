@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -14,6 +15,24 @@ namespace haniya {
 using Vec3 = std::array<float, 3>;
 enum class Body { None, Static, Kinematic };
 enum class Trigger { None, Collect, Finish, Hazard };
+
+struct Clip {
+    unsigned first = 0, count = 1, ticks = 1;
+};
+
+struct SpriteSheet {
+    unsigned columns = 1, rows = 1;
+    Clip idle;
+    std::optional<Clip> move;
+    bool faceMotion = false;
+};
+
+// Transient render pose. The authoring document contains only the clip definitions.
+struct Pose {
+    unsigned frame = 0;
+    bool moving = false;
+    bool flipped = false;
+};
 
 struct Entity {
     std::string id;
@@ -27,6 +46,8 @@ struct Entity {
     Trigger trigger = Trigger::None;
     std::string texture{};
     std::string model{};
+    std::shared_ptr<const SpriteSheet> animation{};
+    Pose pose{};
 
     bool flat() const noexcept { return kind == "rect" || kind == "disc"; }
 };

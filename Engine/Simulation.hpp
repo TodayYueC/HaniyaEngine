@@ -3,6 +3,7 @@
 #include "Collision.hpp"
 #include "Hierarchy.hpp"
 #include "Objectives.hpp"
+#include "SpriteAnimator.hpp"
 #include <cstddef>
 #include <span>
 
@@ -28,6 +29,7 @@ private:
     std::vector<Follow> followers_;
     std::optional<CameraBinding> camera_;
     Scene world_;
+    SpriteAnimator animator_{world_};
     CollisionWorld collision_;
     Objectives objectives_;
     std::vector<Contact> contacts_;

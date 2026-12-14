@@ -327,7 +327,7 @@ static DrawStats render(const Scene& scene, const RenderAssets& assets, Camera3D
         const auto tint = ids ? objectColor(i) : parseColor(e.color);
         if (!e.texture.empty()) {
             const auto texture = assets.sprites.get(e);
-            const Rectangle source{0,0,float(texture.width),float(texture.height)};
+            const Rectangle source = Textures::source(e,texture);
             DrawTexturePro(texture, source, bounds(e), {}, 0, tint);
             if (selected == e.id) DrawRectangleLinesEx(bounds(e), 2, accent);
             continue;

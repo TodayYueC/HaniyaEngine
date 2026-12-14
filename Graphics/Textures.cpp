@@ -43,17 +43,29 @@ void decode(Bitmap& bitmap, const fs::path& root, const std::string& name) {
 fs::path directory(const fs::path& file) {
     return fs::canonical(fs::absolute(file).parent_path());
 }
+
+void checkGrid(const Entity& e, int width, int height) {
+    if (!e.animation) return;
+    const auto& sheet = *e.animation;
+    if (!sheet.columns || !sheet.rows || width % sheet.columns || height % sheet.rows)
+        throw std::invalid_argument(e.id + ": animation grid does not divide " + e.texture);
+}
 }
 
 nlohmann::json inspectTextures(const Scene& scene, const fs::path& sceneFile) {
     const auto root = directory(sceneFile);
-    std::map<std::string, std::vector<std::string>> references;
+    std::map<std::string, std::vector<const Entity*>> references;
     for (const auto& e : scene.entities)
-        if (!e.texture.empty()) references[e.texture].push_back(e.id);
+        if (!e.texture.empty()) references[e.texture].push_back(&e);
     auto result = nlohmann::json::array();
-    for (const auto& [name, ids] : references) {
+    for (const auto& [name, entities] : references) {
         Bitmap bitmap;
         decode(bitmap, root, name);
+        std::vector<std::string> ids;
+        for (const auto* e : entities) {
+            checkGrid(*e, bitmap.image.width, bitmap.image.height);
+            ids.push_back(e->id);
+        }
         result.push_back({{"path",name}, {"entities",ids}, {"width",bitmap.image.width},
                           {"height",bitmap.image.height}, {"rgbaBytes",bitmap.image.width*bitmap.image.height*4}});
     }
@@ -65,11 +77,15 @@ Textures::Textures(const Scene& scene, const fs::path& sceneFile, Usage usage) {
     for (const auto& e : scene.entities) {
         if (e.texture.empty()) continue;
         auto [it, inserted] = sprites_.try_emplace(e.texture);
-        if (!inserted) continue;
         auto& sprite = it->second;
+        if (!inserted) {
+            checkGrid(e, sprite.texture.width, sprite.texture.height);
+            continue;
+        }
         Bitmap bitmap;
         decode(bitmap, root, e.texture);
         auto& image = bitmap.image;
+        checkGrid(e, image.width, image.height);
         if (usage != Usage::Game) {
             const auto count = image.width * image.height;
             auto* pixels = static_cast<Color*>(image.data);
@@ -90,10 +106,20 @@ Texture2D Textures::get(const Entity& e) const {
     return sprites_.at(e.texture).texture;
 }
 
+Rectangle Textures::source(const Entity& e, Texture2D texture) {
+    if (!e.animation) return {0,0,float(texture.width),float(texture.height)};
+    const auto columns = e.animation->columns;
+    const float w = float(texture.width / columns), h = float(texture.height / e.animation->rows);
+    return {w*(e.pose.frame % columns), h*(e.pose.frame / columns), e.pose.flipped ? -w : w, h};
+}
+
 bool Textures::hit(const Entity& e, float u, float v) const {
     if (u < 0 || u >= 1 || v < 0 || v >= 1) return false;
     const auto& sprite = sprites_.at(e.texture);
-    const int x = int(u * sprite.texture.width), y = int(v * sprite.texture.height);
+    const auto r = source(e,sprite.texture);
+    const int localX = int(u * std::abs(r.width));
+    const int x = int(r.x) + (r.width < 0 ? int(-r.width)-1-localX : localX);
+    const int y = int(r.y) + int(v * r.height);
     return sprite.coverage.at(y * sprite.texture.width + x);
 }
 }
