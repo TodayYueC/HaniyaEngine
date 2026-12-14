@@ -29,6 +29,11 @@ public:
     std::string status;
     nlohmann::json proposal;
     bool original = false;
+    bool demo = false;
+    std::size_t demoLength = 0;
+    Texture2D beforeImage{};
+    void compareAt(float position) { split_ = position; }
+    void notify(std::string message, bool error = false);
     bool reviewing() const { return !proposal.empty(); }
 private:
     struct Message { std::string text; bool error; };
@@ -43,6 +48,11 @@ private:
     bool playing_ = false, paused_ = false, scrollLog_ = false;
     bool refresh_ = false;
     float zoom_ = 1;
+    float split_ = .5f;
+    char note_[1536]{};
+    std::string notice_;
+    double expiry_ = 0;
+    bool noticeError_ = false;
     ImVec2 pan_{};
     Action action_;
     void issue(Action a);
@@ -51,6 +61,8 @@ private:
     void hierarchy(const Session& session);
     void console();
     void review();
+    void stage(const Session& session, Texture2D image, const Gizmo& gizmo, std::uint64_t tick, bool closing);
+    void confirm();
     void toolbar(const Session& s, Gizmo& gizmo);
     void viewport(const Session& s, Texture2D texture, float top, Gizmo& gizmo);
     void shortcuts(const Session& s, Gizmo& gizmo);

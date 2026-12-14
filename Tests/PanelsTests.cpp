@@ -17,7 +17,9 @@ struct TestUI {
     Gizmo gizmo;
     Target view;
     bool playing = false, closing = false;
-    explicit TestUI(const fs::path& file) : session(file), panels(file) {}
+    explicit TestUI(const fs::path& file) : session(file), panels(file) {
+        panels.layout.professional = true;
+    }
     Action frame() {
         platform.begin(true);
         auto result = panels.draw(session,view.texture.texture,gizmo,playing,false,0,closing);
@@ -55,6 +57,42 @@ int main(int argc, char** argv) try {
     const auto file = fs::temp_directory_path() / ("haniya-layout-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".json");
     float restoredWidth = 0;
+    {
+        TestUI ui(argv[1]);
+        CHECK(!Layout{}.professional);
+        ui.panels.layout.professional=false;
+        ui.session.select("");
+        ui.panels.demoLength=300;
+        ui.settle();
+        const auto area = ui.panels.view;
+        CHECK(area.size.x > canvasW*.95f && area.size.y > canvasH*.85f);
+        CHECK(!ImGui::FindWindowByName("Inspector"));
+        CHECK(ui.click(canvasW/2,29).op==Op::Play);
+        CHECK(ui.click(canvasW-90,29).op==Op::Mode);
+        CHECK(ui.key(ImGuiKey_F9).op==Op::Mode);
+        CHECK(ui.click(68,canvasH-31).op==Op::Demo);
+        const auto seek = ui.click(600,canvasH-31);
+        CHECK(seek.op==Op::Seek && seek.changes.at("tick")>0 && seek.changes.at("tick")<300);
+        ui.panels.demo=true;
+        ui.playing=true;
+        CHECK(ui.click(canvasW/2,29).op==Op::Takeover);
+        ui.playing=ui.panels.demo=false;
+        ui.session.select("tower");
+        const float left = canvasW/2-276;
+        CHECK(ui.click(left+61,canvasH-31).changes.contains("size"));
+        CHECK(ui.click(left+109,canvasH-31).changes.contains("rotation"));
+        CHECK(ui.click(left+300,canvasH-31).op==Op::Clone);
+        CHECK(ui.click(left+394,canvasH-31).op==Op::Delete);
+        CHECK(ui.click(canvasW-62,canvasH-31).op==Op::Select);
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent(410,260);
+        ui.frame();
+        io.AddMouseButtonEvent(0,true);
+        ui.frame();
+        CHECK(ui.panels.view.hovered && !ui.panels.blocked);
+        io.AddMouseButtonEvent(0,false);
+        ui.frame();
+    }
     {
         TestUI ui(argv[1]);
         ui.settle();
@@ -142,6 +180,7 @@ int main(int argc, char** argv) try {
     {
         TestUI ui(argv[1]);
         CHECK(ui.panels.layout.load(file));
+        CHECK(ui.panels.layout.professional);
         ui.settle();
         CHECK(!ui.panels.layout.visible[Layout::Console]);
         CHECK(std::abs(ImGui::FindWindowByName("Hierarchy")->Size.x-restoredWidth)<3);

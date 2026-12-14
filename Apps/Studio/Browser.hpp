@@ -9,7 +9,7 @@ public:
     explicit Browser(const std::filesystem::path& sceneFile);
     ~Browser();
     Action draw(const Session& s, bool playing);
-    Action openMenu() const;
+    Action openMenu();
     void refresh();
 
 private:

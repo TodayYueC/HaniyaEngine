@@ -13,7 +13,7 @@
 
 namespace haniya {
 std::filesystem::path edit(const std::filesystem::path& file, const char* screenshot, const char* selection,
-          std::string_view tool = "move", const char* proposal = nullptr);
+          std::string_view tool = "move", const char* proposal = nullptr, std::string_view mode = {}, int demoTick = -1);
 }
 
 namespace {
@@ -26,8 +26,10 @@ Json describe() {
         {"commands", {"init scene", "inspect scene", "assets scene", "world scene", "preview scene patch", "apply scene patch",
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
                       "observe scene [mask.png|-] [replay]", "profile scene frames [replay]", "mix scene output.wav replay",
-                      "pick scene x y [replay]", "bind scene replay output.json", "bench scene ticks", "edit scene",
-                      "editor-shot scene screenshot.png [selectedId [move|size|rotate]]",
+                      "pick scene x y [replay]", "bind scene replay output.json", "bench scene ticks", "edit scene [--simple|--pro]",
+                      "editor-shot scene screenshot.png [--simple|--pro] [selectedId]",
+                      "editor-shot scene screenshot.png --demo tick",
+                      "editor-shot scene screenshot.png selectedId [move|size|rotate]",
                       "session scene actions.json [--save]", "edit scene --review actions.json",
                       "editor-shot scene screenshot.png --review actions.json"}},
         {"session",{{"window",false},{"writes","only with --save; one revision"},
@@ -120,9 +122,15 @@ Json run(int argc, char** argv) {
     }
     if (cmd == "edit" && argc == 5 && std::string_view(argv[3]) == "--review")
         return serialize(load(edit(path,nullptr,nullptr,"move",argv[4])));
+    if (cmd == "edit" && argc == 4 && (std::string_view(argv[3])=="--simple" || std::string_view(argv[3])=="--pro"))
+        return serialize(load(edit(path,nullptr,nullptr,"move",nullptr,argv[3]+2)));
     if (cmd == "edit" && argc == 3) return serialize(load(edit(path,nullptr,nullptr)));
     if ((cmd == "editor-shot" || cmd == "studio") && argc >= 4 && argc <= 6) {
-        if (argc == 6 && std::string_view(argv[4]) == "--review") edit(path,argv[3],nullptr,"move",argv[5]);
+        if (argc == 6 && std::string_view(argv[4]) == "--demo")
+            edit(path,argv[3],nullptr,"move",nullptr,"simple",integer(argv[5],int(InputTape::limit)+1));
+        else if (argc >= 5 && (std::string_view(argv[4])=="--simple" || std::string_view(argv[4])=="--pro"))
+            edit(path,argv[3],argc == 6 ? argv[5] : nullptr,"move",nullptr,argv[4]+2);
+        else if (argc == 6 && std::string_view(argv[4]) == "--review") edit(path,argv[3],nullptr,"move",argv[5]);
         else edit(path,argv[3],argc >= 5 ? argv[4] : nullptr,argc == 6 ? argv[5] : "move");
         return {{"image",argv[3]}};
     }

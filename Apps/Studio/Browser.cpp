@@ -214,12 +214,12 @@ struct Browser::State {
 
 Browser::Browser(const fs::path& sceneFile) : state_(std::make_unique<State>()) {
     state_->root = fs::absolute(sceneFile).lexically_normal().parent_path();
-    refresh();
 }
 
 Browser::~Browser() = default;
 
-Action Browser::openMenu() const {
+Action Browser::openMenu() {
+    if (state_->folders.empty()) refresh();
     Action action;
     for (const auto& item : state_->files) {
         if (item.ext != ".json" || item.name.find('.') != std::string::npos) continue;
@@ -363,6 +363,7 @@ Action tile(const Asset& file, const Texture2D* texture, std::string& selected,
 
 Action Browser::draw(const Session& s, bool playing) {
     auto& b = *state_;
+    if (b.folders.empty()) refresh();
     Action action;
     ImGui::PushID(this);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {6,4});

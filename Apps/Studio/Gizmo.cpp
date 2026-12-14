@@ -88,13 +88,15 @@ const Scene& Gizmo::view(const Session& s) const {
     return drag_ ? drag_->preview : s.view();
 }
 
-bool Gizmo::begin(const Session& s, Vector2 pixel) {
+bool Gizmo::begin(const Session& s, Vector2 pixel, bool direct) {
     const auto* e = s.selection();
     if (!e || active() || pixel.x < 0 || pixel.y < 0 || pixel.x >= width || pixel.y >= height) return false;
     const auto index = std::size_t(e-s.scene().entities.data());
-    const int axis = hit(project(s.view(),index),pixel,tool,e->flat() ? 2 : rotationAxis,displayScale);
-    if (axis < 0 || (tool == Tool::Rotate && axis > 2)) return false;
-    Drag drag{s.view(),index,{},axis,pixel,property(*e,tool),tool};
+    const auto h = project(s.view(),index);
+    const int axis = direct ? centerHandle : hit(h,pixel,tool,e->flat() ? 2 : rotationAxis,displayScale);
+    const auto mode = direct ? Tool::Move : tool;
+    if (!h.visible || axis < 0 || (mode == Tool::Rotate && axis > 2)) return false;
+    Drag drag{s.view(),index,{},axis,pixel,property(*e,mode),mode};
     if (!e->parent.empty()) {
         for (const auto& parent : s.view().entities)
             if (parent.id == e->parent) { drag.parentRotation = parent.rotation; break; }

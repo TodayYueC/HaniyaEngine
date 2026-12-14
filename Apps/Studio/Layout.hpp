@@ -9,6 +9,7 @@ public:
     static constexpr const char* names[Count]{"Scene","Hierarchy","Inspector","Assets","Console"};
     std::array<bool,Count> visible{true,true,true,true,true};
     bool maximized = false;
+    bool professional = false;
     bool reset = false;
     void host(float top);
     void focus(Slot panel);

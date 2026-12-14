@@ -44,7 +44,7 @@ Panels::Panels(const std::filesystem::path& file) : browser_(file) {
 void Panels::issue(Action a) {
     if (reviewing() && !playing_) {
         switch (a.op) {
-        case Op::Select: case Op::Play: case Op::Keep: case Op::Reject: case Op::Quit:
+        case Op::Select: case Op::Play: case Op::Keep: case Op::Reject: case Op::Quit: case Op::Mode:
         case Op::Cancel: case Op::Discard: case Op::QuitSaved: break;
         default: return;
         }
@@ -173,7 +173,10 @@ void Panels::toolbar(const Session& s, Gizmo& gizmo) {
                  playing_?ui::red:ui::green)) issue({Op::Play});
     same(); if (ui::tool(Icon::Pause,"Pause  F6",paused_,playing_)) issue({Op::Pause});
     same(); if (ui::tool(Icon::Step,"Step one tick  F7",false,paused_)) issue({Op::Step});
-    ImGui::SameLine(w-156);
+    ImGui::SameLine(w-260);
+    if (ImGui::Button(ui::words("简洁模式","Simple"),{92,25})) issue({Op::Mode});
+    ui::hint("F9");
+    same(9);
     if (ui::tool(Icon::Refresh,"Reload scene assets  F5",false,edit)) issue({Op::Refresh});
     same(); ui::divider();
     same(); if (ui::tool(Icon::Layout,"Workspace layout")) ImGui::OpenPopup("Layout");
@@ -268,6 +271,7 @@ void Panels::shortcuts(const Session& s, Gizmo& gizmo) {
     if (blocked || gizmo.active()) return;
     const auto& io = ImGui::GetIO();
     auto key = [](ImGuiKey k) { return ImGui::IsKeyPressed(k,false); };
+    if (key(ImGuiKey_F9)) issue({Op::Mode});
     if (io.KeyCtrl) {
         if (key(ImGuiKey_Space)) layout.maximized = !layout.maximized;
         if (key(ImGuiKey_1)) layout.focus(Layout::Assets);
@@ -311,6 +315,11 @@ Action Panels::draw(const Session& s, Texture2D image, Gizmo& gizmo, bool play, 
                     std::uint64_t tick, bool closing) {
     playing_=play; paused_=paused; view={}; action_={}; preview=nullptr; original=false;
     if (refresh_) { browser_.refresh(); refresh_ = false; }
+    if (!layout.professional) {
+        stage(s,image,gizmo,tick,closing);
+        if (closing) confirm();
+        return action_;
+    }
     flat = std::all_of(s.scene().entities.begin(),s.scene().entities.end(),
                        [](const Entity& item){ return item.flat(); });
     const auto& io = ImGui::GetIO();
@@ -351,7 +360,11 @@ Action Panels::draw(const Session& s, Texture2D image, Gizmo& gizmo, bool play, 
             if (ImGui::MenuItem("Restart","R",false,play)) issue({Op::Restart});
             ImGui::EndMenu();
         }
-        if (ImGui::BeginMenu("Window")) { layout.menu(); ImGui::EndMenu(); }
+        if (ImGui::BeginMenu("Window")) {
+            if (ImGui::MenuItem(ui::words("简洁模式","Simple layout"),"F9")) issue({Op::Mode});
+            layout.menu();
+            ImGui::EndMenu();
+        }
         ImGui::SameLine(io.DisplaySize.x-std::min(io.DisplaySize.x*.4f,ImGui::CalcTextSize(name_.c_str()).x+36));
         ImGui::TextDisabled("%s%s",name_.c_str(),s.dirty()?" *":"");
         ImGui::EndMainMenuBar();
@@ -385,21 +398,25 @@ Action Panels::draw(const Session& s, Texture2D image, Gizmo& gizmo, bool play, 
     else ImGui::TextDisabled("%zu objects    /    Revision %llu    /    %s",s.rows().size(),
         static_cast<unsigned long long>(s.scene().revision),s.dirty()?"Modified":"Saved");
     ImGui::End();
-    if (closing) {
-        ImGui::OpenPopup("Unsaved changes");
-        ImGui::SetNextWindowPos({io.DisplaySize.x*.5f,io.DisplaySize.y*.5f},ImGuiCond_Appearing,{.5f,.5f});
-        if (ImGui::BeginPopupModal("Unsaved changes",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::Text("Save changes to %s before leaving?",name_.c_str());
-            ImGui::Spacing();
-            if (ImGui::Button("Cancel",{95,0}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) issue({Op::Cancel});
-            ImGui::SameLine(); if (ImGui::Button("Discard",{95,0})) issue({Op::Discard});
-            ImGui::SameLine(); if (ImGui::Button("Save changes",{125,0})) issue({Op::QuitSaved});
-            if (action_.op != Op::None) ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-        }
-    }
+    if (closing) confirm();
     blocked = closing || popupOpen() || io.WantTextInput || ImGui::IsAnyItemActive() || ImGui::GetDragDropPayload();
     shortcuts(s,gizmo);
     return action_;
+}
+
+void Panels::confirm() {
+        const auto& io = ImGui::GetIO();
+        const auto* title = ui::words("还没保存的改动","Unsaved changes");
+        ImGui::OpenPopup(title);
+        ImGui::SetNextWindowPos({io.DisplaySize.x*.5f,io.DisplaySize.y*.5f},ImGuiCond_Appearing,{.5f,.5f});
+        if (ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text(ui::words("离开前要保存 %s 的修改吗？","Save changes to %s before leaving?"),name_.c_str());
+            ImGui::Spacing();
+            if (ImGui::Button(ui::words("取消","Cancel"),{95,0}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) issue({Op::Cancel});
+            ImGui::SameLine(); if (ImGui::Button(ui::words("不保存","Discard"),{95,0})) issue({Op::Discard});
+            ImGui::SameLine(); if (ImGui::Button(ui::words("保存","Save changes"),{125,0})) issue({Op::QuitSaved});
+            if (action_.op != Op::None) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
 }
 }

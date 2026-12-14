@@ -94,6 +94,14 @@ void dragTests(const fs::path& file) {
     handles.update(s,{236,74},false);
     handles.finish(s);
     CHECK(s.selection()->size == (Vec3{64,32,1}));
+    // No tool selection or axis target is necessary for direct manipulation.
+    CHECK(handles.begin(s,{113,66},true));
+    handles.update(s,{153,80},false);
+    handles.finish(s);
+    CHECK(s.selection()->position == (Vec3{176,88,0}));
+    CHECK(s.selection()->size == (Vec3{64,32,1}));
+    s.undo();
+    CHECK(s.selection()->position == (Vec3{136,74,0}));
     CHECK(load(file).entities[2].size == (Vec3{32,16,1}));
 }
 

@@ -31,12 +31,29 @@ ctest --test-dir build --output-on-failure
 
 ## HaniyaEngine 编辑器
 
-`haniya edit Samples/Harbor.json` 打开原生编辑器。拖动面板标签停靠、合并标签页或在
+Windows 双击 `build\Release\HaniyaEngine.exe`，Linux 运行 `./build/HaniyaEngine`，
+直接打开随附的 Valley 示例。左上角切换场景。示例副本在 `Examples` 目录，第一次
+创建后不会在重新编译时覆盖。`cmake --install build --config Release --component Editor --prefix out/Editor`
+可生成包含启动程序、命令行工具、可编辑示例和许可证的独立编辑器目录。
+
+首次打开进入**简洁模式**，不需要预先学习组件、坐标或脚本。
+
+- 在画面中点选物体并拖动。底栏可改大小、旋转、换色、复制或删除；完成表示取消选择，
+  不会自动写盘。未选中时点“添加”创建物件。改动后左上可撤销或重做，右上保存。
+- 同目录存在同名 `.replay.json` 时可点“看演示”，拖动进度条到任意时刻，再点“接着玩”接管。
+  “试玩”从头开始，WASD 移动。无演示文件时仍可编辑和试玩。
+- “写意见”把文字、场景、相机及选中对象信息复制到剪贴板，供你交给 AI，不上传。
+  修改提案默认以可拖动的左右对照展示，左侧原图、右侧修改后；保留后仍需保存。
+- F9 或右上角按钮切换简洁 / 专业模式，保持选择之外的编辑历史。默认记住上次模式。
+  可用 `haniya edit Samples/Valley.json --simple` 或 `--pro` 指定模式。
+
+**专业模式**下，拖动面板标签停靠、合并标签页或在
 主窗口内浮动，拉动边界分配空间。Window 菜单可开关面板和重置布局。退出时记住布局，
 个人设置与项目分离。Ctrl+Space 放大或恢复视口；Ctrl+1、Ctrl+2 显示 Assets 和 Console。
 2D 场景用滚轮以指针为中心缩放，中键平移，Home 复位。游戏逻辑尺寸仍为 960×540。
-`haniya editor-shot Samples/Harbor.json editor.png tower` 使用默认布局生成编辑器截图
-（1440×900），不修改个人布局或场景。详见[编辑器设计规范](Docs/EditorDesign.md)。
+`haniya editor-shot Samples/Valley.json editor.png` 默认截图简洁模式。可追加 `--simple player`、
+`--pro player` 或 `--demo 135` 查看选中态、专业模式、演示指定时刻。截图尺寸 1440×900，
+不修改个人布局或场景。详见[编辑器设计规范](Docs/EditorDesign.md)。
 
 - 左侧层级树可搜索、折叠、右键操作。拖动节点或 Shift+单击新父对象挂接，
   U 解除挂接，P 选中父对象。挂接和解除时保持世界位置和朝向。

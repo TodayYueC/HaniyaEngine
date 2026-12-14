@@ -6,7 +6,8 @@ namespace haniya::studio {
 enum class Op {
     None, Save, Undo, Redo, Play, Pause, Step, Select, Create, Clone, Delete,
     Parent, Detach, Projection, Focus, Move, Resize, Rotate, Change, Reparent, Quit,
-    Restart, ResetCamera, QuitSaved, Discard, Cancel, SelectFocus, Refresh, Keep, Reject, Open
+    Restart, ResetCamera, QuitSaved, Discard, Cancel, SelectFocus, Refresh, Keep, Reject, Open,
+    Mode, Demo, Takeover, Seek, CopyNote
 };
 struct Action {
     Op op = Op::None;
@@ -15,6 +16,9 @@ struct Action {
 };
 
 namespace ui {
+inline const char* words(const char* chinese, const char* english) {
+    return ImGui::GetFont()->FindGlyphNoFallback(0x4e2d) ? chinese : english;
+}
 inline constexpr ImU32 text = IM_COL32(219,222,228,255);
 inline constexpr ImU32 muted = IM_COL32(150,157,169,255);
 inline constexpr ImU32 border = IM_COL32(30,32,36,255);

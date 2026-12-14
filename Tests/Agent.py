@@ -113,6 +113,14 @@ with TemporaryDirectory() as folder:
         review = Path(folder) / "review.png"
         call("editor-shot",sample,review,"--review",proposal)
         assert review.stat().st_size > 8000
+        stage = Path(folder) / "stage.png"
+        demo = Path(folder) / "demo.png"
+        pro = Path(folder) / "pro.png"
+        call("editor-shot",maze,stage)
+        call("editor-shot",maze,demo,"--demo","94")
+        call("editor-shot",maze,pro,"--pro")
+        assert stage.read_bytes() != demo.read_bytes() and stage.read_bytes() != pro.read_bytes()
+        call("editor-shot",maze,Path(folder)/"invalid.png","--demo","437",ok=False)
         assert call("pick",maze,"160","132",tape,"--tick","0")["id"] == "player"
         assert call("observe",maze,"-",tape,"--tick","94")["ticks"] == 94
         before = call("capture",maze,Path(folder)/"before.png",tape,"--tick","93")

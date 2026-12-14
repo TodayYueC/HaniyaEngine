@@ -3,30 +3,47 @@ from pathlib import Path
 import struct
 import sys
 import zlib
+from functools import lru_cache
 
 
-# Two opposing folds around one continuous channel. Coordinates on a 64-unit grid.
-facets = [
-    ([(9,23),(34,8),(45,15),(20,30)], (115,244,225), (63,202,223)),
-    ([(9,23),(20,30),(20,37),(9,30)], (49,151,182), (32,97,164)),
-    ([(20,30),(45,15),(45,22),(20,37)], (47,157,197), (62,207,223)),
-    ([(55,41),(30,56),(19,49),(44,34)], (88,154,254), (103,120,244)),
-    ([(55,41),(44,34),(44,27),(55,34)], (149,212,255), (104,168,255)),
-    ([(44,34),(19,49),(19,42),(44,27)], (146,225,255), (92,164,252)),
-]
+def outline(start, *curves):
+    points = [start]
+    for bx,by,cx,cy,dx,dy in curves:
+        ax,ay = points[-1]
+        for i in range(1,41):
+            t = i/40
+            u = 1-t
+            points.append((ax*u**3 + 3*bx*u*u*t + 3*cx*u*t*t + dx*t**3,
+                           ay*u**3 + 3*by*u*u*t + 3*cy*u*t*t + dy*t**3))
+    return list(zip(points,points[1:]+points[:1]))
+
+
+# One swift in two pen gestures. The unpainted interval is part of the silhouette.
+wing = outline((12,22), (32,20,47,25,55,41), (50,48,46,49,41,50),
+               (35,37,26,29,12,22))
+flight = outline((16,71), (34,60,44,58,55,46), (64,36,72,37,77,41),
+                 (81,41,84,42,88,43), (75,46,72,51,68,58),
+                 (62,68,51,79,32,84), (43,76,50,65,52,59),
+                 (43,65,31,69,16,71))
+
+
+@lru_cache(None)
+def spans(y):
+    result = []
+    for path in (wing,flight):
+        xs = sorted(a+(c-a)*(y-b)/(d-b) for (a,b),(c,d) in path if (b>y)!=(d>y))
+        result.extend(zip(xs[::2],xs[1::2]))
+    return result
 
 
 def pixel(x,y):
-    dx = max(0,abs(x-32)-18)
-    dy = max(0,abs(y-32)-18)
-    if dx*dx+dy*dy > 13*13:
+    if (abs(x-50)/48)**4 + (abs(y-50)/48)**4 > 1:
         return None
-    for poly, a, b in reversed(facets):
-        signs = [(x-u)*(q-v)-(y-v)*(p-u) for (u,v),(p,q) in zip(poly,poly[1:]+poly[:1])]
-        if min(signs) >= 0 or max(signs) <= 0:
-            t = (x+y)/128
-            return tuple(int(u+(v-u)*t) for u,v in zip(a,b))
-    return (19,26,39)
+    if any(a<=x<=b for a,b in spans(y)):
+        return (250,247,236)
+    if (x-64)**2+(y-24)**2 <= 6**2:
+        return (244,175,101)
+    return (27,29,34)
 
 
 def chunk(key,data):
@@ -35,13 +52,13 @@ def chunk(key,data):
 
 def png(side):
     rows = bytearray()
-    samples = max(2,128//side)
+    samples = max(4,192//side)
     offsets = [(i+.5)/samples for i in range(samples)]
     for y in range(side):
         rows.append(0)
         for x in range(side):
             colors = [rgb for dy in offsets for dx in offsets
-                      if (rgb := pixel((x+dx)*64/side,(y+dy)*64/side))]
+                      if (rgb := pixel((x+dx)*100/side,(y+dy)*100/side))]
             rgb = [sum(c)//len(colors) for c in zip(*colors)] if colors else [0,0,0]
             rows.extend(rgb+[round(255*len(colors)/samples**2)])
     header = struct.pack(">IIBBBBB",side,side,8,6,0,0,0)
@@ -59,6 +76,7 @@ for side,data in images.items():
     offset += len(data)
 (out/"HaniyaEngine.ico").write_bytes(directory+b"".join(images.values()))
 (out/"HaniyaEngine.png").write_bytes(images[128])
+(out/"Small.png").write_bytes(images[16])
 with (out/"WindowIcon.hpp").open("w",encoding="ascii") as f:
     f.write("#pragma once\nnamespace haniya::studio {\n")
     for side in (16,32,64):

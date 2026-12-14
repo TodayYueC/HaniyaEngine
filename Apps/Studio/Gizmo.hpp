@@ -14,7 +14,7 @@ public:
     int rotationAxis = 2; // World X/Y/Z; flat selections always use Z.
     bool active() const { return drag_.has_value(); }
     const Scene& view(const Session& session) const;
-    bool begin(const Session& session, Vector2 pixel);
+    bool begin(const Session& session, Vector2 pixel, bool direct = false);
     void update(const Session& session, Vector2 pixel, bool snap);
     void finish(Session& session);
     void cancel() { drag_.reset(); }

@@ -62,14 +62,24 @@ add_executable(assetpack Tools/AssetPack.cpp)
 target_link_libraries(assetpack PRIVATE haniya_graphics haniya_audio)
 add_library(haniya_operations Apps/Studio/Session.cpp Apps/Studio/Review.cpp)
 target_link_libraries(haniya_operations PUBLIC haniya_graphics haniya_audio)
-add_library(haniya_editor Apps/Studio/Gizmo.cpp Apps/Studio/Platform.cpp
+add_library(haniya_editor Apps/Studio/Gizmo.cpp Apps/Studio/Platform.cpp Apps/Studio/Stage.cpp
   Apps/Studio/Ui.cpp Apps/Studio/Layout.cpp Apps/Studio/Panels.cpp Apps/Studio/HierarchyPanel.cpp
   Apps/Studio/Inspector.cpp Apps/Studio/Browser.cpp)
 target_link_libraries(haniya_editor PUBLIC haniya_operations editor_ui)
 add_executable(haniya Apps/Command.cpp Apps/Editor.cpp Apps/Observation.cpp Apps/Profile.cpp)
 target_link_libraries(player PRIVATE haniya_graphics haniya_audio)
 target_link_libraries(haniya PRIVATE haniya_editor haniya_audio)
-install(TARGETS haniya RUNTIME DESTINATION . COMPONENT Editor)
+add_executable(HaniyaEngineDesktop WIN32 Apps/Launcher.cpp)
+target_compile_features(HaniyaEngineDesktop PRIVATE cxx_std_20)
+set_target_properties(HaniyaEngineDesktop PROPERTIES OUTPUT_NAME HaniyaEngine)
+add_dependencies(HaniyaEngineDesktop haniya)
+add_custom_command(TARGET HaniyaEngineDesktop POST_BUILD COMMAND ${CMAKE_COMMAND}
+  "-Dexample_dir=$<TARGET_FILE_DIR:HaniyaEngineDesktop>/Examples" -P "${PROJECT_SOURCE_DIR}/Tools/Examples.cmake" VERBATIM)
+install(TARGETS haniya HaniyaEngineDesktop RUNTIME DESTINATION . COMPONENT Editor)
+install(CODE "
+  set(example_dir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Examples\")
+  include(\"${PROJECT_SOURCE_DIR}/Tools/Examples.cmake\")
+" COMPONENT Editor)
 add_custom_command(TARGET haniya POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
   "${imgui_SOURCE_DIR}/LICENSE.txt" "$<TARGET_FILE_DIR:haniya>/imgui-license.txt")
 
@@ -86,6 +96,7 @@ if(WIN32)
   enable_language(RC)
   file(GENERATE OUTPUT "${identity}/window.rc" CONTENT "1 ICON \"${identity}/HaniyaEngine.ico\"\n")
   target_sources(haniya PRIVATE "${identity}/window.rc")
+  target_sources(HaniyaEngineDesktop PRIVATE "${identity}/window.rc")
 endif()
 set(notices "${PROJECT_BINARY_DIR}/raylib-external.txt")
 add_custom_command(OUTPUT "${notices}" COMMAND Python3::Interpreter

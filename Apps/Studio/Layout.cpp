@@ -32,7 +32,7 @@ void Layout::store(const fs::path& file) const {
     fs::create_directories(file.parent_path());
     std::ofstream out(file,std::ios::binary);
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    out << nlohmann::json{{"visible",visible},{"ini",std::string(ini,size)}}.dump();
+    out << nlohmann::json{{"professional",professional},{"visible",visible},{"ini",std::string(ini,size)}}.dump();
     out.close();
 }
 
@@ -43,11 +43,12 @@ bool Layout::load(const fs::path& file) {
     try {
         const auto value = nlohmann::json::parse(in);
         const auto ini = value.at("ini").get<std::string>();
-        if (ini.size() > 1048576 || !ini.starts_with("[") || value.at("visible").size() != Count)
+        if (ini.size() > 1048576 || (!ini.empty() && !ini.starts_with("[")) || value.at("visible").size() != Count)
             return false;
         visible = value.at("visible").get<decltype(visible)>();
         visible[SceneView] = true;
-        ImGui::LoadIniSettingsFromMemory(ini.c_str(),ini.size());
+        professional = value.value("professional",false);
+        if (!ini.empty()) ImGui::LoadIniSettingsFromMemory(ini.c_str(),ini.size());
         return true;
     } catch (const nlohmann::json::exception&) { return false; }
 }
