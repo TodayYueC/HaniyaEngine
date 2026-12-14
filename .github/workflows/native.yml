@@ -3,6 +3,18 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  foundation:
+    strategy:
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B leaf -DHANIYA_BASE_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build leaf --config Release
+      - run: ctest --test-dir leaf -C Release --output-on-failure --no-tests=error
+      - name: Check isolated build
+        run: ${{ runner.os == 'Linux' && 'python3' || 'python' }} -c "from pathlib import Path; assert not Path('leaf/_deps').exists()"
   native:
     strategy:
       fail-fast: false
@@ -17,10 +29,20 @@ jobs:
           sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libxinerama-dev libxcursor-dev xvfb xauth
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHANIYA_GRAPHICS_TESTS=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
       - run: cmake --build build --config Release --parallel 4
+      - name: Report test inventory and dependency versions
+        shell: bash
+        run: |
+          cmake --version
+          ${{ runner.os == 'Linux' && 'python3' || 'python' }} --version
+          ctest --test-dir build -C Release -N
+          git grep -E 'URL_HASH|target_link_libraries|add_dependencies' -- CMakeLists.txt
+      - name: Measure no-change build
+        run: cmake -E time cmake --build build --config Release --parallel 4
       - run: cmake --install build --config Release --component Game --prefix out/Harbor
       - if: runner.os == 'Linux'
         run: |
-          xvfb-run -a ctest --test-dir build -C Release --output-on-failure
+          xvfb-run -a ctest --test-dir build -C Release --output-on-failure --no-tests=error
+          xvfb-run -a python3 Tests/Footprint.py build --graphics
           xvfb-run -a ./out/Harbor/player --smoke
           for game in Orchard Valley Glide; do
             xvfb-run -a python3 Tools/Export.py build "Samples/$game.json" "out/$game.zip" \
@@ -28,7 +50,9 @@ jobs:
           done
       - if: runner.os == 'Windows'
         run: |
-          ctest --test-dir build -C Release --output-on-failure
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python Tests/Footprint.py build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           foreach ($game in "Orchard","Valley","Glide") {
             python Tools/Export.py build "Samples/$game.json" "out/$game.zip" --build-dir build --reuse-build --package-only

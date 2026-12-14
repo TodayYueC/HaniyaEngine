@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 F06。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D01 候选开发。**
+
+- **F06 本地 Windows 已验收** 基础与完整 CI 已分开。空场景播放器三次进程耗时 1084、494、561 ms，峰值 70.6–70.9 MB，无改动构建 3.05 秒，基础 2/2。F04 的 GitHub 双平台作业通过。新版 CI 待远端验证，未批准切换默认实现。
 
 - **F05 已通过 Windows 工作区验证** [v1 兼容入口](Contracts/V1.md)与 CLI 对照通过，五场景、五回放、脚本摘要和错误字段均已检查。完整回归 30/30。两条命令路径目前仍共享 v1 核心。
 

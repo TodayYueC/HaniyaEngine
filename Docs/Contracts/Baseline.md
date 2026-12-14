@@ -1,5 +1,13 @@
 # v1 行为基线
 
+## 分层验证与成本
+
+CI 的 foundation 作业在 Windows 与 Linux 只配置 Base，禁止出现第三方构建目录。native 作业记录依赖声明、测试清单、无修改重建时间与进程成本。Windows CI 无图形，Linux CI 使用虚拟显示器，Windows 实机另跑图形检查。
+
+在已经构建的目录上运行 `python Tests/Footprint.py build-foundation --config Release --graphics`。空场景检查与隐藏播放器启动各采集三次进程总耗时及峰值驻留字节，包括启动与退出开销，不等价于首帧。缺图形时省略 --graphics，内存不可读时报告 null。首个样本未清系统缓存，不能当作严格冷启动。固定硬件、驱动和电源条件后使用 `cmake -E time cmake --build build-foundation --config Release --parallel 4` 测无改动重建。单文件增量另在副本仅更改一个实现文件并记录重编目标。
+
+## 完整回归
+
 按[手册 B0](../ImplementationPlan.md#commands)先构建当前源码。以下命令在仓库根目录运行，输出留在构建目录。每条都应返回 0。
 
 ```sh
