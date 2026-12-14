@@ -1,6 +1,7 @@
 #include "Window.hpp"
 #include "Audio/Mixer.hpp"
 #include "Tools/AssetManifest.hpp"
+#include "Studio/Session.hpp"
 #include "Observation.hpp"
 #include "Engine/Replay.hpp"
 #include "Engine/Document.hpp"
@@ -11,8 +12,8 @@
 #include <iostream>
 
 namespace haniya {
-void edit(const std::filesystem::path& file, const char* screenshot, const char* selection,
-          std::string_view tool = "move");
+std::filesystem::path edit(const std::filesystem::path& file, const char* screenshot, const char* selection,
+          std::string_view tool = "move", const char* proposal = nullptr);
 }
 
 namespace {
@@ -26,7 +27,15 @@ Json describe() {
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
                       "observe scene [mask.png|-] [replay]", "profile scene frames [replay]", "mix scene output.wav replay",
                       "pick scene x y [replay]", "bind scene replay output.json", "bench scene ticks", "edit scene",
-                      "studio scene screenshot.png [selectedId [move|size|rotate]]"}},
+                      "editor-shot scene screenshot.png [selectedId [move|size|rotate]]",
+                      "session scene actions.json [--save]", "edit scene --review actions.json",
+                      "editor-shot scene screenshot.png --review actions.json"}},
+        {"session",{{"window",false},{"writes","only with --save; one revision"},
+                    {"actions",{"select: id","create: kind","duplicate","delete","set: changes","camera: changes",
+                                "reparent: parent or null","inspect","undo","redo"}},
+                    {"example",Json::parse(R"({"revision":0,"actions":[{"op":"select","id":"player"},{"op":"duplicate"},{"op":"inspect"}]})")}}},
+        {"display",{{"desktop",{"edit"}},{"hiddenGraphics",{"capture","profile","pick","observe","editor-shot"}},
+                    {"noWindow",{"session","preview","apply","inspect","simulate","world","assets","mix","overlaps","bench","bind","init"}}}},
         {"export", {{"build","python Tools/Export.py build scene.json game.zip [--replay route.json]"},
                     {"verify","python Tools/Export.py verify game.zip"}}},
         {"playback","Append --tick N to simulate, observe, capture, profile or pick with a replay to stop at tick N. Tick 0 is the initial scene."},
@@ -101,16 +110,27 @@ Json run(int argc, char** argv) {
         save(path, scene);
         return serialize(scene);
     }
-    if (cmd == "edit" && argc == 3) edit(path,nullptr,nullptr);
-    if (cmd == "studio" && argc >= 4 && argc <= 6) {
-        edit(path,argv[3],argc >= 5 ? argv[4] : nullptr,argc == 6 ? argv[5] : "move");
+    if (cmd == "session" && (argc == 4 || (argc == 5 && std::string_view(argv[4]) == "--save"))) {
+        studio::Session session(path);
+        auto report = session.rehearse(readDocument(argv[3]));
+        const bool saveChanges = argc == 5 && session.dirty();
+        if (saveChanges) session.save();
+        report["saved"] = saveChanges;
+        return report;
+    }
+    if (cmd == "edit" && argc == 5 && std::string_view(argv[3]) == "--review")
+        return serialize(load(edit(path,nullptr,nullptr,"move",argv[4])));
+    if (cmd == "edit" && argc == 3) return serialize(load(edit(path,nullptr,nullptr)));
+    if ((cmd == "editor-shot" || cmd == "studio") && argc >= 4 && argc <= 6) {
+        if (argc == 6 && std::string_view(argv[4]) == "--review") edit(path,argv[3],nullptr,"move",argv[5]);
+        else edit(path,argv[3],argc >= 5 ? argv[4] : nullptr,argc == 6 ? argv[5] : "move");
         return {{"image",argv[3]}};
     }
     const bool editing = cmd == "apply" || cmd == "preview" || cmd == "inspect";
     auto scene = editing ? parseScene(readDocument(path)) : load(path);
     if (cmd == "assets" && argc == 3)
         return inspectAssets(scene,path);
-    if ((cmd == "inspect" || cmd == "edit") && argc == 3) return serialize(scene);
+    if (cmd == "inspect" && argc == 3) return serialize(scene);
     if ((cmd == "apply" || cmd == "preview") && argc == 4) {
         auto next = haniya::apply(scene, readDocument(argv[3]));
         loadScript(next,path);

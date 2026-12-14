@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Haniya VERSION 0.1.0 LANGUAGES C CXX)
+project(HaniyaEngine VERSION 0.1.0 LANGUAGES C CXX)
 
 include(CTest)
 include(FetchContent)
@@ -18,7 +18,18 @@ FetchContent_Declare(raylib
 FetchContent_Declare(lua
   URL https://www.lua.org/ftp/lua-5.4.8.tar.gz
   URL_HASH SHA256=4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae)
-FetchContent_MakeAvailable(json raylib lua)
+FetchContent_Declare(imgui
+  URL https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/v1.91.9b-docking
+  URL_HASH SHA256=466fdef9b18de15f0bb6e288e3d00ffa3d82200ec458ce5e4f724a161d9528a5)
+FetchContent_MakeAvailable(json raylib lua imgui)
+
+add_library(editor_ui STATIC
+  ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp
+  ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
+target_include_directories(editor_ui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_link_libraries(editor_ui PRIVATE ${CMAKE_DL_LIBS})
+install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses RENAME imgui.txt COMPONENT Editor)
 
 # Only the VM, auxiliary API and math library. No OS, file or native module libraries.
 set(lua_units lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject
@@ -32,7 +43,7 @@ if(UNIX)
 endif()
 
 if(MSVC)
-  add_compile_options(/utf-8 /W4 /permissive- /MP)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/MP>")
 else()
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
@@ -49,20 +60,39 @@ target_link_libraries(haniya_graphics PUBLIC haniya_core raylib)
 add_executable(player Apps/Player.cpp)
 add_executable(assetpack Tools/AssetPack.cpp)
 target_link_libraries(assetpack PRIVATE haniya_graphics haniya_audio)
-add_library(haniya_studio Apps/Studio/Session.cpp Apps/Studio/Panels.cpp Apps/Studio/Gizmo.cpp)
-target_link_libraries(haniya_studio PUBLIC haniya_graphics)
+add_library(haniya_operations Apps/Studio/Session.cpp Apps/Studio/Review.cpp)
+target_link_libraries(haniya_operations PUBLIC haniya_graphics haniya_audio)
+add_library(haniya_editor Apps/Studio/Gizmo.cpp Apps/Studio/Platform.cpp
+  Apps/Studio/Ui.cpp Apps/Studio/Layout.cpp Apps/Studio/Panels.cpp Apps/Studio/HierarchyPanel.cpp
+  Apps/Studio/Inspector.cpp Apps/Studio/Browser.cpp)
+target_link_libraries(haniya_editor PUBLIC haniya_operations editor_ui)
 add_executable(haniya Apps/Command.cpp Apps/Editor.cpp Apps/Observation.cpp Apps/Profile.cpp)
 target_link_libraries(player PRIVATE haniya_graphics haniya_audio)
-target_link_libraries(haniya PRIVATE haniya_studio haniya_audio)
+target_link_libraries(haniya PRIVATE haniya_editor haniya_audio)
+install(TARGETS haniya RUNTIME DESTINATION . COMPONENT Editor)
+add_custom_command(TARGET haniya POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+  "${imgui_SOURCE_DIR}/LICENSE.txt" "$<TARGET_FILE_DIR:haniya>/imgui-license.txt")
 
 set(HANIYA_SCENE "${PROJECT_SOURCE_DIR}/Samples/Harbor.json" CACHE FILEPATH "Scene for the standalone player")
 get_filename_component(HANIYA_SCENE "${HANIYA_SCENE}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
 find_package(Python3 3.9 COMPONENTS Interpreter REQUIRED)
+set(identity "${PROJECT_BINARY_DIR}/identity")
+add_custom_command(OUTPUT "${identity}/WindowIcon.hpp" "${identity}/HaniyaEngine.ico" "${identity}/HaniyaEngine.png"
+  COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tools/EditorIcon.py" "${identity}"
+  DEPENDS Tools/EditorIcon.py VERBATIM)
+target_sources(haniya_editor PRIVATE "${identity}/WindowIcon.hpp")
+target_include_directories(haniya_editor PRIVATE "${identity}")
+if(WIN32)
+  enable_language(RC)
+  file(GENERATE OUTPUT "${identity}/window.rc" CONTENT "1 ICON \"${identity}/HaniyaEngine.ico\"\n")
+  target_sources(haniya PRIVATE "${identity}/window.rc")
+endif()
 set(notices "${PROJECT_BINARY_DIR}/raylib-external.txt")
 add_custom_command(OUTPUT "${notices}" COMMAND Python3::Interpreter
   "${PROJECT_SOURCE_DIR}/Tools/Notices.py" "${raylib_SOURCE_DIR}/src/external" "${notices}"
   DEPENDS Tools/Notices.py CMakeLists.txt VERBATIM)
 add_custom_target(notices_file DEPENDS "${notices}")
+add_dependencies(haniya notices_file)
 add_dependencies(player notices_file assetpack)
 install(CODE "
   set(scene \"${HANIYA_SCENE}\")
@@ -74,15 +104,17 @@ install(CODE "
   file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}\" TYPE FILE RENAME scene.json FILES \"\${scene}\")
 " COMPONENT Game)
 install(TARGETS player RUNTIME DESTINATION . COMPONENT Game)
-install(FILES LICENSE ThirdParty.md "${notices}" DESTINATION licenses COMPONENT Game)
-install(FILES "${json_SOURCE_DIR}/LICENSE.MIT" DESTINATION licenses RENAME json.txt COMPONENT Game)
-install(FILES "${lua_SOURCE_DIR}/src/lua.h" DESTINATION licenses RENAME lua.txt COMPONENT Game)
-install(FILES "${raylib_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME raylib.txt COMPONENT Game)
-install(FILES "${raylib_SOURCE_DIR}/src/external/glfw/LICENSE.md" DESTINATION licenses RENAME glfw.txt COMPONENT Game)
+foreach(component Editor Game)
+  install(FILES LICENSE ThirdParty.md "${notices}" DESTINATION licenses COMPONENT ${component})
+  install(FILES "${json_SOURCE_DIR}/LICENSE.MIT" DESTINATION licenses RENAME json.txt COMPONENT ${component})
+  install(FILES "${lua_SOURCE_DIR}/src/lua.h" DESTINATION licenses RENAME lua.txt COMPONENT ${component})
+  install(FILES "${raylib_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME raylib.txt COMPONENT ${component})
+  install(FILES "${raylib_SOURCE_DIR}/src/external/glfw/LICENSE.md" DESTINATION licenses RENAME glfw.txt COMPONENT ${component})
+endforeach()
 
 if(BUILD_TESTING)
   add_executable(StudioTests Tests/StudioTests.cpp)
-  target_link_libraries(StudioTests PRIVATE haniya_studio)
+  target_link_libraries(StudioTests PRIVATE haniya_editor)
   add_test(NAME Studio COMMAND StudioTests)
   add_executable(GlbTests Tests/GlbTests.cpp)
   target_link_libraries(GlbTests PRIVATE haniya_graphics)
@@ -94,6 +126,7 @@ if(BUILD_TESTING)
   endforeach()
   add_test(NAME Agent COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
     $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json)
+  add_test(NAME Proposals COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Proposals.py $<TARGET_FILE:haniya>)
   option(HANIYA_GRAPHICS_TESTS "Test GPU readback and picking on a desktop" OFF)
   add_test(NAME Export COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Export.py
     "${PROJECT_BINARY_DIR}" "$<CONFIG>" $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)
@@ -107,7 +140,7 @@ if(BUILD_TESTING)
     target_link_libraries(RotatedPicking PRIVATE haniya_graphics)
     add_test(NAME RotatedPicking COMMAND RotatedPicking ${PROJECT_SOURCE_DIR}/Samples)
     add_executable(PanelsTests Tests/PanelsTests.cpp)
-    target_link_libraries(PanelsTests PRIVATE haniya_studio)
+    target_link_libraries(PanelsTests PRIVATE haniya_editor)
     add_test(NAME Panels COMMAND PanelsTests ${PROJECT_SOURCE_DIR}/Samples/Harbor.json)
     add_test(NAME Culling COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Culling.py
       $<TARGET_FILE:haniya>)

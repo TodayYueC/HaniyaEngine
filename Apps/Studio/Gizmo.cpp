@@ -1,4 +1,5 @@
 #include "Gizmo.hpp"
+#include "Ui.hpp"
 #include "Apps/Window.hpp"
 #include "Engine/Rotation.hpp"
 #include "raymath.h"
@@ -9,9 +10,9 @@
 namespace haniya::studio {
 namespace {
 constexpr int centerHandle = 3;
-constexpr float arm = 76;
+constexpr float arm = 60;
 constexpr float radius = 64;
-constexpr Color colors[] = {{250,94,102,255},{77,225,158,255},{86,156,255,255}};
+constexpr ImU32 colors[] = {ui::red,ui::green,ui::blue};
 constexpr Vector3 basis[] = {{1,0,0},{0,1,0},{0,0,1}};
 struct Axis {
     Vector2 direction{};
@@ -60,9 +61,9 @@ Handles project(const Scene& world, std::size_t index) {
     return h;
 }
 
-int hit(const Handles& h, Vector2 pixel, Tool tool, int rotationAxis) {
+int hit(const Handles& h, Vector2 pixel, Tool tool, int rotationAxis, float scale) {
     if (!h.visible) return -1;
-    const auto delta = Vector2Subtract(pixel,h.center);
+    const auto delta = Vector2Scale(Vector2Subtract(pixel,h.center),scale);
     if (tool == Tool::Rotate)
         return std::abs(Vector2Length(delta)-radius) <= 8 ? rotationAxis : -1;
     if (Vector2Length(delta) <= 10) return centerHandle;
@@ -91,7 +92,7 @@ bool Gizmo::begin(const Session& s, Vector2 pixel) {
     const auto* e = s.selection();
     if (!e || active() || pixel.x < 0 || pixel.y < 0 || pixel.x >= width || pixel.y >= height) return false;
     const auto index = std::size_t(e-s.scene().entities.data());
-    const int axis = hit(project(s.view(),index),pixel,tool,e->flat() ? 2 : rotationAxis);
+    const int axis = hit(project(s.view(),index),pixel,tool,e->flat() ? 2 : rotationAxis,displayScale);
     if (axis < 0 || (tool == Tool::Rotate && axis > 2)) return false;
     Drag drag{s.view(),index,{},axis,pixel,property(*e,tool),tool};
     if (!e->parent.empty()) {
@@ -215,50 +216,62 @@ std::string Gizmo::description() const {
     return line;
 }
 
-void Gizmo::draw(const Session& s, Vector2 pixel) const {
+void Gizmo::draw(const Session& s, ImVec2 origin, Vector2 pixel) const {
     const auto* e = s.selection();
     if (!e) return;
     const auto h = project(view(s),std::size_t(e-s.scene().entities.data()));
     if (!h.visible) return;
     const int axis = e->flat() ? 2 : rotationAxis;
-    const int highlight = drag_ ? drag_->axis : hit(h,pixel,tool,axis);
-    const Color border{14,21,30,235};
+    const int highlight = drag_ ? drag_->axis : hit(h,pixel,tool,axis,displayScale);
+    const ImVec2 center{origin.x+h.center.x*displayScale,origin.y+h.center.y*displayScale};
+    auto* draw = ImGui::GetWindowDrawList();
+    constexpr ImU32 edge = IM_COL32(14,18,25,170);
+    auto point = [&](Vector2 dir,float distance) {
+        return ImVec2{center.x+distance*dir.x,center.y+distance*dir.y};
+    };
+    auto tag = [&](ImVec2 at,int a) {
+        const auto* letter = a==0?"X":a==1?"Y":"Z";
+        draw->AddText({at.x-4,at.y-7},edge,letter);
+        draw->AddText({at.x-4,at.y-8},IM_COL32_WHITE,letter);
+    };
     if (tool == Tool::Rotate) {
         if (axis < 0 || axis > 2) return;
-        const auto color = highlight == axis ? GOLD : colors[axis];
-        DrawRing(h.center,radius-4,radius+4,0,360,96,border);
-        DrawRing(h.center,radius-2,radius+2,0,360,96,color);
-        if (drag_) {
-            const auto start = Vector2Subtract(drag_->start,h.center);
-            const auto end = Vector2Add(h.center,Vector2Rotate(start,drag_->angle*DEG2RAD));
-            DrawLineEx(h.center,drag_->start,2,WHITE);
-            DrawLineEx(h.center,end,2,color);
-            DrawCircleV(end,5,color);
+        const auto color = colors[axis];
+        draw->AddCircle(center,radius,edge,112,3.5f);
+        draw->AddCircle(center,radius,color,112,highlight==axis ? 2.5f : 1.6f);
+        for (int i=0;i<12;++i) {
+            const auto dir = Vector2Rotate({1,0},i*30*DEG2RAD);
+            draw->AddLine(point(dir,radius-1),point(dir,radius-(i%3 ? 4 : 8)),color,1.3f);
         }
-        DrawCircleV(h.center,10,border);
-        DrawText(axis == 0 ? "X" : axis == 1 ? "Y" : "Z",int(h.center.x)-4,int(h.center.y)-6,12,color);
+        if (drag_) {
+            const auto dir = Vector2Normalize(Vector2Subtract(drag_->start,h.center));
+            const auto end = point(Vector2Rotate(dir,drag_->angle*DEG2RAD),radius);
+            draw->AddLine(center,point(dir,radius),IM_COL32(255,255,255,150),1);
+            draw->AddLine(center,end,color,1.5f);
+            draw->AddCircleFilled(end,4,IM_COL32_WHITE);
+        }
+        tag({center.x+radius+12,center.y},axis);
         return;
     }
     for (int a = 0; a < 3; ++a) {
         if (!h.axes[a].pixelsPerUnit) continue;
         const auto dir = h.axes[a].direction;
-        const auto end = Vector2Add(h.center,Vector2Scale(dir,arm));
-        const auto color = a == highlight ? GOLD : colors[a];
-        DrawLineEx(h.center,end,5,border);
-        DrawLineEx(h.center,end,3,color);
+        const auto end = point(dir,arm);
+        const auto color = a == highlight ? IM_COL32_WHITE : colors[a];
+        const float r = a == highlight ? 5.f : 3.8f;
+        draw->AddLine(point(dir,6),end,edge,3.25f);
+        draw->AddLine(point(dir,6),end,color,1.65f);
         if (tool == Tool::Move) {
-            const auto back = Vector2Subtract(end,Vector2Scale(dir,12));
-            const auto side = Vector2{-dir.y*6,dir.x*6};
-            DrawTriangle(end,Vector2Subtract(back,side),Vector2Add(back,side),color);
+            draw->AddCircleFilled(end,r+1,edge,20);
+            draw->AddCircleFilled(end,r,color,20);
         } else {
-            DrawRectangle(int(end.x)-6,int(end.y)-6,13,13,border);
-            DrawRectangle(int(end.x)-5,int(end.y)-5,11,11,color);
+            draw->AddRectFilled({end.x-r-1,end.y-r-1},{end.x+r+1,end.y+r+1},edge,1);
+            draw->AddRectFilled({end.x-r,end.y-r},{end.x+r,end.y+r},color,1);
         }
-        const auto label = Vector2Add(end,Vector2Scale(dir,13));
-        DrawCircleV(label,9,border);
-        DrawText(a == 0 ? "X" : a == 1 ? "Y" : "Z",int(label.x)-4,int(label.y)-6,12,color);
+        if (highlight == a) tag(point(dir,arm+14),a);
     }
-    DrawCircleV(h.center,8,border);
-    DrawCircleV(h.center,5,highlight == centerHandle ? GOLD : WHITE);
+    draw->AddCircleFilled(center,6,edge,24);
+    draw->AddCircle(center,4.5f,IM_COL32_WHITE,24,1.6f);
+    if (highlight == centerHandle) draw->AddCircleFilled(center,3,IM_COL32_WHITE,20);
 }
 }

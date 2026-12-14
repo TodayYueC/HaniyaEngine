@@ -25,7 +25,7 @@ int main(int argc, char** argv) try {
         throw std::invalid_argument("player [scene.json | --smoke | (--record|--replay|--verify-win) tape.json [scene.json]]");
     if (record && std::filesystem::exists(argv[2]))
         throw std::invalid_argument("recording already exists; choose a new filename");
-    Window window("Haniya Player", smoke || verify);
+    Window window("HaniyaEngine", smoke || verify);
     auto file = std::filesystem::path(GetApplicationDirectory()) / "scene.json";
     if (argc == 4 || (!smoke && argc == 2)) file = std::filesystem::path(argv[argc-1]);
     const auto initial = load(file);

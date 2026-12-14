@@ -1,49 +1,58 @@
 #pragma once
+#include "Browser.hpp"
+#include "Inspector.hpp"
 #include "Gizmo.hpp"
-#include "Apps/Window.hpp"
-#include <algorithm>
+#include "Layout.hpp"
+#include <unordered_set>
 
 namespace haniya::studio {
-inline constexpr int canvasW = 1440, canvasH = 768;
-inline constexpr Rectangle viewport{218,100,width,height};
+inline constexpr int canvasW = 1440, canvasH = 900;
 
-struct CanvasFit {
-    float scale;
-    Rectangle dest;
-    CanvasFit(int w, int h)
-        : scale(std::min(float(w)/canvasW,float(h)/canvasH)),
-          dest{(w-canvasW*scale)/2,(h-canvasH*scale)/2,canvasW*scale,canvasH*scale} {}
-    Vector2 local(Vector2 p) const {
-        if (scale <= 0) return {-1,-1};
-        return {(p.x-dest.x)/scale,(p.y-dest.y)/scale};
-    }
+struct ViewArea {
+    ImVec2 origin{}, size{};
+    bool hovered = false;
+    Vector2 pixel(ImVec2 pointer) const;
+    static ViewArea fit(ImVec2 start, ImVec2 available);
 };
 
-enum class Op { None, Play, Save, Undo, Redo, Select, Create, Clone, Delete,
-                Adjust, Color, Parent, Detach, Body, Discard, Cancel, Projection, Focus, Move, Resize, Rotate };
-struct Action {
-    Op op = Op::None;
-    std::string value{};
-    int axis = 0, sign = 0;
-};
 class Panels {
 public:
-    Panels();
-    ~Panels();
-    Panels(const Panels&) = delete;
-    Action draw(const Session& session, Texture2D image, Vector2 pointer, const std::string& file,
-                const std::string& status, bool playing, bool closing, bool click, Tool tool = Tool::Move);
+    explicit Panels(const std::filesystem::path& file);
+    Action draw(const Session& s, Texture2D scene, Gizmo& gizmo, bool play, bool paused,
+                std::uint64_t tick, bool closing);
+    void log(std::string message, bool error = false);
+    void refresh() { refresh_ = true; }
+    const Scene* preview = nullptr;
+    Layout layout;
+    ViewArea view;
+    bool snap = false, handles = true, blocked = false, flat = false;
+    std::string status;
+    nlohmann::json proposal;
+    bool original = false;
+    bool reviewing() const { return !proposal.empty(); }
 private:
-    Font font_{};
-    int scroll_ = 0;
-    std::string previous_;
-    Vector2 pointer_{};
-    bool clicked_ = false;
-    Action result_;
-    void text(int x, int y, const char* label, Color color, int size = 16) const;
-    void button(int x, int y, int w, const char* label, Action action, bool enabled = true,
-                bool primary = false);
-    void hierarchy(const Session& session, bool interactive);
-    void inspector(const Session& session);
+    struct Message { std::string text; bool error; };
+    std::deque<Message> messages_;
+    Browser browser_;
+    Inspector inspector_;
+    std::string name_, previous_;
+    char search_[128]{}, filter_[128]{};
+    std::unordered_set<std::string> folded_;
+    std::vector<int> visibleRows_;
+    std::optional<std::uint64_t> treeVersion_;
+    bool playing_ = false, paused_ = false, scrollLog_ = false;
+    bool refresh_ = false;
+    float zoom_ = 1;
+    ImVec2 pan_{};
+    Action action_;
+    void issue(Action a);
+    void createMenu();
+    void objectMenu(const Entity* e);
+    void hierarchy(const Session& session);
+    void console();
+    void review();
+    void toolbar(const Session& s, Gizmo& gizmo);
+    void viewport(const Session& s, Texture2D texture, float top, Gizmo& gizmo);
+    void shortcuts(const Session& s, Gizmo& gizmo);
 };
 }

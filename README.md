@@ -29,28 +29,34 @@ ctest --test-dir build --output-on-failure
 
 无图形环境时关闭 `HANIYA_GRAPHICS_TESTS`，或使用 Xvfb + Mesa 运行。
 
-## Haniya Studio
+## HaniyaEngine 编辑器
 
-`haniya edit Samples/Harbor.json` 打开原生编辑器。窗口可缩放，游戏视口仍以
-960×540 渲染。`haniya studio Samples/Harbor.json studio.png tower` 在隐藏窗口
-生成编辑器截图（1440×768），可省略最后的选中 ID，命令不会修改场景。
+`haniya edit Samples/Harbor.json` 打开原生编辑器。拖动面板标签停靠、合并标签页或在
+主窗口内浮动，拉动边界分配空间。Window 菜单可开关面板和重置布局。退出时记住布局，
+个人设置与项目分离。Ctrl+Space 放大或恢复视口；Ctrl+1、Ctrl+2 显示 Assets 和 Console。
+2D 场景用滚轮以指针为中心缩放，中键平移，Home 复位。游戏逻辑尺寸仍为 960×540。
+`haniya editor-shot Samples/Harbor.json editor.png tower` 使用默认布局生成编辑器截图
+（1440×900），不修改个人布局或场景。详见[编辑器设计规范](Docs/EditorDesign.md)。
 
-- 左侧层级树可滚轮浏览。单击树节点或视口选中对象，Shift+单击新父对象挂接，
+- 左侧层级树可搜索、折叠、右键操作。拖动节点或 Shift+单击新父对象挂接，
   U 解除挂接，P 选中父对象。挂接和解除时保持世界位置和朝向。
 - R 切换旋转环，3D 下用 X/Y/Z 选择世界轴，2D 固定 Z。沿屏幕顺时针拖动增加角度，
-  Ctrl 吸附到 15°。`haniya studio Samples/Harbor.json rotate.png tower rotate`
+  Ctrl 吸附到 15°。`haniya editor-shot Samples/Harbor.json rotate.png tower rotate`
   可直接检查当前对象的旋转工具。预览游戏时 R 仍用于重开。
 - G 切换移动手柄，T 切换尺寸手柄。拖动彩色轴沿单轴调整，拖动中心可在屏幕平面
   自由移动，或向右上方等比放大。圆和球的轴手柄调整直径。按住 Ctrl 时增量吸附
   到 8 像素或 0.25 世界单位。拖动中底栏显示预览值，Esc 或失去窗口焦点取消，
   松开鼠标后整次操作只记一步撤销。平移预览包含子树，尺寸仅应用到当前对象。
   跟随相机在拖动时固定，提交后恢复。与视线近乎平行的轴隐藏，可用属性面板调整。
-- 右侧属性面板调整局部位置、尺寸、速度、颜色与碰撞体类型。方向键移动 X/Y，
-  PageUp/Down 移动 Z。底部创建基础物体，Ctrl+D 复制当前实体（不含子树），
+- 右侧检查器中拖动数值，Shift 精调，Ctrl+单击直接输入，右键复制、粘贴或复位。
+  可编辑颜色、碰撞体和触发区。指针在视口内时方向键移动 X/Y，PageUp/Down 移动 Z。
+  Create 菜单或工具栏加号创建基础物体，Ctrl+D 复制当前实体（不含子树），
   Delete 删除。删除仍有子节点的父对象会报错，需要先解除依赖。
-- Ctrl+Z/Y 撤销重做，Ctrl+S 保存。Esc 或关闭窗口时如有未保存修改，
+- Assets 面板可浏览当前场景目录，拖动 PNG 或 GLB 到检查器对应字段，或选中
+  `rect` / `box` 后双击兼容资产。替换图集会清除旧动画定义。F5 重新载入渲染资产。
+- Ctrl+Z/Y 撤销重做，Ctrl+S 保存。关闭窗口时如有未保存修改，
   可选择保存后关闭、放弃或取消。编辑历史最多保留 64 步，不写入磁盘。
-- Space 或 Play 进入或退出预览副本，WASD 控制 `player`，R 重开。
+- Space 或 Play 进入或退出预览副本，WASD 控制 `player`，R 重开，F6 暂停，F7 单步。
   预览期间属性面板显示编辑数据，停止预览后才可修改。
 
 保存使用磁盘 revision 检查；外部文本工具修改时也应递增 revision。
@@ -61,6 +67,24 @@ ctest --test-dir build --output-on-failure
 运行 `haniya describe` 查看命令、类型和 JSON 示例。每次调用输出一行 JSON，
 成功返回 `ok:true,result`，错误返回 `ok:false,error,help` 与非零退出码。
 以下用 `haniya` 代表对应平台的可执行文件：
+
+`session` 直接调用原生编辑会话，**不需要窗口、显示器或人工打开编辑器**。例如：
+
+```sh
+haniya session Samples/Harbor.json Samples/Harbor.review.json
+haniya editor-shot Samples/Harbor.json proposal.png --review Samples/Harbor.review.json
+haniya edit Samples/Harbor.json --review Samples/Harbor.review.json
+```
+
+第一条是后台预演，后两条可选，分别用于生成审查截图和人工接管。
+操作文件格式为 `{"revision":0,"actions":[...]}`，支持 `select`（id）、`create`（kind）、
+`set`（changes）、`duplicate`、`delete`、`reparent`（parent 或 null）、`camera`
+（changes）、`inspect`、`undo` 和 `redo`。最多 512 个动作，独立会话起初无选中对象。
+输出 `changes` 描述字段差异，`queries` 包含查询点的局部数据、世界位置与朝向。
+只在显式追加 `--save` 且有变更时写盘一次。图形截图和 GPU 拾取仍需可用的 OpenGL
+上下文，但不要求打开交互编辑器。`describe` 的 `display` 字段列出各命令要求。
+
+基础场景操作：
 
 ```sh
 haniya init scene.json

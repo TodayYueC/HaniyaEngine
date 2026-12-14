@@ -1,6 +1,7 @@
 #pragma once
 #include "Engine/Scene.hpp"
 #include <deque>
+#include <functional>
 
 namespace haniya::studio {
 struct Row { std::size_t index, depth; };
@@ -14,8 +15,12 @@ public:
     const std::string& selected() const { return current_.selected; }
     const Entity* selection() const;
     bool dirty() const { return current_.serial != saved_; }
+    std::uint64_t serial() const { return current_.serial; }
     bool canUndo() const { return !undo_.empty(); }
     bool canRedo() const { return !redo_.empty(); }
+    // Prepare new resource bindings before committing or restoring a snapshot.
+    // A failed load leaves the active scene and both history stacks untouched.
+    std::function<void(const Scene&)> prepareAssets;
     void select(std::string id);
     void change(const nlohmann::json& changes);
     void camera(const CameraRig& rig);
@@ -25,6 +30,9 @@ public:
     void reparent(const std::string& parent);
     void undo();
     void redo();
+    // Run an external edit proposal in a private history, then expose the
+    // resulting changes as one undoable edit. Never writes the scene file.
+    nlohmann::json rehearse(const nlohmann::json& request);
     void save();
 private:
     struct Snapshot {
@@ -36,10 +44,12 @@ private:
     void commit(const nlohmann::json& op, std::string selection);
     void restore(History& from, History& to);
     void rebuild();
+    void prepare(const Scene& next) const;
     std::string uniqueId(const std::string& base) const;
     std::filesystem::path file_;
     Snapshot current_;
     Scene view_;
+    std::optional<std::size_t> selectedIndex_;
     std::vector<Row> rows_;
     History undo_, redo_;
     std::uint64_t diskRevision_, serial_ = 0, saved_ = 0;

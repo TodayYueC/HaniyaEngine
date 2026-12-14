@@ -1,6 +1,7 @@
 #pragma once
 #include "Session.hpp"
 #include "raylib.h"
+#include <imgui.h>
 
 namespace haniya::studio {
 enum class Tool { Move, Resize, Rotate };
@@ -9,6 +10,7 @@ enum class Tool { Move, Resize, Rotate };
 class Gizmo {
 public:
     Tool tool = Tool::Move;
+    float displayScale = 1;
     int rotationAxis = 2; // World X/Y/Z; flat selections always use Z.
     bool active() const { return drag_.has_value(); }
     const Scene& view(const Session& session) const;
@@ -16,7 +18,7 @@ public:
     void update(const Session& session, Vector2 pixel, bool snap);
     void finish(Session& session);
     void cancel() { drag_.reset(); }
-    void draw(const Session& session, Vector2 pixel) const;
+    void draw(const Session& session, ImVec2 origin, Vector2 pixel) const;
     std::string description() const;
 private:
     struct Drag {

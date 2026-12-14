@@ -27,7 +27,11 @@ void Session::rebuild() {
     view_ = worldSpace(scene());
     const auto& items = scene().entities;
     std::unordered_map<std::string_view,std::vector<std::size_t>> children;
-    for (std::size_t i = 0; i < items.size(); ++i) children[items[i].parent].push_back(i);
+    selectedIndex_.reset();
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        children[items[i].parent].push_back(i);
+        if (items[i].id == selected()) selectedIndex_ = i;
+    }
     std::vector<Row> pending;
     auto push = [&](const std::string& parent, std::size_t depth) {
         const auto it = children.find(parent);
@@ -44,15 +48,34 @@ void Session::rebuild() {
     }
 }
 
-const Entity* Session::selection() const { return find(scene(),selected()); }
+const Entity* Session::selection() const {
+    return selectedIndex_ ? &scene().entities[*selectedIndex_] : nullptr;
+}
 
 void Session::select(std::string id) {
-    if (!id.empty() && !find(scene(),id)) throw std::invalid_argument("Unknown selection: "+id);
+    const auto* item = find(scene(),id);
+    if (!id.empty() && !item) throw std::invalid_argument("Unknown selection: "+id);
+    selectedIndex_.reset();
+    if (item) selectedIndex_ = std::size_t(item-scene().entities.data());
     current_.selected = std::move(id);
+}
+
+void Session::prepare(const Scene& next) const {
+    if (!prepareAssets) return;
+    const auto& current = scene().entities;
+    for (std::size_t i = 0; i < next.entities.size(); ++i) {
+        const auto& e = next.entities[i];
+        if (e.texture.empty() && e.model.empty()) continue;
+        if (i >= current.size() || e.texture != current[i].texture || e.model != current[i].model) {
+            prepareAssets(next);
+            break;
+        }
+    }
 }
 
 void Session::commit(const Json& op, std::string selection) {
     auto next = haniya::apply(scene(),{{"revision",scene().revision},{"ops",Json::array({op})}});
+    prepare(next);
     undo_.push_back(std::move(current_));
     if (undo_.size() > 64) undo_.pop_front();
     redo_.clear();
@@ -121,6 +144,7 @@ void Session::reparent(const std::string& parent) {
 
 void Session::restore(History& from, History& to) {
     if (from.empty()) return;
+    prepare(from.back().scene);
     to.push_back(std::move(current_));
     current_ = std::move(from.back());
     from.pop_back();

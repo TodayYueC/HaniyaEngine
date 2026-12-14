@@ -119,6 +119,24 @@ int main() try {
     s.select(child);
     s.save();
     CHECK(!s.dirty() && load(file).revision == 1);
+    studio::Session proposed(file);
+    const auto proposal = nlohmann::json::parse(R"({"revision":1,"actions":[
+        {"op":"select","id":"box_1"}, {"op":"set","changes":{"position":[7,8,9]}},
+        {"op":"select","id":"sphere_1"}, {"op":"duplicate"}, {"op":"inspect"}]})");
+    const auto report = proposed.rehearse(proposal);
+    CHECK(report["changes"].size() == 2 && proposed.dirty() && proposed.rows().size() == 3);
+    CHECK(load(file).entities.size() == 2);
+    proposed.undo();
+    CHECK(!proposed.dirty() && !proposed.canUndo() && proposed.rows().size() == 2);
+    proposed.redo();
+    CHECK(proposed.rows().size() == 3 && proposed.dirty());
+    proposed.undo();
+    proposed.prepareAssets = [](const Scene&){ throw std::runtime_error("failed upload"); };
+    proposed.select("box_1");
+    bool uploadRejected = false;
+    try { proposed.change({{"model","asset.glb"}}); }
+    catch (const std::runtime_error&) { uploadRejected = true; }
+    CHECK(uploadRejected && !proposed.dirty() && proposed.canRedo() && proposed.selection()->model.empty());
     s.duplicate();
     CHECK(s.dirty() && s.selected() != child && s.selection()->parent == root);
     s.undo();

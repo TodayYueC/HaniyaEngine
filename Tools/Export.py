@@ -1,4 +1,4 @@
-"""Build, package and validate one native Haniya game. Results on stdout, logs on stderr."""
+"""Build, package and validate one native HaniyaEngine game. Results on stdout, logs on stderr."""
 import argparse
 import hashlib
 import json
@@ -155,7 +155,7 @@ def export(args):
             report["runtime"] = "not run"
             if not args.package_only:
                 # Only run the exact artifact produced locally in this invocation.
-                with tempfile.TemporaryDirectory(prefix="Haniya test ") as test:
+                with tempfile.TemporaryDirectory(prefix="HaniyaEngine test ") as test:
                     game = Path(test) / "installed"
                     archive.extractall(game)
                     binary = game / report["entry"]

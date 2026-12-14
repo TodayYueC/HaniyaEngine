@@ -1,10 +1,15 @@
 # Native dependencies
 
-Haniya's own MIT license does not replace these upstream terms. The build
+HaniyaEngine's own MIT license does not replace these upstream terms. The build
 fetches unmodified archives pinned by SHA-256 in CMakeLists.txt.
 
 * [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0):
   MIT, Niels Lohmann and contributors. Scene and command serialization.
+* [Dear ImGui 1.91.9b docking](https://github.com/ocornut/imgui/tree/v1.91.9b-docking):
+  MIT, Copyright (c) 2014-2025 Omar Cornut. Only the editor uses the UI and
+  its OpenGL renderer. `licenses/imgui.txt` accompanies the Editor installation;
+  neither the UI nor the window mark is linked into the game player. System
+  fonts are loaded locally and not bundled or redistributed.
 * [Lua 5.4.8](https://www.lua.org/ftp/lua-5.4.8.tar.gz):
   MIT, Copyright (C) 1994-2025 Lua.org, PUC-Rio. The VM, auxiliary API and
   math module are linked statically. The original copyright and license are

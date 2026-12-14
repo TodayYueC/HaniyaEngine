@@ -1,0 +1,13 @@
+{
+  "revision": 0,
+  "actions": [
+    {"op":"select","id":"tower"},
+    {"op":"set","changes":{"rotation":[0,38,0]}},
+    {"op":"select","id":"lamp"},
+    {"op":"set","changes":{"color":"#FFAE59"}},
+    {"op":"inspect"},
+    {"op":"select","id":"roof"},
+    {"op":"set","changes":{"color":"#428CCE"}},
+    {"op":"select","id":"tower"}
+  ]
+}

@@ -1,51 +1,176 @@
 #include "Apps/Studio/Panels.hpp"
+#include "Apps/Studio/Platform.hpp"
 #include "Apps/Offscreen.hpp"
+#include <imgui_internal.h>
+#include <chrono>
 #include <iostream>
 
 using namespace haniya;
 using namespace haniya::studio;
+namespace fs = std::filesystem;
 #define CHECK(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while (false)
 
+struct TestUI {
+    Platform platform;
+    Session session;
+    Panels panels;
+    Gizmo gizmo;
+    Target view;
+    bool playing = false, closing = false;
+    explicit TestUI(const fs::path& file) : session(file), panels(file) {}
+    Action frame() {
+        platform.begin(true);
+        auto result = panels.draw(session,view.texture.texture,gizmo,playing,false,0,closing);
+        BeginDrawing();
+        platform.render();
+        EndDrawing();
+        return result;
+    }
+    void settle() { for (int i=0;i<4;++i) frame(); }
+    Action click(float x,float y,int button = 0) {
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent(x,y);
+        frame();
+        io.AddMouseButtonEvent(button,true);
+        auto down = frame();
+        io.AddMouseButtonEvent(button,false);
+        auto up = frame();
+        return up.op == Op::None ? down : up;
+    }
+    Action key(ImGuiKey k, bool ctrl=false) {
+        auto& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Ctrl,ctrl);
+        io.AddKeyEvent(k,true);
+        auto action = frame();
+        io.AddKeyEvent(k,false);
+        io.AddKeyEvent(ImGuiMod_Ctrl,false);
+        frame();
+        return action;
+    }
+};
+
 int main(int argc, char** argv) try {
-    CHECK(argc == 2);
-    Session session(argv[1]);
-    Window window("Panels",true,canvasW,canvasH);
-    Target screen(canvasW,canvasH), view;
-    Panels ui;
-    auto click = [&](float x, float y, bool playing = false, bool closing = false) {
-        Pass pass(screen.texture);
-        return ui.draw(session,view.texture.texture,{x,y},"Harbor","Ready",playing,closing,true);
-    };
-    CHECK(click(240,24).op == Op::None);
-    CHECK(click(603,75).op == Op::Move);
-    CHECK(click(715,75).op == Op::Resize);
-    CHECK(click(810,75).op == Op::Rotate);
-    CHECK(click(810,75,true).op == Op::None);
-    CHECK(click(810,75,false,true).op == Op::None);
-    CHECK(click(715,75,true).op == Op::None);
-    const auto small = CanvasFit(720,480).local({349,233});
-    CHECK(small.x-viewport.x == 480 && small.y-viewport.y == 270);
-    const auto wide = CanvasFit(1800,768).local({878,370});
-    CHECK(wide.x-viewport.x == 480 && wide.y-viewport.y == 270);
-    CHECK(CanvasFit(0,0).local({0,0}).x == -1);
-    auto create = click(330,686);
-    CHECK(create.op == Op::Create && create.value == "box");
-    session.add(create.value);
-    CHECK(click(240,24).op == Op::Save);
-    CHECK(click(310,24).op == Op::Undo);
-    CHECK(click(330,686,true).op == Op::None);
-    CHECK(click(700,24,true).op == Op::Play);
-    CHECK(click(700,24,false,true).op == Op::None);
-    CHECK(click(550,420,false,true).op == Op::Cancel);
-    CHECK(click(700,420,false,true).op == Op::Discard);
-    CHECK(click(860,420,false,true).op == Op::Save);
-    const auto plus = click(1400,195);
-    CHECK(plus.op == Op::Adjust && plus.axis == 0 && plus.sign == 1 && plus.value == "position");
-    CHECK(click(1214,580).op == Op::Color);
-    CHECK(click(1250,700).op == Op::Clone);
-    CHECK(click(1340,700).op == Op::Delete);
-    CHECK(click(45,115).op == Op::Select);
-    CHECK(click(450,325).op == Op::None);
+    CHECK(argc==2);
+    Window window("HaniyaEngine",true,canvasW,canvasH);
+    const auto file = fs::temp_directory_path() / ("haniya-layout-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".json");
+    float restoredWidth = 0;
+    {
+        TestUI ui(argv[1]);
+        ui.settle();
+        const auto v = ui.panels.view;
+        CHECK(v.size.x > 500 && v.size.y > 280);
+        auto center = v.pixel({v.origin.x+v.size.x*.5f,v.origin.y+v.size.y*.5f});
+        CHECK(center.x == 480 && center.y == 270);
+        for (const auto* name : Layout::names) {
+            const auto* pane = ImGui::FindWindowByName(name);
+            CHECK(pane && pane->DockId && pane->Size.x > 100 && pane->Size.y > 100);
+        }
+        const float y = ImGui::FindWindowByName("##Toolbar")->Pos.y+16;
+        CHECK(ui.click(18,y).op==Op::None);
+        ui.session.add("rect");
+        CHECK(ui.click(18,y).op==Op::Save);
+        CHECK(ui.click(48,y).op==Op::Undo);
+        CHECK(ui.click(194,y).op==Op::Rotate);
+        CHECK(ui.click(222,y).op==Op::Resize);
+        CHECK(ui.click(canvasW/2-30,y).op==Op::Play);
+        ui.playing=true;
+        CHECK(ui.click(18,y).op==Op::None);
+        CHECK(ui.click(canvasW/2,y).op==Op::Pause);
+        ui.playing=false;
+        CHECK(ui.key(ImGuiKey_D,true).op==Op::Clone);
+        CHECK(ui.key(ImGuiKey_Z,true).op==Op::Undo);
+        CHECK(ui.key(ImGuiKey_T).op==Op::Resize);
+        // A drag previews continuously but emits one property operation on release.
+        const auto inspectorPos = ImGui::FindWindowByName("Inspector")->Pos;
+        auto& io = ImGui::GetIO();
+        const auto x = inspectorPos.x+130, field = inspectorPos.y+151;
+        io.AddMousePosEvent(x,field);
+        ui.frame();
+        io.AddMouseButtonEvent(0,true);
+        ui.frame();
+        CHECK(ImGui::IsAnyItemActive());
+        io.AddMousePosEvent(x+9,field);
+        ui.frame();
+        io.AddMousePosEvent(x+22,field);
+        CHECK(ui.frame().op == Op::None);
+        if (!ui.panels.preview) std::cerr << "Drag at " << x << "," << field << " active="
+            << ImGui::GetActiveID() << " movement=" << io.MouseDelta.x << "\n";
+        CHECK(ui.panels.preview);
+        CHECK(ui.panels.preview->entities.back().position[0] != ui.session.selection()->position[0]);
+        io.AddMouseButtonEvent(0,false);
+        const auto change = ui.frame();
+        CHECK(change.op == Op::Change && change.changes.contains("position"));
+        CHECK(!ui.panels.preview);
+        ui.settle();
+        ui.key(ImGuiKey_Space,true);
+        ui.settle();
+        CHECK(ui.panels.layout.maximized && ui.panels.view.size.x > v.size.x);
+        ui.key(ImGuiKey_Space,true);
+        ui.settle();
+        CHECK(!ui.panels.layout.maximized);
+        auto pos = ImGui::FindWindowByName("Hierarchy")->Pos;
+        ui.click(pos.x+45,pos.y+42);
+        ui.settle();
+        CHECK(ui.panels.blocked);
+        CHECK(ui.key(ImGuiKey_Delete).op==Op::None);
+        CHECK(ui.key(ImGuiKey_R).op==Op::None);
+        ui.key(ImGuiKey_Escape);
+        ui.click(pos.x+60,pos.y+96,1);
+        CHECK(ui.panels.blocked);
+        ui.key(ImGuiKey_Escape);
+        ui.settle();
+        // Drag a real docking splitter, then reconstruct the workspace in a new context.
+        const auto* tree = ImGui::FindWindowByName("Hierarchy");
+        const float original = tree->Size.x;
+        const float splitter = tree->Pos.x + original + 1;
+        io.AddMousePosEvent(splitter,tree->Pos.y+238);
+        ui.settle();
+        io.AddMouseButtonEvent(0,true);
+        ui.frame();
+        io.AddMousePosEvent(splitter+52,tree->Pos.y+238);
+        ui.settle();
+        io.AddMouseButtonEvent(0,false);
+        ui.settle();
+        restoredWidth = tree->Size.x;
+        CHECK(restoredWidth > original+30);
+        ui.panels.layout.visible[Layout::Console]=false;
+        ui.settle();
+        ui.panels.layout.store(file);
+        CHECK(fs::file_size(file)>100);
+    }
+    {
+        TestUI ui(argv[1]);
+        CHECK(ui.panels.layout.load(file));
+        ui.settle();
+        CHECK(!ui.panels.layout.visible[Layout::Console]);
+        CHECK(std::abs(ImGui::FindWindowByName("Hierarchy")->Size.x-restoredWidth)<3);
+        ui.panels.layout.reset=true;
+        ui.settle();
+        CHECK(ui.panels.layout.visible[Layout::Console]);
+        ui.closing=true;
+        ui.settle();
+        CHECK(ui.panels.blocked);
+        CHECK(ui.key(ImGuiKey_Escape).op == Op::Cancel);
+    }
+    {
+        TestUI ui(fs::path(argv[1]).parent_path()/"Orchard.json");
+        ui.settle();
+        const auto area = ui.panels.view;
+        auto& io = ImGui::GetIO();
+        const ImVec2 at{area.origin.x + 204,area.origin.y + 113};
+        io.AddMousePosEvent(at.x,at.y);
+        ui.frame();
+        io.AddMouseWheelEvent(0,1);
+        ui.frame();
+        CHECK(ui.panels.view.size.x > area.size.x);
+        CHECK(std::abs(ui.panels.view.pixel(at).x-area.pixel(at).x) < .01f);
+        CHECK(std::abs(ui.panels.view.pixel(at).y-area.pixel(at).y) < .01f);
+        ui.key(ImGuiKey_Home);
+        ui.settle();
+        CHECK(ui.panels.view.size.x == area.size.x && !ui.session.dirty());
+    }
+    fs::remove(file);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
