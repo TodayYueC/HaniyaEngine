@@ -16,10 +16,10 @@ fetches unmodified archives pinned by SHA-256 in CMakeLists.txt.
   included at the end of `licenses/lua.txt` in each game installation.
 * [raylib 5.5](https://github.com/raysan5/raylib/tree/5.5):
   zlib/libpng, Ramon Santamaria and contributors. Desktop windowing, input,
-  OpenGL and PNG. Its bundled GLFW is zlib/libpng licensed.
+  OpenGL, image loading and audio. Its bundled GLFW is zlib/libpng licensed.
 * [cgltf bundled with raylib 5.5](https://github.com/raysan5/raylib/blob/5.5/src/external/cgltf.h):
   MIT, Johannes Kuhlmann and contributors, with MIT JSON parser by Serge A.
-  Zaitsev. The static GLB importer uses the implementation built into raylib.
+  Zaitsev. The static GLB and glTF importer uses the implementation built into raylib.
 * [raylib bundled components](https://github.com/raysan5/raylib/tree/5.5/src/external):
   the Game component includes upstream copyright and license excerpts in
   `raylib-external.txt`, including optional codecs not required by every scene.
@@ -29,3 +29,18 @@ The platform supplies its system libraries and graphics driver. CMake,
 the C++ toolchain and Python are build/test tools, not game dependencies.
 When updating raylib, review the bundled sources, terms and notice ranges
 again before changing the pinned hash.
+
+## Review and packaging
+
+The image and audio paths also use bundled components such as stb_image,
+stb_vorbis, dr_mp3 and dr_flac. In the source tree, `Tools/Notices.py` extracts
+notices from pinned sources. Check its ranges against each updated source.
+`CMakeLists.txt` installs notices for Game and Editor.
+`Tools/Export.py` checks the expected license files in game ZIPs.
+
+Before reusing a standalone library or a module from another project such
+as Godot, record the upstream revision, files, authors, local changes,
+transitive dependencies and distribution scope. Review embedded components
+individually and retain required notices in source and shipped packages.
+Record the provenance and redistribution permissions of sample assets too.
+Godot is an evaluation candidate only. This revision adds no dependency.
