@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "Collect every marker before crossing the finish",
+      "replay": "Switchback.replay.json",
+      "checks": [
+        {"tick": 0, "id": "player", "property": "position", "equals": [160,132,0]},
+        {"tick": 93, "property": "collected", "equals": 0},
+        {"tick": 94, "id": "mark1", "property": "eventTick", "equals": 94},
+        {"tick": 332, "property": "collected", "equals": 3},
+        {"tick": 428, "property": "state", "equals": "playing"},
+        {"tick": 429, "property": "state", "equals": "won"},
+        {"tick": 436, "id": "player", "property": "distance", "other": "goal", "max": 0.001}
+      ]
+    },
+    {
+      "name": "Crossing the hazard locks the loss",
+      "replay": "Switchback.loss.json",
+      "checks": [
+        {"tick": 275, "property": "state", "equals": "playing"},
+        {"tick": 276, "id": "red3", "property": "eventTick", "equals": 276},
+        {"tick": 436, "property": "state", "equals": "lost"},
+        {"tick": 436, "id": "goal", "property": "eventTick", "equals": null}
+      ]
+    },
+    {
+      "name": "First wall blocks a shortcut",
+      "replay": [{"ticks":60,"right":1,"forward":0}],
+      "checks": [
+        {"tick": 60, "id": "player", "property": "contact", "other": "gate1", "equals": true},
+        {"tick": 60, "id": "player", "property": "position", "equals": [252,132,0]}
+      ]
+    }
+  ]
+}

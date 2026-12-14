@@ -93,6 +93,16 @@ std::string pixelId(const Simulation& sim, const RenderAssets& assets, int x, in
     return code ? sim.world().entities.at(code - 1).id : std::string{};
 }
 
+std::vector<std::size_t> visiblePixels(const Simulation& sim, const RenderAssets& assets) {
+    Frame frame(sim,assets,true);
+    std::vector<std::size_t> pixels(sim.world().entities.size());
+    for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+        const auto code = frame.code(x,y);
+        if (code) ++pixels.at(code-1);
+    }
+    return pixels;
+}
+
 Json observe(const Simulation& sim, const RenderAssets& assets, const char* maskPath) {
     Frame frame(sim, assets, true);
     const auto& entities = sim.world().entities;

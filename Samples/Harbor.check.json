@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "Landmarks and HUD remain readable",
+      "checks": [
+        {"tick": 0, "id": "tower", "property": "pixels", "min": 1600},
+        {"tick": 0, "id": "lamp", "property": "pixels", "min": 500},
+        {"tick": 0, "id": "player", "property": "pixels", "min": 900},
+        {"tick": 0, "id": "charge", "property": "pixels", "equals": 1080}
+      ]
+    },
+    {
+      "name": "Jetty post still blocks player",
+      "replay": [{"ticks":60,"right":1,"forward":0}],
+      "checks": [
+        {"tick": 60, "id": "player", "property": "position", "equals": [1.94,0.72,0.5], "tolerance": 0.001},
+        {"tick": 60, "id": "player", "property": "contact", "other": "post", "equals": true},
+        {"tick": 60, "id": "player", "property": "pixels", "min": 800}
+      ]
+    }
+  ]
+}

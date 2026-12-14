@@ -82,7 +82,8 @@ Windows 双击 `build\Release\HaniyaEngine.exe`，Linux 运行 `./build/HaniyaEn
 ## Agent 接口
 
 运行 `haniya describe` 查看命令、类型和 JSON 示例。每次调用输出一行 JSON，
-成功返回 `ok:true,result`，错误返回 `ok:false,error,help` 与非零退出码。
+成功返回 `ok:true,result`，命令错误返回 `ok:false,error,help` 与退出码 1。
+场景断言不通过返回 `ok:false,error,result` 与退出码 2，具体差异见 `result.failures`。
 以下用 `haniya` 代表对应平台的可执行文件：
 
 `session` 直接调用原生编辑会话，**不需要窗口、显示器或人工打开编辑器**。例如：
@@ -101,7 +102,50 @@ haniya edit Samples/Harbor.json --review Samples/Harbor.review.json
 只在显式追加 `--save` 且有变更时写盘一次。图形截图和 GPU 拾取仍需可用的 OpenGL
 上下文，但不要求打开交互编辑器。`describe` 的 `display` 字段列出各命令要求。
 
-基础场景操作：
+### 让提案先通过验收再写入
+
+```sh
+haniya check Samples/Switchback.json Samples/Switchback.check.json
+haniya check Samples/Harbor.json Samples/Harbor.check.json --proposal Samples/Harbor.review.json
+```
+
+第一条在无窗口环境中验证三条路线。第二条只在内存中修改场景，检查灯塔、灯光、
+玩家和状态条实际占用的像素，同时验证移动与阻挡。要将提案落盘，显式追加
+`--save`；只有所有检查通过、存在实际改动且磁盘版本仍匹配时，才保存一次。
+不带 `--proposal` 不能使用 `--save`。验证不会修改回放、脚本或资产。
+
+每个用例从独立的场景副本和脚本状态开始。同一条路线按时间顺序执行到最后一个
+检查点，结果保留检查在文件中的原始索引。未写断言的后续行为不会自动验收。
+每份文件需指定 `version:1` 和 `cases`（1–64 个唯一名称，合计最多 4096 条检查）。
+`replay` 可用内联动作数组或相对验收文件目录的 JSON 文件。省略时只允许第 0 步。
+若使用绑定了旧版本的录制，检查候选版本会拒绝它；跨版本回归应使用普通动作数组。
+
+```json
+{
+  "version": 1,
+  "cases": [{
+    "name": "stop at first wall",
+    "replay": [{"ticks":60,"right":1,"forward":0}],
+    "checks": [
+      {"tick":60,"property":"position","id":"player","equals":[252,132,0],"tolerance":0.001},
+      {"tick":60,"property":"contact","id":"player","other":"gate1","equals":true}
+    ]
+  }]
+}
+```
+
+`equals` 检查相等，数字或三元组可指定逐分量绝对误差 `tolerance`。数值也可改用
+含端点的 `min` 或 `max`。缺失对象、脚本指标、动画不能当成零值蒙混过关。
+
+- 全局：`state`、`collected`、`metric`（附 `key`）。
+- 对象：`id` 配合 `exists`、世界空间 `position`、`velocity`、`rotation`、
+  `color`、`clip`、`frame`、`flipped`、`eventTick`（截至当前未触发为 `null`）。
+- 双对象：`id` 和 `other` 配合 `distance`（同维度中心距离）或 `contact`
+  （当前步 `id` 被 `other` 阻挡）。
+- `pixels` 为场景实体的可见像素数，不含 HUD。只有这类检查需要隐藏的 OpenGL
+  上下文；同一用例同一步的所有对象共用一次 GPU 回读，次数见 `readbacks`。
+
+### 基础场景操作
 
 ```sh
 haniya init scene.json

@@ -1,4 +1,5 @@
 #include "Window.hpp"
+#include "Checks.hpp"
 #include "Audio/Mixer.hpp"
 #include "Tools/AssetManifest.hpp"
 #include "Studio/Session.hpp"
@@ -31,12 +32,15 @@ Json describe() {
                       "editor-shot scene screenshot.png --demo tick",
                       "editor-shot scene screenshot.png selectedId [move|size|rotate]",
                       "session scene actions.json [--save]", "edit scene --review actions.json",
+                      "check scene suite.json [--proposal actions.json [--save]]",
                       "editor-shot scene screenshot.png --review actions.json"}},
+        {"checks",checkHelp()},
         {"session",{{"window",false},{"writes","only with --save; one revision"},
                     {"actions",{"select: id","create: kind","duplicate","delete","set: changes","camera: changes",
                                 "reparent: parent or null","inspect","undo","redo"}},
                     {"example",Json::parse(R"({"revision":0,"actions":[{"op":"select","id":"player"},{"op":"duplicate"},{"op":"inspect"}]})")}}},
         {"display",{{"desktop",{"edit"}},{"hiddenGraphics",{"capture","profile","pick","observe","editor-shot"}},
+                    {"check","no window unless a pixels assertion is requested"},
                     {"noWindow",{"session","preview","apply","inspect","simulate","world","assets","mix","overlaps","bench","bind","init"}}}},
         {"export", {{"build","python Tools/Export.py build scene.json game.zip [--replay route.json]"},
                     {"verify","python Tools/Export.py verify game.zip"}}},
@@ -107,6 +111,13 @@ Json run(int argc, char** argv) {
     if (cmd == "describe" && argc <= 2) return describe();
     if (argc < 3) throw std::invalid_argument("missing scene path");
     const std::filesystem::path path(argv[2]);
+    if (cmd == "check") {
+        if (argc == 4) return checkScene(path,argv[3],nullptr,false);
+        if ((argc == 6 || (argc == 7 && std::string_view(argv[6]) == "--save")) &&
+            std::string_view(argv[4]) == "--proposal")
+            return checkScene(path,argv[3],argv[5],argc == 7);
+        throw std::invalid_argument("check scene suite.json [--proposal actions.json [--save]]");
+    }
     if (cmd == "init" && argc == 3) {
         const auto scene = parseScene(describe().at("scene"));
         save(path, scene);
@@ -225,8 +236,12 @@ Json run(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) try {
-    std::cout << Json{{"ok", true}, {"result", run(argc, argv)}}.dump() << '\n';
-    return 0;
+    auto result = run(argc,argv);
+    const bool failed = argc > 1 && std::string_view(argv[1])=="check" && !result.at("passed").get<bool>();
+    Json response = {{"ok",!failed},{"result",std::move(result)}};
+    if (failed) response["error"] = "scene checks failed";
+    std::cout << response.dump() << '\n';
+    return failed ? 2 : 0;
 } catch (const std::exception& error) {
     std::cout << Json{{"ok", false}, {"error", error.what()}, {"help", "haniya describe"}}
         .dump(-1, ' ', false, Json::error_handler_t::replace) << '\n';
