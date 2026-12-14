@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 F03。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 F04。**
+
+- **F03 已通过 Windows 工作区验证** [导出测试](../Tests/Export.py)现生成嵌套、重复引用的 glTF 缓冲区，对照颜色及 ID、解包回放、缺失、截断、越界、损坏与原包保护。纯归档和图形两种路径通过，完整回归 29/29。
 
 - **F02 已通过 Windows 工作区验证** [基础目标和依赖规则](Contracts/Dependencies.md)已建立。全新 build-leaf 无第三方获取，独立测试 2/2，完整构建 29/29。统一静态运行库设置后两种配置均重新构建并复测 Base 与 Dependencies。
 

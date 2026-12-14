@@ -60,3 +60,65 @@ with tempfile.TemporaryDirectory(prefix="Export Test ") as folder:
     call("build",missing,failure,*settings,"--package-only",ok=False)
     assert not failure.exists()
     assert not list(path.glob(".haniya-*"))
+
+    # Convert one existing GLB in a disposable copy. Preserve every other model.
+    scene = json.loads((samples/"Valley.json").read_bytes())
+    player = next(e for e in scene["entities"] if e["id"] == "player")
+    original = player["model"]
+    for model in {e["model"] for e in scene["entities"] if e.get("model")} - {original}:
+        (path/model).parent.mkdir(exist_ok=True,parents=True)
+        (path/model).write_bytes((samples/model).read_bytes())
+    glb = (samples/original).read_bytes()
+    n = int.from_bytes(glb[12:16],"little")
+    doc = json.loads(glb[20:20+n])
+    buffer = doc["buffers"][0]
+    data = glb[28+n:28+n+buffer["byteLength"]]
+    buffer["uri"] = "sub/fox.bin"
+    # Exercise a second reference to the same file without duplicating mesh data.
+    doc["buffers"].append(dict(buffer))
+    player["model"] = "Models/player.gltf"
+    model = path/player["model"]
+    binary = model.parent/buffer["uri"]
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(data)
+    model.write_text(json.dumps(doc),encoding="utf8")
+    level = path/"fixture.json"
+    level.write_text(json.dumps(scene),encoding="utf8")
+    if graphics:
+        exe = Path(sys.argv[1])
+        name = "haniya.exe" if sys.platform == "win32" else "haniya"
+        tool = exe/name
+        if not tool.exists():
+            tool = exe/settings[-1]/name
+        for command in ("capture","observe"):
+            images = []
+            for index, scene_path in enumerate((samples/"Valley.json",level)):
+                image = path/f"{command}{index}.png"
+                subprocess.run([tool,command,scene_path,image],check=True,timeout=30,capture_output=True)
+                images.append(image.read_bytes())
+            assert images[0] == images[1], command
+    package = path/"external.zip"
+    flags = ["--replay",samples/"Valley.replay.json"] if graphics else ["--package-only"]
+    result = call("build",level,package,*settings,*flags)
+    assert result["runtime"] == ("smoke and win passed" if graphics else "not run")
+    with zipfile.ZipFile(package) as archive:
+        name = "Models/sub/fox.bin"
+        assert archive.namelist().count(name) == 1 and archive.read(name) == data
+        with zipfile.ZipFile(path/"broken.zip","w") as broken:
+            for item in archive.infolist():
+                if item.filename != name:
+                    broken.writestr(copy.copy(item),archive.read(item))
+    call("verify",path/"broken.zip",ok=False)
+
+    for invalid in ("missing","short","escape"):
+        if invalid == "missing":
+            binary.rename(path/"outside.bin")
+        elif invalid == "short":
+            binary.write_bytes(data[:-1])
+        else:
+            binary.write_bytes(data)
+            buffer["uri"] = "../outside.bin"
+            model.write_text(json.dumps(doc),encoding="utf8")
+        call("build",level,failure,*settings,"--package-only",ok=False)
+        assert not failure.exists() and not list(path.glob(".haniya-*"))
+        assert call("verify",package)["sha256"] == result["sha256"]
