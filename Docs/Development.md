@@ -1,6 +1,8 @@
 # 开发者与 Agent 工作指南
 
-先读[产品目标](HaniyaEngine.md)和[已验证范围](Progress.md)。运行当前二进制的 `haniya describe`，将结果与实际源码版本对齐。按[路线图](Roadmap.md)选择能验证一项假设的真实项目任务。
+先查[已验证范围](Progress.md)与[执行手册](ImplementationPlan.md)，按任务编号和前置条件选取下一项。只读该任务关联的[架构条款](Architecture.md)、局部契约、参考实现和测试。运行当前二进制的 `haniya describe`，将结果与实际源码版本对齐。
+
+[产品目标](HaniyaEngine.md)和[路线图](Roadmap.md)约束整体验收。计划中的接口须经实现和验证才能作为其他模块的依赖。接手扩展任务前按[交接规则](ImplementationPlan.md#handoff)核对公开边界。需要替换底层时记录决策、迁移与回退用例。
 
 ## 修改前后
 

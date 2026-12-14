@@ -11,7 +11,7 @@
 | OBJ | 静态几何，重新计算面法线。`mtllib` 和 `usemtl` 会报错。模型按盒体尺寸适配，不能保证原始比例 | [Obj.cpp](../Engine/Obj.cpp) · [测试](../Tests/ObjTests.cpp) |
 | PCM WAV、MP3、Ogg Vorbis、FLAC | 事件短音效。单声道或立体声，8–192 kHz，最多 10 秒、8 MiB，混音为 48 kHz 立体声。未提供音乐流送和空间音频 | [Mixer.cpp](../Audio/Mixer.cpp) · [测试](../Tests/Audio.py) |
 
-模型只能绑定到 `box`，原始尺寸可查 `sourceSize`。碰撞仍由简化形状决定。当前资产引用以场景目录为边界，使用正斜线相对路径。应用内缓存不能恢复被覆盖的源文件。文本 glTF 的外部缓冲区还需在完整导出、解包和实际运行中专项验证。
+模型只能绑定到 `box`，原始尺寸可查 `sourceSize`。碰撞仍由简化形状决定。当前资产引用以场景目录为边界，使用正斜线相对路径。应用内缓存不能恢复被覆盖的源文件。文本 glTF 的嵌套外部缓冲区已做[一次 Windows 专项实验](ImplementationPlan.md#baseline)，仍需持久回归用例和跨平台复验。
 
 ## 目标流程
 

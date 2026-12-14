@@ -1,6 +1,12 @@
 # HaniyaEngine 当前进度
 
-更新于 2026-12-14。实现基线为 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782)，随后 [abb5991](https://github.com/TodayYueC/HaniyaEngine/commit/abb5991) 仅增加进度记录。本轮修订文档，未重跑引擎测试。下表为依据已提交源码和已有记录的保守判断，工作区中的开发改动不计入。
+更新于 2026-12-14。下表以已提交代码 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为实现基线。工作区的开发改动单独记录，不计入下表。
+
+## 重构起点与本地验证
+
+已整理[目标架构 A1](Architecture.md)和[执行手册 P1](ImplementationPlan.md)。**下一项为 [F01](ImplementationPlan.md#first)**，固化当前工程输入和可重复的回归报告。新架构尚未实施。
+
+在 `8ca878c` 加本地编辑器等在制修改的工作区，Windows x64 Release 开启图形测试后 CTest 27/27 通过。另用 Valley 副本验证嵌套外部缓冲区、画面与对象 ID、解包启动、通关回放和缺文件失败保护。详见[本地基线](ImplementationPlan.md#baseline)。本次没有复测 Linux、独立目标机或编辑器人工操作。测试集合与下方历史记录不同。
 
 ## 完成度复核
 

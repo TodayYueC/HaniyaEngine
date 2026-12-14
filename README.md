@@ -7,11 +7,14 @@ HaniyaEngine 是面向人和 AI 协作的原生 2D / 3D 游戏引擎，项目源
 目标是让代码生成的建筑、导入的角色和手工摆放的道具在同一世界中交互。
 Three.js 仅作编程体验参考。统一工作区、开放的游戏 API、场景编译和完整资产管线仍在设计中。
 
+**参与重构**请从[执行手册](Docs/ImplementationPlan.md)查找当前任务、前置条件和验收命令，
+再按编号阅读[引擎架构](Docs/Architecture.md)。旧版用法与新架构分开维护。
+
 | 想做什么 | 从哪里开始 |
 | --- | --- |
 | 核对已经实现和验证的范围 | [当前进度](Docs/Progress.md) · [资产支持范围](Docs/Assets.md) |
 | 编辑、试玩或接入 Agent | 下方构建步骤 · [协作协议](Docs/AgentFeedback.md) · [游戏编程](Docs/GameDevelopment.md) |
-| 理解设计与取舍 | [总体设计](Docs/HaniyaEngine.md) · [统一场景](Docs/Architecture.md) · [编辑器设计](Docs/EditorDesign.md) |
+| 理解设计与取舍 | [总体设计](Docs/HaniyaEngine.md) · [引擎架构](Docs/Architecture.md) · [编辑器设计](Docs/EditorDesign.md) |
 | 构建和分发 | [场景编译与发行](Docs/Build.md) · [依赖与授权](ThirdParty.md) |
 | 参与开发 | [路线图与验收](Docs/Roadmap.md) · [贡献与技术选型](Docs/Development.md) |
 
@@ -444,7 +447,7 @@ python Tools/Export.py verify out/Valley.zip
 场景只在本次安装时指定，不会改写 CMake 缓存中的默认场景。
 
 导出器在空目录中收集场景、原生播放器、引用的图像、静态模型、事件音效、Lua 及许可证。
-清单校验包含 glTF 的外部 `.bin`，其解包运行仍待专项复测。导出器
+清单校验包含 glTF 的外部 `.bin`。一次 Windows 解包运行的范围见[专项记录](Docs/ImplementationPlan.md#baseline)。导出器
 按固定路径顺序、时间戳和权限写 ZIP，生成包含文件大小和 SHA-256 的 `manifest.json`。
 相同输入字节和压缩器版本应产生相同 ZIP；不保证不同编译器或重新链接后的程序字节相同。
 导出会逐项校验压缩包，再解压到单独临时目录，从游戏目录以外启动包内播放器，

@@ -1,8 +1,22 @@
 # HaniyaEngine 与外部 Agent 协作
 
-前半部分记录 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 的本地任务协议和旧版界面。后续版本先查询 `haniya describe`，按实际支持的命令接入。外部工具可以直接处理本地文件，特定服务商适配器为可选项。旧版 Codex CLI 派发仅有模拟验证。
+先运行 `haniya describe` 查看实际二进制的命令。当前工作区与已提交版本的圈选协议不同。新架构的[工程操作](Architecture.md#a14)仍为目标设计。
 
-## 给使用者
+## 声明 focus 的版本
+
+2026-12-14 的本地在制版本已通过 Focus 回归。`haniya focus Samples/Harbor.json` 读取该场景当前圈选，不带场景路径时读取本机最近一次。先看 `active`，再核对 `scenePath` 和 `stale`。过期时重新获取快照，避免把旧像素对应到新场景。用 `regions[].objects` 定位候选对象，用 `images.marked` 核对画面。在 `reply.proposal` 指定的位置提供待审提案。
+
+测试时只在场景副本和独立配置目录内使用 `haniya focus 场景副本.json --capture regions.json`。它需要图形环境，会更新圈选记录。可将以下内容保存为 `regions.json`。
+
+```json
+{"regions":[[[393,109],[417,90],[456,88],[485,106],[478,127],[447,137],[410,129]]],"selected":"roof"}
+```
+
+## 声明 feedback 与 inbox 的版本
+
+以下操作对应 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 的任务协议和旧版界面。特定服务商适配器为可选项。旧版 Codex CLI 派发仅有模拟验证。
+
+### 给使用者
 
 1. 打开场景，点「圈选写意见」。在画面里按住鼠标左键画一圈，松开自动闭合。可以重画，也可以只写整幅画面的意见。Esc 取消。演示或试玩时进入批注会暂停画面。
 2. 输入目标，点「提交意见」。明确的单物体改色、缩放等由本机规则生成提案；其他意见进入任务队列。已登录的原生 Codex CLI 可由 PATH 或 HANIYA_CODEX_EXE 绝对路径检测。可逐条发送，或在当前工作区勾选自动派发复杂意见。发送内容包括场景、意见和图片。关闭工作区会中止正在运行的调用，待办可重新发送。
@@ -13,7 +27,7 @@
 
 任务含本机绝对路径、场景快照、物件属性及画面，可能含未公开游戏内容。仓库忽略此类目录，示例安装和游戏导出也不应携带任务包。无需留存时可自行删除任务目录。
 
-## 给外部 Agent
+### 给外部 Agent
 
 读取 `request.json`，使用 `text` 理解意图，用 `annotated.png` 确认区域，`crop.png` 和 `view.png` 检查细节及周边。不要把文件名或屏幕坐标当作资产或实体 ID。
 
@@ -36,10 +50,16 @@
 
 多步编辑支持 `session` 的所有动作。错误字段、无效引用、资源缺失、版本或快照冲突都会阻止自动套用。已发生变化时，重新获取用户当前场景的任务包，不要只改 revision 来绕过冲突。
 
-## 后台命令与直接改盘
+### 后台命令与直接改盘
+
+如需复测旧协议，可将下列内容保存为 `note.json`，并将后续命令中的任务目录占位符换成实际路径。
+
+```json
+{"text":"将灯塔屋顶改成蓝色，保留其他物体。","polygon":[[393,109],[417,90],[456,88],[485,106],[478,127],[447,137],[410,129]],"selected":"roof"}
+```
 
 ```sh
-haniya feedback Samples/Harbor.json Samples/Harbor.feedback.json
+haniya feedback Samples/Harbor.json note.json
 haniya inbox Samples/Harbor.json
 haniya session Samples/Harbor.json <任务目录>/proposal.json
 haniya check Samples/Harbor.json Samples/Harbor.check.json --proposal <任务目录>/proposal.json
