@@ -37,6 +37,7 @@ void edit(const std::filesystem::path& file) {
     Scene view = worldSpace(current);
     auto diskRevision = current.revision;
     Window window("Haniya Studio");
+    Textures textures(current, file, Textures::Usage::Editor);
     History undo, redo;
     std::optional<Simulation> play;
     std::string selected, status = "Ready";
@@ -97,7 +98,7 @@ void edit(const std::filesystem::path& file) {
                 transact({{"op","camera"}, {"changes",cameraJson(rig)}});
                 status = rig.orthographic ? "Orthographic / unsaved" : "Perspective / unsaved";
             } else if (!selected.empty() && (attach || IsKeyPressed(KEY_U))) {
-                auto parent = attach ? pick(view, camera, width, height, GetMousePosition()) : std::string{};
+                auto parent = attach ? pick(view, textures, camera, width, height, GetMousePosition()) : std::string{};
                 if (attach && parent.empty()) throw std::invalid_argument("Pick a parent or press U to detach");
                 Vec3 local{}, origin{};
                 for (const auto& e : view.entities) {
@@ -108,7 +109,7 @@ void edit(const std::filesystem::path& file) {
                 change({{"parent", parent.empty() ? nlohmann::json(nullptr) : nlohmann::json(parent)},
                         {"position",local}});
             } else if (click) {
-                selected = pick(view, camera, width, height, GetMousePosition());
+                selected = pick(view, textures, camera, width, height, GetMousePosition());
             } else if (IsKeyPressed(KEY_P)) {
                 for (const auto& e : current.entities)
                     if (e.id == selected && !e.parent.empty()) { selected = e.parent; break; }
@@ -150,11 +151,11 @@ void edit(const std::filesystem::path& file) {
         }
         BeginDrawing();
         if (play) {
-            drawGame(*play);
+            drawGame(*play, textures);
             if (!play->objectives().active())
                 DrawText("PLAY    WASD move    Space stop", 14, 14, 16, RAYWHITE);
         } else {
-            drawScene(view, viewCamera(view.camera), width, height, selected);
+            drawScene(view, textures, viewCamera(view.camera), width, height, selected);
             overlay(current, selected, status);
         }
         EndDrawing();

@@ -1,0 +1,12 @@
+[
+    {"ticks":28,"right":1,"forward":0},
+    {"ticks":31,"right":0,"forward":1},
+    {"ticks":41,"right":1,"forward":0},
+    {"ticks":31,"right":0,"forward":-1},
+    {"ticks":58,"right":1,"forward":0},
+    {"ticks":33,"right":0,"forward":-1},
+    {"ticks":40,"right":1,"forward":0},
+    {"ticks":33,"right":0,"forward":1},
+    {"ticks":23,"right":1,"forward":0},
+    {"ticks":31,"right":0,"forward":1}
+]

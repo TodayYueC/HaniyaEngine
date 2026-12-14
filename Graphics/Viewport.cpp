@@ -248,11 +248,7 @@ unsigned objectCode(Color color) {
     return (rgb * inverse) & 0xffffffu;
 }
 
-static void render(const Scene& scene, Camera3D camera, int width, int height,
-                   std::string_view selected, bool ids) {
-    ClearBackground(ids ? BLACK : backdrop);
-    if (width <= 0 || height <= 0) return;
-    if (!ids) DrawRectangleGradientV(0, 0, width, height, horizon, backdrop);
+static void renderSolids(const Scene& scene, Camera3D camera, std::string_view selected, bool ids) {
     BeginMode3D(camera);
     if (!ids) ground(scene);
     rlBegin(RL_TRIANGLES);
@@ -278,31 +274,54 @@ static void render(const Scene& scene, Camera3D camera, int width, int height,
         }
     }
     EndMode3D();
+}
+
+static void render(const Scene& scene, const Textures& textures, Camera3D camera, int width, int height,
+                   std::string_view selected, bool ids) {
+    ClearBackground(ids ? BLACK : backdrop);
+    if (width <= 0 || height <= 0) return;
+    if (!ids) DrawRectangleGradientV(0, 0, width, height, horizon, backdrop);
+    if (std::any_of(scene.entities.begin(),scene.entities.end(),solid))
+        renderSolids(scene, camera, selected, ids);
     for (std::size_t i = 0; i < scene.entities.size(); ++i) {
         const auto& e = scene.entities[i];
         if (!overlay(e)) continue;
+        const auto tint = ids ? objectColor(i) : parseColor(e.color);
+        if (!e.texture.empty()) {
+            const auto texture = textures.get(e);
+            const Rectangle source{0,0,float(texture.width),float(texture.height)};
+            DrawTexturePro(texture, source, bounds(e), {}, 0, tint);
+            if (selected == e.id) DrawRectangleLinesEx(bounds(e), 2, accent);
+            continue;
+        }
         if (!selected.empty() && selected == e.id) {
             drawOverlay(e, backdrop, 4);
             drawOverlay(e, accent, 3);
         }
-        drawOverlay(e, ids ? objectColor(i) : parseColor(e.color), 0);
+        drawOverlay(e, tint, 0);
     }
 }
 
-void drawScene(const Scene& scene, Camera3D camera, int width, int height, std::string_view selected) {
-    render(scene, camera, width, height, selected, false);
+void drawScene(const Scene& scene, const Textures& textures, Camera3D camera, int width, int height, std::string_view selected) {
+    render(scene, textures, camera, width, height, selected, false);
 }
 
-void drawObjectIds(const Scene& scene, Camera3D camera, int width, int height) {
+void drawObjectIds(const Scene& scene, const Textures& textures, Camera3D camera, int width, int height) {
     if (scene.entities.size() > 0xffffffu) throw std::length_error("object ID pass exceeds RGB24 capacity");
-    render(scene, camera, width, height, {}, true);
+    render(scene, textures, camera, width, height, {}, true);
 }
 
-std::string pick(const Scene& scene, Camera3D camera, int width, int height, Vector2 pixel) {
+std::string pick(const Scene& scene, const Textures& textures, Camera3D camera, int width, int height, Vector2 pixel) {
     if (pixel.x < 0 || pixel.y < 0 || pixel.x >= width || pixel.y >= height) return {};
     for (auto it = scene.entities.rbegin(); it != scene.entities.rend(); ++it) {
         const auto& e = *it;
         if (!overlay(e)) continue;
+        if (!e.texture.empty()) {
+            const auto r = bounds(e);
+            if (textures.hit(e, (std::floor(pixel.x)+.5f-r.x)/r.width,
+                                (std::floor(pixel.y)+.5f-r.y)/r.height)) return e.id;
+            continue;
+        }
         if (e.kind == "disc" ? CheckCollisionPointCircle(pixel, {e.position[0], e.position[1]}, e.size[0]*0.5f)
                              : CheckCollisionPointRec(pixel, bounds(e))) return e.id;
     }

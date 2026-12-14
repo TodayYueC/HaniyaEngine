@@ -27,22 +27,29 @@ add_library(haniya_core Engine/Scene.cpp Engine/Simulation.cpp Engine/Collision.
 target_include_directories(haniya_core PUBLIC ${PROJECT_SOURCE_DIR})
 target_compile_features(haniya_core PUBLIC cxx_std_20)
 target_link_libraries(haniya_core PUBLIC nlohmann_json::nlohmann_json)
-add_library(haniya_graphics Graphics/Viewport.cpp)
+add_library(haniya_graphics Graphics/Viewport.cpp Graphics/Textures.cpp)
 target_link_libraries(haniya_graphics PUBLIC haniya_core raylib)
 
 add_executable(player Apps/Player.cpp)
+add_executable(assetpack Tools/AssetPack.cpp)
+target_link_libraries(assetpack PRIVATE haniya_graphics)
 add_executable(haniya Apps/Command.cpp Apps/Editor.cpp Apps/Observation.cpp)
 target_link_libraries(player PRIVATE haniya_graphics)
 target_link_libraries(haniya PRIVATE haniya_graphics)
 
 set(HANIYA_SCENE "${PROJECT_SOURCE_DIR}/Samples/Harbor.json" CACHE FILEPATH "Scene for the standalone player")
+get_filename_component(HANIYA_SCENE "${HANIYA_SCENE}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
 find_package(Python3 3.9 COMPONENTS Interpreter REQUIRED)
 set(notices "${PROJECT_BINARY_DIR}/raylib-external.txt")
 add_custom_command(OUTPUT "${notices}" COMMAND Python3::Interpreter
   "${PROJECT_SOURCE_DIR}/Tools/Notices.py" "${raylib_SOURCE_DIR}/src/external" "${notices}"
   DEPENDS Tools/Notices.py CMakeLists.txt VERBATIM)
 add_custom_target(notices_file DEPENDS "${notices}")
-add_dependencies(player notices_file)
+add_dependencies(player notices_file assetpack)
+install(CODE "
+  execute_process(COMMAND \"$<TARGET_FILE:assetpack>\" \"${HANIYA_SCENE}\"
+    \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\" COMMAND_ERROR_IS_FATAL ANY)
+" COMPONENT Game)
 install(TARGETS player RUNTIME DESTINATION . COMPONENT Game)
 install(FILES "${HANIYA_SCENE}" DESTINATION . RENAME scene.json COMPONENT Game)
 install(FILES LICENSE ThirdParty.md "${notices}" DESTINATION licenses COMPONENT Game)
@@ -59,6 +66,8 @@ if(BUILD_TESTING)
   add_test(NAME Agent COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
     $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json)
   option(HANIYA_GRAPHICS_TESTS "Test GPU readback and picking on a desktop" OFF)
+  add_test(NAME Textures COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Textures.py
+    $<TARGET_FILE:haniya> $<TARGET_FILE:assetpack> $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)
   if(HANIYA_GRAPHICS_TESTS)
     add_test(NAME Graphics COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
       $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json --graphics)

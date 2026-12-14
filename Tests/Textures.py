@@ -1,0 +1,67 @@
+"""Exercise scene-relative PNG loading, packaging, and transparent pixel ownership."""
+import json
+from pathlib import Path
+from struct import pack
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import zlib
+
+
+def chunk(tag, data):
+    return pack(">I", len(data)) + tag + data + pack(">I", zlib.crc32(tag + data))
+
+
+def png():
+    header = pack(">IIBBBBB", 2, 2, 8, 6, 0, 0, 0)
+    # Clear top left, translucent top right, opaque bottom row.
+    pixels = bytes([0, 255,0,0,0, 0,255,0,127, 0, 0,0,255,255, 255,255,255,255])
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+
+
+def call(*args, ok=True):
+    process = subprocess.run([sys.argv[1], *args], capture_output=True, timeout=15)
+    data = json.loads(process.stdout)
+    if data["ok"] != ok or process.returncode != int(not ok):
+        raise RuntimeError((args, data))
+    return data["result" if ok else "error"]
+
+
+with TemporaryDirectory() as folder:
+    root = Path(folder) / "project"
+    art = root / "Art"
+    art.mkdir(parents=True)
+    texture = art / "test.png"
+    texture.write_bytes(png())
+    (art / "unused.png").write_bytes(png())
+    (art / "bad.png").write_bytes(b"not png")
+    scene = root / "input.json"
+    patch = root / "patch.json"
+    tile = dict(id="tile",kind="rect",position=[100,100,0],size=[40,40,1],color="#FFFFFF")
+    sprite = dict(tile,id="hero",texture="Art/test.png")
+    clone = dict(sprite,id="clone",position=[300,100,0])
+    scene.write_text(json.dumps(dict(version=1,revision=0,entities=[tile,sprite,clone])))
+    metadata = call("assets",scene)["textures"]
+    assert metadata == [dict(path="Art/test.png",width=2,height=2,rgbaBytes=16,entities=["hero","clone"])]
+    original = scene.read_bytes()
+    for invalid in ("../test.png", "Art/bad.png", "missing.png", "/abs.png", "a\\b.png", "test.jpg"):
+        patch.write_text(json.dumps(dict(revision=0,ops=[dict(op="set",id="hero",changes=dict(texture=invalid))])))
+        call("apply", scene, patch, ok=False)
+        assert scene.read_bytes() == original
+    package = Path(folder) / "bundle"
+    subprocess.run([sys.argv[2], scene, package], check=True)
+    assert (package / "Art/test.png").read_bytes() == png()
+    assert not (package / "Art/unused.png").exists()
+    installed = package / "scene.json"
+    installed.write_bytes(original)
+    texture.unlink()
+    call("assets", scene, ok=False)
+    assert call("assets", installed)["textures"] == metadata
+    if "--graphics" in sys.argv:
+        frame = call("observe", installed)
+        assert [e["pixels"] for e in frame["objects"]] == [400,1200,1200]
+        assert call("pick", installed, "85", "85")["id"] == "tile"
+        assert call("pick", installed, "115", "85")["id"] == "hero"
+        assert call("pick", installed, "285", "85")["id"] is None
+        call("capture", installed, package / "render.png")

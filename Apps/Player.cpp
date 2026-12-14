@@ -12,13 +12,15 @@ int main(int argc, char** argv) try {
     Window window("Haniya Player", smoke || verify);
     auto file = std::filesystem::path(GetApplicationDirectory()) / "scene.json";
     if (!smoke && argc == 2) file = std::filesystem::path(argv[1]);
-    Simulation game(load(file));
+    const auto initial = load(file);
+    Textures textures(initial, file, Textures::Usage::Game);
+    Simulation game(initial);
     if (verify) {
         std::ifstream input(argv[2]);
         if (!input) throw std::runtime_error("cannot open replay");
         replay(game, nlohmann::json::parse(input));
         BeginDrawing();
-        drawGame(game);
+        drawGame(game, textures);
         EndDrawing();
         if (game.objectives().outcome() != Outcome::Won) {
             std::fprintf(stderr, "Replay did not win the installed scene\n");
@@ -28,10 +30,10 @@ int main(int argc, char** argv) try {
         return 0;
     }
     do {
-        if (IsKeyPressed(KEY_R)) game = Simulation(load(file));
+        if (IsKeyPressed(KEY_R)) game = Simulation(initial);
         game.advance(smoke ? tickSeconds : GetFrameTime(), keyboard());
         BeginDrawing();
-        drawGame(game);
+        drawGame(game, textures);
         EndDrawing();
     } while (!smoke && !WindowShouldClose());
     return 0;

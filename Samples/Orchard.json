@@ -1,0 +1,28 @@
+{
+  "version":1, "revision":0,
+  "entities":[
+    {"id":"north","kind":"rect","position":[480,68,0],"size":[960,32,1],"color":"#203D42","body":"static"},
+    {"id":"south","kind":"rect","position":[480,474,0],"size":[960,32,1],"color":"#203D42","body":"static"},
+    {"id":"west","kind":"rect","position":[16,272,0],"size":[32,404,1],"color":"#203D42","body":"static"},
+    {"id":"east","kind":"rect","position":[944,272,0],"size":[32,404,1],"color":"#203D42","body":"static"},
+    {"id":"upstream","kind":"rect","position":[492,146,0],"size":[96,188,1],"color":"#203D42","body":"static"},
+    {"id":"downstream","kind":"rect","position":[492,398,0],"size":[96,184,1],"color":"#203D42","body":"static"},
+    {"id":"meadow","kind":"rect","position":[480,271.0,0],"size":[960,438,1],"color":"#FFFFFF","texture":"Art/meadow.png"},
+    {"id":"tree1","kind":"rect","position":[106,152,0],"size":[88,96,1],"color":"#FFFFFF","body":"static","texture":"Art/citrus.png"},
+    {"id":"tree2","kind":"rect","position":[596,138,0],"size":[88,96,1],"color":"#FFFFFF","body":"static","texture":"Art/citrus.png"},
+    {"id":"tree3","kind":"rect","position":[690,156,0],"size":[88,96,1],"color":"#FFFFFF","body":"static","texture":"Art/citrus.png"},
+    {"id":"tree4","kind":"rect","position":[292,264,0],"size":[88,96,1],"color":"#FFFFFF","body":"static","texture":"Art/citrus.png"},
+    {"id":"tree5","kind":"rect","position":[684,274,0],"size":[88,96,1],"color":"#FFFFFF","body":"static","texture":"Art/citrus.png"},
+    {"id":"tree6","kind":"rect","position":[204,382,0],"size":[88,96,1],"color":"#FFFFFF","body":"static","texture":"Art/citrus.png"},
+    {"id":"tree7","kind":"rect","position":[110,404,0],"size":[88,96,1],"color":"#FFFFFF","body":"static","texture":"Art/citrus.png"},
+    {"id":"tree8","kind":"rect","position":[344,398,0],"size":[88,96,1],"color":"#FFFFFF","body":"static","texture":"Art/citrus.png"},
+    {"id":"tree9","kind":"rect","position":[856,398,0],"size":[88,96,1],"color":"#FFFFFF","body":"static","texture":"Art/citrus.png"},
+    {"id":"apple1","kind":"rect","position":[208,148,0],"size":[42,42,1],"color":"#FFFFFF","trigger":"collect","texture":"Art/sunapple.png"},
+    {"id":"apple2","kind":"rect","position":[372,272,0],"size":[42,42,1],"color":"#FFFFFF","trigger":"collect","texture":"Art/sunapple.png"},
+    {"id":"apple3","kind":"rect","position":[604,272,0],"size":[42,42,1],"color":"#FFFFFF","trigger":"collect","texture":"Art/sunapple.png"},
+    {"id":"apple4","kind":"rect","position":[764,404,0],"size":[42,42,1],"color":"#FFFFFF","trigger":"collect","texture":"Art/sunapple.png"},
+    {"id":"apple5","kind":"rect","position":[856,272,0],"size":[42,42,1],"color":"#FFFFFF","trigger":"collect","texture":"Art/sunapple.png"},
+    {"id":"goal","kind":"rect","position":[856,148,0],"size":[96,88,1],"color":"#FFFFFF","trigger":"finish","texture":"Art/farmstand.png"},
+    {"id":"player","kind":"rect","position":[96,272,0],"size":[48,54,1],"color":"#FFFFFF","body":"kinematic","texture":"Art/pip.png"}
+  ]
+}

@@ -153,9 +153,34 @@ haniya pick Samples/Switchback.json 800 132 Samples/Switchback.replay.json
 `Switchback.replay.json` 在第 429 步通关，`Switchback.loss.json` 在第 276 步触发 `red3`。
 两者可用于检查 Agent 是否真正验证关卡结果，而不只是验证最终位置。
 
+## 2D 精灵和资产
+
+运行 `player Samples/Orchard.json`。用 WASD 收集五个苹果，穿过木桥，到达右上角
+果摊。`Samples/Art` 内为原创 PNG；可用 Python 3.10+ 执行 `Tools/MakeOrchard.py`
+重新生成贴图、场景和回放（会覆盖示例文件）。正常构建不需要重新生成。
+
+`rect` 可以设置 `texture:"Art/pip.png"`，`null` 移除。路径相对场景目录，使用正斜线，
+不允许 `..`、绝对路径或指向目录外的链接。PNG 上限 64 MiB，每边最多 8192 像素，
+总计最多 16,777,216 像素。按场景内相同路径复用纹理，最近邻采样，`size` 指定
+显示尺寸，`color` 乘以贴图颜色（白色保留原色）。透明度为零的像素可点穿，
+部分透明像素在 ID 图中归最上层对象。物理及触发器仍以整个矩形为准。
+
+```sh
+haniya assets Samples/Orchard.json
+cmake -S . -B build -DHANIYA_SCENE:FILEPATH=Samples/Orchard.json
+cmake --build build --config Release --parallel
+cmake --install build --config Release --component Game --prefix out/Orchard
+out/Orchard/player --verify-win Samples/Orchard.replay.json
+```
+
+`assets` 不需要图形窗口，返回唯一贴图路径、引用对象、尺寸及未压缩 RGBA 字节数。
+`preview` 和 `apply` 会先解码验证引用。安装阶段只复制场景引用的贴图，保留相对路径；
+请安装到新目录，以免混入旧文件。场景选项保存在 CMake 缓存中，换场景需重新指定。
+
 ## 独立包与基准
 
 ```sh
+cmake -S . -B build -DHANIYA_SCENE:FILEPATH=Samples/Harbor.json
 cmake --install build --config Release --component Game --prefix out/Harbor
 ```
 

@@ -19,12 +19,13 @@ using Json = nlohmann::json;
 Json describe() {
     return {
         {"version", 1}, {"viewport", {width, height}}, {"tickHz", 60},
-        {"commands", {"init scene", "inspect scene", "world scene", "preview scene patch", "apply scene patch",
+        {"commands", {"init scene", "inspect scene", "assets scene", "world scene", "preview scene patch", "apply scene patch",
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
                       "observe scene [mask.png|-] [replay]",
                       "pick scene x y [replay]", "bench scene ticks", "edit scene"}},
         {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
         {"kinds", {"box", "sphere", "rect", "disc"}},
+        {"texture", "rect only: scene-relative path like Art/hero.png; null removes. Color multiplies texture. Alpha zero is click-through."},
         {"trigger", "none, collect, finish or hazard. Stationary non-blocking zones test the player center. Collect all before finish; hazard loses. simulate returns game.events."},
         {"parent", "Optional same-dimension entity ID; null detaches. inspect returns local positions, world and simulate return flattened positions."},
         {"body", "Optional none (default), static or kinematic. Separate 2D/3D AABBs; static blocks kinematic. simulate returns contacts for the last tick."},
@@ -84,6 +85,7 @@ Json gameState(const Simulation& sim) {
 }
 
 Json run(int argc, char** argv) {
+    SetTraceLogLevel(LOG_NONE);
     const std::string_view cmd = argc > 1 ? argv[1] : "describe";
     if (cmd == "describe" && argc <= 2) return describe();
     if (argc < 3) throw std::invalid_argument("missing scene path");
@@ -95,9 +97,12 @@ Json run(int argc, char** argv) {
     }
     if (cmd == "edit" && argc == 3) edit(path);
     auto scene = load(path);
+    if (cmd == "assets" && argc == 3)
+        return {{"revision",scene.revision}, {"textures",inspectTextures(scene,path)}};
     if ((cmd == "inspect" || cmd == "edit") && argc == 3) return serialize(scene);
     if ((cmd == "apply" || cmd == "preview") && argc == 4) {
         auto next = haniya::apply(scene, readJson(argv[3]));
+        inspectTextures(next, path);
         if (cmd == "apply") save(path, next, scene.revision);
         return serialize(next);
     }
@@ -128,12 +133,14 @@ Json run(int argc, char** argv) {
     if (cmd == "observe" && argc <= 5) {
         if (argc == 5) replay(sim, readJson(argv[4]));
         Window window("Observe", true);
-        return observe(sim, argc >= 4 && std::string_view(argv[3]) != "-" ? argv[3] : nullptr);
+        Textures textures(sim.world(),path,Textures::Usage::IdMask);
+        return observe(sim, textures, argc >= 4 && std::string_view(argv[3]) != "-" ? argv[3] : nullptr);
     }
     if (cmd == "capture" && (argc == 4 || argc == 5)) {
         if (argc == 5) replay(sim, readJson(argv[4]));
         Window window("Capture", true);
-        capture(sim, argv[3]);
+        Textures textures(sim.world(),path,Textures::Usage::Game);
+        capture(sim, textures, argv[3]);
         return {{"image", argv[3]}, {"ticks", sim.ticks()}, {"revision", sim.world().revision},
                 {"game",gameState(sim)}};
     }
@@ -141,7 +148,8 @@ Json run(int argc, char** argv) {
         const int x = integer(argv[3], width), y = integer(argv[4], height);
         if (argc == 6) replay(sim, readJson(argv[5]));
         Window window("Pick", true);
-        auto id = pixelId(sim, x, y);
+        Textures textures(sim.world(),path,Textures::Usage::IdMask);
+        auto id = pixelId(sim, textures, x, y);
         return {{"id", id.empty() ? Json(nullptr) : Json(id)}, {"ticks", sim.ticks()},
                 {"revision", sim.world().revision}};
     }

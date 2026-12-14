@@ -25,6 +25,7 @@ struct Entity {
     Body body = Body::None;
     std::string parent{};
     Trigger trigger = Trigger::None;
+    std::string texture{};
 
     bool flat() const noexcept { return kind == "rect" || kind == "disc"; }
 };
