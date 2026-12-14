@@ -248,19 +248,33 @@ unsigned objectCode(Color color) {
     return (rgb * inverse) & 0xffffffu;
 }
 
-static void renderSolids(const Scene& scene, Camera3D camera, std::string_view selected, bool ids) {
+static void renderSolids(const Scene& scene, const RenderAssets& assets, Camera3D camera,
+                         std::string_view selected, bool ids) {
     BeginMode3D(camera);
     if (!ids) ground(scene);
-    rlBegin(RL_TRIANGLES);
+    bool batching = false;
     for (std::size_t i = 0; i < scene.entities.size(); ++i) {
         const auto& e = scene.entities[i];
         if (!solid(e)) continue;
         Color base = ids ? objectColor(i) : parseColor(e.color);
         if (!selected.empty() && selected == e.id) base = ColorLerp(base, accent, 0.32f);
+        if (!e.model.empty()) {
+            if (batching) {
+                rlEnd();
+                rlDrawRenderBatchActive();
+                batching = false;
+            }
+            assets.drawModel(e, base);
+            continue;
+        }
+        if (!batching) {
+            rlBegin(RL_TRIANGLES);
+            batching = true;
+        }
         if (e.kind == "sphere") sphere(xyz(e.position), e.size[0]*0.5f, base, ids);
         else box(xyz(e.position), Vector3Scale(xyz(e.size), 0.5f), base, ids);
     }
-    rlEnd();
+    if (batching) rlEnd();
     if (!selected.empty()) {
         for (const auto& e : scene.entities) {
             if (e.id != selected || !solid(e)) continue;
@@ -276,19 +290,19 @@ static void renderSolids(const Scene& scene, Camera3D camera, std::string_view s
     EndMode3D();
 }
 
-static void render(const Scene& scene, const Textures& textures, Camera3D camera, int width, int height,
+static void render(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height,
                    std::string_view selected, bool ids) {
     ClearBackground(ids ? BLACK : backdrop);
     if (width <= 0 || height <= 0) return;
     if (!ids) DrawRectangleGradientV(0, 0, width, height, horizon, backdrop);
     if (std::any_of(scene.entities.begin(),scene.entities.end(),solid))
-        renderSolids(scene, camera, selected, ids);
+        renderSolids(scene, assets, camera, selected, ids);
     for (std::size_t i = 0; i < scene.entities.size(); ++i) {
         const auto& e = scene.entities[i];
         if (!overlay(e)) continue;
         const auto tint = ids ? objectColor(i) : parseColor(e.color);
         if (!e.texture.empty()) {
-            const auto texture = textures.get(e);
+            const auto texture = assets.sprites.get(e);
             const Rectangle source{0,0,float(texture.width),float(texture.height)};
             DrawTexturePro(texture, source, bounds(e), {}, 0, tint);
             if (selected == e.id) DrawRectangleLinesEx(bounds(e), 2, accent);
@@ -302,23 +316,23 @@ static void render(const Scene& scene, const Textures& textures, Camera3D camera
     }
 }
 
-void drawScene(const Scene& scene, const Textures& textures, Camera3D camera, int width, int height, std::string_view selected) {
-    render(scene, textures, camera, width, height, selected, false);
+void drawScene(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height, std::string_view selected) {
+    render(scene, assets, camera, width, height, selected, false);
 }
 
-void drawObjectIds(const Scene& scene, const Textures& textures, Camera3D camera, int width, int height) {
+void drawObjectIds(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height) {
     if (scene.entities.size() > 0xffffffu) throw std::length_error("object ID pass exceeds RGB24 capacity");
-    render(scene, textures, camera, width, height, {}, true);
+    render(scene, assets, camera, width, height, {}, true);
 }
 
-std::string pick(const Scene& scene, const Textures& textures, Camera3D camera, int width, int height, Vector2 pixel) {
+std::string pick(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height, Vector2 pixel) {
     if (pixel.x < 0 || pixel.y < 0 || pixel.x >= width || pixel.y >= height) return {};
     for (auto it = scene.entities.rbegin(); it != scene.entities.rend(); ++it) {
         const auto& e = *it;
         if (!overlay(e)) continue;
         if (!e.texture.empty()) {
             const auto r = bounds(e);
-            if (textures.hit(e, (std::floor(pixel.x)+.5f-r.x)/r.width,
+            if (assets.sprites.hit(e, (std::floor(pixel.x)+.5f-r.x)/r.width,
                                 (std::floor(pixel.y)+.5f-r.y)/r.height)) return e.id;
             continue;
         }
@@ -332,7 +346,8 @@ std::string pick(const Scene& scene, const Textures& textures, Camera3D camera, 
     const double nearPlane = rlGetCullDistanceNear();
     for (const auto& e : scene.entities) {
         if (!solid(e)) continue;
-        const double t = hitDepth(e, ray);
+        double t = hitDepth(e, ray);
+        if (!e.model.empty() && t <= depth) t = assets.hitDepth(e, ray);
         // Only front faces are drawn; equal depths pass raylib's LEQUAL test.
         if (t >= nearPlane && t <= depth) {
             best = &e;

@@ -26,6 +26,7 @@ Json describe() {
         {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
         {"kinds", {"box", "sphere", "rect", "disc"}},
         {"texture", "rect only: scene-relative path like Art/hero.png; null removes. Color multiplies texture. Alpha zero is click-through."},
+        {"model", "box only: relative static GLB, e.g. Models/tree.glb. Fitted to size. Null restores the primitive."},
         {"trigger", "none, collect, finish or hazard. Stationary non-blocking zones test the player center. Collect all before finish; hazard loses. simulate returns game.events."},
         {"parent", "Optional same-dimension entity ID; null detaches. inspect returns local positions, world and simulate return flattened positions."},
         {"body", "Optional none (default), static or kinematic. Separate 2D/3D AABBs; static blocks kinematic. simulate returns contacts for the last tick."},
@@ -98,11 +99,11 @@ Json run(int argc, char** argv) {
     if (cmd == "edit" && argc == 3) edit(path);
     auto scene = load(path);
     if (cmd == "assets" && argc == 3)
-        return {{"revision",scene.revision}, {"textures",inspectTextures(scene,path)}};
+        return inspectAssets(scene,path);
     if ((cmd == "inspect" || cmd == "edit") && argc == 3) return serialize(scene);
     if ((cmd == "apply" || cmd == "preview") && argc == 4) {
         auto next = haniya::apply(scene, readJson(argv[3]));
-        inspectTextures(next, path);
+        inspectAssets(next, path);
         if (cmd == "apply") save(path, next, scene.revision);
         return serialize(next);
     }
@@ -133,14 +134,14 @@ Json run(int argc, char** argv) {
     if (cmd == "observe" && argc <= 5) {
         if (argc == 5) replay(sim, readJson(argv[4]));
         Window window("Observe", true);
-        Textures textures(sim.world(),path,Textures::Usage::IdMask);
-        return observe(sim, textures, argc >= 4 && std::string_view(argv[3]) != "-" ? argv[3] : nullptr);
+        RenderAssets assets(sim.world(),path,RenderAssets::Usage::IdMask);
+        return observe(sim, assets, argc >= 4 && std::string_view(argv[3]) != "-" ? argv[3] : nullptr);
     }
     if (cmd == "capture" && (argc == 4 || argc == 5)) {
         if (argc == 5) replay(sim, readJson(argv[4]));
         Window window("Capture", true);
-        Textures textures(sim.world(),path,Textures::Usage::Game);
-        capture(sim, textures, argv[3]);
+        RenderAssets assets(sim.world(),path,RenderAssets::Usage::Game);
+        capture(sim, assets, argv[3]);
         return {{"image", argv[3]}, {"ticks", sim.ticks()}, {"revision", sim.world().revision},
                 {"game",gameState(sim)}};
     }
@@ -148,8 +149,8 @@ Json run(int argc, char** argv) {
         const int x = integer(argv[3], width), y = integer(argv[4], height);
         if (argc == 6) replay(sim, readJson(argv[5]));
         Window window("Pick", true);
-        Textures textures(sim.world(),path,Textures::Usage::IdMask);
-        auto id = pixelId(sim, textures, x, y);
+        RenderAssets assets(sim.world(),path,RenderAssets::Usage::IdMask);
+        auto id = pixelId(sim, assets, x, y);
         return {{"id", id.empty() ? Json(nullptr) : Json(id)}, {"ticks", sim.ticks()},
                 {"revision", sim.world().revision}};
     }

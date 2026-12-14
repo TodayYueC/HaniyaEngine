@@ -104,7 +104,7 @@ CameraRig parseCamera(const Json& value) {
 }
 
 Entity entity(const Json& value, const std::string& where) {
-    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture"});
+    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model"});
     Entity e;
     e.id = text(value, "id", where);
     if (value.contains("parent") && !value.at("parent").is_null())
@@ -112,18 +112,22 @@ Entity entity(const Json& value, const std::string& where) {
     e.kind = text(value, "kind", where);
     require(e.kind == "box" || e.kind == "sphere" || e.kind == "rect" || e.kind == "disc",
             where + ": invalid kind " + e.kind);
-    if (value.contains("texture") && !value.at("texture").is_null()) {
-        e.texture = text(value, "texture", where);
-        require(e.kind == "rect", where + ".texture requires rect");
-        const auto path = assetPath(e.texture);
-        require(e.texture.ends_with(".png") && e.texture.find_first_of("\\:") == std::string::npos &&
-                e.texture.find('\0') == std::string::npos && !path.has_root_path() &&
-                e.texture.find("//") == std::string::npos, where + ".texture requires relative/path.png");
+    auto reference = [&](const char* key, const char* kind, const char* extension) -> std::string {
+        if (!value.contains(key) || value.at(key).is_null()) return {};
+        auto name = text(value, key, where);
+        require(e.kind == kind, where + "." + key + " requires " + kind);
+        const auto path = assetPath(name);
+        require(name.ends_with(extension) && name.find_first_of("\\:") == std::string::npos &&
+                name.find('\0') == std::string::npos && !path.has_root_path() &&
+                name.find("//") == std::string::npos, where + "." + key + " requires relative/path" + extension);
         for (const auto& part : path)
             require(part != "." && part != ".." && !part.empty() &&
                     part.native().back() != ' ' && part.native().back() != '.',
-                    where + ".texture contains invalid path component");
-    }
+                    where + "." + key + " contains invalid path component");
+        return name;
+    };
+    e.texture = reference("texture", "rect", ".png");
+    e.model = reference("model", "box", ".glb");
     e.position = vector3(field(value, "position", where), where + ".position");
     e.size = vector3(field(value, "size", where), where + ".size");
     for (float size : e.size) require(size > 0, where + ".size must be positive");
@@ -157,6 +161,7 @@ Json encode(const Entity& e) {
     if (e.body == Body::Kinematic) result["body"] = "kinematic";
     if (!e.parent.empty()) result["parent"] = e.parent;
     if (!e.texture.empty()) result["texture"] = e.texture;
+    if (!e.model.empty()) result["model"] = e.model;
     if (e.trigger == Trigger::Collect) result["trigger"] = "collect";
     if (e.trigger == Trigger::Finish) result["trigger"] = "finish";
     if (e.trigger == Trigger::Hazard) result["trigger"] = "hazard";
@@ -332,7 +337,7 @@ Scene apply(const Scene& scene, const Json& patch) {
         } else {
             fields(op, where, {"op", "id", "changes"});
             const auto& changes = field(op, "changes", where);
-            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture"});
+            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model"});
             require(!changes.empty(), where + ".changes must not be empty");
             auto updated = encode(target);
             updated.update(changes);

@@ -23,8 +23,8 @@ inline Input keyboard() {
             float(IsKeyDown(KEY_W) - IsKeyDown(KEY_S))};
 }
 
-inline void drawGame(const Simulation& game, const Textures& textures) {
-    drawScene(game.world(), textures, viewCamera(game.world().camera), width, height);
+inline void drawGame(const Simulation& game, const RenderAssets& assets) {
+    drawScene(game.world(), assets, viewCamera(game.world().camera), width, height);
     const auto& objectives = game.objectives();
     if (!objectives.active()) return;
     const auto outcome = objectives.outcome();
@@ -40,9 +40,10 @@ inline void drawGame(const Simulation& game, const Textures& textures) {
     DrawText(TextFormat("COLLECTED   %i / %i", int(objectives.collected()), int(objectives.required())),
              396, 18, 16, RAYWHITE);
     DrawText(TextFormat("%07.2f s", tick * tickSeconds), 796, 16, 20, muted);
-    DrawText("WASD   MOVE       R   RESTART", 64, height - 38, 16, muted);
+    DrawRectangle(0, height-50, width, 50, {13,22,39,247});
+    DrawText("WASD   MOVE       R   RESTART", 64, height - 33, 16, muted);
     const auto hint = ended ? "R   PLAY AGAIN" :
         objectives.collected() < objectives.required() ? "COLLECT ALL ITEMS" : "REACH THE GOAL";
-    DrawText(hint, width - 64 - MeasureText(hint, 16), height - 38, 16, accent);
+    DrawText(hint, width - 64 - MeasureText(hint, 16), height - 33, 16, accent);
 }
 }

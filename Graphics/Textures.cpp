@@ -20,10 +20,7 @@ unsigned bigEndian(const unsigned char* p) {
 }
 
 void decode(Bitmap& bitmap, const fs::path& root, const std::string& name) {
-    const auto file = fs::weakly_canonical(root / assetPath(name));
-    const auto relative = file.lexically_relative(root);
-    if (relative.empty() || *relative.begin() == ".." || !fs::is_regular_file(file))
-        throw std::runtime_error("missing texture or outside scene root: " + name);
+    const auto file = resolveAsset(root, name);
     const auto size = fs::file_size(file);
     if (size < 33 || size > 64*1024*1024)
         throw std::runtime_error("invalid PNG file size: " + name);

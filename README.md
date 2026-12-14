@@ -177,6 +177,30 @@ out/Orchard/player --verify-win Samples/Orchard.replay.json
 `preview` 和 `apply` 会先解码验证引用。安装阶段只复制场景引用的贴图，保留相对路径；
 请安装到新目录，以免混入旧文件。场景选项保存在 CMake 缓存中，换场景需重新指定。
 
+## 3D 静态模型
+
+运行 `player Samples/Valley.json`，用 WASD 控制小狐狸，过桥集齐五颗星后进入木屋。
+模型、场景与回放可由 `python Tools/MakeValley.py` 重新生成（Python 3.10+，覆盖示例）。
+
+```sh
+haniya assets Samples/Valley.json
+haniya observe Samples/Valley.json valley-ids.png
+cmake -S . -B build -DHANIYA_SCENE:FILEPATH=Samples/Valley.json
+cmake --build build --config Release --parallel
+cmake --install build --config Release --component Game --prefix out/Valley
+out/Valley/player --verify-win Samples/Valley.replay.json
+```
+
+给 `box` 设置 `model:"Models/fox.glb"` 以替换可见几何，设置 `null` 恢复方盒。
+导入器展开默认场景节点变换，居中后逐轴适配 `size`；`assets` 报告的 `sourceSize`
+可用于保持原比例。相同路径复用 GPU 网格，仍按实体绘制。编辑器按三角形拾取，
+`observe` 和 `pick` 按实际光栅化结果返回 ID。物理与触发区仍是轴对齐方盒。
+
+支持单 BIN 自包含 glTF 2.0 GLB、索引或非索引三角形、不透明材质基色，
+使用重算的面法线与固定方向光，`color` 为额外乘色。不是完整 PBR。
+暂不支持外部引用、贴图、顶点色、骨骼、动画、压缩扩展或稀疏访问器。
+单文件限制 64 MiB，JSON 2 MiB，4096 个节点，展开后最多 100 万个三角形。
+
 ## 独立包与基准
 
 ```sh

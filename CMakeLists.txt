@@ -27,7 +27,7 @@ add_library(haniya_core Engine/Scene.cpp Engine/Simulation.cpp Engine/Collision.
 target_include_directories(haniya_core PUBLIC ${PROJECT_SOURCE_DIR})
 target_compile_features(haniya_core PUBLIC cxx_std_20)
 target_link_libraries(haniya_core PUBLIC nlohmann_json::nlohmann_json)
-add_library(haniya_graphics Graphics/Viewport.cpp Graphics/Textures.cpp)
+add_library(haniya_graphics Graphics/Viewport.cpp Graphics/Textures.cpp Graphics/RenderAssets.cpp Engine/Glb.cpp)
 target_link_libraries(haniya_graphics PUBLIC haniya_core raylib)
 
 add_executable(player Apps/Player.cpp)
@@ -58,6 +58,9 @@ install(FILES "${raylib_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME raylib.
 install(FILES "${raylib_SOURCE_DIR}/src/external/glfw/LICENSE.md" DESTINATION licenses RENAME glfw.txt COMPONENT Game)
 
 if(BUILD_TESTING)
+  add_executable(GlbTests Tests/GlbTests.cpp)
+  target_link_libraries(GlbTests PRIVATE haniya_graphics)
+  add_test(NAME Glb COMMAND GlbTests)
   foreach(suite Scene Simulation Collision Hierarchy Objectives)
     add_executable(${suite}Tests Tests/${suite}Tests.cpp)
     target_link_libraries(${suite}Tests PRIVATE haniya_core)
@@ -66,8 +69,10 @@ if(BUILD_TESTING)
   add_test(NAME Agent COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
     $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json)
   option(HANIYA_GRAPHICS_TESTS "Test GPU readback and picking on a desktop" OFF)
-  add_test(NAME Textures COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Textures.py
-    $<TARGET_FILE:haniya> $<TARGET_FILE:assetpack> $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)
+  foreach(suite Textures Models)
+    add_test(NAME ${suite} COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/${suite}.py
+      $<TARGET_FILE:haniya> $<TARGET_FILE:assetpack> $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)
+  endforeach()
   if(HANIYA_GRAPHICS_TESTS)
     add_test(NAME Graphics COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
       $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json --graphics)

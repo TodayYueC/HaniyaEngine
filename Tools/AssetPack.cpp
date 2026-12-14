@@ -1,4 +1,4 @@
-#include "Graphics/Textures.hpp"
+#include "Graphics/RenderAssets.hpp"
 #include "Engine/AssetPath.hpp"
 #include <cstdio>
 #include <filesystem>
@@ -9,19 +9,21 @@ int main(int argc, char** argv) try {
     if (argc != 3) throw std::invalid_argument("assetpack scene.json destination");
     SetTraceLogLevel(LOG_NONE);
     const fs::path sceneFile = fs::absolute(argv[1]);
-    const auto assets = haniya::inspectTextures(haniya::load(sceneFile), sceneFile);
+    const auto assets = haniya::inspectAssets(haniya::load(sceneFile), sceneFile);
     fs::create_directories(argv[2]);
     const auto root = fs::canonical(argv[2]);
-    for (const auto& asset : assets) {
-        const auto relative = haniya::assetPath(asset.at("path").get<std::string>());
+    auto copy = [&](const auto& asset) {
+        const auto relative = haniya::assetPath(asset.at("path").template get<std::string>());
         const auto source = sceneFile.parent_path() / relative;
         const auto dest = root / relative;
         if (fs::weakly_canonical(dest) != dest || fs::is_symlink(dest))
             throw std::invalid_argument("unexpected link in destination: " + dest.string());
         fs::create_directories(dest.parent_path());
         fs::copy_file(source, dest, fs::copy_options::overwrite_existing);
-    }
-    std::printf("Packed %zu unique textures\n", assets.size());
+    };
+    for (const auto& asset : assets.at("textures")) copy(asset);
+    for (const auto& asset : assets.at("models")) copy(asset);
+    std::printf("Packed %zu textures and %zu models\n", assets.at("textures").size(), assets.at("models").size());
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "Asset pack failed: %s\n", error.what());

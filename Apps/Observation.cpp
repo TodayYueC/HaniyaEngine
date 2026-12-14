@@ -26,12 +26,12 @@ struct Pass {
 class Frame {
     Image image_{};
 public:
-    Frame(const Simulation& sim, const Textures& textures, bool ids) {
+    Frame(const Simulation& sim, const RenderAssets& assets, bool ids) {
         Target target;
         {
             Pass pass(target.texture);
-            if (ids) drawObjectIds(sim.world(), textures, viewCamera(sim.world().camera), width, height);
-            else drawGame(sim, textures);
+            if (ids) drawObjectIds(sim.world(), assets, viewCamera(sim.world().camera), width, height);
+            else drawGame(sim, assets);
         }
         image_ = LoadImageFromTexture(target.texture.texture);
         if (!IsImageValid(image_)) throw std::runtime_error("GPU readback failed");
@@ -86,19 +86,19 @@ struct Coverage {
 };
 }
 
-void capture(const Simulation& sim, const Textures& textures, const char* path) {
-    Frame(sim, textures, false).save(path);
+void capture(const Simulation& sim, const RenderAssets& assets, const char* path) {
+    Frame(sim, assets, false).save(path);
 }
 
-std::string pixelId(const Simulation& sim, const Textures& textures, int x, int y) {
+std::string pixelId(const Simulation& sim, const RenderAssets& assets, int x, int y) {
     if (x < 0 || x >= width || y < 0 || y >= height)
         throw std::out_of_range("pixel outside viewport");
-    const unsigned code = Frame(sim, textures, true).code(x, y);
+    const unsigned code = Frame(sim, assets, true).code(x, y);
     return code ? sim.world().entities.at(code - 1).id : std::string{};
 }
 
-Json observe(const Simulation& sim, const Textures& textures, const char* maskPath) {
-    Frame frame(sim, textures, true);
+Json observe(const Simulation& sim, const RenderAssets& assets, const char* maskPath) {
+    Frame frame(sim, assets, true);
     const auto& entities = sim.world().entities;
     std::vector<Coverage> stats(entities.size() + 1);
     for (int y = 0; y < height; ++y) {
