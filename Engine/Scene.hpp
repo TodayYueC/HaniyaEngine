@@ -22,6 +22,7 @@ struct Entity {
     Vec3 velocity{};
     std::string color;
     Body body = Body::None;
+    std::string parent{};
 
     bool flat() const noexcept { return kind == "rect" || kind == "disc"; }
 };

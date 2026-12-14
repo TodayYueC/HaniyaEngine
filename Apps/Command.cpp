@@ -17,10 +17,11 @@ using Json = nlohmann::json;
 Json describe() {
     return {
         {"version", 1}, {"viewport", {width, height}}, {"tickHz", 60},
-        {"commands", {"init scene", "inspect scene", "preview scene patch", "apply scene patch",
+        {"commands", {"init scene", "inspect scene", "world scene", "preview scene patch", "apply scene patch",
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
                       "pick scene x y [replay]", "bench scene ticks", "edit scene"}},
         {"kinds", {"box", "sphere", "rect", "disc"}},
+        {"parent", "Optional same-dimension entity ID; null detaches. inspect returns local positions, world and simulate return flattened positions."},
         {"body", "Optional none (default), static or kinematic. Separate 2D/3D AABBs; static blocks kinematic. simulate returns contacts for the last tick."},
         {"coordinates", "3D: Y up; 2D: pixel center from top left; size: full extents; velocity: units/s"},
         {"scene", Json::parse(R"({"version":1,"revision":0,"entities":[{"id":"player","kind":"disc","position":[120,80,0],"size":[24,24,1],"color":"#67D9CE"}]})")},
@@ -110,7 +111,9 @@ Json run(int argc, char** argv) {
         if (cmd == "apply") save(path, next, scene.revision);
         return serialize(next);
     }
+    if (cmd == "world" && argc == 3) return serialize(worldSpace(std::move(scene)));
     if (cmd == "overlaps" && argc == 3) {
+        scene = worldSpace(std::move(scene));
         CollisionWorld collision(scene);
         Json pairs = Json::array();
         for (const auto& e : scene.entities) {

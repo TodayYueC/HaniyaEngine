@@ -32,6 +32,21 @@ with TemporaryDirectory() as folder:
     assert abs(result["scene"]["entities"][0]["position"][0] - 410) < .001
     assert call("inspect", scene) == preview
     sample = Path(sys.argv[2])
+    flat = call("world", sample)
+    assert all("parent" not in e for e in flat["entities"])
+    flat_file = Path(folder) / "flat.json"
+    flat_file.write_text(json.dumps(flat))
+    grouped = Path(folder) / "grouped.json"
+    grouped.write_bytes(sample.read_bytes())
+    patch.write_text(json.dumps({"revision":0,"ops":[
+        {"op":"set","id":"tower","changes":{"position":[-1,1.55,-1]}},
+        {"op":"set","id":"meter","changes":{"position":[200,75,0]}}
+    ]}))
+    call("apply", grouped, patch)
+    moved = {e["id"]:e for e in call("world", grouped)["entities"]}
+    for obj in ("tower","door","stripe","gallery","roof","lamp","finial"):
+        assert moved[obj]["position"][0] == -1
+    assert moved["charge"]["position"] == [185,75,0]
     maze = sample.with_name("Switchback.json")
     route = sample.with_name("Switchback.replay.json")
     for level, wall, stop in [(sample, "post", 1.94), (maze, "gate1", 252)]:
@@ -57,6 +72,10 @@ with TemporaryDirectory() as folder:
         image = Path(folder) / "frame.png"
         call("capture", sample, image)
         png = image.read_bytes()
+        comparison = Path(folder) / "flat.png"
+        call("capture", flat_file, comparison)
+        assert png == comparison.read_bytes()
+        assert call("pick", grouped, "185", "75")["id"] == "charge"
         assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 4000
         assert call("pick", sample, "501", "266")["id"] == "player"
         assert call("pick", sample, "80", "75")["id"] == "charge"

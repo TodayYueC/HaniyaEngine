@@ -29,6 +29,8 @@ ctest --test-dir build --output-on-failure
 
 无图形环境时关闭 `HANIYA_GRAPHICS_TESTS`，或使用 Xvfb + Mesa 运行。
 编辑器单击选中，方向键移动 X/Y，PageUp/Down 移动 Z，Ctrl+Z/Y 撤销重做，Ctrl+S 保存。
+选中子对象后 Shift+单击新父对象进行挂接，U 解除挂接，P 选中父对象。
+挂接与解除时保持当前世界位置，底栏显示父对象、当前对象及局部坐标。
 Space 进入或退出独立预览副本，WASD 控制 `player`。Esc 直接退出，不自动保存。
 保存使用磁盘 revision 检查；外部文本工具修改时也应递增 revision。
 遇到冲突不会覆盖文件，目前需手工合并并重新打开。
@@ -66,6 +68,19 @@ haniya pick scene.json 410 80 replay.json
 `add` 提供 `entity`，`remove` 提供 `id`，`set` 提供 `id` 和 `changes`。
 保存通过同目录 `.lock` 和临时文件替换协调写入者。不要在写入期间删除锁文件。
 `capture` 只写新 PNG。`pick` 使用几何测试，球体边缘可能与离散三角网格相差少量像素。
+
+## 场景层级
+
+`parent` 是同维度实体的 ID，缺省或 `null` 表示根节点。`position` 为相对父级的
+局部平移；目前不继承缩放和旋转。父节点可在子节点之后声明，不改变 2D 绘制顺序。
+`haniya inspect Samples/Harbor.json` 查看原始层级；`haniya world Samples/Harbor.json`
+返回无父引用的世界坐标快照，`simulate` 也返回世界坐标。不要用快照覆盖原场景。
+
+用 `set` 同时设置 `parent` 和 `position` 来保持世界位置：新局部位置等于原世界位置
+减去新父级的世界位置。只改 `parent` 则保留局部坐标。同一批操作结束后统一检查
+悬空引用、循环和维度，因此允许在一笔事务中删除父节点并重新挂接子节点。
+动态父级的装饰子节点在碰撞解算后跟随，速度相对父级；运动中的祖先下暂不支持
+挂接碰撞体或 `player`。静止层级允许挂接碰撞体。
 
 ## 运动与阻挡
 

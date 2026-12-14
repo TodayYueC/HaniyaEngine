@@ -18,26 +18,40 @@ void overlay(const Scene& scene, const std::string& selection, const std::string
     const Color mint{113, 237, 202, 255};
     DrawRectangle(0, 0, width, 40, panel);
     DrawText("HANIYA   /   SCENE", 14, 12, 16, mint);
-    DrawText("Click select    Arrows X/Y    PgUp/Dn Z    Ctrl Z/Y undo/redo    Ctrl S save    Space play",
-             202, 14, 14, RAYWHITE);
+    DrawText("Shift-click parent   U detach   P up   Arrows/Pg move   Ctrl Z/Y undo/redo   Ctrl S save   Space play",
+             193, 14, 13, RAYWHITE);
     DrawRectangle(0, height-34, width, 34, panel);
     DrawText(status.c_str(), 14, height-24, 14, mint);
     for (const auto& e : scene.entities) {
         if (e.id != selection) continue;
-        DrawText(TextFormat("%s  /  %s     X %.2f    Y %.2f    Z %.2f", e.id.c_str(), e.kind.c_str(),
-                            e.position[0], e.position[1], e.position[2]), 450, height-24, 14, RAYWHITE);
+        DrawText(TextFormat("%s / %s    Local %.2f  %.2f  %.2f",
+                            e.parent.empty() ? "Root" : e.parent.c_str(), e.id.c_str(),
+                            e.position[0], e.position[1], e.position[2]), 420, height-24, 14, RAYWHITE);
     }
 }
 }
 
 void edit(const std::filesystem::path& file) {
     Scene current = load(file);
+    Scene view = worldSpace(current);
     auto diskRevision = current.revision;
     Window window("Haniya Studio");
     const auto camera = defaultCamera();
     History undo, redo;
     std::optional<Simulation> play;
     std::string selected, status = "Ready";
+    auto change = [&](const nlohmann::json& changes) {
+        const nlohmann::json op = {{"op","set"}, {"id",selected}, {"changes",changes}};
+        auto next = haniya::apply(current, {{"revision",current.revision},
+                                           {"ops",nlohmann::json::array({op})}});
+        auto nextView = worldSpace(next);
+        undo.push_back(std::move(current));
+        if (undo.size() > 64) undo.pop_front();
+        redo.clear();
+        current = std::move(next);
+        view = std::move(nextView);
+        status = "Unsaved";
+    };
     while (!WindowShouldClose()) {
         if (IsKeyPressed(KEY_SPACE)) {
             if (play) play.reset();
@@ -50,9 +64,25 @@ void edit(const std::filesystem::path& file) {
             play->advance(GetFrameTime(), keyboard());
         } else try {
             const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-            if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
-                selected = pick(current, camera, width, height, GetMousePosition());
-            if (ctrl && IsKeyPressed(KEY_S)) {
+            const bool click = IsMouseButtonPressed(MOUSE_LEFT_BUTTON);
+            const bool attach = click && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT));
+            if (!selected.empty() && (attach || IsKeyPressed(KEY_U))) {
+                auto parent = attach ? pick(view, camera, width, height, GetMousePosition()) : std::string{};
+                if (attach && parent.empty()) throw std::invalid_argument("Pick a parent or press U to detach");
+                Vec3 local{}, origin{};
+                for (const auto& e : view.entities) {
+                    if (e.id == selected) local = e.position;
+                    if (e.id == parent) origin = e.position;
+                }
+                for (int a = 0; a < 3; ++a) local[a] -= origin[a];
+                change({{"parent", parent.empty() ? nlohmann::json(nullptr) : nlohmann::json(parent)},
+                        {"position",local}});
+            } else if (click) {
+                selected = pick(view, camera, width, height, GetMousePosition());
+            } else if (IsKeyPressed(KEY_P)) {
+                for (const auto& e : current.entities)
+                    if (e.id == selected && !e.parent.empty()) { selected = e.parent; break; }
+            } else if (ctrl && IsKeyPressed(KEY_S)) {
                 Scene next = current;
                 next.revision = diskRevision + 1;
                 save(file, next, diskRevision);
@@ -61,9 +91,11 @@ void edit(const std::filesystem::path& file) {
                 status = "Saved revision " + std::to_string(diskRevision);
             } else if (ctrl && IsKeyPressed(KEY_Z) && !undo.empty()) {
                 restore(current, undo, redo);
+                view = worldSpace(current);
                 status = "Undo / unsaved";
             } else if (ctrl && IsKeyPressed(KEY_Y) && !redo.empty()) {
                 restore(current, redo, undo);
+                view = worldSpace(current);
                 status = "Redo / unsaved";
             } else if (!selected.empty()) {
                 auto key = [](int k) { return IsKeyPressed(k) || IsKeyPressedRepeat(k); };
@@ -78,15 +110,7 @@ void edit(const std::filesystem::path& file) {
                         pos[0] += x * (flat ? 4.f : .1f);
                         pos[1] += y * (flat ? -4.f : .1f);
                         pos[2] += z * .1f;
-                        const nlohmann::json move = {{"op","set"}, {"id",selected},
-                                                    {"changes", {{"position",pos}}}};
-                        auto next = haniya::apply(current, {{"revision", current.revision},
-                            {"ops", nlohmann::json::array({move})}});
-                        undo.push_back(std::move(current));
-                        if (undo.size() > 64) undo.pop_front();
-                        redo.clear();
-                        current = std::move(next);
-                        status = "Unsaved";
+                        change({{"position",pos}});
                         break;
                     }
                 }
@@ -99,7 +123,7 @@ void edit(const std::filesystem::path& file) {
             drawScene(play->world(), camera, width, height);
             DrawText("PLAY    WASD move    Space stop", 14, 14, 16, RAYWHITE);
         } else {
-            drawScene(current, camera, width, height, selected);
+            drawScene(view, camera, width, height, selected);
             overlay(current, selected, status);
         }
         EndDrawing();

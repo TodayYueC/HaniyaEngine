@@ -6,7 +6,12 @@
 
 namespace haniya {
 Simulation::Simulation(Scene initial)
-    : world_(std::move(initial)), collision_(world_), player_(world_.entities.size()) {
+    : world_(worldSpace(std::move(initial), &followers_)), collision_(world_), player_(world_.entities.size()) {
+    std::vector<bool> inherited;
+    if (!followers_.empty()) {
+        inherited.resize(world_.entities.size());
+        for (const auto& link : followers_) inherited[link.child] = true;
+    }
     for (std::size_t i = 0; i < world_.entities.size(); ++i) {
         const auto& entity = world_.entities[i];
         if (entity.body == Body::Kinematic) {
@@ -17,7 +22,7 @@ Simulation::Simulation(Scene initial)
         } else if (entity.body == Body::Static) {
             if (entity.velocity != Vec3{} || entity.id == "player")
                 throw std::invalid_argument("invalid static body: " + entity.id);
-        } else if (entity.velocity != Vec3{}) moving_.push_back(i);
+        } else if (entity.velocity != Vec3{} && (inherited.empty() || !inherited[i])) moving_.push_back(i);
         if (entity.id == "player") player_ = i;
     }
 }
@@ -48,6 +53,15 @@ void Simulation::step(Input input) {
         Vec3 delta = index == player_ ? control : Vec3{};
         for (int a = 0; a < 3; ++a) delta[a] += dt * e.velocity[a];
         if (delta != Vec3{}) collision_.move(e, index, delta, contacts_);
+    }
+    // Resolve after collisions so visuals follow the displacement actually achieved.
+    for (auto& link : followers_) {
+        auto& child = world_.entities[link.child];
+        const auto& parent = world_.entities[link.parent];
+        for (int a = 0; a < 3; ++a) {
+            link.local[a] += dt * child.velocity[a];
+            child.position[a] = parent.position[a] + link.local[a];
+        }
     }
     ++ticks_;
 }

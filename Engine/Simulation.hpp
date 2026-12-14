@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Collision.hpp"
+#include "Hierarchy.hpp"
 #include <cstddef>
 #include <span>
 
@@ -22,6 +23,7 @@ public:
     void advance(double elapsed, Input input = {});
 
 private:
+    std::vector<Follow> followers_;
     Scene world_;
     CollisionWorld collision_;
     std::vector<Contact> contacts_;

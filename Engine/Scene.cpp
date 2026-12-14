@@ -10,6 +10,7 @@
 #endif
 
 #include "Scene.hpp"
+#include "Hierarchy.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -78,9 +79,11 @@ Vec3 vector3(const Json& value, const std::string& where) {
 }
 
 Entity entity(const Json& value, const std::string& where) {
-    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body"});
+    fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent"});
     Entity e;
     e.id = text(value, "id", where);
+    if (value.contains("parent") && !value.at("parent").is_null())
+        e.parent = text(value, "parent", where);
     e.kind = text(value, "kind", where);
     require(e.kind == "box" || e.kind == "sphere" || e.kind == "rect" || e.kind == "disc",
             where + ": invalid kind " + e.kind);
@@ -108,6 +111,7 @@ Json encode(const Entity& e) {
             {"size", e.size}, {"velocity", e.velocity}, {"color", e.color}};
     if (e.body == Body::Static) result["body"] = "static";
     if (e.body == Body::Kinematic) result["body"] = "kinematic";
+    if (!e.parent.empty()) result["parent"] = e.parent;
     return result;
 }
 
@@ -206,10 +210,12 @@ Scene parseScene(const Json& document) {
         require(ids.insert(e.id).second, "duplicate entity id: " + e.id);
         result.entities.push_back(std::move(e));
     }
+    validateHierarchy(result);
     return result;
 }
 
 Json serialize(const Scene& scene) {
+    validateHierarchy(scene);
     Json items = Json::array();
     std::unordered_set<std::string> ids;
     for (const auto& e : scene.entities) {
@@ -260,7 +266,7 @@ Scene apply(const Scene& scene, const Json& patch) {
         } else {
             fields(op, where, {"op", "id", "changes"});
             const auto& changes = field(op, "changes", where);
-            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body"});
+            fields(changes, where + ".changes", {"kind", "position", "size", "velocity", "color", "body", "parent"});
             require(!changes.empty(), where + ".changes must not be empty");
             auto updated = encode(target);
             updated.update(changes);
@@ -268,6 +274,7 @@ Scene apply(const Scene& scene, const Json& patch) {
         }
     }
     std::erase_if(entities, [](const Entity& e) { return e.id.empty(); });
+    validateHierarchy(result);
     ++result.revision;
     return result;
 }
