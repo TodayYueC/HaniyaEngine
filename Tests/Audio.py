@@ -66,3 +66,52 @@ with TemporaryDirectory() as folder:
     assert "audio" not in call("apply",installed,patch)
     patch.write_text(json.dumps(dict(revision=1,ops=[dict(op="audio",changes={"finish":{"path":"tone.wav","pan":2}})])))
     assert "pan" in call("apply",installed,patch,ok=False)
+
+    overlap["entities"] = overlap["entities"][:2]
+    def select(name):
+        overlap["audio"]["collect"] = {"path": name}
+        installed.write_text(json.dumps(overlap))
+
+    select("tone.wav")
+    with wave.open(str(root/"tone.wav"),"wb") as stream:
+        stream.setparams((2,2,24000,0,"NONE",""))
+        stream.writeframes(struct.pack("<hhhh",2000,0,0,-2000))
+    assert call("assets",installed)["sounds"][0]["frames"] == 4
+    call("mix",installed,root/"stereo.wav",route,"--tick","1")
+    with wave.open(str(root/"stereo.wav")) as stream:
+        left, right = list(struct.iter_unpack("<hh",stream.readframes(3)))[::2]
+        assert left[0] > 0 == left[1] and right[0] == 0 > right[1]
+    for channels, rate, frames in [(3,44100,10),(1,8000,80001),(1,7999,10)]:
+        with wave.open(str(root/"tone.wav"),"wb") as stream:
+            stream.setparams((channels,2,rate,0,"NONE",""))
+            stream.writeframes(bytes(frames*channels*2))
+        call("assets",installed,ok=False)
+    for ext, magic in [("ogg",b"OggS"),("flac",b"fLaC"),("mp3",b"ID3")]:
+        select("tone."+ext)
+        (root/("tone."+ext)).write_bytes(magic+bytes(100))
+        call("assets",installed,ok=False)
+
+    for ext in ("mp3","ogg","flac"):
+        name = "spark."+ext
+        (root/name).write_bytes((Path(__file__).parent/"Fixtures"/name).read_bytes())
+        select(name)
+        assert call("assets",installed)["sounds"][0]["sampleRate"] == 48000
+        assert call("mix",installed,root/(ext+"-fixture.wav"),route,"--tick","10")["peak"] > 0
+
+    # Optional fixture encoder, never a runtime or build dependency.
+    try:
+        import soundfile as sf
+        import numpy as np
+    except ImportError:
+        pass
+    else:
+        tone = np.sin(np.arange(4410)*0.1)*0.25
+        for fmt in ("OGG","FLAC","MP3"):
+            if fmt not in sf.available_formats():
+                continue
+            name = "tone."+fmt
+            select(name)
+            sf.write(root/name,np.column_stack((tone,-tone)),44100,format=fmt)
+            clip = call("assets",installed)["sounds"][0]
+            assert clip["sampleRate"] == 48000 and 4500 <= clip["frames"] <= 8000
+            assert call("mix",installed,root/(fmt+".wav"),route,"--tick","10")["peak"] > 0

@@ -1,4 +1,6 @@
 #include "Glb.hpp"
+#include "AssetPath.hpp"
+#include "Formats.hpp"
 
 #include <external/cgltf.h>
 
@@ -24,7 +26,7 @@ void require(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(std::string("GLB: ") + reason);
 }
 
-std::vector<char> readFile(const std::filesystem::path& file) {
+std::vector<char> readFile(const std::filesystem::path& file, bool binary) {
     std::ifstream input(file, std::ios::binary | std::ios::ate);
     require(input.is_open(), "cannot open file");
     const std::streamoff size = input.tellg();
@@ -32,6 +34,7 @@ std::vector<char> readFile(const std::filesystem::path& file) {
             "truncated file or larger than 64 MiB");
     std::vector<char> bytes(static_cast<std::size_t>(size));
     require(bool(input.seekg(0).read(bytes.data(), size)), "cannot read file");
+    if (!binary) return bytes;
     std::uint32_t total, json;
     std::memcpy(&total, bytes.data() + 8, 4);
     std::memcpy(&json, bytes.data() + 12, 4);
@@ -48,17 +51,26 @@ void validate(cgltf_data& data, std::size_t size) {
             "textures and images unsupported");
     require(!data.extensions_used_count && !data.extensions_required_count,
             "glTF extensions unsupported");
-    require(data.buffers_count == 1 && !data.buffers[0].uri && data.bin,
-            "expected one embedded BIN buffer, no URIs");
-    const auto length = data.buffers[0].size;
-    require(length && length <= data.bin_size && data.bin_size - length <= 3 &&
-            data.bin_size % 4 == 0 && data.bin_size + data.json_size + 28 == size,
-            "invalid BIN length or extra chunks");
+    if (data.file_type == cgltf_file_type_glb) {
+        require(data.buffers_count == 1 && !data.buffers[0].uri && data.bin,
+                "expected one embedded BIN buffer, no URIs");
+        const auto length = data.buffers[0].size;
+        require(length && length <= data.bin_size && data.bin_size - length <= 3 &&
+                data.bin_size % 4 == 0 && data.bin_size + data.json_size + 28 == size,
+                "invalid BIN length or extra chunks");
+    } else {
+        require(data.buffers_count && data.buffers_count<=64,"glTF needs 1..64 buffers");
+        std::size_t remaining = maxBytes;
+        for (const auto& buffer : std::span(data.buffers,data.buffers_count)) {
+            require(buffer.uri && buffer.size && buffer.size<=remaining,"missing URI or oversized glTF buffers");
+            remaining -= buffer.size;
+        }
+    }
     require(data.nodes_count <= maxNodes, "more than 4096 nodes");
 
     for (const auto& v : std::span(data.buffer_views, data.buffer_views_count)) {
         require(!v.has_meshopt_compression, "meshopt compression unsupported");
-        require(v.buffer == data.buffers && v.offset <= length && v.size <= length - v.offset,
+        require(v.buffer && v.offset <= v.buffer->size && v.size <= v.buffer->size - v.offset,
                 "buffer view outside BIN");
         require(!v.stride || (v.stride >= 4 && v.stride <= 252 && v.stride % 4 == 0),
                 "invalid buffer stride");
@@ -184,20 +196,65 @@ void normalize(Geometry& geometry) {
     }
 }
 
-} // namespace
+// Resolve sidecars explicitly instead of delegating arbitrary URIs to the graphics driver.
+void bindBuffer(cgltf_buffer& buffer, const std::filesystem::path& root, Geometry& result,
+                std::vector<char>& storage) {
+    const std::string uri(buffer.uri);
+    storage.resize(buffer.size);
+    if (uri.starts_with("data:")) {
+        const auto comma = uri.find(',');
+        const auto mime = uri.substr(0,comma);
+        require(comma!=uri.npos && (mime=="data:application/octet-stream;base64" ||
+                mime=="data:application/gltf-buffer;base64"),"unsupported buffer data URI");
+        const std::string_view payload(uri.data()+comma+1,uri.size()-comma-1);
+        const auto padding = (3-buffer.size%3)%3;
+        require(payload.size()==4*((buffer.size+2)/3) &&
+                payload.substr(payload.size()-padding)==std::string(padding,'='),"invalid base64 length");
+        cgltf_options options{};
+        options.memory.user_data = storage.data();
+        options.memory.alloc_func = [](void* memory, cgltf_size) { return memory; };
+        options.memory.free_func = [](void*,void*) {};
+        void* decoded = nullptr;
+        require(cgltf_load_buffer_base64(&options,buffer.size,payload.data(),&decoded)==cgltf_result_success,
+                "invalid base64 data");
+    } else {
+        const auto path = assetPath(uri);
+        require(!path.has_root_path() && uri.find_first_of("\\:%?#")==uri.npos &&
+                uri.find("//")==uri.npos && formatOf(uri,std::array{".bin"})==".bin",
+                "expected a relative .bin URI or inline base64");
+        for (const auto& part : path)
+            require(part!="." && part!=".." && !part.empty() && part.native().back()!='.' &&
+                    part.native().back()!=' ',"invalid buffer path");
+        const auto file = resolveAsset(root,uri);
+        require(std::filesystem::file_size(file)==buffer.size,"buffer byteLength mismatch");
+        require(bool(std::ifstream(file,std::ios::binary).read(storage.data(),std::streamsize(storage.size()))),
+                "cannot read buffer");
+        result.dependencies.push_back(uri);
+    }
+    buffer.data = storage.data();
+    buffer.data_free_method = cgltf_data_free_method_none;
+}
 
-Geometry loadGlb(const std::filesystem::path& file) {
-    const auto bytes = readFile(file);
+Geometry loadDocument(const std::filesystem::path& file, cgltf_file_type type) {
+    const auto bytes = readFile(file,type==cgltf_file_type_glb);
+    std::vector<std::vector<char>> storage;
     cgltf_options options{};
-    options.type = cgltf_file_type_glb;
+    options.type = type;
     cgltf_data* raw = nullptr;
     require(cgltf_parse(&options, bytes.data(), bytes.size(), &raw) == cgltf_result_success,
             "cannot parse GLB 2.0 header, chunks or JSON");
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data(raw, cgltf_free);
+    require(data->file_type==type,"file type does not match extension");
     validate(*data, bytes.size());
-    require(cgltf_load_buffers(&options, raw, nullptr) == cgltf_result_success, "cannot bind embedded BIN");
-
     Geometry result{};
+    if (type==cgltf_file_type_glb)
+        require(cgltf_load_buffers(&options, raw, nullptr) == cgltf_result_success, "cannot bind embedded BIN");
+    else {
+        storage.resize(data->buffers_count);
+        const auto root = std::filesystem::canonical(std::filesystem::absolute(file).parent_path());
+        for (std::size_t i=0;i<data->buffers_count;++i)
+            bindBuffer(data->buffers[i],root,result,storage[i]);
+    }
     const auto* scene = data->scene ? data->scene : data->scenes_count ? data->scenes : nullptr;
     std::vector<const cgltf_node*> stack;
     if (scene) {
@@ -219,5 +276,9 @@ Geometry loadGlb(const std::filesystem::path& file) {
     normalize(result);
     return result;
 }
+} // namespace
+
+Geometry loadGlb(const std::filesystem::path& file) { return loadDocument(file,cgltf_file_type_glb); }
+Geometry loadGltf(const std::filesystem::path& file) { return loadDocument(file,cgltf_file_type_gltf); }
 
 } // namespace haniya

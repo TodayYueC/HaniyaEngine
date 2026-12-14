@@ -9,6 +9,7 @@
 #include "Engine/Replay.hpp"
 #include "Engine/Document.hpp"
 #include "Engine/AssetPath.hpp"
+#include "Engine/Formats.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <charconv>
@@ -57,8 +58,9 @@ Json describe() {
         {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
         {"kinds", {"box", "sphere", "rect", "disc"}},
         {"texture", "rect only: scene-relative path like Art/hero.png; null removes. Color multiplies texture. Alpha zero is click-through."},
-        {"animation", "Optional PNG grid: columns, rows, idle, optional move and faceMotion. Clips use zero-based first, count and ticks per frame. simulate returns poses."},
-        {"model", "box only: relative static GLB, e.g. Models/tree.glb. Fitted to size. Null restores the primitive."},
+        {"formats", {{"images",imageFormats},{"models",modelFormats},{"audio",audioFormats}}},
+        {"animation", "Optional image grid: columns, rows, idle, optional move and faceMotion. Clips use zero-based first, count and ticks per frame. GIF uses its first frame. simulate returns poses."},
+        {"model", "box only: relative static mesh, e.g. Models/tree.glb. Fitted to size. Null restores the primitive."},
         {"trigger", "none, collect, finish or hazard. Stationary non-blocking zones test the player center. Collect all before finish; hazard loses. simulate returns game.events."},
         {"parent", "Optional same-dimension entity ID; null detaches. inspect returns local positions, world and simulate return flattened positions."},
         {"body", "Optional none (default), static or kinematic. Separate 2D/3D swept boxes; static blocks kinematic. simulate returns contacts for the last tick."},
@@ -67,7 +69,7 @@ Json describe() {
         {"scene", Json::parse(R"({"version":1,"revision":0,"entities":[{"id":"player","kind":"disc","position":[120,80,0],"size":[24,24,1],"color":"#67D9CE"}]})")},
         {"patch", Json::parse(R"({"revision":0,"ops":[{"op":"set","id":"player","changes":{"velocity":[50,0,0]}}]})")},
         {"operations", {"add: entity", "remove: id", "set: id, changes", "camera: changes", "script: path or null","audio: changes"}},
-        {"audio","collect, finish and hazard cues: path (mono 48 kHz PCM16 .wav), gain [0,1], pan [-1,1]. null removes a cue."},
+        {"audio","collect, finish and hazard cues: WAV/MP3/Vorbis/FLAC, mono or stereo, gain [0,1], pan [-1,1]. null removes a cue."},
         {"script", "Scene-relative .lua returning function(tick,dt,right,forward,collected). API: position(id), velocity(id,x,y,z), tint(id,r,g,b), metric(name,value), math. Optional return right,forward."},
         {"camera",cameraJson(CameraRig{})},
         {"cameraHelp","perspective fov 1..175 degrees, orthographic span 0.001..1000000 vertical units. With follow set, position and target are offsets from a 3D entity."},
@@ -118,6 +120,10 @@ Json run(int argc, char** argv) {
     SetTraceLogLevel(LOG_NONE);
     const std::string_view cmd = argc > 1 ? argv[1] : "describe";
     if (cmd == "describe" && argc <= 2) return describe();
+    if ((cmd=="projects" && argc==2) || (cmd=="projects-shot" && argc==3)) {
+        edit({},argc==3 ? argv[2] : nullptr,nullptr);
+        return {{"ok",true}};
+    }
     if (argc < 3) throw std::invalid_argument("missing scene path");
     const std::filesystem::path path(argv[2]);
     if (cmd=="inbox" && argc==3) return {{"tasks",studio::Inbox(path).list()}};

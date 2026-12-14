@@ -112,7 +112,7 @@ int main(int argc, char** argv) try {
         io.AddInputCharactersUTF8("Blue roof only");
         ui.settle();
         auto note = ui.click(canvasW/2+448,canvasH-30);
-        CHECK(note.op==Op::CopyNote && note.value=="Blue roof only");
+        CHECK(note.op==Op::SubmitNote && note.value=="Blue roof only");
         CHECK(note.changes.at("polygon").size()==4);
         CHECK(std::abs(note.changes["polygon"][0][0].get<int>()-395)<=1);
         ui.panels.annotation.sent();

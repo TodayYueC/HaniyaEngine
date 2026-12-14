@@ -24,8 +24,25 @@ Session::Session(std::filesystem::path file) : file_(std::move(file)) {
     rebuild();
 }
 
+const Scene& Session::editorView() const {
+    if (!fixedView_) return view_;
+    // Saving can advance the revision without rebuilding world transforms.
+    fixedView_->revision = view_.revision;
+    return *fixedView_;
+}
+
 void Session::rebuild() {
+    const auto previous = editorView().camera;
     view_ = worldSpace(scene());
+    // Compare authored rigs, not resolved cameras: moving any ancestor can
+    // translate the follow anchor. Explicit rig edits reframe the viewport.
+    const auto& rig = scene().camera;
+    if (!rig.follow.empty() && cameraJson(lastRig_) == cameraJson(rig) &&
+        (previous.position != view_.camera.position || previous.target != view_.camera.target)) {
+        fixedView_ = view_;
+        fixedView_->camera = previous;
+    } else resetEditorView();
+    lastRig_ = rig;
     const auto& items = scene().entities;
     std::unordered_map<std::string_view,std::vector<std::size_t>> children;
     selectedIndex_.reset();

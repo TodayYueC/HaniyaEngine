@@ -13,6 +13,9 @@ public:
     void cancel();
     Action draw(const ViewArea& view, const Session& s);
     void sent();
+    bool connected = false;
+    bool busy = false;
+    bool allowCodex = false;
 
 private:
     bool active_ = false, drawing_ = false, focus_ = false;

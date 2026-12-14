@@ -21,7 +21,7 @@ int main(int argc, char** argv) try {
         fs::create_directories(dest.parent_path());
         fs::copy_file(source, dest, fs::copy_options::overwrite_existing);
     };
-    for (auto group : {"textures","models","scripts","sounds"}) {
+    for (auto group : {"textures","models","buffers","scripts","sounds"}) {
         for (const auto& asset : assets.at(group)) copy(asset);
         std::printf("Packed %zu %s\n",assets.at(group).size(),group);
     }

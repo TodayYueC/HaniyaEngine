@@ -105,8 +105,61 @@ void dragTests(const fs::path& file) {
     CHECK(load(file).entities[2].size == (Vec3{32,16,1}));
 }
 
+void groundDragTests(const fs::path& file) {
+    Scene scene{0,{
+        {"root","box",{0,2,0},{1,1,1},{0,90,0},"#FFFFFF"},
+        {"subject","box",{},{1,1,1},{},"#FFFFFF",Body::None,"root"},
+        {"floor","box",{},{30,.1f,30},{},"#FFFFFF"},
+        {"back","rect",{480,270,0},{960,540,1},{},"#FFFFFF"}
+    }};
+    scene.camera.position = {0,3,4};
+    scene.camera.fov = 90;
+    scene.camera.follow = "subject";
+    save(file,scene);
+    studio::Session s(file);
+    studio::Gizmo g;
+    for (auto id : {"floor","back"}) {
+        s.select(id);
+        CHECK(!g.begin(s,{480,270},true));
+    }
+    const auto initial = s.view().camera.position;
+    for (auto id : {"subject","root"}) {
+        s.select(id);
+        CHECK(g.begin(s,{490,270},true));
+        g.update(s,{517,270},false);
+        CHECK(std::abs(g.view(s).entities[1].position[0]-.5f)<.0001f);
+        g.update(s,{490,297},false);
+        const auto p = g.view(s).entities[1].position;
+        // At 27px down the ray has Y=-.68, Z=-.74 before normalization.
+        CHECK(p[1]==2 && std::abs(p[2]-(4-3*.74f/.68f))<.0001f);
+        g.finish(s);
+        CHECK(std::abs(s.view().entities[1].position[2]-p[2])<.0001f);
+        CHECK(s.editorView().camera.position==initial && s.view().camera.position!=initial);
+        CHECK(cameraJson(s.scene().camera)==cameraJson(scene.camera));
+        s.undo();
+        CHECK(!s.dirty() && s.view().camera.position==initial);
+        s.redo();
+        CHECK(s.editorView().camera.position==initial);
+        s.resetEditorView();
+        CHECK(s.editorView().camera.position==s.view().camera.position);
+        s.undo();
+        s.resetEditorView();
+    }
+    auto rig = scene.camera;
+    rig.position = {0,0,5};
+    s.camera(rig);
+    s.select("subject");
+    CHECK(g.begin(s,{480,270},true));
+    g.update(s,{507,243},true);
+    CHECK(g.view(s).entities[1].position==(Vec3{.5f,2,-.5f}));
+    g.cancel();
+    CHECK(s.view().camera.position==s.editorView().camera.position);
+    CHECK(s.view().entities[1].position==(Vec3{0,2,0}));
+}
+
 int main() try {
     Folder folder;
+    groundDragTests(folder.path / "ground.json");
     dragTests(folder.path / "handles.json");
     const auto file = folder.path / "test.json";
     save(file,{});

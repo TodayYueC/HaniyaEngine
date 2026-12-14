@@ -1,5 +1,13 @@
 #include "Mixer.hpp"
 #include "Engine/AssetPath.hpp"
+#include "Engine/Formats.hpp"
+#include <memory>
+#include "external/dr_mp3.h"
+#define STB_VORBIS_HEADER_ONLY
+#include "external/stb_vorbis.c"
+// The raylib target enables SUPPORT_FILEFORMAT_FLAC.
+#include "external/dr_flac.h"
+#include "raylib.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -16,9 +24,10 @@ static_assert(std::endian::native == std::endian::little);
 std::vector<std::int16_t> decode(const fs::path& path, const std::string& name) {
     const auto size = fs::file_size(path);
     auto check = [&](bool ok) {
-        if (!ok) throw std::invalid_argument(name + ": expected 48 kHz mono PCM16 WAV, up to 10 seconds");
+        if (!ok) throw std::invalid_argument(name + ": invalid audio (mono/stereo, 8-192 kHz, max 10 seconds and 8 MiB)");
     };
-    check(size >= 44 && size <= 2*1024*1024);
+    const auto type = audioFormat(name);
+    check(!type.empty() && size >= 12 && size <= 8*1024*1024);
     std::vector<unsigned char> bytes(static_cast<std::size_t>(size));
     check(bool(std::ifstream(path,std::ios::binary).read(reinterpret_cast<char*>(bytes.data()),bytes.size())));
     auto number = [&](std::size_t offset, unsigned count = 4) {
@@ -29,29 +38,91 @@ std::vector<std::int16_t> decode(const fs::path& path, const std::string& name) 
     auto tag = [&](std::size_t offset, const char* key) {
         return std::memcmp(bytes.data()+offset,key,4) == 0;
     };
-    check(tag(0,"RIFF") && number(4) == size-8 && tag(8,"WAVE"));
-    bool format = false;
-    std::vector<std::int16_t> pcm;
-    for (std::size_t pos = 12; pos < size;) {
-        check(size-pos >= 8);
-        const auto length = number(pos+4);
-        const auto data = pos+8;
-        check(length <= size-data);
-        if (tag(pos,"fmt ")) {
-            check(!format && length >= 16 && number(data,2) == 1 && number(data+2,2) == 1 &&
-                  number(data+4) == sampleRate && number(data+8) == sampleRate*2 &&
-                  number(data+12,2) == 2 && number(data+14,2) == 16);
-            format = true;
-        } else if (tag(pos,"data")) {
-            check(format && pcm.empty() && length && length%2 == 0 && length <= 20*sampleRate);
-            pcm.resize(length/2);
-            std::memcpy(pcm.data(),bytes.data()+data,length);
+    unsigned rate = 0, channels = 0;
+    std::vector<short> pcm;
+    auto prepare = [&](unsigned hz, unsigned ch, std::uint64_t frames) {
+        check(hz >= 8000 && hz <= 192000 && (ch == 1 || ch == 2));
+        check(frames && frames <= hz*10);
+        rate = hz;
+        channels = ch;
+        pcm.resize(std::size_t(frames)*ch);
+    };
+    if (type == ".flac") {
+        check(tag(0,"fLaC") && size >= 42 && (bytes[4]&127) == 0);
+        std::unique_ptr<drflac,decltype(&drflac_close)> file(
+            drflac_open_memory(bytes.data(),bytes.size(),nullptr),drflac_close);
+        check(bool(file));
+        prepare(file->sampleRate,file->channels,file->totalPCMFrameCount);
+        check(drflac_read_pcm_frames_s16(file.get(),file->totalPCMFrameCount,pcm.data()) == file->totalPCMFrameCount);
+        check(!drflac_read_pcm_frames_s16(file.get(),1,nullptr));
+    } else if (type == ".ogg") {
+        check(tag(0,"OggS"));
+        std::vector<char> arena(8*1024*1024);
+        stb_vorbis_alloc alloc{arena.data(),int(arena.size())};
+        std::unique_ptr<stb_vorbis,decltype(&stb_vorbis_close)> file(
+            stb_vorbis_open_memory(bytes.data(),int(size),nullptr,&alloc),stb_vorbis_close);
+        check(bool(file));
+        const auto info = stb_vorbis_get_info(file.get());
+        const auto frames = stb_vorbis_stream_length_in_samples(file.get());
+        prepare(info.sample_rate,info.channels,frames);
+        check(stb_vorbis_get_samples_short_interleaved(file.get(),info.channels,pcm.data(),int(pcm.size())) == int(frames));
+        check(stb_vorbis_get_error(file.get()) == VORBIS__no_error);
+    } else if (type == ".mp3") {
+        check(!std::memcmp(bytes.data(),"ID3",3) || (bytes[0] == 255 && (bytes[1]&0xe0) == 0xe0));
+        drmp3 decoder{};
+        check(drmp3_init_memory(&decoder,bytes.data(),bytes.size(),nullptr));
+        std::unique_ptr<drmp3,decltype(&drmp3_uninit)> guard(&decoder,drmp3_uninit);
+        prepare(decoder.sampleRate,decoder.channels,10ull*decoder.sampleRate);
+        const auto frames = drmp3_read_pcm_frames_s16(&decoder,10*rate,pcm.data());
+        short extra[2];
+        check(frames && !drmp3_read_pcm_frames_s16(&decoder,1,extra));
+        pcm.resize(std::size_t(frames)*channels);
+    } else {
+        check(type == ".wav" && tag(0,"RIFF") && number(4) == size-8 && tag(8,"WAVE"));
+        unsigned stride = 0;
+        for (std::size_t pos = 12; pos < size;) {
+            check(size-pos >= 8);
+            const auto length = number(pos+4);
+            const auto data = pos+8;
+            check(length <= size-data);
+            if (tag(pos,"fmt ")) {
+                check(!stride && length >= 16 && number(data,2) == 1);
+                channels = number(data+2,2);
+                rate = number(data+4);
+                const auto bits = number(data+14,2);
+                check((channels == 1 || channels == 2) && (bits == 8 || bits == 16 || bits == 24 || bits == 32));
+                stride = channels*(bits/8);
+                check(number(data+12,2) == stride && number(data+8) == rate*stride);
+            } else if (tag(pos,"data")) {
+                check(stride && pcm.empty() && length%stride == 0);
+                prepare(rate,channels,length/stride);
+            }
+            pos = data + length;
+            if (pos < size) pos += length & 1u;
         }
-        pos = data + length + (length & 1u);
-        check(pos <= size);
+        check(!pcm.empty());
+        const Wave wave = LoadWaveFromMemory(".wav",bytes.data(),int(size));
+        const bool valid = wave.data && wave.sampleSize == 16 && wave.channels == channels &&
+                           wave.sampleRate == rate && wave.frameCount == pcm.size()/channels;
+        if (valid) std::memcpy(pcm.data(),wave.data,pcm.size()*sizeof(short));
+        UnloadWave(wave);
+        check(valid);
     }
-    check(!pcm.empty());
-    return pcm;
+    // Interleave stereo at the bank boundary; duplicate mono for equal-power panning.
+    const auto frames = pcm.size()/channels;
+    const auto count = (frames*std::uint64_t(sampleRate)+rate-1)/rate;
+    std::vector<std::int16_t> output(std::size_t(count)*2);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto phase = std::uint64_t(i)*rate;
+        const auto a = std::size_t(phase/sampleRate);
+        const auto b = std::min(a+1,frames-1);
+        const double t = double(phase%sampleRate)/sampleRate;
+        for (unsigned c = 0; c < 2; ++c) {
+            const auto x = pcm[a*channels+c%channels], y = pcm[b*channels+c%channels];
+            output[2*i+c] = std::int16_t(std::lround(x+(y-x)*t));
+        }
+    }
+    return output;
 }
 }
 
@@ -66,7 +137,7 @@ SoundBank::SoundBank(const Scene& scene, const fs::path& sceneFile) : cues_(scen
 nlohmann::json SoundBank::manifest() const {
     auto result = nlohmann::json::array();
     for (const auto& [path,data] : clips_)
-        result.push_back({{"path",path},{"sampleRate",sampleRate},{"frames",data.size()}});
+        result.push_back({{"path",path},{"sampleRate",sampleRate},{"frames",data.size()/2}});
     return result;
 }
 
@@ -88,12 +159,12 @@ void Mixer::render(std::span<const GameEvent> events, AudioBlock& output) {
     }
     std::array<float,framesPerTick*2> mix{};
     for (auto& voice : voices_) {
-        const auto count = std::min<std::size_t>(framesPerTick,voice.samples.size());
+        const auto count = std::min<std::size_t>(framesPerTick,voice.samples.size()/2);
         for (std::size_t i = 0; i < count; ++i) {
-            mix[i*2] += voice.samples[i]*voice.left;
-            mix[i*2+1] += voice.samples[i]*voice.right;
+            mix[i*2] += voice.samples[i*2]*voice.left;
+            mix[i*2+1] += voice.samples[i*2+1]*voice.right;
         }
-        voice.samples = voice.samples.subspan(count);
+        voice.samples = voice.samples.subspan(count*2);
     }
     for (std::size_t i = 0; i < mix.size(); ++i) {
         if (mix[i] < -32768 || mix[i] > 32767) ++clipped_;

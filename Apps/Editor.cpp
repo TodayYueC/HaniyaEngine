@@ -2,6 +2,10 @@
 #include "Studio/Platform.hpp"
 #include "Studio/Feedback.hpp"
 #include "Studio/Inbox.hpp"
+#include "Studio/Dispatch.hpp"
+#include "Studio/ProjectHub.hpp"
+#include "Studio/QuickEdit.hpp"
+#include "Projects.hpp"
 #include "Audio/Playback.hpp"
 #include "Engine/Document.hpp"
 #include "Engine/AssetPath.hpp"
@@ -16,6 +20,7 @@ namespace {
 using namespace studio;
 
 void cameraInput(Session& s, Op op, int orbit, float wheel) {
+    s.resetEditorView();
     auto rig = s.scene().camera;
     if (op == Op::ResetCamera) rig = {};
     else if (op == Op::Focus || op == Op::SelectFocus) {
@@ -42,6 +47,9 @@ class Workspace {
     std::filesystem::path next_;
     Session session_;
     Inbox inbox_;
+    Dispatch codex_;
+    std::filesystem::path agent_;
+    bool projects_ = false;
     double pollAt_ = 0;
     bool receiving_ = false;
     std::unique_ptr<RenderAssets> assets_;
@@ -58,6 +66,37 @@ class Workspace {
     std::optional<Playback> audio_;
     bool paused_ = false, closing_ = false, exit_ = false;
 
+    void detectAgent() {
+        agent_ = Dispatch::detect();
+        const auto name = agent_.generic_u8string();
+        panels_.codexPath.assign(name.begin(),name.end());
+        panels_.annotation.connected = !agent_.empty();
+        panels_.annotation.allowCodex = false;
+    }
+    void send(const std::filesystem::path& task) {
+        if (agent_.empty() || codex_.busy()) throw std::runtime_error("Codex unavailable or busy");
+        if (task.parent_path()!=inbox_.newTask().parent_path() || std::filesystem::is_symlink(task))
+            throw std::runtime_error("Invalid task location");
+        codex_.start(agent_,task);
+        panels_.annotation.busy = true;
+        const auto path = (task/"request.json").generic_u8string();
+        panels_.runningTask.assign(path.begin(),path.end());
+        panels_.dispatchError.clear();
+        panels_.notify(ui::words("已提交给 Codex，处理完成后会显示对比","Codex is working. Review will appear here."));
+    }
+    void receive() {
+        const auto outcome = codex_.poll();
+        if (outcome.empty()) return;
+        panels_.annotation.busy=false;
+        panels_.runningTask.clear();
+        panels_.tasks=inbox_.list();
+        if (outcome!="ready") {
+            panels_.dispatchError=outcome;
+            panels_.notify(ui::words("处理失败，任务已保留。请在任务中重试","Request retained. Retry from Tasks."),true);
+            panels_.log(outcome,true);
+        } else panels_.notify(ui::words("已收到提案，请查看对比","Proposal ready for review"));
+    }
+
     void loadAssets(const Scene& scene) {
         auto next = std::make_unique<RenderAssets>(scene,file_,RenderAssets::Usage::Editor);
         inbox_.trackAssets(scene);
@@ -65,7 +104,7 @@ class Workspace {
         assets_ = std::move(next);
     }
     void focusDiff() {
-        const auto& world = session_.view();
+        const auto& world = session_.editorView();
         const Entity* focus = nullptr;
         if (session_.selection()) {
             focus = &world.entities[std::size_t(session_.selection()-session_.scene().entities.data())];
@@ -95,6 +134,7 @@ class Workspace {
             receiving_ = false;
             if (report.empty()) return;
             panels_.proposal = std::move(report);
+            panels_.tasks = inbox_.list();
             baseline_ = panels_.assetsOnly() ? session_.view() : session_.previousView();
             focusDiff();
             panels_.refresh();
@@ -108,7 +148,7 @@ class Workspace {
     void feedback(const Action& a) {
         const auto destination = inbox_.newTask();
         const auto& s = session_;
-        const auto& world = game_ ? game_->world() : s.view();
+        const auto& world = game_ ? game_->world() : s.editorView();
         nlohmann::json context = {{"mode",panels_.demo ? "demo" : game_ ? "play" : "edit"},
                                   {"tick",game_ ? game_->ticks() : 0},{"poses",spritePoses(world)}};
         if (game_) context["metrics"] = game_->metrics();
@@ -119,17 +159,17 @@ class Workspace {
         const auto report = exportFeedback(s.scene(),world,*assets_,file_,destination,
             {{"text",a.value},{"selected",s.selected()},{"polygon",a.changes.at("polygon")},
              {"unsaved",s.dirty()},{"context",context}});
-        const auto path = (destination/"request.json").generic_u8string();
-        panels_.handoff = "请处理 HaniyaEngine 场景反馈。读取本机任务文件：\n"+std::string(path.begin(),path.end())+
-            "\n查看同目录 annotated.png、crop.png、view.png 和 before.scene.json。"
-            "结合 context、objects 的圈内可见像素和对象属性理解意见。请只在此目录生成 proposal.json，"
-            "遵循 reply 中的格式和 revision，不要直接改场景或覆盖用户修改。"
-            "若无法访问这个目录，请先告知我，不要猜测。\n意见："+a.value;
-        ImGui::SetClipboardText(panels_.handoff.c_str());
         panels_.annotation.sent();
-        panels_.log("Feedback ready: "+destination.filename().string()+" / "+
-                    std::to_string(report.at("objects").size())+" visible objects");
-        panels_.notify(ui::words("任务已复制，请粘贴给 Codex 或其他 Agent","Copied. Paste into your external agent."));
+        auto proposal = quickEdit(report);
+        if (!proposal.is_null()) {
+            createDocument(destination/"proposal.json",proposal);
+            panels_.notify(ui::words("本机已生成提案，即将显示对比","Local preview ready"));
+        } else if (panels_.annotation.allowCodex && !agent_.empty()) send(destination);
+        else panels_.notify(ui::words("已加入待办，尚未发送。可在任务中接入 Codex","Queued locally. Connect Codex under Tasks."));
+        panels_.tasks=inbox_.list();
+        panels_.log("Request saved: "+destination.filename().string());
+        stop();
+        pollAt_ = 0;
     }
     void decide(bool keep) {
         const bool external = panels_.external();
@@ -137,7 +177,6 @@ class Workspace {
         panels_.proposal.clear();
         baseline_.reset();
         originalAssets_.reset();
-        if (!external) panels_.handoff.clear();
         const char* message = external ?
             (keep ? ui::words("已采用磁盘版","Using disk version") :
                     ui::words("已回到本地版本，保存后才写入磁盘","Using local version. Save to write it.")) :
@@ -146,6 +185,7 @@ class Workspace {
         panels_.log(message);
         panels_.notify(message);
         inbox_.decide(keep);
+        panels_.tasks=inbox_.list();
     }
     void stop() {
         audio_.reset();
@@ -198,13 +238,14 @@ class Workspace {
     void dispatch(const Action& a) {
         auto& s = session_;
         if (a.op == Op::None) return;
-        if (a.op == Op::Quit) { next_.clear(); requestClose(); return; }
+        if (a.op == Op::Quit) { projects_=false; next_.clear(); requestClose(); return; }
+        if (a.op == Op::Projects) { projects_=true; next_.clear(); requestClose(); return; }
         if (a.op == Op::Open) {
             next_ = resolveAsset(std::filesystem::canonical(std::filesystem::absolute(file_).parent_path()),a.value);
             requestClose();
             return;
         }
-        if (a.op == Op::Cancel) { next_.clear(); closing_ = false; return; }
+        if (a.op == Op::Cancel) { projects_=false; next_.clear(); closing_ = false; return; }
         if (a.op == Op::Discard) { exit_ = true; return; }
         if (a.op == Op::QuitSaved) { s.save(); exit_ = true; return; }
         if (closing_ || gizmo_.active()) return;
@@ -224,7 +265,9 @@ class Workspace {
             audio_.emplace(s.scene(),file_);
             return;
         }
-        if (a.op == Op::CopyNote) { feedback(a); return; }
+        if (a.op == Op::SubmitNote) { feedback(a); return; }
+        if (a.op == Op::Discover) { detectAgent(); return; }
+        if (a.op == Op::Retry) { send(assetPath(a.value).parent_path()); return; }
         if (a.op == Op::Play) {
             if (game_) { stop(); panels_.log("Preview stopped"); }
             else play();
@@ -286,7 +329,7 @@ class Workspace {
         if (!panels_.layout.professional) {
             if (panels_.reviewing()) return;
             if (panels_.view.hovered && ImGui::IsMouseClicked(0)) {
-                auto id = pick(s.view(),*assets_,viewCamera(s.view().camera),width,height,pixel);
+                auto id = pick(s.editorView(),*assets_,viewCamera(s.editorView().camera),width,height,pixel);
                 s.select(std::move(id));
                 if (s.selection()) pressed_ = pixel;
             }
@@ -298,13 +341,13 @@ class Workspace {
         }
         if (panels_.reviewing()) {
             if (panels_.view.hovered && ImGui::IsMouseClicked(0))
-                s.select(pick(s.view(),*assets_,viewCamera(s.view().camera),width,height,pixel));
+                s.select(pick(s.editorView(),*assets_,viewCamera(s.editorView().camera),width,height,pixel));
             return;
         }
         if (panels_.view.hovered && (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1))) {
             const bool left = ImGui::IsMouseClicked(0);
             if (left && !io.KeyShift && panels_.handles && gizmo_.begin(s,pixel)) return;
-            auto id = pick(s.view(),*assets_,viewCamera(s.view().camera),width,height,pixel);
+            auto id = pick(s.editorView(),*assets_,viewCamera(s.editorView().camera),width,height,pixel);
             if (left && io.KeyShift && s.selection() && !id.empty()) s.reparent(id);
             else s.select(std::move(id));
         }
@@ -328,6 +371,8 @@ public:
     Workspace(const std::filesystem::path& file, const char* selection, std::string_view tool,
               const char* proposal, bool compare = false)
         : file_(file), session_(file), inbox_(file), panels_(file) {
+        detectAgent();
+        panels_.tasks=inbox_.list();
         session_.select(selection ? selection : "");
         demoFile_ = file;
         demoFile_.replace_extension(".replay.json");
@@ -369,7 +414,9 @@ public:
         if (panels_.layout.professional) panels_.layout.focus(Layout::Console);
         else panels_.notify(error,true);
     }
+    bool projects() const { return projects_; }
     bool frame(bool hidden) {
+        receive();
         if (!panels_.reviewing() && before_) {
             before_.reset();
             panels_.beforeImage = {};
@@ -432,16 +479,21 @@ std::filesystem::path edit(const std::filesystem::path& file, const char* screen
         if (w < canvasW || h < canvasH) { SetWindowSize(w,h); SetWindowPosition(24,40); }
     }
     Platform platform;
-    auto workspace = std::make_unique<Workspace>(file,selection,tool,mode=="note" ? nullptr : proposal,mode=="before");
+    std::unique_ptr<Workspace> workspace;
+    std::unique_ptr<ProjectHub> hub;
+    const auto examples = assetPath(GetApplicationDirectory())/"Examples";
+    auto last=file;
+    if (file.empty()) hub=std::make_unique<ProjectHub>(examples);
+    else workspace = std::make_unique<Workspace>(file,selection,tool,mode=="note" ? nullptr : proposal,mode=="before");
     if (mode=="note") workspace->showNote(proposal);
     if (hidden) {
         if (demoTick >= 0) workspace->showDemo(std::size_t(demoTick));
-        workspace->layout().professional = mode == "pro" || (mode.empty() && selection != nullptr);
+        if (workspace) workspace->layout().professional = mode == "pro" || (mode.empty() && selection != nullptr);
         Target canvas(canvasW,canvasH);
         // Allow dock nodes, scroll targets and lazy asset previews to settle.
         for (int i=0; i<5; ++i) {
             platform.begin(true);
-            workspace->frame(true);
+            if (hub) hub->draw(); else workspace->frame(true);
             Pass pass(canvas.texture);
             ClearBackground(BLACK);
             platform.render();
@@ -449,17 +501,37 @@ std::filesystem::path edit(const std::filesystem::path& file, const char* screen
         saveTarget(canvas,screenshot);
         return file;
     }
-    workspace->layout().load(Layout::preferences());
+    if (workspace) workspace->layout().load(Layout::preferences());
     if (!mode.empty()) workspace->layout().professional = mode == "pro";
     if (proposal && workspace->layout().professional) workspace->layout().focus(Layout::Properties);
     bool open = true;
     while (open) {
         platform.begin();
-        open = workspace->frame(false);
+        std::filesystem::path chosen;
+        if (hub) { open=!WindowShouldClose(); chosen=hub->draw(); }
+        else open = workspace->frame(false);
         BeginDrawing();
         ClearBackground(BLACK);
         platform.render();
         EndDrawing();
+        if (hub) {
+            if (!chosen.empty()) {
+                try {
+                    workspace=std::make_unique<Workspace>(chosen,nullptr,"move",nullptr);
+                    workspace->layout().load(Layout::preferences());
+                    hub.reset();
+                } catch (const std::exception& e) { hub->error(e.what()); }
+            }
+            continue;
+        }
+        if (!open && workspace->projects()) {
+            last=workspace->file();
+            workspace->layout().store(Layout::preferences());
+            workspace.reset();
+            hub=std::make_unique<ProjectHub>(examples);
+            open=true;
+            continue;
+        }
         if (!open && !workspace->requestedFile().empty()) {
             try {
                 auto next = std::make_unique<Workspace>(workspace->requestedFile(),nullptr,"move",nullptr);
@@ -471,6 +543,7 @@ std::filesystem::path edit(const std::filesystem::path& file, const char* screen
             open = true;
         }
     }
+    if (!workspace) return last;
     workspace->layout().store(Layout::preferences());
     return workspace->file();
 }

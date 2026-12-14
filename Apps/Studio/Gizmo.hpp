@@ -31,6 +31,8 @@ private:
         Tool tool;
         Vec3 parentRotation{};
         float angle = 0;
+        bool ground = false;
+        std::optional<Vector3> grab{};
     };
     std::optional<Drag> drag_;
 };

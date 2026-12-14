@@ -19,7 +19,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     executable.resize(count);
     const auto root = fs::path(executable).parent_path();
     const auto app = root/L"haniya.exe";
-    std::wstring command = L"\"" + app.wstring() + L"\" edit Examples/Valley.json";
+    std::wstring command = L"\"" + app.wstring() + L"\" projects";
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -36,7 +36,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 int main() {
     const auto root = fs::read_symlink("/proc/self/exe").parent_path();
     fs::current_path(root);
-    execl("./haniya","haniya","edit","Examples/Valley.json",static_cast<char*>(nullptr));
+    execl("./haniya","haniya","projects",static_cast<char*>(nullptr));
     return 1;
 }
 #endif

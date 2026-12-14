@@ -158,7 +158,7 @@ void Panels::stage(const Session& s, Texture2D image, const Gizmo& gizmo, std::u
         d->PopClipRect();
     };
     if (annotation.active()) {
-        label(24,29,ink,words("给外部 Agent 写意见","Feedback for external agent"));
+        label(24,29,ink,words("圈出要改的地方，再说说你的想法","Outline the part you want to change"));
         label(w-160,29,quiet,words("Esc 取消","Esc to cancel"));
         d->AddImageRounded(ImTextureID(image.id),p,end,{0,1},{1,0},IM_COL32_WHITE,7);
         issue(annotation.draw(view,s));
@@ -187,12 +187,15 @@ void Panels::stage(const Session& s, Texture2D image, const Gizmo& gizmo, std::u
     d->PopClipRect();
     if (edit) ui::chevron({titleWidth+1,29},true,quiet);
     if (ig::BeginPopup("##files")) {
+        if (ig::MenuItem(words("项目管理","Projects"))) issue({Op::Projects});
+        ig::Separator();
         issue(browser_.openMenu());
         ig::EndPopup();
     }
-    if (edit && !handoff.empty() && button("##recopy",w*.5f+80,29,156,Mark::Copy,
-            words("重新复制任务","Copy request")))
-        ig::SetClipboardText(handoff.c_str());
+    if (edit && button("##tasks",w*.5f+75,29,131,Mark::Note,annotation.busy ?
+        words("处理中","Working") : tasks.empty()?words("任务","Tasks"):words("我的任务","My tasks")))
+        ig::OpenPopup("##tasklist");
+    if (ig::BeginPopup("##tasklist")) { taskMenu(); ig::EndPopup(); }
     if (edit && (s.canUndo() || s.canRedo())) {
         float x = titleWidth+30;
         for (bool undo : {true,false}) {

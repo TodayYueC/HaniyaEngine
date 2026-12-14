@@ -1,6 +1,7 @@
 #include "Browser.hpp"
 #include "Engine/AssetPath.hpp"
-#include "Engine/Glb.hpp"
+#include "Engine/Model.hpp"
+#include "Graphics/Textures.hpp"
 #include <raylib.h>
 #include <rlgl.h>
 #include <cmath>
@@ -72,7 +73,7 @@ struct Thumbnail {
 // A small untextured preview never allocates the full game material or mesh cache.
 void previewModel(Thumbnail& thumb, const fs::path& path) {
     if (!plainDirectory(path.parent_path()) || linked(path) || fs::file_size(path)>4*1024*1024) return;
-    const auto model = loadGlb(path);
+    const auto model = loadGeometry(path);
     if (model.vertices.size()>180000) return;
     const auto& dimensions = model.sourceSize;
     const float longest = *std::max_element(dimensions.begin(),dimensions.end());
@@ -97,24 +98,14 @@ void previewModel(Thumbnail& thumb, const fs::path& path) {
     EndTextureMode();
 }
 
-unsigned bigEndian(const unsigned char* p) {
-    return unsigned(p[0]) << 24 | unsigned(p[1]) << 16 | unsigned(p[2]) << 8 | p[3];
-}
-
 Texture2D preview(const fs::path& file, std::uintmax_t bytes) {
     // Recheck the cached path: a directory could have been replaced since refresh.
     std::error_code ec;
-    if (bytes < 33 || bytes > 8 * 1024 * 1024 || !plainDirectory(file.parent_path()) ||
+    if (!bytes || bytes > 8 * 1024 * 1024 || !plainDirectory(file.parent_path()) ||
         linked(file) || !fs::is_regular_file(file, ec) || fs::file_size(file, ec) != bytes) return {};
-    std::vector<unsigned char> data(static_cast<std::size_t>(bytes));
-    if (!std::ifstream(file, std::ios::binary).read(reinterpret_cast<char*>(data.data()),
-                                                   static_cast<std::streamsize>(bytes))) return {};
-    const unsigned w = bigEndian(data.data()+16), h = bigEndian(data.data()+20);
-    if (std::memcmp(data.data(), "\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16) ||
-        !w || !h || w > 4096 || h > 4096 || w*h > 4194304) return {};
-    Image image = LoadImageFromMemory(".png", data.data(), static_cast<int>(bytes));
+    Image image = loadSpriteImage(file);
     Texture2D result{};
-    if (IsImageValid(image) && image.width == int(w) && image.height == int(h)) {
+    if (IsImageValid(image)) {
         const int side = std::max(image.width, image.height);
         if (side > 80) ImageResizeNN(&image, std::max(1, image.width*80/side),
                                      std::max(1, image.height*80/side));
@@ -163,7 +154,7 @@ struct Browser::State {
             --budget;
             it = cache.try_emplace(file.path).first;
             try {
-                if (file.ext == ".glb") previewModel(it->second,root / assetPath(file.path));
+                if (!modelFormat(file.ext).empty()) previewModel(it->second,root / assetPath(file.path));
                 else it->second.texture = preview(root / assetPath(file.path), file.bytes);
             } catch (const std::exception&) {
                 // Unsupported or partially written assets keep a type icon.
@@ -199,8 +190,8 @@ struct Browser::State {
                 scan(path, relative + "/", depth+1, remaining);
             } else if (it->is_regular_file(error)) {
                 const auto ext = utf8(leaf.extension());
-                if (ext != ".png" && ext != ".glb" && ext != ".lua" &&
-                    ext != ".wav" && ext != ".json") continue;
+                if (imageFormat(ext).empty() && modelFormat(ext).empty() && ext != ".lua" &&
+                    audioFormat(ext).empty() && ext != ".json") continue;
                 const auto size = it->file_size(error);
                 if (!error && size <= 64 * 1024 * 1024)
                     files.push_back({relative, utf8(leaf.stem()), ext, size});
@@ -263,10 +254,10 @@ void icon(ImDrawList& d, float x, float y, const std::string& ext, const Texture
     if (tex) {
         const float scale = 18.f / float(std::max(tex->width, tex->height));
         const float w = tex->width*scale, h = tex->height*scale;
-        const bool flip = ext == ".glb";
+        const bool flip = !modelFormat(ext).empty();
         d.AddImage(static_cast<ImTextureID>(tex->id), {x-w,y-h}, {x+w,y+h},
                    {0,flip ? 1.f : 0.f},{1,flip ? 0.f : 1.f});
-    } else if (ext == ".glb") {
+    } else if (!modelFormat(ext).empty()) {
         for (float sign : {-1.f, 1.f}) {
             const auto color = sign < 0 ? ui::blue : ui::text;
             line(0,-16, sign*14,-9,color);
@@ -275,7 +266,7 @@ void icon(ImDrawList& d, float x, float y, const std::string& ext, const Texture
             line(sign*14,8, 0,15,color);
         }
         line(0,-2,0,15,ui::blue);
-    } else if (ext == ".wav") {
+    } else if (!audioFormat(ext).empty()) {
         int i = -15;
         for (float h : {3.f,8.f,15.f,6.f,11.f,7.f,3.f}) {
             line(float(i),-h,float(i),h,ui::green);
@@ -287,7 +278,7 @@ void icon(ImDrawList& d, float x, float y, const std::string& ext, const Texture
         d.AddCircleFilled({x+12,y-12}, 3, ui::text);
     } else {
         d.AddRect({x-12,y-14},{x+12,y+14},ui::muted,2,0,1.5f);
-        if (ext == ".png") {
+        if (!imageFormat(ext).empty()) {
             line(-11,9, -3,-2,ui::green);
             line(-3,-2, 11,10,ui::green);
             d.AddCircleFilled({x+5,y-7}, 2.5f, ui::green);
@@ -311,8 +302,8 @@ Action tile(const Asset& file, const Texture2D* texture, std::string& selected,
     Action result;
     const auto found = refs.find(file.path);
     const bool used = found != refs.end();
-    const bool png = file.ext == ".png", model = file.ext == ".glb";
-    const bool bind = !playing && target && ((png && target->kind == "rect") ||
+    const bool image = !imageFormat(file.ext).empty(), model = !modelFormat(file.ext).empty();
+    const bool bind = !playing && target && ((image && target->kind == "rect") ||
                                             (model && target->kind == "box"));
     ImGui::InvisibleButton("asset", {tileWidth-4, tileHeight-4});
     const auto p = ImGui::GetItemRectMin(), q = ImGui::GetItemRectMax();
@@ -322,7 +313,7 @@ Action tile(const Asset& file, const Texture2D* texture, std::string& selected,
     if (scene && !playing && hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         result = {Op::Open,file.path};
     } else if (bind && hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-        if (png) result = {Op::Change, target->id, {{"texture",file.path},{"animation",nullptr}}};
+        if (image) result = {Op::Change, target->id, {{"texture",file.path},{"animation",nullptr}}};
         else result = {Op::Change, target->id, {{"model",file.path}}};
     }
     auto& d = *ImGui::GetWindowDrawList();
@@ -334,7 +325,7 @@ Action tile(const Asset& file, const Texture2D* texture, std::string& selected,
     d.AddText({cx-ImGui::CalcTextSize(label.c_str()).x*.5f,p.y+40}, ui::text, label.c_str());
     if (used) d.AddCircleFilled({q.x-7,p.y+7}, 2, ui::accent);
 
-    if (!playing && (png || model) && ImGui::BeginDragDropSource()) {
+    if (!playing && (image || model) && ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload("HANIYA_ASSET", file.path.c_str(), file.path.size()+1);
         ImGui::TextUnformatted(file.path.c_str());
         ImGui::EndDragDropSource();
@@ -354,7 +345,7 @@ Action tile(const Asset& file, const Texture2D* texture, std::string& selected,
         ImGui::TextUnformatted(file.path.c_str());
         ImGui::Text("%.1f KiB  |  %s", double(file.bytes)/1024, used ? "In scene" : "Unused");
         if (bind) ImGui::Text("Double-click to assign to %s",target->id.c_str());
-        else if (!playing && (png || model)) ImGui::Text("Select a %s to assign", png ? "rect" : "box");
+        else if (!playing && (image || model)) ImGui::Text("Select a %s to assign", image ? "rect" : "box");
         ImGui::EndTooltip();
     }
     return result;
@@ -443,7 +434,7 @@ Action Browser::draw(const Session& s, bool playing) {
                 if (i%columns) ImGui::SameLine();
                 auto& file = *visible[i];
                 ImGui::PushID(&file);
-                const auto tex = file.ext == ".png" || file.ext == ".glb" ? b.thumbnail(file) : nullptr;
+                const auto tex = !imageFormat(file.ext).empty() || !modelFormat(file.ext).empty() ? b.thumbnail(file) : nullptr;
                 auto next = tile(file, tex, b.selected, b.refs, target, playing);
                 if (next.op != Op::None) action = std::move(next);
                 ImGui::PopID();

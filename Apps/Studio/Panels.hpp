@@ -30,7 +30,9 @@ public:
     std::string status;
     nlohmann::json proposal;
     Annotation annotation;
-    std::string handoff;
+    nlohmann::json tasks = nlohmann::json::array();
+    std::string codexPath, runningTask, dispatchError;
+    void taskMenu();
     bool external() const { return reviewing() && proposal.value("external",false); }
     bool assetsOnly() const { return reviewing() && proposal.value("assetsOnly",false); }
     bool original = false;

@@ -100,6 +100,53 @@ void Panels::log(std::string message, bool error) {
     messages_.push_back({std::move(message),error});
     scrollLog_ = true;
 }
+void Panels::taskMenu() {
+    using ui::words;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+360);
+    ImGui::TextUnformatted(words("修改任务","Edit requests"));
+    ImGui::TextDisabled("%s",words("明确的改色与缩放要求优先在本机生成预览。",
+                                   "Simple color and size changes run locally."));
+    if (codexPath.empty()) {
+        ImGui::TextUnformatted(words("未找到 Codex CLI。其他要求保留在待办中。",
+                                     "Codex CLI not detected. Other requests stay in the queue."));
+        ImGui::TextDisabled("%s",words("安装并登录 Codex CLI 后重新检测。","Install and sign in to Codex CLI, then check again."));
+        if (ImGui::Button(words("重新检测","Detect again"))) issue({Op::Discover});
+    } else {
+        ImGui::TextDisabled("%s",codexPath.c_str());
+        ImGui::Checkbox(words("复杂意见自动交给 Codex","Send complex edits to Codex"),&annotation.allowCodex);
+        ImGui::TextWrapped("%s",words("仅本次会话。发送任务说明、场景快照和图片；结果需你确认。",
+            "This session only. Shares request, scene and images. You review the result."));
+    }
+    if (!dispatchError.empty()) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::red),"%s",dispatchError.c_str());
+    ImGui::Separator();
+    if (tasks.empty()) ImGui::TextDisabled("%s",words("还没有任务","No tasks yet"));
+    if (!tasks.empty() && ImGui::BeginChild("##requests",{372,236})) {
+        for (const auto& entry : tasks) {
+            const auto path=entry.at("request").get<std::string>();
+            const auto state=entry.at("status").get<std::string>();
+            const bool running = runningTask == path;
+            const auto label = running ? words("处理中","Running") :
+                state=="replied" ? words("已回复","Replied") :
+                state=="kept-in-editor" ? words("已保留","Kept") :
+                state=="rejected" ? words("已还原","Rejected") :
+                state=="waiting" ? words("待处理","Queued") : words("文件异常","Invalid");
+            ImGui::PushID(path.c_str());
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::accent),"%s",label);
+            if (state=="waiting" && !running && !annotation.busy && !codexPath.empty()) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(words("发送给 Codex","Send to Codex"))) issue({Op::Retry,path});
+                ui::hint(words("将本条意见、截图与场景快照发送给 Codex","Send this note, images and scene to Codex"));
+            }
+            if (entry.contains("text") && entry["text"].is_string())
+                ImGui::TextWrapped("%s",entry["text"].get_ref<const std::string&>().c_str());
+            ImGui::Separator();
+            ImGui::PopID();
+        }
+    }
+    if (!tasks.empty()) ImGui::EndChild();
+    ImGui::PopTextWrapPos();
+}
+
 void Panels::console() {
     ImGui::SetNextItemWidth(std::max(30.f,ImGui::GetContentRegionAvail().x-35));
     ImGui::InputTextWithHint("##logfilter","Filter messages",filter_,sizeof filter_,ImGuiInputTextFlags_EscapeClearsAll);
@@ -329,6 +376,7 @@ Action Panels::draw(const Session& s, Texture2D image, Gizmo& gizmo, bool play, 
     if (ImGui::BeginMainMenuBar()) {
         top = ImGui::GetWindowHeight();
         if (ImGui::BeginMenu("File")) {
+            if (ImGui::MenuItem(ui::words("项目管理","Projects"),nullptr,false,editing)) issue({Op::Projects});
             if (ImGui::BeginMenu("Open scene",editing)) { issue(browser_.openMenu()); ImGui::EndMenu(); }
             if (ImGui::MenuItem("Save","Ctrl+S",false,editing && s.dirty())) issue({Op::Save});
             if (ImGui::MenuItem("Reload assets","F5",false,editing)) issue({Op::Refresh});
@@ -366,6 +414,7 @@ Action Panels::draw(const Session& s, Texture2D image, Gizmo& gizmo, bool play, 
             layout.menu();
             ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu(ui::words("任务","Tasks"),editing)) { taskMenu(); ImGui::EndMenu(); }
         if (ImGui::MenuItem(ui::words("圈选写意见","Annotate"),nullptr,false,editing)) {
             layout.professional=false;
             annotation.begin();

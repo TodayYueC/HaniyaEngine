@@ -1,4 +1,5 @@
 #include "Inspector.hpp"
+#include "Engine/Formats.hpp"
 #include "Engine/Hierarchy.hpp"
 #include <charconv>
 #include <algorithm>
@@ -45,7 +46,7 @@ void reference(const Entity& e, Action& result, bool playing) {
     const bool texture = e.kind == "rect";
     const auto& path = texture ? e.texture : e.model;
     label(texture ? "Texture" : "Model");
-    value(path.empty() ? (texture ? "Drop PNG here" : "Drop GLB here") : path.c_str(),
+    value(path.empty() ? (texture ? "Drop an image" : "Drop a model") : path.c_str(),
           path.empty() ? ui::muted : ui::text, true);
     if (playing || !ig::BeginDragDropTarget()) return;
     const auto* p = ig::GetDragDropPayload();
@@ -53,7 +54,7 @@ void reference(const Entity& e, Action& result, bool playing) {
         const auto* data = static_cast<const char*>(p->Data);
         const std::string_view name(data, p->DataSize - 1);
         if (!data[name.size()] && name.find('\0') == name.npos &&
-            name.ends_with(texture ? ".png" : ".glb") && name != path &&
+            !(texture ? imageFormat(name) : modelFormat(name)).empty() && name != path &&
             ig::AcceptDragDropPayload("HANIYA_ASSET")) {
             result = {Op::Change, e.id, {{texture ? "texture" : "model", std::string(name)}}};
             if (texture) result.changes["animation"] = nullptr;

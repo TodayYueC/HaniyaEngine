@@ -22,6 +22,8 @@ FetchContent_Declare(imgui
   URL https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/v1.91.9b-docking
   URL_HASH SHA256=466fdef9b18de15f0bb6e288e3d00ffa3d82200ec458ce5e4f724a161d9528a5)
 FetchContent_MakeAvailable(json raylib lua imgui)
+target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1 SUPPORT_FILEFORMAT_BMP=1
+  SUPPORT_FILEFORMAT_TGA=1 SUPPORT_FILEFORMAT_FLAC=1)
 
 add_library(editor_ui STATIC
   ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp
@@ -54,18 +56,22 @@ target_compile_features(haniya_core PUBLIC cxx_std_20)
 target_link_libraries(haniya_core PUBLIC nlohmann_json::nlohmann_json PRIVATE haniya_lua)
 add_library(haniya_audio Audio/Mixer.cpp Audio/Playback.cpp)
 target_link_libraries(haniya_audio PUBLIC haniya_core raylib)
-add_library(haniya_graphics Graphics/Viewport.cpp Graphics/Textures.cpp Graphics/RenderAssets.cpp Engine/Glb.cpp)
+add_library(haniya_graphics Graphics/Viewport.cpp Graphics/Textures.cpp Graphics/RenderAssets.cpp Engine/Glb.cpp Engine/Obj.cpp)
 target_link_libraries(haniya_graphics PUBLIC haniya_core raylib)
 
 add_executable(player Apps/Player.cpp)
 add_executable(assetpack Tools/AssetPack.cpp)
 target_link_libraries(assetpack PRIVATE haniya_graphics haniya_audio)
-add_library(haniya_operations Apps/Studio/Session.cpp Apps/Studio/Review.cpp Apps/Studio/Inbox.cpp Engine/Checks.cpp)
+add_library(haniya_operations Apps/Studio/Session.cpp Apps/Studio/Review.cpp Apps/Studio/Inbox.cpp Engine/Checks.cpp
+  Apps/Projects.cpp Apps/Studio/QuickEdit.cpp Apps/Studio/Dispatch.cpp)
 target_link_libraries(haniya_operations PUBLIC haniya_graphics haniya_audio)
-add_library(haniya_editor Apps/Studio/Gizmo.cpp Apps/Studio/Platform.cpp Apps/Studio/Stage.cpp
+add_library(haniya_editor Apps/Studio/Gizmo.cpp Apps/Studio/Platform.cpp Apps/Studio/Stage.cpp Apps/Studio/ProjectHub.cpp
   Apps/Studio/Ui.cpp Apps/Studio/Layout.cpp Apps/Studio/Panels.cpp Apps/Studio/HierarchyPanel.cpp
   Apps/Studio/Inspector.cpp Apps/Studio/Browser.cpp Apps/Studio/Annotation.cpp Apps/Studio/Feedback.cpp)
 target_link_libraries(haniya_editor PUBLIC haniya_operations editor_ui)
+if(WIN32)
+  target_link_libraries(haniya_editor PRIVATE comdlg32)
+endif()
 add_executable(haniya Apps/Command.cpp Apps/Editor.cpp Apps/Observation.cpp Apps/Profile.cpp Apps/Checks.cpp)
 target_link_libraries(player PRIVATE haniya_graphics haniya_audio)
 target_link_libraries(haniya PRIVATE haniya_editor haniya_audio)
@@ -124,6 +130,15 @@ foreach(component Editor Game)
 endforeach()
 
 if(BUILD_TESTING)
+  add_executable(ProjectsTests Tests/ProjectsTests.cpp)
+  target_link_libraries(ProjectsTests PRIVATE haniya_operations)
+  add_test(NAME Projects COMMAND ProjectsTests "${PROJECT_SOURCE_DIR}/Samples")
+  add_executable(DispatchTests Tests/DispatchTests.cpp)
+  target_link_libraries(DispatchTests PRIVATE haniya_operations)
+  add_test(NAME Dispatch COMMAND DispatchTests)
+  add_executable(ObjTests Tests/ObjTests.cpp)
+  target_link_libraries(ObjTests PRIVATE haniya_graphics)
+  add_test(NAME Obj COMMAND ObjTests)
   add_executable(InboxTests Tests/InboxTests.cpp)
   target_link_libraries(InboxTests PRIVATE haniya_operations)
   add_test(NAME Inbox COMMAND InboxTests)

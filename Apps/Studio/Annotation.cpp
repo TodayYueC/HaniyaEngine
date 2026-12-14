@@ -137,10 +137,17 @@ Action Annotation::draw(const ViewArea& view, const Session& s) {
         const auto scope = points_.empty()
             ? (s.selection() ? words("当前选择","Selection") : words("全图","Full image"))
             : words("圈选区域","Lasso");
-        const auto hint = std::string(scope) + words("  ·  按住左键圈选或重画","  /  Drag to outline or redraw");
-        d->AddText({left+12,top+9},apricot,hint.c_str());
-        d->AddText({left+12,top+34},ui::muted,
-            words("仅存本地，复制后请粘贴给外部 Agent","Local only. Paste into your agent."));
+        if (connected) {
+            ig::SetCursorScreenPos({left+12,top+5});
+            ig::Checkbox(words("复杂意见自动交给 Codex","Send complex edits to Codex"),&allowCodex);
+        } else {
+            const auto hint = std::string(scope) + words("  ·  本机快改","  /  Quick edit");
+            d->AddText({left+12,top+9},apricot,hint.c_str());
+        }
+        const char* help = connected && allowCodex ?
+            words("会发送意见、截图和场景内容","Shares the note, images and scene") :
+            words("支持改色、放大、缩小；其他进入待办","Color or size locally; others queued");
+        d->AddText({left+12,top+34},ui::muted,help);
     }
 
     ig::PushStyleVar(ImGuiStyleVar_FrameRounding,5);
@@ -160,10 +167,10 @@ Action Annotation::draw(const ViewArea& view, const Session& s) {
     const bool enter = ig::InputTextMultiline("##opinion",note_,sizeof note_,{inputWidth,48},
                                               ImGuiInputTextFlags_EnterReturnsTrue);
     if (!note_[0] && !ig::IsItemActive())
-        d->AddText({x+8,top+13},ui::muted,words("希望怎么改？","What would you change?"));
+        d->AddText({x+8,top+13},ui::muted,words("例如：改成蓝色","Example: blue"));
     if (ig::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-        ig::SetTooltip("%s",words("Enter 换行，Ctrl+Enter 复制，Esc 取消",
-                                "Enter: new line   Ctrl+Enter: copy   Esc: cancel"));
+        ig::SetTooltip("%s",words("Enter 换行，Ctrl+Enter 提交，Esc 取消",
+                                "Enter: new line   Ctrl+Enter: submit   Esc: cancel"));
 
     ig::SetCursorScreenPos({right-232,top+14});
     ig::BeginDisabled(points_.empty() || drawing_);
@@ -179,19 +186,19 @@ Action Annotation::draw(const ViewArea& view, const Session& s) {
     ig::PushStyleColor(ImGuiCol_ButtonHovered,IM_COL32(255,209,165,255));
     ig::PushStyleColor(ImGuiCol_ButtonActive,IM_COL32(232,160,105,255));
     ig::PushStyleColor(ImGuiCol_Text,ink);
-    const bool ready = !drawing_ && hasText(note_);
+    const bool ready = !drawing_ && hasText(note_) && !busy;
     ig::BeginDisabled(!ready);
-    const bool copy = ig::Button(words("复制意见","Copy"),{82,34});
+    const bool submit = ig::Button(busy ? words("处理中","Working") : words("提交意见","Submit"),{82,34});
     ig::EndDisabled();
     ig::PopStyleColor(9);
     ig::PopStyleVar(2);
     ig::PopID();
 
     if (close) cancel();
-    else if (ready && (copy || enter)) {
+    else if (ready && (submit || enter)) {
         auto polygon = nlohmann::json::array();
         for (const auto point : points_) polygon.push_back({int(point.x),int(point.y)});
-        return {Op::CopyNote,note_,{{"polygon",polygon}}};
+        return {Op::SubmitNote,note_,{{"polygon",polygon}}};
     }
     return {};
 }

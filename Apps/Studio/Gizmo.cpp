@@ -61,6 +61,25 @@ Handles project(const Scene& world, std::size_t index) {
     return h;
 }
 
+std::optional<Vector3> groundHit(const Scene& world, const Handles& h, Vector2 pixel, float y) {
+    const auto camera = viewCamera(world.camera);
+    auto origin = camera.position;
+    auto direction = Vector3Normalize(Vector3Subtract(camera.target,origin));
+    const auto offset = Vector3Add(Vector3Scale(h.right,pixel.x-width*.5f),
+                                   Vector3Scale(h.up,height*.5f-pixel.y));
+    if (camera.projection == CAMERA_ORTHOGRAPHIC)
+        origin = Vector3Add(origin,Vector3Scale(offset,1/h.scale));
+    else
+        direction = Vector3Normalize(Vector3Add(direction,Vector3Scale(offset,
+            2*std::tan(camera.fovy*DEG2RAD*.5f)/height)));
+    if (std::abs(direction.y) < .08f) return {};
+    const float t = (y-origin.y)/direction.y;
+    if (t <= 0) return {};
+    auto point = Vector3Add(origin,Vector3Scale(direction,t));
+    point.y = y;
+    return point;
+}
+
 int hit(const Handles& h, Vector2 pixel, Tool tool, int rotationAxis, float scale) {
     if (!h.visible) return -1;
     const auto delta = Vector2Scale(Vector2Subtract(pixel,h.center),scale);
@@ -85,18 +104,25 @@ const Vec3& property(const Entity& e, Tool tool) {
 }
 
 const Scene& Gizmo::view(const Session& s) const {
-    return drag_ ? drag_->preview : s.view();
+    return drag_ ? drag_->preview : s.editorView();
 }
 
 bool Gizmo::begin(const Session& s, Vector2 pixel, bool direct) {
     const auto* e = s.selection();
     if (!e || active() || pixel.x < 0 || pixel.y < 0 || pixel.x >= width || pixel.y >= height) return false;
     const auto index = std::size_t(e-s.scene().entities.data());
-    const auto h = project(s.view(),index);
+    const auto& world = s.editorView();
+    const auto h = project(world,index);
+    if (direct && e->size[0]*h.scale >= width*.8f &&
+        (e->flat() ? e->size[1] >= height*.8f :
+         e->size[2]*h.scale >= height*.8f && e->size[1] <= .15f*std::min(e->size[0],e->size[2])))
+        return false;
     const int axis = direct ? centerHandle : hit(h,pixel,tool,e->flat() ? 2 : rotationAxis,displayScale);
     const auto mode = direct ? Tool::Move : tool;
     if (!h.visible || axis < 0 || (mode == Tool::Rotate && axis > 2)) return false;
-    Drag drag{s.view(),index,{},axis,pixel,property(*e,mode),mode};
+    Drag drag{world,index,{},axis,pixel,property(*e,mode),mode};
+    drag.ground = direct && !e->flat();
+    if (drag.ground) drag.grab = groundHit(world,h,pixel,world.entities[index].position[1]);
     if (!e->parent.empty()) {
         for (const auto& parent : s.view().entities)
             if (parent.id == e->parent) { drag.parentRotation = parent.rotation; break; }
@@ -117,7 +143,7 @@ void Gizmo::update(const Session& s, Vector2 pixel, bool snap) {
     if (!drag_) return;
     auto& d = *drag_;
     const auto& original = s.scene().entities[d.index];
-    const auto h = project(s.view(),d.index);
+    const auto h = project(s.editorView(),d.index);
     if (d.tool == Tool::Rotate) {
         const auto from = Vector2Subtract(d.start,h.center);
         const auto to = Vector2Subtract(pixel,h.center);
@@ -154,7 +180,21 @@ void Gizmo::update(const Session& s, Vector2 pixel, bool snap) {
     const float increment = original.flat() ? 8.f : .25f;
     auto quantize = [&](float value) { return snap ? std::round(value/increment)*increment : value; };
     Vec3 delta{};
-    if (d.axis == centerHandle) {
+    if (d.ground) {
+        Vector3 v;
+        if (d.grab) {
+            const auto point = groundHit(d.preview,h,pixel,d.grab->y);
+            if (!point) return; // Hold the last valid preview across the horizon.
+            v = Vector3Subtract(*point,*d.grab);
+        } else {
+            // Choose this mapping once at mouse-down so crossing the horizon
+            // cannot switch between two incompatible grab offsets.
+            const Vector3 forward{h.right.z,0,-h.right.x};
+            v = Vector3Subtract(Vector3Scale(h.right,offset.x/h.scale),
+                                Vector3Scale(forward,offset.y/h.scale));
+        }
+        delta = {quantize(v.x),0,quantize(v.z)};
+    } else if (d.axis == centerHandle) {
         const auto v = Vector3Subtract(Vector3Scale(h.right,offset.x/h.scale),
                                        Vector3Scale(h.up,offset.y/h.scale));
         delta = {quantize(v.x),quantize(v.y),quantize(v.z)};

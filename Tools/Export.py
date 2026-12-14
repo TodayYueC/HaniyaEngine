@@ -47,7 +47,7 @@ def check_paths(names):
         seen.add(name.casefold())
 
 
-def references(scene):
+def references(scene,archive):
     if not isinstance(scene, dict) or scene.get("version") != 1 or not isinstance(scene.get("entities"), list):
         raise ValueError("invalid packaged scene")
     paths = set()
@@ -60,6 +60,18 @@ def references(scene):
     for cue in scene.get("audio", {}).values():
         if cue is not None:
             paths.add(cue["path"])
+    for name in sorted(paths):
+        if not name.lower().endswith(".gltf"):
+            continue
+        model = json.loads(archive.read(name), object_pairs_hook=unique)
+        for buffer in model["buffers"]:
+            uri = buffer["uri"]
+            if uri.startswith("data:"):
+                continue
+            check_paths([uri])
+            if not uri.lower().endswith(".bin"):
+                raise ValueError(f"unsupported glTF buffer: {uri}")
+            paths.add(name[:name.rfind("/")+1]+uri)
     check_paths(paths)
     return paths
 
@@ -106,7 +118,7 @@ def verify(archive):
     if manifest["entry"] != player or not (archive.getinfo(player).external_attr >> 16 & stat.S_IXUSR):
         raise ValueError("missing native player or executable permission")
     scene = json.loads(archive.read("scene.json"), object_pairs_hook=unique)
-    expected = LICENSES | {player, "scene.json"} | references(scene)
+    expected = LICENSES | {player, "scene.json"} | references(scene,archive)
     if set(archive.namelist()) != expected | {MANIFEST} or set(manifest["files"]) != expected:
         raise ValueError("archive, scene references and manifest disagree")
     total = 0

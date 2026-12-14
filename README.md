@@ -32,7 +32,7 @@ ctest --test-dir build --output-on-failure
 ## HaniyaEngine 编辑器
 
 Windows 双击 `build\Release\HaniyaEngine.exe`，Linux 运行 `./build/HaniyaEngine`，
-直接打开随附的 Valley 示例。左上角切换场景。示例副本在 `Examples` 目录，第一次
+进入项目管理，可从空白 2D、3D 或示例新建，打开 project.haniya，管理最近项目、场景和入口。左上角可返回项目管理。示例副本在 `Examples` 目录，第一次
 创建后不会在重新编译时覆盖。`cmake --install build --config Release --component Editor --prefix out/Editor`
 可生成包含启动程序、命令行工具、可编辑示例和许可证的独立编辑器目录。
 
@@ -42,8 +42,8 @@ Windows 双击 `build\Release\HaniyaEngine.exe`，Linux 运行 `./build/HaniyaEn
   不会自动写盘。未选中时点“添加”创建物件。改动后左上可撤销或重做，右上保存。
 - 同目录存在同名 `.replay.json` 时可点“看演示”，拖动进度条到任意时刻，再点“接着玩”接管。
   “试玩”从头开始，WASD 移动。无演示文件时仍可编辑和试玩。
-- “圈选写意见”支持在编辑、演示或试玩画面中画圈。输入说明，点“复制意见”，粘贴给
-  能读取本机任务目录的 Codex 等外部 Agent。引擎不会联网发送。Agent 写回 `proposal.json`
+- “圈选写意见”支持在编辑、演示或试玩画面中画圈。提交后，简单改色、缩放可在本机生成提案。
+  其他任务默认排队，显式开启 Codex 后可直接派发。写回 `proposal.json`
   后，编辑器空闲时自动进入左右对照，保留后仍需保存。详见[外部协作协议](Docs/AgentFeedback.md)。
 - F9 或右上角按钮切换简洁 / 专业模式，保持选择之外的编辑历史。默认记住上次模式。
   可用 `haniya edit Samples/Valley.json --simple` 或 `--pro` 指定模式。

@@ -10,6 +10,7 @@
 #endif
 
 #include "Scene.hpp"
+#include "Formats.hpp"
 #include "Script.hpp"
 #include "Document.hpp"
 #include "AssetPath.hpp"
@@ -132,9 +133,10 @@ SpriteSheet parseSheet(const Json& value, const std::string& where) {
     return sheet;
 }
 
-void validateReference(const std::string& name, const std::string& where, const char* extension) {
+void validateReference(const std::string& name, const std::string& where, std::string extension) {
     const auto path = assetPath(name);
-    require(name.ends_with(extension) && name.find_first_of("\\:") == std::string::npos &&
+    require(!extension.empty(),where + ": unsupported asset format: " + name);
+    require((extension!=".lua" || name.ends_with(extension)) && name.find_first_of("\\:") == std::string::npos &&
             name.find('\0') == std::string::npos && !path.has_root_path() &&
             name.find("//") == std::string::npos, where + " requires relative/path" + extension);
     for (const auto& part : path)
@@ -157,7 +159,7 @@ void updateCues(AudioCues& cues, const Json& value) {
         const auto where = std::string("audio.") + key;
         fields(entry,where,{"path","gain","pan"});
         cue.path = text(entry,"path",where);
-        validateReference(cue.path,where+".path",".wav");
+        validateReference(cue.path,where+".path",audioFormat(cue.path));
         for (auto prop : {"gain","pan"}) {
             if (!entry.contains(prop)) continue;
             const auto& n = entry.at(prop);
@@ -178,15 +180,15 @@ Entity entity(const Json& value, const std::string& where) {
     e.kind = text(value, "kind", where);
     require(e.kind == "box" || e.kind == "sphere" || e.kind == "rect" || e.kind == "disc",
             where + ": invalid kind " + e.kind);
-    auto reference = [&](const char* key, const char* kind, const char* extension) -> std::string {
+    auto reference = [&](const char* key, const char* kind, auto format) -> std::string {
         if (!value.contains(key) || value.at(key).is_null()) return {};
         auto name = text(value, key, where);
         require(e.kind == kind, where + "." + key + " requires " + kind);
-        validateReference(name,where+"."+key,extension);
+        validateReference(name,where+"."+key,format(name));
         return name;
     };
-    e.texture = reference("texture", "rect", ".png");
-    e.model = reference("model", "box", ".glb");
+    e.texture = reference("texture", "rect", imageFormat);
+    e.model = reference("model", "box", modelFormat);
     if (value.contains("animation") && !value.at("animation").is_null()) {
         require(!e.texture.empty(), where + ".animation requires a texture");
         e.animation = std::make_shared<const SpriteSheet>(parseSheet(value.at("animation"),where+".animation"));

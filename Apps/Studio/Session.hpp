@@ -11,6 +11,8 @@ public:
     explicit Session(std::filesystem::path file);
     const Scene& scene() const { return current_.scene; }
     const Scene& view() const { return view_; }
+    const Scene& editorView() const;
+    void resetEditorView() { fixedView_.reset(); }
     const std::vector<Row>& rows() const { return rows_; }
     const std::string& selected() const { return current_.selected; }
     const Entity* selection() const;
@@ -55,6 +57,8 @@ private:
     std::shared_ptr<const std::string> diskContent_;
     Snapshot current_;
     Scene view_;
+    CameraRig lastRig_;
+    mutable std::optional<Scene> fixedView_;
     std::optional<std::size_t> selectedIndex_;
     std::vector<Row> rows_;
     History undo_, redo_;

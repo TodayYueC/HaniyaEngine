@@ -7,7 +7,7 @@ enum class Op {
     None, Save, Undo, Redo, Play, Pause, Step, Select, Create, Clone, Delete,
     Parent, Detach, Projection, Focus, Move, Resize, Rotate, Change, Reparent, Quit,
     Restart, ResetCamera, QuitSaved, Discard, Cancel, SelectFocus, Refresh, Keep, Reject, Open,
-    Mode, Demo, Takeover, Seek, CopyNote
+    Mode, Demo, Takeover, Seek, SubmitNote, Projects, Retry, Discover
 };
 struct Action {
     Op op = Op::None;
