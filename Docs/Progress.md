@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 F02。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 F03。**
+
+- **F02 已通过 Windows 工作区验证** [基础目标和依赖规则](Contracts/Dependencies.md)已建立。全新 build-leaf 无第三方获取，独立测试 2/2，完整构建 29/29。统一静态运行库设置后两种配置均重新构建并复测 Base 与 Dependencies。
 
 - **F01 已通过 Windows 工作区验证** [基线脚本](../Tests/Baseline.py)与[复测契约](Contracts/Baseline.md)已交付。图形 ON 连跑两次，五个样例行为一致，两次完整 CTest 和 Valley 解包通关通过。将预期速度改为 221 时准确报告 Glide.speed61 实际为 220 并返回失败。报告位于本地 build-doc-audit/base1.json、base2.json。Linux 待复测。
 

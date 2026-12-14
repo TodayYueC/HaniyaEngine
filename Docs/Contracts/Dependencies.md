@@ -1,0 +1,13 @@
+# F02 依赖边界
+
+在干净目录执行 `cmake -S . -B build-leaf -DHANIYA_BASE_ONLY=ON`、`cmake --build build-leaf --config Release`、`ctest --test-dir build-leaf -C Release --no-tests=error --output-on-failure`。仅构建 Base 与契约测试。测试需要 Python 3.9+，只编库可关闭 BUILD_TESTING。基础目标不获取 Lua、raylib、ImGui 或 JSON。
+
+Base 仅可包含本模块文件和标准头，公开头只能引用公开头。测试检查根 CMake 中直接声明的链接、源码、公开路径和构建顺序，并注入反例。它不解释任意 CMake 宏，独立配置与实际编译是第二层检查。
+
+| 旧依赖 | 现状与退出任务 |
+| --- | --- |
+| core → JSON / Lua | 公共头暴露与运行绑定，D02、R05 拆分 |
+| graphics → 模型导入 | C01 分离，C08 查播放器闭包 |
+| audio → Objectives | R04 移入示例模块 |
+| operations → graphics / audio | T01、T02 用注入服务替换 |
+| player → assetpack | 仅构建顺序，C08 后取消，不能算作链接依赖 |
