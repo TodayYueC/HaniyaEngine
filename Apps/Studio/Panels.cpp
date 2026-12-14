@@ -128,7 +128,7 @@ void Panels::inspector(const Session& s) {
 }
 
 Action Panels::draw(const Session& s, Texture2D image, Vector2 pointer, const std::string& file,
-                    const std::string& status, bool playing, bool closing, bool click) {
+                    const std::string& status, bool playing, bool closing, bool click, Tool tool) {
     result_ = {};
     pointer_ = pointer;
     clicked_ = click && !closing && !playing;
@@ -148,9 +148,13 @@ Action Panels::draw(const Session& s, Texture2D image, Vector2 pointer, const st
          static_cast<unsigned long long>(s.scene().revision),s.dirty() ? "Modified" : "Saved"),s.dirty() ? GOLD : muted);
     hierarchy(s,!playing && !closing);
     text(218,69,playing ? "GAME" : "SCENE",accent,15);
-    BeginScissorMode(282,58,484,39);
+    BeginScissorMode(282,58,274,39);
     text(284,68,file.c_str(),ink,17);
     EndScissorMode();
+    if (!playing) {
+        button(570,63,91,"Move  G",{Op::Move},true,tool == Tool::Move);
+        button(667,63,91,"Size  T",{Op::Resize},true,tool == Tool::Resize);
+    }
     text(782,69,"960 x 540",muted,15);
     button(906,63,116,s.scene().camera.orthographic ? "Orthographic" : "Perspective",{Op::Projection});
     button(1030,63,148,"Focus selection",{Op::Focus},s.selection() && !s.selection()->flat());

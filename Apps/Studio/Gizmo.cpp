@@ -1,0 +1,196 @@
+#include "Gizmo.hpp"
+#include "Apps/Window.hpp"
+#include "raymath.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace haniya::studio {
+namespace {
+constexpr int centerHandle = 3;
+constexpr float arm = 76;
+constexpr Color colors[] = {{250,94,102,255},{77,225,158,255},{86,156,255,255}};
+constexpr Vector3 basis[] = {{1,0,0},{0,1,0},{0,0,1}};
+struct Axis {
+    Vector2 direction{};
+    float pixelsPerUnit = 0;
+    float depthRate = 0;
+};
+struct Handles {
+    Vector2 center{};
+    Vector3 right{1,0,0}, up{0,-1,0};
+    float scale = 1;
+    std::array<Axis,3> axes{};
+    bool visible = false;
+};
+
+Handles project(const Scene& world, std::size_t index) {
+    const auto& e = world.entities[index];
+    const auto& p = e.position;
+    Handles h;
+    if (e.flat()) {
+        h.center = {p[0],p[1]};
+        h.axes[0] = {{1,0},1,0};
+        h.axes[1] = {{0,1},1,0};
+    } else {
+        const auto camera = viewCamera(world.camera);
+        const auto forward = Vector3Normalize(Vector3Subtract(camera.target,camera.position));
+        h.right = Vector3Normalize(Vector3CrossProduct(forward,camera.up));
+        h.up = Vector3CrossProduct(h.right,forward);
+        const auto relative = Vector3Subtract({p[0],p[1],p[2]},camera.position);
+        const float depth = Vector3DotProduct(relative,forward);
+        if (depth <= .01f) return h;
+        const bool ortho = camera.projection == CAMERA_ORTHOGRAPHIC;
+        h.scale = height / (ortho ? camera.fovy : 2*depth*std::tan(camera.fovy*DEG2RAD*.5f));
+        const Vector2 offset{Vector3DotProduct(relative,h.right)*h.scale,
+                             -Vector3DotProduct(relative,h.up)*h.scale};
+        h.center = Vector2Add({width*.5f,height*.5f},offset);
+        for (int a = 0; a < 3; ++a) {
+            const float rate = ortho ? 0 : Vector3DotProduct(basis[a],forward)/depth;
+            const Vector2 derivative{Vector3DotProduct(basis[a],h.right)*h.scale - offset.x*rate,
+                                    -Vector3DotProduct(basis[a],h.up)*h.scale - offset.y*rate};
+            const float length = Vector2Length(derivative);
+            if (length < h.scale*.05f) continue; // axis nearly parallel to the viewing ray
+            h.axes[a] = {Vector2Scale(derivative,1/length),length,rate};
+        }
+    }
+    h.visible = h.center.x >= 0 && h.center.x < width && h.center.y >= 0 && h.center.y < height;
+    return h;
+}
+
+int hit(const Handles& h, Vector2 pixel) {
+    if (!h.visible) return -1;
+    const auto delta = Vector2Subtract(pixel,h.center);
+    if (Vector2Length(delta) <= 10) return centerHandle;
+    int best = -1;
+    float distance = 9;
+    for (int a = 0; a < 3; ++a) {
+        const auto& axis = h.axes[a];
+        if (!axis.pixelsPerUnit) continue;
+        const float along = std::clamp(Vector2DotProduct(delta,axis.direction),15.f,arm);
+        const float d = Vector2Distance(delta,Vector2Scale(axis.direction,along));
+        if (d < distance) { distance = d; best = a; }
+    }
+    return best;
+}
+}
+
+const Scene& Gizmo::view(const Session& s) const {
+    return drag_ ? drag_->preview : s.view();
+}
+
+bool Gizmo::begin(const Session& s, Vector2 pixel) {
+    const auto* e = s.selection();
+    if (!e || active() || pixel.x < 0 || pixel.y < 0 || pixel.x >= width || pixel.y >= height) return false;
+    const auto index = std::size_t(e-s.scene().entities.data());
+    const int axis = hit(project(s.view(),index),pixel);
+    if (axis < 0) return false;
+    Drag drag{s.view(),index,{},axis,pixel,tool == Tool::Move ? e->position : e->size,tool};
+    // Session rows are in parent-first order, so a subtree is one contiguous range.
+    std::size_t depth = 0;
+    for (auto row : s.rows()) {
+        if (row.index == index) depth = row.depth;
+        else if (drag.subtree.empty()) continue;
+        else if (row.depth <= depth) break;
+        drag.subtree.push_back(row.index);
+    }
+    drag_ = std::move(drag);
+    return true;
+}
+
+void Gizmo::update(const Session& s, Vector2 pixel, bool snap) {
+    if (!drag_) return;
+    auto& d = *drag_;
+    const auto& original = s.scene().entities[d.index];
+    const auto h = project(s.view(),d.index);
+    const auto offset = Vector2Subtract(pixel,d.start);
+    const float increment = original.flat() ? 8.f : .25f;
+    auto quantize = [&](float value) { return snap ? std::round(value/increment)*increment : value; };
+    Vec3 delta{};
+    if (d.axis == centerHandle) {
+        const auto v = Vector3Subtract(Vector3Scale(h.right,offset.x/h.scale),
+                                       Vector3Scale(h.up,offset.y/h.scale));
+        delta = {quantize(v.x),quantize(v.y),quantize(v.z)};
+    } else {
+        const auto& axis = h.axes[d.axis];
+        const float pixels = Vector2DotProduct(offset,axis.direction);
+        // Invert perspective projection: pixels = delta * slope / (1 + delta * depthRate).
+        const float denominator = std::max(axis.pixelsPerUnit*.05f,axis.pixelsPerUnit-pixels*axis.depthRate);
+        delta[d.axis] = d.tool == Tool::Move ? quantize(pixels/denominator) : quantize(2*pixels/denominator);
+    }
+    if (d.tool == Tool::Move) {
+        d.value = original.position;
+        for (int a = 0; a < 3; ++a) d.value[a] += delta[a];
+        for (auto i : d.subtree) {
+            const auto& start = s.view().entities[i].position;
+            for (int a = 0; a < 3; ++a) d.preview.entities[i].position[a] = start[a]+delta[a];
+        }
+    } else {
+        const float minimum = original.flat() ? 1.f : .01f;
+        d.value = original.size;
+        if ((d.axis != centerHandle && delta[d.axis] == 0) ||
+            (d.axis == centerHandle && offset.x == offset.y)) {
+            d.preview.entities[d.index].size = d.value;
+            return;
+        }
+        if (d.axis == centerHandle) {
+            const auto factor = std::exp2(std::clamp((offset.x-offset.y)/100.f,-10.f,10.f));
+            for (int a = 0; a < (original.flat() ? 2 : 3); ++a)
+                d.value[a] = std::max(minimum,original.size[a]+quantize(original.size[a]*(factor-1)));
+        } else if (original.kind == "sphere" || original.kind == "disc") {
+            for (int a = 0; a < (original.flat() ? 2 : 3); ++a)
+                d.value[a] = std::max(minimum,original.size[0]+delta[d.axis]);
+        } else d.value[d.axis] = std::max(minimum,original.size[d.axis]+delta[d.axis]);
+        d.preview.entities[d.index].size = d.value;
+    }
+}
+
+void Gizmo::finish(Session& s) {
+    if (!drag_) return;
+    const auto value = drag_->value;
+    const bool move = drag_->tool == Tool::Move;
+    const auto& original = s.scene().entities[drag_->index];
+    const bool changed = value != (move ? original.position : original.size);
+    cancel();
+    if (changed) s.change({{move ? "position" : "size",value}});
+}
+
+std::string Gizmo::description() const {
+    if (!drag_) return {};
+    char line[160];
+    const auto& v = drag_->value;
+    std::snprintf(line,sizeof(line),"%s    %.3f   %.3f   %.3f      /      Ctrl  Snap      /      Esc  Cancel",
+                  drag_->tool == Tool::Move ? "Position" : "Size",v[0],v[1],v[2]);
+    return line;
+}
+
+void Gizmo::draw(const Session& s, Vector2 pixel) const {
+    const auto* e = s.selection();
+    if (!e) return;
+    const auto h = project(view(s),std::size_t(e-s.scene().entities.data()));
+    if (!h.visible) return;
+    const int highlight = drag_ ? drag_->axis : hit(h,pixel);
+    const Color border{14,21,30,235};
+    for (int a = 0; a < 3; ++a) {
+        if (!h.axes[a].pixelsPerUnit) continue;
+        const auto dir = h.axes[a].direction;
+        const auto end = Vector2Add(h.center,Vector2Scale(dir,arm));
+        const auto color = a == highlight ? GOLD : colors[a];
+        DrawLineEx(h.center,end,5,border);
+        DrawLineEx(h.center,end,3,color);
+        if (tool == Tool::Move) {
+            const auto back = Vector2Subtract(end,Vector2Scale(dir,12));
+            const auto side = Vector2{-dir.y*6,dir.x*6};
+            DrawTriangle(end,Vector2Subtract(back,side),Vector2Add(back,side),color);
+        } else {
+            DrawRectangle(int(end.x)-6,int(end.y)-6,13,13,border);
+            DrawRectangle(int(end.x)-5,int(end.y)-5,11,11,color);
+        }
+        const auto label = Vector2Add(end,Vector2Scale(dir,13));
+        DrawCircleV(label,9,border);
+        DrawText(a == 0 ? "X" : a == 1 ? "Y" : "Z",int(label.x)-4,int(label.y)-6,12,color);
+    }
+    DrawCircleV(h.center,8,border);
+    DrawCircleV(h.center,5,highlight == centerHandle ? GOLD : WHITE);
+}
+}

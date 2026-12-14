@@ -17,6 +17,14 @@ int main(int argc, char** argv) try {
         return ui.draw(session,view.texture.texture,{x,y},"Harbor","Ready",playing,closing,true);
     };
     CHECK(click(240,24).op == Op::None);
+    CHECK(click(603,75).op == Op::Move);
+    CHECK(click(715,75).op == Op::Resize);
+    CHECK(click(715,75,true).op == Op::None);
+    const auto small = CanvasFit(720,480).local({349,233});
+    CHECK(small.x-viewport.x == 480 && small.y-viewport.y == 270);
+    const auto wide = CanvasFit(1800,768).local({878,370});
+    CHECK(wide.x-viewport.x == 480 && wide.y-viewport.y == 270);
+    CHECK(CanvasFit(0,0).local({0,0}).x == -1);
     auto create = click(330,686);
     CHECK(create.op == Op::Create && create.value == "box");
     session.add(create.value);

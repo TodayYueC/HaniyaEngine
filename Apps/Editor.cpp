@@ -121,38 +121,58 @@ void edit(const std::filesystem::path& file, const char* screenshot, const char*
     Target target, canvas(canvasW,canvasH);
     SetTextureFilter(canvas.texture.texture,TEXTURE_FILTER_BILINEAR);
     Panels panels;
+    Gizmo gizmo;
     std::optional<Simulation> play;
     std::optional<Playback> audio;
     bool closing = false;
     const auto name = file.filename().string();
-    const std::string ready = "Click to select    /    Shift-click to parent    /    Arrow keys and PgUp/Dn to move    /    Ctrl+D to duplicate";
+    const std::string ready = "Drag axes or center    /    Ctrl to snap    /    Shift-click to parent    /    Ctrl+D to duplicate";
     std::string status = ready;
     for (;;) {
-        if (!screenshot && (WindowShouldClose() || IsKeyPressed(KEY_ESCAPE))) {
+        bool handled = gizmo.active();
+        if (gizmo.active() && (IsKeyPressed(KEY_ESCAPE) || !IsWindowFocused())) {
+            gizmo.cancel();
+            status = "Drag cancelled";
+        } else if (!screenshot && (WindowShouldClose() || IsKeyPressed(KEY_ESCAPE))) {
+            gizmo.cancel();
             if (closing) closing = false;
             else if (!session.dirty()) break;
             else { closing = true; audio.reset(); play.reset(); }
         }
-        const float scale = std::min(float(GetScreenWidth())/canvasW,float(GetScreenHeight())/canvasH);
-        const Rectangle dest{(GetScreenWidth()-canvasW*scale)/2,(GetScreenHeight()-canvasH*scale)/2,
-                             canvasW*scale,canvasH*scale};
-        Vector2 mouse{-1,-1};
-        if (!screenshot && scale > 0) mouse = {(GetMouseX()-dest.x)/scale,(GetMouseY()-dest.y)/scale};
+        const CanvasFit fit(GetScreenWidth(),GetScreenHeight());
+        const auto mouse = screenshot ? Vector2{-1,-1} : fit.local(GetMousePosition());
+        const Vector2 pixel{mouse.x-viewport.x,mouse.y-viewport.y};
+        if (!screenshot && !play && !closing && !handled && IsMouseButtonPressed(MOUSE_LEFT_BUTTON) &&
+            !IsKeyDown(KEY_LEFT_SHIFT) && !IsKeyDown(KEY_RIGHT_SHIFT))
+            handled = gizmo.begin(session,pixel);
+        if (gizmo.active()) {
+            gizmo.update(session,pixel,IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL));
+            status = gizmo.description();
+        }
         {
             Pass pass(target.texture);
             if (play) drawGame(*play,assets);
-            else drawScene(session.view(),assets,viewCamera(session.view().camera),width,height,session.selected());
+            else {
+                const auto& scene = gizmo.view(session);
+                drawScene(scene,assets,viewCamera(scene.camera),width,height,session.selected());
+                gizmo.draw(session,pixel);
+            }
         }
         Action action;
         {
             Pass pass(canvas.texture);
             action = panels.draw(session,target.texture.texture,mouse,name,status,play.has_value(),closing,
-                                 !screenshot && IsMouseButtonPressed(MOUSE_LEFT_BUTTON));
+                                 !screenshot && !handled && IsMouseButtonPressed(MOUSE_LEFT_BUTTON),gizmo.tool);
         }
         if (screenshot) { saveTarget(canvas,screenshot); break; }
         try {
             if (closing && action.op == Op::Discard) break;
-            if (closing && action.op == Op::Cancel) closing = false;
+            if (handled) {
+                if (gizmo.active() && !IsMouseButtonDown(MOUSE_LEFT_BUTTON)) {
+                    gizmo.finish(session);
+                    status = ready;
+                }
+            } else if (closing && action.op == Op::Cancel) closing = false;
             else if (!play && (action.op == Op::Save || ((IsKeyDown(KEY_LEFT_CONTROL) ||
                 IsKeyDown(KEY_RIGHT_CONTROL)) && IsKeyPressed(KEY_S)))) {
                 session.save();
@@ -178,9 +198,12 @@ void edit(const std::filesystem::path& file, const char* screenshot, const char*
                 audio->update(*play);
             } else if (!closing) {
                 if (action.op != Op::None || IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) status = ready;
-                controls(session,assets,std::move(action),mouse);
+                if (action.op == Op::Move || IsKeyPressed(KEY_G)) gizmo.tool = Tool::Move;
+                else if (action.op == Op::Resize || IsKeyPressed(KEY_T)) gizmo.tool = Tool::Resize;
+                else controls(session,assets,std::move(action),mouse);
             }
         } catch (const std::exception& error) {
+            gizmo.cancel();
             audio.reset();
             play.reset();
             closing = false;
@@ -188,7 +211,7 @@ void edit(const std::filesystem::path& file, const char* screenshot, const char*
         }
         BeginDrawing();
         ClearBackground(BLACK);
-        DrawTexturePro(canvas.texture.texture,{0,0,float(canvasW),-float(canvasH)},dest,{},0,WHITE);
+        DrawTexturePro(canvas.texture.texture,{0,0,float(canvasW),-float(canvasH)},fit.dest,{},0,WHITE);
         EndDrawing();
     }
 }

@@ -1,5 +1,7 @@
 #include "Apps/Studio/Session.hpp"
+#include "Apps/Studio/Gizmo.hpp"
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -14,8 +16,60 @@ struct Folder {
     ~Folder() { std::error_code ec; fs::remove_all(path,ec); }
 };
 
+void dragTests(const fs::path& file) {
+    Scene scene{0,{
+        {"child","box",{0,1,0},{1,1,1},{},"#FFFFFF",Body::None,"root"},
+        {"root","box",{},{1,1,1},{},"#FFFFFF"},
+        {"icon","rect",{120,90,0},{32,16,1},{},"#FFFFFF"}
+    }};
+    scene.camera.position = {0,0,5};
+    scene.camera.orthographic = true;
+    scene.camera.span = 5.4f;
+    save(file,scene);
+    studio::Session s(file);
+    studio::Gizmo handles;
+    s.select("root");
+    CHECK(!handles.begin(s,{-5,40}));
+    CHECK(handles.begin(s,{540,270}));
+    for (int i = 1; i <= 50; ++i) handles.update(s,{540.f+i,314},true);
+    CHECK(handles.view(s).entities[0].position == (Vec3{.5f,1,0}));
+    CHECK(s.view().entities[0].position == (Vec3{0,1,0}));
+    CHECK(!s.dirty());
+    handles.finish(s);
+    CHECK(s.dirty() && s.view().entities[1].position[0] == .5f);
+    s.undo();
+    CHECK(!s.canUndo() && !s.dirty());
+    auto rig = scene.camera;
+    rig.position = {3,0,4};
+    rig.fov = 90;
+    rig.orthographic = false;
+    s.camera(rig);
+    CHECK(handles.begin(s,{540,270}));
+    handles.update(s,{540.f + 270.f*.8f/4.4f,270},false);
+    CHECK(std::abs(handles.view(s).entities[1].position[0]-1) < .0001f);
+    handles.cancel();
+    CHECK(!handles.active() && s.view().entities[1].position[0] == 0);
+    s.select("icon");
+    CHECK(handles.begin(s,{120,90}));
+    handles.update(s,{133,73},true);
+    handles.finish(s);
+    CHECK(s.selection()->position == (Vec3{136,74,0}));
+    handles.tool = studio::Tool::Resize;
+    CHECK(handles.begin(s,{196,74}));
+    handles.update(s,{160,74},false);
+    handles.finish(s);
+    CHECK(s.selection()->size == (Vec3{1,16,1}));
+    s.undo();
+    CHECK(handles.begin(s,{136,74}));
+    handles.update(s,{236,74},false);
+    handles.finish(s);
+    CHECK(s.selection()->size == (Vec3{64,32,1}));
+    CHECK(load(file).entities[2].size == (Vec3{32,16,1}));
+}
+
 int main() try {
     Folder folder;
+    dragTests(folder.path / "handles.json");
     const auto file = folder.path / "test.json";
     save(file,{});
     studio::Session s(file);
