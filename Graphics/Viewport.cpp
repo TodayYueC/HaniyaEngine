@@ -1,4 +1,5 @@
 #include "Viewport.hpp"
+#include "Frustum.hpp"
 
 #include "raymath.h"
 #include "rlgl.h"
@@ -138,7 +139,7 @@ void sphere(Vector3 center, float radius, Color base, bool unlit) {
 }
 
 // Decorative grid and soft contact shadows never occlude selectable geometry.
-void ground(const Scene& scene) {
+void ground(const Scene& scene, const Frustum* frustum, DrawStats& stats) {
     rlDisableDepthTest();
     rlBegin(RL_LINES);
     for (int i = -15; i <= 15; ++i) {
@@ -161,6 +162,9 @@ void ground(const Scene& scene) {
         const float gap = std::max(0.0f, e.position[1] - height*0.5f);
         const Vector3 center{e.position[0], 0, e.position[2]};
         const Vector3 scale{0.83f*e.size[0], 0, 0.83f*(round ? e.size[0] : e.size[2])};
+        // A shadow can remain on-screen when its caster is above the viewport.
+        if (frustum && !frustum->intersects(center, scale)) continue;
+        ++stats.shadows;
         const Color shadow{3, 7, 15, static_cast<unsigned char>(155/(1 + gap))};
         for (int i = 0; i < slices; ++i) {
             vertex(center, shadow);
@@ -249,13 +253,21 @@ unsigned objectCode(Color color) {
 }
 
 static void renderSolids(const Scene& scene, const RenderAssets& assets, Camera3D camera,
-                         std::string_view selected, bool ids) {
+                         std::string_view selected, bool ids, bool cull, DrawStats& stats) {
     BeginMode3D(camera);
-    if (!ids) ground(scene);
+    const Frustum frustum(MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection()));
+    if (!ids) ground(scene, cull ? &frustum : nullptr, stats);
     bool batching = false;
     for (std::size_t i = 0; i < scene.entities.size(); ++i) {
         const auto& e = scene.entities[i];
         if (!solid(e)) continue;
+        const bool round = e.kind == "sphere";
+        const auto half = round ? Vector3Scale({1,1,1}, e.size[0]*.5f) : Vector3Scale(xyz(e.size),.5f);
+        if (cull && !frustum.intersects(xyz(e.position), half)) {
+            ++stats.culled3D;
+            continue;
+        }
+        ++stats.submitted3D;
         Color base = ids ? objectColor(i) : parseColor(e.color);
         if (!selected.empty() && selected == e.id) base = ColorLerp(base, accent, 0.32f);
         if (!e.model.empty()) {
@@ -264,15 +276,17 @@ static void renderSolids(const Scene& scene, const RenderAssets& assets, Camera3
                 rlDrawRenderBatchActive();
                 batching = false;
             }
-            assets.drawModel(e, base);
+            stats.triangles3D += assets.drawModel(e, base);
+            ++stats.modelDraws;
             continue;
         }
         if (!batching) {
             rlBegin(RL_TRIANGLES);
             batching = true;
         }
-        if (e.kind == "sphere") sphere(xyz(e.position), e.size[0]*0.5f, base, ids);
-        else box(xyz(e.position), Vector3Scale(xyz(e.size), 0.5f), base, ids);
+        if (round) sphere(xyz(e.position), half.x, base, ids);
+        else box(xyz(e.position), half, base, ids);
+        stats.triangles3D += round ? 2*slices*(stacks-1) : 12;
     }
     if (batching) rlEnd();
     if (!selected.empty()) {
@@ -290,16 +304,26 @@ static void renderSolids(const Scene& scene, const RenderAssets& assets, Camera3
     EndMode3D();
 }
 
-static void render(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height,
-                   std::string_view selected, bool ids) {
+static DrawStats render(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height,
+                        std::string_view selected, bool ids, bool cull) {
+    DrawStats stats;
     ClearBackground(ids ? BLACK : backdrop);
-    if (width <= 0 || height <= 0) return;
+    if (width <= 0 || height <= 0) return stats;
     if (!ids) DrawRectangleGradientV(0, 0, width, height, horizon, backdrop);
     if (std::any_of(scene.entities.begin(),scene.entities.end(),solid))
-        renderSolids(scene, assets, camera, selected, ids);
+        renderSolids(scene, assets, camera, selected, ids, cull, stats);
     for (std::size_t i = 0; i < scene.entities.size(); ++i) {
         const auto& e = scene.entities[i];
         if (!overlay(e)) continue;
+        const float dx = e.size[0]*.5f;
+        const float dy = e.kind == "disc" ? dx : e.size[1]*.5f;
+        if (cull && selected != e.id &&
+            (e.position[0]+dx < 0 || e.position[0]-dx > width ||
+             e.position[1]+dy < 0 || e.position[1]-dy > height)) {
+            ++stats.culled2D;
+            continue;
+        }
+        ++stats.submitted2D;
         const auto tint = ids ? objectColor(i) : parseColor(e.color);
         if (!e.texture.empty()) {
             const auto texture = assets.sprites.get(e);
@@ -314,15 +338,17 @@ static void render(const Scene& scene, const RenderAssets& assets, Camera3D came
         }
         drawOverlay(e, tint, 0);
     }
+    return stats;
 }
 
-void drawScene(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height, std::string_view selected) {
-    render(scene, assets, camera, width, height, selected, false);
+DrawStats drawScene(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height,
+                    std::string_view selected, bool cull) {
+    return render(scene, assets, camera, width, height, selected, false, cull);
 }
 
-void drawObjectIds(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height) {
+DrawStats drawObjectIds(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height, bool cull) {
     if (scene.entities.size() > 0xffffffu) throw std::length_error("object ID pass exceeds RGB24 capacity");
-    render(scene, assets, camera, width, height, {}, true);
+    return render(scene, assets, camera, width, height, {}, true, cull);
 }
 
 std::string pick(const Scene& scene, const RenderAssets& assets, Camera3D camera, int width, int height, Vector2 pixel) {

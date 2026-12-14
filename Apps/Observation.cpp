@@ -1,5 +1,5 @@
 #include "Observation.hpp"
-#include "Window.hpp"
+#include "Offscreen.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <memory>
@@ -8,29 +8,15 @@ namespace haniya {
 namespace {
 using Json = nlohmann::json;
 
-struct Target {
-    RenderTexture2D texture = LoadRenderTexture(width, height);
-    Target() {
-        if (!IsRenderTextureValid(texture)) throw std::runtime_error("render target unavailable");
-    }
-    ~Target() { UnloadRenderTexture(texture); }
-    Target(const Target&) = delete;
-};
-
-struct Pass {
-    explicit Pass(RenderTexture2D texture) { BeginTextureMode(texture); }
-    ~Pass() { EndTextureMode(); }
-    Pass(const Pass&) = delete;
-};
-
 class Frame {
     Image image_{};
 public:
+    DrawStats stats{};
     Frame(const Simulation& sim, const RenderAssets& assets, bool ids) {
         Target target;
         {
             Pass pass(target.texture);
-            if (ids) drawObjectIds(sim.world(), assets, viewCamera(sim.world().camera), width, height);
+            if (ids) stats = drawObjectIds(sim.world(), assets, viewCamera(sim.world().camera), width, height);
             else drawGame(sim, assets);
         }
         image_ = LoadImageFromTexture(target.texture.texture);
@@ -125,7 +111,7 @@ Json observe(const Simulation& sim, const RenderAssets& assets, const char* mask
     }
     Json report = {{"viewport",{width,height}}, {"revision",sim.world().revision},
                    {"ticks",sim.ticks()}, {"camera",cameraJson(sim.world().camera)}, {"backgroundPixels",stats[0].pixels},
-                   {"objects",std::move(objects)}, {"layer","scene"}};
+                   {"objects",std::move(objects)}, {"layer","scene"}, {"render",drawStats(frame.stats)}};
     if (maskPath) {
         frame.save(maskPath);
         report["mask"] = maskPath;

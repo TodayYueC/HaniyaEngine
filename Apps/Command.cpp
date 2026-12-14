@@ -21,7 +21,7 @@ Json describe() {
         {"version", 1}, {"viewport", {width, height}}, {"tickHz", 60},
         {"commands", {"init scene", "inspect scene", "assets scene", "world scene", "preview scene patch", "apply scene patch",
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
-                      "observe scene [mask.png|-] [replay]",
+                      "observe scene [mask.png|-] [replay]", "profile scene frames [replay]",
                       "pick scene x y [replay]", "bench scene ticks", "edit scene"}},
         {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
         {"kinds", {"box", "sphere", "rect", "disc"}},
@@ -121,6 +121,13 @@ Json run(int argc, char** argv) {
     }
     Simulation sim(std::move(scene));
     if (cmd == "bench" && argc == 4) return benchmark(sim, integer(argv[3], 36001));
+    if (cmd == "profile" && (argc == 4 || argc == 5)) {
+        const int frames = integer(argv[3], 1001);
+        if (!frames) throw std::invalid_argument("profile expects 1..1000 frames");
+        if (argc == 5) replay(sim, readJson(argv[4]));
+        Window window("Profile", true);
+        return profile(sim,path,frames);
+    }
     if (cmd == "simulate" && argc == 4) {
         replay(sim, readJson(argv[3]));
         Json contacts = Json::array();

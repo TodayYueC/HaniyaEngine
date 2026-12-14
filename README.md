@@ -219,6 +219,30 @@ cmake --install build --config Release --component Game --prefix out/Harbor
 固定步更新的中位数与 P95，Linux 改用 `build/haniya`。不含加载、渲染、碰撞或 GPU 时间，
 不能据此推算游戏帧率。
 
+## 渲染剔除与诊断
+
+默认启用 2D 视口和 3D 视锥包围盒剔除。地面接触阴影单独判断，以保留离屏投影。
+这不是遮挡剔除：在视锥内但被挡住的物体仍会提交。`observe.render` 为 ID 通道的
+提交统计，`objects[].pixels` 才是深度测试和 2D 覆盖后的可见像素数。
+
+```sh
+haniya profile Samples/Valley.json 120 Samples/Valley.replay.json
+python Tools/RenderBenchmark.py build/Release/haniya.exe
+```
+
+`profile scene frames [replay]` 固定在回放结束时的同一帧，先预热，每组测量
+1–1000 次，交替执行不剔除和剔除的 960×540 离屏场景绘制。`cpuSubmitUs`
+为 CPU 提交耗时，`gpuElapsedUs` 为 OpenGL `GL_TIME_ELAPSED`，单位微秒，
+不支持查询时为 `null`。两者可能重叠，不能相加。计时不含加载、模拟、HUD、
+回读和呈现；每次等待 GPU 完成，不能换算为游戏帧率。`triangles3D` 仅统计物体，
+不含阴影和网格线。另行比较两种模式的 RGBA 和 ID 图，任一有差异时基准脚本失败。
+
+Windows Release，AMD Radeon(TM) Graphics，120 次/组的本地参考结果：
+Valley 起点模型绘制数从 46 降至 37，CPU 提交中位数 74.7 → 62.0 µs；
+4096 方盒网格提交 1570 个，CPU 中位数 6532.7 → 2804.9 µs；
+4096 矩形网格提交 273 个，CPU 中位数 236.8 → 46.5 µs。
+这三组及 Valley 终点均为零差异像素。性能数据仅作该设备参考，测试不设跨设备耗时门槛。
+
 ## 模块约束与后续验收
 
 - `Engine`：版本化场景、事务、持久化与 60 Hz 模拟。无窗口依赖；回放直接逐步执行，

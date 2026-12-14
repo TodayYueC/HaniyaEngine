@@ -33,7 +33,7 @@ target_link_libraries(haniya_graphics PUBLIC haniya_core raylib)
 add_executable(player Apps/Player.cpp)
 add_executable(assetpack Tools/AssetPack.cpp)
 target_link_libraries(assetpack PRIVATE haniya_graphics)
-add_executable(haniya Apps/Command.cpp Apps/Editor.cpp Apps/Observation.cpp)
+add_executable(haniya Apps/Command.cpp Apps/Editor.cpp Apps/Observation.cpp Apps/Profile.cpp)
 target_link_libraries(player PRIVATE haniya_graphics)
 target_link_libraries(haniya PRIVATE haniya_graphics)
 
@@ -74,6 +74,8 @@ if(BUILD_TESTING)
       $<TARGET_FILE:haniya> $<TARGET_FILE:assetpack> $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)
   endforeach()
   if(HANIYA_GRAPHICS_TESTS)
+    add_test(NAME Culling COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Culling.py
+      $<TARGET_FILE:haniya>)
     add_test(NAME Graphics COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
       $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json --graphics)
   endif()

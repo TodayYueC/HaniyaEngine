@@ -114,10 +114,12 @@ RenderAssets::RenderAssets(const Scene& scene, const fs::path& sceneFile, Usage 
         throw std::runtime_error("GLB shader compilation failed");
 }
 
-void RenderAssets::drawModel(const Entity& e, Color tint) const {
+int RenderAssets::drawModel(const Entity& e, Color tint) const {
     const auto& material = surface_.material;
     material.maps[MATERIAL_MAP_DIFFUSE].color = tint;
-    DrawMesh(models_.at(e.model).mesh, material, transform(e));
+    const auto& mesh = models_.at(e.model).mesh;
+    DrawMesh(mesh, material, transform(e));
+    return mesh.triangleCount;
 }
 
 double RenderAssets::hitDepth(const Entity& e, Ray ray) const {

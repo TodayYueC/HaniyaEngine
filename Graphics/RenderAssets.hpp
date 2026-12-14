@@ -12,7 +12,7 @@ public:
     RenderAssets(const RenderAssets&) = delete;
     RenderAssets& operator=(const RenderAssets&) = delete;
     Textures sprites;
-    void drawModel(const Entity& entity, Color tint) const;
+    int drawModel(const Entity& entity, Color tint) const;
     double hitDepth(const Entity& entity, Ray ray) const;
 
 private:
