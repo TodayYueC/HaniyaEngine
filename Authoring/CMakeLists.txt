@@ -1,0 +1,8 @@
+add_library(haniya_authoring STATIC Identity.cpp)
+target_include_directories(haniya_authoring PUBLIC include)
+target_link_libraries(haniya_authoring PUBLIC haniya_base)
+if(BUILD_TESTING)
+  add_executable(IdentityTests ../Tests/Contracts/IdentityTests.cpp)
+  target_link_libraries(IdentityTests PRIVATE haniya_authoring)
+  add_test(NAME Identity COMMAND IdentityTests)
+endif()

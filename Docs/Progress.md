@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D01 候选开发。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D02。**
+
+- **D01 已通过 Windows 工作区验证** [身份索引](Contracts/Identity.md)支持场景与资产、成员键、别名、移动与强弱反向引用。独立 Identity 及完整 31/31 通过。F05 双平台及 F06 双平台基础库 CI 已通过。
 
 - **F06 本地 Windows 已验收** 基础与完整 CI 已分开。空场景播放器三次进程耗时 1084、494、561 ms，峰值 70.6–70.9 MB，无改动构建 3.05 秒，基础 2/2。F04 的 GitHub 双平台作业通过。新版 CI 待远端验证，未批准切换默认实现。
 

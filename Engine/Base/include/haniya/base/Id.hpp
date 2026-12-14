@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <compare>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -12,6 +13,7 @@ class Id {
     Id() = default;
 public:
     bool operator==(const Id&) const = default;
+    auto operator<=>(const Id&) const = default;
     static std::optional<Id> decode(std::string_view s) noexcept {
         if (s.size() != 32) return {};
         Id id;
