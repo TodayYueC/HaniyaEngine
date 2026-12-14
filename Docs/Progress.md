@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D03。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D04。**
+
+- **D03 已通过 Windows 工作区验证** [v1 副本迁移](Contracts/Migration.md)与 v2 读取器已接入。五场景重复迁移、双遍引用、未知组件、非法映射与失败不发布通过。完整 33/33，补充映射检查后重跑 Migration 和单场景 Glide 通过。旧行为暂存 legacyV1。D01、D02 的双平台四项 CI 均通过。
 
 - **D02 已通过 Windows 工作区验证** [组件注册表](Contracts/Schema.md)提供变换、显示和项目自定义字段描述，含默认值、数值范围、覆盖限制和未知负载保留。Identity 与 Schema 2/2，完整 32/32。F06 双平台四项 CI 均通过。
 

@@ -1,0 +1,145 @@
+// v2 wire adapter. The schema and identity index never depend on JSON.
+#include <haniya/authoring/Identity.hpp>
+#include <haniya/schema/Registry.hpp>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+
+namespace {
+using namespace haniya::authoring;
+namespace fs = std::filesystem;
+namespace schema = haniya::schema;
+using Json = nlohmann::json;
+
+void check(bool ok,const std::string& field) {
+    if (!ok) throw std::invalid_argument(field);
+}
+
+template<class Id> Id id(const Json& input,const char* field) {
+    auto value = Id::decode(input.at(field).get<std::string>());
+    check(value.has_value(),std::string("id.invalid: ")+field);
+    return *value;
+}
+
+fs::path local(const fs::path& root,const std::string& name) {
+    const fs::path rel = fs::u8path(name);
+    check(!rel.empty() && !rel.has_root_path(),"invalid path: "+name);
+    for (const auto& part:rel) check(part!=".." && part!=".","invalid path: "+name);
+    const auto file=fs::canonical(root/rel);
+    auto inside=file.lexically_relative(root);
+    check(!inside.empty() && *inside.begin()!=".." && fs::is_regular_file(file),"outside root: "+name);
+    return file;
+}
+
+Json read(const fs::path& path) {
+    std::ifstream stream(path,std::ios::binary);
+    std::vector<std::set<std::string>> keys;
+    return Json::parse(stream,[&](int depth,Json::parse_event_t event,Json& item){
+        using E=Json::parse_event_t;
+        check(depth<256,"document too deep");
+        if (event==E::object_start) keys.emplace_back();
+        if (event==E::key) check(keys.back().insert(item.get<std::string>()).second,"duplicate field");
+        if (event==E::object_end) keys.pop_back();
+        return true;
+    });
+}
+
+void validateComponent(const schema::Registry& registry,IdentityIndex& index,ObjectId owner,
+                       const std::string& key,const Json& record) {
+    const auto* type=registry.find(key);
+    check(record.is_object() && record.at("version").is_number_unsigned() &&
+          record.at("version")>0 && record.at("version")<=std::numeric_limits<unsigned>::max(),
+          key+".version");
+    const auto version=record.at("version").get<unsigned>();
+    if (!type || type->version!=version)
+        throw std::invalid_argument("read-only unknown component: "+key);
+    const auto& data=record.at("data");
+    check(data.is_object(),key+".data");
+    schema::Values values;
+    for (auto& [name,raw]:data.items()) {
+        auto field=std::find_if(type->fields.begin(),type->fields.end(),
+            [&](const auto& f){return f.name==name;});
+        const auto path=key+"."+name;
+        check(field!=type->fields.end(),path);
+        values[name]=std::visit([&](const auto& initial)->schema::Value{
+            using V=std::decay_t<decltype(initial)>;
+            if constexpr (std::is_same_v<V,std::optional<AssetId>>) {
+                if (raw.is_null()) return V{};
+                auto asset=id<AssetId>(data,name.c_str());
+                index.bind({owner,path,asset,Strength::Strong});
+                return V{asset};
+            } else {
+                if constexpr (std::is_same_v<V,double>) check(raw.is_number(),path);
+                if constexpr (std::is_same_v<V,schema::Vec2> || std::is_same_v<V,schema::Vec3> ||
+                              std::is_same_v<V,schema::Vec4>) {
+                    check(raw.is_array() && raw.size()==initial.size(),path);
+                    for (const auto& n:raw) check(n.is_number(),path);
+                }
+                return raw.get<V>();
+            }
+        },field->initial);
+    }
+    registry.resolve(key,version,values);
+}
+
+Json inspect(const fs::path& directory) {
+    const auto root=fs::canonical(directory);
+    auto project=read(local(root,"project.haniya"));
+    check(project.at("version")==2 && project.at("scenes").is_array() &&
+          project.at("assets").is_array(),"invalid project");
+    IdentityIndex index(id<ProjectId>(project,"projectId"));
+    const auto entry=id<SceneId>(project,"entry");
+    const auto registry=schema::builtins();
+    for (const auto& item:project.at("assets")) {
+        const auto path=item.at("path").get<std::string>();
+        index.addAsset(id<AssetId>(item,"id"),path);
+        local(root,path);
+    }
+    Json scenes=Json::array();
+    for (const auto& row:project.at("scenes")) {
+        const auto scene=id<SceneId>(row,"id");
+        index.addScene(scene);
+        auto doc=read(local(root,row.at("path").get<std::string>()));
+        check(doc.at("version")==2 && id<SceneId>(doc,"sceneId")==scene &&
+              doc.at("revision").is_number_unsigned() && doc.at("objects").is_array(),"scene header");
+        std::set<ObjectId> ids;
+        for (const auto& object:doc.at("objects")) {
+            auto key=id<ObjectId>(object,"id");
+            index.addObject(scene,key,object.at("name").get<std::string>());
+            ids.insert(key);
+        }
+        for (const auto& object:doc.at("objects")) {
+            auto key=id<ObjectId>(object,"id");
+            if (!object.at("parent").is_null()) {
+                auto parent=id<ObjectId>(object,"parent");
+                check(parent!=key && ids.contains(parent),key.text()+".parent");
+                index.bind({key,"parent",parent,Strength::Strong});
+            }
+            const auto& components=object.at("components");
+            check(components.is_object(),"components");
+            check(components.contains("engine.Transform2D")!=components.contains("engine.Transform3D"),
+                  key.text()+".transform");
+            for (auto& [name,record]:components.items()) {
+                try { validateComponent(registry,index,key,name,record); }
+                catch (const std::exception& e) {throw std::invalid_argument(key.text()+": "+e.what());}
+            }
+        }
+        scenes.push_back(std::move(doc));
+    }
+    check(index.exists(entry),"missing entry");
+    index.validate();
+    return {{"project",project},{"scenes",scenes}};
+}
+}
+
+int main(int argc,char** argv) try {
+    if (argc!=2) throw std::invalid_argument("usage: haniya_document project-directory");
+    auto result=inspect(argv[1]);
+    std::cout<<Json{{"ok",true},{"result",result}}.dump()<<'\n';
+} catch(const std::exception& error) {
+    std::cout<<Json{{"ok",false},{"error",error.what()}}.dump()<<'\n';
+    return 1;
+}
