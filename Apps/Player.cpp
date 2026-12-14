@@ -1,4 +1,5 @@
 #include "Window.hpp"
+#include "Audio/Playback.hpp"
 #include "Engine/Replay.hpp"
 #include <charconv>
 #include <cstdio>
@@ -32,6 +33,9 @@ int main(int argc, char** argv) try {
     if (playback || verify) tape = InputTape::load(initial,argv[2]);
     RenderAssets assets(initial, file, RenderAssets::Usage::Game);
     Simulation game(initial);
+    std::optional<Playback> audio;
+    if (verify || smoke) (void)SoundBank(initial,file);
+    else audio.emplace(initial,file);
     if (verify) {
         tape.play(game);
         BeginDrawing();
@@ -48,6 +52,7 @@ int main(int argc, char** argv) try {
     do {
         if (IsKeyPressed(KEY_R)) {
             game = Simulation(initial);
+            if (audio) audio->reset();
             if (record) tape.reset();
             if (playback) tape.rewind();
             paused = false;
@@ -58,6 +63,7 @@ int main(int argc, char** argv) try {
             if (!paused) tape.advance(game, GetFrameTime());
             else if (IsKeyPressed(KEY_RIGHT)) tape.play(game,1);
         } else game.advance(smoke ? tickSeconds : GetFrameTime(), keyboard());
+        if (audio) audio->update(game);
         BeginDrawing();
         drawGame(game, assets);
         if (record || playback) {

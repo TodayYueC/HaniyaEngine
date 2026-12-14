@@ -16,6 +16,13 @@ using Vec3 = std::array<float, 3>;
 enum class Body { None, Static, Kinematic };
 enum class Trigger { None, Collect, Finish, Hazard };
 
+struct Cue {
+    std::string path;
+    float gain = 1;
+    float pan = 0;
+};
+using AudioCues = std::array<Cue,4>; // Indexed by Trigger. None is unused.
+
 struct Clip {
     unsigned first = 0, count = 1, ticks = 1;
 };
@@ -67,6 +74,7 @@ struct Scene {
     CameraRig camera{};
     std::string script{};
     std::shared_ptr<const std::string> scriptSource{};
+    AudioCues audio{};
 };
 
 nlohmann::json cameraJson(const CameraRig& camera);

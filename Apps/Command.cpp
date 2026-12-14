@@ -1,4 +1,6 @@
 #include "Window.hpp"
+#include "Audio/Mixer.hpp"
+#include "Tools/AssetManifest.hpp"
 #include "Observation.hpp"
 #include "Engine/Replay.hpp"
 #include "Engine/Document.hpp"
@@ -21,7 +23,7 @@ Json describe() {
         {"version", 1}, {"viewport", {width, height}}, {"tickHz", 60},
         {"commands", {"init scene", "inspect scene", "assets scene", "world scene", "preview scene patch", "apply scene patch",
                       "simulate scene replay", "overlaps scene", "capture scene image.png [replay]",
-                      "observe scene [mask.png|-] [replay]", "profile scene frames [replay]",
+                      "observe scene [mask.png|-] [replay]", "profile scene frames [replay]", "mix scene output.wav replay",
                       "pick scene x y [replay]", "bind scene replay output.json", "bench scene ticks", "edit scene"}},
         {"playback","Append --tick N to simulate, observe, capture, profile or pick with a replay to stop at tick N. Tick 0 is the initial scene."},
         {"observation", "GPU scene IDs before HUD. Bounds [left,top,width,height], sample [x,y]. Black is background. '-' skips mask export."},
@@ -35,7 +37,8 @@ Json describe() {
         {"coordinates", "3D: Y up; 2D: pixel center from top left; size: full extents; velocity: units/s"},
         {"scene", Json::parse(R"({"version":1,"revision":0,"entities":[{"id":"player","kind":"disc","position":[120,80,0],"size":[24,24,1],"color":"#67D9CE"}]})")},
         {"patch", Json::parse(R"({"revision":0,"ops":[{"op":"set","id":"player","changes":{"velocity":[50,0,0]}}]})")},
-        {"operations", {"add: entity", "remove: id", "set: id, changes", "camera: changes", "script: path or null"}},
+        {"operations", {"add: entity", "remove: id", "set: id, changes", "camera: changes", "script: path or null","audio: changes"}},
+        {"audio","collect, finish and hazard cues: path (mono 48 kHz PCM16 .wav), gain [0,1], pan [-1,1]. null removes a cue."},
         {"script", "Scene-relative .lua returning function(tick,dt,right,forward,collected). API: position(id), velocity(id,x,y,z), tint(id,r,g,b), metric(name,value), math. Optional return right,forward."},
         {"camera",cameraJson(CameraRig{})},
         {"cameraHelp","perspective fov 1..175 degrees, orthographic span 0.001..1000000 vertical units. With follow set, position and target are offsets from a 3D entity."},
@@ -129,7 +132,7 @@ Json run(int argc, char** argv) {
         argc -= 2;
     }
     const bool hasReplay = (cmd == "simulate" && argc == 4) ||
-        ((cmd == "profile" || cmd == "observe" || cmd == "capture") && argc == 5) ||
+        ((cmd == "profile" || cmd == "observe" || cmd == "capture" || cmd == "mix") && argc == 5) ||
         (cmd == "pick" && argc == 6);
     if (requested && !hasReplay) throw std::invalid_argument("--tick requires a replay");
     InputTape tape;
@@ -137,6 +140,13 @@ Json run(int argc, char** argv) {
     if (requested && *requested > tape.size()) throw std::invalid_argument("tick past replay end");
     Simulation sim(std::move(scene));
     if (hasReplay) tape.play(sim, requested.value_or(tape.size()));
+    if (cmd == "mix" && argc == 5) {
+        SoundBank bank(sim.world(),path);
+        auto report = mixToWave(bank,sim.objectives().events(),sim.ticks(),argv[3]);
+        report["ticks"] = sim.ticks();
+        report["game"] = gameState(sim);
+        return report;
+    }
     if (cmd == "bench" && argc == 4) return benchmark(sim, integer(argv[3], 36001));
     if (cmd == "profile" && (argc == 4 || argc == 5)) {
         const int frames = integer(argv[3], 1001);

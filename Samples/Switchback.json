@@ -1,5 +1,10 @@
 {
   "version":1, "revision":0,
+  "audio":{
+    "collect":{"path":"Sounds/spark.wav","gain":0.6,"pan":-0.2},
+    "finish":{"path":"Sounds/clear.wav","gain":0.8},
+    "hazard":{"path":"Sounds/retry.wav","gain":0.7,"pan":0.2}
+  },
   "entities":[
     {"id":"floor","kind":"rect","position":[480,270,0],"size":[960,540,1],"color":"#121C32"},
     {"id":"track","kind":"rect","position":[480,270,0],"size":[816,400,1],"color":"#203653"},

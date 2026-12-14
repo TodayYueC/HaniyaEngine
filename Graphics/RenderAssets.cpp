@@ -83,8 +83,7 @@ void upload(Mesh& mesh, const Geometry& source, Textures::Usage usage) {
 }
 }
 
-nlohmann::json inspectAssets(const Scene& scene, const fs::path& sceneFile) {
-    auto textures = inspectTextures(scene, sceneFile);
+nlohmann::json inspectModels(const Scene& scene, const fs::path& sceneFile) {
     auto models = nlohmann::json::array();
     const auto root = fs::canonical(fs::absolute(sceneFile).parent_path());
     std::map<std::string, std::vector<std::string>> references;
@@ -95,13 +94,7 @@ nlohmann::json inspectAssets(const Scene& scene, const fs::path& sceneFile) {
         models.push_back({{"path",path}, {"entities",ids}, {"sourceSize",geometry.sourceSize},
                           {"triangles",geometry.vertices.size()/3}});
     }
-    auto scripts = nlohmann::json::array();
-    if (!scene.script.empty()) {
-        if (!scene.scriptSource) throw std::invalid_argument("unresolved script: " + scene.script);
-        scripts.push_back({{"path",scene.script},{"bytes",scene.scriptSource->size()}});
-    }
-    return {{"revision",scene.revision},{"textures",std::move(textures)},{"models",std::move(models)},
-            {"scripts",std::move(scripts)}};
+    return models;
 }
 
 RenderAssets::RenderAssets(const Scene& scene, const fs::path& sceneFile, Usage usage)

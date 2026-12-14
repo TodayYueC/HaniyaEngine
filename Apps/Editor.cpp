@@ -1,4 +1,5 @@
 #include "Window.hpp"
+#include "Audio/Playback.hpp"
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -40,6 +41,7 @@ void edit(const std::filesystem::path& file) {
     RenderAssets assets(current, file, RenderAssets::Usage::Editor);
     History undo, redo;
     std::optional<Simulation> play;
+    std::optional<Playback> audio;
     std::string selected, status = "Ready";
     auto transact = [&](const nlohmann::json& op) {
         auto next = haniya::apply(current, {{"revision",current.revision},
@@ -57,19 +59,31 @@ void edit(const std::filesystem::path& file) {
     };
     while (!WindowShouldClose()) {
         if (IsKeyPressed(KEY_SPACE)) {
-            if (play) play.reset();
+            if (play) {
+                audio.reset();
+                play.reset();
+            }
             else {
                 try {
                     loadScript(current,file);
                     play.emplace(current);
-                } catch (const std::exception& error) { status = error.what(); }
+                    audio.emplace(current,file);
+                } catch (const std::exception& error) {
+                    play.reset();
+                    status = error.what();
+                }
             }
         }
         if (play) {
             try {
-                if (IsKeyPressed(KEY_R)) play.emplace(current);
+                if (IsKeyPressed(KEY_R)) {
+                    audio->reset();
+                    play.emplace(current);
+                }
                 play->advance(GetFrameTime(), keyboard());
+                audio->update(*play);
             } catch (const std::exception& error) {
+                audio.reset();
                 play.reset();
                 status = error.what();
             }

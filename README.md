@@ -153,6 +153,31 @@ haniya pick Samples/Switchback.json 800 132 Samples/Switchback.replay.json
 `Switchback.replay.json` 在第 429 步通关，`Switchback.loss.json` 在第 276 步触发 `red3`。
 两者可用于检查 Agent 是否真正验证关卡结果，而不只是验证最终位置。
 
+## 事件音效与离线混音
+
+Switchback 的 `audio` 顶层配置将 `collect`、`finish` 和 `hazard` 分别绑定到
+收集、通关与失败音效。资产路径相对场景，限 48 kHz、单声道、16 位整数 PCM WAV，
+每个文件最多 10 秒、2 MiB。`gain` 为 0–1（默认 1），`pan` 为 -1 左到 +1 右
+（默认 0，等功率声像）。使用 `audio` 补丁替换指定事件的整个音效配置，`null` 解除绑定：
+
+```json
+{"revision":0,"ops":[{"op":"audio","changes":{"collect":{"path":"Sounds/spark.wav","gain":0.6,"pan":-0.2},"hazard":null}}]}
+```
+
+同一路径只解码一次，最多同时混合 32 个声音，超出的新声音丢弃。
+播放器和编辑器预览按模拟步推送立体声，设备初始化失败时继续静音运行。
+下面的命令无需窗口或声卡，输出新文件，已有路径不会覆盖：
+
+```sh
+haniya mix Samples/Switchback.json win.wav Samples/Switchback.replay.json
+haniya mix Samples/Switchback.json loss.wav Samples/Switchback.loss.json
+```
+
+离线输出和模拟一样长，支持 `--tick N` 截断；结束后的余音不写入文件。
+第 N 步事件从第 `(N-1)*800` 个采样帧开始（从 0 计数）。JSON 返回 `peak`
+（PCM 绝对峰值）、`clippedSamples`（越界通道采样数）和 `droppedVoices`。
+`python Tools/MakeSounds.py` 可重新生成示例音效。目前不支持流式音乐与 3D 空间音频。
+
 ## Lua 玩法脚本
 
 运行 `player Samples/Glide.json`。冰面滑行示例通过 [Glide.lua](Samples/Scripts/Glide.lua)

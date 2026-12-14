@@ -1,4 +1,4 @@
-#include "Graphics/RenderAssets.hpp"
+#include "AssetManifest.hpp"
 #include "Engine/AssetPath.hpp"
 #include <cstdio>
 #include <filesystem>
@@ -21,11 +21,10 @@ int main(int argc, char** argv) try {
         fs::create_directories(dest.parent_path());
         fs::copy_file(source, dest, fs::copy_options::overwrite_existing);
     };
-    for (const auto& asset : assets.at("textures")) copy(asset);
-    for (const auto& asset : assets.at("models")) copy(asset);
-    for (const auto& asset : assets.at("scripts")) copy(asset);
-    std::printf("Packed %zu textures, %zu models and %zu scripts\n", assets.at("textures").size(),
-                assets.at("models").size(), assets.at("scripts").size());
+    for (auto group : {"textures","models","scripts","sounds"}) {
+        for (const auto& asset : assets.at(group)) copy(asset);
+        std::printf("Packed %zu %s\n",assets.at(group).size(),group);
+    }
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "Asset pack failed: %s\n", error.what());

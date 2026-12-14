@@ -143,6 +143,32 @@ void validateReference(const std::string& name, const std::string& where, const 
                 where + " contains invalid path component");
 }
 
+constexpr std::array cueNames{"none","collect","finish","hazard"};
+
+void updateCues(AudioCues& cues, const Json& value) {
+    fields(value,"audio",{"collect","finish","hazard"});
+    for (std::size_t i = 1; i < cues.size(); ++i) {
+        const auto key = cueNames[i];
+        if (!value.contains(key)) continue;
+        const auto& entry = value.at(key);
+        auto& cue = cues[i];
+        cue = {};
+        if (entry.is_null()) continue;
+        const auto where = std::string("audio.") + key;
+        fields(entry,where,{"path","gain","pan"});
+        cue.path = text(entry,"path",where);
+        validateReference(cue.path,where+".path",".wav");
+        for (auto prop : {"gain","pan"}) {
+            if (!entry.contains(prop)) continue;
+            const auto& n = entry.at(prop);
+            const bool gain = std::string_view(prop) == "gain";
+            require(n.is_number() && n.get<double>() >= (gain ? 0 : -1) && n.get<double>() <= 1,
+                    where + "." + prop + " out of range");
+            (gain ? cue.gain : cue.pan) = n.get<float>();
+        }
+    }
+}
+
 Entity entity(const Json& value, const std::string& where) {
     fields(value, where, {"id", "kind", "position", "size", "velocity", "color", "body", "parent", "trigger", "texture", "model", "animation"});
     Entity e;
@@ -303,7 +329,7 @@ Json cameraJson(const CameraRig& rig) {
 }
 
 Scene parseScene(const Json& document) {
-    fields(document, "scene", {"version", "revision", "entities", "camera", "script"});
+    fields(document, "scene", {"version", "revision", "entities", "camera", "script", "audio"});
     require(integer(document, "version", "scene") == 1, "unsupported scene version");
     Scene result;
     if (document.contains("script") && !document.at("script").is_null()) {
@@ -311,6 +337,7 @@ Scene parseScene(const Json& document) {
         validateReference(result.script,"scene.script",".lua");
     }
     if (document.contains("camera")) result.camera = parseCamera(document.at("camera"));
+    if (document.contains("audio")) updateCues(result.audio,document.at("audio"));
     result.revision = integer(document, "revision", "scene");
     const auto& items = field(document, "entities", "scene");
     require(items.is_array(), "scene.entities must be an array");
@@ -340,6 +367,15 @@ Json serialize(const Scene& scene) {
         validateReference(scene.script,"scene.script",".lua");
         result["script"] = scene.script;
     }
+    for (std::size_t i = 1; i < scene.audio.size(); ++i) {
+        const auto& cue = scene.audio[i];
+        if (!cue.path.empty())
+            result["audio"][cueNames[i]] = {{"path",cue.path},{"gain",cue.gain},{"pan",cue.pan}};
+    }
+    if (result.contains("audio")) {
+        AudioCues checked;
+        updateCues(checked,result.at("audio"));
+    }
     return result;
 }
 
@@ -364,6 +400,13 @@ Scene apply(const Scene& scene, const Json& patch) {
         const auto& op = ops[i];
         const auto where = "ops[" + std::to_string(i) + "]";
         const auto action = text(op, "op", where);
+        if (action == "audio") {
+            fields(op,where,{"op","changes"});
+            const auto& changes = field(op,"changes",where);
+            require(!changes.empty(),where + ": empty audio changes");
+            updateCues(result.audio,changes);
+            continue;
+        }
         if (action == "script") {
             fields(op,where,{"op","path"});
             result.script = field(op,"path",where).is_null() ? "" : text(op,"path",where);
