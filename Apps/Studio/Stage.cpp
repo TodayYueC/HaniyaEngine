@@ -9,12 +9,12 @@ namespace haniya::studio {
 namespace {
 namespace ig = ImGui;
 using ui::words;
-constexpr ImU32 paper = IM_COL32(246,246,243,255);
-constexpr ImU32 ink = IM_COL32(30,31,33,255);
-constexpr ImU32 quiet = IM_COL32(98,101,104,255);
-constexpr ImU32 wash = IM_COL32(228,229,225,255);
-constexpr ImU32 rule = IM_COL32(208,210,206,255);
-constexpr ImU32 gold = IM_COL32(212,127,45,255);
+constexpr ImU32 paper = IM_COL32(25,26,30,255);
+constexpr ImU32 ink = IM_COL32(239,239,235,255);
+constexpr ImU32 quiet = IM_COL32(176,180,191,255);
+constexpr ImU32 wash = IM_COL32(47,49,56,255);
+constexpr ImU32 rule = IM_COL32(78,81,88,255);
+constexpr ImU32 gold = IM_COL32(255,191,136,255);
 constexpr float top = 58, foot = 62;
 enum class Mark { None, Scenes, Start, Pause, Stop, Add, Layout, Note, Back, Turn, Copy, Bin, Smaller, Bigger };
 
@@ -69,7 +69,7 @@ bool button(const char* id, float x, float y, float w, Mark glyph, const char* l
     const bool over = ig::IsItemHovered();
     if (over) ig::SetMouseCursor(ImGuiMouseCursor_Hand);
     if (primary || over || ig::IsItemActive())
-        d->AddRectFilled({x,y-16},{x+w,y+16},primary ? (over ? IM_COL32(61,64,68,255) : ink) : wash,primary ? 16.f : 6.f);
+        d->AddRectFilled({x,y-16},{x+w,y+16},primary ? (over ? gold : ink) : wash,primary ? 16.f : 6.f);
     const auto fg = primary ? paper : ink;
     const auto size = ig::CalcTextSize(label);
     const float gap = glyph == Mark::None ? 0.f : size.x ? 24.f : 16.f;
@@ -146,6 +146,27 @@ void Panels::stage(const Session& s, Texture2D image, const Gizmo& gizmo, std::u
     ig::PopStyleColor();
     ig::PopStyleVar(2);
     auto* d = ig::GetWindowDrawList();
+    view = ViewArea::fit({18,top},{w-36,h-top-foot});
+    const auto p = view.origin;
+    const ImVec2 end{p.x+view.size.x,p.y+view.size.y};
+    auto toast = [&] {
+        if (ig::GetTime() >= expiry_) return;
+        const float length = std::min(w-100,ig::CalcTextSize(notice_.c_str()).x);
+        d->AddRectFilled({(w-length)/2-14,top+12},{(w+length)/2+14,top+48},paper,5);
+        d->PushClipRect({(w-length)/2,top+12},{(w+length)/2,top+48},true);
+        label((w-length)/2,top+30,noticeError_?ui::red:ink,notice_.c_str());
+        d->PopClipRect();
+    };
+    if (annotation.active()) {
+        label(24,29,ink,words("给外部 Agent 写意见","Feedback for external agent"));
+        label(w-160,29,quiet,words("Esc 取消","Esc to cancel"));
+        d->AddImageRounded(ImTextureID(image.id),p,end,{0,1},{1,0},IM_COL32_WHITE,7);
+        issue(annotation.draw(view,s));
+        toast();
+        blocked = true;
+        ig::End();
+        return;
+    }
     const bool reviewMode = reviewing() && !playing_;
     const float bottom = h-foot*.5f;
     const bool edit = !playing_ && !reviewing();
@@ -169,6 +190,9 @@ void Panels::stage(const Session& s, Texture2D image, const Gizmo& gizmo, std::u
         issue(browser_.openMenu());
         ig::EndPopup();
     }
+    if (edit && !handoff.empty() && button("##recopy",w*.5f+80,29,156,Mark::Copy,
+            words("重新复制任务","Copy request")))
+        ig::SetClipboardText(handoff.c_str());
     if (edit && (s.canUndo() || s.canRedo())) {
         float x = titleWidth+30;
         for (bool undo : {true,false}) {
@@ -189,9 +213,6 @@ void Panels::stage(const Session& s, Texture2D image, const Gizmo& gizmo, std::u
     }
     if (button("##mode",w-148,29,132,Mark::Layout,words("专业模式","Pro layout"),false,"F9")) issue({Op::Mode});
 
-    view = ViewArea::fit({18,top},{w-36,h-top-foot});
-    const auto p = view.origin;
-    const ImVec2 end{p.x+view.size.x,p.y+view.size.y};
     const float x = std::clamp(p.x,24.f,60.f);
     const float right = w-x;
     bool draggingCanvas = false;
@@ -215,15 +236,19 @@ void Panels::stage(const Session& s, Texture2D image, const Gizmo& gizmo, std::u
             d->AddImageRounded(ImTextureID(beforeImage.id),p,end,{0,1},{1,0},IM_COL32_WHITE,7);
             d->PopClipRect();
             const float mid = (p.y+end.y)/2;
-            d->AddLine({line,p.y},{line,end.y},paper,1.5f);
-            d->AddRectFilled({line-6,mid-21},{line+6,mid+21},paper,6);
-            d->AddLine({line,mid-9},{line,mid+9},quiet,1.5f);
+            d->AddLine({line,p.y},{line,end.y},ink,1.5f);
+            d->AddRectFilled({line-6,mid-21},{line+6,mid+21},ink,6);
+            d->AddLine({line,mid-9},{line,mid+9},paper,1.5f);
         } else if (edit && view.hovered) ig::SetMouseCursor(ImGuiMouseCursor_Hand);
     }
     if (reviewMode) {
-        label(x,bottom,quiet,words("左边是原图，拖动分界线对比修改","Original on left. Drag the divider to compare."));
-        if (button("##reject",right-214,bottom,88,Mark::None,words("还原","Revert"))) issue({Op::Reject});
-        if (button("##keep",right-118,bottom,118,Mark::None,words("保留修改","Keep edits"),true)) issue({Op::Keep});
+        const char* caption = assetsOnly() ?
+            words("外部已更新资源。左侧为缓存，仅供对比","Asset files changed. Cached version on left.") : external() ?
+            words("左侧为本地版本，右侧为外部已保存的版本","Local on left. External version already on disk on right.") :
+            words("左边是原图，右边是待确认的提案","Original on left. Unsaved proposal on right.");
+        label(x,bottom,quiet,caption);
+        if (!assetsOnly() && button("##reject",right-275,bottom,145,Mark::None,external()?words("用本地版继续","Use local copy"):words("还原","Revert"))) issue({Op::Reject});
+        if (button("##keep",right-124,bottom,124,Mark::None,external()?words("采用磁盘版","Use disk"):words("保留修改","Keep edits"),true)) issue({Op::Keep});
     } else if (selectedItem) {
         const auto& e = *selectedItem;
         const float unit = e.flat()?4.f:.1f;
@@ -274,10 +299,12 @@ void Panels::stage(const Session& s, Texture2D image, const Gizmo& gizmo, std::u
         }
         if (button("##copy",left+(wide?278:191),bottom,wide?80.f:40.f,Mark::Copy,wide?words("复制","Copy"):"",false,words("复制","Duplicate"))) issue({Op::Clone});
         if (button("##delete",left+(wide?362:237),bottom,wide?80.f:40.f,Mark::Bin,wide?words("删除","Delete"):"",false,words("删除","Delete"))) issue({Op::Delete});
-        if (button("##feedback",left+(wide?451:293),bottom,112,Mark::Note,words("写意见","Note"))) ig::OpenPopup("##note");
+        if (button("##feedback",left+(wide?451:293),bottom,135,Mark::Note,words("圈选写意见","Annotate"))) annotation.begin();
         if (button("##done",right-80,bottom,80,Mark::None,words("完成","Done"),true)) issue({Op::Select});
     } else if (playing_ && !demo) {
         label(x,bottom,quiet,words("用 W A S D 移动，按 R 重新开始","W A S D to move    R to restart"));
+        if (!reviewing() && button("##feedback",right-246,bottom,135,Mark::Note,words("圈选写意见","Annotate")))
+            annotation.begin();
         if (button("##pause",right-105,bottom,105,paused_?Mark::Start:Mark::Pause,
                    paused_?words("继续","Resume"):words("暂停","Pause"))) issue({Op::Pause});
     } else {
@@ -287,7 +314,7 @@ void Panels::stage(const Session& s, Texture2D image, const Gizmo& gizmo, std::u
                        paused_?words("继续","Resume"):words("暂停","Pause")))
                 issue({demo && tick < demoLength ? Op::Pause : Op::Demo});
             const auto t = demo ? tick : 0;
-            const float from = x+114, to = right-305;
+            const float from = x+114, to = right-350;
             ig::SetCursorScreenPos({from,bottom-13});
             ig::InvisibleButton("##scrub",{to-from,26});
             if (ig::IsItemHovered()) ig::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -302,9 +329,11 @@ void Panels::stage(const Session& s, Texture2D image, const Gizmo& gizmo, std::u
             label(to+17,bottom,quiet,(timecode(t)+" / "+timecode(demoLength)).c_str());
         } else label(x,bottom,quiet,words("点选画面中的物件，直接拖动或修改","Select an object to move or edit it"));
         if (demo) {
+            if (button("##feedback",right-246,bottom,135,Mark::Note,words("圈选写意见","Annotate")))
+                annotation.begin();
             if (button("##enddemo",right-111,bottom,111,Mark::Stop,words("结束演示","End demo"))) issue({Op::Play});
         } else {
-            if (button("##add",right-204,bottom,94,Mark::Add,words("添加","Add"))) ig::OpenPopup("##create");
+            if (button("##add",right-232,bottom,94,Mark::Add,words("添加","Add"))) ig::OpenPopup("##create");
             if (ig::BeginPopup("##create")) {
                 if (ig::MenuItem(words("方块","Box"))) issue({Op::Create,"box"});
                 if (ig::MenuItem(words("球体","Sphere"))) issue({Op::Create,"sphere"});
@@ -312,30 +341,10 @@ void Panels::stage(const Session& s, Texture2D image, const Gizmo& gizmo, std::u
                 if (ig::MenuItem(words("圆形","Disc"))) issue({Op::Create,"disc"});
                 ig::EndPopup();
             }
-            if (button("##feedback",right-109,bottom,109,Mark::Note,words("写意见","Note"))) ig::OpenPopup("##note");
+            if (button("##feedback",right-138,bottom,138,Mark::Note,words("圈选写意见","Annotate"))) annotation.begin();
         }
     }
-    if (ig::BeginPopup("##note")) {
-        ig::TextUnformatted(words("希望怎么改？","What would you change?"));
-        if (ig::IsWindowAppearing()) ig::SetKeyboardFocusHere();
-        ig::InputTextMultiline("##message",note_,sizeof note_,{350,82});
-        ig::TextDisabled("%s",words("复制后粘贴给 AI，不会自动发送。","Copy to your agent. Nothing is sent."));
-        ig::BeginDisabled(!*note_);
-        if (ig::Button(words("复制给 AI","Copy for AI"))) {
-            issue({Op::CopyNote,note_});
-            note_[0]=0;
-            ig::CloseCurrentPopup();
-        }
-        ig::EndDisabled();
-        ig::EndPopup();
-    }
-    if (ig::GetTime() < expiry_) {
-        const float length = std::min(w-100,ig::CalcTextSize(notice_.c_str()).x);
-        d->AddRectFilled({(w-length)/2-14,top+12},{(w+length)/2+14,top+48},ink,5);
-        d->PushClipRect({(w-length)/2,top+12},{(w+length)/2,top+48},true);
-        label((w-length)/2,top+30,noticeError_?ui::red:paper,notice_.c_str());
-        d->PopClipRect();
-    }
+    toast();
     ig::End();
     blocked = closing || ig::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopup) || io.WantTextInput ||
               (ig::IsAnyItemActive() && !draggingCanvas);

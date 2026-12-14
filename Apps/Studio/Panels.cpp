@@ -131,19 +131,20 @@ void Panels::createMenu() {
 void Panels::toolbar(const Session& s, Gizmo& gizmo) {
     if (reviewing() && !playing_) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::accent),"Review   /   %zu changes",proposal.at("changes").size());
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::accent),"%s   /   %zu changes",
+                           external()?"Disk change":"Review",proposal.at("changes").size());
         same(18);
         ImGui::Button("Hold for original");
         original = ImGui::IsItemActive();
         same(8);
-        if (ImGui::Button("Keep edits")) issue({Op::Keep});
-        ui::hint("Keep as a single undoable edit without saving");
+        if (ImGui::Button(external()?"Use disk":"Keep edits")) issue({Op::Keep});
+        ui::hint(external()?"Use the version already on disk":"Keep as a single undoable edit without saving");
         same(6);
-        if (ImGui::Button("Reject")) issue({Op::Reject});
+        if (!assetsOnly() && ImGui::Button(external()?"Use local":"Reject")) issue({Op::Reject});
         same(15);
         if (ui::tool(Icon::Play,"Test proposal",false,true,ui::green)) issue({Op::Play});
         same(6);
-        ImGui::TextDisabled("%s",original ? "Original scene" : "Preview only    /    Scene file unchanged");
+        ImGui::TextDisabled("%s",original ? "Original scene" : external() ? "Already on disk" : "Preview only    /    Scene file unchanged");
         return;
     }
     const bool edit = !playing_ && !gizmo.active();
@@ -364,6 +365,10 @@ Action Panels::draw(const Session& s, Texture2D image, Gizmo& gizmo, bool play, 
             if (ImGui::MenuItem(ui::words("简洁模式","Simple layout"),"F9")) issue({Op::Mode});
             layout.menu();
             ImGui::EndMenu();
+        }
+        if (ImGui::MenuItem(ui::words("圈选写意见","Annotate"),nullptr,false,editing)) {
+            layout.professional=false;
+            annotation.begin();
         }
         ImGui::SameLine(io.DisplaySize.x-std::min(io.DisplaySize.x*.4f,ImGui::CalcTextSize(name_.c_str()).x+36));
         ImGui::TextDisabled("%s%s",name_.c_str(),s.dirty()?" *":"");

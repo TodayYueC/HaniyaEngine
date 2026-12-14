@@ -1,5 +1,6 @@
 #pragma once
 #include "Browser.hpp"
+#include "Annotation.hpp"
 #include "Inspector.hpp"
 #include "Gizmo.hpp"
 #include "Layout.hpp"
@@ -28,6 +29,10 @@ public:
     bool snap = false, handles = true, blocked = false, flat = false;
     std::string status;
     nlohmann::json proposal;
+    Annotation annotation;
+    std::string handoff;
+    bool external() const { return reviewing() && proposal.value("external",false); }
+    bool assetsOnly() const { return reviewing() && proposal.value("assetsOnly",false); }
     bool original = false;
     bool demo = false;
     std::size_t demoLength = 0;
@@ -49,7 +54,6 @@ private:
     bool refresh_ = false;
     float zoom_ = 1;
     float split_ = .5f;
-    char note_[1536]{};
     std::string notice_;
     double expiry_ = 0;
     bool noticeError_ = false;

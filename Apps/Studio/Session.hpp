@@ -32,7 +32,12 @@ public:
     void redo();
     // Run an external edit proposal in a private history, then expose the
     // resulting changes as one undoable edit. Never writes the scene file.
-    nlohmann::json rehearse(const nlohmann::json& request);
+    nlohmann::json rehearse(const nlohmann::json& request, const Scene* base = nullptr);
+    // Stage a disk revision without writing it. Undo restores the local snapshot.
+    nlohmann::json receiveDisk(Scene incoming);
+    nlohmann::json compareSnapshot(Scene original);
+    bool isDiskSnapshot(const Scene& scene) const;
+    Scene previousView() const;
     void save();
 private:
     struct Snapshot {
@@ -47,6 +52,7 @@ private:
     void prepare(const Scene& next) const;
     std::string uniqueId(const std::string& base) const;
     std::filesystem::path file_;
+    std::shared_ptr<const std::string> diskContent_;
     Snapshot current_;
     Scene view_;
     std::optional<std::size_t> selectedIndex_;

@@ -490,13 +490,17 @@ Scene load(const fs::path& path) {
     return scene;
 }
 
-void save(const fs::path& path, const Scene& scene, std::optional<std::uint64_t> expected) {
+void save(const fs::path& path, const Scene& scene, std::optional<std::uint64_t> expected,
+          std::string_view expectedContent) {
     require(path.has_filename(), "missing scene filename");
     if (expected) require(scene.revision > *expected, "new scene revision must advance");
     const auto bytes = serialize(scene).dump(2) + "\n";
     WriteLock lock(path);
     if (expected) {
-        if (parseScene(readDocument(path)).revision != *expected) throw std::runtime_error("save revision conflict");
+        const auto disk = parseScene(readDocument(path));
+        if (disk.revision != *expected) throw std::runtime_error("save revision conflict");
+        if (!expectedContent.empty() && serialize(disk).dump() != expectedContent)
+            throw std::runtime_error("save content conflict: scene changed outside the editor");
     } else if (fs::exists(path)) {
         throw std::runtime_error("scene already exists");
     }

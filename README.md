@@ -42,8 +42,9 @@ Windows 双击 `build\Release\HaniyaEngine.exe`，Linux 运行 `./build/HaniyaEn
   不会自动写盘。未选中时点“添加”创建物件。改动后左上可撤销或重做，右上保存。
 - 同目录存在同名 `.replay.json` 时可点“看演示”，拖动进度条到任意时刻，再点“接着玩”接管。
   “试玩”从头开始，WASD 移动。无演示文件时仍可编辑和试玩。
-- “写意见”把文字、场景、相机及选中对象信息复制到剪贴板，供你交给 AI，不上传。
-  修改提案默认以可拖动的左右对照展示，左侧原图、右侧修改后；保留后仍需保存。
+- “圈选写意见”支持在编辑、演示或试玩画面中画圈。输入说明，点“复制意见”，粘贴给
+  能读取本机任务目录的 Codex 等外部 Agent。引擎不会联网发送。Agent 写回 `proposal.json`
+  后，编辑器空闲时自动进入左右对照，保留后仍需保存。详见[外部协作协议](Docs/AgentFeedback.md)。
 - F9 或右上角按钮切换简洁 / 专业模式，保持选择之外的编辑历史。默认记住上次模式。
   可用 `haniya edit Samples/Valley.json --simple` 或 `--pro` 指定模式。
 
@@ -76,8 +77,9 @@ Windows 双击 `build\Release\HaniyaEngine.exe`，Linux 运行 `./build/HaniyaEn
 - Space 或 Play 进入或退出预览副本，WASD 控制 `player`，R 重开，F6 暂停，F7 单步。
   预览期间属性面板显示编辑数据，停止预览后才可修改。
 
-保存使用磁盘 revision 检查；外部文本工具修改时也应递增 revision。
-遇到冲突不会覆盖文件，目前需手工合并并重新打开。
+编辑器空闲时检查当前场景文件和引用的 PNG/GLB 变化。直接写盘的改动会标明来源，
+可选择采用磁盘版或回到本地场景继续编辑。保存同时检查 revision 与原始场景内容；
+外部文本工具仍应递增 revision。资源缓存对照不等于源文件备份。
 
 ## Agent 接口
 

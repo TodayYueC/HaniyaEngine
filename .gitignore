@@ -1,3 +1,6 @@
+# Local scene feedback (screenshots, snapshots and Agent replies)
+**/.haniya/feedback/
+
 # Local agent instructions and tooling
 AGENTS.md
 AI/

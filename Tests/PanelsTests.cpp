@@ -92,6 +92,31 @@ int main(int argc, char** argv) try {
         CHECK(ui.panels.view.hovered && !ui.panels.blocked);
         io.AddMouseButtonEvent(0,false);
         ui.frame();
+        ui.session.select("");
+        ui.click(canvasW-90,canvasH-31);
+        CHECK(ui.panels.annotation.active());
+        ui.settle();
+        auto pointer = [&](float x, float y) {
+            io.AddMousePosEvent(area.origin.x+x*area.size.x/width,area.origin.y+y*area.size.y/height);
+            ui.frame();
+        };
+        pointer(395,90);
+        io.AddMouseButtonEvent(0,true);
+        ui.frame();
+        pointer(480,90);
+        pointer(480,130);
+        pointer(395,130);
+        io.AddMouseButtonEvent(0,false);
+        ui.settle();
+        CHECK(ui.panels.blocked);
+        io.AddInputCharactersUTF8("Blue roof only");
+        ui.settle();
+        auto note = ui.click(canvasW/2+448,canvasH-30);
+        CHECK(note.op==Op::CopyNote && note.value=="Blue roof only");
+        CHECK(note.changes.at("polygon").size()==4);
+        CHECK(std::abs(note.changes["polygon"][0][0].get<int>()-395)<=1);
+        ui.panels.annotation.sent();
+        CHECK(!ui.panels.annotation.active());
     }
     {
         TestUI ui(argv[1]);

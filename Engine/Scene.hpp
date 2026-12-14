@@ -87,6 +87,7 @@ Scene load(const std::filesystem::path& path);
 // Create only, or replace an existing matching revision with a newer one.
 // Writers coordinate through a persistent sibling .lock file.
 void save(const std::filesystem::path& path, const Scene& scene,
-          std::optional<std::uint64_t> expected = std::nullopt);
+          std::optional<std::uint64_t> expected = std::nullopt,
+          std::string_view expectedContent = {});
 
 } // namespace haniya

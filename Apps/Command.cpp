@@ -3,9 +3,12 @@
 #include "Audio/Mixer.hpp"
 #include "Tools/AssetManifest.hpp"
 #include "Studio/Session.hpp"
+#include "Studio/Feedback.hpp"
+#include "Studio/Inbox.hpp"
 #include "Observation.hpp"
 #include "Engine/Replay.hpp"
 #include "Engine/Document.hpp"
+#include "Engine/AssetPath.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <charconv>
@@ -32,6 +35,10 @@ Json describe() {
                       "editor-shot scene screenshot.png --demo tick",
                       "editor-shot scene screenshot.png selectedId [move|size|rotate]",
                       "session scene actions.json [--save]", "edit scene --review actions.json",
+                      "feedback scene note.json [new-directory]", "inbox scene",
+                      "editor-shot scene screenshot.png --note note.json",
+                      "diff scene before.scene.json", "edit scene --before before.scene.json",
+                      "editor-shot scene screenshot.png --before before.scene.json",
                       "check scene suite.json [--proposal actions.json [--save]]",
                       "editor-shot scene screenshot.png --review actions.json"}},
         {"checks",checkHelp()},
@@ -39,9 +46,11 @@ Json describe() {
                     {"actions",{"select: id","create: kind","duplicate","delete","set: changes","camera: changes",
                                 "reparent: parent or null","inspect","undo","redo"}},
                     {"example",Json::parse(R"({"revision":0,"actions":[{"op":"select","id":"player"},{"op":"duplicate"},{"op":"inspect"}]})")}}},
-        {"display",{{"desktop",{"edit"}},{"hiddenGraphics",{"capture","profile","pick","observe","editor-shot"}},
+        {"feedback",{{"note",Json::parse(R"({"text":"Adjust the roof","polygon":[[389,90],[482,90],[482,142],[389,142]]})")},
+                     {"reply","Write proposal.json beside request.json. Never edit the source scene without explicit permission."}}},
+        {"display",{{"desktop",{"edit"}},{"hiddenGraphics",{"capture","profile","pick","observe","editor-shot","feedback"}},
                     {"check","no window unless a pixels assertion is requested"},
-                    {"noWindow",{"session","preview","apply","inspect","simulate","world","assets","mix","overlaps","bench","bind","init"}}}},
+                    {"noWindow",{"session","inbox","diff","preview","apply","inspect","simulate","world","assets","mix","overlaps","bench","bind","init"}}}},
         {"export", {{"build","python Tools/Export.py build scene.json game.zip [--replay route.json]"},
                     {"verify","python Tools/Export.py verify game.zip"}}},
         {"playback","Append --tick N to simulate, observe, capture, profile or pick with a replay to stop at tick N. Tick 0 is the initial scene."},
@@ -111,6 +120,7 @@ Json run(int argc, char** argv) {
     if (cmd == "describe" && argc <= 2) return describe();
     if (argc < 3) throw std::invalid_argument("missing scene path");
     const std::filesystem::path path(argv[2]);
+    if (cmd=="inbox" && argc==3) return {{"tasks",studio::Inbox(path).list()}};
     if (cmd == "check") {
         if (argc == 4) return checkScene(path,argv[3],nullptr,false);
         if ((argc == 6 || (argc == 7 && std::string_view(argv[6]) == "--save")) &&
@@ -131,6 +141,40 @@ Json run(int argc, char** argv) {
         report["saved"] = saveChanges;
         return report;
     }
+    if (cmd == "feedback" && (argc==4 || argc==5)) {
+        studio::Session session(path);
+        auto request = readDocument(argv[3]);
+        request["unsaved"] = false;
+        request.erase("context");
+        std::optional<Simulation> sim;
+        if (request.contains("replay")) {
+            const auto replay = request.at("replay").get<std::string>();
+            const auto tape = InputTape::load(session.scene(),
+                resolveAsset(std::filesystem::canonical(std::filesystem::absolute(path).parent_path()),replay));
+            const auto tick = request.value("tick",Json(tape.size()));
+            if (!tick.is_number_integer() || tick<0 || tick>tape.size())
+                throw std::invalid_argument("feedback tick outside replay");
+            sim.emplace(session.scene());
+            tape.play(*sim,tick.get<std::size_t>());
+            request["context"] = {{"mode","demo"},{"tick",tick},{"replay",replay},
+                                  {"metrics",sim->metrics()},{"poses",spritePoses(sim->world())}};
+        } else if (request.contains("tick")) throw std::invalid_argument("feedback tick requires replay");
+        const auto destination = argc==5 ? std::filesystem::absolute(argv[4]) : studio::Inbox(path).newTask();
+        Window window("HaniyaEngine",true);
+        RenderAssets assets(session.view(),path,RenderAssets::Usage::Game);
+        auto result = studio::exportFeedback(session.scene(),sim ? sim->world() : session.view(),assets,path,destination,request);
+        const auto file = (destination/"request.json").generic_u8string();
+        result["requestFile"] = std::string(file.begin(),file.end());
+        return result;
+    }
+    if (cmd=="diff" && argc==4) {
+        studio::Session session(path);
+        auto report = session.compareSnapshot(parseScene(readDocument(argv[3])));
+        if (report.empty()) return {{"changes",Json::array()}};
+        return report;
+    }
+    if (cmd=="edit" && argc==5 && std::string_view(argv[3])=="--before")
+        return serialize(load(edit(path,nullptr,nullptr,"move",argv[4],"before")));
     if (cmd == "edit" && argc == 5 && std::string_view(argv[3]) == "--review")
         return serialize(load(edit(path,nullptr,nullptr,"move",argv[4])));
     if (cmd == "edit" && argc == 4 && (std::string_view(argv[3])=="--simple" || std::string_view(argv[3])=="--pro"))
@@ -142,6 +186,8 @@ Json run(int argc, char** argv) {
         else if (argc >= 5 && (std::string_view(argv[4])=="--simple" || std::string_view(argv[4])=="--pro"))
             edit(path,argv[3],argc == 6 ? argv[5] : nullptr,"move",nullptr,argv[4]+2);
         else if (argc == 6 && std::string_view(argv[4]) == "--review") edit(path,argv[3],nullptr,"move",argv[5]);
+        else if (argc == 6 && std::string_view(argv[4]) == "--before") edit(path,argv[3],nullptr,"move",argv[5],"before");
+        else if (argc == 6 && std::string_view(argv[4]) == "--note") edit(path,argv[3],nullptr,"move",argv[5],"note");
         else edit(path,argv[3],argc >= 5 ? argv[4] : nullptr,argc == 6 ? argv[5] : "move");
         return {{"image",argv[3]}};
     }
@@ -154,7 +200,7 @@ Json run(int argc, char** argv) {
         auto next = haniya::apply(scene, readDocument(argv[3]));
         loadScript(next,path);
         inspectAssets(next, path);
-        if (cmd == "apply") save(path, next, scene.revision);
+        if (cmd == "apply") save(path, next, scene.revision,serialize(scene).dump());
         return serialize(next);
     }
     if (cmd == "world" && argc == 3) return serialize(worldSpace(std::move(scene)));

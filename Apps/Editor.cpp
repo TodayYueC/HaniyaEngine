@@ -1,5 +1,7 @@
 #include "Studio/Panels.hpp"
 #include "Studio/Platform.hpp"
+#include "Studio/Feedback.hpp"
+#include "Studio/Inbox.hpp"
 #include "Audio/Playback.hpp"
 #include "Engine/Document.hpp"
 #include "Engine/AssetPath.hpp"
@@ -39,6 +41,9 @@ class Workspace {
     const std::filesystem::path file_;
     std::filesystem::path next_;
     Session session_;
+    Inbox inbox_;
+    double pollAt_ = 0;
+    bool receiving_ = false;
     std::unique_ptr<RenderAssets> assets_;
     std::optional<Scene> baseline_;
     std::unique_ptr<RenderAssets> originalAssets_;
@@ -54,7 +59,93 @@ class Workspace {
     bool paused_ = false, closing_ = false, exit_ = false;
 
     void loadAssets(const Scene& scene) {
-        assets_ = std::make_unique<RenderAssets>(scene,file_,RenderAssets::Usage::Editor);
+        auto next = std::make_unique<RenderAssets>(scene,file_,RenderAssets::Usage::Editor);
+        inbox_.trackAssets(scene);
+        if (receiving_) originalAssets_ = std::move(assets_);
+        assets_ = std::move(next);
+    }
+    void focusDiff() {
+        const auto& world = session_.view();
+        const Entity* focus = nullptr;
+        if (session_.selection()) {
+            focus = &world.entities[std::size_t(session_.selection()-session_.scene().entities.data())];
+        } else {
+            for (const auto& change : panels_.proposal.at("changes")) {
+                if (!change.at("id").is_string()) continue;
+                const auto it = std::find_if(world.entities.begin(),world.entities.end(),
+                    [&](const auto& e){return change.at("id")==e.id;});
+                if (it!=world.entities.end()) { focus = &*it; break; }
+            }
+        }
+        panels_.compareAt(.5f);
+        if (!focus) return;
+        const auto pos = focus->position;
+        const float x = focus->flat() ? pos[0] : GetWorldToScreenEx({pos[0],pos[1],pos[2]},
+            viewCamera(world.camera),width,height).x;
+        if (std::isfinite(x)) panels_.compareAt(std::clamp(x/width,.08f,.92f));
+    }
+    void poll() {
+        if (game_ || closing_ || gizmo_.active() || panels_.reviewing() || panels_.annotation.active() ||
+            panels_.blocked || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(0) ||
+            ImGui::GetTime() < pollAt_) return;
+        pollAt_ = ImGui::GetTime()+.55;
+        receiving_ = true;
+        try {
+            auto report = inbox_.poll(session_);
+            receiving_ = false;
+            if (report.empty()) return;
+            panels_.proposal = std::move(report);
+            baseline_ = panels_.assetsOnly() ? session_.view() : session_.previousView();
+            focusDiff();
+            panels_.refresh();
+            if (panels_.layout.professional) panels_.layout.focus(Layout::Properties);
+            panels_.log(panels_.external() ? "External change on disk" : "Agent proposal ready for review");
+        } catch (const std::exception& error) {
+            receiving_ = false;
+            resume(error.what());
+        }
+    }
+    void feedback(const Action& a) {
+        const auto destination = inbox_.newTask();
+        const auto& s = session_;
+        const auto& world = game_ ? game_->world() : s.view();
+        nlohmann::json context = {{"mode",panels_.demo ? "demo" : game_ ? "play" : "edit"},
+                                  {"tick",game_ ? game_->ticks() : 0},{"poses",spritePoses(world)}};
+        if (game_) context["metrics"] = game_->metrics();
+        if (panels_.demo) {
+            auto name = demoFile_.filename().u8string();
+            context["replay"] = std::string(name.begin(),name.end());
+        }
+        const auto report = exportFeedback(s.scene(),world,*assets_,file_,destination,
+            {{"text",a.value},{"selected",s.selected()},{"polygon",a.changes.at("polygon")},
+             {"unsaved",s.dirty()},{"context",context}});
+        const auto path = (destination/"request.json").generic_u8string();
+        panels_.handoff = "请处理 HaniyaEngine 场景反馈。读取本机任务文件：\n"+std::string(path.begin(),path.end())+
+            "\n查看同目录 annotated.png、crop.png、view.png 和 before.scene.json。"
+            "结合 context、objects 的圈内可见像素和对象属性理解意见。请只在此目录生成 proposal.json，"
+            "遵循 reply 中的格式和 revision，不要直接改场景或覆盖用户修改。"
+            "若无法访问这个目录，请先告知我，不要猜测。\n意见："+a.value;
+        ImGui::SetClipboardText(panels_.handoff.c_str());
+        panels_.annotation.sent();
+        panels_.log("Feedback ready: "+destination.filename().string()+" / "+
+                    std::to_string(report.at("objects").size())+" visible objects");
+        panels_.notify(ui::words("任务已复制，请粘贴给 Codex 或其他 Agent","Copied. Paste into your external agent."));
+    }
+    void decide(bool keep) {
+        const bool external = panels_.external();
+        if (!keep && !panels_.assetsOnly()) session_.undo();
+        panels_.proposal.clear();
+        baseline_.reset();
+        originalAssets_.reset();
+        if (!external) panels_.handoff.clear();
+        const char* message = external ?
+            (keep ? ui::words("已采用磁盘版","Using disk version") :
+                    ui::words("已回到本地版本，保存后才写入磁盘","Using local version. Save to write it.")) :
+            (keep ? ui::words("已保留提案，请保存","Kept in editor. Save to write it.") :
+                    ui::words("已还原，未修改磁盘","Reverted. Disk unchanged."));
+        panels_.log(message);
+        panels_.notify(message);
+        inbox_.decide(keep);
     }
     void stop() {
         audio_.reset();
@@ -78,12 +169,12 @@ class Workspace {
     }
     void prepareOriginal() {
         if (!baseline_ || before_) return;
-        RenderAssets source(*baseline_,file_,RenderAssets::Usage::Game);
+        if (!originalAssets_) originalAssets_ = std::make_unique<RenderAssets>(*baseline_,file_,RenderAssets::Usage::Game);
         auto frame = std::make_unique<Target>();
         SetTextureFilter(frame->texture.texture,TEXTURE_FILTER_BILINEAR);
         {
             Pass pass(frame->texture);
-            drawScene(*baseline_,source,viewCamera(baseline_->camera),width,height);
+            drawScene(*baseline_,*originalAssets_,viewCamera(baseline_->camera),width,height);
         }
         panels_.beforeImage = frame->texture.texture;
         before_ = std::move(frame);
@@ -98,7 +189,9 @@ class Workspace {
     }
     void requestClose() {
         gizmo_.cancel();
+        panels_.annotation.cancel();
         stop();
+        if (panels_.external() && panels_.proposal.value("hadLocal",false)) decide(false);
         if (session_.dirty()) closing_ = true;
         else exit_ = true;
     }
@@ -131,20 +224,7 @@ class Workspace {
             audio_.emplace(s.scene(),file_);
             return;
         }
-        if (a.op == Op::CopyNote) {
-            const auto filename = file_.filename().u8string();
-            nlohmann::json note = {{"scene",std::string(filename.begin(),filename.end())},
-                {"revision",s.scene().revision},{"request",a.value},{"unsaved",s.dirty()},
-                {"camera",cameraJson(s.view().camera)}};
-            if (const auto* e = s.selection()) {
-                const auto i = std::size_t(e-s.scene().entities.data());
-                note["object"] = serialize(s.scene()).at("entities").at(i);
-                note["worldPosition"] = s.view().entities[i].position;
-            }
-            ImGui::SetClipboardText(note.dump(2).c_str());
-            panels_.notify(ui::words("意见和场景信息已复制","Note and scene context copied"));
-            return;
-        }
+        if (a.op == Op::CopyNote) { feedback(a); return; }
         if (a.op == Op::Play) {
             if (game_) { stop(); panels_.log("Preview stopped"); }
             else play();
@@ -158,15 +238,8 @@ class Workspace {
         }
         if (!a.value.empty() && a.op != Op::Create) s.select(a.value);
         switch (a.op) {
-        case Op::Keep:
-            panels_.proposal.clear(); baseline_.reset(); originalAssets_.reset();
-            panels_.log("Proposal kept as one edit. Save to write it."); break;
-        case Op::Reject:
-            s.undo();
-            panels_.proposal.clear();
-            baseline_.reset(); originalAssets_.reset();
-            panels_.log("Proposal reverted");
-            break;
+        case Op::Keep: decide(true); break;
+        case Op::Reject: decide(false); break;
         case Op::Save: s.save(); panels_.log("Scene saved"); panels_.notify(ui::words("已保存","Saved")); break;
         case Op::Refresh: loadAssets(s.scene()); panels_.refresh(); panels_.log("Assets reloaded"); break;
         case Op::Undo: s.undo(); panels_.log("Undo"); break;
@@ -252,8 +325,9 @@ class Workspace {
         s.change({{"position",pos}});
     }
 public:
-    Workspace(const std::filesystem::path& file, const char* selection, std::string_view tool, const char* proposal)
-        : file_(file), session_(file), panels_(file) {
+    Workspace(const std::filesystem::path& file, const char* selection, std::string_view tool,
+              const char* proposal, bool compare = false)
+        : file_(file), session_(file), inbox_(file), panels_(file) {
         session_.select(selection ? selection : "");
         demoFile_ = file;
         demoFile_.replace_extension(".replay.json");
@@ -262,20 +336,13 @@ public:
             catch (const std::exception& e) { panels_.log(e.what(),true); }
         }
         if (proposal) {
-            baseline_ = session_.view();
-            auto report = session_.rehearse(readDocument(proposal));
-            if (session_.dirty()) {
+            const auto document = readDocument(proposal);
+            auto report = compare ? session_.compareSnapshot(parseScene(document)) : session_.rehearse(document);
+            if (!report.empty() && !report.at("changes").empty()) {
+                baseline_ = session_.previousView();
                 panels_.proposal = std::move(report);
-                // Start the wipe on the proposed selection, not in empty space.
-                if (const auto* e = session_.selection()) {
-                    const auto& world = session_.view();
-                    const auto pos = world.entities[std::size_t(e-session_.scene().entities.data())].position;
-                    const float x = e->flat() ? pos[0] : GetWorldToScreenEx({pos[0],pos[1],pos[2]},
-                        viewCamera(world.camera),width,height).x;
-                    if (std::isfinite(x)) panels_.compareAt(std::clamp(x/width,.18f,.82f));
-                }
+                focusDiff();
             }
-            else baseline_.reset();
         }
         loadAssets(session_.scene());
         session_.prepareAssets = [this](const Scene& scene) { loadAssets(scene); };
@@ -287,6 +354,7 @@ public:
         panels_.status = "Ready";
     }
     Layout& layout() { return panels_.layout; }
+    void showNote(const char* path) { panels_.annotation.draft(readDocument(path)); }
     void showDemo(std::size_t tick) {
         if (!panels_.demoLength || tick > panels_.demoLength)
             throw std::invalid_argument("missing companion replay or tick past end");
@@ -302,11 +370,17 @@ public:
         else panels_.notify(error,true);
     }
     bool frame(bool hidden) {
+        if (!panels_.reviewing() && before_) {
+            before_.reset();
+            panels_.beforeImage = {};
+        }
+        if (!hidden) poll();
         if (!hidden && WindowShouldClose()) { next_.clear(); requestClose(); }
         if (!panels_.layout.professional && panels_.reviewing()) prepareOriginal();
         const auto action = panels_.draw(session_,target_.texture.texture,gizmo_,bool(game_),paused_,
                                          game_ ? game_->ticks() : 0,closing_);
         const auto pixel = panels_.view.pixel(ImGui::GetMousePos());
+        if (game_ && panels_.annotation.active()) paused_ = true;
         if (!hidden) try {
             if (panels_.original && baseline_ && !originalAssets_)
                 originalAssets_ = std::make_unique<RenderAssets>(*baseline_,file_,RenderAssets::Usage::Editor);
@@ -327,7 +401,7 @@ public:
         }
         if (panels_.view.size.x > 0) {
             Pass pass(target_.texture);
-            if (game_ && panels_.demo)
+            if (game_ && (panels_.demo || panels_.annotation.active()))
                 drawScene(game_->world(),*assets_,viewCamera(game_->world().camera),width,height);
             else if (game_) drawGame(*game_,*assets_);
             else if (panels_.original && baseline_ && originalAssets_)
@@ -358,7 +432,8 @@ std::filesystem::path edit(const std::filesystem::path& file, const char* screen
         if (w < canvasW || h < canvasH) { SetWindowSize(w,h); SetWindowPosition(24,40); }
     }
     Platform platform;
-    auto workspace = std::make_unique<Workspace>(file,selection,tool,proposal);
+    auto workspace = std::make_unique<Workspace>(file,selection,tool,mode=="note" ? nullptr : proposal,mode=="before");
+    if (mode=="note") workspace->showNote(proposal);
     if (hidden) {
         if (demoTick >= 0) workspace->showDemo(std::size_t(demoTick));
         workspace->layout().professional = mode == "pro" || (mode.empty() && selection != nullptr);

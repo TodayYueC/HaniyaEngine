@@ -17,6 +17,7 @@ const Entity* find(const Scene& scene, const std::string& id) {
 
 Session::Session(std::filesystem::path file) : file_(std::move(file)) {
     current_.scene = load(file_);
+    diskContent_ = std::make_shared<const std::string>(serialize(scene()).dump());
     diskRevision_ = scene().revision;
     if (find(scene(),"player")) current_.selected = "player";
     else if (!scene().entities.empty()) current_.selected = scene().entities.front().id;
@@ -153,11 +154,22 @@ void Session::restore(History& from, History& to) {
 void Session::undo() { restore(undo_,redo_); }
 void Session::redo() { restore(redo_,undo_); }
 
+bool Session::isDiskSnapshot(const Scene& incoming) const {
+    return incoming.revision == diskRevision_ && serialize(incoming).dump() == *diskContent_;
+}
+
+Scene Session::previousView() const {
+    if (undo_.empty()) throw std::logic_error("no previous scene");
+    return worldSpace(undo_.back().scene);
+}
+
 void Session::save() {
     if (!dirty()) return;
     auto next = scene();
     next.revision = diskRevision_+1;
-    haniya::save(file_,next,diskRevision_);
+    auto content = std::make_shared<const std::string>(serialize(next).dump());
+    haniya::save(file_,next,diskRevision_,*diskContent_);
+    diskContent_ = std::move(content);
     current_.scene.revision = view_.revision = diskRevision_ = next.revision;
     saved_ = current_.serial;
 }
