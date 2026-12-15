@@ -4,7 +4,12 @@ import re
 
 root = Path(__file__).resolve().parents[2]
 base = root/"Engine/Base"
-public = base/"include"
+world = root/"Engine/World"
+# target -> (module directory, public include directory, allowed link targets, readable public headers)
+modules = {
+    "haniya_base": ("Base", base, base/"include", set(), [base/"include"]),
+    "haniya_world": ("World", world, world/"include", {"haniya_base"}, [world/"include", base/"include"]),
+}
 
 
 def check_target(source):
@@ -13,48 +18,65 @@ def check_target(source):
             r'\b(target_link_libraries|target_sources|target_include_directories|add_library|add_dependencies)\s*\(([^)]*)\)',
             source, re.I):
         args = body.replace('"','').split()
-        if not args or args[0] != "haniya_base":
+        if not args or args[0] not in modules:
             continue
+        label, directory, public, links, _ = modules[args[0]]
         for token in args[1:]:
             if token in ("PUBLIC","PRIVATE","INTERFACE","STATIC"):
                 continue
             if command.lower() == "add_dependencies":
-                raise ValueError("Base build order -> " + token)
+                raise ValueError(f"{label} build order -> " + token)
             if command.lower() == "target_link_libraries":
-                raise ValueError("Base link -> " + token)
+                if token in links:
+                    continue
+                raise ValueError(f"{label} link -> " + token)
             if token.startswith("$" + "{CMAKE_CURRENT_SOURCE_DIR}/"):
                 token = token.split("/",1)[1]
             target = (root/token).resolve()
-            allowed = public if command.lower()=="target_include_directories" else base
+            allowed = public if command.lower()=="target_include_directories" else directory
             if not target.is_relative_to(allowed):
-                raise ValueError(f"Base -> {command} -> {token}")
+                raise ValueError(f"{label} -> {command} -> {token}")
+
+
+def owner(file):
+    for item in modules.values():
+        if file.is_relative_to(item[1]):
+            return item
+    raise ValueError(f"unknown module for {file}")
 
 
 def check_headers(file, text):
+    label, directory, public, _, readable = owner(file)
     for name in re.findall(r'^\s*#\s*include\s*[<"]([^">]+)', text, re.M):
         if re.fullmatch('[a-z0-9_]+',name):
             continue  # Standard library headers
-        candidates = [(directory/name).resolve() for directory in (file.parent, public)]
-        allowed = public if file.is_relative_to(public) else base
-        if not any(p.is_relative_to(allowed) and p.is_file() for p in candidates):
-            raise ValueError(f"Base -> {file.relative_to(root)} -> {name}")
+        candidates = [(d/name).resolve() for d in [file.parent, *readable]]
+        allowed = readable if file.is_relative_to(public) else [directory, *readable]
+        if not any(p.is_file() and any(p.is_relative_to(a) for a in allowed) for p in candidates):
+            raise ValueError(f"{label} -> {file.relative_to(root)} -> {name}")
 
 
 def rejects(fn, *args):
     try:
         fn(*args)
     except ValueError as error:
-        if "Base" in str(error) and " -> " in str(error):
+        if " -> " in str(error) and str(error).split(" ")[0] in ("Base", "World"):
             return
     raise RuntimeError("dependency guard accepted forbidden edge")
 
 
 if __name__ == "__main__":
     check_target((root/"CMakeLists.txt").read_text(encoding="utf8"))
-    for path in base.rglob("*"):
-        if path.suffix in (".h",".hpp",".cpp",".inl",".cc"):
-            check_headers(path,path.read_text(encoding="utf8"))
+    for directory in (base, world):
+        for path in directory.rglob("*"):
+            if path.suffix in (".h",".hpp",".cpp",".inl",".cc"):
+                check_headers(path,path.read_text(encoding="utf8"))
     rejects(check_target, "target_link_libraries(haniya_base PRIVATE Presentation)")
     rejects(check_target, "add_dependencies(haniya_base haniya_editor)")
-    rejects(check_headers,public/"Public.hpp",'#include "../Base.cpp"')
+    rejects(check_headers,base/"include"/"Public.hpp",'#include "../Base.cpp"')
     rejects(check_headers,base/"Base.cpp",'#include "../../Graphics/Viewport.hpp"')
+    rejects(check_target, "target_link_libraries(haniya_world PUBLIC haniya_schema)")
+    rejects(check_target, "target_link_libraries(haniya_world PRIVATE raylib)")
+    rejects(check_headers,world/"World.cpp",'#include <haniya/authoring/Hierarchy.hpp>')
+    rejects(check_headers,world/"include"/"haniya"/"world"/"World.hpp",'#include "../../../World.cpp"')
+    rejects(check_headers,base/"Base.cpp",'#include <haniya/world/World.hpp>')

@@ -4,7 +4,10 @@
 #include <variant>
 
 namespace haniya::base {
-enum class ErrorCode { InvalidId, OutOfRange, StaleHandle, Exhausted, Unknown };
+enum class ErrorCode {
+    InvalidId, OutOfRange, StaleHandle, Exhausted, ForeignHandle, MissingComponent,
+    DuplicateComponent, Locked, Cycle, InvalidValue, Unknown
+};
 
 constexpr std::string_view codeName(ErrorCode code) noexcept {
     switch (code) {
@@ -12,6 +15,12 @@ constexpr std::string_view codeName(ErrorCode code) noexcept {
     case ErrorCode::OutOfRange: return "range.invalid";
     case ErrorCode::StaleHandle: return "handle.stale";
     case ErrorCode::Exhausted: return "counter.exhausted";
+    case ErrorCode::ForeignHandle: return "handle.foreign";
+    case ErrorCode::MissingComponent: return "component.missing";
+    case ErrorCode::DuplicateComponent: return "component.duplicate";
+    case ErrorCode::Locked: return "world.locked";
+    case ErrorCode::Cycle: return "graph.cycle";
+    case ErrorCode::InvalidValue: return "value.invalid";
     default: return "unknown";
     }
 }
