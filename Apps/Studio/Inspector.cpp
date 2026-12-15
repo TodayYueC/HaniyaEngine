@@ -164,17 +164,6 @@ Action Inspector::draw(const Session& s, bool playing) {
     Action result;
     ImGuiID active = 0;
     ig::PushID(this);
-    if (ig::TreeNode("Source")) {
-        const auto path = s.file().u8string();
-        ig::TextWrapped("Scene: %s", reinterpret_cast<const char*>(path.c_str()));
-        ig::TextWrapped("Object: %s", e.id.c_str());
-        ig::TextWrapped("Revision: %llu%s", static_cast<unsigned long long>(s.scene().revision),
-                        s.dirty() ? " (unsaved)" : "");
-        if (!e.model.empty()) ig::TextWrapped("Model: %s", e.model.c_str());
-        if (!e.texture.empty()) ig::TextWrapped("Texture: %s", e.texture.c_str());
-        if (!s.scene().script.empty()) ig::TextWrapped("Scene script: %s", s.scene().script.c_str());
-        ig::TreePop();
-    }
     ig::PushStyleVar(ImGuiStyleVar_FramePadding, {5, std::max(0.f, (22 - ig::GetFontSize()) * .5f)});
     ig::PushStyleVar(ImGuiStyleVar_ItemSpacing, {4, 4});
     label("Entity");
@@ -306,6 +295,17 @@ Action Inspector::draw(const Session& s, bool playing) {
         if (sheet.move) clip("Move", *sheet.move);
         label("Facing");
         value(sheet.faceMotion ? "Follow motion" : "Fixed");
+    }
+    if (ig::TreeNode("Source")) {
+        const auto path = s.file().u8string();
+        ig::TextWrapped("Scene: %s", reinterpret_cast<const char*>(path.c_str()));
+        ig::TextWrapped("Object: %s", e.id.c_str());
+        ig::TextWrapped("Revision: %llu%s", static_cast<unsigned long long>(s.scene().revision),
+                        s.dirty() ? " (unsaved)" : "");
+        if (!e.model.empty()) ig::TextWrapped("Model: %s", e.model.c_str());
+        if (!e.texture.empty()) ig::TextWrapped("Texture: %s", e.texture.c_str());
+        if (!s.scene().script.empty()) ig::TextWrapped("Scene script: %s", s.scene().script.c_str());
+        ig::TreePop();
     }
     editing_ = active;
     ig::PopStyleVar(2);

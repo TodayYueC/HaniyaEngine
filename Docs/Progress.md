@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 R01 候选开发。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 R01 候选开发，当前暂停。**
+
+- **CI 修复** 74a0b91 已通过 Ubuntu 编译，Panels 拖动预览断言失败。将只读来源区移到原有字段之后，避免改变位置输入框的布局。保留全部断言，本地 Windows Panels 已通过。
 
 - **阶段二联合验收 已通过 Windows 工作区验证** AuthorWorkflow 从新进程重开 2D 和 3D 覆盖，验证逆序重建、同字段冲突、确认后重建、删除和提取记录往返。Windows 39/39。D08 旧提交 Linux 编译报错已改为显式字符串比较，等待双平台复验。未接管旧编辑器保存。
 
