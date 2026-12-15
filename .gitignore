@@ -9,3 +9,7 @@ AI/
 
 **/.haniya-author.pending
 **/.haniya-author.lock
+
+# Local build folders
+build/
+build-*/
