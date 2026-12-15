@@ -29,6 +29,7 @@ struct Extracted {
 
 // Used on a candidate snapshot. Publish only when reconcile returns no conflicts.
 class Overrides {
+    friend Overrides decodeOverrides(std::string_view);
 public:
     bool operator==(const Overrides&) const = default;
     using Edits = std::map<FieldRef,Override>;

@@ -96,7 +96,7 @@ void checkPair(const std::string& name,const std::string& before,const std::stri
     if (a.at("version")!=2 || b.at("version")!=2 || !a.at(key).is_string() ||
         a.at(key)!=b.at(key)) throw std::invalid_argument("document identity changed");
     if (name!="project.haniya") {
-        if (name.substr(7,32)!=a.at(key) || !a.at("revision").is_number_unsigned() ||
+        if (name.substr(7,32)!=a.at(key).get<std::string>() || !a.at("revision").is_number_unsigned() ||
             !b.at("revision").is_number_unsigned() ||
             a.at("revision").get<std::uint64_t>()==UINT64_MAX ||
             b.at("revision")!=a.at("revision").get<std::uint64_t>()+1)

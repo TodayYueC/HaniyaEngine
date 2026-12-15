@@ -2,6 +2,7 @@
 #include <haniya/authoring/Identity.hpp>
 #include <haniya/authoring/Hierarchy.hpp>
 #include <haniya/authoring/Journal.hpp>
+#include <haniya/authoring/OverrideCodec.hpp>
 #include <cmath>
 #include <haniya/schema/Registry.hpp>
 #include <nlohmann/json.hpp>
@@ -149,6 +150,14 @@ Json inspect(const fs::path& directory) {
             nodes.emplace(key,std::move(node));
         }
         resolveHierarchy(nodes);
+        if (doc.contains("overrides")) {
+            const auto edits=decodeOverrides(doc.at("overrides").dump());
+            for (const auto& [field,_]:edits.edits())
+                check(ids.contains(field.member.generator),"missing override generator");
+            for (const auto& [member,object]:edits.extracted())
+                check(ids.contains(member.generator) && ids.contains(object.id) &&
+                      index.exists(object.instance.asset),"invalid extraction reference");
+        }
         scenes.push_back(std::move(doc));
     }
     check(index.exists(entry),"missing entry");

@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 阶段二联合验收。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 R01 候选开发。**
+
+- **阶段二联合验收 已通过 Windows 工作区验证** AuthorWorkflow 从新进程重开 2D 和 3D 覆盖，验证逆序重建、同字段冲突、确认后重建、删除和提取记录往返。Windows 39/39。D08 旧提交 Linux 编译报错已改为显式字符串比较，等待双平台复验。未接管旧编辑器保存。
 
 - **D08 已通过 Windows 工作区验证** [文件恢复与来源](Contracts/Journal.md)覆盖四个子进程中断点、外部第三版保护、竞争写入、v2 来源查询及现有检查器的只读来源。专项 4/4，完整 38/38。未做断电或人工界面验收。D06、D07 双平台四项 CI 均通过。
 

@@ -1,11 +1,16 @@
 add_subdirectory(../Engine/Schema "${CMAKE_CURRENT_BINARY_DIR}/Schema")
 add_library(haniya_authoring STATIC Identity.cpp Hierarchy.cpp Generation.cpp Overrides.cpp Session.cpp Journal.cpp)
+target_sources(haniya_authoring PRIVATE OverrideCodec.cpp)
 target_link_libraries(haniya_authoring PRIVATE nlohmann_json::nlohmann_json)
 target_include_directories(haniya_authoring PUBLIC include)
 target_link_libraries(haniya_authoring PUBLIC haniya_base haniya_schema)
 add_executable(haniya_document Document.cpp)
 target_link_libraries(haniya_document PRIVATE haniya_authoring nlohmann_json::nlohmann_json)
 if(BUILD_TESTING)
+  add_executable(AuthorWorkflowTests ../Tests/Contracts/AuthorWorkflowTests.cpp)
+  target_link_libraries(AuthorWorkflowTests PRIVATE haniya_authoring nlohmann_json::nlohmann_json)
+  add_test(NAME AuthorWorkflow COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/Tests/AuthorWorkflow.py" $<TARGET_FILE:AuthorWorkflowTests> $<TARGET_FILE:haniya_document>)
   add_executable(JournalTests ../Tests/Contracts/JournalTests.cpp)
   target_link_libraries(JournalTests PRIVATE haniya_authoring nlohmann_json::nlohmann_json)
   add_test(NAME Journal COMMAND Python3::Interpreter
