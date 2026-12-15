@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D05。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D06。**
+
+- **D05 已通过 Windows 工作区验证** [生成集合](Contracts/Generation.md)已验证 100 扇窗和 100 块地块的逆序生成、跨生成器隔离、重复键及失败回滚。完整回归 35/35。D03 双平台四项 CI 均通过。
 
 - **D04 已通过 Windows 工作区验证** [层级](Contracts/Hierarchy.md)支持两万层迭代解析、保持世界变换重挂、子树实例与引用重映射。完整 34/34，恢复工作区后专项 2/2。
 
