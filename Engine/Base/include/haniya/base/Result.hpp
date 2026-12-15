@@ -6,7 +6,7 @@
 namespace haniya::base {
 enum class ErrorCode {
     InvalidId, OutOfRange, StaleHandle, Exhausted, ForeignHandle, MissingComponent,
-    DuplicateComponent, Locked, Cycle, InvalidValue, Conflict, Undeclared, Script, Unknown
+    DuplicateComponent, Locked, Cycle, InvalidValue, Conflict, Undeclared, Script, Expired, Unknown
 };
 
 constexpr std::string_view codeName(ErrorCode code) noexcept {
@@ -24,6 +24,7 @@ constexpr std::string_view codeName(ErrorCode code) noexcept {
     case ErrorCode::Conflict: return "schedule.conflict";
     case ErrorCode::Undeclared: return "access.undeclared";
     case ErrorCode::Script: return "script.error";
+    case ErrorCode::Expired: return "frame.expired";
     default: return "unknown";
     }
 }

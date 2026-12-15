@@ -11,7 +11,7 @@ bool unit(float v) { return std::isfinite(v) && v >= 0 && v <= 1; }
 Error invalid(std::string path, std::string message) { return Error{ErrorCode::InvalidValue, std::move(path), std::move(message)}; }
 std::string at(const char* field, std::size_t i) { return std::string("mesh.") + field + "[" + std::to_string(i) + "]"; }
 
-enum Kind { MeshKind, TextureKind, MaterialKind };
+enum Kind { MeshKind, TextureKind, MaterialKind, ReplaceMeshKind };
 enum class State { Free, Pending, Live };
 
 template<class T>
@@ -20,9 +20,10 @@ struct Store {
         std::uint32_t generation = 1;
         State state = State::Free;
         std::uint64_t transaction{}, version{};
-        std::size_t bytes{};
+        std::size_t bytes{}, nextBytes{};
         std::string name;
-        std::optional<T> data;
+        std::shared_ptr<const T> data, next;  // next is a staged replacement.
+        std::uint64_t nextTransaction{};
     };
     std::vector<Slot> slots;
     std::vector<std::uint32_t> free;
@@ -48,8 +49,9 @@ struct Store {
         if (s.state == State::Live) --live;
         s.state = State::Free;
         s.data.reset();
+        s.next.reset();
         s.name.clear();
-        s.bytes = 0;
+        s.bytes = s.nextBytes = 0;
         // A retired generation is never reused, so stale handles can never resolve again.
         if (++s.generation != 0) free.push_back(slot);
     }
@@ -192,7 +194,7 @@ struct Resources::Impl {
         s.transaction = transaction;
         s.bytes = size;
         s.name = std::move(name);
-        s.data = std::move(data);
+        s.data = std::make_shared<const T>(std::move(data));
         s.version = ++versions;
         bytes += size;
         ++pending;
@@ -210,8 +212,24 @@ struct Resources::Impl {
             store.drop(slot);
         }
     }
-    void finish(int kind, std::uint32_t slot, bool keep) {
-        if (kind == MeshKind) finish(meshes, slot, keep);
+    void finishReplace(std::uint32_t slot, bool keep, std::uint64_t transaction) {
+        auto& s = meshes.slots[slot];
+        // The mesh may have been released, and its slot reused, while the replacement was staged.
+        if (!s.next || s.nextTransaction != transaction) return;
+        if (keep) {
+            bytes -= s.bytes;
+            s.bytes = s.nextBytes;
+            s.data = std::move(s.next);
+            s.version = ++versions;
+        } else {
+            bytes -= s.nextBytes;
+        }
+        s.next.reset();
+        s.nextBytes = 0;
+    }
+    void finish(int kind, std::uint32_t slot, bool keep, std::uint64_t transaction) {
+        if (kind == ReplaceMeshKind) finishReplace(slot, keep, transaction);
+        else if (kind == MeshKind) finish(meshes, slot, keep);
         else if (kind == TextureKind) finish(textures, slot, keep);
         else finish(materials, slot, keep);
     }
@@ -273,9 +291,29 @@ Result<MaterialHandle> Resources::Transaction::material(MaterialData data, std::
     return MaterialHandle{slot, impl.materials.slots[slot].generation};
 }
 
+Status Resources::Transaction::replace(MeshHandle handle, MeshData data) {
+    if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
+    auto& impl = *owner_->impl_;
+    if (auto error = checkHandle(impl.meshes, handle, "mesh")) return error;
+    auto& s = impl.meshes.slots[handle.slot];
+    if (s.next) return Error{ErrorCode::Conflict, "mesh", "mesh " + s.name + " already has a staged replacement"};
+    if (auto error = validate(data)) return error;
+    if (data.positions.size() > impl.limits.vertices)
+        return Error{ErrorCode::Exhausted, "mesh.positions", "more than " + std::to_string(impl.limits.vertices) + " vertices"};
+    const auto size = bytes(data);
+    if (size > impl.limits.bytes - std::min(impl.limits.bytes, impl.bytes))
+        return Error{ErrorCode::Exhausted, "mesh", "resource budget of " + std::to_string(impl.limits.bytes) + " bytes exceeded"};
+    s.next = std::make_shared<const MeshData>(std::move(data));
+    s.nextBytes = size;
+    s.nextTransaction = id_;
+    impl.bytes += size;
+    created_.emplace_back(ReplaceMeshKind, handle.slot);
+    return {};
+}
+
 Status Resources::Transaction::commit() {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
-    for (auto [kind, slot] : created_) owner_->impl_->finish(kind, slot, true);
+    for (auto [kind, slot] : created_) owner_->impl_->finish(kind, slot, true, id_);
     created_.clear();
     owner_ = nullptr;
     return {};
@@ -284,7 +322,7 @@ Status Resources::Transaction::commit() {
 void Resources::Transaction::rollback() noexcept {
     if (!owner_) return;
     // Newest first, so a material goes before the texture it uses.
-    for (auto it = created_.rbegin(); it != created_.rend(); ++it) owner_->impl_->finish(it->first, it->second, false);
+    for (auto it = created_.rbegin(); it != created_.rend(); ++it) owner_->impl_->finish(it->first, it->second, false, id_);
     created_.clear();
     owner_ = nullptr;
 }
@@ -293,8 +331,13 @@ namespace {
 template<class T, class H>
 const T* live(const Store<T>& store, H h) {
     const auto* s = store.find(h);
-    return s && s->state == State::Live ? &*s->data : nullptr;
+    return s && s->state == State::Live ? s->data.get() : nullptr;
 }
+}
+
+std::shared_ptr<const MeshData> Resources::share(MeshHandle h) const {
+    const auto* s = impl_->meshes.find(h);
+    return s && s->state == State::Live ? s->data : nullptr;
 }
 
 const MeshData* Resources::mesh(MeshHandle h) const { return live(impl_->meshes, h); }
@@ -321,12 +364,13 @@ bool Resources::known(TextureHandle h) const { return impl_->textures.find(h) !=
 bool Resources::known(MaterialHandle h) const { return impl_->materials.find(h) != nullptr; }
 const MeshData* Resources::staged(MeshHandle h) const {
     const auto* s = impl_->meshes.find(h);
-    return s ? &*s->data : nullptr;
+    return s ? s->data.get() : nullptr;
 }
 
 Status Resources::release(MeshHandle h) {
     if (auto error = check(h)) return error;
-    impl_->bytes -= impl_->meshes.slots[h.slot].bytes;
+    auto& s = impl_->meshes.slots[h.slot];
+    impl_->bytes -= s.bytes + s.nextBytes;
     impl_->meshes.drop(h.slot);
     return {};
 }

@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R07。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R08。**
+
+- **R07 已通过 Windows 本地验证** [渲染快照与命中表](Contracts/Frame.md)从世界和资源提取不可变帧，绘制项按材质、网格和范围合批，同时保留各自的实体与矩阵，混合项从远到近排列。CPU 拾取与绘制共用同一份数据，`resolve` 对删除、槽位复用、换网格、换材质和网格改版本的旧命中返回 `frame.expired`。资源改为共享的不可变数据并支持暂存替换，`DeviceCache` 按句柄和版本缓存设备对象，旧版本等进行中的帧画完才销毁，关闭窗口前全部释放。FrameTests 在 100 扇窗合批后点中原窗，基础构建 8/8，WSL GCC 12 同样通过。真实后端适配在 R08 接入。
 
 - **R06 已通过 Windows 本地验证** [网格、材质、灯光与实例](Contracts/Render.md)新建只链接 World 的 `haniya_render` 并进入基础构建。网格、纹理、材质的校验路径指向具体元素，资源以代次句柄管理，在事务中创建，提交前不可见，回滚后不留字节和句柄。`core.MeshInstance`、`core.Light`、`core.Lens` 由组件描述绘制、灯光和视图。旧 glTF / OBJ 读取经 `importModel` 转成同一描述。Lua 新增 `ctx:mesh`、`ctx:texture`、`ctx:material`、`ctx:model` 和三个引擎组件的读写，资源随该步命令提交生效，失败整体回滚。Street 测试由单个脚本生成道路并放置外部模型，在资源建好后注入十六种错误，世界和资源都恢复为空。
 

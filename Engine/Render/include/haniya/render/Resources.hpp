@@ -127,6 +127,9 @@ public:
         Result<MeshHandle> mesh(MeshData data, std::string name = {});
         Result<TextureHandle> texture(TextureData data, std::string name = {});
         Result<MaterialHandle> material(MaterialData data, std::string name = {});
+        // Swaps the data of a live mesh at commit and bumps its version. Frames that still hold
+        // the old data keep it until they are dropped.
+        Status replace(MeshHandle handle, MeshData data);
         Status commit();
         void rollback() noexcept;
         std::size_t size() const noexcept;
@@ -141,6 +144,8 @@ public:
     Transaction begin();
 
     const MeshData* mesh(MeshHandle handle) const;
+    // Shared, immutable data for snapshots; empty for stale or uncommitted handles.
+    std::shared_ptr<const MeshData> share(MeshHandle handle) const;
     const TextureData* texture(TextureHandle handle) const;
     const MaterialData* material(MaterialHandle handle) const;
     std::string name(MeshHandle handle) const;

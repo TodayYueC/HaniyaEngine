@@ -1,0 +1,303 @@
+// R07: immutable frames, batching with per-instance picking, expiry of old hits, deferred device
+// release across reloads and shutdown before the window closes.
+#include <haniya/render/Device.hpp>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+using namespace haniya::render;
+using haniya::world::Quat;
+using haniya::world::Transform;
+
+#define CHECK(...) do { if (!(__VA_ARGS__)) throw std::runtime_error(std::string(#__VA_ARGS__) + " @ line " + std::to_string(__LINE__)); } while(false)
+
+namespace {
+template<class T> T value(Result<T> result) {
+    if (auto* error = std::get_if<Error>(&result)) throw std::runtime_error(error->path + ": " + error->message);
+    return std::get<T>(std::move(result));
+}
+void ok(const Status& status) {
+    if (status) throw std::runtime_error(status->path + ": " + status->message);
+}
+
+// A 1 x 1 window pane facing +Z, centered on the origin.
+MeshData pane() {
+    MeshData m;
+    m.positions = {{-.5f, -.5f, 0}, {.5f, -.5f, 0}, {.5f, .5f, 0}, {-.5f, .5f, 0}};
+    m.indices = {0, 1, 2, 0, 2, 3};
+    return m;
+}
+
+struct FakeDevice : Device {
+    std::uint64_t next = 1;
+    std::set<std::uint64_t> alive;
+    bool fail = false;
+    Result<std::uint64_t> upload(const MeshData&) override {
+        if (fail) return Error{ErrorCode::Exhausted, "device", "out of device memory"};
+        alive.insert(next);
+        return next++;
+    }
+    void destroy(std::uint64_t object) override {
+        if (!alive.erase(object)) throw std::runtime_error("double destroy");
+    }
+};
+
+struct Facade {
+    World world;
+    Resources resources;
+    MeshHandle window;
+    MaterialHandle glass, blue;
+    std::vector<EntityHandle> windows;
+    EntityHandle camera;
+
+    Facade() {
+        ok(install(world));
+        auto txn = resources.begin();
+        window = value(txn.mesh(pane(), "window"));
+        glass = value(txn.material({}, "glass"));
+        MaterialData tinted;
+        tinted.baseColor = {0, 0, 1, 1};
+        blue = value(txn.material(tinted, "blue"));
+        ok(txn.commit());
+        // A 10 x 10 grid of windows one unit apart on the z = 0 plane.
+        for (int row = 0; row < 10; ++row)
+            for (int column = 0; column < 10; ++column) windows.push_back(place(float(column) * 1.5f, float(row) * 1.5f, glass));
+        camera = value(world.create());
+        ok(world.setTransform(camera, Transform{{6.75f, 6.75f, 20}, {}, {1, 1, 1}}));
+        ok(world.add(camera, Lens{}));
+    }
+    EntityHandle place(float x, float y, MaterialHandle material) {
+        const auto e = value(world.create());
+        ok(world.setTransform(e, Transform{{x, y, 0}, {}, {1, 1, 1}}));
+        MeshInstance instance;
+        instance.mesh = window;
+        instance.materials[0] = material;
+        ok(world.add(e, instance));
+        return e;
+    }
+    // Normalized device position of a world point for the camera above (fov 60 degrees, square).
+    std::pair<float, float> ndc(float x, float y) const {
+        const float t = std::tan(1.0471976f / 2);
+        return {(x - 6.75f) / 20 / t, (y - 6.75f) / 20 / t};
+    }
+};
+
+void batching() {
+    Facade f;
+    ok(f.world.add(f.windows[37], Light{}));  // Lights do not draw.
+    auto frame = value(extract(f.world, f.resources, 1));
+    CHECK(frame->items.size() == 100 && frame->batches.size() == 1 && frame->views.size() == 1 && frame->lights.size() == 1);
+    CHECK(frame->batches[0].begin == 0 && frame->batches[0].end == 100);
+    // Window 37 sits at column 7, row 3.
+    const auto [x, y] = f.ndc(7 * 1.5f, 3 * 1.5f);
+    const auto hit = value(frame->pick(0, x, y, 1));
+    CHECK(hit.entity == f.windows[37] && hit.meshName == "window" && hit.materialName == "glass" && hit.slot == 0);
+    CHECK(std::abs(hit.distance - std::sqrt(3.75f * 3.75f + 2.25f * 2.25f + 400.f)) < 1e-3f && std::abs(hit.position.x - 10.5f) < 1e-3f);
+    CHECK(frame->item(hit.pick)->entity == f.windows[37]);
+    CHECK(!resolve(hit, f.world, f.resources));
+    // A gap between windows hits nothing.
+    const auto [gx, gy] = f.ndc(7 * 1.5f + .75f, 3 * 1.5f);
+    CHECK(std::holds_alternative<Error>(frame->pick(0, gx, gy, 1)));
+    // Changing one window's material splits it into its own batch; picking still finds it.
+    MeshInstance blue;
+    blue.mesh = f.window;
+    blue.materials[0] = f.blue;
+    ok(f.world.remove<MeshInstance>(f.windows[37]));
+    ok(f.world.add(f.windows[37], blue));
+    auto second = value(extract(f.world, f.resources, 2));
+    CHECK(second->batches.size() == 2);
+    const auto again = value(second->pick(0, x, y, 1));
+    CHECK(again.entity == f.windows[37] && again.materialName == "blue");
+    // The first frame still reports glass, and resolving its hit now expires.
+    CHECK(value(frame->pick(0, x, y, 1)).materialName == "glass");
+    const auto expired = resolve(hit, f.world, f.resources);
+    CHECK(expired && expired->code == ErrorCode::Expired && expired->message.find("material slot") != std::string::npos);
+    // Same world, same output.
+    auto third = value(extract(f.world, f.resources, 3));
+    CHECK(third->items.size() == second->items.size());
+    for (std::size_t i = 0; i < third->items.size(); ++i) CHECK(third->items[i].entity == second->items[i].entity);
+}
+
+void replaced() {
+    Facade f;
+    auto frame = value(extract(f.world, f.resources, 1));
+    const auto [x, y] = f.ndc(7 * 1.5f, 3 * 1.5f);
+    const auto hit = value(frame->pick(0, x, y, 1));
+    // Destroy the window and put a new one in its place; LIFO reuse gives it the same slot.
+    ok(f.world.destroy(f.windows[37]));
+    const auto replacement = f.place(7 * 1.5f, 3 * 1.5f, f.glass);
+    CHECK(replacement.slot == f.windows[37].slot && replacement.generation != f.windows[37].generation);
+    // The old frame still answers with the object it drew, and that answer is expired.
+    CHECK(value(frame->pick(0, x, y, 1)).entity == f.windows[37]);
+    const auto error = resolve(hit, f.world, f.resources);
+    CHECK(error && error->code == ErrorCode::Expired && error->path == "frame.1" &&
+          error->message.find("destroyed or replaced") != std::string::npos);
+    auto next = value(extract(f.world, f.resources, 2));
+    const auto fresh = value(next->pick(0, x, y, 1));
+    CHECK(fresh.entity == replacement && !resolve(fresh, f.world, f.resources));
+    // A stale instance is skipped with its reason instead of breaking extraction.
+    ok(f.resources.release(f.blue));
+    MeshInstance stale;
+    stale.mesh = f.window;
+    stale.materials[0] = f.blue;
+    const auto broken = value(f.world.create());
+    ok(f.world.setTransform(broken, Transform{}));
+    ok(f.world.add(broken, stale));
+    auto withSkip = value(extract(f.world, f.resources, 3));
+    CHECK(withSkip->skipped.size() == 1 && withSkip->skipped[0].entity == broken && withSkip->items.size() == 100);
+}
+
+void layering() {
+    Facade f;
+    // A translucent pane in front of window 37 and an unpickable one further in front.
+    MaterialData clear;
+    clear.alpha = AlphaMode::Blend;
+    clear.baseColor.a = .3f;
+    auto txn = f.resources.begin();
+    const auto haze = value(txn.material(clear, "haze"));
+    ok(txn.commit());
+    const auto front = f.place(7 * 1.5f, 3 * 1.5f, haze);
+    ok(f.world.setTransform(front, Transform{{10.5f, 4.5f, 2}, {}, {1, 1, 1}}));
+    const auto ghost = f.place(7 * 1.5f, 3 * 1.5f, f.glass);
+    ok(f.world.setTransform(ghost, Transform{{10.5f, 4.5f, 4}, {}, {1, 1, 1}}));
+    MeshInstance hidden = *std::as_const(f.world).find<MeshInstance>(ghost);
+    hidden.pickable = false;
+    ok(f.world.remove<MeshInstance>(ghost));
+    ok(f.world.add(ghost, hidden));
+    auto frame = value(extract(f.world, f.resources, 1));
+    CHECK(frame->blendedBegin == 101 && frame->items.size() == 102);
+    const auto [x, y] = f.ndc(7 * 1.5f, 3 * 1.5f);
+    const auto all = frame->pickAll(0, x, y, 1);
+    CHECK(all.size() == 2 && all[0].entity == front && all[1].entity == f.windows[37]);
+    CHECK(value(frame->pick(0, x, y, 1)).entity == front);
+    // Layers hide instances from a lens.
+    MeshInstance masked = *std::as_const(f.world).find<MeshInstance>(front);
+    masked.layers = 2;
+    ok(f.world.remove<MeshInstance>(front));
+    ok(f.world.add(front, masked));
+    auto* lens = f.world.find<Lens>(f.camera);
+    lens->layers = 1;
+    auto layered = value(extract(f.world, f.resources, 2));
+    CHECK(value(layered->pick(0, x, y, 1)).entity == f.windows[37]);
+    // Rotated and scaled instances are picked in their own space.
+    ok(f.world.setTransform(f.windows[0], Transform{{0, 0, 0}, Quat{0, 0, .3826834f, .9238795f}, {2, 2, 2}}));
+    auto turned = value(extract(f.world, f.resources, 3));
+    const auto [cx, cy] = f.ndc(.9f, 0);
+    CHECK(value(turned->pick(0, cx, cy, 1)).entity == f.windows[0]);
+    // Orthographic lens looking straight down -Z.
+    lens->orthographic = true;
+    lens->height = 30;
+    auto flat = value(extract(f.world, f.resources, 4));
+    const float ox = (3 * 1.5f - 6.75f) / 15, oy = (9 * 1.5f - 6.75f) / 15;
+    CHECK(value(flat->pick(0, ox, oy, 1)).entity == f.windows[93]);
+}
+
+void devices() {
+    Facade f;
+    FakeDevice device;
+    DeviceCache cache(device);
+    auto first = value(extract(f.world, f.resources, 1));
+    ok(cache.prepare(*first));
+    CHECK(cache.stats().live == 1 && device.alive.size() == 1);
+    const auto v1 = first->items[0].meshVersion;
+    const auto oldObject = cache.object(f.window, v1);
+    // Reload the window mesh while frame 1 is still being drawn.
+    auto bigger = pane();
+    for (auto& p : bigger.positions) p = p * 1.2f;
+    auto txn = f.resources.begin();
+    ok(txn.replace(f.window, bigger));
+    CHECK(f.resources.version(f.window) == v1);  // Not visible before commit.
+    ok(txn.commit());
+    const auto v2 = f.resources.version(f.window);
+    CHECK(v2 != v1);
+    auto second = value(extract(f.world, f.resources, 2));
+    ok(cache.prepare(*second));
+    CHECK(device.alive.size() == 2 && cache.object(f.window, v2) != oldObject);
+    // Frame 1 still holds the old geometry and can finish.
+    CHECK(first->items[0].data->positions[1].x == .5f && second->items[0].data->positions[1].x == .6f);
+    cache.complete(2, f.resources);
+    CHECK(device.alive.size() == 2 && device.alive.contains(oldObject));  // Frame 1 is unfinished.
+    cache.complete(1, f.resources);
+    CHECK(device.alive.size() == 1 && !device.alive.contains(oldObject) && cache.object(f.window, v1) == 0);
+    // A failed upload leaves nothing new and does not mark the frame.
+    auto other = f.resources.begin();
+    const auto extra = value(other.mesh(pane(), "extra"));
+    ok(other.commit());
+    MeshInstance instance;
+    instance.mesh = extra;
+    instance.materials[0] = f.glass;
+    ok(f.world.add(f.camera, instance));
+    auto third = value(extract(f.world, f.resources, 3));
+    device.fail = true;
+    CHECK(cache.prepare(*third)->code == ErrorCode::Exhausted && cache.stats().inFlight == 0 && device.alive.size() == 1);
+    device.fail = false;
+    ok(cache.prepare(*third));
+    CHECK(cache.prepare(*third)->code == ErrorCode::Conflict);
+    // Releasing a mesh in use keeps its object until the frame finishes.
+    ok(f.world.remove<MeshInstance>(f.camera));
+    ok(f.resources.release(extra));
+    CHECK(device.alive.size() == 2);
+    cache.complete(3, f.resources);
+    CHECK(device.alive.size() == 1);
+    // Closing the window: everything goes, in flight or not.
+    auto fourth = value(extract(f.world, f.resources, 4));
+    ok(cache.prepare(*fourth));
+    cache.shutdown();
+    CHECK(device.alive.empty() && cache.stats().created == cache.stats().destroyed);
+    CHECK(cache.prepare(*fourth)->code == ErrorCode::Locked);
+}
+
+void conflicts() {
+    Facade f;
+    auto a = f.resources.begin(), b = f.resources.begin();
+    ok(a.replace(f.window, pane()));
+    CHECK(b.replace(f.window, pane())->code == ErrorCode::Conflict);
+    auto bad = pane();
+    bad.indices[2] = 7;
+    a.rollback();
+    auto c = f.resources.begin();
+    CHECK(c.replace(f.window, bad)->path == "mesh.indices[2]");
+    const auto before = f.resources.stats().bytes;
+    ok(c.replace(f.window, pane()));
+    CHECK(f.resources.stats().bytes == before * 2 - sizeof(MaterialData) * 2);
+    c.rollback();
+    CHECK(f.resources.stats().bytes == before);
+    // Releasing a mesh with a staged replacement, then reusing the slot, is not disturbed by the
+    // late commit of that replacement.
+    auto d = f.resources.begin();
+    ok(d.replace(f.window, pane()));
+    for (auto e : f.windows) ok(f.world.destroy(e));
+    ok(f.resources.release(f.window));
+    auto e = f.resources.begin();
+    const auto reused = value(e.mesh(pane(), "reused"));
+    ok(e.commit());
+    ok(d.commit());
+    CHECK(reused.slot == f.window.slot && f.resources.version(reused) != 0 && f.resources.name(reused) == "reused");
+}
+
+void misuse() {
+    World world;
+    Resources resources;
+    CHECK(std::get<Error>(extract(world, resources, 1)).code == ErrorCode::MissingComponent);
+    ok(install(world));
+    auto empty = value(extract(world, resources, 1));
+    CHECK(empty->items.empty() && empty->views.empty());
+    CHECK(std::get<Error>(empty->pick(0, 0, 0, 1)).code == ErrorCode::OutOfRange);
+    CHECK(!empty->item(1));
+}
+}
+
+int main() {
+    try {
+        batching();
+        replaced();
+        layering();
+        devices();
+        conflicts();
+        misuse();
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << "\n";
+        return 1;
+    }
+}

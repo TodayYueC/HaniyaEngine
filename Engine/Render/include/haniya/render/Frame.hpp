@@ -1,0 +1,100 @@
+#pragma once
+// Immutable render snapshots. Extraction copies everything a frame needs out of the world and
+// the resources, so renderers never read mutable state and an old frame can finish while the
+// world and resources move on. Picking resolves to the original instance even after batching.
+#include <haniya/render/Components.hpp>
+#include <memory>
+
+namespace haniya::render {
+using world::Affine;
+
+struct FrameKey {
+    std::uint64_t world{}, frame{}, tick{};
+    bool operator==(const FrameKey&) const = default;
+};
+
+struct ViewItem {
+    EntityHandle camera;
+    Affine world;  // Camera to world; looks along local -Z.
+    Lens lens;
+};
+
+struct LightItem {
+    EntityHandle entity;
+    Light light;
+    Vec3 position, direction;  // World space; direction is the local -Z axis.
+};
+
+// One submesh of one instance. Opaque and masked items are grouped into batches; each item keeps
+// its own pick id, entity and transform so a batch never loses who is who.
+struct DrawItem {
+    std::uint32_t pick{};  // 1-based index into Frame::items; 0 when not pickable.
+    EntityHandle entity;
+    MeshHandle mesh;
+    std::uint64_t meshVersion{};
+    std::uint32_t meshIndex{};  // Into Frame::meshes.
+    std::shared_ptr<const MeshData> data;
+    std::uint32_t slot{}, first{}, count{};
+    MaterialHandle material;
+    std::uint32_t materialIndex{};  // Into Frame::materials.
+    Affine world;
+    Color tint;
+    std::uint32_t layers = 1;
+    bool castShadows = true, pickable = true;
+    Bounds bounds;  // World space.
+};
+
+// Items [begin, end) share mesh, version, range and material and can be drawn instanced.
+struct Batch {
+    std::uint32_t begin{}, end{};
+};
+
+struct Skipped {
+    EntityHandle entity;
+    Error error;
+};
+
+struct Hit {
+    FrameKey frame;
+    std::uint32_t pick{};
+    EntityHandle entity;
+    MeshHandle mesh;
+    std::uint64_t meshVersion{};
+    std::string meshName, materialName;
+    std::uint32_t slot{};  // Material slot of the submesh, 0-based.
+    MaterialHandle material;
+    std::uint32_t triangle{};  // Index of the first index of the triangle in the mesh.
+    float distance{};
+    Vec3 position;
+};
+
+struct Frame {
+    FrameKey key;
+    std::vector<ViewItem> views;  // In entity slot order.
+    std::vector<LightItem> lights;
+    std::vector<std::pair<MaterialHandle, MaterialData>> materials;
+    std::vector<std::string> materialNames;  // Parallel to materials.
+    std::vector<std::pair<MeshHandle, std::string>> meshes;  // Names at extraction time.
+    // Opaque and masked items first, grouped by batch; blended items last, back to front from
+    // the first view. Pick ids index this order.
+    std::vector<DrawItem> items;
+    std::vector<Batch> batches;
+    std::uint32_t blendedBegin{};
+    std::vector<Skipped> skipped;  // Instances that could not be drawn, with the reason.
+
+    const DrawItem* item(std::uint32_t pick) const;
+    // Nearest pickable surface under a view's normalized device position (-1..1, +Y up).
+    // aspect is viewport width / height. Returns value.invalid when nothing is hit.
+    Result<Hit> pick(std::size_t view, float x, float y, float aspect) const;
+    // Every pickable surface along the ray, nearest first, for layered or translucent content.
+    std::vector<Hit> pickAll(std::size_t view, float x, float y, float aspect) const;
+};
+
+// Reads transforms (updating the cache), instances, lights and lenses. Instances whose mesh or
+// materials are no longer live are skipped and listed, never fatal.
+Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& resources, std::uint64_t frame);
+
+// Whether a hit from an older frame still names the same object now. A destroyed entity, a
+// reused slot, a removed instance or a replaced mesh returns frame.expired.
+Status resolve(const Hit& hit, const World& world, const Resources& resources);
+}

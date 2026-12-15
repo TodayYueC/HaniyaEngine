@@ -35,7 +35,7 @@
 
 **限额**。`Limits` 限制总字节数、单个网格的顶点数和每类资源数量，超出返回 `counter.exhausted`。
 
-**释放**。`release` 释放单个资源。纹理仍被存活材质使用时返回 `schedule.conflict`，并给出材质名。网格的 `version` 供后续设备缓存判断数据是否变化。
+**释放**。`release` 释放单个资源。纹理仍被存活材质使用时返回 `schedule.conflict`，并给出材质名。网格的 `version` 供设备缓存判断数据是否变化，替换网格和渲染快照见 [Frame](Frame.md)。
 
 ## 组件
 

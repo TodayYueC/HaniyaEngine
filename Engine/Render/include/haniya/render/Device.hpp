@@ -1,0 +1,54 @@
+#pragma once
+// Device objects for resources, keyed by handle and version. An object is destroyed only when its
+// resource version is no longer current and no unfinished frame uses it, so frames in flight
+// finish with the data they were extracted with even across reloads.
+#include <haniya/render/Frame.hpp>
+#include <map>
+#include <set>
+#include <tuple>
+
+namespace haniya::render {
+// Implemented by a graphics backend. Object ids are nonzero and owned by the backend.
+class Device {
+public:
+    virtual ~Device() = default;
+    virtual Result<std::uint64_t> upload(const MeshData& mesh) = 0;
+    virtual void destroy(std::uint64_t object) = 0;
+};
+
+struct DeviceStats {
+    std::size_t live{}, inFlight{}, created{}, destroyed{};
+};
+
+class DeviceCache {
+public:
+    explicit DeviceCache(Device& device) : device_(&device) {}
+    ~DeviceCache() { shutdown(); }
+    DeviceCache(const DeviceCache&) = delete;
+    DeviceCache& operator=(const DeviceCache&) = delete;
+
+    // Uploads mesh versions the frame needs and marks them used by it. A failed upload leaves
+    // nothing new behind and the frame is not marked in flight.
+    Status prepare(const Frame& frame);
+    // The object for a mesh version, or 0 if it is not uploaded.
+    std::uint64_t object(MeshHandle mesh, std::uint64_t version) const;
+    // The device has finished drawing this frame. Objects whose version is no longer current and
+    // that no unfinished frame uses are destroyed.
+    void complete(std::uint64_t frame, const Resources& resources);
+    // Destroys every object, finished or not. Call before closing the window; later prepare
+    // calls return world.locked.
+    void shutdown();
+    DeviceStats stats() const;
+
+private:
+    struct Entry {
+        std::uint64_t object{}, lastUsed{};
+    };
+    using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint64_t>;  // Slot, generation, version.
+    Device* device_{};
+    std::map<Key, Entry> entries_;
+    std::set<std::uint64_t> inFlight_;
+    std::size_t created_{}, destroyed_{};
+    bool closed_{};
+};
+}
