@@ -15,7 +15,7 @@ python Tests/Baseline.py build-foundation --config Release > build-foundation/ba
 python Tests/Baseline.py build-foundation --config Release --expect build-foundation/base1.json > build-foundation/base2.json
 ```
 
-脚本读取 CMakeCache，拒绝不匹配的源码根和单配置类型。它不重新编译。保留原始报告、构建日志和工作区状态一起复核。`behavior` 是可以在相同图形开关下重复对照的语义结果。性能、构建尺寸和执行耗时只记录，不作逐字节对照。跨版本比较时先核对 inputs、tests、commands 的差异，尤其是旧 Dispatch、Feedback 与本地 Focus。不要将新增的缺测项算作通过。
+脚本读取 CMakeCache，拒绝不匹配的源码根和单配置类型。它不重新编译。保留原始报告、构建日志和工作区状态一起复核。`behavior` 是可以在相同图形开关下重复对照的语义结果。性能、构建尺寸和执行耗时只记录，不作逐字节对照。跨版本比较时先核对 inputs、tests、commands 的差异。不要将新增的缺测项算作通过。
 
 默认核对五个样例的结果。传入 `--expect` 时使用指定报告的 behavior。复制预期报告，把 `behavior["Glide.speed61"]` 改为 221 后重跑，应返回 1，输出 `behavior.Glide.speed61` 的预期和实际。不要改样例原件。
 

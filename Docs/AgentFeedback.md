@@ -1,18 +1,8 @@
 # HaniyaEngine 与外部 Agent 协作
 
-先运行 `haniya describe` 查看实际二进制的命令。当前工作区与已提交版本的圈选协议不同。新架构的[工程操作](Architecture.md#a14)仍为目标设计。
+先运行 `haniya describe` 查看实际二进制的命令。新架构的[工程操作](Architecture.md#a14)仍为目标设计。新的圈选、来源定位与审查在 [T02、T05](ImplementationPlan.md#p5) 基于观察服务和统一工作区重做，现有协议只作为 v1 旧版界面的适配保留。
 
-## 声明 focus 的版本
-
-2026-12-14 的本地在制版本已通过 Focus 回归。`haniya focus Samples/Harbor.json` 读取该场景当前圈选，不带场景路径时读取本机最近一次。先看 `active`，再核对 `scenePath` 和 `stale`。过期时重新获取快照，避免把旧像素对应到新场景。用 `regions[].objects` 定位候选对象，用 `images.marked` 核对画面。在 `reply.proposal` 指定的位置提供待审提案。
-
-测试时只在场景副本和独立配置目录内使用 `haniya focus 场景副本.json --capture regions.json`。它需要图形环境，会更新圈选记录。可将以下内容保存为 `regions.json`。
-
-```json
-{"regions":[[[393,109],[417,90],[456,88],[485,106],[478,127],[447,137],[410,129]]],"selected":"roof"}
-```
-
-## 声明 feedback 与 inbox 的版本
+## 现有协议 · feedback 与 inbox
 
 以下操作对应 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 的任务协议和旧版界面。特定服务商适配器为可选项。旧版 Codex CLI 派发仅有模拟验证。
 

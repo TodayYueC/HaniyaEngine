@@ -38,14 +38,14 @@
 
 | 项目 | 本次观测 | 使用限制 |
 | --- | --- | --- |
-| Git | 文档提交 `8ca878c`，工作区另有编辑器等未提交改动 | 不能把以下运行结果标为该提交的干净构建 |
+| Git | 文档提交 `8ca878c`，工作区另有编辑器等未提交改动，后已放弃 | 不能把以下运行结果标为该提交的干净构建 |
 | 工具链 | Windows x64、Visual Studio 2022、MSVC 19.38.33145、CMake 4.1.5、Python 3.12.1 | 仅说明本机可复现条件 |
 | 构建 | 独立目录 `build-doc-audit`，Release，`HANIYA_GRAPHICS_TESTS=ON` | 测试配置放到隔离目录，未改用户布局 |
-| CTest | 本地工作区 27/27 通过，并发 2，总计 47.61 秒，含 Focus、Graphics、Culling、Panels、Export | [历史进度](Progress.md)的 28/28 属于旧测试集合。要按名称与断言逐一映射 |
+| CTest | 本地工作区 27/27 通过，并发 2，总计 47.61 秒，含 Graphics、Culling、Panels、Export | [历史进度](Progress.md)的 28/28 属于旧测试集合。要按名称与断言逐一映射 |
 | 体积 | `player.exe` 1,856,000 字节，`haniya.exe` 3,177,984 字节，`assetpack.exe` 1,448,448 字节 | 可执行文件大小单列，不等于安装占用、包体或常驻内存 |
 | 仍缺 | Linux、第二套 Windows 设备、编辑器真人使用、长期稳定性、存档升级、完整商业项目 | 均不得标为通过 |
 
-本地 `describe` 已有 `focus`，仍列出 `--simple / --pro`。已提交版本的 [Agent 协议](AgentFeedback.md)包含旧命令。先固定两份实际能力输出和测试名，按版本适配。不得把工作区的重命名、删除或暂存状态当作已合并代码。
+当时工作区的编辑器改动后已放弃，未进入主线。主线 `describe` 列出 `feedback`、`inbox` 与 `--simple / --pro`，[Agent 协议](AgentFeedback.md)按主线描述。以主线的实际能力输出和测试名为准。不得把工作区的重命名、删除或暂存状态当作已合并代码。
 
 ### 2.2 五个旧样例的不可丢失行为
 
@@ -328,7 +328,7 @@ ctest --test-dir $build -C Release --no-tests=error --output-on-failure -R '^(Gr
 if ($LASTEXITCODE -ne 0) { throw 'Graphics regression failed' }
 ```
 
-核对 `ctest -N` 的实际测试集合。无图形环境时使用独立的 OFF 配置，报告缺失项。不要因正则选中了其中一个测试就把整组标为已测。旧版 Feedback 与本地 Focus 分开运行，以完整清单为准。
+核对 `ctest -N` 的实际测试集合。无图形环境时使用独立的 OFF 配置，报告缺失项。不要因正则选中了其中一个测试就把整组标为已测。以完整清单为准。
 
 ### B3 · 完整回归与独立包
 

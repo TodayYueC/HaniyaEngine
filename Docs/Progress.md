@@ -4,11 +4,13 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 R01 候选开发，当前暂停。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成。**下一项为 R01 候选开发。**
 
-- **CI 修复** 74a0b91 已通过 Ubuntu 编译，Panels 拖动预览断言失败。将只读来源区移到原有字段之后，避免改变位置输入框的布局。保留全部断言，本地 Windows Panels 已通过。
+- **主线复核** F01 至阶段二联合验收的“Windows 工作区验证”均在含未提交编辑器改动的工作区进行。这批改动后已放弃，未进入主线，新编辑器在 T 阶段重做。主线 c0ba315 本地 Windows Release 开启图形测试 40/40，GitHub 双平台四项 CI 均通过。
 
-- **阶段二联合验收 已通过 Windows 工作区验证** AuthorWorkflow 从新进程重开 2D 和 3D 覆盖，验证逆序重建、同字段冲突、确认后重建、删除和提取记录往返。Windows 39/39。D08 旧提交 Linux 编译报错已改为显式字符串比较，等待双平台复验。未接管旧编辑器保存。
+- **CI 修复** 74a0b91 已通过 Ubuntu 编译，Panels 拖动预览断言失败。将只读来源区移到原有字段之后，避免改变位置输入框的布局。保留全部断言，本地 Windows Panels 已通过。c0ba315 双平台四项 CI 均通过。
+
+- **阶段二联合验收 已通过 Windows 工作区验证** AuthorWorkflow 从新进程重开 2D 和 3D 覆盖，验证逆序重建、同字段冲突、确认后重建、删除和提取记录往返。Windows 39/39。D08 旧提交 Linux 编译报错已改为显式字符串比较，c0ba315 双平台复验通过。未接管旧编辑器保存。
 
 - **D08 已通过 Windows 工作区验证** [文件恢复与来源](Contracts/Journal.md)覆盖四个子进程中断点、外部第三版保护、竞争写入、v2 来源查询及现有检查器的只读来源。专项 4/4，完整 38/38。未做断电或人工界面验收。D06、D07 双平台四项 CI 均通过。
 
@@ -38,7 +40,7 @@
 
 - **F01 已通过 Windows 工作区验证** [基线脚本](../Tests/Baseline.py)与[复测契约](Contracts/Baseline.md)已交付。图形 ON 连跑两次，五个样例行为一致，两次完整 CTest 和 Valley 解包通关通过。将预期速度改为 221 时准确报告 Glide.speed61 实际为 220 并返回失败。报告位于本地 build-doc-audit/base1.json、base2.json。Linux 待复测。
 
-在 `8ca878c` 加本地编辑器等在制修改的工作区，Windows x64 Release 开启图形测试后 CTest 27/27 通过。另用 Valley 副本验证嵌套外部缓冲区、画面与对象 ID、解包启动、通关回放和缺文件失败保护。详见[本地基线](ImplementationPlan.md#baseline)。本次没有复测 Linux、独立目标机或编辑器人工操作。测试集合与下方历史记录不同。
+在 `8ca878c` 加本地编辑器等在制修改（后已放弃）的工作区，Windows x64 Release 开启图形测试后 CTest 27/27 通过。另用 Valley 副本验证嵌套外部缓冲区、画面与对象 ID、解包启动、通关回放和缺文件失败保护。详见[本地基线](ImplementationPlan.md#baseline)。本次没有复测 Linux、独立目标机或编辑器人工操作。测试集合与下方历史记录不同。
 
 ## 完成度复核
 

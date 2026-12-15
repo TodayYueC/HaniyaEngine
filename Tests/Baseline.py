@@ -66,9 +66,7 @@ def baseline(args, report, work):
     required = {"Scene","Hierarchy","Simulation","Collision","Objectives","Animation","Replay",
                 "ScriptState","Rotation","Proposals","Checks","Export","Textures","Models","Audio","Script"}
     if gpu:
-        required.update(("Graphics","Panels","RotatedPicking","Culling"))
-        if not {"Focus","Feedback"}.intersection(tests):
-            raise ValueError("missing circle workflow test")
+        required.update(("Graphics","Panels","RotatedPicking","Culling","Feedback"))
     if required.difference(tests):
         raise ValueError(f"missing tests: {sorted(required.difference(tests))}")
 
