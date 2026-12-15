@@ -10,6 +10,8 @@
 
 **结构命令**。`ctx:spawn{[名称] = 值}` 返回负数令牌，`ctx:add`、`ctx:remove`、`ctx:destroy` 接受实体编号或本次运行的令牌，全部经命令缓冲在 PostGame 之后整组提交。实体编号为 `(代次 << 32) | 槽位` 的 Lua 整数，0 表示空。entity 字段只存槽位和代次，读取方用 `ctx:alive` 判断是否仍有效。`ctx:action`、`ctx:pressed`、`ctx:released` 读取本步动作，`ctx:metric` 写入宿主可读的数值。
 
+**渲染资源**。宿主在 `Services` 中提供 `render::Resources` 和可选的模型导入函数后，`ctx:mesh`、`ctx:texture`、`ctx:material`、`ctx:model` 才可用，否则报“rendering is not enabled”。网格用平铺数组（`positions = {x, y, z, ...}`），索引、子网格起点和材质槽都从 1 开始，诊断中的序号也从 1 计。资源编号在最高字节带种类，把材质当网格传入会直接报错。同一步内创建的资源先暂存：系统失败、整组命令提交失败或模拟停止都会整体回滚，提交成功后才生效。`ctx:model(路径)` 每个路径只导入一次，返回 `{mesh, materials, low, high}`。引擎组件 `core.MeshInstance`、`core.Light`、`core.Lens` 通过 `get`、`set`、`spawn`、`add`、`remove` 读写，字段与校验见 [Render](Render.md)；批量查询只覆盖模块组件和 `core.Transform`。
+
 **预算**。`Budget` 限制单个 VM 内存（默认 32 MiB）、每次 register、系统运行、save 或 restore 的 VM 指令数（默认 500 万）、每次系统运行的结构命令数（默认 2 万）、指标数量和日志字节。内存超限与指令超限返回 `counter.exhausted`，消息说明哪项预算。脚本错误返回 `script.error`，消息带 `路径:行号:`，批量列错误还给出组件、字段和实体槽位。运行期错误路径为 `systems.<系统名>`，与其他系统一样使模拟停止。
 
 **热重载**。`reload(全部来源)` 只在两步之间调用。依次编译并注册新模块，比较组件字段，在新名称集合上校验新调度，再把旧 VM `save()` 的纯数据（表、字符串、数字、布尔，深度 32 以内）复制到新 VM 调用 `restore(state, 旧版本号)`。任何一步失败都返回带文件和行号的错误，旧模块、组件、调度和世界保持不变，继续运行。字段种类改变、旧版有 save 而新版没有 restore 都拒绝重载，提示重启预览。全部通过后才提交：保留同名字段的值，新增字段取默认值，删除的组件连同数据移除，系统在下一步开始生效。

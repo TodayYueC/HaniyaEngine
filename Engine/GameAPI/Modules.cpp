@@ -1,4 +1,5 @@
 #include <haniya/gameapi/Modules.hpp>
+#include <haniya/render/Components.hpp>
 // Lua is compiled as C++ (see CMakeLists.txt): errors unwind with exceptions, so the bindings may
 // hold C++ objects across Lua calls. Only Failure is caught here; Lua's own exceptions pass through.
 #include <lauxlib.h>
@@ -9,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <set>
 
 namespace haniya::gameapi {
@@ -81,11 +83,34 @@ struct SystemDecl {
 };
 
 struct Module;
+struct Imported {
+    render::MeshHandle mesh;
+    std::vector<render::MaterialHandle> materials;
+    render::Bounds bounds;
+};
+
+// Resources created by systems become live only when the step's commands commit.
+struct Staging {
+    std::vector<render::Resources::Transaction> transactions;
+    std::map<std::string, Imported, std::less<>> models, pendingModels;
+    void settle(bool committed) {
+        for (auto& t : transactions) {
+            if (committed) (void)t.commit();
+            else t.rollback();
+        }
+        transactions.clear();
+        if (committed) models.merge(pendingModels);
+        pendingModels.clear();
+    }
+};
+
 struct Call {
     StepContext* ctx{};
     Module* module{};
     std::size_t commands{};
     std::vector<Pending> tokens;
+    std::optional<render::Resources::Transaction> transaction;
+    std::map<std::string, Imported, std::less<>> models;
 };
 
 struct Vm {
@@ -155,6 +180,8 @@ struct Modules::Impl {
     std::map<std::string, std::uint32_t, std::less<>> types;
     std::map<std::string, double> metrics;
     std::size_t reloads{};
+    Services services;
+    std::shared_ptr<Staging> staging = std::make_shared<Staging>();
 
     world::World& world() { return simulation->world(); }
     Result<std::vector<std::unique_ptr<Module>>> build(std::vector<Source> sources);
@@ -724,10 +751,518 @@ void count(Vm& vm, Call& call) {
         throw Failure("command budget of " + std::to_string(vm.host->budget.commands) + " per system run exceeded");
 }
 
+// ---------- render resources and engine components -----------------------------------------
+
+enum ResourceKind : std::uint64_t { MeshId = 1, TextureId = 2, MaterialId = 3 };
+const char* resourceName(std::uint64_t kind) {
+    return kind == MeshId ? "mesh" : kind == TextureId ? "texture" : kind == MaterialId ? "material" : "unknown";
+}
+
+// Resource ids carry their kind in the top byte so a material passed as a mesh is diagnosed.
+template<class H>
+lua_Integer encodeResource(H h, ResourceKind kind) {
+    if (h.generation >= (1u << 24)) throw Failure("resource generation overflow; restart the preview");
+    return lua_Integer((std::uint64_t(kind) << 56) | (std::uint64_t(h.generation) << 32) | h.slot);
+}
+
+template<class H>
+H resourceAt(lua_State* L, int index, ResourceKind kind, const std::string& where) {
+    if (lua_type(L, index) != LUA_TNUMBER || !lua_isinteger(L, index) || lua_tointeger(L, index) <= 0)
+        throw Failure(where + ": expected a " + resourceName(kind) + " id");
+    const auto bits = std::uint64_t(lua_tointeger(L, index));
+    if ((bits >> 56) != kind)
+        throw Failure(where + ": expected a " + resourceName(kind) + " id, got a " + resourceName(bits >> 56) + " id");
+    return H{std::uint32_t(bits & 0xffffffffu), std::uint32_t((bits >> 32) & 0xffffffu)};
+}
+
+render::Resources& resourcesOf(Vm& vm) {
+    if (!vm.host->services.resources) throw Failure("rendering is not enabled for this game");
+    return *vm.host->services.resources;
+}
+
+render::Resources::Transaction& transactionOf(Vm& vm, Call& call) {
+    if (!call.transaction) call.transaction.emplace(resourcesOf(vm).begin());
+    return *call.transaction;
+}
+
+// Error paths from render validation count from 0; Lua tables count from 1.
+std::string luaPath(const Error& error) {
+    std::string path = error.path;
+    const auto open = path.rfind('['), close = path.rfind(']');
+    if (open != std::string::npos && close != std::string::npos && close > open + 1) {
+        const auto inner = path.substr(open + 1, close - open - 1);
+        if (std::all_of(inner.begin(), inner.end(), [](char c) { return c >= '0' && c <= '9'; }))
+            path = path.substr(0, open + 1) + std::to_string(std::stoull(inner) + 1) + path.substr(close);
+    }
+    return path + ": " + error.message;
+}
+
+void onlyKeys(lua_State* L, int index, const std::string& where, std::initializer_list<const char*> keys) {
+    index = lua_absindex(L, index);
+    lua_pushnil(L);
+    while (lua_next(L, index)) {
+        if (lua_type(L, -2) != LUA_TSTRING) throw Failure(where + " keys must be strings");
+        const char* key = lua_tostring(L, -2);
+        if (std::none_of(keys.begin(), keys.end(), [&](const char* k) { return std::strcmp(k, key) == 0; })) {
+            std::string list;
+            for (auto* k : keys) list += std::string(list.empty() ? "" : ", ") + k;
+            throw Failure(where + " has no field " + key + " (fields: " + list + ")");
+        }
+        lua_pop(L, 1);
+    }
+}
+
+double numberOpt(lua_State* L, int index, const char* key, double fallback, const std::string& where) {
+    lua_getfield(L, index, key);
+    double v = fallback;
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, -1)))
+            throw Failure(where + "." + key + ": expected a finite number, got " + luaL_typename(L, -1));
+        v = lua_tonumber(L, -1);
+    }
+    lua_pop(L, 1);
+    return v;
+}
+
+bool booleanOpt(lua_State* L, int index, const char* key, bool fallback, const std::string& where) {
+    lua_getfield(L, index, key);
+    bool v = fallback;
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TBOOLEAN) throw Failure(where + "." + key + ": expected a boolean, got " + luaL_typename(L, -1));
+        v = lua_toboolean(L, -1);
+    }
+    lua_pop(L, 1);
+    return v;
+}
+
+std::string textOpt(lua_State* L, int index, const char* key, std::string fallback, const std::string& where) {
+    lua_getfield(L, index, key);
+    if (!lua_isnil(L, -1)) fallback = stringAt(L, -1, (where + "." + key).c_str());
+    lua_pop(L, 1);
+    return fallback;
+}
+
+std::uint32_t maskOpt(lua_State* L, int index, const char* key, std::uint32_t fallback, const std::string& where) {
+    const double v = numberOpt(L, index, key, fallback, where);
+    if (v < 0 || v > 4294967295.0 || v != std::floor(v)) throw Failure(where + "." + key + ": expected an integer mask");
+    return std::uint32_t(v);
+}
+
+// Flat array of numbers, for example positions = {x1, y1, z1, x2, ...}.
+std::vector<double> numbersOpt(lua_State* L, int index, const char* key, const std::string& where) {
+    std::vector<double> out;
+    lua_getfield(L, index, key);
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TTABLE) throw Failure(where + "." + key + ": expected an array of numbers");
+        const auto n = lua_rawlen(L, -1);
+        out.reserve(n);
+        for (lua_Unsigned i = 1; i <= n; ++i) {
+            lua_rawgeti(L, -1, lua_Integer(i));
+            if (lua_type(L, -1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, -1)))
+                throw Failure(where + "." + key + "[" + std::to_string(i) + "]: expected a finite number, got " + luaL_typename(L, -1));
+            out.push_back(lua_tonumber(L, -1));
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+    return out;
+}
+
+// {r, g, b[, a]} or {r = , g = , b = [, a = ]}.
+render::Color colorOpt(lua_State* L, int index, const char* key, render::Color fallback, const std::string& where) {
+    lua_getfield(L, index, key);
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TTABLE) throw Failure(where + "." + key + ": expected {r, g, b, a}");
+        float c[4]{fallback.r, fallback.g, fallback.b, 1};
+        for (int i = 0; i < 4; ++i) {
+            lua_rawgeti(L, -1, i + 1);
+            if (lua_isnil(L, -1)) {
+                lua_pop(L, 1);
+                lua_getfield(L, -1, i == 0 ? "r" : i == 1 ? "g" : i == 2 ? "b" : "a");
+            }
+            if (lua_type(L, -1) == LUA_TNUMBER) c[i] = float(lua_tonumber(L, -1));
+            else if (i < 3 || !lua_isnil(L, -1)) throw Failure(where + "." + key + ": expected {r, g, b, a} numbers");
+            lua_pop(L, 1);
+        }
+        fallback = {c[0], c[1], c[2], c[3]};
+    }
+    lua_pop(L, 1);
+    return fallback;
+}
+
+Vec3 vec3Opt(lua_State* L, int index, const char* key, Vec3 fallback, const std::string& where) {
+    lua_getfield(L, index, key);
+    if (!lua_isnil(L, -1)) {
+        double v[3];
+        readField(L, -1, vectorField(key), v, where + "." + key);
+        fallback = {float(v[0]), float(v[1]), float(v[2])};
+    }
+    lua_pop(L, 1);
+    return fallback;
+}
+
+void pushColor(lua_State* L, render::Color c) {
+    lua_createtable(L, 4, 0);
+    const float v[4]{c.r, c.g, c.b, c.a};
+    for (int i = 0; i < 4; ++i) {
+        lua_pushnumber(L, v[i]);
+        lua_rawseti(L, -2, i + 1);
+    }
+}
+
+void pushVec3(lua_State* L, Vec3 v) {
+    const double d[3]{v.x, v.y, v.z};
+    pushField(L, vectorField(""), d);
+}
+
+int mesh(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    count(vm, call);
+    if (lua_type(L, 2) != LUA_TTABLE) throw Failure("ctx:mesh expects a table");
+    onlyKeys(L, 2, "mesh", {"name", "positions", "indices", "normals", "uvs", "colors", "submeshes"});
+    render::MeshData m;
+    const auto positions = numbersOpt(L, 2, "positions", "mesh");
+    if (positions.size() % 3) throw Failure("mesh.positions: " + std::to_string(positions.size()) + " numbers is not a multiple of 3");
+    const auto n = positions.size() / 3;
+    for (std::size_t i = 0; i < n; ++i)
+        m.positions.push_back({float(positions[3 * i]), float(positions[3 * i + 1]), float(positions[3 * i + 2])});
+    auto per = [&](const char* key, std::size_t width) {
+        auto values = numbersOpt(L, 2, key, "mesh");
+        if (!values.empty() && values.size() != n * width)
+            throw Failure(std::string("mesh.") + key + ": " + std::to_string(values.size()) + " numbers for " + std::to_string(n) +
+                          " vertices, expected " + std::to_string(n * width));
+        return values;
+    };
+    const auto normals = per("normals", 3), uvs = per("uvs", 2), colors = per("colors", 4);
+    for (std::size_t i = 0; i < normals.size(); i += 3) m.normals.push_back({float(normals[i]), float(normals[i + 1]), float(normals[i + 2])});
+    for (std::size_t i = 0; i < uvs.size(); i += 2) m.uvs.push_back({float(uvs[i]), float(uvs[i + 1])});
+    for (std::size_t i = 0; i < colors.size(); i += 4)
+        m.colors.push_back({float(colors[i]), float(colors[i + 1]), float(colors[i + 2]), float(colors[i + 3])});
+    const auto indices = numbersOpt(L, 2, "indices", "mesh");
+    for (std::size_t i = 0; i < indices.size(); ++i) {
+        const double v = indices[i];
+        if (v < 1 || v > double(n) || v != std::floor(v))
+            throw Failure("mesh.indices[" + std::to_string(i + 1) + "]: index " + std::to_string(std::llround(v)) + " is outside 1.." +
+                          std::to_string(n) + " (indices start at 1)");
+        m.indices.push_back(std::uint32_t(v) - 1);
+    }
+    lua_getfield(L, 2, "submeshes");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TTABLE) throw Failure("mesh.submeshes: expected an array of {first, count, slot}");
+        const int list = lua_gettop(L);
+        for (lua_Unsigned i = 1; i <= lua_rawlen(L, list); ++i) {
+            lua_rawgeti(L, list, lua_Integer(i));
+            const auto where = "mesh.submeshes[" + std::to_string(i) + "]";
+            if (lua_type(L, -1) != LUA_TTABLE) throw Failure(where + ": expected {first, count, slot}");
+            const int item = lua_gettop(L);
+            onlyKeys(L, item, where, {"first", "count", "slot"});
+            const double first = numberOpt(L, item, "first", 1, where), count = numberOpt(L, item, "count", 0, where),
+                         slot = numberOpt(L, item, "slot", 1, where);
+            if (first < 1 || count < 0 || slot < 1 || slot > double(render::maxSlots) || first != std::floor(first) ||
+                count != std::floor(count) || slot != std::floor(slot))
+                throw Failure(where + ": first and slot start at 1, slot is at most " + std::to_string(render::maxSlots));
+            m.submeshes.push_back({std::uint32_t(first) - 1, std::uint32_t(count), std::uint32_t(slot) - 1});
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+    if (m.normals.empty() && !m.positions.empty() && !m.indices.empty()) fail(render::computeNormals(m));
+    const auto name = textOpt(L, 2, "name", {}, "mesh");
+    auto handle = transactionOf(vm, call).mesh(std::move(m), name);
+    if (auto* error = std::get_if<Error>(&handle)) throw Failure(luaPath(*error));
+    lua_pushinteger(L, encodeResource(std::get<render::MeshHandle>(handle), MeshId));
+    return 1;
+}
+
+int texture(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    count(vm, call);
+    if (lua_type(L, 2) != LUA_TTABLE) throw Failure("ctx:texture expects a table");
+    onlyKeys(L, 2, "texture", {"name", "width", "height", "format", "srgb", "filter", "wrap", "pixels"});
+    render::TextureData t;
+    const double w = numberOpt(L, 2, "width", 0, "texture"), h = numberOpt(L, 2, "height", 0, "texture");
+    if (w < 1 || h < 1 || w > 16384 || h > 16384 || w != std::floor(w) || h != std::floor(h))
+        throw Failure("texture: width and height must be integers 1..16384");
+    t.width = std::uint32_t(w);
+    t.height = std::uint32_t(h);
+    const auto format = textOpt(L, 2, "format", "rgba8", "texture"), filter = textOpt(L, 2, "filter", "linear", "texture"),
+               wrap = textOpt(L, 2, "wrap", "repeat", "texture");
+    if (format != "rgba8" && format != "r8") throw Failure("texture.format: expected 'rgba8' or 'r8'");
+    if (filter != "linear" && filter != "nearest") throw Failure("texture.filter: expected 'linear' or 'nearest'");
+    if (wrap != "repeat" && wrap != "clamp") throw Failure("texture.wrap: expected 'repeat' or 'clamp'");
+    t.format = format == "r8" ? render::PixelFormat::R8 : render::PixelFormat::RGBA8;
+    t.filter = filter == "nearest" ? render::Filter::Nearest : render::Filter::Linear;
+    t.wrap = wrap == "clamp" ? render::Wrap::Clamp : render::Wrap::Repeat;
+    t.srgb = booleanOpt(L, 2, "srgb", t.format == render::PixelFormat::RGBA8, "texture");
+    const auto pixels = numbersOpt(L, 2, "pixels", "texture");
+    for (std::size_t i = 0; i < pixels.size(); ++i) {
+        if (pixels[i] < 0 || pixels[i] > 255 || pixels[i] != std::floor(pixels[i]))
+            throw Failure("texture.pixels[" + std::to_string(i + 1) + "]: expected an integer 0..255");
+        t.pixels.push_back(std::uint8_t(pixels[i]));
+    }
+    auto handle = transactionOf(vm, call).texture(std::move(t), textOpt(L, 2, "name", {}, "texture"));
+    if (auto* error = std::get_if<Error>(&handle)) throw Failure(luaPath(*error));
+    lua_pushinteger(L, encodeResource(std::get<render::TextureHandle>(handle), TextureId));
+    return 1;
+}
+
+int material(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    count(vm, call);
+    if (lua_type(L, 2) != LUA_TTABLE) throw Failure("ctx:material expects a table");
+    onlyKeys(L, 2, "material", {"name", "base_color", "texture", "metallic", "roughness", "emissive", "normal_texture",
+                                "alpha", "cutoff", "double_sided"});
+    render::MaterialData m;
+    m.baseColor = colorOpt(L, 2, "base_color", m.baseColor, "material");
+    m.metallic = float(numberOpt(L, 2, "metallic", m.metallic, "material"));
+    m.roughness = float(numberOpt(L, 2, "roughness", m.roughness, "material"));
+    m.cutoff = float(numberOpt(L, 2, "cutoff", m.cutoff, "material"));
+    m.emissive = vec3Opt(L, 2, "emissive", m.emissive, "material");
+    m.doubleSided = booleanOpt(L, 2, "double_sided", false, "material");
+    const auto alpha = textOpt(L, 2, "alpha", "opaque", "material");
+    if (alpha != "opaque" && alpha != "mask" && alpha != "blend") throw Failure("material.alpha: expected 'opaque', 'mask' or 'blend'");
+    m.alpha = alpha == "mask" ? render::AlphaMode::Mask : alpha == "blend" ? render::AlphaMode::Blend : render::AlphaMode::Opaque;
+    for (auto [key, out] : {std::pair{"texture", &m.baseTexture}, std::pair{"normal_texture", &m.normalTexture}}) {
+        lua_getfield(L, 2, key);
+        if (!lua_isnil(L, -1)) *out = resourceAt<render::TextureHandle>(L, -1, TextureId, std::string("material.") + key);
+        lua_pop(L, 1);
+    }
+    auto handle = transactionOf(vm, call).material(m, textOpt(L, 2, "name", {}, "material"));
+    if (auto* error = std::get_if<Error>(&handle)) throw Failure(luaPath(*error));
+    lua_pushinteger(L, encodeResource(std::get<render::MaterialHandle>(handle), MaterialId));
+    return 1;
+}
+
+void pushImported(lua_State* L, const Imported& model) {
+    lua_createtable(L, 0, 4);
+    lua_pushinteger(L, encodeResource(model.mesh, MeshId));
+    lua_setfield(L, -2, "mesh");
+    lua_createtable(L, int(model.materials.size()), 0);
+    for (std::size_t i = 0; i < model.materials.size(); ++i) {
+        lua_pushinteger(L, encodeResource(model.materials[i], MaterialId));
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+    lua_setfield(L, -2, "materials");
+    pushVec3(L, model.bounds.low);
+    lua_setfield(L, -2, "low");
+    pushVec3(L, model.bounds.high);
+    lua_setfield(L, -2, "high");
+}
+
+// Imports once per path; later calls return the same resources.
+int model(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    const auto path = stringAt(L, 2, "model path");
+    auto& resources = resourcesOf(vm);
+    auto& staging = *vm.host->staging;
+    for (auto* cache : {&call.models, &staging.pendingModels, &staging.models}) {
+        auto it = cache->find(path);
+        if (it != cache->end() && resources.known(it->second.mesh)) {
+            pushImported(L, it->second);
+            return 1;
+        }
+    }
+    if (!vm.host->services.importModel) throw Failure("model import is not enabled for this game");
+    count(vm, call);
+    auto imported = vm.host->services.importModel(path);
+    if (auto* error = std::get_if<Error>(&imported)) throw Failure("model " + path + ": " + error->message);
+    auto& data = std::get<render::ModelData>(imported);
+    auto& transaction = transactionOf(vm, call);
+    Imported entry;
+    entry.bounds = render::bounds(data.mesh);
+    auto meshHandle = transaction.mesh(std::move(data.mesh), path);
+    if (auto* error = std::get_if<Error>(&meshHandle)) throw Failure("model " + path + ": " + luaPath(*error));
+    entry.mesh = std::get<render::MeshHandle>(meshHandle);
+    for (std::size_t i = 0; i < data.materials.size(); ++i) {
+        auto materialHandle = transaction.material(data.materials[i], path + "#" + std::to_string(i + 1));
+        if (auto* error = std::get_if<Error>(&materialHandle)) throw Failure("model " + path + ": " + luaPath(*error));
+        entry.materials.push_back(std::get<render::MaterialHandle>(materialHandle));
+    }
+    call.models[path] = entry;
+    pushImported(L, entry);
+    return 1;
+}
+
+render::MeshInstance instanceFrom(lua_State* L, int index, Vm& vm, render::MeshInstance base) {
+    const std::string where = "core.MeshInstance";
+    index = lua_absindex(L, index);
+    if (lua_type(L, index) != LUA_TTABLE) throw Failure(where + " values must be a table");
+    onlyKeys(L, index, where, {"mesh", "materials", "tint", "layers", "cast_shadows", "pickable"});
+    auto& resources = resourcesOf(vm);
+    lua_getfield(L, index, "mesh");
+    if (!lua_isnil(L, -1)) base.mesh = resourceAt<render::MeshHandle>(L, -1, MeshId, where + ".mesh");
+    lua_pop(L, 1);
+    lua_getfield(L, index, "materials");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TTABLE) throw Failure(where + ".materials: expected an array of material ids");
+        base.materials = {};
+        const auto n = lua_rawlen(L, -1);
+        if (n > render::maxSlots) throw Failure(where + ".materials: at most " + std::to_string(render::maxSlots) + " slots");
+        for (lua_Unsigned i = 1; i <= n; ++i) {
+            lua_rawgeti(L, -1, lua_Integer(i));
+            base.materials[i - 1] = resourceAt<render::MaterialHandle>(L, -1, MaterialId, where + ".materials[" + std::to_string(i) + "]");
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+    base.tint = colorOpt(L, index, "tint", base.tint, where);
+    base.layers = maskOpt(L, index, "layers", base.layers, where);
+    base.castShadows = booleanOpt(L, index, "cast_shadows", base.castShadows, where);
+    base.pickable = booleanOpt(L, index, "pickable", base.pickable, where);
+    if (!resources.known(base.mesh)) throw Failure(where + ".mesh: mesh was released, rolled back or never created");
+    const auto* mesh = resources.staged(base.mesh);
+    std::array<bool, render::maxSlots> used{};
+    if (mesh->submeshes.empty()) used[0] = true;
+    for (const auto& s : mesh->submeshes) used[s.slot] = true;
+    for (std::size_t slot = 0; slot < render::maxSlots; ++slot) {
+        if (!used[slot]) continue;
+        const auto at = where + ".materials[" + std::to_string(slot + 1) + "]";
+        if (!base.materials[slot]) throw Failure(at + ": the mesh uses this slot but no material is given");
+        if (!resources.known(base.materials[slot])) throw Failure(at + ": material was released, rolled back or never created");
+    }
+    const auto& c = base.tint;
+    if (!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b) || !(c.a >= 0 && c.a <= 1))
+        throw Failure(where + ".tint: must be finite with alpha within 0..1");
+    return base;
+}
+
+void pushInstance(lua_State* L, const render::MeshInstance& instance) {
+    lua_createtable(L, 0, 6);
+    lua_pushinteger(L, encodeResource(instance.mesh, MeshId));
+    lua_setfield(L, -2, "mesh");
+    lua_createtable(L, int(render::maxSlots), 0);
+    for (std::size_t i = 0; i < render::maxSlots; ++i)
+        if (instance.materials[i]) {
+            lua_pushinteger(L, encodeResource(instance.materials[i], MaterialId));
+            lua_rawseti(L, -2, lua_Integer(i + 1));
+        }
+    lua_setfield(L, -2, "materials");
+    pushColor(L, instance.tint);
+    lua_setfield(L, -2, "tint");
+    lua_pushinteger(L, instance.layers);
+    lua_setfield(L, -2, "layers");
+    lua_pushboolean(L, instance.castShadows);
+    lua_setfield(L, -2, "cast_shadows");
+    lua_pushboolean(L, instance.pickable);
+    lua_setfield(L, -2, "pickable");
+}
+
+render::Light lightFrom(lua_State* L, int index, Vm&, render::Light base) {
+    const std::string where = "core.Light";
+    index = lua_absindex(L, index);
+    if (lua_type(L, index) != LUA_TTABLE) throw Failure(where + " values must be a table");
+    onlyKeys(L, index, where, {"kind", "color", "intensity", "range", "inner", "outer", "cast_shadows"});
+    const auto kind = textOpt(L, index, "kind", std::string(render::kindName(base.kind)), where);
+    if (kind == "directional") base.kind = render::LightKind::Directional;
+    else if (kind == "point") base.kind = render::LightKind::Point;
+    else if (kind == "spot") base.kind = render::LightKind::Spot;
+    else throw Failure(where + ".kind: expected 'directional', 'point' or 'spot'");
+    base.color = vec3Opt(L, index, "color", base.color, where);
+    base.intensity = float(numberOpt(L, index, "intensity", base.intensity, where));
+    base.range = float(numberOpt(L, index, "range", base.range, where));
+    base.inner = float(numberOpt(L, index, "inner", base.inner, where));
+    base.outer = float(numberOpt(L, index, "outer", base.outer, where));
+    base.castShadows = booleanOpt(L, index, "cast_shadows", base.castShadows, where);
+    fail(render::validate(base));
+    return base;
+}
+
+void pushLight(lua_State* L, const render::Light& light) {
+    lua_createtable(L, 0, 7);
+    lua_pushstring(L, render::kindName(light.kind).data());
+    lua_setfield(L, -2, "kind");
+    pushVec3(L, light.color);
+    lua_setfield(L, -2, "color");
+    for (auto [key, v] : {std::pair{"intensity", light.intensity}, std::pair{"range", light.range},
+                          std::pair{"inner", light.inner}, std::pair{"outer", light.outer}}) {
+        lua_pushnumber(L, v);
+        lua_setfield(L, -2, key);
+    }
+    lua_pushboolean(L, light.castShadows);
+    lua_setfield(L, -2, "cast_shadows");
+}
+
+render::Lens lensFrom(lua_State* L, int index, Vm&, render::Lens base) {
+    const std::string where = "core.Lens";
+    index = lua_absindex(L, index);
+    if (lua_type(L, index) != LUA_TTABLE) throw Failure(where + " values must be a table");
+    onlyKeys(L, index, where, {"orthographic", "fov", "height", "near", "far", "layers"});
+    base.orthographic = booleanOpt(L, index, "orthographic", base.orthographic, where);
+    base.fovY = float(numberOpt(L, index, "fov", base.fovY, where));
+    base.height = float(numberOpt(L, index, "height", base.height, where));
+    base.nearPlane = float(numberOpt(L, index, "near", base.nearPlane, where));
+    base.farPlane = float(numberOpt(L, index, "far", base.farPlane, where));
+    base.layers = maskOpt(L, index, "layers", base.layers, where);
+    fail(render::validate(base));
+    return base;
+}
+
+void pushLens(lua_State* L, const render::Lens& lens) {
+    lua_createtable(L, 0, 6);
+    lua_pushboolean(L, lens.orthographic);
+    lua_setfield(L, -2, "orthographic");
+    for (auto [key, v] : {std::pair{"fov", lens.fovY}, std::pair{"height", lens.height}, std::pair{"near", lens.nearPlane},
+                          std::pair{"far", lens.farPlane}}) {
+        lua_pushnumber(L, v);
+        lua_setfield(L, -2, key);
+    }
+    lua_pushinteger(L, lens.layers);
+    lua_setfield(L, -2, "layers");
+}
+
+// Engine components with Lua bindings. Batches cover module components and core.Transform only.
+template<class T, T (*From)(lua_State*, int, Vm&, T), void (*Push)(lua_State*, const T&)>
+struct Engine {
+    static void installed(Call& call, const std::string& name) {
+        if (!call.ctx->view().hasComponentName(name)) throw Failure(name + " is not installed in this game");
+    }
+    static void declared(Call& call, const std::string& name, bool write) {
+        installed(call, name);
+        if (!call.ctx->declared(name, write))
+            throw Failure("system does not declare " + std::string(write ? "writes" : "reads") + " for " + name);
+    }
+    static int get(lua_State* L, Call& call, EntityHandle h, const std::string& name) {
+        declared(call, name, false);
+        const auto* value = call.ctx->read<T>(h);
+        if (!value) return 0;
+        Push(L, *value);
+        return 1;
+    }
+    static void set(lua_State* L, Vm& vm, Call& call, EntityHandle h, const std::string& name, int index) {
+        declared(call, name, true);
+        auto* value = call.ctx->write<T>(h);
+        if (!value) throw Failure("entity has no " + name);
+        *value = From(L, index, vm, *value);
+    }
+    static void add(lua_State* L, Vm& vm, Call& call, Target target, const std::string& name, int index) {
+        installed(call, name);
+        call.ctx->commands().add<T>(target, From(L, index, vm, T{}));
+    }
+    static void remove(Call& call, Target target, const std::string& name) {
+        installed(call, name);
+        call.ctx->commands().remove<T>(target);
+    }
+};
+using InstanceBinding = Engine<render::MeshInstance, instanceFrom, pushInstance>;
+using LightBinding = Engine<render::Light, lightFrom, pushLight>;
+using LensBinding = Engine<render::Lens, lensFrom, pushLens>;
+
+// Runs f with the binding for an engine component name; returns false for other names.
+template<class F>
+bool withEngine(const std::string& name, F&& f) {
+    if (name == "core.MeshInstance") return f(InstanceBinding{}), true;
+    if (name == "core.Light") return f(LightBinding{}), true;
+    if (name == "core.Lens") return f(LensBinding{}), true;
+    return false;
+}
+
 int get(lua_State* L, Vm& vm) {
     auto& call = callOf(vm);
     const auto h = entityAt(L, 2, call);
-    const auto c = columnOf(vm, call, stringAt(L, 3, "component name"));
+    const auto name = stringAt(L, 3, "component name");
+    int pushed = 0;
+    if (withEngine(name, [&](auto binding) { pushed = binding.get(L, call, h, name); })) return pushed;
+    const auto c = columnOf(vm, call, name);
     if (!c.component) {
         const auto* t = call.ctx->view().find<Transform>(h);
         if (!t || !call.ctx->view().alive(h)) return 0;
@@ -759,7 +1294,9 @@ int get(lua_State* L, Vm& vm) {
 int set(lua_State* L, Vm& vm) {
     auto& call = callOf(vm);
     const auto h = entityAt(L, 2, call);
-    const auto c = columnOf(vm, call, stringAt(L, 3, "component name"));
+    const auto name = stringAt(L, 3, "component name");
+    if (withEngine(name, [&](auto binding) { binding.set(L, vm, call, h, name, 4); })) return 0;
+    const auto c = columnOf(vm, call, name);
     if (!c.write) throw Failure("system does not declare writes for " + c.name);
     if (!c.component) {
         const auto* t = call.ctx->view().find<Transform>(h);
@@ -785,6 +1322,7 @@ int set(lua_State* L, Vm& vm) {
 
 void addTo(lua_State* L, Vm& vm, Call& call, Target target, const std::string& name, int values) {
     count(vm, call);
+    if (withEngine(name, [&](auto binding) { binding.add(L, vm, call, target, name, values); })) return;
     if (name == "core.Transform") {
         call.ctx->commands().setTransform(target, transformFrom(L, values, {}));
         return;
@@ -828,9 +1366,10 @@ int remove(lua_State* L, Vm& vm) {
     auto& call = callOf(vm);
     const auto target = targetAt(L, 2, call);
     const auto name = stringAt(L, 3, "component name");
-    const auto* c = vm.host->find(name);
-    if (!c) throw Failure("only module components can be removed, not " + name);
     count(vm, call);
+    if (withEngine(name, [&](auto binding) { binding.remove(call, target, name); })) return 0;
+    const auto* c = vm.host->find(name);
+    if (!c) throw Failure("only module and engine components can be removed, not " + name);
     call.ctx->commands().removeRecord(target, vm.host->types.at(name));
     return 0;
 }
@@ -989,6 +1528,10 @@ void prepare(Vm& vm) {
     bind<pressed>(L, vm, "pressed");
     bind<released>(L, vm, "released");
     bind<metric>(L, vm, "metric");
+    bind<mesh>(L, vm, "mesh");
+    bind<texture>(L, vm, "texture");
+    bind<material>(L, vm, "material");
+    bind<model>(L, vm, "model");
     vm.ctx = luaL_ref(L, LUA_REGISTRYINDEX);
 }
 }
@@ -1110,7 +1653,7 @@ Result<std::vector<std::unique_ptr<Module>>> Modules::Impl::build(std::vector<So
 Status Modules::Impl::run(Module& module, const SystemDecl& system, StepContext& ctx) {
     auto& vm = *module.vm;
     lua_State* L = vm.L;
-    Call call{&ctx, &module, 0, {}};
+    Call call{&ctx, &module, 0, {}, {}, {}};
     vm.call = &call;
     lua_rawgeti(L, LUA_REGISTRYINDEX, system.ref);
     lua_rawgeti(L, LUA_REGISTRYINDEX, vm.ctx);
@@ -1121,7 +1664,11 @@ Status Modules::Impl::run(Module& module, const SystemDecl& system, StepContext&
     vm.arm();
     const int status = lua_pcall(L, 1, 0, 0);
     vm.call = nullptr;
-    if (status == LUA_OK) return {};
+    if (status == LUA_OK) {
+        if (call.transaction && call.transaction->size()) staging->transactions.push_back(std::move(*call.transaction));
+        staging->pendingModels.merge(call.models);
+        return {};
+    }
     auto error = scriptError(vm, status, module.source.path);
     error.path = "";
     return error;
@@ -1250,11 +1797,14 @@ Status Modules::Impl::install(std::vector<std::unique_ptr<Module>> candidate) {
 Modules::Modules() : impl_(std::make_unique<Impl>()) {}
 Modules::~Modules() = default;
 
-Result<std::unique_ptr<Modules>> Modules::load(Simulation& simulation, std::vector<Source> sources, Budget budget) {
+Result<std::unique_ptr<Modules>> Modules::load(Simulation& simulation, std::vector<Source> sources, Budget budget,
+                                               Services services) {
     if (simulation.started()) return Error{ErrorCode::Locked, "modules", "load modules before Simulation::start; reload afterwards"};
     std::unique_ptr<Modules> modules(new Modules());
     modules->impl_->simulation = &simulation;
     modules->impl_->budget = budget;
+    modules->impl_->services = std::move(services);
+    simulation.observeCommits([staging = modules->impl_->staging](bool committed) { staging->settle(committed); });
     auto built = modules->impl_->build(std::move(sources));
     if (auto* error = std::get_if<Error>(&built)) return *error;
     if (auto error = modules->impl_->install(std::move(std::get<std::vector<std::unique_ptr<Module>>>(built)))) return *error;
@@ -1313,10 +1863,19 @@ std::string Modules::describe() const {
                  "ctx:get(entity, name) -> table|nil", "ctx:set(entity, name, {field = value})",
                  "ctx:spawn({[name] = {field = value}}) -> token", "ctx:add(entity|token, name, values)",
                  "ctx:remove(entity|token, name)", "ctx:destroy(entity|token)", "ctx:alive(entity)",
-                 "ctx:action(name)", "ctx:pressed(name)", "ctx:released(name)", "ctx:metric(name, value)"}},
+                 "ctx:action(name)", "ctx:pressed(name)", "ctx:released(name)", "ctx:metric(name, value)",
+                 "ctx:mesh{positions = {x, y, z, ...}, indices = {1-based}, normals, uvs, colors, submeshes = {{first, count, slot}}, name} -> mesh id",
+                 "ctx:texture{width, height, format = 'rgba8|r8', srgb, filter = 'linear|nearest', wrap = 'repeat|clamp', pixels, name} -> texture id",
+                 "ctx:material{base_color = {r, g, b, a}, texture, metallic, roughness, emissive, normal_texture, alpha = 'opaque|mask|blend', cutoff, double_sided, name} -> material id",
+                 "ctx:model(path) -> {mesh, materials, low, high}",
+                 "core.MeshInstance {mesh, materials = {per slot}, tint, layers, cast_shadows, pickable}",
+                 "core.Light {kind = 'directional|point|spot', color, intensity, range, inner, outer, cast_shadows}",
+                 "core.Lens {orthographic, fov, height, near, far, layers}"}},
         {"rules", {"Names are module.Name; fields are lowercase identifiers sorted by name.",
                    "Written batch columns are validated before any value is stored.",
                    "Structural calls apply at the commit after postgame and are checked as one group.",
+                   "Resources made in a step become live only if that step commits; otherwise they are rolled back.",
+                   "Engine components (core.MeshInstance, core.Light, core.Lens) use get, set, spawn, add and remove, not batches.",
                    "Libraries: base (no load, dofile, loadfile, collectgarbage), string (no dump), table, math (no random), utf8."}}};
     return Json{{"version", 1},
                 {"modules", modules},

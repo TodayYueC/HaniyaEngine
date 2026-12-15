@@ -100,6 +100,9 @@ public:
 
     World& world() noexcept { return world_; }
     bool hasChannel(std::string_view name) const { return isEvent(name); }
+    // Called once per step with whether that step's commands were committed. A step that halts
+    // before or during commit reports false, so staged side effects can be rolled back.
+    void observeCommits(std::function<void(bool)> observer) { commitObservers_.push_back(std::move(observer)); }
     Actions& actions() noexcept { return actions_; }
     Tick tick() const noexcept { return tick_; }  // The next tick to run.
     bool started() const noexcept { return started_; }
@@ -130,6 +133,7 @@ private:
     Tick tick_{};
     bool started_{};
     bool stepping_{};
+    std::vector<std::function<void(bool)>> commitObservers_;
     std::optional<Error> halted_;
     std::vector<Entry> systems_;
     std::vector<std::size_t> order_;

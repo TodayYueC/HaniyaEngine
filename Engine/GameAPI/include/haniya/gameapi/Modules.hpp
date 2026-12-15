@@ -1,7 +1,9 @@
 #pragma once
 // Game modules written in Lua 5.4. A module declares components, systems and saved state in its
 // register function; systems read and write whole batches of components as column arrays.
+#include <haniya/render/Resources.hpp>
 #include <haniya/world/Simulation.hpp>
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -28,6 +30,13 @@ struct Budget {
     std::size_t log = 64u << 10;             // Bytes of print output kept per module.
 };
 
+// Engine services a game may enable. Without resources, ctx:mesh and friends report that
+// rendering is not enabled; without an importer, ctx:model does.
+struct Services {
+    render::Resources* resources = nullptr;  // Must outlive the simulation.
+    std::function<Result<render::ModelData>(std::string_view path)> importModel;
+};
+
 enum class Kind { Number, Integer, Boolean, Vec3, Entity };
 std::string_view kindName(Kind kind) noexcept;
 
@@ -49,7 +58,9 @@ struct Component {
 class Modules {
 public:
     // Call after the engine systems are installed and before Simulation::start.
-    static Result<std::unique_ptr<Modules>> load(Simulation& simulation, std::vector<Source> sources, Budget budget = {});
+    // Call render::install(world) first to use core.MeshInstance, core.Light and core.Lens.
+    static Result<std::unique_ptr<Modules>> load(Simulation& simulation, std::vector<Source> sources, Budget budget = {},
+                                                 Services services = {});
     ~Modules();
 
     // Between steps: compile, register, migrate records and module state, then swap all at once.

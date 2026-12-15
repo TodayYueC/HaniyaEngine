@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R06。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R07。**
+
+- **R06 已通过 Windows 本地验证** [网格、材质、灯光与实例](Contracts/Render.md)新建只链接 World 的 `haniya_render` 并进入基础构建。网格、纹理、材质的校验路径指向具体元素，资源以代次句柄管理，在事务中创建，提交前不可见，回滚后不留字节和句柄。`core.MeshInstance`、`core.Light`、`core.Lens` 由组件描述绘制、灯光和视图。旧 glTF / OBJ 读取经 `importModel` 转成同一描述。Lua 新增 `ctx:mesh`、`ctx:texture`、`ctx:material`、`ctx:model` 和三个引擎组件的读写，资源随该步命令提交生效，失败整体回滚。Street 测试由单个脚本生成道路并放置外部模型，在资源建好后注入十六种错误，世界和资源都恢复为空。
 
 - **R05 已通过 Windows 本地验证** [游戏模块](Contracts/GameAPI.md)新建 `haniya_gameapi`，项目用 Lua 文件声明组件和系统，不改 C++。组件以定长记录存入世界，系统按 [R02](Contracts/Schedule.md) 的规则排序，批量查询以列数组读写，整批校验后才写回，未声明写入的修改会报错。每个模块一个沙箱 VM，带内存、指令和命令预算。热重载在提交前完成编译、注册、调度校验与状态迁移，任何失败都保留旧版。GameAPITests 覆盖 1 万实例批量写入（约 2.1 ms/tick）、坏字段带文件行号与实体槽位的诊断、模块循环、预算超限和七种重载失败。Lua 改为按 C++ 编译以异常展开。语言对照试验结论为沿用 Lua 5.4，见 [D-001](Decisions/D-001-GameLanguage.md)。WSL GCC 12 同样通过 GameAPI 测试。
 

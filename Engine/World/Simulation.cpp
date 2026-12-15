@@ -294,17 +294,28 @@ Result<StepReport> Simulation::step() {
     std::vector<std::pair<const Entry*, Commands>> buffers;
     buffers.reserve(order_.size());
     bool committed = false;
+    auto notify = [this](bool ok) {
+        for (const auto& observer : commitObservers_) observer(ok);
+    };
     for (auto i : order_) {
         auto& entry = systems_[i];
         if (!committed && entry.system.phase == Phase::Publish) {
-            if (auto error = commit(buffers, report)) return *error;
+            auto error = commit(buffers, report);
+            notify(!error);
+            if (error) return *error;
             committed = true;
         }
         buffers.emplace_back(&entry, Commands(group, &spawned));
-        if (auto error = run(entry, buffers.back().second, report)) return *error;
+        if (auto error = run(entry, buffers.back().second, report)) {
+            if (!committed) notify(false);
+            return *error;
+        }
     }
-    if (!committed)
-        if (auto error = commit(buffers, report)) return *error;
+    if (!committed) {
+        auto error = commit(buffers, report);
+        notify(!error);
+        if (error) return *error;
+    }
     tick_ = *tick_.next();
     return report;
 }
