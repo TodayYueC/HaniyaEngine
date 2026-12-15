@@ -16,6 +16,13 @@ struct MeshInstance {
     std::uint32_t layers = 1;    // Bit mask matched against Lens::layers.
     bool castShadows = true;
     bool pickable = true;
+    std::array<float, 4> params{};  // Per-instance shader input instanceParams.
+};
+
+// Puts an instance on the 2D canvas: drawn after 3D without depth, ordered by layer, then order,
+// then entity slot. Picking prefers the topmost canvas item. A pure 2D game uses only these.
+struct Canvas {
+    std::int32_t layer = 0, order = 0;
 };
 
 enum class LightKind { Directional, Point, Spot };
@@ -34,9 +41,13 @@ struct Lens {
     float height = 10;        // Orthographic view height in world units.
     float nearPlane = .1f, farPlane = 1000;
     std::uint32_t layers = ~0u;
+    // Normalized rectangle of the target, top-left origin: x, y, width, height. Views draw by
+    // order, then entity slot, so several cameras can share one target.
+    std::array<float, 4> viewport{0, 0, 1, 1};
+    std::int32_t order = 0;
 };
 
-// Registers core.MeshInstance, core.Light and core.Lens.
+// Registers core.MeshInstance, core.Light, core.Lens and core.Canvas.
 Status install(World& world);
 Status validate(const Light& light);
 Status validate(const Lens& lens);

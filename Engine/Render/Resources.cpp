@@ -131,6 +131,9 @@ Status validate(const MaterialData& m) {
     if (!unit(m.cutoff)) return Error{ErrorCode::OutOfRange, "material.cutoff", "must be within 0..1"};
     if (!finite(m.emissive) || m.emissive.x < 0 || m.emissive.y < 0 || m.emissive.z < 0)
         return invalid("material.emissive", "must be finite and not negative");
+    for (float p : m.params)
+        if (!std::isfinite(p)) return invalid("material.params", "must be finite");
+    if (m.shader.size() > 64) return invalid("material.shader", "name is longer than 64 characters");
     return {};
 }
 
@@ -333,6 +336,11 @@ const T* live(const Store<T>& store, H h) {
     const auto* s = store.find(h);
     return s && s->state == State::Live ? s->data.get() : nullptr;
 }
+}
+
+std::shared_ptr<const TextureData> Resources::share(TextureHandle h) const {
+    const auto* s = impl_->textures.find(h);
+    return s && s->state == State::Live ? s->data : nullptr;
 }
 
 std::shared_ptr<const MeshData> Resources::share(MeshHandle h) const {

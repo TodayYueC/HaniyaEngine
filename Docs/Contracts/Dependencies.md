@@ -2,7 +2,7 @@
 
 在干净目录执行 `cmake -S . -B build-leaf -DHANIYA_BASE_ONLY=ON`、`cmake --build build-leaf --config Release`、`ctest --test-dir build-leaf -C Release --no-tests=error --output-on-failure`。仅构建 Base 与契约测试。测试需要 Python 3.9+，只编库可关闭 BUILD_TESTING。基础目标不获取 Lua、raylib、ImGui 或 JSON。
 
-Base 仅可包含本模块文件和标准头，公开头只能引用公开头。R01 起 `haniya_world` 同样进入基础构建，只允许链接 `haniya_base`，可包含本模块与 Base 的公开头，不得引用 Schema、Authoring 或任何第三方库。R03 的 `haniya_systems` 只允许链接 `haniya_world`，可包含 Systems、World 与 Base 的公开头，World 不得反向包含 Systems。R06 的 `haniya_render` 同样只链接 `haniya_world`，不含第三方库。R05 的 `haniya_gameapi` 属于完整构建，可链接 World、Render、Lua 与 nlohmann/json，第三方头只能出现在源文件中，公开头不得引用。测试检查根 CMake 中直接声明的链接、源码、公开路径和构建顺序，并注入反例。它不解释任意 CMake 宏，独立配置与实际编译是第二层检查。
+Base 仅可包含本模块文件和标准头，公开头只能引用公开头。R01 起 `haniya_world` 同样进入基础构建，只允许链接 `haniya_base`，可包含本模块与 Base 的公开头，不得引用 Schema、Authoring 或任何第三方库。R03 的 `haniya_systems` 只允许链接 `haniya_world`，可包含 Systems、World 与 Base 的公开头，World 不得反向包含 Systems。R06 的 `haniya_render` 同样只链接 `haniya_world`，不含第三方库。R08 的 `haniya_framerender`（`Graphics/FrameRenderer.*`）属于完整构建，公开链接 `haniya_render`、私有链接 raylib，公开头只前置声明 raylib 结构，不包含其头文件。R05 的 `haniya_gameapi` 属于完整构建，可链接 World、Render、Lua 与 nlohmann/json，第三方头只能出现在源文件中，公开头不得引用。测试检查根 CMake 中直接声明的链接、源码、公开路径和构建顺序，并注入反例。它不解释任意 CMake 宏，独立配置与实际编译是第二层检查。
 
 | 旧依赖 | 现状与退出任务 |
 | --- | --- |

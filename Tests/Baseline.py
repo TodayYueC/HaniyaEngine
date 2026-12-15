@@ -66,7 +66,7 @@ def baseline(args, report, work):
     required = {"Scene","Hierarchy","Simulation","Collision","Objectives","Animation","Replay",
                 "ScriptState","Rotation","Proposals","Checks","Export","Textures","Models","Audio","Script"}
     if gpu:
-        required.update(("Graphics","Panels","RotatedPicking","Culling","Feedback"))
+        required.update(("Graphics","Panels","RotatedPicking","Culling","Feedback","FrameRender"))
     if required.difference(tests):
         raise ValueError(f"missing tests: {sorted(required.difference(tests))}")
 

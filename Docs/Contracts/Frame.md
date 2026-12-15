@@ -35,7 +35,7 @@
 - **`complete(帧号, resources)`**：设备画完该帧。不再是当前版本、且没有未完成帧使用的对象会被销毁，所以重载或释放资源时，旧帧仍能画完。
 - **`shutdown()`**：在关闭窗口前销毁全部对象，包括进行中的帧所用的对象。之后 prepare 返回 `world.locked`，析构时也会自动调用。
 
-目前只缓存网格。纹理、材质和着色器在 R08 接入同一规则。
+R08 起纹理也按同一规则缓存，帧的 `textures` 列出材质用到的纹理。缓存的键是句柄和版本，一个缓存只服务一个 `Resources`。镜头的绘制顺序、画布项和真实后端见 [Pipeline](Pipeline.md)。
 
 运行 `ctest --test-dir build-leaf -C Release -R "^Frame$" --output-on-failure`。FrameTests 覆盖：
 - 100 扇窗合成一个批次后，点中第 37 扇窗；

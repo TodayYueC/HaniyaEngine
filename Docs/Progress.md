@@ -1,10 +1,12 @@
 # HaniyaEngine 当前进度
 
-更新于 2026-12-15。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
+更新于 2026-12-16。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R08。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R09。**
+
+- **R08 已通过 Windows 本地验证** [渲染后端与可编程管线](Contracts/Pipeline.md)新增 `haniya_framerender`，以 raylib 实现 `Device`，公开头不含 raylib 类型。材质可指定自定义着色器与 4 个参数，实例带 4 个参数，`core.Canvas` 把实例放入 2D 画布通道，`core.Lens` 增加视口与绘制顺序，Lua 均可读写。着色器编译失败时报告用户代码行号并保留旧程序，未编译的着色器回退为标准光照，缺失的后处理被跳过，名称都记入统计。矩阵、色调、参数和拾取编号作为逐实例属性，1 万个参数各异的实例一次调用约 0.5 ms，原先按参数分段需 1 万次调用、约 50 ms。FrameRender 在隐藏窗口中验证：GPU 拾取与 CPU 拾取在非边缘像素上一致；遮挡、透明、不可拾取项可解释；移动实例后像素随之移动；后处理可开关且不影响拾取；纯 2D 帧开关 3D 逐字节相同；两个镜头画入各自视口。后端选型见 [D-002](Decisions/D-002-RenderBackend.md)，保留 raylib。完整构建 51/51，基础构建 8/8；WSL GCC 12 基础构建 8/8、GameAPI 通过，新后端在 `-Wall -Wextra -Wshadow` 下无警告。
 
 - **R07 已通过 Windows 本地验证** [渲染快照与命中表](Contracts/Frame.md)从世界和资源提取不可变帧，绘制项按材质、网格和范围合批，同时保留各自的实体与矩阵，混合项从远到近排列。CPU 拾取与绘制共用同一份数据，`resolve` 对删除、槽位复用、换网格、换材质和网格改版本的旧命中返回 `frame.expired`。资源改为共享的不可变数据并支持暂存替换，`DeviceCache` 按句柄和版本缓存设备对象，旧版本等进行中的帧画完才销毁，关闭窗口前全部释放。FrameTests 在 100 扇窗合批后点中原窗，基础构建 8/8，WSL GCC 12 同样通过。真实后端适配在 R08 接入。
 

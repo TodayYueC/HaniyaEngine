@@ -3,6 +3,7 @@
 // and the same validation. Resources are created in transactions: nothing becomes visible, and
 // nothing is left behind, unless the transaction commits.
 #include <haniya/world/World.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -78,6 +79,10 @@ struct MaterialData {
     AlphaMode alpha = AlphaMode::Opaque;
     float cutoff = .5f;
     bool doubleSided = false;
+    // Custom shader program by name; empty uses the standard lit shader. params reach the shader
+    // as the vec4 uniform materialParams.
+    std::string shader;
+    std::array<float, 4> params{};
 };
 
 // What an importer produces; generators may use it too.
@@ -146,6 +151,7 @@ public:
     const MeshData* mesh(MeshHandle handle) const;
     // Shared, immutable data for snapshots; empty for stale or uncommitted handles.
     std::shared_ptr<const MeshData> share(MeshHandle handle) const;
+    std::shared_ptr<const TextureData> share(TextureHandle handle) const;
     const TextureData* texture(TextureHandle handle) const;
     const MaterialData* material(MaterialHandle handle) const;
     std::string name(MeshHandle handle) const;

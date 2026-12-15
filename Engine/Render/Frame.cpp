@@ -148,10 +148,14 @@ std::vector<Hit> Frame::pickAll(std::size_t view, float x, float y, float aspect
     std::vector<Hit> hits;
     const auto ray = rayOf(*this, view, x, y, aspect);
     if (!ray) return hits;
+    std::vector<Hit> top;
     for (const auto& item : items)
-        if (auto hit = hitItem(*this, item, *ray)) hits.push_back(std::move(*hit));
+        if (auto hit = hitItem(*this, item, *ray)) (item.canvas ? top : hits).push_back(std::move(*hit));
     std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.distance < b.distance; });
-    return hits;
+    // Canvas items are drawn last; later in the canvas order is on top.
+    std::reverse(top.begin(), top.end());
+    top.insert(top.end(), std::make_move_iterator(hits.begin()), std::make_move_iterator(hits.end()));
+    return top;
 }
 
 Result<Hit> Frame::pick(std::size_t view, float x, float y, float aspect) const {
@@ -184,6 +188,8 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
         if (!m) continue;
         frame->views.push_back({h, *m, *world.find<Lens>(h)});
     }
+    std::stable_sort(frame->views.begin(), frame->views.end(),
+                     [](const ViewItem& a, const ViewItem& b) { return a.lens.order < b.lens.order; });
     for (auto h : sorted("core.Light")) {
         const auto m = affine(h);
         if (!m) continue;
@@ -193,7 +199,7 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
     }
 
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> materialIndex, meshIndex;
-    std::vector<DrawItem> opaque, blended;
+    std::vector<DrawItem> opaque, blended, canvas;
     for (auto h : sorted("core.MeshInstance")) {
         const auto& instance = *world.find<MeshInstance>(h);
         if (auto error = validate(instance, resources)) {
@@ -215,8 +221,16 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
             const auto material = instance.materials[range.slot];
             auto [it, inserted] = materialIndex.emplace(std::pair{material.slot, material.generation}, std::uint32_t(frame->materials.size()));
             if (inserted) {
-                frame->materials.emplace_back(material, *resources.material(material));
+                const auto& materialData = *resources.material(material);
+                frame->materials.emplace_back(material, materialData);
                 frame->materialNames.push_back(resources.name(material));
+                for (auto texture : {materialData.baseTexture, materialData.normalTexture}) {
+                    if (!texture) continue;
+                    const bool listed = std::any_of(frame->textures.begin(), frame->textures.end(),
+                                                    [&](const auto& t) { return t.first == texture; });
+                    if (!listed)
+                        if (auto shared = resources.share(texture)) frame->textures.emplace_back(texture, std::move(shared));
+                }
             }
             DrawItem item;
             item.entity = h;
@@ -234,9 +248,15 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
             item.layers = instance.layers;
             item.castShadows = instance.castShadows;
             item.pickable = instance.pickable;
+            item.params = instance.params;
+            if (const auto* c = world.find<Canvas>(h)) {
+                item.canvas = true;
+                item.layer = c->layer;
+                item.order = c->order;
+            }
             item.bounds = transformBounds(rangeBounds(*data, range.first, range.count), *m);
             const bool blend = frame->materials[it->second].second.alpha == AlphaMode::Blend || instance.tint.a < 1;
-            (blend ? blended : opaque).push_back(std::move(item));
+            (item.canvas ? canvas : blend ? blended : opaque).push_back(std::move(item));
         }
     }
     // Opaque: group identical draws; ties by entity slot so the order never depends on pools.
@@ -256,9 +276,14 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
         const float da = depth(a), db = depth(b);
         return da != db ? da > db : std::pair{a.entity.slot, a.slot} < std::pair{b.entity.slot, b.slot};
     });
+    std::stable_sort(canvas.begin(), canvas.end(), [](const DrawItem& a, const DrawItem& b) {
+        return std::tuple{a.layer, a.order, a.entity.slot, a.slot} < std::tuple{b.layer, b.order, b.entity.slot, b.slot};
+    });
     frame->items = std::move(opaque);
     frame->blendedBegin = std::uint32_t(frame->items.size());
     for (auto& i : blended) frame->items.push_back(std::move(i));
+    frame->canvasBegin = std::uint32_t(frame->items.size());
+    for (auto& i : canvas) frame->items.push_back(std::move(i));
     for (std::uint32_t i = 0; i < frame->items.size(); ++i) {
         auto& item = frame->items[i];
         item.pick = item.pickable ? i + 1 : 0;

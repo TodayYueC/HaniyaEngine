@@ -38,6 +38,10 @@ struct FakeDevice : Device {
         alive.insert(next);
         return next++;
     }
+    Result<std::uint64_t> upload(const TextureData&) override {
+        alive.insert(next);
+        return next++;
+    }
     void destroy(std::uint64_t object) override {
         if (!alive.erase(object)) throw std::runtime_error("double destroy");
     }

@@ -9,7 +9,8 @@ bool positive(float v) { return std::isfinite(v) && v > 0; }
 Status install(World& world) {
     if (auto error = world.registerComponent<MeshInstance>("core.MeshInstance")) return error;
     if (auto error = world.registerComponent<Light>("core.Light")) return error;
-    return world.registerComponent<Lens>("core.Lens");
+    if (auto error = world.registerComponent<Lens>("core.Lens")) return error;
+    return world.registerComponent<Canvas>("core.Canvas");
 }
 
 std::string_view kindName(LightKind kind) noexcept {
@@ -41,6 +42,9 @@ Status validate(const Lens& l) {
         return Error{ErrorCode::OutOfRange, l.orthographic ? "core.Lens.height" : "core.Lens.fov",
                      l.orthographic ? "must be above 0" : "must be within 0..pi"};
     if (!l.layers) return Error{ErrorCode::InvalidValue, "core.Lens.layers", "sees no layer"};
+    const auto& v = l.viewport;
+    if (!(v[0] >= 0 && v[1] >= 0 && v[2] > 0 && v[3] > 0 && v[0] + v[2] <= 1.0001f && v[1] + v[3] <= 1.0001f))
+        return Error{ErrorCode::OutOfRange, "core.Lens.viewport", "must be a non-empty rectangle inside 0..1"};
     return {};
 }
 
@@ -49,6 +53,8 @@ Status validate(const MeshInstance& instance, const Resources& resources) {
         error->path = "core.MeshInstance.mesh";
         return error;
     }
+    for (float p : instance.params)
+        if (!std::isfinite(p)) return Error{ErrorCode::InvalidValue, "core.MeshInstance.params", "must be finite"};
     const auto& c = instance.tint;
     if (!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b) || !std::isfinite(c.a) || c.a < 0 || c.a > 1)
         return Error{ErrorCode::InvalidValue, "core.MeshInstance.tint", "must be finite with alpha within 0..1"};

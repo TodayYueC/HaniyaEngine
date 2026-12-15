@@ -14,7 +14,7 @@ struct FrameKey {
 };
 
 struct ViewItem {
-    EntityHandle camera;
+    EntityHandle camera;  // Views are ordered by Lens::order, then entity slot.
     Affine world;  // Camera to world; looks along local -Z.
     Lens lens;
 };
@@ -41,6 +41,9 @@ struct DrawItem {
     Color tint;
     std::uint32_t layers = 1;
     bool castShadows = true, pickable = true;
+    std::array<float, 4> params{};
+    bool canvas = false;
+    std::int32_t layer{}, order{};
     Bounds bounds;  // World space.
 };
 
@@ -75,18 +78,21 @@ struct Frame {
     std::vector<std::pair<MaterialHandle, MaterialData>> materials;
     std::vector<std::string> materialNames;  // Parallel to materials.
     std::vector<std::pair<MeshHandle, std::string>> meshes;  // Names at extraction time.
-    // Opaque and masked items first, grouped by batch; blended items last, back to front from
-    // the first view. Pick ids index this order.
+    // Textures used by the frame's materials, kept alive with the frame.
+    std::vector<std::pair<TextureHandle, std::shared_ptr<const TextureData>>> textures;
+    // Opaque and masked 3D items first, grouped by batch; blended 3D items back to front from
+    // the first view; canvas items last by layer, order and slot. Pick ids index this order.
     std::vector<DrawItem> items;
     std::vector<Batch> batches;
-    std::uint32_t blendedBegin{};
+    std::uint32_t blendedBegin{}, canvasBegin{};
     std::vector<Skipped> skipped;  // Instances that could not be drawn, with the reason.
 
     const DrawItem* item(std::uint32_t pick) const;
-    // Nearest pickable surface under a view's normalized device position (-1..1, +Y up).
-    // aspect is viewport width / height. Returns value.invalid when nothing is hit.
+    // Topmost pickable surface under a view's normalized device position (-1..1, +Y up): canvas
+    // items by layer and order first, then 3D by distance. aspect is viewport width / height.
+    // Returns value.invalid when nothing is hit.
     Result<Hit> pick(std::size_t view, float x, float y, float aspect) const;
-    // Every pickable surface along the ray, nearest first, for layered or translucent content.
+    // Every pickable surface along the ray in the same order, for layered or translucent content.
     std::vector<Hit> pickAll(std::size_t view, float x, float y, float aspect) const;
 };
 

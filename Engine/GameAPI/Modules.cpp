@@ -901,6 +901,35 @@ Vec3 vec3Opt(lua_State* L, int index, const char* key, Vec3 fallback, const std:
     return fallback;
 }
 
+// Up to four numbers, for shader params; exact requires all four.
+std::array<float, 4> fourOpt(lua_State* L, int index, const char* key, std::array<float, 4> fallback, const std::string& where,
+                             bool exact = false) {
+    lua_getfield(L, index, key);
+    const bool present = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    if (!present) return fallback;
+    const auto v = numbersOpt(L, index, key, where);
+    if (exact ? v.size() != 4 : v.size() > 4)
+        throw Failure(where + "." + key + ": expected " + (exact ? "4 numbers" : "at most 4 numbers") + ", got " + std::to_string(v.size()));
+    std::array<float, 4> out{};
+    for (std::size_t i = 0; i < v.size(); ++i) out[i] = float(v[i]);
+    return out;
+}
+
+std::int32_t integerOpt(lua_State* L, int index, const char* key, std::int32_t fallback, const std::string& where) {
+    const double v = numberOpt(L, index, key, fallback, where);
+    if (v != std::floor(v) || v < -2147483648.0 || v > 2147483647.0) throw Failure(where + "." + key + ": expected a 32-bit integer");
+    return std::int32_t(v);
+}
+
+void pushFour(lua_State* L, const std::array<float, 4>& v) {
+    lua_createtable(L, 4, 0);
+    for (int i = 0; i < 4; ++i) {
+        lua_pushnumber(L, v[std::size_t(i)]);
+        lua_rawseti(L, -2, i + 1);
+    }
+}
+
 void pushColor(lua_State* L, render::Color c) {
     lua_createtable(L, 4, 0);
     const float v[4]{c.r, c.g, c.b, c.a};
@@ -1011,7 +1040,7 @@ int material(lua_State* L, Vm& vm) {
     count(vm, call);
     if (lua_type(L, 2) != LUA_TTABLE) throw Failure("ctx:material expects a table");
     onlyKeys(L, 2, "material", {"name", "base_color", "texture", "metallic", "roughness", "emissive", "normal_texture",
-                                "alpha", "cutoff", "double_sided"});
+                                "alpha", "cutoff", "double_sided", "shader", "params"});
     render::MaterialData m;
     m.baseColor = colorOpt(L, 2, "base_color", m.baseColor, "material");
     m.metallic = float(numberOpt(L, 2, "metallic", m.metallic, "material"));
@@ -1019,6 +1048,8 @@ int material(lua_State* L, Vm& vm) {
     m.cutoff = float(numberOpt(L, 2, "cutoff", m.cutoff, "material"));
     m.emissive = vec3Opt(L, 2, "emissive", m.emissive, "material");
     m.doubleSided = booleanOpt(L, 2, "double_sided", false, "material");
+    m.shader = textOpt(L, 2, "shader", {}, "material");
+    m.params = fourOpt(L, 2, "params", m.params, "material");
     const auto alpha = textOpt(L, 2, "alpha", "opaque", "material");
     if (alpha != "opaque" && alpha != "mask" && alpha != "blend") throw Failure("material.alpha: expected 'opaque', 'mask' or 'blend'");
     m.alpha = alpha == "mask" ? render::AlphaMode::Mask : alpha == "blend" ? render::AlphaMode::Blend : render::AlphaMode::Opaque;
@@ -1087,7 +1118,7 @@ render::MeshInstance instanceFrom(lua_State* L, int index, Vm& vm, render::MeshI
     const std::string where = "core.MeshInstance";
     index = lua_absindex(L, index);
     if (lua_type(L, index) != LUA_TTABLE) throw Failure(where + " values must be a table");
-    onlyKeys(L, index, where, {"mesh", "materials", "tint", "layers", "cast_shadows", "pickable"});
+    onlyKeys(L, index, where, {"mesh", "materials", "tint", "layers", "cast_shadows", "pickable", "params"});
     auto& resources = resourcesOf(vm);
     lua_getfield(L, index, "mesh");
     if (!lua_isnil(L, -1)) base.mesh = resourceAt<render::MeshHandle>(L, -1, MeshId, where + ".mesh");
@@ -1109,6 +1140,7 @@ render::MeshInstance instanceFrom(lua_State* L, int index, Vm& vm, render::MeshI
     base.layers = maskOpt(L, index, "layers", base.layers, where);
     base.castShadows = booleanOpt(L, index, "cast_shadows", base.castShadows, where);
     base.pickable = booleanOpt(L, index, "pickable", base.pickable, where);
+    base.params = fourOpt(L, index, "params", base.params, where);
     if (!resources.known(base.mesh)) throw Failure(where + ".mesh: mesh was released, rolled back or never created");
     const auto* mesh = resources.staged(base.mesh);
     std::array<bool, render::maxSlots> used{};
@@ -1127,7 +1159,7 @@ render::MeshInstance instanceFrom(lua_State* L, int index, Vm& vm, render::MeshI
 }
 
 void pushInstance(lua_State* L, const render::MeshInstance& instance) {
-    lua_createtable(L, 0, 6);
+    lua_createtable(L, 0, 7);
     lua_pushinteger(L, encodeResource(instance.mesh, MeshId));
     lua_setfield(L, -2, "mesh");
     lua_createtable(L, int(render::maxSlots), 0);
@@ -1145,6 +1177,26 @@ void pushInstance(lua_State* L, const render::MeshInstance& instance) {
     lua_setfield(L, -2, "cast_shadows");
     lua_pushboolean(L, instance.pickable);
     lua_setfield(L, -2, "pickable");
+    pushFour(L, instance.params);
+    lua_setfield(L, -2, "params");
+}
+
+render::Canvas canvasFrom(lua_State* L, int index, Vm&, render::Canvas base) {
+    const std::string where = "core.Canvas";
+    index = lua_absindex(L, index);
+    if (lua_type(L, index) != LUA_TTABLE) throw Failure(where + " values must be a table");
+    onlyKeys(L, index, where, {"layer", "order"});
+    base.layer = integerOpt(L, index, "layer", base.layer, where);
+    base.order = integerOpt(L, index, "order", base.order, where);
+    return base;
+}
+
+void pushCanvas(lua_State* L, const render::Canvas& canvas) {
+    lua_createtable(L, 0, 2);
+    lua_pushinteger(L, canvas.layer);
+    lua_setfield(L, -2, "layer");
+    lua_pushinteger(L, canvas.order);
+    lua_setfield(L, -2, "order");
 }
 
 render::Light lightFrom(lua_State* L, int index, Vm&, render::Light base) {
@@ -1186,13 +1238,15 @@ render::Lens lensFrom(lua_State* L, int index, Vm&, render::Lens base) {
     const std::string where = "core.Lens";
     index = lua_absindex(L, index);
     if (lua_type(L, index) != LUA_TTABLE) throw Failure(where + " values must be a table");
-    onlyKeys(L, index, where, {"orthographic", "fov", "height", "near", "far", "layers"});
+    onlyKeys(L, index, where, {"orthographic", "fov", "height", "near", "far", "layers", "viewport", "order"});
     base.orthographic = booleanOpt(L, index, "orthographic", base.orthographic, where);
     base.fovY = float(numberOpt(L, index, "fov", base.fovY, where));
     base.height = float(numberOpt(L, index, "height", base.height, where));
     base.nearPlane = float(numberOpt(L, index, "near", base.nearPlane, where));
     base.farPlane = float(numberOpt(L, index, "far", base.farPlane, where));
     base.layers = maskOpt(L, index, "layers", base.layers, where);
+    base.viewport = fourOpt(L, index, "viewport", base.viewport, where, true);
+    base.order = integerOpt(L, index, "order", base.order, where);
     fail(render::validate(base));
     return base;
 }
@@ -1208,6 +1262,10 @@ void pushLens(lua_State* L, const render::Lens& lens) {
     }
     lua_pushinteger(L, lens.layers);
     lua_setfield(L, -2, "layers");
+    pushFour(L, lens.viewport);
+    lua_setfield(L, -2, "viewport");
+    lua_pushinteger(L, lens.order);
+    lua_setfield(L, -2, "order");
 }
 
 // Engine components with Lua bindings. Batches cover module components and core.Transform only.
@@ -1246,6 +1304,7 @@ struct Engine {
 using InstanceBinding = Engine<render::MeshInstance, instanceFrom, pushInstance>;
 using LightBinding = Engine<render::Light, lightFrom, pushLight>;
 using LensBinding = Engine<render::Lens, lensFrom, pushLens>;
+using CanvasBinding = Engine<render::Canvas, canvasFrom, pushCanvas>;
 
 // Runs f with the binding for an engine component name; returns false for other names.
 template<class F>
@@ -1253,6 +1312,7 @@ bool withEngine(const std::string& name, F&& f) {
     if (name == "core.MeshInstance") return f(InstanceBinding{}), true;
     if (name == "core.Light") return f(LightBinding{}), true;
     if (name == "core.Lens") return f(LensBinding{}), true;
+    if (name == "core.Canvas") return f(CanvasBinding{}), true;
     return false;
 }
 
@@ -1866,16 +1926,17 @@ std::string Modules::describe() const {
                  "ctx:action(name)", "ctx:pressed(name)", "ctx:released(name)", "ctx:metric(name, value)",
                  "ctx:mesh{positions = {x, y, z, ...}, indices = {1-based}, normals, uvs, colors, submeshes = {{first, count, slot}}, name} -> mesh id",
                  "ctx:texture{width, height, format = 'rgba8|r8', srgb, filter = 'linear|nearest', wrap = 'repeat|clamp', pixels, name} -> texture id",
-                 "ctx:material{base_color = {r, g, b, a}, texture, metallic, roughness, emissive, normal_texture, alpha = 'opaque|mask|blend', cutoff, double_sided, name} -> material id",
+                 "ctx:material{base_color = {r, g, b, a}, texture, metallic, roughness, emissive, normal_texture, alpha = 'opaque|mask|blend', cutoff, double_sided, shader, params = {x, y, z, w}, name} -> material id",
                  "ctx:model(path) -> {mesh, materials, low, high}",
-                 "core.MeshInstance {mesh, materials = {per slot}, tint, layers, cast_shadows, pickable}",
+                 "core.MeshInstance {mesh, materials = {per slot}, tint, layers, cast_shadows, pickable, params = {x, y, z, w}}",
+                 "core.Canvas {layer, order}: draw the instance in the 2D pass, above 3D, by layer then order",
                  "core.Light {kind = 'directional|point|spot', color, intensity, range, inner, outer, cast_shadows}",
-                 "core.Lens {orthographic, fov, height, near, far, layers}"}},
+                 "core.Lens {orthographic, fov, height, near, far, layers, viewport = {x, y, w, h}, order}"}},
         {"rules", {"Names are module.Name; fields are lowercase identifiers sorted by name.",
                    "Written batch columns are validated before any value is stored.",
                    "Structural calls apply at the commit after postgame and are checked as one group.",
                    "Resources made in a step become live only if that step commits; otherwise they are rolled back.",
-                   "Engine components (core.MeshInstance, core.Light, core.Lens) use get, set, spawn, add and remove, not batches.",
+                   "Engine components (core.MeshInstance, core.Canvas, core.Light, core.Lens) use get, set, spawn, add and remove, not batches.",
                    "Libraries: base (no load, dofile, loadfile, collectgarbage), string (no dump), table, math (no random), utf8."}}};
     return Json{{"version", 1},
                 {"modules", modules},

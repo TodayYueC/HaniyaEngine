@@ -49,7 +49,7 @@ return {
     register = function(api)
         api.system{
             name = "street.build", phase = "pregame",
-            writes = {"core.Transform", "core.MeshInstance", "core.Light", "core.Lens"},
+            writes = {"core.Transform", "core.MeshInstance", "core.Light", "core.Lens", "core.Canvas"},
             run = function(ctx)
                 if ctx.tick ~= 0 then return end
                 local data = road(10, 6, 4)
@@ -67,24 +67,43 @@ return {
                 end
                 ctx:spawn{["core.Transform"] = {rotation = {-0.3826834, 0, 0, 0.9238795}}, ["core.Light"] = {kind = "directional", intensity = 3}}
                 ctx:spawn{["core.Transform"] = {position = {0, 5, 10}}, ["core.Lens"] = {fov = 1.0, far = 200}}
+                -- A minimap: a second camera in the corner and a 2D marker on its own layer.
+                ctx:spawn{["core.Transform"] = {position = {0, 50, 0}, rotation = {-0.7071068, 0, 0, 0.7071068}},
+                          ["core.Lens"] = {orthographic = true, height = 40, viewport = {0.75, 0, 0.25, 0.25}, order = 1, layers = 3}}
+                local marker = ctx:material{name = "marker", shader = "pulse", params = {2, 0.5}, base_color = {1, 0, 0}}
+                ctx:spawn{["core.Transform"] = {position = {0, 1, 0}},
+                          ["core.MeshInstance"] = {mesh = mesh, materials = {marker, marker}, layers = 2, params = {0.25, 0, 0, 1}},
+                          ["core.Canvas"] = {layer = 5, order = -1}}
                 ctx:metric("road_triangles", #data.indices / 3)
                 ctx:metric("house_height", house.high.y - house.low.y)
                 --FAULT
             end,
         }
         api.system{
-            name = "street.look", phase = "postgame", reads = {"core.MeshInstance"},
+            name = "street.look", phase = "postgame", reads = {"core.MeshInstance", "core.Canvas", "core.Lens"},
             run = function(ctx)
                 if ctx.tick ~= 1 then return end
-                local count = 0
+                local count, canvases, corner = 0, 0, 0
                 for id = 1, 64 do
                     for generation = 1, 2 do
                         local entity = (generation << 32) | (id - 1)
                         local instance = ctx:alive(entity) and ctx:get(entity, "core.MeshInstance")
                         if instance then count = count + 1 end
+                        local canvas = ctx:alive(entity) and ctx:get(entity, "core.Canvas")
+                        if canvas then
+                            assert(canvas.layer == 5 and canvas.order == -1 and instance.params[1] == 0.25 and instance.params[4] == 1)
+                            canvases = canvases + 1
+                        end
+                        local lens = ctx:alive(entity) and ctx:get(entity, "core.Lens")
+                        if lens and lens.order == 1 then
+                            assert(lens.viewport[1] == 0.75 and lens.viewport[4] == 0.25)
+                            corner = corner + 1
+                        end
                     end
                 end
                 ctx:metric("instances_seen", count)
+                ctx:metric("canvases_seen", canvases)
+                ctx:metric("corner_cameras", corner)
             end,
         }
     end,
@@ -126,8 +145,8 @@ void builds() {
     const auto error = s.build();
     if (!error.empty()) throw std::runtime_error(error);
     const auto stats = s.resources.stats();
-    CHECK(stats.meshes == 2 && stats.materials == 3 && stats.pending == 0);
-    CHECK(s.world.size() == 6);
+    CHECK(stats.meshes == 2 && stats.materials == 4 && stats.pending == 0);
+    CHECK(s.world.size() == 8);
     CHECK(s.modules->metrics().at("road_triangles") == 40);
     CHECK(s.modules->metrics().at("house_height") > 0);
     std::size_t instances = 0, lights = 0, lenses = 0;
@@ -135,7 +154,11 @@ void builds() {
         const auto* instance = s.world.find<render::MeshInstance>(h);
         CHECK(!render::validate(*instance, s.resources));
         ++instances;
-        if (s.resources.name(instance->mesh) == "road") {
+        if (s.world.find<render::Canvas>(h)) {
+            const auto* marker = s.resources.material(instance->materials[0]);
+            CHECK(marker->shader == "pulse" && marker->params[0] == 2 && marker->params[1] == .5f && marker->params[2] == 0);
+            CHECK(instance->layers == 2 && s.world.find<render::Canvas>(h)->layer == 5 && instance->params[3] == 1);
+        } else if (s.resources.name(instance->mesh) == "road") {
             const auto* road = s.resources.mesh(instance->mesh);
             CHECK(road->submeshes.size() == 2 && road->normals.size() == road->positions.size());
             const auto b = render::bounds(*road);
@@ -150,9 +173,10 @@ void builds() {
         ++lights;
     }
     lenses = s.world.pool(*s.world.typeNamed("core.Lens"))->size();
-    CHECK(instances == 4 && lights == 1 && lenses == 1);
+    CHECK(instances == 5 && lights == 1 && lenses == 2);
     CHECK(s.build().empty());
-    CHECK(s.modules->metrics().at("instances_seen") == 4);
+    CHECK(s.modules->metrics().at("instances_seen") == 5);
+    CHECK(s.modules->metrics().at("canvases_seen") == 1 && s.modules->metrics().at("corner_cameras") == 1);
     CHECK(contains(s.modules->describe(), "ctx:mesh{positions") && contains(s.modules->describe(), "core.MeshInstance {mesh"));
 }
 
@@ -165,7 +189,7 @@ void rejects() {
     };
     // Every failure happens after the road, materials and the model were created in the same run.
     expect("ctx:mesh{positions = {0, 0, 0, 1, 0, 0, 0, 0, 1}, indices = {1, 2, 9}}",
-           "Modules/street.lua:50: mesh.indices[3]: index 9 is outside 1..3 (indices start at 1)");
+           "Modules/street.lua:57: mesh.indices[3]: index 9 is outside 1..3 (indices start at 1)");
     expect("ctx:mesh{positions = {0, 0, 0, 1, 0, 0, 0, 0}, indices = {1, 2, 3}}", "mesh.positions: 8 numbers is not a multiple of 3");
     expect("ctx:mesh{positions = {0, 0, 0, 1, 0, 0, 0, 0, 1}, uvs = {0, 0, 1}, indices = {1, 2, 3}}",
            "mesh.uvs: 3 numbers for 3 vertices, expected 6");
@@ -182,6 +206,11 @@ void rejects() {
     expect("ctx:texture{width = 2, height = 2, pixels = {255, 255}}", "texture.pixels: has 2 bytes, expected 16");
     expect("ctx:spawn{['core.Light'] = {kind = 'spot', inner = 1, outer = 0.5}}", "core.Light.outer: spot angles");
     expect("ctx:spawn{['core.Lens'] = {near = 5, far = 1}}", "core.Lens.far: needs 0 < near < far");
+    expect("ctx:spawn{['core.Lens'] = {viewport = {0, 0, 1}}}", "core.Lens.viewport: expected 4 numbers, got 3");
+    expect("ctx:spawn{['core.Lens'] = {viewport = {0.5, 0, 0.75, 1}}}", "core.Lens.viewport: must be a non-empty rectangle inside 0..1");
+    expect("ctx:spawn{['core.Canvas'] = {layer = 1.5}}", "core.Canvas.layer: expected a 32-bit integer");
+    expect("ctx:material{params = {1, 2, 3, 4, 5}}", "material.params: expected at most 4 numbers, got 5");
+    expect("ctx:material{params = {0, 1 / 0}}", "material.params[2]: expected a finite number");
     // The run succeeds but the group commit fails: staged resources are rolled back with it.
     expect("ctx:destroy((7 << 32) | 50)", "slot 50 generation 7 is no longer alive");
     expect("", "model import is not enabled for this game", false);

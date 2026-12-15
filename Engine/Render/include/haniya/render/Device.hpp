@@ -13,6 +13,7 @@ class Device {
 public:
     virtual ~Device() = default;
     virtual Result<std::uint64_t> upload(const MeshData& mesh) = 0;
+    virtual Result<std::uint64_t> upload(const TextureData& texture) = 0;
     virtual void destroy(std::uint64_t object) = 0;
 };
 
@@ -30,8 +31,9 @@ public:
     // Uploads mesh versions the frame needs and marks them used by it. A failed upload leaves
     // nothing new behind and the frame is not marked in flight.
     Status prepare(const Frame& frame);
-    // The object for a mesh version, or 0 if it is not uploaded.
+    // The object for a mesh version or a texture, or 0 if it is not uploaded.
     std::uint64_t object(MeshHandle mesh, std::uint64_t version) const;
+    std::uint64_t object(TextureHandle texture) const;
     // The device has finished drawing this frame. Objects whose version is no longer current and
     // that no unfinished frame uses are destroyed.
     void complete(std::uint64_t frame, const Resources& resources);
@@ -44,7 +46,8 @@ private:
     struct Entry {
         std::uint64_t object{}, lastUsed{};
     };
-    using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint64_t>;  // Slot, generation, version.
+    // Kind (0 mesh, 1 texture), slot, generation, version (textures never change: 1).
+    using Key = std::tuple<int, std::uint32_t, std::uint32_t, std::uint64_t>;
     Device* device_{};
     std::map<Key, Entry> entries_;
     std::set<std::uint64_t> inFlight_;
