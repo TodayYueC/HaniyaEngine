@@ -1,5 +1,7 @@
 // v2 wire adapter. The schema and identity index never depend on JSON.
 #include <haniya/authoring/Identity.hpp>
+#include <haniya/authoring/Hierarchy.hpp>
+#include <cmath>
 #include <haniya/schema/Registry.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -47,7 +49,7 @@ Json read(const fs::path& path) {
     });
 }
 
-void validateComponent(const schema::Registry& registry,IdentityIndex& index,ObjectId owner,
+schema::Values validateComponent(const schema::Registry& registry,IdentityIndex& index,ObjectId owner,
                        const std::string& key,const Json& record) {
     const auto* type=registry.find(key);
     check(record.is_object() && record.at("version").is_number_unsigned() &&
@@ -82,7 +84,17 @@ void validateComponent(const schema::Registry& registry,IdentityIndex& index,Obj
             }
         },field->initial);
     }
-    registry.resolve(key,version,values);
+    return registry.resolve(key,version,values);
+}
+
+Affine transform(bool flat,const schema::Values& values) {
+    if (!flat) return Affine::trs(std::get<Vec3>(values.at("translation")),
+                                  std::get<Vec4>(values.at("rotation")),
+                                  std::get<Vec3>(values.at("scale")));
+    auto p=std::get<schema::Vec2>(values.at("translation"));
+    auto s=std::get<schema::Vec2>(values.at("scale"));
+    auto h=std::get<double>(values.at("rotation"))*0.5;
+    return Affine::trs({p[0],p[1],0},{0,0,std::sin(h),std::cos(h)},{s[0],s[1],1});
 }
 
 Json inspect(const fs::path& directory) {
@@ -106,6 +118,7 @@ Json inspect(const fs::path& directory) {
         check(doc.at("version")==2 && id<SceneId>(doc,"sceneId")==scene &&
               doc.at("revision").is_number_unsigned() && doc.at("objects").is_array(),"scene header");
         std::set<ObjectId> ids;
+        Nodes nodes;
         for (const auto& object:doc.at("objects")) {
             auto key=id<ObjectId>(object,"id");
             index.addObject(scene,key,object.at("name").get<std::string>());
@@ -122,11 +135,19 @@ Json inspect(const fs::path& directory) {
             check(components.is_object(),"components");
             check(components.contains("engine.Transform2D")!=components.contains("engine.Transform3D"),
                   key.text()+".transform");
+            Node node{components.contains("engine.Transform2D"),std::nullopt,{}};
+            if (!object.at("parent").is_null()) node.parent=id<ObjectId>(object,"parent");
             for (auto& [name,record]:components.items()) {
-                try { validateComponent(registry,index,key,name,record); }
+                try {
+                    const auto fields=validateComponent(registry,index,key,name,record);
+                    if (name=="engine.Transform2D" || name=="engine.Transform3D")
+                        node.local=transform(node.flat,fields);
+                }
                 catch (const std::exception& e) {throw std::invalid_argument(key.text()+": "+e.what());}
             }
+            nodes.emplace(key,std::move(node));
         }
+        resolveHierarchy(nodes);
         scenes.push_back(std::move(doc));
     }
     check(index.exists(entry),"missing entry");

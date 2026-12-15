@@ -1,10 +1,12 @@
 # HaniyaEngine 当前进度
 
-更新于 2026-12-14。下表以已提交代码 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为实现基线。工作区的开发改动单独记录，不计入下表。
+更新于 2026-12-15。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D04。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D05。**
+
+- **D04 已通过 Windows 工作区验证** [层级](Contracts/Hierarchy.md)支持两万层迭代解析、保持世界变换重挂、子树实例与引用重映射。完整 34/34，恢复工作区后专项 2/2。
 
 - **D03 已通过 Windows 工作区验证** [v1 副本迁移](Contracts/Migration.md)与 v2 读取器已接入。五场景重复迁移、双遍引用、未知组件、非法映射与失败不发布通过。完整 33/33，补充映射检查后重跑 Migration 和单场景 Glide 通过。旧行为暂存 legacyV1。D01、D02 的双平台四项 CI 均通过。
 
