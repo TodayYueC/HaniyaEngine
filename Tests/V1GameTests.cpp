@@ -1,6 +1,8 @@
 // The v1 example module: HUD text, trigger sounds and v1 load errors on top of the new world.
 #include "Compatibility/V1/Game.hpp"
 #include "Engine/Replay.hpp"
+#include <haniya/world/Replay.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -47,6 +49,26 @@ void switchback(const std::filesystem::path& samples) {
     CHECK(game.state() == v1::State::Lost && game.sounds().empty() && game.events().back().tick == last.tick);
 }
 
+// R09: every v1 scene object maps to its runtime entity, and digests tell two runs apart only
+// once their inputs differ.
+void bridge(const std::filesystem::path& samples) {
+    const auto scene = load(samples/"Switchback.json");
+    v1::Game a(scene), b(scene);
+    for (const auto& e : scene.entities) {
+        const auto found = world::instancesOf(a.world(), e.id);
+        CHECK(found.size() == 1 && world::originOf(a.world(), found[0])->object == e.id);
+    }
+    for (int i = 0; i < 10; ++i) {
+        a.step(0, 0);
+        b.step(0, 0);
+    }
+    CHECK(world::digest(a.simulation()).total == world::digest(b.simulation()).total);
+    a.step(1, 0);
+    b.step(-1, 0);
+    const auto parts = world::compare(world::digest(a.simulation()), world::digest(b.simulation()));
+    CHECK(!parts.empty() && std::any_of(parts.begin(), parts.end(), [](const auto& p) { return p.name == "core.Transform"; }));
+}
+
 void noPlayer() {
     // Without an object named player the module neither moves anything nor tracks goals.
     auto scene = parseScene(nlohmann::json::parse(R"({"version":1,"revision":0,"entities":[
@@ -73,6 +95,7 @@ int main(int argc, char** argv) {
     try {
         const std::filesystem::path samples = argc > 1 ? argv[1] : "Samples";
         switchback(samples);
+        bridge(samples);
         noPlayer();
         loadErrors();
     } catch (const std::exception& error) {

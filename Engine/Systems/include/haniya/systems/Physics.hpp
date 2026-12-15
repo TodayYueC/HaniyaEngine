@@ -21,6 +21,16 @@ struct Motion {
     Vec3 displacement{};
 };
 
+inline void hashValue(base::Hasher& h, const Collider& c) noexcept {
+    h.u64(std::uint64_t(c.kind));
+    hashValue(h, c.half);
+    h.boolean(c.flat).boolean(c.round);
+}
+inline void hashValue(base::Hasher& h, const Motion& m) noexcept {
+    hashValue(h, m.velocity);
+    hashValue(h, m.displacement);
+}
+
 struct Contact {
     EntityHandle mover;
     EntityHandle obstacle;

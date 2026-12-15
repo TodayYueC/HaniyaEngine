@@ -39,6 +39,29 @@ Status StepContext::deny(std::string_view name, bool write) {
 
 Simulation::Simulation(World& world, float dt) : world_(world), dt_(dt) {}
 
+Status Simulation::seed(std::uint64_t value) {
+    if (tick_.value != 0 || stepping_) return Error{ErrorCode::Locked, "simulation.seed", "seed before the first step"};
+    seed_ = value;
+    randoms_.clear();
+    return {};
+}
+
+Random& Simulation::stream(const std::string& system, std::string_view name) {
+    std::string key = system;
+    if (!name.empty()) key.append("/").append(name);
+    auto it = randoms_.find(key);
+    if (it == randoms_.end()) it = randoms_.emplace(key, Random(seed_, key)).first;
+    return it->second;
+}
+
+std::vector<std::pair<std::string, std::size_t>> Simulation::queuedEvents() const {
+    std::vector<std::pair<std::string, std::size_t>> out;
+    for (const auto& channel : channels_)
+        if (channel) out.emplace_back(channel->name(), channel->queued());
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 const detail::ChannelBase* Simulation::channelNamed(std::string_view name) const {
     for (const auto& channel : channels_)
         if (channel && channel->name() == name) return channel.get();
@@ -266,7 +289,10 @@ Status Simulation::run(Entry& entry, Commands& commands, StepReport&) {
     if (!result && violation) result = violation;
     if (!result && entry.system.phase == Phase::Publish && commands.size())
         result = Error{ErrorCode::Locked, "commands", "publish systems cannot record structural commands"};
-    if (!result) return {};
+    if (!result) {
+        if (systemObserver_) systemObserver_(entry.system);
+        return {};
+    }
     auto error = *result;
     error.path = "systems." + entry.system.name + (error.path.empty() ? "" : "." + error.path);
     error.message = "tick " + std::to_string(tick_.value) + ": " + error.message;

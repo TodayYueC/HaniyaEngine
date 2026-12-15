@@ -1,6 +1,7 @@
 // Game modules in Lua: components and systems without C++ changes, batch columns, diagnostics,
 // budgets and hot reload that keeps the old version on any failure.
 #include <haniya/gameapi/Modules.hpp>
+#include <haniya/world/Replay.hpp>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -245,6 +246,102 @@ void determinism() {
     CHECK(run() == run());
 }
 
+// R09: a Lua game replays from its recording; an edited script is reported as a rebound module and
+// the first differing tick, and comparing runs names the system and field. Spawns record origins.
+const char* walkers = R"(return {
+    name = "walk",
+    register = function(api)
+        api.component("walk.Walker", {x = api.number{}, rolls = api.integer{}})
+        api.system{
+            name = "walk.move", phase = "pregame", writes = {"walk.Walker"},
+            run = function(ctx)
+                ctx:query({"walk.Walker"}, function(b)
+                    local w = b.Walker
+                    for i = 1, b.n do
+                        w.x[i] = w.x[i] + ctx:random()
+                        w.rolls[i] = w.rolls[i] + ctx:random(1, 6)
+                    end
+                end)
+            end,
+        }
+        api.system{
+            name = "walk.spawn", phase = "postgame", writes = {"walk.Walker", "core.Origin"},
+            run = function(ctx)
+                if ctx:pressed("spawn") then
+                    ctx:spawn{["walk.Walker"] = {}}
+                end
+            end,
+        }
+    end,
+})";
+
+struct Replayable {
+    World world;
+    Simulation simulation{world};
+    std::unique_ptr<Modules> modules;
+    explicit Replayable(std::string text) {
+        ok(haniya::world::installOrigins(world));
+        modules = value(Modules::load(simulation, {source("walk", std::move(text))}));
+        ok(simulation.seed(11));
+        ok(simulation.start());
+    }
+};
+
+void replays() {
+    namespace w = haniya::world;
+    const std::vector<w::ActionInput> inputs{{w::Tick{5}, "spawn", 1}, {w::Tick{6}, "spawn", 0}, {w::Tick{20}, "spawn", 1}, {w::Tick{21}, "spawn", 0}};
+    w::Recording recording;
+    {
+        Replayable game(walkers);
+        for (const auto& i : inputs) ok(game.simulation.actions().queue(i.tick, i.action, i.value));
+        w::Recorder recorder(game.simulation);
+        for (int i = 0; i < 90; ++i) {
+            value(game.simulation.step());
+            recorder.capture();
+        }
+        recording = recorder.finish(game.modules->bindings());
+        CHECK(game.world.size() == 2 && recording.bindings.size() == 1 && recording.bindings[0].kind == "module");
+        // Each spawn knows its module, system, line and tick.
+        const auto spawned = *game.world.live(0);
+        const auto* origin = w::originOf(game.world, spawned);
+        CHECK(origin && origin->module == "walk" && origin->system == "walk.spawn" && origin->tick.value == 5);
+        CHECK(origin->location == "Modules/walk.lua:21");
+        const auto* row = std::as_const(game.world).record(*game.world.typeNamed("walk.Walker"), spawned);
+        CHECK(row[0] >= 84 && row[0] <= 504 && row[0] == std::floor(row[0]));  // Fields sort by name: rolls, x.
+    }
+    const auto text = w::encode(recording);
+    {
+        Replayable same(walkers);
+        const auto report = value(w::replay(value(w::decode(text)), same.simulation, [&] { return same.modules->bindings(); }));
+        CHECK(report.matches() && !report.rebound() && report.compared == 90);
+    }
+    const auto edited = replace(walkers, "w.x[i] = w.x[i] + ctx:random()",
+                                "w.x[i] = w.x[i] + ctx:random() + (ctx.tick >= 50 and 0.5 or 0)");
+    {
+        Replayable candidate(edited);
+        const auto report = value(w::replay(recording, candidate.simulation, [&] { return candidate.modules->bindings(); }));
+        CHECK(report.rebound() && report.mismatches.size() == 1 && report.mismatches[0].what == "module" &&
+              report.mismatches[0].name == "walk" && report.mismatches[0].recorded != report.mismatches[0].current);
+        CHECK(report.divergedAt && report.divergedAt->value == 50);
+        CHECK(report.parts.size() == 1 && report.parts[0].name == "walk.Walker");
+    }
+    {
+        Replayable a(walkers), b(edited);
+        const auto d = value(w::compareRuns(a.simulation, b.simulation, inputs, 90, a.modules->fieldNames()));
+        CHECK(d && d->tick.value == 50 && d->system == "walk.move" && !d->entities.empty());
+        CHECK(d->entities[0].fields.size() == 1 && d->entities[0].fields[0].field == "walk.Walker.x");
+        CHECK(std::abs(d->entities[0].fields[0].actual - d->entities[0].fields[0].expected - 0.5) < 1e-9);
+    }
+    {
+        Replayable bad(replace(walkers, "ctx:random(1, 6)", "ctx:random(6, 1)"));
+        ok(bad.simulation.actions().queue(w::Tick{0}, "spawn", 1));
+        value(bad.simulation.step());
+        const auto failed = bad.simulation.step();
+        CHECK(std::holds_alternative<Error>(failed) &&
+              std::get<Error>(failed).message == "tick 1: Modules/walk.lua:12: random interval is empty");
+    }
+}
+
 void structure() {
     const char* builder = R"(return {
     name = "builder",
@@ -303,6 +400,7 @@ int main() {
         reloading();
         determinism();
         structure();
+        replays();
     } catch (const std::exception& error) {
         std::cerr << error.what() << "\n";
         return 1;

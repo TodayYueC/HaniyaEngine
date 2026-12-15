@@ -3,6 +3,7 @@
 #include "Engine/Rotation.hpp"
 #include "Engine/Script.hpp"
 #include "Engine/Simulation.hpp"
+#include <haniya/world/Replay.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -122,6 +123,7 @@ Game::Impl::Impl(const Scene& initial) {
     require(world.registerComponent<Zone>("v1.Zone"));
     require(world.registerComponent<Follow>("v1.Follow"));
     require(world.registerComponent<Progress>("v1.State"));
+    require(w::installOrigins(world));
 
     const auto n = mirror.entities.size();
     std::vector<bool> inherited(n);
@@ -140,6 +142,9 @@ Game::Impl::Impl(const Scene& initial) {
         }
         require(world.setTransform(h, t));
         require(world.add(h, Member{i}));
+        w::Origin origin;
+        origin.object = e.id;  // Legacy scenes name objects by id; queries find them with instancesOf.
+        require(world.add(h, std::move(origin)));
         if (e.body != Body::None) {
             const bool round = e.kind == "disc" || e.kind == "sphere";
             s::Collider c{e.body == Body::Static ? s::Collider::Kind::Static : s::Collider::Kind::Kinematic};

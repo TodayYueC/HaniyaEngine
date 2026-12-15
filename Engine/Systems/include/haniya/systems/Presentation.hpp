@@ -39,6 +39,26 @@ struct Camera {
     bool orthographic = false;
 };
 
+// The sheet is shared, immutable configuration; its clips are hashed, not its address.
+inline void hashValue(base::Hasher& h, const Clip& c) noexcept { h.u64(c.first).u64(c.count).u64(c.ticks); }
+inline void hashValue(base::Hasher& h, const Sprite& s) noexcept {
+    h.boolean(s.sheet != nullptr);
+    if (s.sheet) {
+        h.u64(s.sheet->columns).u64(s.sheet->rows).boolean(s.sheet->faceMotion).boolean(s.sheet->move.has_value());
+        hashValue(h, s.sheet->idle);
+        if (s.sheet->move) hashValue(h, *s.sheet->move);
+    }
+    h.u64(s.frame).boolean(s.moving).boolean(s.flipped).u64(s.age).boolean(s.primed);
+    hashValue(h, s.previous);
+}
+inline void hashValue(base::Hasher& h, const Camera& c) noexcept {
+    hashValue(h, c.follow);
+    hashValue(h, c.offset);
+    hashValue(h, c.target);
+    hashValue(h, c.look);
+    h.f32(c.fov).f32(c.span).boolean(c.orthographic);
+}
+
 struct CameraTargetLost {
     EntityHandle camera;
     EntityHandle target;

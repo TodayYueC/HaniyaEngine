@@ -1,6 +1,7 @@
 #pragma once
 #include <haniya/world/Actions.hpp>
 #include <haniya/world/Commands.hpp>
+#include <haniya/world/Random.hpp>
 #include <haniya/world/World.hpp>
 #include <functional>
 #include <map>
@@ -39,6 +40,8 @@ public:
     bool stream() const noexcept { return stream_; }
     // Starts a tick. Returns how many events expire unread; streams just clear.
     virtual std::size_t flip() = 0;
+    // Events waiting for readers now or next tick, for state digests.
+    virtual std::size_t queued() const noexcept = 0;
 
 private:
     std::string name_;
@@ -62,6 +65,7 @@ public:
         read_ = false;
         return expired;
     }
+    std::size_t queued() const noexcept override { return current_.size() + next_.size(); }
 
 private:
     std::vector<E> current_, next_;
@@ -104,7 +108,20 @@ public:
     // before or during commit reports false, so staged side effects can be rolled back.
     void observeCommits(std::function<void(bool)> observer) { commitObservers_.push_back(std::move(observer)); }
     Actions& actions() noexcept { return actions_; }
+    const Actions& actions() const noexcept { return actions_; }
     Tick tick() const noexcept { return tick_; }  // The next tick to run.
+    float dt() const noexcept { return dt_; }
+    const World& world() const noexcept { return world_; }
+    // Seeds every random stream. Only before the first step; later calls return world.locked.
+    [[nodiscard]] Status seed(std::uint64_t value);
+    std::uint64_t seed() const noexcept { return seed_; }
+    // Streams drawn from so far, by name ("system" or "system/stream").
+    const std::map<std::string, Random, std::less<>>& randoms() const noexcept { return randoms_; }
+    // Events queued per channel, by name.
+    std::vector<std::pair<std::string, std::size_t>> queuedEvents() const;
+    // Called after every system that returns successfully, before the step commits. Diagnostics
+    // use it to digest the state between systems. One observer; an empty function removes it.
+    void observeSystems(std::function<void(const System&)> observer) { systemObserver_ = std::move(observer); }
     bool started() const noexcept { return started_; }
     const std::optional<Error>& halted() const noexcept { return halted_; }
     // "phase/system" in execution order.
@@ -127,8 +144,12 @@ private:
     const detail::ChannelBase* channelNamed(std::string_view name) const;
     template<class E> Status registerChannel(std::string name, bool stream);
 
+    Random& stream(const std::string& system, std::string_view name);
     World& world_;
     float dt_;
+    std::uint64_t seed_{};
+    std::map<std::string, Random, std::less<>> randoms_;
+    std::function<void(const System&)> systemObserver_;
     Actions actions_;
     Tick tick_{};
     bool started_{};
@@ -149,6 +170,8 @@ public:
     const Actions& actions() const noexcept { return simulation_.actions_; }
     Commands& commands() noexcept { return commands_; }
     const std::string& system() const noexcept { return entry_.system.name; }
+    // This system's random stream, or a named one of its own. Same seed, same numbers.
+    Random& random(std::string_view stream = {}) { return simulation_.stream(entry_.system.name, stream); }
 
     template<class... Ts, class Fn> [[nodiscard]] Status each(Fn&& fn) {
         Status error;

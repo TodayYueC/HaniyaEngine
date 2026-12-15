@@ -2,6 +2,7 @@
 // Game modules written in Lua 5.4. A module declares components, systems and saved state in its
 // register function; systems read and write whole batches of components as column arrays.
 #include <haniya/render/Resources.hpp>
+#include <haniya/world/Replay.hpp>
 #include <haniya/world/Simulation.hpp>
 #include <functional>
 #include <map>
@@ -73,6 +74,11 @@ public:
     std::string describe() const;
     const Component* component(std::string_view name) const;
     std::map<std::string, double> metrics() const;
+    // What a replay of this game is bound to: one "module" binding per source with a digest of its
+    // text, and one "asset" binding per imported model with a digest of the imported data.
+    std::vector<world::Binding> bindings() const;
+    // Names record fields for replay reports: "Signal.phase", or "Car.velocity.y" for vectors.
+    world::FieldNames fieldNames() const;
     std::string log(std::string_view module) const;
     std::size_t reloads() const noexcept;
 

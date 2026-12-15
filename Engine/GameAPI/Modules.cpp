@@ -180,6 +180,7 @@ struct Modules::Impl {
     std::map<std::string, std::uint32_t, std::less<>> types;
     std::map<std::string, double> metrics;
     std::size_t reloads{};
+    std::map<std::string, std::string, std::less<>> assets;  // Imported model path -> digest.
     Services services;
     std::shared_ptr<Staging> staging = std::make_shared<Staging>();
 
@@ -1081,6 +1082,27 @@ void pushImported(lua_State* L, const Imported& model) {
 }
 
 // Imports once per path; later calls return the same resources.
+// Digest of imported model data, so a replay notices a changed asset file.
+std::uint64_t assetDigest(const render::ModelData& model) {
+    base::Hasher h;
+    const auto& m = model.mesh;
+    h.u64(m.positions.size()).u64(m.indices.size());
+    for (const auto& p : m.positions) hashValue(h, p);
+    for (const auto& n : m.normals) hashValue(h, n);
+    for (const auto& uv : m.uvs) h.f32(uv.x).f32(uv.y);
+    for (const auto& c : m.colors) render::hashValue(h, c);
+    for (const auto i : m.indices) h.u64(i);
+    for (const auto& s : m.submeshes) h.u64(s.first).u64(s.count).u64(s.slot);
+    for (const auto& material : model.materials) {
+        render::hashValue(h, material.baseColor);
+        h.f32(material.metallic).f32(material.roughness).u64(std::uint64_t(material.alpha)).f32(material.cutoff);
+        hashValue(h, material.emissive);
+        h.boolean(material.doubleSided).text(material.shader);
+        render::hashFour(h, material.params);
+    }
+    return h.value();
+}
+
 int model(lua_State* L, Vm& vm) {
     auto& call = callOf(vm);
     const auto path = stringAt(L, 2, "model path");
@@ -1098,6 +1120,7 @@ int model(lua_State* L, Vm& vm) {
     auto imported = vm.host->services.importModel(path);
     if (auto* error = std::get_if<Error>(&imported)) throw Failure("model " + path + ": " + error->message);
     auto& data = std::get<render::ModelData>(imported);
+    vm.host->assets[path] = base::hex(assetDigest(data));
     auto& transaction = transactionOf(vm, call);
     Imported entry;
     entry.bounds = render::bounds(data.mesh);
@@ -1397,6 +1420,7 @@ int spawn(lua_State* L, Vm& vm) {
     count(vm, call);
     const auto token = call.ctx->commands().spawn();
     call.tokens.push_back(token);
+    bool origin = false;
     if (!lua_isnoneornil(L, 2)) {
         if (lua_type(L, 2) != LUA_TTABLE) throw Failure("spawn expects a table of components");
         std::vector<std::string> names;
@@ -1411,6 +1435,19 @@ int spawn(lua_State* L, Vm& vm) {
             addTo(L, vm, call, token, name, lua_gettop(L));
             lua_pop(L, 1);
         }
+        origin = std::find(names.begin(), names.end(), "core.Origin") != names.end();
+    }
+    // Games that install core.Origin learn which code made each entity.
+    if (!origin && call.ctx->view().componentName<world::Origin>()) {
+        world::Origin o;
+        o.module = call.module->source.name;
+        o.system = call.ctx->system();
+        luaL_where(L, 1);
+        o.location = lua_tostring(L, -1);
+        lua_pop(L, 1);
+        while (!o.location.empty() && (o.location.back() == ':' || o.location.back() == ' ')) o.location.pop_back();
+        o.tick = call.ctx->tick();
+        call.ctx->commands().add(token, std::move(o));
     }
     lua_pushinteger(L, -lua_Integer(call.tokens.size()));
     return 1;
@@ -1462,6 +1499,27 @@ int pressed(lua_State* L, Vm& vm) {
 int released(lua_State* L, Vm& vm) {
     auto& call = callOf(vm);
     lua_pushboolean(L, call.ctx->actions().released(stringAt(L, 2, "action name")));
+    return 1;
+}
+
+// ctx:random() in [0, 1), ctx:random(m) in 1..m, ctx:random(m, n) in m..n, like math.random but
+// drawn from the system's own seeded stream.
+int random(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    auto& stream = call.ctx->random();
+    const int arguments = lua_gettop(L) - 1;
+    if (arguments == 0) {
+        lua_pushnumber(L, stream.uniform());
+        return 1;
+    }
+    auto integer = [&](int index) {
+        if (!lua_isinteger(L, index)) throw Failure("random bounds must be integers");
+        return lua_tointeger(L, index);
+    };
+    const lua_Integer low = arguments == 1 ? 1 : integer(2), high = integer(arguments == 1 ? 2 : 3);
+    if (arguments > 2) throw Failure("random takes at most two bounds");
+    if (low > high) throw Failure("random interval is empty");
+    lua_pushinteger(L, stream.range(low, high));
     return 1;
 }
 
@@ -1588,6 +1646,7 @@ void prepare(Vm& vm) {
     bind<pressed>(L, vm, "pressed");
     bind<released>(L, vm, "released");
     bind<metric>(L, vm, "metric");
+    bind<random>(L, vm, "random");
     bind<mesh>(L, vm, "mesh");
     bind<texture>(L, vm, "texture");
     bind<material>(L, vm, "material");
@@ -1883,6 +1942,36 @@ const Component* Modules::component(std::string_view name) const { return impl_-
 std::map<std::string, double> Modules::metrics() const { return impl_->metrics; }
 std::size_t Modules::reloads() const noexcept { return impl_->reloads; }
 
+std::vector<world::Binding> Modules::bindings() const {
+    std::vector<world::Binding> out;
+    for (const auto& m : impl_->modules) {
+        base::Hasher h;
+        h.text(m->source.path).text(m->source.text);
+        out.push_back({"module", m->source.name, base::hex(h.value())});
+    }
+    for (const auto& [path, value] : impl_->assets) out.push_back({"asset", path, value});
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+world::FieldNames Modules::fieldNames() const {
+    auto components = impl_->components;
+    return [components](std::string_view component, std::size_t index) -> std::string {
+        const auto it = components.find(component);
+        if (it == components.end()) return {};
+        static constexpr const char* axes[] = {"x", "y", "z"};
+        for (const auto& f : it->second.fields) {
+            const std::size_t width = f.kind == Kind::Vec3 ? 3 : 1;
+            if (index >= f.offset && index < f.offset + width) {
+                auto name = it->second.name + "." + f.name;
+                if (width == 3) name += std::string(".") + axes[index - f.offset];
+                return name;
+            }
+        }
+        return {};
+    };
+}
+
 std::string Modules::log(std::string_view module) const {
     for (const auto& m : impl_->modules)
         if (m->source.name == module) return m->vm->log + (m->vm->truncated ? "[log truncated]\n" : "");
@@ -1924,6 +2013,7 @@ std::string Modules::describe() const {
                  "ctx:spawn({[name] = {field = value}}) -> token", "ctx:add(entity|token, name, values)",
                  "ctx:remove(entity|token, name)", "ctx:destroy(entity|token)", "ctx:alive(entity)",
                  "ctx:action(name)", "ctx:pressed(name)", "ctx:released(name)", "ctx:metric(name, value)",
+                 "ctx:random() -> [0, 1); ctx:random(m) -> 1..m; ctx:random(m, n) -> m..n, from the system's seeded stream",
                  "ctx:mesh{positions = {x, y, z, ...}, indices = {1-based}, normals, uvs, colors, submeshes = {{first, count, slot}}, name} -> mesh id",
                  "ctx:texture{width, height, format = 'rgba8|r8', srgb, filter = 'linear|nearest', wrap = 'repeat|clamp', pixels, name} -> texture id",
                  "ctx:material{base_color = {r, g, b, a}, texture, metallic, roughness, emissive, normal_texture, alpha = 'opaque|mask|blend', cutoff, double_sided, shader, params = {x, y, z, w}, name} -> material id",
@@ -1937,7 +2027,7 @@ std::string Modules::describe() const {
                    "Structural calls apply at the commit after postgame and are checked as one group.",
                    "Resources made in a step become live only if that step commits; otherwise they are rolled back.",
                    "Engine components (core.MeshInstance, core.Canvas, core.Light, core.Lens) use get, set, spawn, add and remove, not batches.",
-                   "Libraries: base (no load, dofile, loadfile, collectgarbage), string (no dump), table, math (no random), utf8."}}};
+                   "Libraries: base (no load, dofile, loadfile, collectgarbage), string (no dump), table, math (no random: use ctx:random), utf8. Spawned entities get core.Origin when the game installs it."}}};
     return Json{{"version", 1},
                 {"modules", modules},
                 {"components", components},

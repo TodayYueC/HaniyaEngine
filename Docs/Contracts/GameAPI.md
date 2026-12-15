@@ -8,7 +8,7 @@
 
 **批量读写**。`ctx:query({"模块.Name", "core.Transform"}, function(b) ... end)` 一次拿到同时拥有全部组件的实体。`b.n` 为数量，`b.entity[i]` 为实体编号，`b.Name.字段[i]` 为列数组，vec3 为 `.x/.y/.z` 三列，`core.Transform` 为 position、rotation（x、y、z、w）和 scale。回调返回后先解析全部列，任一值类型错误、超出范围或变换非法，整批都不写入。只写回回调改过的值，所以回调内的 `ctx:set` 不会被未改动的列覆盖。只声明读取的列被改动时返回错误，提示加入 writes，不会静默丢弃。单个实体用 `ctx:get` / `ctx:set`。
 
-**结构命令**。`ctx:spawn{[名称] = 值}` 返回负数令牌，`ctx:add`、`ctx:remove`、`ctx:destroy` 接受实体编号或本次运行的令牌，全部经命令缓冲在 PostGame 之后整组提交。实体编号为 `(代次 << 32) | 槽位` 的 Lua 整数，0 表示空。entity 字段只存槽位和代次，读取方用 `ctx:alive` 判断是否仍有效。`ctx:action`、`ctx:pressed`、`ctx:released` 读取本步动作，`ctx:metric` 写入宿主可读的数值。
+**结构命令**。`ctx:spawn{[名称] = 值}` 返回负数令牌，`ctx:add`、`ctx:remove`、`ctx:destroy` 接受实体编号或本次运行的令牌，全部经命令缓冲在 PostGame 之后整组提交。实体编号为 `(代次 << 32) | 槽位` 的 Lua 整数，0 表示空。entity 字段只存槽位和代次，读取方用 `ctx:alive` 判断是否仍有效。`ctx:action`、`ctx:pressed`、`ctx:released` 读取本步动作，`ctx:metric` 写入宿主可读的数值。`ctx:random()`、`ctx:random(m)`、`ctx:random(m, n)` 取自系统的种子流，语义同 `math.random`。游戏安装 `core.Origin` 后，`ctx:spawn` 自动记录模块、系统、脚本行和 tick。`Modules::bindings()` 和 `fieldNames()` 供回放报告使用，见 [Replay](Replay.md)。
 
 **渲染资源**。宿主在 `Services` 中提供 `render::Resources` 和可选的模型导入函数后，`ctx:mesh`、`ctx:texture`、`ctx:material`、`ctx:model` 才可用，否则报“rendering is not enabled”。网格用平铺数组（`positions = {x, y, z, ...}`），索引、子网格起点和材质槽都从 1 开始，诊断中的序号也从 1 计。资源编号在最高字节带种类，把材质当网格传入会直接报错。同一步内创建的资源先暂存：系统失败、整组命令提交失败或模拟停止都会整体回滚，提交成功后才生效。`ctx:model(路径)` 每个路径只导入一次，返回 `{mesh, materials, low, high}`。`ctx:material` 还接受 `shader` 和 `params`。引擎组件 `core.MeshInstance`（含 `params`）、`core.Canvas`（`layer`、`order`）、`core.Light`、`core.Lens`（含 `viewport`、`order`）通过 `get`、`set`、`spawn`、`add`、`remove` 读写，字段与校验见 [Render](Render.md) 和 [Pipeline](Pipeline.md)；批量查询只覆盖模块组件和 `core.Transform`。
 

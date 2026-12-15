@@ -48,6 +48,30 @@ struct Lens {
 };
 
 // Registers core.MeshInstance, core.Light, core.Lens and core.Canvas.
+// State digests (R09). Resource handles hash slot and generation.
+inline void hashValue(base::Hasher& h, Color c) noexcept { h.f32(c.r).f32(c.g).f32(c.b).f32(c.a); }
+inline void hashFour(base::Hasher& h, const std::array<float, 4>& v) noexcept {
+    for (const float x : v) h.f32(x);
+}
+inline void hashValue(base::Hasher& h, const MeshInstance& m) noexcept {
+    h.u64(m.mesh.slot).u64(m.mesh.generation);
+    for (const auto& material : m.materials) h.u64(material.slot).u64(material.generation);
+    hashValue(h, m.tint);
+    h.u64(m.layers).boolean(m.castShadows).boolean(m.pickable);
+    hashFour(h, m.params);
+}
+inline void hashValue(base::Hasher& h, const Canvas& c) noexcept { h.i64(c.layer).i64(c.order); }
+inline void hashValue(base::Hasher& h, const Light& l) noexcept {
+    h.u64(std::uint64_t(l.kind));
+    hashValue(h, l.color);
+    h.f32(l.intensity).f32(l.range).f32(l.inner).f32(l.outer).boolean(l.castShadows);
+}
+inline void hashValue(base::Hasher& h, const Lens& l) noexcept {
+    h.boolean(l.orthographic).f32(l.fovY).f32(l.height).f32(l.nearPlane).f32(l.farPlane).u64(l.layers);
+    hashFour(h, l.viewport);
+    h.i64(l.order);
+}
+
 Status install(World& world);
 Status validate(const Light& light);
 Status validate(const Lens& lens);

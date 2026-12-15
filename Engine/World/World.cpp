@@ -99,6 +99,16 @@ Status World::structural(std::string_view operation) const {
     return {};
 }
 
+void World::hashEntities(base::Hasher& h) const {
+    h.u64(alive_);
+    for (std::uint32_t slot = 0; slot < slots_.size(); ++slot) {
+        const auto& s = slots_[slot];
+        if (!s.alive) continue;
+        // Parent and next sibling fix the tree and the child order.
+        h.u64(slot).u64(s.generation).u64(s.parent).u64(s.next);
+    }
+}
+
 Result<EntityHandle> World::create() {
     if (auto error = structural("create")) return *error;
     if (alive_ >= limits_.maxEntities)

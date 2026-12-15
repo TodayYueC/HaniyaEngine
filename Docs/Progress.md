@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R09。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 的任务已全部完成。**下一项为阶段 3 退出演示**，之后进入 C01。
+
+- **R09 已通过 Windows 本地验证** [回放、状态摘要与来源查询](Contracts/Replay.md)在基础构建中新增按系统独立的种子随机流和状态摘要。摘要按槽位顺序覆盖实体层级、组件、随机流和排队事件；缺少 `hashValue` 的组件只比较数量，并明确标出。`Recorder` 记录种子、步长、系统顺序、输入、各 tick 摘要，以及模块源码和导入资产的绑定，以纯文本保存。`replay` 回放时定位首个差异 tick 和不同的部分，契约版本、步长、系统增删与顺序、模块和资产绑定的变化逐项列为失配，并标明是重新绑定。`compareRuns` 在每个系统后比较两次运行，指出首个分歧的系统、实体和记录字段。`core.Origin` 记录实体来自哪个源对象或哪段代码，Lua 生成与 v1 场景装载都会写入，`originOf` 和 `instancesOf` 可双向查询。Lua 新增 `ctx:random`。DigestTests 覆盖随机流、摘要、录制解析错误、回放失配、运行对照与来源查询；GameAPI 测试中，改过的 Lua 脚本在第 50 步分歧，并定位到 `walk.move` 的 `walk.Walker.x`。完整构建 52/52，基础构建 9/9；WSL GCC 12 基础构建 9/9、GameAPI 通过，且无警告。
 
 - **R08 已通过 Windows 本地验证** [渲染后端与可编程管线](Contracts/Pipeline.md)新增 `haniya_framerender`，以 raylib 实现 `Device`，公开头不含 raylib 类型。材质可指定自定义着色器与 4 个参数，实例带 4 个参数，`core.Canvas` 把实例放入 2D 画布通道，`core.Lens` 增加视口与绘制顺序，Lua 均可读写。着色器编译失败时报告用户代码行号并保留旧程序，未编译的着色器回退为标准光照，缺失的后处理被跳过，名称都记入统计。矩阵、色调、参数和拾取编号作为逐实例属性，1 万个参数各异的实例一次调用约 0.5 ms，原先按参数分段需 1 万次调用、约 50 ms。FrameRender 在隐藏窗口中验证：GPU 拾取与 CPU 拾取在非边缘像素上一致；遮挡、透明、不可拾取项可解释；移动实例后像素随之移动；后处理可开关且不影响拾取；纯 2D 帧开关 3D 逐字节相同；两个镜头画入各自视口。后端选型见 [D-002](Decisions/D-002-RenderBackend.md)，保留 raylib。完整构建 51/51，基础构建 8/8；WSL GCC 12 基础构建 8/8、GameAPI 通过，新后端在 `-Wall -Wextra -Wshadow` 下无警告。
 

@@ -11,7 +11,7 @@
 - Publish 写组件，或约束与阶段先后矛盾，返回 `schedule.conflict`。
 - 同阶段循环返回 `graph.cycle`，消息给出整条环，例如 `b -> c -> a -> b`。
 - 同阶段两个系统写同一组件却没有先后路径，返回 `schedule.conflict`。事件可多方写入，不算冲突。
-其余并列系统按名称排序，结果与注册顺序无关。`order()` 返回“阶段/名称”。启动后 `addSystem` 返回 `world.locked`，改用 `replaceSystems(移除名称, 新系统, 已知名称判定)` 在两步之间替换。它按 `start` 的全部规则校验替换后的整套系统，失败时调度不变；单步执行中调用返回 `world.locked`。`observeCommits` 在每步提交后通知是否成功，系统失败或提交失败都通知失败，供资源事务随命令一起生效或回滚。`checkReplace` 只校验不替换，热重载用它在提交前预检新名称集合。命令缓冲另有 `addRecord` / `removeRecord`，提交时检查宽度和有限值。
+其余并列系统按名称排序，结果与注册顺序无关。`order()` 返回“阶段/名称”。启动后 `addSystem` 返回 `world.locked`，改用 `replaceSystems(移除名称, 新系统, 已知名称判定)` 在两步之间替换。它按 `start` 的全部规则校验替换后的整套系统，失败时调度不变；单步执行中调用返回 `world.locked`。`observeCommits` 在每步提交后通知是否成功，系统失败或提交失败都通知失败，供资源事务随命令一起生效或回滚。`checkReplace` 只校验不替换，热重载用它在提交前预检新名称集合。R09 起，`seed` 在第一步前设置种子，`StepContext::random` 给每个系统独立的随机流，`observeSystems` 在每个成功的系统之后回调，`queuedEvents` 给出各通道排队的事件数，均供 [Replay](Replay.md) 使用。命令缓冲另有 `addRecord` / `removeRecord`，提交时检查宽度和有限值。
 
 **单步**。顺序为采样动作 → 交换事件 → Begin 到 PostGame 的系统 → 提交 → Publish 系统 → tick 加一。系统运行期间世界被冻结，只能写已有组件的值，结构变化只能记入 `ctx.commands()`。`StepContext` 的 `each`、`read`、`write`、`setTransform`、`worldTransform`、`parent`、`children`、`emit` 和 `events` 都按声明检查，层级读取算作读取 `core.Transform`，越权返回 `access.undeclared`，调用不生效，系统返回后整个模拟停止。系统返回错误或抛出异常时同样停止。错误路径为 `systems.<名称>`，消息带 tick。停止后 `step` 一直返回同一错误，tick 不再前进。
 

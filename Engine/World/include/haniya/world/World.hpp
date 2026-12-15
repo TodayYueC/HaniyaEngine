@@ -1,4 +1,5 @@
 #pragma once
+#include <haniya/base/Digest.hpp>
 #include <haniya/base/Id.hpp>
 #include <haniya/base/Math.hpp>
 #include <haniya/base/Result.hpp>
@@ -39,6 +40,16 @@ struct Transform {
     static std::optional<Transform> decompose(const Affine& matrix) noexcept;
 };
 
+inline void hashValue(base::Hasher& h, const Transform& t) noexcept {
+    hashValue(h, t.position);
+    hashValue(h, t.rotation);
+    hashValue(h, t.scale);
+}
+
+// Components with a hashValue(Hasher&, const T&) overload, found by argument-dependent lookup,
+// take part in state digests. Declare it next to the component so every user sees it.
+template<class T> concept Hashable = requires(base::Hasher& h, const T& v) { hashValue(h, v); };
+
 struct Limits {
     std::uint32_t maxEntities = 1u << 24;
 };
@@ -60,6 +71,9 @@ public:
     std::span<const EntityHandle> handles() const noexcept { return handles_; }
     // Doubles per entity for runtime-defined records. Zero for C++ component pools.
     virtual std::size_t stride() const noexcept { return 0; }
+    // Whether values can be digested, and the value of the entity in a slot (which must be present).
+    virtual bool hashable() const noexcept = 0;
+    virtual void hashSlot(std::uint32_t slot, base::Hasher& h) const = 0;
     // Back-fill with the last entry. Callers never see dense positions.
     void erase(std::uint32_t slot) {
         const std::size_t index = sparse_[slot] - 1, last = handles_.size() - 1;
@@ -105,6 +119,11 @@ public:
         }
     }
     std::span<T> data() noexcept { return data_; }
+    bool hashable() const noexcept override { return Hashable<T>; }
+    void hashSlot(std::uint32_t slot, base::Hasher& h) const override {
+        if constexpr (Hashable<T>) hashValue(h, data_[indexOf(slot)]);
+        else (void)slot, (void)h;
+    }
 
 private:
     void moveData(std::size_t from, std::size_t to) override { data_[to] = std::move(data_[from]); }
@@ -118,6 +137,11 @@ class RecordPool final : public PoolBase {
 public:
     RecordPool(std::string name, std::size_t stride) : PoolBase(std::move(name)), stride_(stride) {}
     std::size_t stride() const noexcept override { return stride_; }
+    bool hashable() const noexcept override { return true; }
+    void hashSlot(std::uint32_t slot, base::Hasher& h) const override {
+        const double* row = &data_[indexOf(slot) * stride_];
+        for (std::size_t i = 0; i < stride_; ++i) h.f64(row[i]);
+    }
     double* find(std::uint32_t slot) noexcept { return contains(slot) ? &data_[indexOf(slot) * stride_] : nullptr; }
     const double* find(std::uint32_t slot) const noexcept {
         return contains(slot) ? &data_[indexOf(slot) * stride_] : nullptr;
@@ -178,6 +202,16 @@ public:
     const detail::PoolBase* pool(std::uint32_t type) const noexcept {
         return type < pools_.size() ? pools_[type].get() : nullptr;
     }
+    // Upper bound of type indices; pool(type) is null for unused ones.
+    std::uint32_t typeCount() const noexcept { return static_cast<std::uint32_t>(pools_.size()); }
+    // Live entities in slot order with their parent and sibling links, for state digests.
+    void hashEntities(base::Hasher& h) const;
+    // Live entity in a slot, if any.
+    std::optional<EntityHandle> live(std::uint32_t slot) const noexcept {
+        if (slot >= slots_.size() || !slots_[slot].alive) return {};
+        return handleOf(slot);
+    }
+    std::uint32_t slotCount() const noexcept { return static_cast<std::uint32_t>(slots_.size()); }
     template<class T> const std::string* componentName() const noexcept {
         auto* pool = poolOf<T>();
         return pool ? &pool->name() : nullptr;
