@@ -250,6 +250,49 @@ void replays() {
     }
 }
 
+// A host change between steps (here a teleport standing in for a module reload) is recorded with
+// its tick and repeated by the replay handler.
+void changes() {
+    auto teleport = [](Game& game, float x) -> Binding {
+        game.world.find<Walker>(game.first)->x = x;
+        return {"edit", "teleport", std::to_string(int(x))};
+    };
+    Recording r;
+    {
+        Game game;
+        Recorder recorder(game.simulation);
+        game.run(20, &recorder);
+        recorder.change(teleport(game, 100));
+        game.run(20, &recorder);
+        r = recorder.finish({});
+        CHECK(r.changes.size() == 1 && r.changes[0].tick.value == 20 && value(decode(encode(r))).changes == r.changes);
+    }
+    {
+        Game again;
+        const auto report = value(replay(r, again.simulation, {}, [&](const Change& c) -> Result<Binding> {
+            CHECK(c.tick == again.simulation.tick());
+            return teleport(again, 100);
+        }));
+        CHECK(report.matches() && !report.rebound() && report.compared == 40);
+    }
+    {
+        Game other;
+        const auto report = value(replay(r, other.simulation, {}, [&](const Change&) -> Result<Binding> { return teleport(other, 50); }));
+        CHECK(report.rebound() && report.mismatches[0].what == "change" && report.mismatches[0].name == "teleport@20");
+        CHECK(report.mismatches[0].recorded == "100" && report.mismatches[0].current == "50" && report.divergedAt->value == 20);
+    }
+    {
+        Game failing;
+        const auto report = value(replay(r, failing.simulation, {}, [](const Change&) -> Result<Binding> {
+            return Error{ErrorCode::Script, "reload", "syntax error"};
+        }));
+        CHECK(report.error && report.error->path == "replay.changes.teleport" && report.compared == 20);
+    }
+    Game missing;
+    const auto refused = replay(r, missing.simulation);
+    CHECK(std::holds_alternative<Error>(refused) && std::get<Error>(refused).path == "replay.changes");
+}
+
 void comparing() {
     const std::vector<ActionInput> inputs{{Tick{10}, "spawn", 1}, {Tick{11}, "spawn", 0}};
     {
@@ -298,6 +341,7 @@ int main() try {
     digests();
     recordings();
     replays();
+    changes();
     comparing();
     origins();
     std::cout << "digest tests passed\n";

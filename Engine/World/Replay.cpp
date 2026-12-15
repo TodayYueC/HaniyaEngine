@@ -266,6 +266,9 @@ std::string encode(const Recording& r) {
     for (const auto& s : r.systems) out += "system " + escape(s) + "\n";
     for (const auto& b : r.bindings) out += "binding " + escape(b.kind) + " " + escape(b.name) + " " + escape(b.value) + "\n";
     for (const auto& i : r.inputs) out += "input " + std::to_string(i.tick.value) + " " + escape(i.action) + " " + number(i.value) + "\n";
+    for (const auto& c : r.changes)
+        out += "change " + std::to_string(c.tick.value) + " " + escape(c.binding.kind) + " " + escape(c.binding.name) + " " +
+               escape(c.binding.value) + "\n";
     for (const auto& d : r.digests) {
         out += "digest " + std::to_string(d.tick.value) + " " + base::hex(d.total) + " " + std::to_string(d.parts.size()) + "\n";
         for (const auto& p : d.parts)
@@ -321,6 +324,12 @@ Result<Recording> decode(std::string_view text) {
             if (!tick || !action || !value) return fail("input: expected tick, action and value");
             if (!r.inputs.empty() && tick < r.inputs.back().tick.value) return fail("input: ticks must not decrease");
             r.inputs.push_back({Tick{*tick}, *action, *value});
+        } else if (key == "change" && expect(5)) {
+            const auto tick = parse<std::uint64_t>(t[1]);
+            const auto kind = unescape(t[2]), name = unescape(t[3]), value = unescape(t[4]);
+            if (!tick || !kind || !name || !value) return fail("change: expected tick, kind, name and value");
+            if (!r.changes.empty() && *tick < r.changes.back().tick.value) return fail("change: ticks must not decrease");
+            r.changes.push_back({Tick{*tick}, {*kind, *name, *value}});
         } else if (key == "digest" && expect(4)) {
             const auto tick = parse<std::uint64_t>(t[1]);
             const auto total = parse<std::uint64_t>(t[2], 16);
@@ -360,6 +369,8 @@ void Recorder::capture() {
     recording_.digests.push_back(digest(*simulation_));
 }
 
+void Recorder::change(Binding binding) { recording_.changes.push_back({simulation_->tick(), std::move(binding)}); }
+
 Recording Recorder::finish(std::vector<Binding> bindings) const {
     Recording r = recording_;
     r.dt = simulation_->dt();
@@ -375,9 +386,14 @@ Recording Recorder::finish(std::vector<Binding> bindings) const {
 
 // ---------------------------------------------------------------- replay
 
-Result<ReplayReport> replay(const Recording& recording, Simulation& simulation, const std::function<std::vector<Binding>()>& bindings) {
+Result<ReplayReport> replay(const Recording& recording, Simulation& simulation, const std::function<std::vector<Binding>()>& bindings,
+                            const ApplyChange& apply) {
     if (!simulation.started()) return Error{ErrorCode::Locked, "replay", "start the simulation before replaying"};
     if (simulation.tick().value != 0) return Error{ErrorCode::Locked, "replay", "replay needs a simulation that has not stepped"};
+    if (!recording.changes.empty() && !apply)
+        return Error{ErrorCode::InvalidValue, "replay.changes",
+                     "the recording changes " + recording.changes.front().binding.name + " before tick " +
+                         std::to_string(recording.changes.front().tick.value) + "; pass a handler that applies it"};
     ReplayReport report;
     if (recording.contract != base::contractVersion())
         report.mismatches.push_back({"contract", "", std::to_string(recording.contract), std::to_string(base::contractVersion())});
@@ -387,8 +403,21 @@ Result<ReplayReport> replay(const Recording& recording, Simulation& simulation, 
     for (const auto& input : recording.inputs)
         if (auto error = simulation.actions().queue(input.tick, input.action, input.value))
             return Error{error->code, "replay.inputs", error->message};
-    std::size_t next = 0;
+    std::size_t next = 0, change = 0;
     while (simulation.tick().value < recording.ticks) {
+        for (; change < recording.changes.size() && recording.changes[change].tick == simulation.tick(); ++change) {
+            const auto& c = recording.changes[change];
+            auto applied = apply(c);
+            if (auto* error = std::get_if<Error>(&applied)) {
+                report.error = Error{error->code, "replay.changes." + c.binding.name,
+                                     "tick " + std::to_string(c.tick.value) + ": " + error->message};
+                break;
+            }
+            const auto& b = std::get<Binding>(applied);
+            if (b.value != c.binding.value || b.kind != c.binding.kind || b.name != c.binding.name)
+                report.mismatches.push_back({"change", c.binding.name + "@" + std::to_string(c.tick.value), c.binding.value, b.value});
+        }
+        if (report.error) break;
         auto step = simulation.step();
         if (auto* error = std::get_if<Error>(&step)) {
             report.error = *error;

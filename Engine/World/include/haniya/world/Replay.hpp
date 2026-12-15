@@ -79,6 +79,13 @@ struct Binding {
     auto operator<=>(const Binding&) const = default;
 };
 
+// Something the host changed between steps, such as a module reload: applied before `tick` runs.
+struct Change {
+    Tick tick;
+    Binding binding;  // What was applied, with its digest.
+    bool operator==(const Change&) const = default;
+};
+
 struct Recording {
     unsigned contract{};
     float dt{};
@@ -87,6 +94,7 @@ struct Recording {
     std::vector<std::string> systems;     // "phase/system" in execution order.
     std::vector<Binding> bindings;        // Sorted.
     std::vector<ActionInput> inputs;      // In the order they were applied.
+    std::vector<Change> changes;          // Host changes in tick order, such as module reloads.
     std::vector<StateDigest> digests;     // Ascending ticks.
 };
 // Plain text, one item per line; names are percent-encoded. decode reports "replay:<line>".
@@ -100,6 +108,8 @@ public:
     // Digest every `every` ticks; the last tick is always digested by finish.
     explicit Recorder(const Simulation& simulation, std::uint64_t every = 1);
     void capture();
+    // Records a host change applied now, before the next tick runs.
+    void change(Binding binding);
     Recording finish(std::vector<Binding> bindings) const;
 
 private:
@@ -126,11 +136,16 @@ struct ReplayReport {
     bool matches() const noexcept { return !divergedAt && !error; }
 };
 
+// Applies a recorded change to the replayed game and returns what it actually applied.
+using ApplyChange = std::function<Result<Binding>(const Change& change)>;
+
 // simulation must be started and unstepped, set up like the recorded run. Seeds it, queues the
 // recorded inputs and steps to the recorded end, stopping at the first differing digest. bindings
-// is called after the run, when imported assets are known.
+// is called after the run, when imported assets are known. Recorded changes go to apply before
+// their tick; a recording with changes needs it. A change applied with a different digest is a
+// mismatch of kind "change".
 Result<ReplayReport> replay(const Recording& recording, Simulation& simulation,
-                            const std::function<std::vector<Binding>()>& bindings = {});
+                            const std::function<std::vector<Binding>()>& bindings = {}, const ApplyChange& apply = {});
 
 // ---------------------------------------------------------------- comparing two runs
 

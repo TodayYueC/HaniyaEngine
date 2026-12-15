@@ -271,6 +271,10 @@ if(BUILD_TESTING)
     $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json)
   add_test(NAME Proposals COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Proposals.py $<TARGET_FILE:haniya>)
   option(HANIYA_GRAPHICS_TESTS "Test GPU readback and picking on a desktop" OFF)
+  # Stage 3 exit demo: two game projects run, replayed and queried; drawn when graphics tests are on.
+  add_executable(Stage3DemoTests Tests/Stage3DemoTests.cpp)
+  target_link_libraries(Stage3DemoTests PRIVATE haniya_gameapi haniya_framerender raylib)
+  add_test(NAME Stage3Demo COMMAND Stage3DemoTests "${PROJECT_SOURCE_DIR}/Samples" $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)
   add_test(NAME Checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Checks.py
     $<TARGET_FILE:haniya> $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)
   add_test(NAME Export COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Export.py
