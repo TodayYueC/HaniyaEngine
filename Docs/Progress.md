@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D06。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D07。**
+
+- **D06 已通过 Windows 工作区验证** [字段覆盖](Contracts/Overrides.md)已验证 2D 与 3D 三方冲突、显式保留、重绑、删除、提取与引用替换。完整 36/36，当前仅内存候选快照。
 
 - **D05 已通过 Windows 工作区验证** [生成集合](Contracts/Generation.md)已验证 100 扇窗和 100 块地块的逆序生成、跨生成器隔离、重复键及失败回滚。完整回归 35/35。D03 双平台四项 CI 均通过。
 
