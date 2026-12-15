@@ -1,0 +1,410 @@
+#include <haniya/world/Simulation.hpp>
+#include <algorithm>
+#include <atomic>
+
+namespace haniya::world {
+namespace {
+std::atomic<std::uint64_t> nextGroup{1};
+constexpr std::uint64_t pendingBit = 1ull << 63;
+
+std::string join(const std::vector<std::string>& names, std::string_view separator) {
+    std::string result;
+    for (const auto& name : names) {
+        if (!result.empty()) result += separator;
+        result += name;
+    }
+    return result;
+}
+}
+
+std::string_view phaseName(Phase phase) noexcept {
+    switch (phase) {
+    case Phase::Begin: return "begin";
+    case Phase::PreGame: return "pregame";
+    case Phase::Physics: return "physics";
+    case Phase::PostGame: return "postgame";
+    case Phase::Publish: return "publish";
+    }
+    return "unknown";
+}
+
+Status StepContext::deny(std::string_view name, bool write) {
+    Error error{ErrorCode::Undeclared, std::string(name),
+                std::string(write ? "write" : "read") + " of " + std::string(name) + " is not declared by system " +
+                    entry_.system.name};
+    if (!violation_) violation_ = error;
+    return error;
+}
+
+Simulation::Simulation(World& world, float dt) : world_(world), dt_(dt) {}
+
+const detail::ChannelBase* Simulation::channelNamed(std::string_view name) const {
+    for (const auto& channel : channels_)
+        if (channel && channel->name() == name) return channel.get();
+    return nullptr;
+}
+
+bool Simulation::isEvent(std::string_view name) const { return channelNamed(name) != nullptr; }
+
+Status Simulation::addSystem(System system) {
+    if (started_) return Error{ErrorCode::Locked, "systems", "add systems before start; module reload arrives in R05"};
+    if (system.name.empty()) return Error{ErrorCode::InvalidValue, "systems", "system name is empty"};
+    if (!system.run) return Error{ErrorCode::InvalidValue, "systems." + system.name, "system has no run function"};
+    for (const auto& entry : systems_)
+        if (entry.system.name == system.name)
+            return Error{ErrorCode::Conflict, "systems." + system.name, "system name already registered"};
+    Entry entry{std::move(system), {}, {}};
+    entry.reads.insert(entry.system.reads.begin(), entry.system.reads.end());
+    entry.writes.insert(entry.system.writes.begin(), entry.system.writes.end());
+    systems_.push_back(std::move(entry));
+    return {};
+}
+
+Status Simulation::start() {
+    if (started_) return Error{ErrorCode::Locked, "simulation", "already started"};
+    const auto n = systems_.size();
+    std::map<std::string, std::size_t, std::less<>> index;
+    for (std::size_t i = 0; i < n; ++i) index.emplace(systems_[i].system.name, i);
+
+    for (const auto& entry : systems_) {
+        const auto& s = entry.system;
+        for (const auto* list : {&entry.reads, &entry.writes})
+            for (const auto& name : *list)
+                if (!world_.hasComponentName(name) && !isEvent(name))
+                    return Error{ErrorCode::MissingComponent, "systems." + s.name,
+                                 "unknown component or event " + name};
+        if (s.phase == Phase::Publish)
+            for (const auto& name : entry.writes)
+                if (!isEvent(name))
+                    return Error{ErrorCode::Conflict, "systems." + s.name,
+                                 "publish phase is read-only but the system writes " + name};
+    }
+
+    std::vector<std::set<std::size_t>> out(n), in(n);
+    auto edge = [&](std::size_t from, std::size_t to) {
+        out[from].insert(to);
+        in[to].insert(from);
+    };
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& s = systems_[i].system;
+        for (bool afterList : {true, false})
+            for (const auto& other : afterList ? s.after : s.before) {
+                const auto it = index.find(other);
+                if (it == index.end())
+                    return Error{ErrorCode::InvalidValue, "systems." + s.name, "unknown system " + other};
+                const auto j = it->second;
+                const auto pj = systems_[j].system.phase;
+                if (afterList ? pj > s.phase : pj < s.phase)
+                    return Error{ErrorCode::Conflict, "systems." + s.name,
+                                 std::string(afterList ? "after " : "before ") + other + " contradicts phases " +
+                                     std::string(phaseName(s.phase)) + " and " + std::string(phaseName(pj))};
+                if (pj == s.phase) afterList ? edge(j, i) : edge(i, j);
+            }
+    }
+
+    std::vector<std::size_t> order;
+    for (auto phase : {Phase::Begin, Phase::PreGame, Phase::Physics, Phase::PostGame, Phase::Publish}) {
+        std::vector<std::size_t> nodes, degree(n);
+        std::set<std::pair<std::string, std::size_t>> ready;  // Name order breaks ties.
+        for (std::size_t i = 0; i < n; ++i)
+            if (systems_[i].system.phase == phase) {
+                nodes.push_back(i);
+                degree[i] = in[i].size();
+                if (!degree[i]) ready.emplace(systems_[i].system.name, i);
+            }
+        std::size_t emitted = 0;
+        while (!ready.empty()) {
+            const auto i = ready.begin()->second;
+            ready.erase(ready.begin());
+            order.push_back(i);
+            ++emitted;
+            for (auto j : out[i])
+                if (--degree[j] == 0) ready.emplace(systems_[j].system.name, j);
+        }
+        if (emitted == nodes.size()) continue;
+        // Every remaining node has a remaining predecessor, so walking backwards must repeat.
+        std::size_t at = nodes.size();
+        for (auto i : nodes)
+            if (degree[i] && (at == nodes.size() || systems_[i].system.name < systems_[at].system.name)) at = i;
+        std::vector<std::size_t> walk;
+        std::map<std::size_t, std::size_t> seen;
+        while (!seen.contains(at)) {
+            seen[at] = walk.size();
+            walk.push_back(at);
+            std::size_t previous = n;
+            for (auto p : in[at])
+                if (degree[p] && (previous == n || systems_[p].system.name < systems_[previous].system.name))
+                    previous = p;
+            at = previous;
+        }
+        std::vector<std::string> cycle;
+        for (auto it = walk.rbegin(); it != walk.rend(); ++it) {
+            cycle.push_back(systems_[*it].system.name);
+            if (*it == at) break;
+        }
+        cycle.push_back(cycle.front());
+        return Error{ErrorCode::Cycle, "schedule." + std::string(phaseName(phase)), join(cycle, " -> ")};
+    }
+
+    // Unordered writers of the same component would depend on name order.
+    std::vector<std::set<std::size_t>> reach(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        std::vector<std::size_t> stack(out[i].begin(), out[i].end());
+        while (!stack.empty()) {
+            const auto j = stack.back();
+            stack.pop_back();
+            if (reach[i].insert(j).second) stack.insert(stack.end(), out[j].begin(), out[j].end());
+        }
+    }
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = i + 1; j < n; ++j) {
+            if (systems_[i].system.phase != systems_[j].system.phase) continue;
+            if (reach[i].contains(j) || reach[j].contains(i)) continue;
+            for (const auto& name : systems_[i].writes)
+                if (systems_[j].writes.contains(name) && !isEvent(name))
+                    return Error{ErrorCode::Conflict, "schedule." + std::string(phaseName(systems_[i].system.phase)),
+                                 systems_[i].system.name + " and " + systems_[j].system.name + " both write " + name +
+                                     "; declare after or before"};
+        }
+    // Stream readers must observe every writer of the tick.
+    for (std::size_t r = 0; r < n; ++r)
+        for (const auto& name : systems_[r].reads) {
+            const auto* channel = channelNamed(name);
+            if (!channel || !channel->stream()) continue;
+            for (std::size_t w = 0; w < n; ++w) {
+                if (w == r || !systems_[w].writes.contains(name)) continue;
+                const auto pw = systems_[w].system.phase, pr = systems_[r].system.phase;
+                if (pw < pr || (pw == pr && reach[w].contains(r))) continue;
+                return Error{ErrorCode::Conflict, "systems." + systems_[r].system.name,
+                             "reads stream " + name + " before its writer " + systems_[w].system.name +
+                                 "; declare after"};
+            }
+        }
+    order_ = std::move(order);
+    started_ = true;
+    return {};
+}
+
+std::vector<std::string> Simulation::order() const {
+    std::vector<std::string> result;
+    for (auto i : order_)
+        result.push_back(std::string(phaseName(systems_[i].system.phase)) + "/" + systems_[i].system.name);
+    return result;
+}
+
+Status Simulation::halt(Error error) {
+    halted_ = error;
+    return error;
+}
+
+Status Simulation::run(Entry& entry, Commands& commands, StepReport&) {
+    Status result;
+    std::optional<Error> violation;
+    {
+        World::Freeze freeze(world_);
+        StepContext context(*this, entry, commands);
+        try {
+            result = entry.system.run(context);
+        } catch (const std::exception& exception) {
+            result = Error{ErrorCode::Unknown, "", std::string("exception: ") + exception.what()};
+        } catch (...) {
+            result = Error{ErrorCode::Unknown, "", "unknown exception"};
+        }
+        violation = context.violation();
+    }
+    if (!result && violation) result = violation;
+    if (!result && entry.system.phase == Phase::Publish && commands.size())
+        result = Error{ErrorCode::Locked, "commands", "publish systems cannot record structural commands"};
+    if (!result) return {};
+    auto error = *result;
+    error.path = "systems." + entry.system.name + (error.path.empty() ? "" : "." + error.path);
+    error.message = "tick " + std::to_string(tick_.value) + ": " + error.message;
+    return halt(std::move(error));
+}
+
+Result<StepReport> Simulation::step() {
+    if (halted_) return *halted_;
+    if (!started_) return Error{ErrorCode::Locked, "simulation", "call start before step"};
+    if (!tick_.next()) return Error{ErrorCode::Exhausted, "simulation", "tick counter exhausted"};
+    StepReport report;
+    report.tick = tick_;
+    actions_.sample(tick_);
+    for (auto& channel : channels_)
+        if (channel)
+            if (auto expired = channel->flip()) report.expired.emplace_back(channel->name(), expired);
+
+    const auto group = nextGroup.fetch_add(1, std::memory_order_relaxed);
+    std::uint32_t spawned = 0;
+    std::vector<std::pair<const Entry*, Commands>> buffers;
+    buffers.reserve(order_.size());
+    bool committed = false;
+    for (auto i : order_) {
+        auto& entry = systems_[i];
+        if (!committed && entry.system.phase == Phase::Publish) {
+            if (auto error = commit(buffers, report)) return *error;
+            committed = true;
+        }
+        buffers.emplace_back(&entry, Commands(group, &spawned));
+        if (auto error = run(entry, buffers.back().second, report)) return *error;
+    }
+    if (!committed)
+        if (auto error = commit(buffers, report)) return *error;
+    tick_ = *tick_.next();
+    return report;
+}
+
+Status Simulation::commit(const std::vector<std::pair<const Entry*, Commands>>& buffers, StepReport& report) {
+    struct Node {
+        std::uint64_t key{};
+        EntityHandle handle{};  // Null for pending entities.
+    };
+    const auto transformType = detail::componentType<Transform>();
+    std::uint64_t group = 0;
+    std::size_t spawnCount = 0, total = 0;
+    for (const auto& [entry, commands] : buffers)
+        for (const auto& command : commands.list()) {
+            ++total;
+            if (command.kind == Commands::Kind::Spawn) {
+                ++spawnCount;
+                group = std::get<Pending>(command.target).group;
+            }
+        }
+    if (!total) return {};
+    if (world_.size() + spawnCount > world_.limits().maxEntities)
+        return halt(Error{ErrorCode::Exhausted, "commands",
+                          "tick " + std::to_string(tick_.value) + ": spawning " + std::to_string(spawnCount) +
+                              " entities exceeds the entity limit"});
+
+    std::set<std::uint64_t> destroyed, spawned;
+    std::map<std::uint64_t, std::optional<Node>> parents;
+    std::map<std::pair<std::uint64_t, std::uint32_t>, bool> components;
+    auto parentOf = [&](const Node& node) -> std::optional<Node> {
+        if (auto it = parents.find(node.key); it != parents.end()) return it->second;
+        if (node.key & pendingBit) return {};
+        if (auto p = world_.parent(node.handle)) return Node{p->slot, *p};
+        return {};
+    };
+    auto has = [&](const Node& node, std::uint32_t type) {
+        if (auto it = components.find({node.key, type}); it != components.end()) return it->second;
+        if (node.key & pendingBit) return false;
+        const auto* pool = world_.pool(type);
+        return pool && pool->contains(node.handle.slot);
+    };
+    auto resolve = [&](const Target& target, std::string_view path) -> Result<Node> {
+        Node node;
+        if (const auto* handle = std::get_if<EntityHandle>(&target)) {
+            if (auto error = world_.check(*handle, path)) return *error;
+            node = {handle->slot, *handle};
+        } else {
+            const auto& token = std::get<Pending>(target);
+            if (token.group != group || group == 0)
+                return Error{ErrorCode::StaleHandle, std::string(path),
+                             "temporary token from commit group " + std::to_string(token.group) +
+                                 " used in another group"};
+            node = {pendingBit | token.index, {}};
+            if (!spawned.contains(node.key))
+                return Error{ErrorCode::InvalidId, std::string(path), "temporary token was not spawned before use"};
+        }
+        for (std::optional<Node> at = node; at; at = parentOf(*at))
+            if (destroyed.contains(at->key))
+                return Error{ErrorCode::StaleHandle, std::string(path), "target was destroyed earlier in this commit"};
+        return node;
+    };
+
+    for (const auto& [entry, commands] : buffers) {
+        const auto& list = commands.list();
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const auto& command = list[i];
+            auto fail = [&](Error error) {
+                error.message = "tick " + std::to_string(tick_.value) + ": " + error.message;
+                error.path = "commands." + entry->system.name + "[" + std::to_string(i) + "]." + error.path;
+                return halt(std::move(error));
+            };
+            if (command.kind == Commands::Kind::Spawn) {
+                spawned.insert(pendingBit | std::get<Pending>(command.target).index);
+                continue;
+            }
+            auto target = resolve(command.target, "target");
+            if (auto* error = std::get_if<Error>(&target)) return fail(*error);
+            const auto node = std::get<Node>(target);
+            switch (command.kind) {
+            case Commands::Kind::Destroy:
+                destroyed.insert(node.key);
+                break;
+            case Commands::Kind::Add:
+            case Commands::Kind::Remove: {
+                const auto* pool = world_.pool(command.type);
+                if (!pool) return fail({ErrorCode::MissingComponent, "component", "component type not registered"});
+                const bool adding = command.kind == Commands::Kind::Add;
+                if (has(node, command.type) == adding)
+                    return fail({adding ? ErrorCode::DuplicateComponent : ErrorCode::MissingComponent, pool->name(),
+                                 adding ? "entity already has this component" : "entity does not have this component"});
+                components[{node.key, command.type}] = adding;
+                break;
+            }
+            case Commands::Kind::SetTransform:
+                if (!command.transform.valid())
+                    return fail({ErrorCode::InvalidValue, "core.Transform",
+                                 "transform needs finite values and a unit quaternion"});
+                components[{node.key, transformType}] = true;
+                break;
+            case Commands::Kind::SetParent: {
+                std::optional<Node> parent;
+                if (command.parent) {
+                    auto resolved = resolve(*command.parent, "parent");
+                    if (auto* error = std::get_if<Error>(&resolved)) return fail(*error);
+                    parent = std::get<Node>(resolved);
+                    for (std::optional<Node> at = parent; at; at = parentOf(*at))
+                        if (at->key == node.key)
+                            return fail({ErrorCode::Cycle, "parent", "parent is the child or one of its descendants"});
+                }
+                parents[node.key] = parent;
+                break;
+            }
+            case Commands::Kind::Spawn:
+                break;
+            }
+        }
+    }
+
+    // Validation succeeded, so every call below is expected to pass.
+    std::vector<EntityHandle> created(spawnCount);
+    auto handleOf = [&](const Target& target) {
+        if (const auto* handle = std::get_if<EntityHandle>(&target)) return *handle;
+        return created[std::get<Pending>(target).index];
+    };
+    for (const auto& [entry, commands] : buffers)
+        for (const auto& command : commands.list()) {
+            Status status;
+            switch (command.kind) {
+            case Commands::Kind::Spawn: {
+                auto made = world_.create();
+                if (auto* error = std::get_if<Error>(&made)) status = *error;
+                else created[std::get<Pending>(command.target).index] = std::get<EntityHandle>(made);
+                break;
+            }
+            case Commands::Kind::Destroy: status = world_.destroy(handleOf(command.target)); break;
+            case Commands::Kind::Add:
+            case Commands::Kind::Remove: status = command.payload->apply(world_, handleOf(command.target)); break;
+            case Commands::Kind::SetTransform:
+                status = world_.setTransform(handleOf(command.target), command.transform);
+                break;
+            case Commands::Kind::SetParent: {
+                std::optional<EntityHandle> parent;
+                if (command.parent) parent = handleOf(*command.parent);
+                status = world_.setParent(handleOf(command.target), parent, false);
+                break;
+            }
+            }
+            if (status) {
+                auto error = *status;
+                error.path = "commit." + entry->system.name + "." + error.path;
+                error.message = "applying a validated command failed; the world is partially committed: " + error.message;
+                return halt(std::move(error));
+            }
+        }
+    report.commands = total;
+    report.spawned = std::move(created);
+    return {};
+}
+}

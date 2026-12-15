@@ -1,0 +1,218 @@
+#pragma once
+#include <haniya/world/Actions.hpp>
+#include <haniya/world/Commands.hpp>
+#include <haniya/world/World.hpp>
+#include <functional>
+#include <map>
+#include <set>
+
+namespace haniya::world {
+// Commit runs between PostGame and Publish and is not available to systems.
+enum class Phase : std::uint8_t { Begin, PreGame, Physics, PostGame, Publish };
+std::string_view phaseName(Phase phase) noexcept;
+
+class StepContext;
+
+// reads and writes name registered components or events. Same-phase systems writing the same
+// component need an after/before path between them. Emitting an event counts as writing it.
+struct System {
+    std::string name;
+    Phase phase = Phase::PreGame;
+    std::vector<std::string> reads, writes, after, before;
+    std::function<Status(StepContext&)> run;
+};
+
+struct StepReport {
+    Tick tick;
+    std::size_t commands{};
+    std::vector<EntityHandle> spawned;  // In spawn order, one per Pending index.
+    std::vector<std::pair<std::string, std::size_t>> expired;  // Events nobody read during their tick.
+};
+
+namespace detail {
+class ChannelBase {
+public:
+    ChannelBase(std::string name, bool stream) : name_(std::move(name)), stream_(stream) {}
+    virtual ~ChannelBase() = default;
+    const std::string& name() const noexcept { return name_; }
+    // Streams are read in the tick that wrote them. Events wait for the next tick.
+    bool stream() const noexcept { return stream_; }
+    // Starts a tick. Returns how many events expire unread; streams just clear.
+    virtual std::size_t flip() = 0;
+
+private:
+    std::string name_;
+    bool stream_;
+};
+
+template<class E>
+class Channel final : public ChannelBase {
+public:
+    using ChannelBase::ChannelBase;
+    void emit(E event) { (stream() ? current_ : next_).push_back(std::move(event)); }
+    std::span<const E> read() noexcept {
+        read_ = true;
+        return current_;
+    }
+    std::span<const E> peek() const noexcept { return current_; }
+    std::size_t flip() override {
+        const auto expired = read_ || stream() ? 0 : current_.size();
+        current_ = std::move(next_);
+        next_.clear();
+        read_ = false;
+        return expired;
+    }
+
+private:
+    std::vector<E> current_, next_;
+    bool read_{};
+};
+}
+
+class Simulation {
+public:
+    // dt is the fixed step in seconds that systems receive.
+    explicit Simulation(World& world, float dt = 1.f / 60.f);
+    Simulation(const Simulation&) = delete;
+    Simulation& operator=(const Simulation&) = delete;
+
+    template<class E> [[nodiscard]] Status registerEvent(std::string name) { return registerChannel<E>(std::move(name), false); }
+    // Same-tick output. Readers must run after every writer; the host reads it after step.
+    template<class E> [[nodiscard]] Status registerStream(std::string name) { return registerChannel<E>(std::move(name), true); }
+    // Host view of the last step: streams written in it, or events delivered to it.
+    template<class E> std::span<const E> read() const noexcept {
+        const auto type = detail::componentType<E>();
+        auto* base = type < channels_.size() ? channels_[type].get() : nullptr;
+        return base ? static_cast<const detail::Channel<E>*>(base)->peek() : std::span<const E>{};
+    }
+    [[nodiscard]] Status addSystem(System system);
+    // Validates names and access, orders every phase and reports the full cycle on failure.
+    [[nodiscard]] Status start();
+    // Runs one tick. After a failing system or commit the simulation halts and keeps the error.
+    [[nodiscard]] Result<StepReport> step();
+
+    World& world() noexcept { return world_; }
+    Actions& actions() noexcept { return actions_; }
+    Tick tick() const noexcept { return tick_; }  // The next tick to run.
+    bool started() const noexcept { return started_; }
+    const std::optional<Error>& halted() const noexcept { return halted_; }
+    // "phase/system" in execution order.
+    std::vector<std::string> order() const;
+
+private:
+    friend class StepContext;
+    struct Entry {
+        System system;
+        std::set<std::string, std::less<>> reads, writes;
+    };
+    Status run(Entry& entry, Commands& commands, StepReport& report);
+    Status commit(const std::vector<std::pair<const Entry*, Commands>>& buffers, StepReport& report);
+    Status halt(Error error);
+    bool isEvent(std::string_view name) const;
+    const detail::ChannelBase* channelNamed(std::string_view name) const;
+    template<class E> Status registerChannel(std::string name, bool stream);
+
+    World& world_;
+    float dt_;
+    Actions actions_;
+    Tick tick_{};
+    bool started_{};
+    std::optional<Error> halted_;
+    std::vector<Entry> systems_;
+    std::vector<std::size_t> order_;
+    std::vector<std::unique_ptr<detail::ChannelBase>> channels_;
+};
+
+// What a system may touch during its run. Undeclared access returns access.undeclared, the
+// call does nothing and the simulation halts after the system returns.
+class StepContext {
+public:
+    Tick tick() const noexcept { return simulation_.tick_; }
+    float dt() const noexcept { return simulation_.dt_; }
+    const Actions& actions() const noexcept { return simulation_.actions_; }
+    Commands& commands() noexcept { return commands_; }
+    const std::string& system() const noexcept { return entry_.system.name; }
+
+    template<class... Ts, class Fn> [[nodiscard]] Status each(Fn&& fn) {
+        Status error;
+        ((error ? void() : void(error = access<Ts>())), ...);
+        if (error) return error;
+        return simulation_.world_.each<Ts...>(std::forward<Fn>(fn));
+    }
+    template<class T> const T* read(EntityHandle handle) {
+        if (access<const T>()) return nullptr;
+        return std::as_const(simulation_.world_).template find<T>(handle);
+    }
+    template<class T> T* write(EntityHandle handle) {
+        static_assert(!std::is_same_v<T,Transform>, "write transforms through setTransform");
+        if (access<T>()) return nullptr;
+        return simulation_.world_.template find<T>(handle);
+    }
+    // Replaces an existing transform. Adding one is structural and must use commands().
+    [[nodiscard]] Status setTransform(EntityHandle handle, const Transform& local) {
+        if (auto error = access<Transform>()) return error;
+        return simulation_.world_.setTransform(handle, local);
+    }
+    [[nodiscard]] Result<Affine> worldTransform(EntityHandle handle) {
+        if (auto error = access<const Transform>()) return *error;
+        return simulation_.world_.worldTransform(handle);
+    }
+    template<class E> [[nodiscard]] Status emit(E event) {
+        auto* channel = this->channel<E>(true);
+        if (!channel) return violation_;
+        channel->emit(std::move(event));
+        return {};
+    }
+    // Events emitted during the previous tick, or stream entries written earlier in this tick.
+    template<class E> std::span<const E> events() {
+        auto* channel = this->channel<E>(false);
+        return channel ? channel->read() : std::span<const E>{};
+    }
+    const std::optional<Error>& violation() const noexcept { return violation_; }
+
+private:
+    friend class Simulation;
+    StepContext(Simulation& simulation, const Simulation::Entry& entry, Commands& commands)
+        : simulation_(simulation), entry_(entry), commands_(commands) {}
+
+    Status deny(std::string_view name, bool write);
+    Status check(std::string_view name, bool write) {
+        if (entry_.writes.contains(name) || (!write && entry_.reads.contains(name))) return {};
+        return deny(name, write);
+    }
+    template<class T> Status access() {
+        const auto* name = simulation_.world_.template componentName<std::remove_const_t<T>>();
+        if (!name) return deny("unregistered component", !std::is_const_v<T>);
+        return check(*name, !std::is_const_v<T>);
+    }
+    template<class E> detail::Channel<E>* channel(bool write) {
+        const auto type = detail::componentType<E>();
+        auto* base = type < simulation_.channels_.size() ? simulation_.channels_[type].get() : nullptr;
+        if (!base) {
+            deny("unregistered event", write);
+            return nullptr;
+        }
+        if (check(base->name(), write)) return nullptr;
+        return static_cast<detail::Channel<E>*>(base);
+    }
+
+    Simulation& simulation_;
+    const Simulation::Entry& entry_;
+    Commands& commands_;
+    std::optional<Error> violation_;
+};
+
+template<class E>
+Status Simulation::registerChannel(std::string name, bool stream) {
+    if (started_) return Error{ErrorCode::Locked, "events", "register events before start"};
+    if (name.empty()) return Error{ErrorCode::InvalidValue, "events", "event name is empty"};
+    const auto type = detail::componentType<E>();
+    if (type < channels_.size() && channels_[type])
+        return Error{ErrorCode::DuplicateComponent, name, "event type already registered as " + channels_[type]->name()};
+    if (isEvent(name) || world_.hasComponentName(name))
+        return Error{ErrorCode::DuplicateComponent, name, "name already used by a component or event"};
+    if (channels_.size() <= type) channels_.resize(std::size_t(type) + 1);
+    channels_[type] = std::make_unique<detail::Channel<E>>(std::move(name), stream);
+    return {};
+}
+}

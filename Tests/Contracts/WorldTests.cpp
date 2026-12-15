@@ -113,7 +113,7 @@ void queryLock() {
         ++visits;
         CHECK(tag.name == "t" + std::to_string(health.value));
         health.value += 1000;
-        CHECK(world.querying());
+        CHECK(world.locked());
         CHECK(code(world.destroy(h)) == ErrorCode::Locked);
         CHECK(code(world.create()) == ErrorCode::Locked);
         CHECK(code(world.remove<Tag>(h)) == ErrorCode::Locked);
@@ -124,7 +124,7 @@ void queryLock() {
         CHECK(!world.each<const Health>([&](EntityHandle, const Health&) { ++nested; }));
         CHECK(nested == 100);
     }));
-    CHECK(visits == 4 && !world.querying());
+    CHECK(visits == 4 && !world.locked());
     CHECK(world.structureVersion() == version);
     for (int i = 0; i < 100; ++i) CHECK(world.find<Health>(all[i])->value == i + (i % 25 == 0 ? 1000 : 0));
     try {
@@ -132,7 +132,7 @@ void queryLock() {
         (void)ignored;
         CHECK(false);
     } catch (const std::logic_error&) {}
-    CHECK(!world.querying() && !world.destroy(all[0]));
+    CHECK(!world.locked() && !world.destroy(all[0]));
     CHECK(world.structureVersion() > version);
     int total = 0;
     std::size_t rows = 0;

@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -30,6 +31,8 @@ struct Transform {
     Vec3 scale{1,1,1};
     bool operator==(const Transform&) const = default;
     Affine matrix() const noexcept;
+    // Finite components and a unit quaternion within 1e-4.
+    bool valid() const noexcept;
     // Splits a basis without shear. Negative determinants flip the X scale.
     static std::optional<Transform> decompose(const Affine& matrix) noexcept;
 };
@@ -117,7 +120,33 @@ public:
     std::size_t size() const noexcept { return alive_; }
     // Increments on every create, destroy, add, remove and reparent.
     std::uint64_t structureVersion() const noexcept { return structureVersion_; }
-    bool querying() const noexcept { return borrows_ != 0; }
+    const Limits& limits() const noexcept { return limits_; }
+    // True while a query or Freeze is active. Structural calls then return world.locked.
+    bool locked() const noexcept { return borrows_ != 0; }
+    class Freeze {
+    public:
+        explicit Freeze(World& world) : world_(&world) { ++world_->borrows_; }
+        Freeze(Freeze&& other) noexcept : world_(std::exchange(other.world_, nullptr)) {}
+        Freeze(const Freeze&) = delete;
+        Freeze& operator=(const Freeze&) = delete;
+        Freeze& operator=(Freeze&&) = delete;
+        ~Freeze() { if (world_) --world_->borrows_; }
+    private:
+        World* world_;
+    };
+    // Type-erased pool access for command validation. Null when the type is not registered.
+    const detail::PoolBase* pool(std::uint32_t type) const noexcept {
+        return type < pools_.size() ? pools_[type].get() : nullptr;
+    }
+    template<class T> const std::string* componentName() const noexcept {
+        auto* pool = poolOf<T>();
+        return pool ? &pool->name() : nullptr;
+    }
+    bool hasComponentName(std::string_view name) const noexcept {
+        for (const auto& pool : pools_)
+            if (pool && pool->name() == name) return true;
+        return false;
+    }
 
     bool alive(EntityHandle handle) const noexcept { return !check(handle); }
     // Diagnoses null, foreign and stale handles without touching state.
@@ -170,13 +199,7 @@ private:
         std::uint32_t parent{none}, firstChild{none}, lastChild{none}, next{none}, previous{none};
         Affine world{};
     };
-    struct Borrow {
-        World& world;
-        explicit Borrow(World& w) : world(w) { ++world.borrows_; }
-        ~Borrow() { --world.borrows_; }
-        Borrow(const Borrow&) = delete;
-        Borrow& operator=(const Borrow&) = delete;
-    };
+    using Borrow = Freeze;
 
     template<class T> detail::Pool<T>* poolOf() const noexcept {
         const auto type = detail::componentType<T>();

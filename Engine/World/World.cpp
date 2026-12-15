@@ -20,10 +20,12 @@ std::string describe(EntityHandle h) {
            " generation " + std::to_string(h.generation);
 }
 
-bool validTransform(const Transform& t) {
-    return base::finite(t.position) && base::finite(t.scale) && base::finite(t.rotation) &&
-           std::abs(base::norm(t.rotation) - 1) <= 1e-4f;
+bool validTransform(const Transform& t) { return t.valid(); }
 }
+
+bool Transform::valid() const noexcept {
+    return base::finite(position) && base::finite(scale) && base::finite(rotation) &&
+           std::abs(base::norm(rotation) - 1) <= 1e-4f;
 }
 
 Affine Transform::matrix() const noexcept {
