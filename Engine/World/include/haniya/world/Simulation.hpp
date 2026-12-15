@@ -157,6 +157,16 @@ public:
         if (auto error = access<const Transform>()) return *error;
         return simulation_.world_.worldTransform(handle);
     }
+    // Hierarchy reads count as reading core.Transform.
+    std::optional<EntityHandle> parent(EntityHandle handle) {
+        if (access<const Transform>()) return {};
+        return simulation_.world_.parent(handle);
+    }
+    std::vector<EntityHandle> children(EntityHandle handle) {
+        if (access<const Transform>()) return {};
+        return simulation_.world_.children(handle);
+    }
+    bool alive(EntityHandle handle) const noexcept { return simulation_.world_.alive(handle); }
     template<class E> [[nodiscard]] Status emit(E event) {
         auto* channel = this->channel<E>(true);
         if (!channel) return violation_;

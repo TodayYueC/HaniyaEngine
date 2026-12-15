@@ -5,10 +5,13 @@ import re
 root = Path(__file__).resolve().parents[2]
 base = root/"Engine/Base"
 world = root/"Engine/World"
+systems = root/"Engine/Systems"
 # target -> (module directory, public include directory, allowed link targets, readable public headers)
 modules = {
     "haniya_base": ("Base", base, base/"include", set(), [base/"include"]),
     "haniya_world": ("World", world, world/"include", {"haniya_base"}, [world/"include", base/"include"]),
+    "haniya_systems": ("Systems", systems, systems/"include", {"haniya_world"},
+                       [systems/"include", world/"include", base/"include"]),
 }
 
 
@@ -60,14 +63,14 @@ def rejects(fn, *args):
     try:
         fn(*args)
     except ValueError as error:
-        if " -> " in str(error) and str(error).split(" ")[0] in ("Base", "World"):
+        if " -> " in str(error) and str(error).split(" ")[0] in ("Base", "World", "Systems"):
             return
     raise RuntimeError("dependency guard accepted forbidden edge")
 
 
 if __name__ == "__main__":
     check_target((root/"CMakeLists.txt").read_text(encoding="utf8"))
-    for directory in (base, world):
+    for directory in (base, world, systems):
         for path in directory.rglob("*"):
             if path.suffix in (".h",".hpp",".cpp",".inl",".cc"):
                 check_headers(path,path.read_text(encoding="utf8"))
@@ -80,3 +83,6 @@ if __name__ == "__main__":
     rejects(check_headers,world/"World.cpp",'#include <haniya/authoring/Hierarchy.hpp>')
     rejects(check_headers,world/"include"/"haniya"/"world"/"World.hpp",'#include "../../../World.cpp"')
     rejects(check_headers,base/"Base.cpp",'#include <haniya/world/World.hpp>')
+    rejects(check_headers,world/"World.cpp",'#include <haniya/systems/Physics.hpp>')
+    rejects(check_target, "target_link_libraries(haniya_systems PUBLIC raylib)")
+    rejects(check_headers,systems/"Physics.cpp",'#include "Engine/Collision.hpp"')

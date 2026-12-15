@@ -13,7 +13,7 @@
 - 同阶段两个系统写同一组件却没有先后路径，返回 `schedule.conflict`。事件可多方写入，不算冲突。
 其余并列系统按名称排序，结果与注册顺序无关。`order()` 返回“阶段/名称”。启动后不再增加系统，模块重载在 R05 实现。
 
-**单步**。顺序为采样动作 → 交换事件 → Begin 到 PostGame 的系统 → 提交 → Publish 系统 → tick 加一。系统运行期间世界被冻结，只能写已有组件的值，结构变化只能记入 `ctx.commands()`。`StepContext` 的 `each`、`read`、`write`、`setTransform`、`worldTransform`、`emit` 和 `events` 都按声明检查，越权返回 `access.undeclared`，调用不生效，系统返回后整个模拟停止。系统返回错误或抛出异常时同样停止。错误路径为 `systems.<名称>`，消息带 tick。停止后 `step` 一直返回同一错误，tick 不再前进。
+**单步**。顺序为采样动作 → 交换事件 → Begin 到 PostGame 的系统 → 提交 → Publish 系统 → tick 加一。系统运行期间世界被冻结，只能写已有组件的值，结构变化只能记入 `ctx.commands()`。`StepContext` 的 `each`、`read`、`write`、`setTransform`、`worldTransform`、`parent`、`children`、`emit` 和 `events` 都按声明检查，层级读取算作读取 `core.Transform`，越权返回 `access.undeclared`，调用不生效，系统返回后整个模拟停止。系统返回错误或抛出异常时同样停止。错误路径为 `systems.<名称>`，消息带 tick。停止后 `step` 一直返回同一错误，tick 不再前进。
 
 **命令**。`spawn` 返回只在本步有效的 `Pending` 令牌，同一步的其他系统也可使用。可记录 destroy（连同子树）、add、remove、setTransform（不存在则添加）和 setParent（保留局部值）。提交时按系统执行顺序和局部序号合并，先在叠加视图上校验整组：失效、跨世界或已在本组销毁（含祖先被销毁）的目标，跨步令牌，未注册类型，重复添加，删除不存在的组件，非法变换，父子成环，以及超出实体上限。任何一项失败都不改世界，错误路径为 `commands.<系统>[序号].<字段>`。之前的系统已改过组件值且无法回滚，因此模拟停止，由检查点或回放重来。校验通过后按顺序应用。应用阶段若仍失败属于引擎缺陷，错误路径以 `commit.` 开头并说明世界已部分提交。
 
