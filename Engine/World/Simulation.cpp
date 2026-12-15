@@ -1,6 +1,7 @@
 #include <haniya/world/Simulation.hpp>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 
 namespace haniya::world {
 namespace {
@@ -47,7 +48,7 @@ const detail::ChannelBase* Simulation::channelNamed(std::string_view name) const
 bool Simulation::isEvent(std::string_view name) const { return channelNamed(name) != nullptr; }
 
 Status Simulation::addSystem(System system) {
-    if (started_) return Error{ErrorCode::Locked, "systems", "add systems before start; module reload arrives in R05"};
+    if (started_) return Error{ErrorCode::Locked, "systems", "add systems before start; use replaceSystems between steps"};
     if (system.name.empty()) return Error{ErrorCode::InvalidValue, "systems", "system name is empty"};
     if (!system.run) return Error{ErrorCode::InvalidValue, "systems." + system.name, "system has no run function"};
     for (const auto& entry : systems_)
@@ -60,17 +61,16 @@ Status Simulation::addSystem(System system) {
     return {};
 }
 
-Status Simulation::start() {
-    if (started_) return Error{ErrorCode::Locked, "simulation", "already started"};
-    const auto n = systems_.size();
+Result<std::vector<std::size_t>> Simulation::schedule(const std::vector<Entry>& systems, const Known& known) const {
+    const auto n = systems.size();
     std::map<std::string, std::size_t, std::less<>> index;
-    for (std::size_t i = 0; i < n; ++i) index.emplace(systems_[i].system.name, i);
+    for (std::size_t i = 0; i < n; ++i) index.emplace(systems[i].system.name, i);
 
-    for (const auto& entry : systems_) {
+    for (const auto& entry : systems) {
         const auto& s = entry.system;
         for (const auto* list : {&entry.reads, &entry.writes})
             for (const auto& name : *list)
-                if (!world_.hasComponentName(name) && !isEvent(name))
+                if (!known(name))
                     return Error{ErrorCode::MissingComponent, "systems." + s.name,
                                  "unknown component or event " + name};
         if (s.phase == Phase::Publish)
@@ -86,14 +86,14 @@ Status Simulation::start() {
         in[to].insert(from);
     };
     for (std::size_t i = 0; i < n; ++i) {
-        const auto& s = systems_[i].system;
+        const auto& s = systems[i].system;
         for (bool afterList : {true, false})
             for (const auto& other : afterList ? s.after : s.before) {
                 const auto it = index.find(other);
                 if (it == index.end())
                     return Error{ErrorCode::InvalidValue, "systems." + s.name, "unknown system " + other};
                 const auto j = it->second;
-                const auto pj = systems_[j].system.phase;
+                const auto pj = systems[j].system.phase;
                 if (afterList ? pj > s.phase : pj < s.phase)
                     return Error{ErrorCode::Conflict, "systems." + s.name,
                                  std::string(afterList ? "after " : "before ") + other + " contradicts phases " +
@@ -107,10 +107,10 @@ Status Simulation::start() {
         std::vector<std::size_t> nodes, degree(n);
         std::set<std::pair<std::string, std::size_t>> ready;  // Name order breaks ties.
         for (std::size_t i = 0; i < n; ++i)
-            if (systems_[i].system.phase == phase) {
+            if (systems[i].system.phase == phase) {
                 nodes.push_back(i);
                 degree[i] = in[i].size();
-                if (!degree[i]) ready.emplace(systems_[i].system.name, i);
+                if (!degree[i]) ready.emplace(systems[i].system.name, i);
             }
         std::size_t emitted = 0;
         while (!ready.empty()) {
@@ -119,13 +119,13 @@ Status Simulation::start() {
             order.push_back(i);
             ++emitted;
             for (auto j : out[i])
-                if (--degree[j] == 0) ready.emplace(systems_[j].system.name, j);
+                if (--degree[j] == 0) ready.emplace(systems[j].system.name, j);
         }
         if (emitted == nodes.size()) continue;
         // Every remaining node has a remaining predecessor, so walking backwards must repeat.
         std::size_t at = nodes.size();
         for (auto i : nodes)
-            if (degree[i] && (at == nodes.size() || systems_[i].system.name < systems_[at].system.name)) at = i;
+            if (degree[i] && (at == nodes.size() || systems[i].system.name < systems[at].system.name)) at = i;
         std::vector<std::size_t> walk;
         std::map<std::size_t, std::size_t> seen;
         while (!seen.contains(at)) {
@@ -133,13 +133,13 @@ Status Simulation::start() {
             walk.push_back(at);
             std::size_t previous = n;
             for (auto p : in[at])
-                if (degree[p] && (previous == n || systems_[p].system.name < systems_[previous].system.name))
+                if (degree[p] && (previous == n || systems[p].system.name < systems[previous].system.name))
                     previous = p;
             at = previous;
         }
         std::vector<std::string> cycle;
         for (auto it = walk.rbegin(); it != walk.rend(); ++it) {
-            cycle.push_back(systems_[*it].system.name);
+            cycle.push_back(systems[*it].system.name);
             if (*it == at) break;
         }
         cycle.push_back(cycle.front());
@@ -158,30 +158,81 @@ Status Simulation::start() {
     }
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t j = i + 1; j < n; ++j) {
-            if (systems_[i].system.phase != systems_[j].system.phase) continue;
+            if (systems[i].system.phase != systems[j].system.phase) continue;
             if (reach[i].contains(j) || reach[j].contains(i)) continue;
-            for (const auto& name : systems_[i].writes)
-                if (systems_[j].writes.contains(name) && !isEvent(name))
-                    return Error{ErrorCode::Conflict, "schedule." + std::string(phaseName(systems_[i].system.phase)),
-                                 systems_[i].system.name + " and " + systems_[j].system.name + " both write " + name +
+            for (const auto& name : systems[i].writes)
+                if (systems[j].writes.contains(name) && !isEvent(name))
+                    return Error{ErrorCode::Conflict, "schedule." + std::string(phaseName(systems[i].system.phase)),
+                                 systems[i].system.name + " and " + systems[j].system.name + " both write " + name +
                                      "; declare after or before"};
         }
     // Stream readers must observe every writer of the tick.
     for (std::size_t r = 0; r < n; ++r)
-        for (const auto& name : systems_[r].reads) {
+        for (const auto& name : systems[r].reads) {
             const auto* channel = channelNamed(name);
             if (!channel || !channel->stream()) continue;
             for (std::size_t w = 0; w < n; ++w) {
-                if (w == r || !systems_[w].writes.contains(name)) continue;
-                const auto pw = systems_[w].system.phase, pr = systems_[r].system.phase;
+                if (w == r || !systems[w].writes.contains(name)) continue;
+                const auto pw = systems[w].system.phase, pr = systems[r].system.phase;
                 if (pw < pr || (pw == pr && reach[w].contains(r))) continue;
-                return Error{ErrorCode::Conflict, "systems." + systems_[r].system.name,
-                             "reads stream " + name + " before its writer " + systems_[w].system.name +
+                return Error{ErrorCode::Conflict, "systems." + systems[r].system.name,
+                             "reads stream " + name + " before its writer " + systems[w].system.name +
                                  "; declare after"};
             }
         }
-    order_ = std::move(order);
+    return order;
+}
+
+Simulation::Known Simulation::defaultKnown() const {
+    return [this](std::string_view name) { return world_.hasComponentName(name) || isEvent(name); };
+}
+
+Status Simulation::start() {
+    if (started_) return Error{ErrorCode::Locked, "simulation", "already started"};
+    auto order = schedule(systems_, defaultKnown());
+    if (auto* error = std::get_if<Error>(&order)) return *error;
+    order_ = std::move(std::get<std::vector<std::size_t>>(order));
     started_ = true;
+    return {};
+}
+
+Result<std::pair<std::vector<Simulation::Entry>, std::vector<std::size_t>>> Simulation::prepare(
+    const std::vector<std::string>& remove, std::vector<System> add, const Known& known) const {
+    if (stepping_) return Error{ErrorCode::Locked, "systems", "systems change only between steps"};
+    std::vector<Entry> candidate;
+    for (const auto& name : remove)
+        if (std::none_of(systems_.begin(), systems_.end(), [&](const Entry& e) { return e.system.name == name; }))
+            return Error{ErrorCode::InvalidValue, "systems." + name, "system to replace is not registered"};
+    for (const auto& entry : systems_)
+        if (std::find(remove.begin(), remove.end(), entry.system.name) == remove.end()) candidate.push_back(entry);
+    for (auto& system : add) {
+        if (system.name.empty()) return Error{ErrorCode::InvalidValue, "systems", "system name is empty"};
+        if (!system.run) return Error{ErrorCode::InvalidValue, "systems." + system.name, "system has no run function"};
+        for (const auto& entry : candidate)
+            if (entry.system.name == system.name)
+                return Error{ErrorCode::Conflict, "systems." + system.name, "system name already registered"};
+        Entry entry{std::move(system), {}, {}};
+        entry.reads.insert(entry.system.reads.begin(), entry.system.reads.end());
+        entry.writes.insert(entry.system.writes.begin(), entry.system.writes.end());
+        candidate.push_back(std::move(entry));
+    }
+    auto order = schedule(candidate, known ? known : defaultKnown());
+    if (auto* error = std::get_if<Error>(&order)) return *error;
+    return std::pair{std::move(candidate), std::move(std::get<std::vector<std::size_t>>(order))};
+}
+
+Status Simulation::checkReplace(const std::vector<std::string>& remove, std::vector<System> add, const Known& known) const {
+    auto prepared = prepare(remove, std::move(add), known);
+    if (auto* error = std::get_if<Error>(&prepared)) return *error;
+    return {};
+}
+
+Status Simulation::replaceSystems(const std::vector<std::string>& remove, std::vector<System> add, const Known& known) {
+    auto prepared = prepare(remove, std::move(add), known);
+    if (auto* error = std::get_if<Error>(&prepared)) return *error;
+    auto& [candidate, order] = std::get<std::pair<std::vector<Entry>, std::vector<std::size_t>>>(prepared);
+    systems_ = std::move(candidate);
+    if (started_) order_ = std::move(order);
     return {};
 }
 
@@ -226,6 +277,11 @@ Result<StepReport> Simulation::step() {
     if (halted_) return *halted_;
     if (!started_) return Error{ErrorCode::Locked, "simulation", "call start before step"};
     if (!tick_.next()) return Error{ErrorCode::Exhausted, "simulation", "tick counter exhausted"};
+    struct Stepping {
+        bool& flag;
+        explicit Stepping(bool& f) : flag(f) { flag = true; }
+        ~Stepping() { flag = false; }
+    } stepping(stepping_);
     StepReport report;
     report.tick = tick_;
     actions_.sample(tick_);
@@ -336,6 +392,15 @@ Status Simulation::commit(const std::vector<std::pair<const Entry*, Commands>>& 
                 const auto* pool = world_.pool(command.type);
                 if (!pool) return fail({ErrorCode::MissingComponent, "component", "component type not registered"});
                 const bool adding = command.kind == Commands::Kind::Add;
+                if (adding && pool->stride()) {
+                    const auto& values = static_cast<const detail::AddRecordPayload&>(*command.payload).values;
+                    if (values.size() != pool->stride())
+                        return fail({ErrorCode::InvalidValue, pool->name(),
+                                     "expected " + std::to_string(pool->stride()) + " values, got " +
+                                         std::to_string(values.size())});
+                    for (auto v : values)
+                        if (!std::isfinite(v)) return fail({ErrorCode::InvalidValue, pool->name(), "record values must be finite"});
+                }
                 if (has(node, command.type) == adding)
                     return fail({adding ? ErrorCode::DuplicateComponent : ErrorCode::MissingComponent, pool->name(),
                                  adding ? "entity already has this component" : "entity does not have this component"});

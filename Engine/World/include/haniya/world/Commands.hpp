@@ -27,6 +27,17 @@ template<class T> struct AddPayload final : Payload {
 template<class T> struct RemovePayload final : Payload {
     Status apply(World& world, EntityHandle handle) override { return world.remove<T>(handle); }
 };
+struct AddRecordPayload final : Payload {
+    AddRecordPayload(std::uint32_t t, std::vector<double> v) : type(t), values(std::move(v)) {}
+    Status apply(World& world, EntityHandle handle) override { return world.addRecord(type, handle, values); }
+    std::uint32_t type;
+    std::vector<double> values;
+};
+struct RemoveRecordPayload final : Payload {
+    explicit RemoveRecordPayload(std::uint32_t t) : type(t) {}
+    Status apply(World& world, EntityHandle handle) override { return world.removeRecord(type, handle); }
+    std::uint32_t type;
+};
 }
 
 // Structural changes recorded by one system during one tick. Simulation validates every buffer
@@ -59,6 +70,13 @@ public:
     template<class T> void remove(Target target) {
         list_.push_back({Kind::Remove, target, {}, detail::componentType<T>(),
                          std::make_shared<detail::RemovePayload<T>>(), {}});
+    }
+    // Runtime-defined components by type index. Values are checked against the stride at commit.
+    void addRecord(Target target, std::uint32_t type, std::vector<double> values) {
+        list_.push_back({Kind::Add, target, {}, type, std::make_shared<detail::AddRecordPayload>(type, std::move(values)), {}});
+    }
+    void removeRecord(Target target, std::uint32_t type) {
+        list_.push_back({Kind::Remove, target, {}, type, std::make_shared<detail::RemoveRecordPayload>(type), {}});
     }
     void setTransform(Target target, const Transform& local) {
         list_.push_back({Kind::SetTransform, target, {}, detail::componentType<Transform>(), nullptr, local});

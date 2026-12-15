@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R05。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R06。**
+
+- **R05 已通过 Windows 本地验证** [游戏模块](Contracts/GameAPI.md)新建 `haniya_gameapi`，项目用 Lua 文件声明组件和系统，不改 C++。组件以定长记录存入世界，系统按 [R02](Contracts/Schedule.md) 的规则排序，批量查询以列数组读写，整批校验后才写回，未声明写入的修改会报错。每个模块一个沙箱 VM，带内存、指令和命令预算。热重载在提交前完成编译、注册、调度校验与状态迁移，任何失败都保留旧版。GameAPITests 覆盖 1 万实例批量写入（约 2.1 ms/tick）、坏字段带文件行号与实体槽位的诊断、模块循环、预算超限和七种重载失败。Lua 改为按 C++ 编译以异常展开。语言对照试验结论为沿用 Lua 5.4，见 [D-001](Decisions/D-001-GameLanguage.md)。WSL GCC 12 同样通过 GameAPI 测试。
 
 - **R04 已通过 Windows 本地验证** [v1 示例模块](Contracts/V1Game.md)把默认玩家、收集、胜负、固定 HUD 文本和触发音效写成新世界上的普通系统，引擎核心不再需要这些名字。新的 `haniya_v1next` 与旧参考程序逐字段比较五个场景和五条回放，场景、tick、事件、接触、姿态与脚本指标全部相同。纯 2D 运输游戏只链接 Systems，无 player、无 v1 组件，运行中改线并动态生成包裹，两次运行一致。物理新增一步位移以保持旧舍入顺序。播放器与编辑器仍用旧 Simulation，Glide 脚本仍经旧 Lua 接口，R05 接管。
 

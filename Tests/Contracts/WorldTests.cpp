@@ -271,6 +271,42 @@ void scale() {
 }
 }
 
+void records() {
+    World world;
+    const auto type = std::get<std::uint32_t>(world.registerRecord("game.Signal", 2));
+    CHECK(code(world.registerRecord("game.Signal", 1)) == ErrorCode::DuplicateComponent);
+    CHECK(code(world.registerRecord("game.Empty", 0)) == ErrorCode::OutOfRange);
+    CHECK(world.typeNamed("game.Signal") == type && world.recordPool(type)->stride() == 2);
+    const auto a = make(world), b = make(world);
+    const double good[2]{12, 0.5}, nan[2]{NAN, 1}, three[3]{1, 2, 3};
+    CHECK(code(world.addRecord(type, a, three)) == ErrorCode::InvalidValue);
+    CHECK(code(world.addRecord(type, a, nan)) == ErrorCode::InvalidValue && !world.record(type, a));
+    CHECK(!world.addRecord(type, a, good) && !world.addRecord(type, b, good));
+    CHECK(code(world.addRecord(type, a, good)) == ErrorCode::DuplicateComponent);
+    world.record(type, b)[1] = 9;
+    CHECK(!world.setTransform(b, {}));
+    std::vector<EntityHandle> joined;
+    const std::uint32_t both[2]{type, std::uint32_t(*world.typeNamed("core.Transform"))};
+    CHECK(!world.join(both, [&](EntityHandle h) {
+        joined.push_back(h);
+        CHECK(world.locked());
+    }));
+    CHECK(joined == std::vector<EntityHandle>{b});
+    // Reshape keeps rows and appends a default.
+    CHECK(!world.reshapeRecord(type, 3, [](const double* old, double* fresh) {
+        fresh[0] = old[0];
+        fresh[1] = old[1];
+        fresh[2] = -1;
+    }));
+    CHECK(world.record(type, b)[1] == 9 && world.record(type, b)[2] == -1 && world.recordPool(type)->stride() == 3);
+    CHECK(!world.destroy(a) && world.recordPool(type)->size() == 1);
+    CHECK(code(world.removeRecord(type, a)) == ErrorCode::StaleHandle);
+    CHECK(!world.removeRecord(type, b) && !world.record(type, b));
+    CHECK(code(world.unregisterRecord(*world.typeNamed("core.Transform"))) == ErrorCode::MissingComponent);
+    CHECK(!world.addRecord(type, b, three) && !world.unregisterRecord(type));
+    CHECK(!world.hasComponentName("game.Signal") && !world.record(type, b) && code(world.addRecord(type, b, three)) == ErrorCode::MissingComponent);
+}
+
 int main() {
     World world;
     registration(world);
@@ -283,4 +319,5 @@ int main() {
     deepChain();
     decomposition();
     scale();
+    records();
 }

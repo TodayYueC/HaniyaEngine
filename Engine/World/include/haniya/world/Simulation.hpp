@@ -88,10 +88,18 @@ public:
     [[nodiscard]] Status addSystem(System system);
     // Validates names and access, orders every phase and reports the full cycle on failure.
     [[nodiscard]] Status start();
+    // Whether a name refers to a component or event. Reloads pass one that anticipates their changes.
+    using Known = std::function<bool(std::string_view)>;
+    // Swaps systems between steps with the same checks as start. Failure changes nothing.
+    [[nodiscard]] Status replaceSystems(const std::vector<std::string>& remove, std::vector<System> add,
+                                        const Known& known = {});
+    [[nodiscard]] Status checkReplace(const std::vector<std::string>& remove, std::vector<System> add,
+                                      const Known& known = {}) const;
     // Runs one tick. After a failing system or commit the simulation halts and keeps the error.
     [[nodiscard]] Result<StepReport> step();
 
     World& world() noexcept { return world_; }
+    bool hasChannel(std::string_view name) const { return isEvent(name); }
     Actions& actions() noexcept { return actions_; }
     Tick tick() const noexcept { return tick_; }  // The next tick to run.
     bool started() const noexcept { return started_; }
@@ -105,6 +113,10 @@ private:
         System system;
         std::set<std::string, std::less<>> reads, writes;
     };
+    Result<std::vector<std::size_t>> schedule(const std::vector<Entry>& systems, const Known& known) const;
+    Result<std::pair<std::vector<Entry>, std::vector<std::size_t>>> prepare(
+        const std::vector<std::string>& remove, std::vector<System> add, const Known& known) const;
+    Known defaultKnown() const;
     Status run(Entry& entry, Commands& commands, StepReport& report);
     Status commit(const std::vector<std::pair<const Entry*, Commands>>& buffers, StepReport& report);
     Status halt(Error error);
@@ -117,6 +129,7 @@ private:
     Actions actions_;
     Tick tick_{};
     bool started_{};
+    bool stepping_{};
     std::optional<Error> halted_;
     std::vector<Entry> systems_;
     std::vector<std::size_t> order_;
@@ -156,6 +169,41 @@ public:
     [[nodiscard]] Result<Affine> worldTransform(EntityHandle handle) {
         if (auto error = access<const Transform>()) return *error;
         return simulation_.world_.worldTransform(handle);
+    }
+    // Runtime-defined components by type index, checked against the declared names.
+    const double* readRecord(std::uint32_t type, EntityHandle handle) {
+        const auto* pool = simulation_.world_.recordPool(type);
+        if (!pool || check(pool->name(), false)) return nullptr;
+        return std::as_const(simulation_.world_).record(type, handle);
+    }
+    double* writeRecord(std::uint32_t type, EntityHandle handle) {
+        const auto* pool = simulation_.world_.recordPool(type);
+        if (!pool || check(pool->name(), true)) return nullptr;
+        return simulation_.world_.record(type, handle);
+    }
+    // One access check for a whole batch; out receives a row pointer per handle (null if absent).
+    [[nodiscard]] Status writeRecords(std::uint32_t type, std::span<const EntityHandle> handles, std::span<double*> out) {
+        const auto* pool = simulation_.world_.recordPool(type);
+        if (!pool) return Error{ErrorCode::MissingComponent, "component", "component type not registered"};
+        if (auto error = check(pool->name(), true)) return error;
+        for (std::size_t i = 0; i < handles.size() && i < out.size(); ++i) out[i] = simulation_.world_.record(type, handles[i]);
+        return {};
+    }
+    // Collects entities holding every type; each name must be declared (write or read per flag).
+    [[nodiscard]] Status join(std::span<const std::uint32_t> types, std::span<const char> writes,
+                              std::vector<EntityHandle>& out) {
+        for (std::size_t i = 0; i < types.size(); ++i) {
+            const auto* pool = simulation_.world_.pool(types[i]);
+            if (!pool) return Error{ErrorCode::MissingComponent, "component", "component type not registered"};
+            if (auto error = check(pool->name(), i < writes.size() && writes[i] != 0)) return error;
+        }
+        return simulation_.world_.join(types, [&](EntityHandle h) { out.push_back(h); });
+    }
+    // Read-only view for engine bindings that have already checked declared access.
+    const World& view() const noexcept { return simulation_.world_; }
+    // Whether this system declared access to a name.
+    bool declared(std::string_view name, bool write) const {
+        return entry_.writes.contains(name) || (!write && entry_.reads.contains(name));
     }
     // Hierarchy reads count as reading core.Transform.
     std::optional<EntityHandle> parent(EntityHandle handle) {

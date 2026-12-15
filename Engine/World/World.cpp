@@ -270,6 +270,85 @@ Result<Affine> World::worldTransform(EntityHandle handle) {
     return resolve(handle.slot);
 }
 
+Result<std::uint32_t> World::registerRecord(std::string name, std::size_t stride) {
+    if (auto error = structural("register")) return *error;
+    if (name.empty()) return Error{ErrorCode::InvalidValue, "component", "component name is empty"};
+    if (stride == 0 || stride > 4096)
+        return Error{ErrorCode::OutOfRange, name, "record stride must be 1 to 4096 values"};
+    if (hasComponentName(name)) return Error{ErrorCode::DuplicateComponent, name, "component name already used"};
+    const auto type = detail::nextComponentType();
+    if (pools_.size() <= type) pools_.resize(std::size_t(type) + 1);
+    pools_[type] = std::make_unique<detail::RecordPool>(std::move(name), stride);
+    ++structureVersion_;
+    return type;
+}
+
+Status World::unregisterRecord(std::uint32_t type) {
+    if (!recordPool(type)) return Error{ErrorCode::MissingComponent, "component", "not a runtime-defined component"};
+    if (auto error = structural("unregister")) return error;
+    pools_[type].reset();
+    ++structureVersion_;
+    return {};
+}
+
+Status World::reshapeRecord(std::uint32_t type, std::size_t stride,
+                            const std::function<void(const double*, double*)>& convert) {
+    auto* p = const_cast<detail::RecordPool*>(recordPool(type));
+    if (!p) return Error{ErrorCode::MissingComponent, "component", "not a runtime-defined component"};
+    if (auto error = structural("reshape")) return error;
+    if (stride == 0 || stride > 4096)
+        return Error{ErrorCode::OutOfRange, p->name(), "record stride must be 1 to 4096 values"};
+    p->reshape(stride, convert);
+    ++structureVersion_;
+    return {};
+}
+
+Status World::addRecord(std::uint32_t type, EntityHandle handle, std::span<const double> values) {
+    auto* p = const_cast<detail::RecordPool*>(recordPool(type));
+    if (!p) return Error{ErrorCode::MissingComponent, "component", "not a runtime-defined component"};
+    if (auto error = check(handle)) return error;
+    if (auto error = structural("add")) return error;
+    if (values.size() != p->stride())
+        return Error{ErrorCode::InvalidValue, p->name(),
+                     "expected " + std::to_string(p->stride()) + " values, got " + std::to_string(values.size())};
+    for (auto v : values)
+        if (!std::isfinite(v)) return Error{ErrorCode::InvalidValue, p->name(), "record values must be finite"};
+    if (p->contains(handle.slot)) return Error{ErrorCode::DuplicateComponent, p->name(), "entity already has this component"};
+    p->insert(handle, values);
+    ++structureVersion_;
+    return {};
+}
+
+Status World::removeRecord(std::uint32_t type, EntityHandle handle) {
+    auto* p = const_cast<detail::RecordPool*>(recordPool(type));
+    if (!p) return Error{ErrorCode::MissingComponent, "component", "not a runtime-defined component"};
+    if (auto error = check(handle)) return error;
+    if (auto error = structural("remove")) return error;
+    if (!p->contains(handle.slot)) return Error{ErrorCode::MissingComponent, p->name(), "entity does not have this component"};
+    p->erase(handle.slot);
+    ++structureVersion_;
+    return {};
+}
+
+Status World::join(std::span<const std::uint32_t> types, const std::function<void(EntityHandle)>& fn) {
+    std::vector<const detail::PoolBase*> pools;
+    for (auto type : types) {
+        auto* p = pool(type);
+        if (!p) return Error{ErrorCode::MissingComponent, "component", "component type not registered in this world"};
+        pools.push_back(p);
+    }
+    if (pools.empty()) return Error{ErrorCode::InvalidValue, "component", "join needs at least one type"};
+    const auto* driver = *std::min_element(pools.begin(), pools.end(), [](auto* a, auto* b) { return a->size() < b->size(); });
+    Borrow borrow(*this);
+    const auto handles = driver->handles();
+    for (std::size_t i = 0; i < handles.size(); ++i) {
+        bool all = true;
+        for (auto* p : pools) all = all && p->contains(handles[i].slot);
+        if (all) fn(handles[i]);
+    }
+    return {};
+}
+
 void World::updateTransforms() {
     for (std::uint32_t slot = 0; slot < slots_.size(); ++slot)
         if (slots_[slot].alive && slots_[slot].dirty) resolve(slot);

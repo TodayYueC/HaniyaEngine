@@ -2,7 +2,9 @@
 #include <haniya/base/Id.hpp>
 #include <haniya/base/Math.hpp>
 #include <haniya/base/Result.hpp>
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -56,6 +58,8 @@ public:
     bool contains(std::uint32_t slot) const noexcept { return slot < sparse_.size() && sparse_[slot] != 0; }
     std::size_t size() const noexcept { return handles_.size(); }
     std::span<const EntityHandle> handles() const noexcept { return handles_; }
+    // Doubles per entity for runtime-defined records. Zero for C++ component pools.
+    virtual std::size_t stride() const noexcept { return 0; }
     // Back-fill with the last entry. Callers never see dense positions.
     void erase(std::uint32_t slot) {
         const std::size_t index = sparse_[slot] - 1, last = handles_.size() - 1;
@@ -107,6 +111,42 @@ private:
     void popData() override { data_.pop_back(); }
     std::vector<T> data_;
 };
+
+// Component defined at run time (for example by a game module): a fixed number of doubles per entity.
+// Field meaning, defaults and ranges belong to the defining layer.
+class RecordPool final : public PoolBase {
+public:
+    RecordPool(std::string name, std::size_t stride) : PoolBase(std::move(name)), stride_(stride) {}
+    std::size_t stride() const noexcept override { return stride_; }
+    double* find(std::uint32_t slot) noexcept { return contains(slot) ? &data_[indexOf(slot) * stride_] : nullptr; }
+    const double* find(std::uint32_t slot) const noexcept {
+        return contains(slot) ? &data_[indexOf(slot) * stride_] : nullptr;
+    }
+    void insert(EntityHandle handle, std::span<const double> values) {
+        data_.insert(data_.end(), values.begin(), values.end());
+        try {
+            link(handle);
+        } catch (...) {
+            data_.resize(data_.size() - stride_);
+            throw;
+        }
+    }
+    // Rebuilds every row with a new stride. convert(old, fresh) fills one row.
+    template<class Convert> void reshape(std::size_t stride, Convert&& convert) {
+        std::vector<double> fresh(size() * stride);
+        for (std::size_t i = 0; i < size(); ++i) convert(&data_[i * stride_], &fresh[i * stride]);
+        data_.swap(fresh);
+        stride_ = stride;
+    }
+
+private:
+    void moveData(std::size_t from, std::size_t to) override {
+        std::copy_n(&data_[from * stride_], stride_, &data_[to * stride_]);
+    }
+    void popData() override { data_.resize(data_.size() - stride_); }
+    std::size_t stride_;
+    std::vector<double> data_;
+};
 }
 
 class World {
@@ -142,11 +182,35 @@ public:
         auto* pool = poolOf<T>();
         return pool ? &pool->name() : nullptr;
     }
-    bool hasComponentName(std::string_view name) const noexcept {
-        for (const auto& pool : pools_)
-            if (pool && pool->name() == name) return true;
-        return false;
+    bool hasComponentName(std::string_view name) const noexcept { return typeNamed(name).has_value(); }
+    std::optional<std::uint32_t> typeNamed(std::string_view name) const noexcept {
+        for (std::size_t i = 0; i < pools_.size(); ++i)
+            if (pools_[i] && pools_[i]->name() == name) return static_cast<std::uint32_t>(i);
+        return {};
     }
+
+    // Runtime-defined components. Returns the new type index; stride is 1 to 4096 doubles.
+    [[nodiscard]] Result<std::uint32_t> registerRecord(std::string name, std::size_t stride);
+    // Drops a runtime-defined component from every entity. C++ component types cannot be removed.
+    [[nodiscard]] Status unregisterRecord(std::uint32_t type);
+    [[nodiscard]] Status reshapeRecord(std::uint32_t type, std::size_t stride,
+                                       const std::function<void(const double*, double*)>& convert);
+    const detail::RecordPool* recordPool(std::uint32_t type) const noexcept {
+        auto* p = pool(type);
+        return p && p->stride() ? static_cast<const detail::RecordPool*>(p) : nullptr;
+    }
+    double* record(std::uint32_t type, EntityHandle handle) noexcept {
+        auto* p = const_cast<detail::RecordPool*>(recordPool(type));
+        return p && alive(handle) ? p->find(handle.slot) : nullptr;
+    }
+    const double* record(std::uint32_t type, EntityHandle handle) const noexcept {
+        auto* p = recordPool(type);
+        return p && alive(handle) ? p->find(handle.slot) : nullptr;
+    }
+    [[nodiscard]] Status addRecord(std::uint32_t type, EntityHandle handle, std::span<const double> values);
+    [[nodiscard]] Status removeRecord(std::uint32_t type, EntityHandle handle);
+    // Entities holding every listed type, driven by the smallest pool. fn must not change structure.
+    [[nodiscard]] Status join(std::span<const std::uint32_t> types, const std::function<void(EntityHandle)>& fn);
 
     bool alive(EntityHandle handle) const noexcept { return !check(handle); }
     // Diagnoses null, foreign and stale handles without touching state.

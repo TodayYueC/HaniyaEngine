@@ -1,0 +1,1330 @@
+#include <haniya/gameapi/Modules.hpp>
+// Lua is compiled as C++ (see CMakeLists.txt): errors unwind with exceptions, so the bindings may
+// hold C++ objects across Lua calls. Only Failure is caught here; Lua's own exceptions pass through.
+#include <lauxlib.h>
+#include <lua.h>
+#include <lualib.h>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <set>
+
+namespace haniya::gameapi {
+namespace {
+using world::Pending;
+using world::Phase;
+using world::StepContext;
+using world::Target;
+using world::Transform;
+using world::Vec3;
+
+struct Failure : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+lua_Integer encode(EntityHandle h) { return h.generation ? lua_Integer((std::uint64_t(h.generation) << 32) | h.slot) : 0; }
+EntityHandle decode(std::uint64_t world, lua_Integer id) {
+    const auto bits = std::uint64_t(id);
+    return {world, std::uint32_t(bits & 0xffffffffu), std::uint32_t(bits >> 32)};
+}
+
+bool identifier(std::string_view text) {
+    if (text.empty() || text.size() > 64 || !(text[0] >= 'a' && text[0] <= 'z')) return false;
+    return std::all_of(text.begin(), text.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+}
+// module.Name: lowercase module, then letters, digits and dots.
+bool qualified(std::string_view name, std::string_view module) {
+    if (name.size() <= module.size() + 1 || name.substr(0, module.size()) != module || name[module.size()] != '.') return false;
+    return std::all_of(name.begin(), name.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_'; });
+}
+
+Field vectorField(std::string name) {
+    Field f;
+    f.name = std::move(name);
+    f.kind = Kind::Vec3;
+    return f;
+}
+
+std::size_t width(Kind kind) { return kind == Kind::Vec3 ? 3 : kind == Kind::Entity ? 2 : 1; }
+
+const char* phaseText(Phase phase) { return world::phaseName(phase).data(); }
+std::optional<Phase> phaseOf(std::string_view text) {
+    for (auto phase : {Phase::Begin, Phase::PreGame, Phase::Physics, Phase::PostGame, Phase::Publish})
+        if (world::phaseName(phase) == text) return phase;
+    return {};
+}
+
+constexpr const char* prelude = R"(
+local component, system = ...
+local api = {}
+for _, kind in ipairs{"number", "integer", "boolean", "vec3", "entity"} do
+    api[kind] = function(options)
+        if options ~= nil and type(options) ~= "table" then error(kind .. " options must be a table", 2) end
+        local spec = {kind = kind}
+        for key, value in pairs(options or {}) do spec[key] = value end
+        return spec
+    end
+end
+api.component = component
+api.system = system
+return api
+)";
+}
+
+struct SystemDecl {
+    std::string name;
+    Phase phase = Phase::PreGame;
+    std::vector<std::string> reads, writes, after, before;
+    int ref = LUA_NOREF;
+};
+
+struct Module;
+struct Call {
+    StepContext* ctx{};
+    Module* module{};
+    std::size_t commands{};
+    std::vector<Pending> tokens;
+};
+
+struct Vm {
+    lua_State* L{};
+    std::size_t used{}, limit{};
+    std::uint32_t instructions{};
+    bool overrun{};
+    std::string log;
+    std::size_t logLimit{};
+    bool truncated{};
+    Modules::Impl* host{};
+    Module* module{};
+    Call* call{};
+    int api = LUA_NOREF, ctx = LUA_NOREF;
+
+    static void* allocate(void* user, void* ptr, std::size_t old, std::size_t size) {
+        auto& vm = *static_cast<Vm*>(user);
+        if (!ptr) old = 0;
+        if (!size) {
+            std::free(ptr);
+            vm.used -= old;
+            return nullptr;
+        }
+        if (size > old && size - old > vm.limit - std::min(vm.limit, vm.used)) return nullptr;
+        void* next = std::realloc(ptr, size);
+        if (next) vm.used = vm.used - old + size;
+        return next;
+    }
+    static void budget(lua_State* L, lua_Debug*) {
+        void* user{};
+        lua_getallocf(L, &user);
+        static_cast<Vm*>(user)->overrun = true;
+        luaL_error(L, "instruction budget exceeded");
+    }
+    void arm() {
+        overrun = false;
+        lua_sethook(L, budget, LUA_MASKCOUNT, int(instructions));
+    }
+    Vm(const Budget& b, Modules::Impl* owner, Module* m) : limit(b.memory), instructions(b.instructions),
+                                                            logLimit(b.log), host(owner), module(m) {
+        L = lua_newstate(allocate, this);
+        if (!L) throw std::bad_alloc();
+    }
+    ~Vm() {
+        if (L) lua_close(L);
+    }
+    Vm(const Vm&) = delete;
+    Vm& operator=(const Vm&) = delete;
+};
+
+struct Module {
+    Source source;
+    lua_Integer version = 1;
+    std::vector<std::string> dependencies;
+    std::unique_ptr<Vm> vm;
+    int table = LUA_NOREF;
+    bool save{}, restore{};
+    std::vector<Component> components;
+    std::vector<SystemDecl> systems;
+};
+
+struct Modules::Impl {
+    Simulation* simulation{};
+    Budget budget;
+    std::vector<std::unique_ptr<Module>> modules;
+    std::map<std::string, Component, std::less<>> components;
+    std::map<std::string, std::uint32_t, std::less<>> types;
+    std::map<std::string, double> metrics;
+    std::size_t reloads{};
+
+    world::World& world() { return simulation->world(); }
+    Result<std::vector<std::unique_ptr<Module>>> build(std::vector<Source> sources);
+    Status install(std::vector<std::unique_ptr<Module>> candidate);
+    Status run(Module& module, const SystemDecl& system, StepContext& ctx);
+    const Component* find(std::string_view name) const {
+        auto it = components.find(name);
+        return it == components.end() ? nullptr : &it->second;
+    }
+};
+
+namespace {
+Vm& vmOf(lua_State* L) { return *static_cast<Vm*>(lua_touserdata(L, lua_upvalueindex(1))); }
+
+template<int (*F)(lua_State*, Vm&)>
+int guarded(lua_State* L) {
+    Vm& vm = vmOf(L);
+    try {
+        return F(L, vm);
+    } catch (const Failure& failure) {
+        lua_pushstring(L, failure.what());
+    } catch (const std::bad_alloc&) {
+        lua_pushstring(L, "out of memory");
+    }
+    luaL_where(L, 1);
+    lua_insert(L, -2);
+    lua_concat(L, 2);
+    return lua_error(L);
+}
+
+template<int (*F)(lua_State*, Vm&)>
+void bind(lua_State* L, Vm& vm, const char* name) {
+    lua_pushlightuserdata(L, &vm);
+    lua_pushcclosure(L, guarded<F>, 1);
+    lua_setfield(L, -2, name);
+}
+
+std::string stringAt(lua_State* L, int index, const char* what) {
+    if (lua_type(L, index) != LUA_TSTRING) throw Failure(std::string(what) + " must be a string");
+    std::size_t length{};
+    const char* text = lua_tolstring(L, index, &length);
+    return {text, length};
+}
+
+std::vector<std::string> stringsAt(lua_State* L, int index, const char* what) {
+    std::vector<std::string> result;
+    if (lua_isnoneornil(L, index)) return result;
+    if (lua_type(L, index) != LUA_TTABLE) throw Failure(std::string(what) + " must be an array of strings");
+    const auto n = lua_rawlen(L, index);
+    for (lua_Unsigned i = 1; i <= n; ++i) {
+        lua_rawgeti(L, index, lua_Integer(i));
+        result.push_back(stringAt(L, -1, what));
+        lua_pop(L, 1);
+    }
+    return result;
+}
+
+std::optional<double> numberField(lua_State* L, int table, const char* key, const std::string& where) {
+    lua_getfield(L, table, key);
+    std::optional<double> result;
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, -1)))
+            throw Failure(where + "." + key + " must be a finite number");
+        result = lua_tonumber(L, -1);
+    }
+    lua_pop(L, 1);
+    return result;
+}
+
+// Reads one field value at index into out. Raises Failure with a reason.
+void readField(lua_State* L, int index, const Field& f, double* out, const std::string& where) {
+    index = lua_absindex(L, index);
+    const int type = lua_type(L, index);
+    auto range = [&](double v) {
+        if (f.minimum && v < *f.minimum)
+            throw Failure(where + ": " + std::to_string(v) + " is below the minimum " + std::to_string(*f.minimum));
+        if (f.maximum && v > *f.maximum)
+            throw Failure(where + ": " + std::to_string(v) + " is above the maximum " + std::to_string(*f.maximum));
+    };
+    switch (f.kind) {
+    case Kind::Number:
+    case Kind::Integer: {
+        if (type != LUA_TNUMBER) throw Failure(where + ": expected a number, got " + luaL_typename(L, index));
+        const double v = lua_tonumber(L, index);
+        if (!std::isfinite(v)) throw Failure(where + ": expected a finite number");
+        if (f.kind == Kind::Integer && v != std::floor(v)) throw Failure(where + ": expected an integer, got " + std::to_string(v));
+        range(v);
+        out[0] = v;
+        return;
+    }
+    case Kind::Boolean:
+        if (type != LUA_TBOOLEAN) throw Failure(where + ": expected a boolean, got " + luaL_typename(L, index));
+        out[0] = lua_toboolean(L, index) ? 1 : 0;
+        return;
+    case Kind::Vec3: {
+        if (type != LUA_TTABLE) throw Failure(where + ": expected {x, y, z}, got " + luaL_typename(L, index));
+        for (int i = 0; i < 3; ++i) {
+            lua_rawgeti(L, index, i + 1);
+            if (lua_isnil(L, -1)) {
+                lua_pop(L, 1);
+                lua_getfield(L, index, i == 0 ? "x" : i == 1 ? "y" : "z");
+            }
+            if (lua_type(L, -1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, -1)))
+                throw Failure(where + ": vector components must be finite numbers");
+            out[i] = lua_tonumber(L, -1);
+            lua_pop(L, 1);
+        }
+        return;
+    }
+    case Kind::Entity: {
+        if (type != LUA_TNUMBER || !lua_isinteger(L, index) || lua_tointeger(L, index) < 0)
+            throw Failure(where + ": expected an entity id or 0");
+        const auto id = lua_tointeger(L, index);
+        const auto h = decode(0, id);
+        out[0] = h.slot;
+        out[1] = h.generation;
+        return;
+    }
+    }
+}
+
+// Accepts a valid number, integer or boolean at the top of the stack without building any text.
+bool fastField(lua_State* L, const Field& f, double* out) {
+    const int type = lua_type(L, -1);
+    if (f.kind == Kind::Boolean) {
+        if (type != LUA_TBOOLEAN) return false;
+        out[0] = lua_toboolean(L, -1) ? 1 : 0;
+        return true;
+    }
+    if ((f.kind != Kind::Number && f.kind != Kind::Integer) || type != LUA_TNUMBER) return false;
+    const double v = lua_tonumber(L, -1);
+    if (!std::isfinite(v) || (f.kind == Kind::Integer && v != std::floor(v))) return false;
+    if ((f.minimum && v < *f.minimum) || (f.maximum && v > *f.maximum)) return false;
+    out[0] = v;
+    return true;
+}
+
+void pushField(lua_State* L, const Field& f, const double* in) {
+    switch (f.kind) {
+    case Kind::Number: lua_pushnumber(L, in[0]); return;
+    case Kind::Integer: lua_pushinteger(L, lua_Integer(in[0])); return;
+    case Kind::Boolean: lua_pushboolean(L, in[0] != 0); return;
+    case Kind::Vec3:
+        lua_createtable(L, 0, 3);
+        lua_pushnumber(L, in[0]);
+        lua_setfield(L, -2, "x");
+        lua_pushnumber(L, in[1]);
+        lua_setfield(L, -2, "y");
+        lua_pushnumber(L, in[2]);
+        lua_setfield(L, -2, "z");
+        return;
+    case Kind::Entity:
+        lua_pushinteger(L, encode({0, std::uint32_t(in[0]), std::uint32_t(in[1])}));
+        return;
+    }
+}
+
+// Builds a record from defaults and an optional table of overrides at index (unknown keys fail).
+std::vector<double> recordFrom(lua_State* L, int index, const Component& c) {
+    std::vector<double> row(c.stride);
+    for (const auto& f : c.fields) std::copy_n(f.fallback.begin(), width(f.kind), row.begin() + std::ptrdiff_t(f.offset));
+    if (lua_isnoneornil(L, index)) return row;
+    index = lua_absindex(L, index);
+    if (lua_type(L, index) != LUA_TTABLE) throw Failure(c.name + " values must be a table");
+    lua_pushnil(L);
+    while (lua_next(L, index)) {
+        if (lua_type(L, -2) != LUA_TSTRING) throw Failure(c.name + " field names must be strings");
+        const std::string key = lua_tostring(L, -2);
+        auto it = std::find_if(c.fields.begin(), c.fields.end(), [&](const Field& f) { return f.name == key; });
+        if (it == c.fields.end()) throw Failure(c.name + " has no field " + key);
+        readField(L, -1, *it, &row[it->offset], c.name + "." + key);
+        lua_pop(L, 1);
+    }
+    return row;
+}
+
+Transform transformFrom(lua_State* L, int index, Transform base) {
+    index = lua_absindex(L, index);
+    if (lua_type(L, index) != LUA_TTABLE) throw Failure("core.Transform values must be a table");
+    auto vec = [&](const char* key, Vec3& out) {
+        lua_getfield(L, index, key);
+        if (!lua_isnil(L, -1)) {
+            double v[3];
+            readField(L, -1, vectorField(key), v, std::string("core.Transform.") + key);
+            out = {float(v[0]), float(v[1]), float(v[2])};
+        }
+        lua_pop(L, 1);
+    };
+    vec("position", base.position);
+    vec("scale", base.scale);
+    lua_getfield(L, index, "rotation");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TTABLE) throw Failure("core.Transform.rotation must be {x, y, z, w}");
+        float q[4];
+        for (int i = 0; i < 4; ++i) {
+            lua_rawgeti(L, -1, i + 1);
+            if (lua_isnil(L, -1)) {
+                lua_pop(L, 1);
+                lua_getfield(L, -1, i == 0 ? "x" : i == 1 ? "y" : i == 2 ? "z" : "w");
+            }
+            if (lua_type(L, -1) != LUA_TNUMBER) throw Failure("core.Transform.rotation needs four numbers");
+            q[i] = float(lua_tonumber(L, -1));
+            lua_pop(L, 1);
+        }
+        base.rotation = {q[0], q[1], q[2], q[3]};
+    }
+    lua_pop(L, 1);
+    if (!base.valid()) throw Failure("core.Transform needs finite values and a unit quaternion");
+    return base;
+}
+
+void fail(const Status& status) {
+    if (status) throw Failure(status->path + ": " + status->message);
+}
+
+// ---------- registration -------------------------------------------------------------------
+
+int declareComponent(lua_State* L, Vm& vm) {
+    auto& module = *vm.module;
+    if (!module.vm || vm.call) throw Failure("api.component is only available inside register");
+    Component c;
+    c.name = stringAt(L, 1, "component name");
+    c.module = module.source.name;
+    if (!qualified(c.name, module.source.name))
+        throw Failure("component " + c.name + " must be named " + module.source.name + ".Name");
+    for (const auto& other : module.components)
+        if (other.name == c.name) throw Failure("component " + c.name + " is declared twice");
+    if (lua_type(L, 2) != LUA_TTABLE) throw Failure("component " + c.name + " needs a table of fields");
+    lua_pushnil(L);
+    while (lua_next(L, 2)) {
+        if (lua_type(L, -2) != LUA_TSTRING || !identifier(lua_tostring(L, -2)))
+            throw Failure(c.name + ": field names must be lowercase identifiers");
+        Field f;
+        f.name = lua_tostring(L, -2);
+        const auto where = c.name + "." + f.name;
+        if (lua_type(L, -1) != LUA_TTABLE) throw Failure(where + ": use api.number{...} and similar specs");
+        const int spec = lua_absindex(L, -1);
+        lua_pushnil(L);
+        while (lua_next(L, spec)) {
+            const char* key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
+            if (std::strcmp(key, "kind") && std::strcmp(key, "default") && std::strcmp(key, "min") && std::strcmp(key, "max"))
+                throw Failure(where + ": unknown option " + std::string(key));
+            lua_pop(L, 1);
+        }
+        lua_getfield(L, spec, "kind");
+        const std::string kind = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
+        lua_pop(L, 1);
+        if (kind == "number") f.kind = Kind::Number;
+        else if (kind == "integer") f.kind = Kind::Integer;
+        else if (kind == "boolean") f.kind = Kind::Boolean;
+        else if (kind == "vec3") f.kind = Kind::Vec3;
+        else if (kind == "entity") f.kind = Kind::Entity;
+        else throw Failure(where + ": unknown kind '" + kind + "'");
+        f.minimum = numberField(L, spec, "min", where);
+        f.maximum = numberField(L, spec, "max", where);
+        if ((f.minimum || f.maximum) && f.kind != Kind::Number && f.kind != Kind::Integer)
+            throw Failure(where + ": min and max apply to numbers and integers only");
+        if (f.minimum && f.maximum && *f.minimum > *f.maximum) throw Failure(where + ": min is above max");
+        lua_getfield(L, spec, "default");
+        if (!lua_isnil(L, -1)) {
+            Field check = f;
+            readField(L, -1, check, f.fallback.data(), where + ".default");
+        } else if (f.minimum && *f.minimum > 0) {
+            f.fallback[0] = *f.minimum;
+        } else if (f.maximum && *f.maximum < 0) {
+            f.fallback[0] = *f.maximum;
+        }
+        lua_pop(L, 2);
+        c.fields.push_back(std::move(f));
+    }
+    if (c.fields.empty()) throw Failure("component " + c.name + " needs at least one field");
+    std::sort(c.fields.begin(), c.fields.end(), [](const Field& a, const Field& b) { return a.name < b.name; });
+    for (auto& f : c.fields) {
+        f.offset = c.stride;
+        c.stride += width(f.kind);
+    }
+    module.components.push_back(std::move(c));
+    return 0;
+}
+
+int declareSystem(lua_State* L, Vm& vm) {
+    auto& module = *vm.module;
+    if (vm.call) throw Failure("api.system is only available inside register");
+    if (lua_type(L, 1) != LUA_TTABLE) throw Failure("api.system expects a table");
+    SystemDecl s;
+    lua_getfield(L, 1, "name");
+    s.name = stringAt(L, -1, "system name");
+    lua_pop(L, 1);
+    if (!qualified(s.name, module.source.name))
+        throw Failure("system " + s.name + " must be named " + module.source.name + ".name");
+    for (const auto& other : module.systems)
+        if (other.name == s.name) throw Failure("system " + s.name + " is declared twice");
+    lua_getfield(L, 1, "phase");
+    const std::string phase = lua_isnil(L, -1) ? "pregame" : stringAt(L, -1, "phase");
+    lua_pop(L, 1);
+    const auto parsed = phaseOf(phase);
+    if (!parsed) throw Failure(s.name + ": phase must be begin, pregame, physics, postgame or publish");
+    s.phase = *parsed;
+    for (auto [key, list] : {std::pair{"reads", &s.reads}, std::pair{"writes", &s.writes},
+                             std::pair{"after", &s.after}, std::pair{"before", &s.before}}) {
+        lua_getfield(L, 1, key);
+        *list = stringsAt(L, -1, (s.name + "." + key).c_str());
+        lua_pop(L, 1);
+    }
+    lua_getfield(L, 1, "run");
+    if (lua_type(L, -1) != LUA_TFUNCTION) throw Failure(s.name + ": run must be a function(ctx)");
+    s.ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    module.systems.push_back(std::move(s));
+    return 0;
+}
+
+// ---------- ctx methods ---------------------------------------------------------------------
+
+Call& callOf(Vm& vm) {
+    if (!vm.call) throw Failure("ctx is only valid inside a system run");
+    return *vm.call;
+}
+
+struct Column {
+    std::string name;
+    std::uint32_t type{};
+    const Component* component{};  // Null for core.Transform.
+    bool write{};
+};
+
+Column columnOf(Vm& vm, Call& call, const std::string& name) {
+    Column c{name};
+    if (name == "core.Transform") {
+        c.type = *call.ctx->view().typeNamed(name);
+    } else {
+        c.component = vm.host->find(name);
+        if (!c.component) throw Failure("unknown component " + name);
+        c.type = vm.host->types.at(name);
+    }
+    c.write = call.ctx->declared(name, true);
+    if (!c.write && !call.ctx->declared(name, false))
+        throw Failure("system does not declare reads or writes for " + name);
+    return c;
+}
+
+template<class F>
+void pushColumn(lua_State* L, std::size_t n, F&& value, bool integer, bool boolean) {
+    lua_createtable(L, int(n), 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double v = value(i);
+        if (boolean) lua_pushboolean(L, v != 0);
+        else if (integer) lua_pushinteger(L, lua_Integer(v));
+        else lua_pushnumber(L, v);
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+}
+
+template<class F>
+void pushVec(lua_State* L, std::size_t n, F&& value, int dims = 3) {
+    static const char* names[] = {"x", "y", "z", "w"};
+    lua_createtable(L, 0, dims);
+    for (int a = 0; a < dims; ++a) {
+        pushColumn(L, n, [&](std::size_t i) { return value(i, a); }, false, false);
+        lua_setfield(L, -2, names[a]);
+    }
+}
+
+double columnAt(lua_State* L, int column, std::size_t i, const char* axis, const std::string& where) {
+    if (axis) {
+        lua_getfield(L, column, axis);
+        if (lua_type(L, -1) != LUA_TTABLE) throw Failure(where + "." + axis + " column was replaced");
+        lua_rawgeti(L, -1, lua_Integer(i + 1));
+        lua_remove(L, -2);
+    } else {
+        lua_rawgeti(L, column, lua_Integer(i + 1));
+    }
+    if (lua_type(L, -1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, -1)))
+        throw Failure(where + "[" + std::to_string(i + 1) + "]: expected a finite number");
+    const double v = lua_tonumber(L, -1);
+    lua_pop(L, 1);
+    return v;
+}
+
+int query(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    if (lua_type(L, 2) != LUA_TTABLE) throw Failure("query expects an array of component names");
+    if (lua_type(L, 3) != LUA_TFUNCTION) throw Failure("query expects a function(batch)");
+    std::vector<Column> columns;
+    for (const auto& name : stringsAt(L, 2, "component name")) columns.push_back(columnOf(vm, call, name));
+    if (columns.empty()) throw Failure("query needs at least one component");
+    std::vector<std::uint32_t> types;
+    std::vector<char> writes;
+    for (const auto& c : columns) {
+        types.push_back(c.type);
+        writes.push_back(c.write ? 1 : 0);
+    }
+    std::vector<EntityHandle> handles;
+    fail(call.ctx->join(types, writes, handles));
+    const auto& view = call.ctx->view();
+    const auto n = handles.size();
+
+    lua_createtable(L, 0, int(2 + 2 * columns.size()));
+    const int batch = lua_gettop(L);
+    lua_pushinteger(L, lua_Integer(n));
+    lua_setfield(L, batch, "n");
+    pushColumn(L, n, [&](std::size_t i) { return double(encode(handles[i])); }, true, false);
+    lua_setfield(L, batch, "entity");
+    std::set<std::string> aliases{"n", "entity"};
+    // Values as handed to Lua. Only values the callback changed are written back, so ctx:set calls
+    // made inside the callback are not overwritten by untouched batch values.
+    std::vector<std::vector<Transform>> originalTransforms(columns.size());
+    std::vector<std::vector<double>> originalRecords(columns.size());
+    for (std::size_t k = 0; k < columns.size(); ++k) {
+        const auto& c = columns[k];
+        lua_createtable(L, 0, 4);
+        if (!c.component) {
+            std::vector<const Transform*> rows;
+            for (auto h : handles) rows.push_back(view.find<Transform>(h));
+            for (auto* row : rows) originalTransforms[k].push_back(*row);
+            pushVec(L, n, [&](std::size_t i, int a) { return double(a == 0 ? rows[i]->position.x : a == 1 ? rows[i]->position.y : rows[i]->position.z); });
+            lua_setfield(L, -2, "position");
+            pushVec(L, n, [&](std::size_t i, int a) { return double(a == 0 ? rows[i]->scale.x : a == 1 ? rows[i]->scale.y : rows[i]->scale.z); });
+            lua_setfield(L, -2, "scale");
+            pushVec(L, n, [&](std::size_t i, int a) {
+                const auto& q = rows[i]->rotation;
+                return double(a == 0 ? q.x : a == 1 ? q.y : a == 2 ? q.z : q.w);
+            }, 4);
+            lua_setfield(L, -2, "rotation");
+        } else {
+            std::vector<const double*> rows;
+            for (auto h : handles) rows.push_back(view.record(c.type, h));
+            for (auto* row : rows) originalRecords[k].insert(originalRecords[k].end(), row, row + c.component->stride);
+            for (const auto& f : c.component->fields) {
+                if (f.kind == Kind::Vec3)
+                    pushVec(L, n, [&](std::size_t i, int a) { return rows[i][f.offset + std::size_t(a)]; });
+                else if (f.kind == Kind::Entity)
+                    pushColumn(L, n, [&](std::size_t i) {
+                        return double(encode({0, std::uint32_t(rows[i][f.offset]), std::uint32_t(rows[i][f.offset + 1])}));
+                    }, true, false);
+                else
+                    pushColumn(L, n, [&](std::size_t i) { return rows[i][f.offset]; }, f.kind == Kind::Integer,
+                               f.kind == Kind::Boolean);
+                lua_setfield(L, -2, f.name.c_str());
+            }
+        }
+        lua_pushvalue(L, -1);
+        lua_setfield(L, batch, c.name.c_str());
+        const auto alias = c.name.substr(c.name.rfind('.') + 1);
+        if (aliases.insert(alias).second) lua_setfield(L, batch, alias.c_str());
+        else lua_pop(L, 1);
+    }
+    lua_pushvalue(L, 3);
+    lua_pushvalue(L, batch);
+    lua_call(L, 1, 0);
+
+    // Parse every column first so a bad value leaves the whole batch untouched. Read-only columns
+    // are compared with the world so a write the system did not declare is reported, not dropped.
+    auto changed = [&](const Column& c, std::size_t i, std::string_view field) {
+        throw Failure("system declares only reads for " + c.name + " but changed " + c.name + "." + std::string(field) +
+                      " of entity slot " + std::to_string(handles[i].slot) + "; add it to writes");
+    };
+    std::vector<std::vector<Transform>> transforms(columns.size());
+    std::vector<std::vector<double>> records(columns.size());
+    for (std::size_t k = 0; k < columns.size(); ++k) {
+        const auto& c = columns[k];
+        lua_getfield(L, batch, c.name.c_str());
+        const int table = lua_gettop(L);
+        if (lua_type(L, table) != LUA_TTABLE) throw Failure(c.name + " batch table was replaced");
+        if (!c.component) {
+            auto& next = transforms[k];
+            next.resize(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                auto& t = next[i];
+                for (auto [key, out] : {std::pair{"position", &t.position}, std::pair{"scale", &t.scale}}) {
+                    lua_getfield(L, table, key);
+                    const int col = lua_gettop(L);
+                    const auto where = c.name + "." + key;
+                    *out = {float(columnAt(L, col, i, "x", where)), float(columnAt(L, col, i, "y", where)),
+                            float(columnAt(L, col, i, "z", where))};
+                    lua_pop(L, 1);
+                }
+                lua_getfield(L, table, "rotation");
+                const int col = lua_gettop(L);
+                const auto where = c.name + ".rotation";
+                t.rotation = {float(columnAt(L, col, i, "x", where)), float(columnAt(L, col, i, "y", where)),
+                              float(columnAt(L, col, i, "z", where)), float(columnAt(L, col, i, "w", where))};
+                lua_pop(L, 1);
+                const auto& old = originalTransforms[k][i];
+                if (!c.write && !(t == old)) changed(c, i, "position, rotation or scale");
+                if (!t.valid())
+                    throw Failure(c.name + " of entity slot " + std::to_string(handles[i].slot) +
+                                  ": needs finite values and a unit quaternion");
+            }
+        } else {
+            const auto& comp = *c.component;
+            auto& next = records[k];
+            next.resize(n * comp.stride);
+            for (const auto& f : comp.fields) {
+                lua_getfield(L, table, f.name.c_str());
+                const int col = lua_gettop(L);
+                const auto where = c.name + "." + f.name;
+                if (lua_type(L, col) != LUA_TTABLE) throw Failure(where + " column was replaced");
+                for (std::size_t i = 0; i < n; ++i) {
+                    double* out = &next[i * comp.stride + f.offset];
+                    // The diagnostic text is built only when a value is rejected.
+                    auto at = [&] { return where + " of entity slot " + std::to_string(handles[i].slot); };
+                    if (f.kind == Kind::Vec3) {
+                        for (int a = 0; a < 3; ++a) out[a] = columnAt(L, col, i, a == 0 ? "x" : a == 1 ? "y" : "z", where);
+                    } else {
+                        lua_rawgeti(L, col, lua_Integer(i + 1));
+                        if (!c.write && lua_type(L, -1) == LUA_TNUMBER && f.kind != Kind::Entity) {
+                            // Read-only: compare as handed out, without range checks.
+                            if (lua_tonumber(L, -1) != originalRecords[k][i * comp.stride + f.offset]) changed(c, i, f.name);
+                            out[0] = lua_tonumber(L, -1);
+                        } else if (!fastField(L, f, out)) {
+                            readField(L, -1, f, out, at());
+                        }
+                        lua_pop(L, 1);
+                    }
+                    if (!c.write && !std::equal(out, out + width(f.kind), &originalRecords[k][i * comp.stride + f.offset]))
+                        changed(c, i, f.name);
+                }
+                lua_pop(L, 1);
+            }
+        }
+        lua_pop(L, 1);
+    }
+    for (std::size_t k = 0; k < columns.size(); ++k) {
+        const auto& c = columns[k];
+        if (!c.write) continue;
+        if (!c.component) {
+            for (std::size_t i = 0; i < n; ++i)
+                if (!(transforms[k][i] == originalTransforms[k][i])) fail(call.ctx->setTransform(handles[i], transforms[k][i]));
+            continue;
+        }
+        const auto stride = c.component->stride;
+        std::vector<double*> rows(n);
+        fail(call.ctx->writeRecords(c.type, handles, rows));
+        for (std::size_t i = 0; i < n; ++i) {
+            const double* next = &records[k][i * stride];
+            const double* old = &originalRecords[k][i * stride];
+            if (std::equal(next, next + stride, old)) continue;
+            double* row = rows[i];
+            if (!row) throw Failure(c.name + ": entity lost the component during the batch");
+            for (const auto& f : c.component->fields)
+                if (!std::equal(next + f.offset, next + f.offset + width(f.kind), old + f.offset))
+                    std::copy_n(next + f.offset, width(f.kind), row + f.offset);
+        }
+    }
+    lua_pushinteger(L, lua_Integer(n));
+    return 1;
+}
+
+EntityHandle entityAt(lua_State* L, int index, Call& call) {
+    if (lua_type(L, index) != LUA_TNUMBER || !lua_isinteger(L, index) || lua_tointeger(L, index) <= 0)
+        throw Failure("expected an entity id");
+    return decode(call.ctx->view().id(), lua_tointeger(L, index));
+}
+
+Target targetAt(lua_State* L, int index, Call& call) {
+    if (lua_type(L, index) == LUA_TNUMBER && lua_isinteger(L, index) && lua_tointeger(L, index) < 0) {
+        const auto token = -lua_tointeger(L, index) - 1;
+        if (token >= lua_Integer(call.tokens.size()))
+            throw Failure("spawn token is not from this system run");
+        return call.tokens[std::size_t(token)];
+    }
+    return entityAt(L, index, call);
+}
+
+void count(Vm& vm, Call& call) {
+    if (++call.commands > vm.host->budget.commands)
+        throw Failure("command budget of " + std::to_string(vm.host->budget.commands) + " per system run exceeded");
+}
+
+int get(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    const auto h = entityAt(L, 2, call);
+    const auto c = columnOf(vm, call, stringAt(L, 3, "component name"));
+    if (!c.component) {
+        const auto* t = call.ctx->view().find<Transform>(h);
+        if (!t || !call.ctx->view().alive(h)) return 0;
+        lua_createtable(L, 0, 3);
+        const double p[3]{t->position.x, t->position.y, t->position.z}, s[3]{t->scale.x, t->scale.y, t->scale.z};
+        pushField(L, vectorField(""), p);
+        lua_setfield(L, -2, "position");
+        pushField(L, vectorField(""), s);
+        lua_setfield(L, -2, "scale");
+        lua_createtable(L, 4, 0);
+        const float q[4]{t->rotation.x, t->rotation.y, t->rotation.z, t->rotation.w};
+        for (int i = 0; i < 4; ++i) {
+            lua_pushnumber(L, q[i]);
+            lua_rawseti(L, -2, i + 1);
+        }
+        lua_setfield(L, -2, "rotation");
+        return 1;
+    }
+    const double* row = call.ctx->view().record(c.type, h);
+    if (!row) return 0;
+    lua_createtable(L, 0, int(c.component->fields.size()));
+    for (const auto& f : c.component->fields) {
+        pushField(L, f, row + f.offset);
+        lua_setfield(L, -2, f.name.c_str());
+    }
+    return 1;
+}
+
+int set(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    const auto h = entityAt(L, 2, call);
+    const auto c = columnOf(vm, call, stringAt(L, 3, "component name"));
+    if (!c.write) throw Failure("system does not declare writes for " + c.name);
+    if (!c.component) {
+        const auto* t = call.ctx->view().find<Transform>(h);
+        if (!t) throw Failure("entity has no core.Transform; add one with ctx:add");
+        fail(call.ctx->setTransform(h, transformFrom(L, 4, *t)));
+        return 0;
+    }
+    double* row = call.ctx->writeRecord(c.type, h);
+    if (!row) throw Failure("entity has no " + c.name);
+    if (lua_type(L, 4) != LUA_TTABLE) throw Failure(c.name + " values must be a table");
+    std::vector<double> next(row, row + c.component->stride);
+    lua_pushnil(L);
+    while (lua_next(L, 4)) {
+        const std::string key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
+        auto it = std::find_if(c.component->fields.begin(), c.component->fields.end(), [&](const Field& f) { return f.name == key; });
+        if (it == c.component->fields.end()) throw Failure(c.name + " has no field " + key);
+        readField(L, -1, *it, &next[it->offset], c.name + "." + key);
+        lua_pop(L, 1);
+    }
+    std::copy(next.begin(), next.end(), row);
+    return 0;
+}
+
+void addTo(lua_State* L, Vm& vm, Call& call, Target target, const std::string& name, int values) {
+    count(vm, call);
+    if (name == "core.Transform") {
+        call.ctx->commands().setTransform(target, transformFrom(L, values, {}));
+        return;
+    }
+    const auto* c = vm.host->find(name);
+    if (!c) throw Failure("unknown component " + name);
+    call.ctx->commands().addRecord(target, vm.host->types.at(name), recordFrom(L, values, *c));
+}
+
+int spawn(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    count(vm, call);
+    const auto token = call.ctx->commands().spawn();
+    call.tokens.push_back(token);
+    if (!lua_isnoneornil(L, 2)) {
+        if (lua_type(L, 2) != LUA_TTABLE) throw Failure("spawn expects a table of components");
+        std::vector<std::string> names;
+        lua_pushnil(L);
+        while (lua_next(L, 2)) {
+            names.push_back(stringAt(L, -2, "component name"));
+            lua_pop(L, 1);
+        }
+        std::sort(names.begin(), names.end());  // Deterministic command order.
+        for (const auto& name : names) {
+            lua_getfield(L, 2, name.c_str());
+            addTo(L, vm, call, token, name, lua_gettop(L));
+            lua_pop(L, 1);
+        }
+    }
+    lua_pushinteger(L, -lua_Integer(call.tokens.size()));
+    return 1;
+}
+
+int add(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    addTo(L, vm, call, targetAt(L, 2, call), stringAt(L, 3, "component name"), 4);
+    return 0;
+}
+
+int remove(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    const auto target = targetAt(L, 2, call);
+    const auto name = stringAt(L, 3, "component name");
+    const auto* c = vm.host->find(name);
+    if (!c) throw Failure("only module components can be removed, not " + name);
+    count(vm, call);
+    call.ctx->commands().removeRecord(target, vm.host->types.at(name));
+    return 0;
+}
+
+int destroy(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    const auto target = targetAt(L, 2, call);
+    count(vm, call);
+    call.ctx->commands().destroy(target);
+    return 0;
+}
+
+int alive(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    lua_pushboolean(L, lua_isinteger(L, 2) && lua_tointeger(L, 2) > 0 &&
+                           call.ctx->alive(decode(call.ctx->view().id(), lua_tointeger(L, 2))));
+    return 1;
+}
+
+int action(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    lua_pushnumber(L, call.ctx->actions().value(stringAt(L, 2, "action name")));
+    return 1;
+}
+int pressed(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    lua_pushboolean(L, call.ctx->actions().pressed(stringAt(L, 2, "action name")));
+    return 1;
+}
+int released(lua_State* L, Vm& vm) {
+    auto& call = callOf(vm);
+    lua_pushboolean(L, call.ctx->actions().released(stringAt(L, 2, "action name")));
+    return 1;
+}
+
+int metric(lua_State* L, Vm& vm) {
+    callOf(vm);
+    const auto name = stringAt(L, 2, "metric name");
+    if (name.empty() || name.size() > 48) throw Failure("metric names have 1 to 48 characters");
+    if (lua_type(L, 3) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, 3))) throw Failure("metric value must be finite");
+    auto& metrics = vm.host->metrics;
+    if (!metrics.contains(name) && metrics.size() >= vm.host->budget.metrics)
+        throw Failure("metric budget of " + std::to_string(vm.host->budget.metrics) + " exceeded");
+    metrics[name] = lua_tonumber(L, 3);
+    return 0;
+}
+
+int print(lua_State* L, Vm& vm) {
+    std::string line;
+    for (int i = 1; i <= lua_gettop(L); ++i) {
+        if (i > 1) line += '\t';
+        std::size_t length{};
+        const char* text = luaL_tolstring(L, i, &length);
+        line.append(text, length);
+        lua_pop(L, 1);
+    }
+    line += '\n';
+    if (vm.log.size() + line.size() > vm.logLimit) {
+        vm.truncated = true;
+        return 0;
+    }
+    vm.log += line;
+    return 0;
+}
+
+// Copies plain data between VMs for save and restore. Functions and userdata are refused.
+void copyValue(lua_State* from, int index, lua_State* to, int depth, std::size_t& budget, const std::string& path) {
+    index = lua_absindex(from, index);
+    if (!--budget) throw Failure("saved state is too large");
+    switch (lua_type(from, index)) {
+    case LUA_TNIL: lua_pushnil(to); return;
+    case LUA_TBOOLEAN: lua_pushboolean(to, lua_toboolean(from, index)); return;
+    case LUA_TNUMBER:
+        if (lua_isinteger(from, index)) lua_pushinteger(to, lua_tointeger(from, index));
+        else lua_pushnumber(to, lua_tonumber(from, index));
+        return;
+    case LUA_TSTRING: {
+        std::size_t length{};
+        const char* text = lua_tolstring(from, index, &length);
+        lua_pushlstring(to, text, length);
+        return;
+    }
+    case LUA_TTABLE:
+        if (depth > 32) throw Failure("saved state nests deeper than 32 tables at " + path);
+        lua_newtable(to);
+        lua_pushnil(from);
+        while (lua_next(from, index)) {
+            const auto key = lua_type(from, -2) == LUA_TSTRING ? std::string(lua_tostring(from, -2)) : std::string("[]");
+            copyValue(from, -2, to, depth + 1, budget, path + "." + key);
+            copyValue(from, -1, to, depth + 1, budget, path + "." + key);
+            lua_rawset(to, -3);
+            lua_pop(from, 1);
+        }
+        return;
+    default:
+        throw Failure("saved state contains a " + std::string(luaL_typename(from, index)) + " at " + path);
+    }
+}
+
+Error scriptError(Vm& vm, int status, const std::string& path) {
+    std::string message = lua_type(vm.L, -1) == LUA_TSTRING ? lua_tostring(vm.L, -1) : "error object is not a string";
+    lua_pop(vm.L, 1);
+    if (status == LUA_ERRMEM)
+        return Error{ErrorCode::Exhausted, path, "memory budget of " + std::to_string(vm.limit) + " bytes exceeded"};
+    if (vm.overrun)
+        return Error{ErrorCode::Exhausted, path, "instruction budget of " + std::to_string(vm.instructions) + " exceeded: " + message};
+    return Error{ErrorCode::Script, path, message};
+}
+
+// Opens the sandboxed libraries, the api table and the ctx object.
+void prepare(Vm& vm) {
+    lua_State* L = vm.L;
+    using Library = std::pair<const char*, lua_CFunction>;
+    for (auto [name, open] : {Library{"_G", luaopen_base}, Library{"string", luaopen_string},
+                              Library{"table", luaopen_table}, Library{"math", luaopen_math},
+                              Library{"utf8", luaopen_utf8}}) {
+        luaL_requiref(L, name, open, 1);
+        lua_pop(L, 1);
+    }
+    for (auto name : {"dofile", "loadfile", "load", "collectgarbage", "require"}) {
+        lua_pushnil(L);
+        lua_setglobal(L, name);
+    }
+    lua_getglobal(L, "math");
+    for (auto name : {"random", "randomseed"}) {
+        lua_pushnil(L);
+        lua_setfield(L, -2, name);
+    }
+    lua_pop(L, 1);
+    lua_getglobal(L, "string");
+    lua_pushnil(L);
+    lua_setfield(L, -2, "dump");
+    lua_pop(L, 1);
+    lua_pushglobaltable(L);
+    bind<print>(L, vm, "print");
+    lua_pop(L, 1);
+
+    if (luaL_loadbufferx(L, prelude, std::strlen(prelude), "=api", "t") != LUA_OK) throw std::logic_error("api prelude");
+    lua_pushlightuserdata(L, &vm);
+    lua_pushcclosure(L, guarded<declareComponent>, 1);
+    lua_pushlightuserdata(L, &vm);
+    lua_pushcclosure(L, guarded<declareSystem>, 1);
+    if (lua_pcall(L, 2, 1, 0) != LUA_OK) throw std::logic_error("api prelude");
+    vm.api = luaL_ref(L, LUA_REGISTRYINDEX);
+
+    lua_createtable(L, 0, 16);
+    bind<query>(L, vm, "query");
+    bind<get>(L, vm, "get");
+    bind<set>(L, vm, "set");
+    bind<spawn>(L, vm, "spawn");
+    bind<add>(L, vm, "add");
+    bind<remove>(L, vm, "remove");
+    bind<destroy>(L, vm, "destroy");
+    bind<alive>(L, vm, "alive");
+    bind<action>(L, vm, "action");
+    bind<pressed>(L, vm, "pressed");
+    bind<released>(L, vm, "released");
+    bind<metric>(L, vm, "metric");
+    vm.ctx = luaL_ref(L, LUA_REGISTRYINDEX);
+}
+}
+
+std::string_view kindName(Kind kind) noexcept {
+    switch (kind) {
+    case Kind::Number: return "number";
+    case Kind::Integer: return "integer";
+    case Kind::Boolean: return "boolean";
+    case Kind::Vec3: return "vec3";
+    case Kind::Entity: return "entity";
+    }
+    return "unknown";
+}
+
+Result<std::vector<std::unique_ptr<Module>>> Modules::Impl::build(std::vector<Source> sources) {
+    std::vector<std::unique_ptr<Module>> loaded;
+    std::map<std::string, Module*, std::less<>> byName;
+    for (auto& source : sources) {
+        if (!identifier(source.name))
+            return Error{ErrorCode::InvalidValue, source.path, "module name '" + source.name + "' must be a lowercase identifier"};
+        if (byName.contains(source.name)) return Error{ErrorCode::DuplicateComponent, source.path, "module " + source.name + " listed twice"};
+        auto module = std::make_unique<Module>();
+        module->source = std::move(source);
+        const auto& path = module->source.path;
+        module->vm = std::make_unique<Vm>(budget, this, module.get());
+        auto& vm = *module->vm;
+        prepare(vm);
+        lua_State* L = vm.L;
+        const auto& text = module->source.text;
+        if (int status = luaL_loadbufferx(L, text.data(), text.size(), ("@" + path).c_str(), "t"); status != LUA_OK)
+            return scriptError(vm, status, path);
+        vm.arm();
+        if (int status = lua_pcall(L, 0, 1, 0); status != LUA_OK) return scriptError(vm, status, path);
+        if (lua_type(L, -1) != LUA_TTABLE) return Error{ErrorCode::Script, path, "the module must return a table"};
+        auto field = [&](const char* key) { lua_getfield(L, -1, key); return lua_type(L, -1); };
+        if (field("name") != LUA_TSTRING || module->source.name != lua_tostring(L, -1))
+            return Error{ErrorCode::InvalidValue, path, "module table name must be '" + module->source.name + "'"};
+        lua_pop(L, 1);
+        if (field("version") != LUA_TNIL) {
+            if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 1)
+                return Error{ErrorCode::InvalidValue, path, "version must be a positive integer"};
+            module->version = lua_tointeger(L, -1);
+        }
+        lua_pop(L, 1);
+        try {
+            field("requires");
+            module->dependencies = stringsAt(L, -1, "requires");
+        } catch (const Failure& failure) {
+            return Error{ErrorCode::InvalidValue, path, failure.what()};
+        }
+        lua_pop(L, 1);
+        if (field("register") != LUA_TFUNCTION) return Error{ErrorCode::InvalidValue, path, "register must be a function(api)"};
+        lua_pop(L, 1);
+        module->save = field("save") == LUA_TFUNCTION;
+        lua_pop(L, 1);
+        module->restore = field("restore") == LUA_TFUNCTION;
+        lua_pop(L, 1);
+        module->table = luaL_ref(L, LUA_REGISTRYINDEX);
+        byName.emplace(module->source.name, module.get());
+        loaded.push_back(std::move(module));
+    }
+
+    // Dependency order, reporting the whole cycle.
+    std::vector<std::unique_ptr<Module>> ordered;
+    std::map<std::string, int, std::less<>> state;  // 1 visiting, 2 done
+    std::vector<std::string> stack;
+    std::optional<Error> problem;
+    std::function<void(Module&)> visit = [&](Module& m) {
+        if (problem) return;
+        const auto& name = m.source.name;
+        if (state[name] == 2) return;
+        if (state[name] == 1) {
+            auto at = std::find(stack.begin(), stack.end(), name);
+            std::string cycle;
+            for (; at != stack.end(); ++at) cycle += *at + " -> ";
+            problem = Error{ErrorCode::Cycle, m.source.path, "module dependency cycle: " + cycle + name};
+            return;
+        }
+        state[name] = 1;
+        stack.push_back(name);
+        for (const auto& dependency : m.dependencies) {
+            auto it = byName.find(dependency);
+            if (it == byName.end()) {
+                problem = Error{ErrorCode::MissingComponent, m.source.path, "requires unknown module " + dependency};
+                return;
+            }
+            visit(*it->second);
+        }
+        stack.pop_back();
+        state[name] = 2;
+        for (auto& owned : loaded)
+            if (owned.get() == &m) ordered.push_back(std::move(owned));
+    };
+    std::vector<Module*> roots;
+    for (auto& m : loaded) roots.push_back(m.get());
+    std::sort(roots.begin(), roots.end(), [](Module* a, Module* b) { return a->source.name < b->source.name; });
+    for (auto* m : roots) visit(*m);
+    if (problem) return *problem;
+
+    std::set<std::string> declared;
+    for (auto& module : ordered) {
+        auto& vm = *module->vm;
+        lua_State* L = vm.L;
+        lua_rawgeti(L, LUA_REGISTRYINDEX, module->table);
+        lua_getfield(L, -1, "register");
+        lua_rawgeti(L, LUA_REGISTRYINDEX, vm.api);
+        vm.arm();
+        const int status = lua_pcall(L, 1, 0, 0);
+        if (status != LUA_OK) return scriptError(vm, status, module->source.path);
+        lua_pop(L, 1);
+        for (const auto& c : module->components)
+            if (!declared.insert(c.name).second)
+                return Error{ErrorCode::DuplicateComponent, module->source.path, "component " + c.name + " declared twice"};
+    }
+    return ordered;
+}
+
+Status Modules::Impl::run(Module& module, const SystemDecl& system, StepContext& ctx) {
+    auto& vm = *module.vm;
+    lua_State* L = vm.L;
+    Call call{&ctx, &module, 0, {}};
+    vm.call = &call;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, system.ref);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, vm.ctx);
+    lua_pushinteger(L, lua_Integer(ctx.tick().value));
+    lua_setfield(L, -2, "tick");
+    lua_pushnumber(L, ctx.dt());
+    lua_setfield(L, -2, "dt");
+    vm.arm();
+    const int status = lua_pcall(L, 1, 0, 0);
+    vm.call = nullptr;
+    if (status == LUA_OK) return {};
+    auto error = scriptError(vm, status, module.source.path);
+    error.path = "";
+    return error;
+}
+
+Status Modules::Impl::install(std::vector<std::unique_ptr<Module>> candidate) {
+    auto& world = this->world();
+    // Plan record changes.
+    std::map<std::string, const Component*, std::less<>> next;
+    for (const auto& m : candidate)
+        for (const auto& c : m->components) next.emplace(c.name, &c);
+    std::set<std::string> added, removed;
+    std::vector<std::pair<std::string, const Component*>> reshaped;
+    for (const auto& [name, c] : next) {
+        const auto* old = find(name);
+        if (!old) {
+            if (world.hasComponentName(name) || simulation->hasChannel(name))
+                return Error{ErrorCode::DuplicateComponent, name, "name is already used by the engine or another layer"};
+            added.insert(name);
+            continue;
+        }
+        for (const auto& f : c->fields) {
+            auto it = std::find_if(old->fields.begin(), old->fields.end(), [&](const Field& o) { return o.name == f.name; });
+            if (it != old->fields.end() && it->kind != f.kind)
+                return Error{ErrorCode::InvalidValue, name + "." + f.name,
+                             "field changed from " + std::string(kindName(it->kind)) + " to " + std::string(kindName(f.kind)) +
+                                 "; restart the preview to apply"};
+        }
+        if (old->fields != c->fields) reshaped.emplace_back(name, c);
+    }
+    for (const auto& [name, c] : components)
+        if (!next.contains(name)) removed.insert(name);
+
+    // Systems are checked against the names that will exist after the swap.
+    std::vector<std::string> oldSystems;
+    for (const auto& m : modules)
+        for (const auto& s : m->systems) oldSystems.push_back(s.name);
+    std::vector<world::System> systems;
+    for (auto& m : candidate)
+        for (std::size_t i = 0; i < m->systems.size(); ++i) {
+            const auto& s = m->systems[i];
+            auto* module = m.get();
+            systems.push_back({s.name, s.phase, s.reads, s.writes, s.after, s.before,
+                               [this, module, i](StepContext& ctx) { return run(*module, module->systems[i], ctx); }});
+        }
+    const auto known = [&](std::string_view name) {
+        if (added.contains(std::string(name))) return true;
+        if (removed.contains(std::string(name))) return false;
+        return world.hasComponentName(name) || simulation->hasChannel(name);
+    };
+    if (auto error = simulation->checkReplace(oldSystems, systems, known)) return error;
+
+    // Module state moves from each old VM into its successor before anything is committed.
+    for (auto& m : candidate) {
+        auto old = std::find_if(modules.begin(), modules.end(), [&](const auto& o) { return o->source.name == m->source.name; });
+        if (old == modules.end() || !(*old)->save) continue;
+        if (!m->restore)
+            return Error{ErrorCode::InvalidValue, m->source.path,
+                         "the running version saves state but this version has no restore; restart the preview"};
+        auto& from = *(*old)->vm;
+        lua_rawgeti(from.L, LUA_REGISTRYINDEX, (*old)->table);
+        lua_getfield(from.L, -1, "save");
+        from.arm();
+        if (int status = lua_pcall(from.L, 0, 1, 0); status != LUA_OK) {
+            auto error = scriptError(from, status, (*old)->source.path);
+            lua_pop(from.L, 1);
+            return error;
+        }
+        auto& to = *m->vm;
+        lua_rawgeti(to.L, LUA_REGISTRYINDEX, m->table);
+        lua_getfield(to.L, -1, "restore");
+        try {
+            std::size_t values = 100000;
+            copyValue(from.L, -1, to.L, 0, values, "state");
+        } catch (const Failure& failure) {
+            lua_pop(from.L, 2);
+            lua_pop(to.L, 2);
+            return Error{ErrorCode::InvalidValue, (*old)->source.path, failure.what()};
+        }
+        lua_pop(from.L, 2);
+        lua_pushinteger(to.L, (*old)->version);
+        to.arm();
+        if (int status = lua_pcall(to.L, 2, 0, 0); status != LUA_OK) {
+            auto error = scriptError(to, status, m->source.path);
+            lua_pop(to.L, 1);
+            return error;
+        }
+        lua_pop(to.L, 1);
+    }
+
+    // Commit. Nothing below is expected to fail after the checks above.
+    for (const auto& [name, c] : reshaped) {
+        const auto* old = find(name);
+        std::vector<std::pair<std::size_t, std::size_t>> copies;  // new offset <- old offset
+        for (const auto& f : c->fields) {
+            auto it = std::find_if(old->fields.begin(), old->fields.end(), [&](const Field& o) { return o.name == f.name; });
+            if (it != old->fields.end()) copies.emplace_back(f.offset, it->offset);
+        }
+        const auto* fresh = c;
+        if (auto error = world.reshapeRecord(types.at(name), c->stride, [&](const double* from, double* to) {
+                for (const auto& f : fresh->fields) std::copy_n(f.fallback.begin(), width(f.kind), to + f.offset);
+                for (const auto& f : fresh->fields)
+                    for (auto [n, o] : copies)
+                        if (n == f.offset) std::copy_n(from + o, width(f.kind), to + n);
+            }))
+            return error;
+    }
+    for (const auto& name : removed) {
+        if (auto error = world.unregisterRecord(types.at(name))) return error;
+        types.erase(types.find(name));
+    }
+    for (const auto& name : added) {
+        auto type = world.registerRecord(name, next.at(name)->stride);
+        if (auto* error = std::get_if<Error>(&type)) return *error;
+        types[name] = std::get<std::uint32_t>(type);
+    }
+    if (auto error = simulation->replaceSystems(oldSystems, std::move(systems), known)) return error;
+    components.clear();
+    for (const auto& [name, c] : next) components.emplace(name, *c);
+    // The live systems now point at candidate modules; old VMs close here.
+    modules = std::move(candidate);
+    for (auto& m : modules) m->vm->host = this;
+    return {};
+}
+
+Modules::Modules() : impl_(std::make_unique<Impl>()) {}
+Modules::~Modules() = default;
+
+Result<std::unique_ptr<Modules>> Modules::load(Simulation& simulation, std::vector<Source> sources, Budget budget) {
+    if (simulation.started()) return Error{ErrorCode::Locked, "modules", "load modules before Simulation::start; reload afterwards"};
+    std::unique_ptr<Modules> modules(new Modules());
+    modules->impl_->simulation = &simulation;
+    modules->impl_->budget = budget;
+    auto built = modules->impl_->build(std::move(sources));
+    if (auto* error = std::get_if<Error>(&built)) return *error;
+    if (auto error = modules->impl_->install(std::move(std::get<std::vector<std::unique_ptr<Module>>>(built)))) return *error;
+    return modules;
+}
+
+Status Modules::reload(std::vector<Source> sources) {
+    auto built = impl_->build(std::move(sources));
+    if (auto* error = std::get_if<Error>(&built)) return *error;
+    if (auto error = impl_->install(std::move(std::get<std::vector<std::unique_ptr<Module>>>(built)))) return error;
+    ++impl_->reloads;
+    return {};
+}
+
+const Component* Modules::component(std::string_view name) const { return impl_->find(name); }
+std::map<std::string, double> Modules::metrics() const { return impl_->metrics; }
+std::size_t Modules::reloads() const noexcept { return impl_->reloads; }
+
+std::string Modules::log(std::string_view module) const {
+    for (const auto& m : impl_->modules)
+        if (m->source.name == module) return m->vm->log + (m->vm->truncated ? "[log truncated]\n" : "");
+    return {};
+}
+
+std::string Modules::describe() const {
+    using Json = nlohmann::json;
+    Json modules = Json::array(), components = Json::array(), systems = Json::array();
+    for (const auto& m : impl_->modules) {
+        modules.push_back({{"name", m->source.name}, {"path", m->source.path}, {"version", m->version},
+                           {"requires", m->dependencies}, {"save", m->save}, {"restore", m->restore}});
+        for (const auto& s : m->systems)
+            systems.push_back({{"name", s.name}, {"module", m->source.name}, {"phase", phaseText(s.phase)},
+                               {"reads", s.reads}, {"writes", s.writes}, {"after", s.after}, {"before", s.before}});
+    }
+    for (const auto& [name, c] : impl_->components) {
+        Json fields = Json::array();
+        for (const auto& f : c.fields) {
+            Json field{{"name", f.name}, {"kind", kindName(f.kind)}};
+            if (f.kind == Kind::Vec3) field["default"] = f.fallback;
+            else if (f.kind == Kind::Boolean) field["default"] = f.fallback[0] != 0;
+            else if (f.kind != Kind::Entity) field["default"] = f.fallback[0];
+            if (f.minimum) field["min"] = *f.minimum;
+            if (f.maximum) field["max"] = *f.maximum;
+            fields.push_back(field);
+        }
+        components.push_back({{"name", name}, {"module", c.module}, {"fields", fields}});
+    }
+    const auto& b = impl_->budget;
+    Json api = {
+        {"module", "return {name = 'm', version = 1, requires = {}, register = function(api) end, save = function() end, restore = function(state, fromVersion) end}"},
+        {"register", {"api.component(name, {field = api.number{default, min, max} | api.integer{...} | api.boolean{default} | api.vec3{default} | api.entity()})",
+                      "api.system{name, phase = 'begin|pregame|physics|postgame|publish', reads, writes, after, before, run = function(ctx) end}"}},
+        {"ctx", {"ctx.tick", "ctx.dt", "ctx:query({names}, function(batch) end) -> count",
+                 "batch.n, batch.entity[i], batch.Name.field[i], vec3 fields as batch.Name.field.x[i]",
+                 "core.Transform columns: position, rotation (x, y, z, w), scale",
+                 "ctx:get(entity, name) -> table|nil", "ctx:set(entity, name, {field = value})",
+                 "ctx:spawn({[name] = {field = value}}) -> token", "ctx:add(entity|token, name, values)",
+                 "ctx:remove(entity|token, name)", "ctx:destroy(entity|token)", "ctx:alive(entity)",
+                 "ctx:action(name)", "ctx:pressed(name)", "ctx:released(name)", "ctx:metric(name, value)"}},
+        {"rules", {"Names are module.Name; fields are lowercase identifiers sorted by name.",
+                   "Written batch columns are validated before any value is stored.",
+                   "Structural calls apply at the commit after postgame and are checked as one group.",
+                   "Libraries: base (no load, dofile, loadfile, collectgarbage), string (no dump), table, math (no random), utf8."}}};
+    return Json{{"version", 1},
+                {"modules", modules},
+                {"components", components},
+                {"systems", systems},
+                {"api", api},
+                {"limits", {{"memory", b.memory}, {"instructions", b.instructions}, {"commands", b.commands},
+                            {"metrics", b.metrics}, {"log", b.log}}}}
+        .dump(2);
+}
+}

@@ -1,7 +1,10 @@
 #include "Script.hpp"
 #include "AssetPath.hpp"
 #include "Simulation.hpp"
-#include <lua.hpp>
+// Lua is compiled as C++ (see CMakeLists.txt), so its headers are included without extern "C".
+#include <lauxlib.h>
+#include <lua.h>
+#include <lualib.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -83,7 +86,7 @@ struct Script::State {
     static State& self(lua_State* vm) {
         return *static_cast<State*>(lua_touserdata(vm,lua_upvalueindex(1)));
     }
-    // Lua errors use longjmp. Keep callback locals trivial; commit writes after pcall.
+    // Lua errors unwind as C++ exceptions. Writes are still committed only after pcall succeeds.
     static std::size_t index(lua_State* vm) {
         auto& state = self(vm);
         if (!state.current) luaL_error(vm,"entity access requires an active tick");

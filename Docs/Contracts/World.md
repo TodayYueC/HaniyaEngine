@@ -12,6 +12,8 @@
 
 世界矩阵按需缓存。修改局部值或层级时标记整棵子树为脏，已脏节点不再下探。`worldTransform` 只重算脏的祖先链，`updateTransforms` 一次刷新全部。全部遍历为迭代实现，两万层链条无递归。`destroy` 销毁整棵子树，先移除父子关联再清理各组件池，保留世界姿态的子节点需先 `setParent(child, nullopt)`。
 
+**运行时组件**。`registerRecord(名称, 宽度)` 注册由脚本声明的组件，每行是 1 到 4096 个有限 double，与 C++ 组件共用名称空间和类型编号。`addRecord` 检查宽度、有限值和重复，`record` 按句柄取行，`removeRecord` 与实体销毁同样回填。`reshapeRecord(类型, 新宽度, 转换)` 逐行重排，供模块热重载保留旧字段；`unregisterRecord` 连同数据移除，不能移除 C++ 组件。`join(类型列表, 回调)` 从最小池遍历同时拥有全部类型的实体，期间世界被借用锁定。字段含义由 [GameAPI](GameAPI.md) 维护，世界只保证布局。
+
 **线程**。单写者，未加锁。查询、变换缓存和临时数组都属于调用线程。后台任务只能拿复制出的数据，结果回到所属线程后再写入。
 
 运行 `ctest --test-dir build-leaf -C Release -R "^(Base|World|Dependencies)$" --output-on-failure`。WorldTests 覆盖首中尾删除、同槽复用、跨世界、查询中修改与异常解锁、限额、层级保持世界姿态、剪切拒绝、子树销毁、两万层链条及十万实体批量写入。

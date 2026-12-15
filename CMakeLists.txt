@@ -75,15 +75,48 @@ target_include_directories(editor_ui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_S
 target_link_libraries(editor_ui PRIVATE ${CMAKE_DL_LIBS})
 install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses RENAME imgui.txt COMPONENT Editor)
 
-# Only the VM, auxiliary API and math library. No OS, file or native module libraries.
+# The VM, auxiliary API and the base, string, table, utf8 and math libraries. No OS, file, package
+# or debug libraries; hosts remove load and file functions from the base library after opening it.
+# Compiled as C++ so Lua errors unwind C++ frames instead of skipping destructors with longjmp.
 set(lua_units lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject
-  lopcodes lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lmathlib)
+  lopcodes lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lmathlib
+  lbaselib lstrlib ltablib lutf8lib)
 list(TRANSFORM lua_units PREPEND "${lua_SOURCE_DIR}/src/")
 list(TRANSFORM lua_units APPEND ".c")
+set_source_files_properties(${lua_units} PROPERTIES LANGUAGE CXX)
 add_library(haniya_lua STATIC ${lua_units})
 target_include_directories(haniya_lua PUBLIC "${lua_SOURCE_DIR}/src")
 if(UNIX)
   target_link_libraries(haniya_lua PUBLIC m)
+endif()
+
+# R05 language trial (Docs/Decisions/D-001-GameLanguage.md). Off by default; fetches Luau.
+option(HANIYA_LANGUAGE_TRIAL "Build the Lua 5.4 and Luau trial harness" OFF)
+if(HANIYA_LANGUAGE_TRIAL)
+  FetchContent_Declare(luau
+    URL https://codeload.github.com/luau-lang/luau/tar.gz/refs/tags/0.750
+    URL_HASH SHA256=a9606cd79527923a1c9fb05678e81bee8fa4b3acc7e15085b965ebfbec2bf99c)
+  set(LUAU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(LUAU_BUILD_CLI ON CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(luau)
+  add_executable(LanguageTrialLua Tests/Trials/LanguageTrial.cpp)
+  target_link_libraries(LanguageTrialLua PRIVATE haniya_lua)
+  add_executable(LanguageTrialLuau Tests/Trials/LanguageTrial.cpp)
+  target_compile_definitions(LanguageTrialLuau PRIVATE TRIAL_LUAU)
+  target_link_libraries(LanguageTrialLuau PRIVATE Luau.VM Luau.Compiler)
+  target_compile_features(LanguageTrialLua PRIVATE cxx_std_20)
+  target_compile_features(LanguageTrialLuau PRIVATE cxx_std_20)
+endif()
+
+# R05 game modules: Lua systems and components on the runtime world.
+add_library(haniya_gameapi STATIC Engine/GameAPI/Modules.cpp)
+target_include_directories(haniya_gameapi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/GameAPI/include")
+target_link_libraries(haniya_gameapi PUBLIC haniya_world)
+target_link_libraries(haniya_gameapi PRIVATE haniya_lua nlohmann_json::nlohmann_json)
+if(MSVC)
+  target_compile_options(haniya_gameapi PRIVATE /W4 /permissive- /utf-8)
+else()
+  target_compile_options(haniya_gameapi PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 if(MSVC)
@@ -183,6 +216,9 @@ if(BUILD_TESTING)
   target_link_libraries(haniya_v1next PRIVATE haniya_v1game)
   add_test(NAME V1Game COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/Tests/CompareV1.py" $<TARGET_FILE:haniya_v1> $<TARGET_FILE:haniya_v1next>)
+  add_executable(GameAPITests Tests/Contracts/GameAPITests.cpp)
+  target_link_libraries(GameAPITests PRIVATE haniya_gameapi)
+  add_test(NAME GameAPI COMMAND GameAPITests)
   add_executable(V1GameTests Tests/V1GameTests.cpp)
   target_link_libraries(V1GameTests PRIVATE haniya_v1game)
   add_test(NAME V1GameModule COMMAND V1GameTests "${PROJECT_SOURCE_DIR}/Samples")

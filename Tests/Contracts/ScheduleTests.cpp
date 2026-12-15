@@ -439,6 +439,55 @@ void streams() {
     CHECK(simulation.read<Score>().empty());
 }
 
+void replacing() {
+    World world;
+    const auto signal = std::get<std::uint32_t>(world.registerRecord("game.Signal", 2));
+    Simulation simulation(world);
+    std::vector<std::string> ran;
+    auto named = [&](std::string name, std::vector<std::string> after = {}) {
+        return sys(name, Phase::PreGame, {}, {}, [&ran, name](StepContext&) -> Status {
+            ran.push_back(name);
+            return {};
+        }, std::move(after));
+    };
+    CHECK(!start(simulation, {named("a"), named("b"), sys("spawner", Phase::PostGame, {}, {}, [&](StepContext& ctx) -> Status {
+        if (ctx.tick().value == 0) {
+            auto t = ctx.commands().spawn();
+            ctx.commands().addRecord(t, signal, {12, 0});
+        }
+        if (ctx.tick().value == 1) ctx.commands().addRecord(ctx.commands().spawn(), signal, {1});
+        return {};
+    })}));
+    const auto first = value(simulation.step());
+    CHECK(ran == (std::vector<std::string>{"a", "b"}) && world.record(signal, first.spawned[0])[0] == 12);
+    // A cycle in the replacement is rejected and the old schedule keeps running.
+    const auto error = simulation.replaceSystems({"a"}, {named("c", {"b"}), named("b2", {"c"})});
+    CHECK(!error);
+    CHECK(code(simulation.replaceSystems({}, {named("c")})) == ErrorCode::Conflict);  // Duplicate name.
+    CHECK(code(simulation.replaceSystems({"c"}, {named("c", {"b2"})})) == ErrorCode::Cycle);
+    CHECK(code(simulation.replaceSystems({"ghost"}, {})) == ErrorCode::InvalidValue);
+    CHECK(code(simulation.checkReplace({}, {sys("r", Phase::PreGame, {"game.Later"}, {}, [](StepContext&) -> Status { return {}; })})) ==
+          ErrorCode::MissingComponent);
+    CHECK(!simulation.checkReplace({}, {sys("r", Phase::PreGame, {"game.Later"}, {}, [](StepContext&) -> Status { return {}; })},
+                                   [](std::string_view name) { return name == "game.Later"; }));
+    ran.clear();
+    const auto stepped = simulation.step();
+    // Record values are checked against the stride as part of the whole commit group.
+    const auto* failed = failure(stepped);
+    CHECK(ran == (std::vector<std::string>{"b", "c", "b2"}));
+    CHECK(failed && failed->code == ErrorCode::InvalidValue && failed->path == "commands.spawner[1].game.Signal");
+    // Systems cannot be swapped from inside a step.
+    World other;
+    Simulation inner(other);
+    Status nested;
+    CHECK(!start(inner, {sys("self", Phase::PreGame, {}, {}, [&](StepContext&) -> Status {
+        nested = inner.replaceSystems({"self"}, {});
+        return {};
+    })}));
+    value(inner.step());
+    CHECK(code(nested) == ErrorCode::Locked);
+}
+
 void realMain() {
     clocks();
     actions();
@@ -448,6 +497,7 @@ void realMain() {
     grouped();
     events();
     streams();
+    replacing();
 }
 
 #include <iostream>
