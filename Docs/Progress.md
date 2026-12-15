@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 D08。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。**下一项为 阶段二联合验收。**
+
+- **D08 已通过 Windows 工作区验证** [文件恢复与来源](Contracts/Journal.md)覆盖四个子进程中断点、外部第三版保护、竞争写入、v2 来源查询及现有检查器的只读来源。专项 4/4，完整 38/38。未做断电或人工界面验收。D06、D07 双平台四项 CI 均通过。
 
 - **D07 已通过 Windows 工作区验证** [作者会话](Contracts/Session.md)已验证隔离预演、原子接收、撤销重做、过期拒绝与模拟竞争发布。完整 37/37。发布器仍为受控测试实现，文件恢复和设备接入另验。
 

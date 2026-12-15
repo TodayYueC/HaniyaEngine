@@ -9,6 +9,7 @@ struct Row { std::size_t index, depth; };
 class Session {
 public:
     explicit Session(std::filesystem::path file);
+    const std::filesystem::path& file() const { return file_; }
     const Scene& scene() const { return current_.scene; }
     const Scene& view() const { return view_; }
     const Scene& editorView() const;

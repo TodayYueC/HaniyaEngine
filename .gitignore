@@ -6,3 +6,6 @@ AGENTS.md
 AI/
 .cursor/
 .grok/
+
+**/.haniya-author.pending
+**/.haniya-author.lock

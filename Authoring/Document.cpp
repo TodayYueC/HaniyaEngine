@@ -1,6 +1,7 @@
 // v2 wire adapter. The schema and identity index never depend on JSON.
 #include <haniya/authoring/Identity.hpp>
 #include <haniya/authoring/Hierarchy.hpp>
+#include <haniya/authoring/Journal.hpp>
 #include <cmath>
 #include <haniya/schema/Registry.hpp>
 #include <nlohmann/json.hpp>
@@ -157,8 +158,34 @@ Json inspect(const fs::path& directory) {
 }
 
 int main(int argc,char** argv) try {
-    if (argc!=2) throw std::invalid_argument("usage: haniya_document project-directory");
+    const bool recover=argc==3 && std::string_view(argv[2])=="--recover";
+    const bool source=argc==4 && std::string_view(argv[2])=="--source";
+    if (argc!=2 && !recover && !source)
+        throw std::invalid_argument("usage: haniya_document project-directory [--recover | --source objectId]");
+    DocumentLock lock(argv[1]);
+    if (recover) lock.recover();
+    if (lock.pending()) throw std::runtime_error("recovery required");
     auto result=inspect(argv[1]);
+    if (source) {
+        Json match;
+        const auto& project=result.at("project");
+        for (const auto& scene:result.at("scenes")) {
+            for (const auto& object:scene.at("objects")) {
+                if (object.at("id")!=argv[3]) continue;
+                match={{"sceneId",scene.at("sceneId")},{"revision",scene.at("revision")},
+                       {"object",object},{"assets",Json::array()}};
+                for (const auto& row:project.at("scenes"))
+                    if (row.at("id")==scene.at("sceneId")) match["path"]=row.at("path");
+                const auto& components=object.at("components");
+                if (!components.contains("engine.Visual")) continue;
+                const auto& data=components.at("engine.Visual").at("data");
+                if (data.contains("asset")) for (const auto& asset:project.at("assets"))
+                    if (asset.at("id")==data.at("asset")) match["assets"].push_back(asset);
+            }
+        }
+        check(!match.is_null(),"reference.missing");
+        result=std::move(match);
+    }
     std::cout<<Json{{"ok",true},{"result",result}}.dump()<<'\n';
 } catch(const std::exception& error) {
     std::cout<<Json{{"ok",false},{"error",error.what()}}.dump()<<'\n';

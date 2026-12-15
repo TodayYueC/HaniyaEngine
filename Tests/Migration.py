@@ -46,6 +46,12 @@ with tempfile.TemporaryDirectory() as temp:
     assert not (base/"invalid").exists()
     run(*command,source,first,ok=False)
     result = run(document,first)["result"]
+    valley = result["scenes"][2]
+    fox = next(o for o in valley["objects"] if o["name"]=="player")
+    source_info = run(document,first,"--source",fox["id"])["result"]
+    assert source_info["sceneId"]==valley["sceneId"]
+    assert source_info["assets"][0]["path"]=="Assets/Models/fox.glb"
+    run(document,first,"--source","absent",ok=False)
     for name,scene in zip(names,result["scenes"]):
         original = run(tool,"inspect",src/(name+".json"))["result"]
         assert [obj["legacyV1"] for obj in scene["objects"]]==original["entities"]
