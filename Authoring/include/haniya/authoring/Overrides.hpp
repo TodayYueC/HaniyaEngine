@@ -22,6 +22,7 @@ struct Conflict {
 };
 
 struct Extracted {
+    bool operator==(const Extracted&) const = default;
     ObjectId id;
     Instance instance;
 };
@@ -29,6 +30,7 @@ struct Extracted {
 // Used on a candidate snapshot. Publish only when reconcile returns no conflicts.
 class Overrides {
 public:
+    bool operator==(const Overrides&) const = default;
     using Edits = std::map<FieldRef,Override>;
     const Edits& edits() const { return edits_; }
     const std::map<MemberRef,Extracted>& extracted() const { return extracted_; }

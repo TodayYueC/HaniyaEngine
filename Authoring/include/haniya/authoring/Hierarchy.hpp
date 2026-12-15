@@ -7,6 +7,7 @@ using schema::Vec3;
 using schema::Vec4;
 
 struct Affine {
+    bool operator==(const Affine&) const = default;
     std::array<Vec3,3> axis{{{1,0,0},{0,1,0},{0,0,1}}};
     Vec3 origin{};
     static Affine trs(Vec3 translation,Vec4 quaternion,Vec3 scale);
@@ -16,6 +17,7 @@ struct Affine {
 };
 
 struct Node {
+    bool operator==(const Node&) const = default;
     bool flat;
     std::optional<ObjectId> parent;
     Affine local;

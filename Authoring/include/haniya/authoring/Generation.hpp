@@ -5,6 +5,7 @@
 namespace haniya::authoring {
 using MemberKey = std::vector<std::string>;
 struct Generator {
+    bool operator==(const Generator&) const = default;
     ObjectId id;
     std::string rule;
     unsigned version;
@@ -14,6 +15,7 @@ struct Generator {
 };
 
 struct Instance {
+    bool operator==(const Instance&) const = default;
     MemberKey key;
     AssetId asset;
     Affine pose;
@@ -22,6 +24,7 @@ struct Instance {
 
 class Collection {
 public:
+    bool operator==(const Collection&) const = default;
     Collection(Generator generator,std::vector<Instance> instances);
     const Generator& generator() const { return generator_; }
     std::span<const Instance> instances() const { return instances_; }
