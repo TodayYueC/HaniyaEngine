@@ -4,7 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R04。**
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 进行中。**下一项为 R05。**
+
+- **R04 已通过 Windows 本地验证** [v1 示例模块](Contracts/V1Game.md)把默认玩家、收集、胜负、固定 HUD 文本和触发音效写成新世界上的普通系统，引擎核心不再需要这些名字。新的 `haniya_v1next` 与旧参考程序逐字段比较五个场景和五条回放，场景、tick、事件、接触、姿态与脚本指标全部相同。纯 2D 运输游戏只链接 Systems，无 player、无 v1 组件，运行中改线并动态生成包裹，两次运行一致。物理新增一步位移以保持旧舍入顺序。播放器与编辑器仍用旧 Simulation，Glide 脚本仍经旧 Lua 接口，R05 接管。
 
 - **R03 已通过 Windows 本地验证** [物理、相机、精灵与音效](Contracts/Systems.md)新建只链接 World 的 `haniya_systems`。旧版扫掠与分离轴算法移植为按句柄的静态代理和运动学滑动，静态集合按世界矩阵自动重建。相机跟随句柄并在目标失效时报告一次，精灵姿态在物理之后计算，音效请求经 `AudioQueue` 去重。调度器新增层级读取。SystemsTests 覆盖运行中增删碰撞体、删除相机目标、碰撞后动画、父节点销毁和同 tick 双墙只播一次。基础构建 5/5，WSL GCC 12 同样通过。旧玩法尚未改接，R04 处理。
 

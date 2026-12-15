@@ -1,6 +1,6 @@
 # R03 · 物理、相机、精灵与音效
 
-`haniya_systems` 只链接 `haniya_world`，进入基础构建。三个安装函数在 `start` 之前调用，注册组件、流和内置系统，全部只保存句柄。v1 的 `Engine/Collision`、`Hierarchy` 跟随和 `SpriteAnimator` 仍服务旧路径，R04 把旧玩法改接到这里。
+`haniya_systems` 只链接 `haniya_world`，进入基础构建。`Common.hpp` 用逐个 using 声明引入 World 的类型，不使用 using 指令，避免与旧核心的同名类型冲突。三个安装函数在 `start` 之前调用，注册组件、流和内置系统，全部只保存句柄。v1 的 `Engine/Collision`、`Hierarchy` 跟随和 `SpriteAnimator` 仍服务旧路径，[v1 示例模块](V1Game.md)已在新路径上复现它们。
 
 | 安装 | 组件与流 | 系统 |
 | --- | --- | --- |
@@ -8,7 +8,7 @@
 | `installPresentation` | `core.Sprite`、`core.Camera`，流 `core.CameraTargetLost` | `core.sprite.prime`（begin）、`core.sprite` 与 `core.camera`（postgame） |
 | `installAudio` | 流 `core.Audio` | 无，宿主用 `AudioQueue` 过滤 |
 
-**物理**。`Collider` 为局部单位的盒体，`round` 用 `half.x` 作轴对齐半径，`flat` 只在 XY 平面求解，与旧版语义一致。每步先按槽位收集静态碰撞体及其世界矩阵，与上一步完全相同时复用 BVH，否则重建。运行中添加、移除、移动或销毁静态体都在下一次物理步生效，`stats()` 报告静态数和重建次数。`Motion` 是父空间速度，没有碰撞体时直接积分局部位置。运动学碰撞体必须是根节点，按旧版连续分离轴与 AABB 扫掠滑动，同一步最多六次接触，结果写回 `core.Transform`，接触按移动者槽位和发生顺序写入 `core.Contact`。静态体带 `Motion`、运动学体有父节点、缺少变换、尺寸为负或退化时，系统返回 `value.invalid`，模拟停止，路径指向 `systems.core.physics.slot N` 或 `core.Collider`。`overlaps(world, h)` 在模拟之外列出与当前姿态重叠的静态体，可用于出生点检查。
+**物理**。`Collider` 为局部单位的盒体，`round` 用 `half.x` 作轴对齐半径，`flat` 只在 XY 平面求解，与旧版语义一致。每步先按槽位收集静态碰撞体及其世界矩阵，与上一步完全相同时复用 BVH，否则重建。运行中添加、移除、移动或销毁静态体都在下一次物理步生效，`stats()` 报告静态数和重建次数。`Motion` 是父空间速度，`displacement` 是只作用一步的位移（例如玩家操控），物理系统用后清零。没有碰撞体时先积分速度再加位移，运动学体的位移量为位移加上速度乘步长，两者的舍入顺序都与 v1 相同。运动学碰撞体必须是根节点，按旧版连续分离轴与 AABB 扫掠滑动，同一步最多六次接触，结果写回 `core.Transform`，接触按移动者槽位和发生顺序写入 `core.Contact`。静态体带 `Motion`、运动学体有父节点、缺少变换、尺寸为负或退化时，系统返回 `value.invalid`，模拟停止，路径指向 `systems.core.physics.slot N` 或 `core.Collider`。`overlaps(world, h)` 在模拟之外列出与当前姿态重叠的静态体，可用于出生点检查。
 
 **精灵**。`Sprite` 持有共享的 `SpriteSheet` 和姿态字段。begin 阶段校验图集并记录初始世界位置。postgame 阶段在物理之后比较实际位移，所以撞墙停住后立即回到待机帧，`faceMotion` 按水平方向翻转。图集非法时路径为 `systems.core.sprite.prime.slot N`。
 

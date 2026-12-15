@@ -1,9 +1,8 @@
 #pragma once
-#include <haniya/world/Simulation.hpp>
+#include <haniya/systems/Common.hpp>
 #include <memory>
 
 namespace haniya::systems {
-using namespace haniya::world;
 
 // Box collider in local units. round uses half.x as an axis-aligned radius, like legacy discs and
 // spheres. flat colliders resolve in the XY plane only.
@@ -15,9 +14,11 @@ struct Collider {
     bool round = false;
 };
 
-// Desired velocity in the parent's space. The physics system is its only consumer.
+// Desired velocity in the parent's space. displacement is a one-tick offset, such as player
+// control, applied with the velocity and then cleared. The physics system is the only consumer.
 struct Motion {
     Vec3 velocity{};
+    Vec3 displacement{};
 };
 
 struct Contact {

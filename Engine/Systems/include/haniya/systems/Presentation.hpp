@@ -1,9 +1,8 @@
 #pragma once
-#include <haniya/world/Simulation.hpp>
+#include <haniya/systems/Common.hpp>
 #include <memory>
 
 namespace haniya::systems {
-using namespace haniya::world;
 
 struct Clip {
     unsigned first = 0, count = 1, ticks = 1;

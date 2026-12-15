@@ -325,8 +325,8 @@ Result<std::unique_ptr<Physics>> Physics::install(Simulation& simulation) {
     if (auto error = simulation.registerStream<Contact>("core.Contact")) return *error;
     std::unique_ptr<Physics> physics(new Physics());
     auto* raw = physics.get();
-    System system{"core.physics", Phase::Physics, {"core.Collider", "core.Motion"},
-                  {"core.Transform", "core.Contact"}, {}, {}, [raw](StepContext& context) { return raw->step(context); }};
+    System system{"core.physics", Phase::Physics, {"core.Collider"}, {"core.Motion", "core.Transform", "core.Contact"},
+                  {}, {}, [raw](StepContext& context) { return raw->step(context); }};
     if (auto error = simulation.addSystem(std::move(system))) return *error;
     return physics;
 }
@@ -335,31 +335,35 @@ Status Physics::step(StepContext& ctx) {
     if (auto error = impl_->sync([&](auto&& fn) { return ctx.each<const Collider>(fn); },
                                  [&](EntityHandle h) { return ctx.worldTransform(h); }, stats_))
         return error;
-    std::vector<std::pair<EntityHandle, Vec3>> movers;
-    if (auto error = ctx.each<const Motion>([&](EntityHandle h, const Motion& m) {
-            if (m.velocity != Vec3{}) movers.emplace_back(h, m.velocity);
+    std::vector<std::pair<EntityHandle, Motion>> movers;
+    if (auto error = ctx.each<Motion>([&](EntityHandle h, Motion& m) {
+            if (m.velocity != Vec3{} || m.displacement != Vec3{}) movers.emplace_back(h, m);
+            m.displacement = {};
         }))
         return error;
     std::sort(movers.begin(), movers.end(), [](const auto& a, const auto& b) { return bySlot(a.first, b.first); });
     std::vector<Contact> contacts;
-    for (const auto& [handle, velocity] : movers) {
+    for (const auto& [handle, motion] : movers) {
         auto path = [&](const char* what) {
             return Error{ErrorCode::InvalidValue, "slot " + std::to_string(handle.slot), what};
         };
-        if (!base::finite(velocity)) return path("motion velocity must be finite");
+        if (!base::finite(motion.velocity) || !base::finite(motion.displacement))
+            return path("motion velocity and displacement must be finite");
         const auto* local = ctx.read<Transform>(handle);
         if (!local) return path("core.Motion needs core.Transform");
-        const auto delta = velocity * ctx.dt();
+        const auto step = motion.velocity * ctx.dt();
         auto next = *local;
         const auto* collider = ctx.read<Collider>(handle);
         if (!collider) {
-            next.position = next.position + delta;
+            // Same rounding order as v1: integrate velocity, then add the displacement.
+            next.position = next.position + step;
+            next.position = next.position + motion.displacement;
         } else {
             if (collider->kind == Collider::Kind::Static) return path("static colliders cannot have motion");
             if (ctx.parent(handle)) return path("kinematic colliders must be roots");
             const auto box = boxOf(local->matrix(), *collider);
             if (!box) return path("kinematic collider has a degenerate or non-finite shape");
-            impl_->move(*box, collider->flat, next.position, delta, handle, contacts);
+            impl_->move(*box, collider->flat, next.position, motion.displacement + step, handle, contacts);
         }
         if (auto error = ctx.setTransform(handle, next)) return error;
     }

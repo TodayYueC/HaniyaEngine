@@ -1,10 +1,9 @@
 #pragma once
-#include <haniya/world/Simulation.hpp>
+#include <haniya/systems/Common.hpp>
 #include <map>
 #include <tuple>
 
 namespace haniya::systems {
-using namespace haniya::world;
 
 // Written by game systems into the stream core.Audio. cue is a project alias resolved by the mixer.
 struct AudioRequest {
