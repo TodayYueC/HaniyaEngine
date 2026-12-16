@@ -2,6 +2,7 @@
 #include <haniya/renderer/Renderer.hpp>
 #include <haniya/gpu/Shaders.hpp>
 #include <iostream>
+#include <cstring>
 #include <vector>
 
 namespace trial {
@@ -17,19 +18,25 @@ struct Vulkan final : Backend {
     r::DeviceCache resources{objects};
     rr::Renderer renderer;
     g::TextureHandle target;
+    g::BufferHandle counter;
+    Lighting lighting;
     bool stages, reference;
     std::vector<g::StageTime> intervals;
-    Vulkan(int id, bool profile, bool supersample)
+    Vulkan(int id, bool profile, bool supersample, Lighting mode)
         : device(take(instance->createDevice(g::DeviceOptions{unsigned(id), 32ull << 20, {}, true, profile}))), objects(*device),
-          renderer(*device, objects, resources, *shaders), stages(profile), reference(supersample) {
+          renderer(*device, objects, resources, *shaders), lighting(mode), stages(profile), reference(supersample) {
         const auto scale = reference ? 2u : 1u;
         target = take(
             device->createTexture({width * scale, height * scale, g::Format::RGBA8Unorm, g::RenderTarget | g::CopySource, "G04"}));
+        counter = take(device->createBuffer({4, g::TransferDestination, g::Memory::Readback, "overflow count"}));
         std::cout << device->adapter().name << std::endl;
         std::cout << "driver=" << device->adapter().driver << " vendor=" << device->adapter().vendor
                   << " device=" << device->adapter().device << std::endl;
     }
-    ~Vulkan() override { (void)device->destroy(target); }
+    ~Vulkan() override {
+        (void)device->destroy(counter);
+        (void)device->destroy(target);
+    }
     r::DeviceCache &cache() override { return resources; }
     std::uint64_t bytes() override { return device->stats().uploadedBytes; }
     void draw(const r::Frame &frame, Sample &s) override {
@@ -37,7 +44,9 @@ struct Vulkan final : Backend {
         auto list = device->commands();
         rr::Options options;
         options.measureCpu = true;
-        options.clusteredLights = !reference;
+        options.clusteredLights = !reference && lighting != Lighting::AllLights;
+        options.shadows = lighting != Lighting::NoShadows && lighting != Lighting::Unlit;
+        if (frame.lights.size() > 31) options.clusterOverflow = counter;
         auto stats = take(renderer.draw(frame, list, target, options));
         if (!stats.fallbacks.empty())
             throw std::runtime_error("Vulkan shader fallback");
@@ -52,6 +61,10 @@ struct Vulkan final : Backend {
         s.submit = ms(c - submitStart);
         s.wait = ms(d - c);
         s.gpu = take(device->gpuTime(ticket));
+        if (options.clusterOverflow) {
+            auto count = take(device->read(counter));
+            std::memcpy(&s.overflow, count.data(), sizeof s.overflow);
+        }
         if (stages)
             intervals = take(device->stageTimes(ticket));
         s.draws = stats.drawCalls;
@@ -76,7 +89,7 @@ struct Vulkan final : Backend {
     }
 };
 
-std::unique_ptr<Backend> createVulkan(int adapter, bool stages, bool reference) {
-    return std::make_unique<Vulkan>(adapter, stages, reference);
+std::unique_ptr<Backend> createVulkan(int adapter, bool stages, bool reference, Lighting lighting) {
+    return std::make_unique<Vulkan>(adapter, stages, reference, lighting);
 }
 } // namespace trial

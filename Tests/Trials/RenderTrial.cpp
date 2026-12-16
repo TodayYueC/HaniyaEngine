@@ -42,6 +42,7 @@ template <class T> void readArray(std::ifstream &in, std::vector<T> &v, std::siz
 
 struct Scene {
     int kind;
+    Lighting lighting;
     r::World world;
     r::Resources resources;
     r::EntityHandle camera;
@@ -57,7 +58,7 @@ struct Scene {
     std::size_t cursor = 0;
     double readMs = 0;
 
-    Scene(int scene, const Path &path) : kind(scene) {
+    Scene(int scene, const Path &path, Lighting mode) : kind(scene), lighting(mode) {
         check(r::install(world));
         camera = entity({});
         r::Lens lens;
@@ -88,7 +89,7 @@ struct Scene {
     r::MaterialHandle material(r::Color c, bool unlit = false) {
         r::MaterialData m;
         m.baseColor = c;
-        m.unlit = unlit;
+        m.unlit = unlit || lighting == Lighting::Unlit;
         auto tx = resources.begin();
         auto h = take(tx.material(m));
         check(tx.commit());
@@ -237,6 +238,7 @@ struct Scene {
             m.baseTexture = handles.at(base);
         if (normal >= 0)
             m.normalTexture = handles.at(normal);
+        m.unlit = lighting == Lighting::Unlit;
         return m;
     }
     void bistro(const Path &path) {
@@ -325,14 +327,14 @@ struct Scene {
 };
 
 void run(Backend &backend, int kind, const Path &path, const Path &output, int frames, Clock::time_point start,
-         bool profile, bool fullExtraction) {
+         bool profile, bool fullExtraction, Lighting lighting) {
     auto &cache = backend.cache();
     std::ofstream csv;
     csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv.open(output);
     csv << "frame,phase,simulation_ms,stream_ms,extract_ms,prepare_ms,record_ms,submit_ms,wait_ms,gpu_ms,total_ms,draws,dispatches,"
            "input_triangles,device_bytes,uploaded_bytes,objects,cpu_ms,transforms_ms,sort_ms,read_ms,decode_ms,upload_ms,"
-           "rebuilt_items,cache_hits,cache_misses,allocations,resident_ms,views_ms,commands_ms,rebuilt_instances,ring_bytes\n";
+           "rebuilt_items,cache_hits,cache_misses,allocations,resident_ms,views_ms,commands_ms,rebuilt_instances,ring_bytes,overflow_clusters\n";
     std::ofstream stages;
     if (profile) {
         stages.exceptions(std::ios::failbit | std::ios::badbit);
@@ -340,7 +342,7 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
         stages << "frame,stage,gpu_ms\n";
     }
     auto ready = Clock::now();
-    Scene scene(kind, path);
+    Scene scene(kind, path, lighting);
     r::FrameExtractor extractor;
     auto loaded = Clock::now();
     std::cout << "backend_ms=" << ms(ready - start) << " scene_ms=" << ms(loaded - ready) << std::endl;
@@ -389,8 +391,8 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
             << extraction.sortMs << ',' << scene.readMs << ",," << uploadMs << ',' << extraction.rebuiltItems << ','
             << after.cacheHits - before.cacheHits << ',' << after.cacheMisses - before.cacheMisses << ',' << allocated << ',';
         if (s.detailed)
-            csv << s.resident << ',' << s.views << ',' << s.commands << ',' << s.rebuiltInstances << ',' << s.ringUsed;
-        else csv << ",,,,";
+            csv << s.resident << ',' << s.views << ',' << s.commands << ',' << s.rebuiltInstances << ',' << s.ringUsed << ',' << s.overflow;
+        else csv << ",,,,,";
         csv << '\n';
         if (profile)
             backend.writeStages(stages, i);
@@ -409,8 +411,17 @@ int main(int argc, char **argv) try {
     const bool stages = argc == 7 && std::string(argv[6]) == "--stages";
     const bool reference = argc == 7 && std::string(argv[6]) == "--reference";
     const bool full = argc == 7 && std::string(argv[6]) == "--full-extraction";
-    if (argc != 6 && !full && !((stages || reference) && std::string(argv[1]) != "GL"))
-        throw std::runtime_error("RenderTrial GL|adapter scene(1-4) BistroDir output.csv frames(0=60s) [--stages|--reference|--full-extraction]");
+    auto lighting = trial::Lighting::Normal;
+    if (argc == 7) {
+        const std::string arg = argv[6];
+        if (arg == "--all-lights") lighting = trial::Lighting::AllLights;
+        if (arg == "--no-shadows") lighting = trial::Lighting::NoShadows;
+        if (arg == "--unlit") lighting = trial::Lighting::Unlit;
+    }
+    const bool diagnostic = lighting != trial::Lighting::Normal;
+    if (argc != 6 && !full && !((stages || reference || diagnostic) && std::string(argv[1]) != "GL"))
+        throw std::runtime_error("RenderTrial GL|adapter scene(1-4) BistroDir output.csv frames(0=60s) [--stages|--reference|--full-extraction|--all-lights|--no-shadows|--unlit]");
+    if (diagnostic) std::cout << "diagnostic only: " << argv[6] << '\n';
     int kind = std::stoi(argv[2]), frames = std::stoi(argv[5]);
     if (kind < 1 || kind > 4 || frames < 0 || std::filesystem::exists(argv[4]))
         throw std::runtime_error("bad scene, frame count or existing output");
@@ -424,12 +435,12 @@ int main(int argc, char **argv) try {
 #endif
     } else {
 #ifdef HANIYA_TRIAL_VULKAN
-        backend = trial::createVulkan(std::stoi(argv[1]), stages, reference);
+        backend = trial::createVulkan(std::stoi(argv[1]), stages, reference, lighting);
 #else
         throw std::runtime_error("Vulkan backend not built; configure with HANIYA_RENDER_VULKAN=ON");
 #endif
     }
-    trial::run(*backend, kind, argv[3], argv[4], frames, start, stages, full);
+    trial::run(*backend, kind, argv[3], argv[4], frames, start, stages, full, lighting);
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

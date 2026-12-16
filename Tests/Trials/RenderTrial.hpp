@@ -36,6 +36,7 @@ struct Sample {
     double resident{}, views{}, commands{};
     std::size_t rebuiltInstances{};
     std::uint64_t allocated{}, ringUsed{};
+    std::uint32_t overflow{};
 };
 
 struct Backend {
@@ -47,6 +48,7 @@ struct Backend {
     virtual void writeStages(std::ostream &out, int frame) = 0;
 };
 
-std::unique_ptr<Backend> createVulkan(int adapter, bool stages, bool reference);
+enum class Lighting { Normal, AllLights, NoShadows, Unlit };
+std::unique_ptr<Backend> createVulkan(int adapter, bool stages, bool reference, Lighting lighting);
 std::unique_ptr<Backend> createOpenGL();
 } // namespace trial

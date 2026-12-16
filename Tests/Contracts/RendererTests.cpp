@@ -911,6 +911,47 @@ void shadows(Gpu& gpu) {
 // Clustered lighting gives the same picture as shading every pixel with every light: 96 coloured
 // point lights and a spot light over a ground plane, some just outside the view, seen by a
 // perspective and an orthographic camera.
+void clusterOverflow(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    s.camera({0, 0, 6});
+    s.place({0, 0, 0}, 5, s.flat({.5f, .5f, .5f, 1}, "receiver", ""));
+    const auto counter = value(gpu.device.createBuffer({4, TransferDestination, Memory::Readback, "overflow"}));
+    unsigned lights = 0;
+    int greenBefore = 0;
+    for (auto count : {0u, 31u, 32u, 64u}) {
+        while (lights < count) {
+            const auto e = value(s.world.create());
+            ok(s.world.setTransform(e, Pose{{0, 0, 2}}));
+            r::Light light;
+            light.kind = r::LightKind::Point;
+            light.range = 4;
+            light.color = lights < 31 ? r::Vec3{1, 0, 0} : r::Vec3{0, 1, 0};
+            light.intensity = lights == 31 ? 3.f : .01f;
+            ok(s.world.add(e, light));
+            ++lights;
+        }
+        auto frame = s.frame(count + 1);
+        auto options = black();
+        options.clusteredLights = false;
+        gpu.draw(*frame, options);
+        const auto reference = gpu.picture();
+        options.clusteredLights = true;
+        options.clusterOverflow = counter;
+        gpu.draw(*frame, options);
+        const auto pixels = gpu.picture();
+        const auto bytes = value(gpu.device.read(counter));
+        std::uint32_t overflow{};
+        std::memcpy(&overflow, bytes.data(), sizeof overflow);
+        CHECK((count > 31) == (overflow > 0));
+        CHECK(pixels == reference);
+        if (count == 31) greenBefore = pixels.at(W/2, H/2)[1];
+        if (count == 32) CHECK(pixels.at(W/2, H/2)[1] > greenBefore);
+        gpu.complete(count + 1, s.resources);
+    }
+    ok(gpu.device.destroy(counter));
+}
+
 void clusteredLights(Gpu& gpu) {
     gpu.fresh();
     Scene s;
@@ -1342,6 +1383,7 @@ int main(int argc, char** argv) try {
             culling(gpu);
             shadows(gpu);
             clusteredLights(gpu);
+            clusterOverflow(gpu);
             batching2D(gpu);
             labels(gpu);
             rejections(gpu);

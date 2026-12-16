@@ -1264,9 +1264,11 @@ struct Renderer::Impl {
         }
         const bool clustered = options.clusteredLights && !ids && !viewData.empty() && directionalCount < frame.lights.size();
         std::uint32_t viewsSlot = noTexture, clusterSlot = noTexture;
+        const std::array<std::byte, 4> zero{};
         if (clustered) {
             HANIYA_TRY(views, transient(bytesOf(viewData), viewData.size() * sizeof(ViewGpu), gpu::Storage, "frame views"));
-            HANIYA_TRY(lists, transient({}, std::uint64_t{clustersPerView} * clusterLights * 4 * viewData.size(), gpu::Storage, "cluster lights"));
+            HANIYA_TRY(lists, transient(zero, 4 + std::uint64_t{clustersPerView} * clusterLights * 4 * viewData.size(),
+                                        gpu::Storage | gpu::TransferSource, "cluster lights"));
             finishPhase(stats.viewsMs);
             HANIYA_TRY(clusterPass, clusterPipeline());
             viewsSlot = slotOf(views);
@@ -1278,9 +1280,15 @@ struct Renderer::Impl {
                 list.dispatch((clustersPerView + 63) / 64);
             }
             list.barrier();
+            if (options.clusterOverflow)
+                list.copyBuffer(lists, 0, options.clusterOverflow, 0, 4);
             clusterSlot = slotOf(lists);
             list.timestamp("cluster");
         } else {
+            if (options.clusterOverflow) {
+                HANIYA_TRY(empty, transient(zero, 4, gpu::TransferSource, "no cluster overflow"));
+                list.copyBuffer(empty, 0, options.clusterOverflow, 0, 4);
+            }
             finishPhase(stats.viewsMs);
         }
 

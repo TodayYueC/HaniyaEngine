@@ -158,8 +158,12 @@ float3 standardLighting(Surface s) {
         uint tx = min(uint(max(rel.x, 0.0) * float(clusterX)), clusterX - 1);
         uint ty = min(uint(max(rel.y, 0.0) * float(clusterY)), clusterY - 1);
         uint tz = sliceOf(view, -dot(view.row2, float4(s.position, 1.0)));
-        listAt = (view.base + (tz * clusterY + ty) * clusterX + tx) * clusterLights * 4;
-        localCount = buffers[pc.clusters].Load(listAt);
+        uint at = 4 + (view.base + (tz * clusterY + ty) * clusterX + tx) * clusterLights * 4;
+        uint count = buffers[pc.clusters].Load(at);
+        if (count < clusterLights) {
+            listAt = at;
+            localCount = count;
+        }
     }
     for (uint k = 0; k < header.directionalCount + localCount; ++k) {
         uint i = k < header.directionalCount ? k
@@ -478,7 +482,8 @@ float4 effectFragment(EffectOut i) : SV_Target {
 )";
 
 // Cluster light lists: one thread per cluster tests every point and spot light's sphere against the
-// cluster's view-space box and keeps the first 31 in light order. Word 0 of a list is its count.
+// cluster's view-space box. First word of the buffer counts overflowing cells; each
+// list starts with its length or clusterLights to request the all-lights fallback.
 constexpr const char* clustering = R"(
 [[vk::binding(2, 0)]] RWByteAddressBuffer buffers[];
 struct ClusterConstants { uint frame, views, clusters, view, lightCount, directionalCount, pad0, pad1; };
@@ -508,14 +513,20 @@ void clusterMain(uint3 id : SV_DispatchThreadID) {
         low = float3(min(x0 * v.lens.x * d0, x0 * v.lens.x * d1), min(y0 * v.lens.y * d0, y0 * v.lens.y * d1), -d1);
         high = float3(max(x1 * v.lens.x * d0, x1 * v.lens.x * d1), max(y1 * v.lens.y * d0, y1 * v.lens.y * d1), -d0);
     }
-    uint at = (v.base + cluster) * clusterLights * 4;
+    uint at = 4 + (v.base + cluster) * clusterLights * 4;
     uint count = 0;
-    for (uint i = pc.directionalCount; i < pc.lightCount && count < clusterLights - 1; ++i) {
+    for (uint i = pc.directionalCount; i < pc.lightCount; ++i) {
         LightData l = buffers[pc.frame].Load<LightData>(lightsOffset + i * 64);
         float4 p = float4(l.vector.xyz, 1.0);
         float3 c = float3(dot(v.row0, p), dot(v.row1, p), dot(v.row2, p));
         float3 d = c - clamp(c, low, high);
         if (dot(d, d) <= l.color.w * l.color.w) {
+            if (count == clusterLights - 1) {
+                uint previous;
+                buffers[pc.clusters].InterlockedAdd(0, 1u, previous);
+                count = clusterLights;
+                break;
+            }
             buffers[pc.clusters].Store(at + 4 + count * 4, i);
             ++count;
         }

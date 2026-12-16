@@ -87,12 +87,14 @@ struct Options {
     // Cascaded shadows for the first directional light with castShadows, fitted to the first 3D
     // view up to shadowDistance; three cascades of shadowSize pixels each.
     bool shadows = true;
-    // Point and spot lights are assigned to a 16 x 9 x 24 cluster grid per view (at most 31 per
-    // cluster); false shades every pixel with every light, as a reference.
+    // Point and spot lights use 16 x 9 x 24 clusters. Overflowing cells shade all
+    // lights in order. False forces this reference path everywhere.
     bool clusteredLights = true;
     float shadowDistance = 60;
     std::uint32_t shadowSize = 1024;
     bool measureCpu = false;
+    // Optional 4-byte TransferDestination readback. Read only after this list is submitted.
+    gpu::BufferHandle clusterOverflow{};
 };
 
 struct Stats {
