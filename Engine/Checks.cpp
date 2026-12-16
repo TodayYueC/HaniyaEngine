@@ -196,7 +196,7 @@ bool matches(const Json& actual, const Json& spec) {
 Json evaluate(const Scene& scene, const fs::path& suiteFile, const CoverageReader& readCoverage) {
     bool graphics=false;
     const auto cases = parseCases(scene,suiteFile,graphics);
-    require(!graphics || bool(readCoverage),"pixel checks require a graphics context");
+    require(!graphics || bool(readCoverage),"pixels: graphics readback service unavailable");
     auto failures = Json::array();
     std::size_t checks=0, readbacks=0;
     for (const auto& test : cases) {
@@ -210,6 +210,7 @@ Json evaluate(const Scene& scene, const fs::path& suiteFile, const CoverageReade
             }
             if (c.property=="pixels" && !measured) {
                 pixels = readCoverage(sim);
+                require(pixels.size()==sim.world().entities.size(),"invalid graphics readback: expected one count per entity");
                 measured=true;
                 ++readbacks;
             }

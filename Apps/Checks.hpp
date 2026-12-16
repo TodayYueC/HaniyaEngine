@@ -1,10 +1,9 @@
 #pragma once
-#include <filesystem>
-#include <nlohmann/json.hpp>
+#include "Engine/Checks.hpp"
 
 namespace haniya {
 nlohmann::json checkScene(const std::filesystem::path& sceneFile,
                           const std::filesystem::path& suiteFile,
-                          const char* proposal, bool save);
+                          const char* proposal, bool save, const CoverageReader& coverage = {});
 nlohmann::json checkHelp();
 }

@@ -42,11 +42,16 @@ bool frame(gpu::Device& device, gpu::Swapchain& swapchain, std::array<float, 4> 
 
 int main(int argc, char** argv) try {
     bool requireValidation = argc > 1 && std::string(argv[1]) == "--require-validation";
-    ok(platform::initialize(gputest::testLoader()));
-    ok(platform::initialize(gputest::testLoader()));  // idempotent
+    ok(platform::initialize());
+    CHECK(platform::vulkanInstanceExtensions().empty());
+    ok(platform::loadVulkan(gputest::testLoader()));
+    ok(platform::loadVulkan(gputest::testLoader()));  // idempotent
+    CHECK(gputest::codeOf(platform::loadVulkan(gputest::testLoader() + ".different")) == ErrorCode::Conflict);
     CHECK(!platform::vulkanInstanceExtensions().empty());
     CHECK(std::get<base::Error>(platform::Window::create({"bad", 0, 10})).code == ErrorCode::OutOfRange);
-    auto window = value(platform::Window::create({"HaniyaEngine G01", 320, 240, true, false}));
+    auto window = value(platform::Window::create({"HaniyaEngine G01", 320, 240, true, false, platform::WindowSurface::Vulkan}));
+    auto flags = SDL_GetWindowFlags(static_cast<SDL_Window*>(window->native()));
+    CHECK((flags & SDL_WINDOW_VULKAN) && !(flags & SDL_WINDOW_OPENGL));
     CHECK(window->pixelWidth() >= 320 && window->pixelHeight() >= 240);
 
     // Input: SDL events become engine events for the window they address.
@@ -83,6 +88,10 @@ int main(int argc, char** argv) try {
         CHECK(instance->validating());
     auto device = value(instance->createDevice());
     std::cout << "presenting on " << device->adapter().name << "\n";
+    {
+        auto ordinary = value(platform::Window::create({"plain", 64, 64, false, true}));
+        CHECK(gputest::codeOf(device->createSwapchain(*ordinary)) == ErrorCode::InvalidValue);
+    }
     {
         // A non-presenting instance refuses to build a swapchain.
         auto plain = value(gpu::Instance::create(gputest::testInstance(false)));
@@ -143,6 +152,7 @@ int main(int argc, char** argv) try {
     instance.reset();
     window.reset();
     platform::shutdown();
+    CHECK(platform::vulkanInstanceExtensions().empty());
     std::cout << "presented " << presented + after + 31 << " frames; validation " << (requireValidation ? "clean" : "not required") << "\n";
     return 0;
 } catch (const std::exception& e) {

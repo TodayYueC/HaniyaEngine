@@ -89,6 +89,8 @@ def check_headers(file, text):
             continue  # Standard library headers
         if name in external.get(label, ()) and not file.is_relative_to(public):
             continue
+        if file == gpu/"Swapchain.cpp" and name == "SDL3/SDL_video.h":
+            continue  # Validate the surface flags before creating an SDL Vulkan surface.
         candidates = [(d/name).resolve() for d in [file.parent, *readable]]
         allowed = readable if file.is_relative_to(public) else [directory, *readable]
         if not any(p.is_file() and any(p.is_relative_to(a) for a in allowed) for p in candidates):

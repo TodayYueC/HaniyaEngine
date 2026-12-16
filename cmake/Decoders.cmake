@@ -25,6 +25,9 @@ endif()
 
 add_library(haniya_decode STATIC Engine/Glb.cpp Engine/Obj.cpp Engine/AssetInspection.cpp Audio/Mixer.cpp)
 target_link_libraries(haniya_decode PUBLIC haniya_core haniya_assets PRIVATE haniya_codecs)
+add_library(haniya_modelimport STATIC Graphics/ModelImport.cpp)
+target_link_libraries(haniya_modelimport PUBLIC haniya_render PRIVATE haniya_decode)
+target_include_directories(haniya_modelimport PUBLIC ${PROJECT_SOURCE_DIR})
 
 if(BUILD_TESTING)
   foreach(suite Glb Obj)

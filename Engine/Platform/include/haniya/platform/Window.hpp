@@ -13,19 +13,24 @@ namespace haniya::platform {
 using base::Error;
 using base::Result;
 
-// Starts the video and input subsystems once per process. Safe to call again.
-// vulkanLoader: path of the Vulkan loader library; empty = the system loader. It must match
-// gpu::InstanceOptions::loader, because surfaces are created through this loader.
-std::optional<Error> initialize(const std::string& vulkanLoader = {});
+// Main thread only. Starts video and input, not audio or a graphics loader. Idempotent.
+std::optional<Error> initialize();
+// Destroy presenting instances and windows before releasing the platform.
 void shutdown();
-// Instance extensions a Vulkan surface on this platform needs. Requires initialize().
+// For a custom loader, call before creating the first Vulkan window. Must match
+// gpu::InstanceOptions::loader. An empty path selects the system loader.
+std::optional<Error> loadVulkan(const std::string& loader = {});
+// Empty until loadVulkan succeeds.
 std::vector<std::string> vulkanInstanceExtensions();
+
+enum class WindowSurface { Plain, Vulkan, OpenGL };
 
 struct WindowDesc {
     std::string title = "HaniyaEngine";
     std::uint32_t width = 1280, height = 720;
     bool resizable = true;
     bool hidden = false;
+    WindowSurface surface = WindowSurface::Plain;
 };
 
 // Key codes follow USB HID usage values (the same numbering SDL scancodes use).
@@ -45,8 +50,10 @@ struct MouseMoveEvent { float x, y, dx, dy; };
 struct MouseButtonEvent { MouseButton button; bool down; float x, y; };
 struct WheelEvent { float x, y; };
 struct FocusEvent { bool focused; };
+struct MinimizeEvent { bool minimized; };  // false on restore
+struct DisplayScaleEvent { float scale; };
 using Event = std::variant<QuitEvent, CloseEvent, ResizeEvent, KeyEvent, TextEvent, MouseMoveEvent,
-                           MouseButtonEvent, WheelEvent, FocusEvent>;
+                           MouseButtonEvent, WheelEvent, FocusEvent, MinimizeEvent, DisplayScaleEvent>;
 
 class Window {
 public:
@@ -57,6 +64,7 @@ public:
     std::uint32_t pixelWidth() const;
     std::uint32_t pixelHeight() const;
     bool minimized() const;
+    std::optional<Error> setTextInput(bool enabled);
     void setTitle(const std::string& title);
     // The SDL_Window*, for the GPU layer only. Not part of the game API.
     void* native() const noexcept;

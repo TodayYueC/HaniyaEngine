@@ -1,7 +1,9 @@
 #include <haniya/platform/Window.hpp>
 
 #include <SDL3/SDL.h>
+#if HANIYA_RENDER_VULKAN
 #include <SDL3/SDL_vulkan.h>
+#endif
 
 #include <algorithm>
 #include <iterator>
@@ -10,7 +12,9 @@
 
 namespace haniya::platform {
 namespace {
+constexpr SDL_InitFlags subsystems = SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD;
 bool started = false;
+std::optional<std::string> loadedVulkan;
 // Events read from SDL but addressed to another window wait here until that window polls.
 std::map<SDL_WindowID, std::deque<Event>>& pending() {
     static std::map<SDL_WindowID, std::deque<Event>> queue;
@@ -30,6 +34,13 @@ std::optional<std::pair<SDL_WindowID, Event>> translate(const SDL_Event& e) {
                                                               static_cast<std::uint32_t>(e.window.data2)}}};
     case SDL_EVENT_WINDOW_FOCUS_GAINED: return std::pair{e.window.windowID, Event{FocusEvent{true}}};
     case SDL_EVENT_WINDOW_FOCUS_LOST: return std::pair{e.window.windowID, Event{FocusEvent{false}}};
+    case SDL_EVENT_WINDOW_MINIMIZED:
+    case SDL_EVENT_WINDOW_RESTORED:
+        return std::pair{e.window.windowID, Event{MinimizeEvent{e.type == SDL_EVENT_WINDOW_MINIMIZED}}};
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+        if (auto* window = SDL_GetWindowFromID(e.window.windowID))
+            return std::pair{e.window.windowID, Event{DisplayScaleEvent{SDL_GetWindowDisplayScale(window)}}};
+        return std::nullopt;
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         return std::pair{e.key.windowID, Event{KeyEvent{static_cast<Key>(e.key.scancode),
@@ -48,35 +59,57 @@ std::optional<std::pair<SDL_WindowID, Event>> translate(const SDL_Event& e) {
 }
 }
 
-std::optional<Error> initialize(const std::string& vulkanLoader) {
+std::optional<Error> initialize() {
     if (started)
         return std::nullopt;
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD))
-        return failure("SDL_Init");
-    if (!SDL_Vulkan_LoadLibrary(vulkanLoader.empty() ? nullptr : vulkanLoader.c_str())) {
-        auto error = failure("Vulkan loader");
-        SDL_Quit();
-        return error;
-    }
+    if (!SDL_InitSubSystem(subsystems))
+        return failure("SDL_InitSubSystem");
     started = true;
     return std::nullopt;
+}
+
+std::optional<Error> loadVulkan(const std::string& loader) {
+    if (!started)
+        return Error{base::ErrorCode::InvalidValue, "platform", "platform::initialize was not called"};
+#if HANIYA_RENDER_VULKAN
+    if (loadedVulkan && *loadedVulkan != loader)
+        return Error{base::ErrorCode::Conflict, "platform.loader", "a different Vulkan loader is already active"};
+    if (!loadedVulkan) {
+        if (!SDL_Vulkan_LoadLibrary(loader.empty() ? nullptr : loader.c_str()))
+            return failure("Vulkan loader");
+        loadedVulkan = loader;
+    }
+    return std::nullopt;
+#else
+    (void)loader;
+    return Error{base::ErrorCode::Unsupported, "platform.loader", "Vulkan support is disabled"};
+#endif
 }
 
 void shutdown() {
     if (!started)
         return;
     pending().clear();
-    SDL_Vulkan_UnloadLibrary();
-    SDL_Quit();
+#if HANIYA_RENDER_VULKAN
+    if (loadedVulkan) {
+        SDL_Vulkan_UnloadLibrary();
+        loadedVulkan.reset();
+    }
+#endif
+    SDL_QuitSubSystem(subsystems);
     started = false;
 }
 
 std::vector<std::string> vulkanInstanceExtensions() {
     std::vector<std::string> names;
+#if HANIYA_RENDER_VULKAN
+    if (!loadedVulkan)
+        return names;
     Uint32 count = 0;
     if (const char* const* list = SDL_Vulkan_GetInstanceExtensions(&count))
         for (Uint32 i = 0; i < count; ++i)
             names.emplace_back(list[i]);
+#endif
     return names;
 }
 
@@ -99,7 +132,22 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
         return Error{base::ErrorCode::InvalidValue, "platform", "platform::initialize was not called"};
     if (desc.width == 0 || desc.height == 0 || desc.width > 16384 || desc.height > 16384)
         return Error{base::ErrorCode::OutOfRange, "window.size", "window size must be 1..16384 pixels"};
-    SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    switch (desc.surface) {
+    case WindowSurface::Plain: break;
+    case WindowSurface::Vulkan:
+        if (!loadedVulkan) {
+            if (auto error = loadVulkan())
+                return *error;
+        }
+        flags |= SDL_WINDOW_VULKAN;
+        break;
+    case WindowSurface::OpenGL:
+        flags |= SDL_WINDOW_OPENGL;
+        break;
+    default:
+        return Error{base::ErrorCode::InvalidValue, "window.surface", "unknown window surface"};
+    }
     if (desc.resizable)
         flags |= SDL_WINDOW_RESIZABLE;
     if (desc.hidden)
@@ -126,7 +174,8 @@ std::vector<Event> Window::poll() {
                 queue.push_back(QuitEvent{});
             continue;
         }
-        pending()[item->first].push_back(std::move(item->second));
+        if (auto it = pending().find(item->first); it != pending().end())
+            it->second.push_back(std::move(item->second));
     }
     std::vector<Event> out;
     auto& mine = pending()[impl_->id];
@@ -148,6 +197,12 @@ std::uint32_t Window::pixelHeight() const {
 }
 
 bool Window::minimized() const { return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_MINIMIZED) != 0; }
+
+std::optional<Error> Window::setTextInput(bool enabled) {
+    if (enabled ? SDL_StartTextInput(impl_->window) : SDL_StopTextInput(impl_->window))
+        return std::nullopt;
+    return failure(enabled ? "SDL_StartTextInput" : "SDL_StopTextInput");
+}
 
 void Window::setTitle(const std::string& title) { SDL_SetWindowTitle(impl_->window, title.c_str()); }
 

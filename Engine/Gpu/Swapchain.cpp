@@ -4,6 +4,7 @@
 
 #include <haniya/platform/Window.hpp>
 
+#include <SDL3/SDL_video.h>
 #include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
@@ -137,6 +138,8 @@ Swapchain::Impl::~Impl() {
 Result<std::unique_ptr<Swapchain>> Device::createSwapchain(platform::Window& window, bool vsync) {
     if (!impl_->instance->presentation)
         return Error{ErrorCode::InvalidValue, "swapchain", "the instance was created without presentation"};
+    if (!(SDL_GetWindowFlags(static_cast<SDL_Window*>(window.native())) & SDL_WINDOW_VULKAN))
+        return Error{ErrorCode::InvalidValue, "swapchain", "a Vulkan window is required"};
     auto& vki = impl_->instance->vki;
     auto impl = std::make_unique<Swapchain::Impl>();
     impl->device = impl_.get();

@@ -1,10 +1,10 @@
 #pragma once
+#include "ViewportSize.hpp"
 #include "Engine/Simulation.hpp"
 #include "Graphics/Viewport.hpp"
 #include <stdexcept>
 
 namespace haniya {
-inline constexpr int width = 960, height = 540;
 struct Window {
     explicit Window(const char* title, bool hidden = false, int w = width, int h = height, bool resize = false) {
         SetTraceLogLevel(LOG_NONE);

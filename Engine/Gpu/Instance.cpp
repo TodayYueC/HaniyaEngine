@@ -276,6 +276,10 @@ Diagnostics Instance::diagnostics() const {
 }
 
 Result<std::unique_ptr<Instance>> Instance::create(const InstanceOptions& options) {
+    if (options.presentation) {
+        if (auto error = platform::loadVulkan(options.loader))
+            return *error;
+    }
     if (!options.loader.empty()) {
 #if defined(_WIN32)
         void* library = LoadLibraryA(options.loader.c_str());
@@ -323,8 +327,7 @@ Result<std::unique_ptr<Instance>> Instance::create(const InstanceOptions& option
     if (options.presentation) {
         auto surface = platform::vulkanInstanceExtensions();
         if (surface.empty())
-            return Error{ErrorCode::GpuUnavailable, "gpu.surface",
-                         "no Vulkan surface extensions; call platform::initialize before creating a presenting instance"};
+            return Error{ErrorCode::GpuUnavailable, "gpu.surface", "SDL reported no Vulkan surface extensions"};
         for (auto& name : surface) {
             if (!hasExtension(available, name.c_str()))
                 return Error{ErrorCode::GpuUnavailable, "gpu.surface", "the Vulkan driver lacks " + name};

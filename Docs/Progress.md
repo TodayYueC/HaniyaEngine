@@ -6,7 +6,9 @@
 
 按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，G01、G02、G03 已完成，G04 测量完成，性能未达标，暂缓 G05。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
-- **阶段 G 进行中**：[G04-D2/D3](StageG.md) 资产检查与打包已脱离 raylib，下一步 D4 验证统一 CLI，补齐逐格式对照。`cmake/Decoders.cmake` 固定 stb、cgltf、dr_libs 及校验和，兼容实现共享编解码器。`game_package` 同时构建 `player` 和 `assetpack`，单独构建 Player 不再构建工具。回退点 `e0f9a90`。
+- **阶段 G 进行中**：[G04-D4/D5](StageG.md) `haniya_operations` 和 CLI 共用无设备检查、提案、回放，桌面入口注入像素服务。SDL 视频事件、窗口用途和 Vulkan loader 分开。下一步 D6 按产品拆分构建、单后端基准。回退点 `42ff1d8`。
+  - Windows Release，`ctest --test-dir build-gd2-tools -C Release -j 4 --output-on-failure` 49/49，`build-gd2-vk` 57/57。`python Tests/OfflineCommand.py build-gd2-tools/Release/haniya.exe build-gd2-gl/Release/haniya.exe` 比较状态、提案和错误；五个示例的 `assets` JSON 与 D1 旧工具逐项一致。双关闭安装目录两个程序均通过 NoOpenGL。Platform 覆盖无 loader、多窗、中文输入、焦点和 DPI 事件；Window 验证真实呈现及普通窗口拒绝交换链。
+- **G04-D2/D3** 资产检查与打包已脱离 raylib。`cmake/Decoders.cmake` 固定 stb、cgltf、dr_libs 及校验和，兼容实现共享编解码器。`game_package` 同时构建 `player` 和 `assetpack`，单独构建 Player 不再构建工具。回退点 `e0f9a90`。
   - 双关新目录 `build-gd2-tools` Release 34/34，安装 `--component Tools` 后 `Tests/NoOpenGL.py` 检查通过；请求 Game 明确失败。`python Tests/AssetPack.py build-gd2-tools/install/assetpack.exe build-gd1-gl/Release/assetpack.exe` 比较 Valley、空场景引用和摘要，覆盖失败回滚；原工具生成的 `legacy-valley.zip` 经 `Tools/Export.py verify` 通过。GL 单独构建 `game_package` 并安装 Game 通过；图形 Export 测试还需完整桌面构建。
   - 整数 PCM WAV 已从 raylib 移到现有 RIFF 检查路径。新旧实现均通过 `Tests/Audio.py` 的 8/16/24/32 位样本与截断对照。
 - **G04-D1 构建与测试基线**：[复测命令与快照格式](Contracts/Dependencies.md)。Windows MSVC Release，独立目录 `build-gd1-{base,tools,gl,vk,dual}`，桌面组开启图形测试。基础 11/11、双关 31/31、GL 55/55、Vulkan 36/38、双后端 60/62。关 GL 时缺 `assetpack`、`haniya`、`player`、`HaniyaEngineDesktop` 和原 25 项测试，双关不等于已交付工具。快照与执行记录见各目录 `inventory.json`、`results.xml`。Linux 与无 GL 安装包未验证。

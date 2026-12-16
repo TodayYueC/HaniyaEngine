@@ -21,13 +21,6 @@ LEGACY = {
 }
 DISPLAY = set("Feedback FrameRender RotatedPicking Panels Culling Graphics".split())
 PRODUCTS = {"assetpack", "haniya", "player", "HaniyaEngineDesktop"}
-# Only the old paths through these specific edges are allowed, not arbitrary paths
-# to the same endpoints. In particular player -> assetpack is NOT a link.
-EXCEPTIONS = {
-    "haniya_operations": {"haniya_graphics", "haniya_audio"},
-    "haniya_graphics": {"raylib"},
-    "haniya_audio": {"raylib"},
-}
 
 
 def require(kind, expected, actual):
@@ -48,15 +41,16 @@ def paths(graph, start):
                 yield path + [dep]
 
 
-def guard(graph, legacy):
-    for start in ("assetpack", "haniya_operations", "haniya_assets_cli", "haniya_assets"):
+def guard(graph, desktop):
+    roots = {"assetpack", "haniya_operations", "haniya_assets_cli", "haniya_assets", "haniya_decode"}
+    if not desktop:
+        roots.add("haniya")
+    for start in roots:
         for path in [[start], *paths(graph, start)]:
             src = path[-1]
             for dst in graph.get(src, []):
-                if legacy and dst in EXCEPTIONS.get(src, ()):
-                    continue
                 if dst not in {"haniya_base", "haniya_assets", "haniya_core", "haniya_lua",
-                               "haniya_decode", "haniya_codecs", "nlohmann_json::nlohmann_json", "m"}:
+                               "haniya_operations", "haniya_decode", "haniya_codecs", "nlohmann_json::nlohmann_json", "m"}:
                     raise ValueError("unexpected offline link: " + " -> ".join(path + [dst]))
 
 
@@ -103,12 +97,13 @@ def snapshot(build, config):
     required = set("haniya_base haniya_assets haniya_assets_cli haniya_render haniya_world haniya_systems".split())
     if not base:
         expected.update(COMMON.split())
-        expected.update({"Glb", "Obj", "AssetPack"})
-        required.update({"assetpack", "haniya_decode", "haniya_codecs"})
+        expected.update({"Glb", "Obj", "AssetPack", "Street", "V1Game", "V1Compatibility", "Audio", "Models", "Textures"})
+        expected.update(set(LEGACY["operations"].split()) - {"Feedback"})
+        required.update({"assetpack", "haniya_decode", "haniya_codecs", "haniya_operations", "haniya"})
         require("install components", {"Tools"}, components)
         required.update("haniya_core haniya_gameapi haniya_document haniya_v1next".split())
         if not gl:
-            expected.add("NoOpenGL")
+            expected.update({"NoOpenGL", "OfflineCommand"})
     if vk:
         require("install components", {"Editor"}, components)
         required.update("haniya_gpu haniya_platform haniya_renderer haniya_text haniya_shaders".split())
@@ -135,8 +130,8 @@ def snapshot(build, config):
 
 if __name__ == "__main__":
     for fn, args in [(require, ("targets", PRODUCTS, PRODUCTS - {"player"})),
-                     (guard, ({"assetpack": ["haniya_audio", "haniya_core"],
-                               "haniya_audio": ["raylib"], "haniya_core": ["raylib"]}, True))]:
+                     (guard, ({"assetpack": ["haniya_decode"], "haniya_decode": ["raylib"]}, True)),
+                     (guard, ({"haniya_operations": ["haniya_graphics"]}, True))]:
         try:
             fn(*args)
         except ValueError:

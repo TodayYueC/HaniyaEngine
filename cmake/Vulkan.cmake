@@ -12,9 +12,6 @@ FetchContent_Declare(vma
   URL https://codeload.github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/tar.gz/refs/tags/v3.5.0
   URL_HASH SHA256=c5f3db848fca9cb9726b41f256cc3007773321fa92a86d1e0902e66474e8a9e3
   SOURCE_SUBDIR unused)
-FetchContent_Declare(sdl3
-  URL https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.22
-  URL_HASH SHA256=57f2e10625fcc9190e3393d1c28dc9162e86c72414c50fff679d3e3c3519c349)
 if(WIN32)
   FetchContent_Declare(slang
     URL https://github.com/shader-slang/slang/releases/download/v2026.24.1/slang-2026.24.1-windows-x86_64.zip
@@ -26,19 +23,7 @@ else()
     URL_HASH SHA256=1363fee47ee95a0b6041504fea1d8a89d83d96f546a38a53fe4584bd77a912c9
     SOURCE_SUBDIR unused)
 endif()
-set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-set(SDL_STATIC ON CACHE BOOL "" FORCE)
-set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
-set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
-# The Vulkan renderer needs no OpenGL; SDL's renderer, GPU API and camera are not used.
-foreach(off SDL_OPENGL SDL_OPENGLES SDL_RENDER SDL_GPU SDL_CAMERA SDL_AUDIO)
-  set(${off} OFF CACHE BOOL "" FORCE)
-endforeach()
-FetchContent_MakeAvailable(vulkan_headers volk vma sdl3 slang)
-
-add_library(haniya_platform STATIC Engine/Platform/Window.cpp)
-target_include_directories(haniya_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Platform/include")
-target_link_libraries(haniya_platform PUBLIC haniya_base PRIVATE SDL3::SDL3-static)
+FetchContent_MakeAvailable(vulkan_headers volk vma slang)
 
 add_library(haniya_gpu STATIC Engine/Gpu/Instance.cpp Engine/Gpu/Device.cpp Engine/Gpu/Commands.cpp Engine/Gpu/Swapchain.cpp
   Engine/Gpu/Vma.cpp "${volk_SOURCE_DIR}/volk.c")
@@ -104,7 +89,7 @@ if(HANIYA_PROFILE)
   install(FILES "${tracy_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME tracy.txt COMPONENT Editor)
 endif()
 
-foreach(leaf haniya_platform haniya_gpu haniya_shaders haniya_renderer)
+foreach(leaf haniya_gpu haniya_shaders haniya_renderer)
   if(MSVC)
     target_compile_options(${leaf} PRIVATE /W4 /permissive- /utf-8)
   else()
