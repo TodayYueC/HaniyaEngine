@@ -71,7 +71,7 @@ private:
 struct Options {
     bool threeD = true, canvas = true;
     std::vector<std::string> effects;  // Post effects in order; applied to 3D before the canvas.
-    render::Color clear{.05f, .07f, .1f, 1};
+    render::Color clear = render::defaultClear;
     render::Vec3 ambient{.25f, .25f, .28f};
 };
 

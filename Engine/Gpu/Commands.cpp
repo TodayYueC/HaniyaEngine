@@ -1042,7 +1042,7 @@ Result<QueueValue> Device::Impl::uploadTexture(TextureObject& t, std::span<const
     if (w) {
         if (x0 >= width || y0 >= height || w > width - x0 || h > height - y0)
             return Error{ErrorCode::OutOfRange, where, "patch exceeds texture dimensions"};
-        if (t.layout == VK_IMAGE_LAYOUT_UNDEFINED || pixels.size() > ring.size / 4)
+        if (t.layout == VK_IMAGE_LAYOUT_UNDEFINED || pixels.size() > ring.size / 2)
             return Error{ErrorCode::Unsupported, where, "patch requires an initialized texture and a single upload piece"};
         width = w;
         height = h;
@@ -1055,7 +1055,9 @@ Result<QueueValue> Device::Impl::uploadTexture(TextureObject& t, std::span<const
     if (row > ring.size)
         return Error{ErrorCode::OutOfRange, where, "a row is larger than the upload ring"};
     std::uint8_t slot = slotOf[static_cast<int>(Queue::Transfer)];
-    std::uint32_t rowsPerPiece = static_cast<std::uint32_t>(std::max<std::uint64_t>(1, (ring.size / 4) / row));
+    // A patch is atomic. Reserve up to half the ring for it, keeping the default
+    // 8 MiB patch capacity even on the smaller ring. Full mips still stream in quarters.
+    const auto rowsPerPiece = w ? height : static_cast<std::uint32_t>(std::max<std::uint64_t>(1, (ring.size / 4) / row));
     VkCommandBuffer transitioned = VK_NULL_HANDLE;
     for (std::uint32_t y = 0; y < height;) {
         std::uint32_t rows = std::min(rowsPerPiece, height - y);

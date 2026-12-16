@@ -24,7 +24,7 @@ struct Vulkan final : Backend {
     bool stages, reference;
     std::vector<g::StageTime> intervals;
     Vulkan(int id, bool profile, bool supersample, Lighting mode)
-        : device(take(instance->createDevice(g::DeviceOptions{unsigned(id), 32ull << 20, {}, true, profile}))), objects(*device),
+        : device(take(instance->createDevice(g::DeviceOptions{.adapter = unsigned(id), .timing = true, .stageTiming = profile}))), objects(*device),
           renderer(*device, objects, resources, *shaders), lighting(mode), stages(profile), reference(supersample) {
         const auto scale = reference ? 2u : 1u;
         target = take(

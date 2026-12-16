@@ -27,6 +27,10 @@ struct Color {
     bool operator==(const Color&) const = default;
 };
 
+// Express the default background in exact display codes. Half-way values
+// such as 0.1 * 255 can round differently on UNORM attachments.
+inline constexpr Color defaultClear{13.f / 255, 18.f / 255, 25.f / 255, 1};
+
 // Generational handle; a released or rolled-back resource never resolves again.
 template<class Tag>
 struct Handle {

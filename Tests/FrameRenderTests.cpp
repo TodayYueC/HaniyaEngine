@@ -449,7 +449,8 @@ void transparencyAndTextures(Gpu& gpu) {
     r::TextureData t;
     t.width = t.height = 2;
     t.filter = r::Filter::Nearest;
-    t.pixels = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    // The opaque board must replace RGB even where the texture stores fractional alpha.
+    t.pixels = {255, 0, 0, 128, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
     auto txn = s.resources.begin();
     const auto texture = value(txn.texture(t, "checker"));
     ok(txn.commit());
@@ -465,6 +466,7 @@ void transparencyAndTextures(Gpu& gpu) {
     Picture p(gpu.target);
     const auto [gx, gy] = pixel(eye, 0, 0, 1);
     const auto mixed = p.at(gx, gy);
+    CHECK(mixed.a == 255);
     CHECK(mixed.r > 100 && mixed.r < 160 && mixed.b > 100 && mixed.b < 160 && mixed.g < 5);
     const auto [hx, hy] = pixel(eye, 1, 0, -1);
     CHECK(is(p.at(hx, hy), 255, 0, 0));

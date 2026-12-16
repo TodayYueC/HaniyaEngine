@@ -112,6 +112,7 @@ struct CullConstants {
 };
 constexpr std::uint32_t cullGroup = 256;
 static_assert(sizeof(Vertex) == 48 && sizeof(Instance) == 176 && sizeof(MaterialGpu) == 80);
+static_assert(offsetof(Header, cascade) == 48 && sizeof(CascadeGpu) == 80);
 static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 288 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
 
 constexpr std::uint32_t noTexture = 0xffffffffu;

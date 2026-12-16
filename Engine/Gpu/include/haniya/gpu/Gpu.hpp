@@ -279,7 +279,7 @@ class Swapchain;
 
 struct DeviceOptions {
     std::optional<std::uint32_t> adapter;    // empty = first usable discrete, then integrated, then any
-    std::uint64_t uploadRing = 32ull << 20;  // bytes of the persistently mapped upload ring
+    std::uint64_t uploadRing = 16ull << 20;  // bytes of the persistently mapped upload ring
     std::vector<std::byte> pipelineCache;    // from Device::pipelineCache; invalid data is ignored
     bool timing = false;                     // GPU timestamps around every graphics/compute submission
     bool stageTiming = false;                // also collect up to 64 markers per command list

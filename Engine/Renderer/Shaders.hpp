@@ -76,7 +76,7 @@ struct FrameHeader {
     float4 ambient;
     uint lightCount, shadowLight, cascades, shadowSize;
     uint directionalCount, pad0, pad1, pad2;  // directional lights come first
-    CascadeData cascade[3];
+    // Three 80-byte cascade records follow this 48-byte header.
 };
 
 // What a material shades. albedo already holds base colour * tint * vertex colour * texture.
@@ -118,7 +118,7 @@ float shadowFactor(FrameHeader header, float3 position, float3 normal) {
     if (pc.hasShadowMap == 0)
         return 1.0;
     for (uint c = 0; c < header.cascades; ++c) {
-        CascadeData cd = header.cascade[c];
+        CascadeData cd = buffers[pc.frame].Load<CascadeData>(48 + c * 80);
         float4 p = float4(position + normal * cd.info.x * 1.5, 1.0);
         float3 clip = float3(dot(cd.row0, p), dot(cd.row1, p), dot(cd.row2, p));
         if (abs(clip.x) > 0.97 || abs(clip.y) > 0.97 || clip.z < 0.0 || clip.z > 1.0)
@@ -126,9 +126,10 @@ float shadowFactor(FrameHeader header, float3 position, float3 normal) {
         float size = float(header.shadowSize);
         int2 base = int2(floor(float2((clip.x * 0.5 + 0.5 + float(c)) * size, (0.5 - clip.y * 0.5) * size)));
         float lit = 0.0;
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx) {
-                float stored = textures[NonUniformResourceIndex(pc.shadowMap)].Load(int3(base + int2(dx, dy), 0)).r;
+        // The atlas descriptor is constant across the draw. Only texel coordinates vary.
+        [unroll] for (int dy = -1; dy <= 1; ++dy)
+            [unroll] for (int dx = -1; dx <= 1; ++dx) {
+                float stored = textures[pc.shadowMap].Load(int3(base + int2(dx, dy), 0)).r;
                 lit += clip.z <= stored + 1e-4 ? 1.0 : 0.0;
             }
         return lit / 9.0;
@@ -172,11 +173,11 @@ float3 standardLighting(Surface s) {
         LightData light = buffers[pc.frame].Load<LightData>(lightsOffset + i * 64);
         float3 l;
         float3 radiance = lightRadiance(light, s.position, l);
-        if (i == header.shadowLight)
-            radiance *= shadowFactor(header, s.position, n);
         float nl = dot(n, l);
         if (nl <= 0.0)
             continue;
+        if (i == header.shadowLight)
+            radiance *= shadowFactor(header, s.position, n);
         float3 h = normalize(l + v);
         float nh = saturate(dot(n, h));
         float a2 = alpha * alpha;

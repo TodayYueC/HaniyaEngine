@@ -961,6 +961,16 @@ void smallRing(Instance& instance, std::uint32_t index) {
     auto data = value(device->read(out));
     CHECK(std::memcmp(data.data(), words.data(), data.size()) == 0);
     CHECK(device->stats().ringSize == (1u << 20) && device->stats().uploadedBytes == words.size() * 4);
+    auto atlas = value(device->createTexture({512, 512, Format::RGBA8Unorm, Sampled | CopyDestination | CopySource, "patch limit"}));
+    std::vector<std::uint8_t> image(512 * 512 * 4);
+    value(device->upload(atlas, bytes(image)));
+    std::vector<std::uint8_t> patch(512 * 256 * 4, 137);
+    value(device->uploadRegion(atlas, 0, 128, 512, 256, bytes(patch)));
+    std::copy(patch.begin(), patch.end(), image.begin() + 512 * 128 * 4);
+    patch.resize(512 * 257 * 4);
+    CHECK(codeOf(device->uploadRegion(atlas, 0, 0, 512, 257, bytes(patch))) == ErrorCode::Unsupported);
+    CHECK(value(device->read(atlas)) == image);
+    ok(device->destroy(atlas));
     std::cout << "  small ring: 3 MiB through a 1 MiB ring\n";
 }
 

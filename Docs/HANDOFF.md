@@ -1,9 +1,13 @@
 # HaniyaEngine 交接 · 2026-12-16
 
-main。G03 文字与兼容性修复已交付。GitHub Native #49737916336 四项通过，Ubuntu 61/61。Linux CI 使用 mesa-vulkan-drivers；后处理同像素直接读取，偏移保持线性过滤。
+main，起点 `08a9dea`。G04-D1–D6、P1–P5 和 G05-A–E 已有实现，覆盖范围见 [Progress](Progress.md)。[G05-F](StageG.md) 仍受 P6 性能、画质、拾取和退出演示约束。保留旧默认，不能用单后端测试数替代功能验收。
 
-**G04 已完成测量，暂缓 G05。** [完整报告与复测命令](Contracts/RenderBenchmark.md)。Windows Release 主采样 36 组、21,846 帧，另有两块 GPU 各 4 个场景 × 3 轮阶段时间戳。引擎改动包括网格版本范围缓存、GL 相邻画布合批及距离场文字、可选 GPU 阶段计时和绘制统计。双后端 build-doc-audit 61/61，关闭 OpenGL 的 build-vk 37/37。复测使用 cmake --build <目录> --config Release 和 ctest --test-dir <目录> -C Release -j 4 --output-on-failure。
+本机 Windows，Vulkan 0 为 RTX 4070 SUPER，1 为 Intel UHD 770。GL 实测 RTX，不能替代 Intel GL。Debian 是 WSL 1。双后端 Release 在 build-doc-audit，Bistro 用其 scene 目录，Python 设置 PYTHONPATH=build-doc-audit/g04-py。保留 g04-full、g04-pack、niagara、g04-measurements.zip。不要用 bistro 的 AVIF 试验数据。其他机器的 build-gp6 等只见于报告。
 
-本机 build-doc-audit 下 niagara 是 Bistro 数据源，scene 是预处理结果，g04-full 与 g04-pack 是原始数据，g04-measurements.zip 为数值归档。g04-py 为 FLIP 库，复测设置 PYTHONPATH 指向它。bistro 是试验过的 AVIF 转换，几何偏移不匹配，勿用于正式测量。资产和生成文件不提交。Docs/Need.md 为接手时已有未跟踪需求，保留原状。C02 在 stash 中，含 Engine/Import 未跟踪文件，使用 git stash show -u 检查，G05 后恢复。
+本轮 build-g6-uhd 使用改动前 G6Baseline.exe。build-g6-intel 为新版本，Intel 12 轮预算全部通过，16 个采样点新旧 Vulkan 的 RGBA、ID 和来源一致。单实例和提前深度实验已撤销。保留按需读取阴影级联、16 MiB 上传环、GL 混合和背景修正。命令、数据与失败像素见 [RenderBenchmark](Contracts/RenderBenchmark.md)。
 
-下一步执行[阶段 G 计划](StageG.md) G04-D1。先拆产品与后端依赖，首个独立交付是两后端关闭仍可检查并打包资产。双后端 61 项与关 GL 37 项仅共有 36 项。D6 后再解决 S3、S1、S4。规划已更新，代码尚未实施。回到 D-003 比较候选与同画质基线，保持原预算和 3 轮测法。未测原生 Linux 性能、Intel GL、动态 2D 光照和无 GL 发行包。G05 仍未获性能数据支持。
+下一步先用 `python Tools/RenderPairs.py build-doc-audit/Release/RenderTrial.exe build-doc-audit/scene build-next --adapter 0 --require-exact` 重现。build-g6-check/S*-picks.json 已记录首个错位。先查 S3 水平边界与像素中心，再查 S2 深度与遮罩、S1 第 60 帧。保留原版对照，不能把同 ID 来源一致视为拾取通过。待补 Intel GL、AMD S2 同画质对照、原生 Linux 硬件、完整退出演示和回退演练。G05-F 单独决策。
+
+最终 Windows Release 回归 build-doc-audit（含 SDL GL）77/77，build-vk（关 GL，开 Player 和 Editor）73/73，日志各自 g6-release-test.log。两者均开启图形测试及 Vulkan 校验。python Tests/RenderPairEvidence.py 3/3。build-g6-strict 按预期报告 S1 第 60 帧拾取不一致。测试覆盖发行包和回放，尚未串联完整退出演示。
+
+接手时 AGENTS.md 已修改，保留用户改动。C02 在 stash@{0}，含未跟踪 Engine/Import，阶段 G 验收后用 git stash show -u 核对再迁入。不得把构建产物、外部资产或这两项带入 G 提交。

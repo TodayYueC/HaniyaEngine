@@ -4,6 +4,8 @@
 
 ## 重构起点与本地验证
 
+- **P6 · Windows UHD 770**。按需读取阴影级联，缩小默认上传环，四场景 17,430 帧、12 轮全部通过预算。S1 GPU P99 从约 30.7 降到 11.6 ms，S2 设备本地峰值从 460.05 降到 444.05 MiB。修正 GL 的透明混合、不透明写入及背景量化，RTX 共同子集 S2 起点仍有 91 个拾取 ID 不同。详见[数据和复现](Contracts/RenderBenchmark.md)。Intel GL、AMD 的 S2 同画质复选、原生 Linux 硬件与完整退出演示仍缺证据，G05-F 暂不切换。
+
 - **本轮 S2 优化收尾**：紧凑顶点、16/32 位索引、内置无光照变体和配对附件诊断已实现。[实测与复现命令](Contracts/RenderBenchmark.md)。优化前后 Vulkan 起点一致；跨后端颜色、ID 仍有差异，最新六轮 AMD GPU P50 中位数 Vulkan 9.83 ms、GL 8.40 ms。阶段 G 仍在进行，未切默认，未恢复 C02。
 
 - **P6 跨后端诊断**：`Tools/RenderPairs.py ... --adapter 0 --scenes 2 --attachments` 在正式计时外采集 GL/Vulkan 的颜色和 ID。`build-gp6-cross` 第 0/8/60/119 帧分别有 65/62/65/214 个 ID 不同，起点 8765 个 RGB 差异中仅 41 个同时存在 ID 差异。后续分别定位遮挡深度与同一物体的采样、混合，不将同后端全量/增量一致误报成跨后端等价。

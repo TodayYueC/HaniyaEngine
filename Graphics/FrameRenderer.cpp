@@ -20,6 +20,13 @@ using render::DrawItem;
 using render::Frame;
 using render::Vec3;
 
+::Color clearBytes(render::Color color) {
+    auto byte = [](float v) {
+        return static_cast<unsigned char>(std::lround(std::clamp(v, 0.f, 1.f) * 255));
+    };
+    return {byte(color.r), byte(color.g), byte(color.b), byte(color.a)};
+}
+
 constexpr const char* vertexShader = R"(#version 330
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
@@ -598,6 +605,8 @@ struct Renderer::Impl {
     // Leaves rlgl as raylib expects it: no depth test, depth writes and culling on, full target.
     static Status restore(Status status) {
         rlDrawRenderBatchActive();
+        rlEnableColorBlend();
+        rlSetBlendMode(RL_BLEND_ALPHA);
         rlDisableScissorTest();
         rlEnableDepthMask();
         rlDisableDepthTest();
@@ -608,12 +617,19 @@ struct Renderer::Impl {
         return (item.layers & view.lens.layers) && (!ids || item.pick);
     }
     Status pass(const Frame& frame, int w, int h, const Options& options, bool ids, bool canvas, Stats& stats) {
+        if (!ids) {
+            // Straight-alpha source-over: RGB is weighted by opacity, alpha already is opacity.
+            rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA,
+                                      RL_FUNC_ADD, RL_FUNC_ADD);
+            rlSetBlendMode(RL_BLEND_CUSTOM_SEPARATE);
+        }
         for (const auto& view : frame.views) {
             viewport(view.lens, w, h);
+            bool blending = canvas && !ids;
+            if (!blending) rlDisableColorBlend();
             if (!canvas) {
-                const auto clear = ids ? render::Color{0, 0, 0, 0} : options.clear;
-                rlClearColor(static_cast<unsigned char>(clear.r * 255), static_cast<unsigned char>(clear.g * 255),
-                             static_cast<unsigned char>(clear.b * 255), static_cast<unsigned char>(clear.a * 255));
+                const auto clear = clearBytes(ids ? render::Color{0, 0, 0, 0} : options.clear);
+                rlClearColor(clear.r, clear.g, clear.b, clear.a);
                 rlClearScreenBuffers();
             }
             camera(view, w, h);
@@ -635,7 +651,11 @@ struct Renderer::Impl {
                 if (!group.empty() && !same)
                     if (auto error = flush()) return error;
                 // Blended surfaces test depth but do not write it, after every opaque surface.
-                if (blended && !ids && !canvas) rlDisableDepthMask();
+                if (blended && !ids && !blending) {
+                    rlEnableColorBlend();
+                    rlDisableDepthMask();
+                    blending = true;
+                }
                 group.push_back(&item);
                 if (blended && !canvas) return flush();
                 return {};
@@ -680,8 +700,7 @@ Result<Stats> Renderer::draw(const Frame& frame, ::RenderTexture& target, const 
     auto& first = post ? impl_->scene : target;
     if (post) impl_->ensure(impl_->scene, w, h);
     BeginTextureMode(first);
-    ClearBackground({static_cast<unsigned char>(options.clear.r * 255), static_cast<unsigned char>(options.clear.g * 255),
-                     static_cast<unsigned char>(options.clear.b * 255), static_cast<unsigned char>(options.clear.a * 255)});
+    ClearBackground(clearBytes(options.clear));
     Status status;
     if (options.threeD) status = impl_->pass(frame, w, h, options, false, false, stats);
     EndTextureMode();

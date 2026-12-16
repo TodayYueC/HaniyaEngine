@@ -127,6 +127,7 @@ void pixels() {
     place(-1, glass, {0,0,1,.5f});
     renderer.draw(*value(extract(world, resources, 1)), resources);
     expect(.5f,.5f, 128,0,128);
+    CHECK(renderer.pixel(window->pixelWidth() / 2, window->pixelHeight() / 2)[3] == 255);
     world.find<Lens>(camera)->orthographic = false;
     renderer.draw(*value(extract(world, resources, 2)), resources);
     expect(.5f,.5f, 128,0,128);

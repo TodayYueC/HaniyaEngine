@@ -86,7 +86,7 @@ struct Options {
     // is left out and reported as `effect.<name>`. With effects the 3D image is drawn into a
     // 16-bit float target first.
     std::vector<std::string> effects;
-    render::Color clear{.05f, .07f, .1f, 1};
+    render::Color clear = render::defaultClear;
     render::Vec3 ambient{.25f, .25f, .28f};
     // Cascaded shadows for the first directional light with castShadows, fitted to the first 3D
     // view up to shadowDistance; three cascades of shadowSize pixels each.

@@ -281,7 +281,7 @@ struct Renderer::Impl final : Device {
         srgb = program.uniform("srgb");
         cutoff = program.uniform("cutoff");
         glDisable(GL_FRAMEBUFFER_SRGB);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glDepthFunc(GL_LEQUAL);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         check(glStatus("GL setup"));
@@ -430,7 +430,7 @@ struct Renderer::Impl final : Device {
         if (!window.pixelWidth() || !window.pixelHeight()) throw std::runtime_error("GL drawable is empty");
         check(cache.prepare(frame));
         lights(frame);
-        glClearColor(.05f, .07f, .1f, 1);
+        glClearColor(defaultClear.r, defaultClear.g, defaultClear.b, defaultClear.a);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glEnable(GL_SCISSOR_TEST);
         glEnable(GL_DEPTH_TEST);
