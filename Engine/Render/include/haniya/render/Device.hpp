@@ -19,6 +19,8 @@ public:
 
 struct DeviceStats {
     std::size_t live{}, inFlight{}, created{}, destroyed{};
+    // Lifetime prepare lookups (per draw item and listed texture), including failed uploads.
+    std::size_t cacheHits{}, cacheMisses{};
 };
 
 class DeviceCache {
@@ -30,7 +32,8 @@ public:
 
     // Uploads mesh versions the frame needs and marks them used by it. A failed upload leaves
     // nothing new behind and the frame is not marked in flight.
-    Status prepare(const Frame& frame);
+    // Optional wall time spent inside backend uploads, not GPU completion time.
+    Status prepare(const Frame& frame, double* uploadMs = nullptr);
     // The object for a mesh version or a texture, or 0 if it is not uploaded.
     std::uint64_t object(MeshHandle mesh, std::uint64_t version) const;
     std::uint64_t object(TextureHandle texture) const;
@@ -52,6 +55,7 @@ private:
     std::map<Key, Entry> entries_;
     std::set<std::uint64_t> inFlight_;
     std::size_t created_{}, destroyed_{};
+    std::size_t cacheHits_{}, cacheMisses_{};
     bool closed_{};
 };
 }

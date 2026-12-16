@@ -3,6 +3,7 @@
 // the resources, so renderers never read mutable state and an old frame can finish while the
 // world and resources move on. Picking resolves to the original instance even after batching.
 #include <haniya/render/Components.hpp>
+#include <cstddef>
 #include <memory>
 
 namespace haniya::render {
@@ -96,9 +97,17 @@ struct Frame {
     std::vector<Hit> pickAll(std::size_t view, float x, float y, float aspect) const;
 };
 
+struct ExtractionStats {
+    double transformsMs{};  // World::updateTransforms only.
+    double sortMs{};  // Handle, view and draw item sorting, excluding batching.
+    std::size_t rebuiltItems{};  // Draw items built, one per emitted submesh range.
+};
+
 // Reads transforms (updating the cache), instances, lights and lenses. Instances whose mesh or
 // materials are no longer live are skipped and listed, never fatal.
-Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& resources, std::uint64_t frame);
+// Resets stats on entry. Without stats, extraction does not read the clock.
+Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& resources, std::uint64_t frame,
+                                             ExtractionStats* stats = nullptr);
 
 // Whether a hit from an older frame still names the same object now. A destroyed entity, a
 // reused slot, a removed instance or a replaced mesh returns frame.expired.

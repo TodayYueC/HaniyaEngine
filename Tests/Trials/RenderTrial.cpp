@@ -55,6 +55,7 @@ struct Scene {
     std::vector<r::MaterialHandle> materials;
     std::vector<std::pair<r::EntityHandle, int>> props;
     std::size_t cursor = 0;
+    double readMs = 0;
 
     Scene(int scene, const Path &path) : kind(scene) {
         check(r::install(world));
@@ -212,8 +213,10 @@ struct Scene {
         d.width = spec.at(0);
         d.height = spec.at(1);
         d.srgb = spec.at(2);
+        const auto start = Clock::now();
         stream.seekg(spec.at(3).get<std::streamoff>());
         readArray(stream, d.pixels, std::size_t(d.width) * d.height * 4);
+        readMs += ms(Clock::now() - start);
         return d;
     }
     r::MaterialData surface(int id, const std::vector<r::TextureHandle> &handles) {
@@ -327,7 +330,8 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
     csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv.open(output);
     csv << "frame,phase,simulation_ms,stream_ms,extract_ms,prepare_ms,record_ms,submit_ms,wait_ms,gpu_ms,total_ms,draws,dispatches,"
-           "input_triangles,device_bytes,uploaded_bytes,objects\n";
+           "input_triangles,device_bytes,uploaded_bytes,objects,cpu_ms,transforms_ms,sort_ms,read_ms,decode_ms,upload_ms,"
+           "rebuilt_items,cache_hits,cache_misses,allocations,resident_ms,views_ms,commands_ms,rebuilt_instances,ring_bytes\n";
     std::ofstream stages;
     if (profile) {
         stages.exceptions(std::ios::failbit | std::ios::badbit);
@@ -346,6 +350,9 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
         if (phase >= 1)
             break;
         Sample s;
+        scene.readMs = 0;
+        const auto before = cache.stats();
+        const auto allocations = allocationCount();
         auto bytes = backend.bytes();
         auto a = Clock::now();
         scene.step(phase);
@@ -353,20 +360,34 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
         if (kind == 4 && i >= 0 && i % 3 == 0)
             scene.reload();
         auto c = Clock::now();
-        auto frame = take(r::extract(scene.world, scene.resources, std::uint64_t(i + 6)));
+        r::ExtractionStats extraction;
+        auto frame = take(r::extract(scene.world, scene.resources, std::uint64_t(i + 6), &extraction));
         if (!frame->skipped.empty() || frame->items.empty())
             throw std::runtime_error("incomplete frame");
         auto d = Clock::now();
-        check(cache.prepare(*frame));
+        double uploadMs;
+        check(cache.prepare(*frame, &uploadMs));
         auto e = Clock::now();
         backend.draw(*frame, s);
         cache.complete(frame->key.frame, scene.resources);
         auto end = Clock::now();
+        const auto allocated = allocationCount() - allocations;
+        const auto after = cache.stats();
         if (!s.draws || !std::isfinite(s.gpu) || s.gpu <= 0)
             throw std::runtime_error("missing GPU work");
         csv << i << ',' << phase << ',' << ms(b - a) << ',' << ms(c - b) << ',' << ms(d - c) << ',' << ms(e - d) << ',' << s.record
             << ',' << s.submit << ',' << s.wait << ',' << s.gpu << ',' << ms(end - a) << ',' << s.draws << ',' << s.dispatches << ','
-            << s.triangles << ',' << s.allocated << ',' << backend.bytes() - bytes << ',' << cache.stats().live << '\n';
+            << s.triangles << ',';
+        if (s.detailed) csv << s.allocated << ',' << backend.bytes() - bytes;
+        else csv << ',';
+        // Bistro input is predecoded RGBA; leave decode_ms empty, not a fictitious zero.
+        csv << ',' << after.live << ',' << ms(e - a) + s.record + s.submit << ',' << extraction.transformsMs << ','
+            << extraction.sortMs << ',' << scene.readMs << ",," << uploadMs << ',' << extraction.rebuiltItems << ','
+            << after.cacheHits - before.cacheHits << ',' << after.cacheMisses - before.cacheMisses << ',' << allocated << ',';
+        if (s.detailed)
+            csv << s.resident << ',' << s.views << ',' << s.commands << ',' << s.rebuiltInstances << ',' << s.ringUsed;
+        else csv << ",,,,";
+        csv << '\n';
         if (profile)
             backend.writeStages(stages, i);
         if (i == -1) {

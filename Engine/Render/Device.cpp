@@ -1,9 +1,12 @@
 #include <haniya/render/Device.hpp>
 #include <algorithm>
+#include <chrono>
 #include <vector>
 
 namespace haniya::render {
-Status DeviceCache::prepare(const Frame& frame) {
+Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
+    using Clock = std::chrono::steady_clock;
+    if (uploadMs) *uploadMs = 0;
     if (closed_) return Error{ErrorCode::Locked, "device", "the device cache was shut down"};
     if (inFlight_.contains(frame.key.frame))
         return Error{ErrorCode::Conflict, "device", "frame " + std::to_string(frame.key.frame) + " is already in flight"};
@@ -17,8 +20,14 @@ Status DeviceCache::prepare(const Frame& frame) {
     };
     auto ensure = [&](const Key& key, auto&& upload) -> Status {
         used.push_back(key);
-        if (entries_.contains(key)) return {};
+        if (entries_.contains(key)) {
+            ++cacheHits_;
+            return {};
+        }
+        ++cacheMisses_;
+        const auto start = uploadMs ? Clock::now() : Clock::time_point{};
         auto object = upload();
+        if (uploadMs) *uploadMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         if (auto* error = std::get_if<Error>(&object)) return *error;
         entries_[key] = {std::get<std::uint64_t>(object), frame.key.frame};
         uploaded.push_back(key);
@@ -82,5 +91,7 @@ void DeviceCache::shutdown() {
     closed_ = true;
 }
 
-DeviceStats DeviceCache::stats() const { return {entries_.size(), inFlight_.size(), created_, destroyed_}; }
+DeviceStats DeviceCache::stats() const {
+    return {entries_.size(), inFlight_.size(), created_, destroyed_, cacheHits_, cacheMisses_};
+}
 }

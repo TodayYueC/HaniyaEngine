@@ -3,7 +3,7 @@ if(NOT HANIYA_RENDER_VULKAN AND NOT HANIYA_RENDER_OPENGL)
   return()
 endif()
 
-add_executable(RenderTrial EXCLUDE_FROM_ALL Tests/Trials/RenderTrial.cpp)
+add_executable(RenderTrial EXCLUDE_FROM_ALL Tests/Trials/RenderTrial.cpp Tests/Trials/TrialAllocations.cpp)
 target_link_libraries(RenderTrial PRIVATE haniya_text haniya_decode nlohmann_json::nlohmann_json)
 target_compile_definitions(RenderTrial PRIVATE
   "HANIYA_FONT_SANS=\"${HANIYA_FONT_SANS}\""

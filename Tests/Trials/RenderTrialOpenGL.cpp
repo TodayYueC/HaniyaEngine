@@ -15,6 +15,7 @@ struct Window {
         if (!IsWindowReady() || !glGetQueryObjectui64v)
             throw std::runtime_error("OpenGL timer unavailable");
         std::cout << glGetString(GL_RENDERER) << std::endl;
+        std::cout << "driver=" << glGetString(GL_VERSION) << " vendor=" << glGetString(GL_VENDOR) << std::endl;
     }
     ~Window() { CloseWindow(); }
 };

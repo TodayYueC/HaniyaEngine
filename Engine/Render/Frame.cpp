@@ -1,5 +1,6 @@
 #include <haniya/render/Frame.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -150,11 +151,20 @@ Result<Hit> Frame::pick(std::size_t view, float x, float y, float aspect) const 
     return std::move(hits.front());
 }
 
-Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& resources, std::uint64_t frameNumber) {
+Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& resources, std::uint64_t frameNumber,
+                                             ExtractionStats* stats) {
+    if (stats) *stats = {};
     if (world.locked()) return Error{ErrorCode::Locked, "frame", "extract between steps, not while the world is borrowed"};
     for (auto name : {"core.MeshInstance", "core.Light", "core.Lens"})
         if (!world.hasComponentName(name)) return Error{ErrorCode::MissingComponent, "frame", std::string(name) + " is not installed"};
+    using Clock = std::chrono::steady_clock;
+    const auto start = [&] { return stats ? Clock::now() : Clock::time_point{}; };
+    const auto elapsedMs = [](Clock::time_point since) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - since).count();
+    };
+    const auto transformsStart = start();
     world.updateTransforms();
+    if (stats) stats->transformsMs = elapsedMs(transformsStart);
     auto frame = std::make_shared<Frame>();
     frame->key = {world.id(), frameNumber, 0};
     auto affine = [&](EntityHandle h) -> std::optional<Affine> {
@@ -165,7 +175,9 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
     auto sorted = [&](const char* name) {
         std::vector<EntityHandle> handles;
         for (auto h : world.pool(*world.typeNamed(name))->handles()) handles.push_back(h);
+        const auto handlesStart = start();
         std::sort(handles.begin(), handles.end(), [](EntityHandle a, EntityHandle b) { return a.slot < b.slot; });
+        if (stats) stats->sortMs += elapsedMs(handlesStart);
         return handles;
     };
     for (auto h : sorted("core.Lens")) {
@@ -173,8 +185,10 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
         if (!m) continue;
         frame->views.push_back({h, *m, *world.find<Lens>(h)});
     }
+    const auto viewsStart = start();
     std::stable_sort(frame->views.begin(), frame->views.end(),
                      [](const ViewItem& a, const ViewItem& b) { return a.lens.order < b.lens.order; });
+    if (stats) stats->sortMs += elapsedMs(viewsStart);
     for (auto h : sorted("core.Light")) {
         const auto m = affine(h);
         if (!m) continue;
@@ -253,6 +267,7 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
     auto batchKey = [](const DrawItem& i) {
         return std::tuple{i.materialIndex, i.mesh.slot, i.mesh.generation, i.meshVersion, i.first, i.count};
     };
+    const auto itemsStart = start();
     std::sort(opaque.begin(), opaque.end(), [&](const DrawItem& a, const DrawItem& b) {
         return std::tuple_cat(batchKey(a), std::tuple{a.entity.slot}) < std::tuple_cat(batchKey(b), std::tuple{b.entity.slot});
     });
@@ -269,6 +284,7 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
     std::stable_sort(canvas.begin(), canvas.end(), [](const DrawItem& a, const DrawItem& b) {
         return std::tuple{a.layer, a.order, a.entity.slot, a.slot} < std::tuple{b.layer, b.order, b.entity.slot, b.slot};
     });
+    if (stats) stats->sortMs += elapsedMs(itemsStart);
     frame->blendedBegin = std::uint32_t(opaque.size());
     frame->canvasBegin = std::uint32_t(opaque.size() + blended.size());
     if (!frame->canvasBegin) {
@@ -289,6 +305,7 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
                 frame->batches.back().end = i + 1;
         }
     }
+    if (stats) stats->rebuiltItems = frame->items.size();
     return std::shared_ptr<const Frame>(std::move(frame));
 }
 

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -680,6 +681,7 @@ struct Renderer::Impl {
         next.resize(slotCount);
         for (std::size_t i = 0; i < frame.items.size(); ++i)
             next[itemSlots[i]] = instanceOf(frame.items[i]);
+        stats.rebuiltInstances = frame.items.size();
 
         if (!scene || slotCount > sceneCapacity) {
             const std::uint32_t capacity = std::max({64u, slotCount, sceneCapacity * 2});
@@ -826,8 +828,20 @@ struct Renderer::Impl {
                     textures.push_back(t);
                 }
         }
+        // View preparation and command recording interleave. Each split ends one interval
+        // and starts the next at the same instant.
+        using Clock = std::chrono::steady_clock;
+        auto phaseStart = options.measureCpu ? Clock::now() : Clock::time_point{};
+        auto finishPhase = [&](double& ms) {
+            if (options.measureCpu) {
+                const auto now = Clock::now();
+                ms += std::chrono::duration<double, std::milli>(now - phaseStart).count();
+                phaseStart = now;
+            }
+        };
         // The resident scene: one instance slot per item, updated by copies recorded in this list.
         HANIYA_TRY(itemSlots, updateScene(frame, list, stats));
+        finishPhase(stats.residentMs);
         list.timestamp("resident");
 
         // What each view draws: records (instance slots) in draw order, grouped into batches that
@@ -1037,6 +1051,7 @@ struct Renderer::Impl {
                              slotOf(args), slotOf(batches), count, static_cast<std::uint32_t>(w.batches.size()), 0, 0});
         }
         if (!culls.empty()) {
+            finishPhase(stats.viewsMs);
             list.timestamp("prepare");
             HANIYA_TRY(cullPasses, cullPipelines());
             for (int phase = 0; phase < 3; ++phase) {
@@ -1055,6 +1070,7 @@ struct Renderer::Impl {
                 list.barrier();
             }
             list.timestamp("cull");
+            finishPhase(stats.commandsMs);
         }
 
         // Clustered lighting: one view record per camera, and its cluster light lists built on the GPU.
@@ -1092,6 +1108,7 @@ struct Renderer::Impl {
         if (clustered) {
             HANIYA_TRY(views, transient(bytesOf(viewData), viewData.size() * sizeof(ViewGpu), gpu::Storage, "frame views"));
             HANIYA_TRY(lists, transient({}, std::uint64_t{clustersPerView} * clusterLights * 4 * viewData.size(), gpu::Storage, "cluster lights"));
+            finishPhase(stats.viewsMs);
             HANIYA_TRY(clusterPass, clusterPipeline());
             viewsSlot = slotOf(views);
             list.setPipeline(clusterPass);
@@ -1104,6 +1121,8 @@ struct Renderer::Impl {
             list.barrier();
             clusterSlot = slotOf(lists);
             list.timestamp("cluster");
+        } else {
+            finishPhase(stats.viewsMs);
         }
 
         // Effects that exist run on the 3D image; missing ones are reported and left out.
@@ -1257,6 +1276,7 @@ struct Renderer::Impl {
         if (auto* error = std::get_if<Error>(&ran))
             return *error;
         stats.passes = std::get<std::vector<std::string>>(std::move(ran));
+        finishPhase(stats.commandsMs);
         return stats;
     }
 };

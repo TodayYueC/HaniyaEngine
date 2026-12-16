@@ -6,6 +6,10 @@
 
 本机设备是 AMD Radeon(TM) Graphics 和 RTX 4070 SUPER；不得当作上一轮 UHD 770。GL 使用系统实际选定的设备。固定序列用于定位与差分，不替代 60 秒巡游或缺失的硬件。计时与校验层分开运行。
 
+`RenderTrials.py` 另接受 `--fixed`、`--repeats`，默认仍为旧协议。各输出目录的 `environment.json` 记录工作区状态、提交、构建与输入摘要；逐轮日志首行是实际设备，接着是驱动。`RenderReport.py 目录 --timings-only` 可独立汇总子集到 `timings.json`，不代表图像等价。空 CSV 字段在报告中为 null。
+
+逐帧 `cpu_ms` 包含模拟、同步流送、提取、准备、录制和提交。`transforms_ms` 和 `sort_ms` 属于提取；`read_ms` 计原始 RGBA 读取和分配（预处理已解码，所以 `decode_ms` 为空）；`upload_ms` 只计设备上传接口耗时，属于准备。`resident_ms`、`views_ms` 和 `commands_ms` 属于 Vulkan 录制，不含此前的材质准备等开销，不能再累加进总帧。`allocations` 是测量线程 C++ new 次数，不含驱动、malloc 和其他线程；`ring_bytes` 为提交前上传环占用，峰值为这些样本的最大值。重建数分别计生成的 DrawItem 和准备的实例记录；命中与未命中按缓存查询次数统计。
+
 ## G04 四场景测前约定
 
 2026-12-16，Windows Release，960×540 离屏，单帧在途，计入模拟、流送、提取、资源准备、录制、提交和等待。以实时交互 30 Hz 为 S1–S3 目标（每轮 P99 ≤ 33.33 ms），S4 允许一次流送跨两帧（66.67 ms）。超过两倍中位数另计。先测 OpenGL，再测两个 Vulkan 设备，各三轮。S1 每轮按墙钟巡游 60 秒，其他场景固定 120 帧，另保留 5 帧预热。OpenGL 只支持前四盏灯且无级联阴影；不把功能差异当作同画质胜负。

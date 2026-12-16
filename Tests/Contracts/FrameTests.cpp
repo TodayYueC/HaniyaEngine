@@ -118,7 +118,10 @@ void batching() {
     const auto expired = resolve(hit, f.world, f.resources);
     CHECK(expired && expired->code == ErrorCode::Expired && expired->message.find("material slot") != std::string::npos);
     // Same world, same output.
-    auto third = value(extract(f.world, f.resources, 3));
+    ExtractionStats stats{-1, -1, 999};
+    auto third = value(extract(f.world, f.resources, 3, &stats));
+    CHECK(stats.transformsMs >= 0 && stats.sortMs >= 0 && stats.rebuiltItems == third->items.size());
+    CHECK(value(third->pick(0, x, y, 1)).pick == again.pick);
     CHECK(third->items.size() == second->items.size());
     for (std::size_t i = 0; i < third->items.size(); ++i) CHECK(third->items[i].entity == second->items[i].entity);
 }
@@ -204,6 +207,7 @@ void devices() {
     auto first = value(extract(f.world, f.resources, 1));
     ok(cache.prepare(*first));
     CHECK(cache.stats().live == 1 && device.alive.size() == 1);
+    CHECK(cache.stats().cacheHits == 99 && cache.stats().cacheMisses == 1);
     const auto v1 = first->items[0].meshVersion;
     const auto oldObject = cache.object(f.window, v1);
     // Reload the window mesh while frame 1 is still being drawn.
@@ -218,6 +222,7 @@ void devices() {
     auto second = value(extract(f.world, f.resources, 2));
     ok(cache.prepare(*second));
     CHECK(device.alive.size() == 2 && cache.object(f.window, v2) != oldObject);
+    CHECK(cache.stats().cacheHits == 198 && cache.stats().cacheMisses == 2);
     // Frame 1 still holds the old geometry and can finish.
     CHECK(first->items[0].data->positions[1].x == .5f && second->items[0].data->positions[1].x == .6f);
     cache.complete(2, f.resources);
@@ -235,9 +240,11 @@ void devices() {
     auto third = value(extract(f.world, f.resources, 3));
     device.fail = true;
     CHECK(cache.prepare(*third)->code == ErrorCode::Exhausted && cache.stats().inFlight == 0 && device.alive.size() == 1);
+    CHECK(cache.stats().cacheMisses == 3);
     device.fail = false;
     ok(cache.prepare(*third));
     CHECK(cache.prepare(*third)->code == ErrorCode::Conflict);
+    CHECK(cache.stats().cacheMisses == 4);
     // Releasing a mesh in use keeps its object until the frame finishes.
     ok(f.world.remove<MeshInstance>(f.camera));
     ok(f.resources.release(extra));
@@ -283,7 +290,9 @@ void conflicts() {
 void misuse() {
     World world;
     Resources resources;
-    CHECK(std::get<Error>(extract(world, resources, 1)).code == ErrorCode::MissingComponent);
+    ExtractionStats stats{1, 2, 3};
+    CHECK(std::get<Error>(extract(world, resources, 1, &stats)).code == ErrorCode::MissingComponent);
+    CHECK(stats.transformsMs == 0 && stats.sortMs == 0 && stats.rebuiltItems == 0);
     ok(install(world));
     auto empty = value(extract(world, resources, 1));
     CHECK(empty->items.empty() && empty->views.empty());

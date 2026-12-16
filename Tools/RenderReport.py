@@ -70,12 +70,27 @@ def summarize(path, kind):
     for field in rows[0]:
         if field in ("frame", "phase"):
             continue
+        if all(r[field] == "" for r in rows):
+            run[field] = None
+            continue
         values = [float(r[field]) for r in rows]
         if not all(math.isfinite(x) and x >= 0 for x in values):
             raise ValueError(f"{path}: invalid {field}")
         run[field] = distribution(values) if field.endswith("_ms") else max(values)
     run["within_budget"] = run["total_ms"]["p99"] <= (66.67 if kind == 4 else 33.33)
+    if "cpu_ms" in run:
+        cpu, gpu, heap = [(14, 17, 96), (5, 28, 448), (17, 13, 96), (14, 33, 512)][kind-1]
+        run["budget_checks"] = {
+            "total": run["within_budget"], "cpu": run["cpu_ms"]["p99"] <= cpu,
+            "gpu": run["gpu_ms"]["p99"] <= gpu,
+            "heap": None if run["device_bytes"] is None else run["device_bytes"] <= heap * 1048576,
+        }
     if kind == 4:
+        totals = [float(r["total_ms"]) for r in rows]
+        median = statistics.median(totals)
+        run["hitches"] = sum(t > 2 * median for t in totals)
+        if "budget_checks" in run:
+            run["budget_checks"]["hitches"] = run["hitches"] <= 1
         run["reload_ms"] = distribution([float(r["total_ms"]) for r in rows if int(r["frame"]) % 3 == 0])
         run["steady_ms"] = distribution([float(r["total_ms"]) for r in rows if int(r["frame"]) % 3])
     return run
@@ -110,7 +125,17 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("--probe", nargs=2, type=Path, metavar=("EXE", "SCENE"))
     parser.add_argument("--adapters", nargs="+", default=["0", "1"])
+    parser.add_argument("--timings-only", action="store_true", help="Summarize available CSV runs without claiming image parity")
     args = parser.parse_args()
     if args.probe:
         probe(args.root, *args.probe, args.adapters)
-    report(args.root, args.adapters)
+    if args.timings_only:
+        samples = sorted(args.root.glob("S[1-4]-*-*.csv"))
+        if not samples:
+            parser.error("no frame CSVs found")
+        runs = {path.stem: summarize(path, int(path.name[1])) for path in samples}
+        (args.root / "timings.json").write_text(json.dumps(runs, indent=2, allow_nan=False), encoding="utf-8")
+        for name, run in runs.items():
+            print(name, round(run["total_ms"]["p99"], 3), run.get("budget_checks"))
+    else:
+        report(args.root, args.adapters)

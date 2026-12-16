@@ -91,6 +91,7 @@ struct Options {
     bool clusteredLights = true;
     float shadowDistance = 60;
     std::uint32_t shadowSize = 1024;
+    bool measureCpu = false;
 };
 
 struct Stats {
@@ -103,6 +104,12 @@ struct Stats {
     // not compiled. The picture stays complete; callers show these names.
     std::vector<std::string> fallbacks;
     std::vector<std::string> passes;  // render graph passes that ran, in order
+    // Disjoint CPU wall times (zero unless measureCpu). Excludes target, mesh and material
+    // preparation before updateScene, local teardown on return and submission.
+    double residentMs{};  // updateScene, including recording scene copies
+    double viewsMs{};     // view/shadow batches, lighting data and transient buffer setup
+    double commandsMs{};  // cull/cluster dispatch recording, pipeline setup and render graph
+    std::size_t rebuiltInstances{};  // CPU instance records built, including unchanged ones
 };
 
 class Renderer {

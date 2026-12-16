@@ -26,6 +26,8 @@ struct Vulkan final : Backend {
         target = take(
             device->createTexture({width * scale, height * scale, g::Format::RGBA8Unorm, g::RenderTarget | g::CopySource, "G04"}));
         std::cout << device->adapter().name << std::endl;
+        std::cout << "driver=" << device->adapter().driver << " vendor=" << device->adapter().vendor
+                  << " device=" << device->adapter().device << std::endl;
     }
     ~Vulkan() override { (void)device->destroy(target); }
     r::DeviceCache &cache() override { return resources; }
@@ -34,17 +36,20 @@ struct Vulkan final : Backend {
         const auto a = Clock::now();
         auto list = device->commands();
         rr::Options options;
+        options.measureCpu = true;
         options.clusteredLights = !reference;
         auto stats = take(renderer.draw(frame, list, target, options));
         if (!stats.fallbacks.empty())
             throw std::runtime_error("Vulkan shader fallback");
         const auto b = Clock::now();
+        s.ringUsed = device->stats().ringUsed;
+        const auto submitStart = Clock::now();
         auto ticket = take(device->submit(std::move(list)));
         const auto c = Clock::now();
         check(device->wait(ticket));
         const auto d = Clock::now();
         s.record = ms(b - a);
-        s.submit = ms(c - b);
+        s.submit = ms(c - submitStart);
         s.wait = ms(d - c);
         s.gpu = take(device->gpuTime(ticket));
         if (stages)
@@ -52,6 +57,11 @@ struct Vulkan final : Backend {
         s.draws = stats.drawCalls;
         s.dispatches = stats.dispatches;
         s.triangles = stats.inputTriangles;
+        s.detailed = true;
+        s.resident = stats.residentMs;
+        s.views = stats.viewsMs;
+        s.commands = stats.commandsMs;
+        s.rebuiltInstances = stats.rebuiltInstances;
         for (auto heap : device->memory())
             if (heap.deviceLocal)
                 s.allocated += heap.allocated;

@@ -27,10 +27,15 @@ inline double ms(Clock::duration d) {
     return std::chrono::duration<double, std::milli>(d).count();
 }
 
+std::size_t allocationCount() noexcept;
+
 struct Sample {
     double record{}, submit{}, wait{}, gpu{};
     std::size_t draws{}, dispatches{}, triangles{};
-    std::uint64_t allocated{};
+    bool detailed{};
+    double resident{}, views{}, commands{};
+    std::size_t rebuiltInstances{};
+    std::uint64_t allocated{}, ringUsed{};
 };
 
 struct Backend {
