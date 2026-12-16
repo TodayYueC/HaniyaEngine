@@ -154,12 +154,14 @@ void motion() {
     std::vector<EntityHandle> trains;
     for (int i = 0; i < 1000; ++i) trains.push_back(s.place({float(i) * 3, 0, 0}));
     auto original = d.next(s, trains.size());
-    d.next(s, 0);
+    CHECK(d.next(s, 0)->items.data() == original->items.data());
     ok(s.world.setTransform(s.camera, Transform{{3, 0, 10}}));
-    CHECK(value(d.next(s, 0)->pick(0, 0, 0, 1)).entity == trains[1]);
+    auto cameraOnly = d.next(s, 0);
+    CHECK(cameraOnly->items.data() == original->items.data());
+    CHECK(value(cameraOnly->pick(0, 0, 0, 1)).entity == trains[1]);
     for (std::size_t i = 0; i < trains.size(); i += 2)
         ok(s.world.setTransform(trains[i], Transform{{float(i) * 3, 2, 0}}));
-    d.next(s, 500);
+    CHECK(d.next(s, 500)->items.data() != original->items.data());
     d.next(s, 0);
     for (std::size_t i = 0; i < trains.size(); ++i)
         ok(s.world.setTransform(trains[i], Transform{{float(i) * 3, 4, 0}}));
@@ -243,6 +245,7 @@ void identities() {
     CHECK(alternate->items[0].data == other.resources.share(other.mesh));
     CHECK(alternate->items[0].data != first->items[0].data);
     const auto hit = value(first->pick(0, 0, 0, 1));
+    CHECK(resolve(hit,s.world,other.resources)->code == ErrorCode::Expired);
     CHECK(value(d.next(other)->pick(0, .6f, 0, 1)).entity == foreign);
     auto expired = resolve(hit, other.world, other.resources);
     CHECK(expired && expired->code == ErrorCode::Expired);
@@ -258,6 +261,29 @@ void identities() {
     CHECK(expired && expired->code == ErrorCode::Expired);
     ok(s.world.destroy(replacement));
     CHECK(d.next(s)->items.empty());
+}
+
+void materialReload() {
+    Scene s;
+    Differential d;
+    const auto a = s.place(), b = s.place({2,0,0}), c = s.place({4,0,0});
+    s.world.find<MeshInstance>(c)->materials[0] = s.glass;
+    auto original = d.next(s,3);
+    auto tx = s.resources.begin();
+    const auto replacement = value(tx.material({}, "new"));
+    ok(tx.commit());
+    d.next(s,0); // unrelated publication
+    s.world.find<MeshInstance>(a)->materials[0] = replacement;
+    s.world.find<MeshInstance>(b)->materials[0] = replacement;
+    ok(s.resources.release(s.solid));
+    auto updated = d.next(s,2);
+    CHECK(updated->materialNames.front() == "new" && original->materialNames.front() == "solid");
+    s.world.find<MeshInstance>(a)->materials[0] = s.glass;
+    d.next(s,1); // split a binding
+    s.world.find<MeshInstance>(b)->materials[0] = s.glass;
+    CHECK(d.next(s,1)->materials.size() == 1); // merge
+    ok(s.resources.release(s.glass));
+    CHECK(d.next(s)->skipped.size() == 3);
 }
 
 void rangesAndReload() {
@@ -304,6 +330,7 @@ int main() {
         orderingAndWrites();
         hierarchy();
         identities();
+        materialReload();
         rangesAndReload();
     } catch (const std::exception& error) {
         std::cerr << error.what() << "\n";

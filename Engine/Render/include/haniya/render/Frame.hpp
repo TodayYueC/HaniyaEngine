@@ -49,6 +49,27 @@ struct DrawItem {
     std::uint32_t part{};  // Submesh ordinal; multiple ranges may share a material slot.
 };
 
+// Camera-only frames share the immutable draw array. Only the extractor can
+// request writable storage; it detaches before changing an earlier snapshot.
+class DrawItems {
+public:
+    using value_type = DrawItem;
+    using const_iterator = std::vector<DrawItem>::const_iterator;
+    const_iterator begin() const noexcept { return data_->begin(); }
+    const_iterator end() const noexcept { return data_->end(); }
+    std::size_t size() const noexcept { return data_->size(); }
+    bool empty() const noexcept { return data_->empty(); }
+    const DrawItem* data() const noexcept { return data_->data(); }
+    const DrawItem& operator[](std::size_t index) const noexcept { return (*data_)[index]; }
+    const DrawItem& at(std::size_t index) const { return data_->at(index); }
+    const DrawItem& front() const { return data_->front(); }
+    const DrawItem& back() const { return data_->back(); }
+
+private:
+    friend struct FrameWriter;
+    std::shared_ptr<std::vector<DrawItem>> data_ = std::make_shared<std::vector<DrawItem>>();
+};
+
 // Items [begin, end) share mesh, version, range and material and can be drawn instanced.
 struct Batch {
     std::uint32_t begin{}, end{};
@@ -61,6 +82,7 @@ struct Skipped {
 
 struct Hit {
     FrameKey frame;
+    std::uint64_t store{};
     std::uint32_t pick{};
     EntityHandle entity;
     MeshHandle mesh;
@@ -94,7 +116,7 @@ struct Frame {
     std::vector<std::pair<TextureHandle, std::shared_ptr<const TextureData>>> textures;
     // Opaque and masked 3D items first, grouped by batch; blended 3D items back to front from
     // the first view; canvas items last by layer, order and slot. Pick ids index this order.
-    std::vector<DrawItem> items;
+    DrawItems items;
     std::vector<Batch> batches;
     std::uint32_t blendedBegin{}, canvasBegin{};
     std::vector<Skipped> skipped;  // Instances that could not be drawn, with the reason.

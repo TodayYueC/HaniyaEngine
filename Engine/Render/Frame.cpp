@@ -9,6 +9,14 @@
 #include <tuple>
 
 namespace haniya::render {
+struct FrameWriter {
+    static std::vector<DrawItem>& items(Frame& frame) {
+        auto& p = frame.items.data_;
+        if (p.use_count() != 1) p = std::make_shared<std::vector<DrawItem>>(*p);
+        return *p;
+    }
+};
+
 namespace {
 using world::Transform;
 
@@ -111,6 +119,7 @@ std::optional<Hit> hitItem(const Frame& frame, const DrawItem& item, const Ray& 
     if (!std::isfinite(best)) return {};
     Hit hit;
     hit.frame = frame.key;
+    hit.store = frame.store;
     hit.pick = item.pick;
     hit.entity = item.entity;
     hit.mesh = item.mesh;
@@ -163,8 +172,9 @@ auto batchKey(const DrawItem& i) {
 }
 
 void assignPicksAndBatches(Frame& frame) {
-    for (std::uint32_t i = 0; i < frame.items.size(); ++i) {
-        auto& item = frame.items[i];
+    auto& items = FrameWriter::items(frame);
+    for (std::uint32_t i = 0; i < items.size(); ++i) {
+        auto& item = items[i];
         item.pick = item.pickable ? i + 1 : 0;
         if (i >= frame.blendedBegin) continue;
         if (frame.batches.empty() || batchKey(frame.items[frame.batches.back().begin]) != batchKey(item))
@@ -228,17 +238,25 @@ void reorder(std::vector<DrawItem>& items, std::uint32_t first, std::uint32_t la
 
 // The resource stamp guards submesh validity. Recheck every entity and published component
 // field: structural edits can preserve pool size and writes through pointers have no stamp.
-bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources& resources, ExtractionStats* stats) {
+bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources& resources, ExtractionStats* stats,
+                  bool verifyResources) {
+    if (verifyResources) {
+        for (std::size_t i = 0; i < old.meshes.size(); ++i)
+            if (resources.version(old.meshes[i].first) != old.meshSources[i].version) return false;
+    }
     bool canvasChanged = false, materialsChanged = false, opacityChanged = false;
     bool compatible = true;
     const auto eye = [](const Frame& f) { return f.views.empty() ? Vec3{} : f.views.front().world.origin; };
     bool blendChanged = eye(frame) != eye(old);
     std::size_t rebuilt = 0;
-    frame.items.reserve(old.items.size());
-    for (const auto& prior : old.items) {
+    frame.items = old.items;
+    std::vector<DrawItem>* edits = nullptr;
+    for (std::size_t i = 0; i < old.items.size(); ++i) {
+        const auto& prior = old.items[i];
         const auto* source = world.find<MeshInstance>(prior.entity);
         if (!source || source->mesh != prior.mesh) return false;
         const bool rebind = source->materials[prior.slot] != prior.material;
+        if (verifyResources && !rebind && !resources.material(prior.material)) return false;
         const auto* m = world.cachedTransform(prior.entity);
         if (!m) return false;
         const auto* canvas = world.find<Canvas>(prior.entity);
@@ -246,9 +264,10 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         const bool moved = *m != prior.world;
         const bool order = canvas && (canvas->layer != prior.layer || canvas->order != prior.order);
         const bool style = source->tint != prior.tint || source->params != prior.params;
-        auto& item = frame.items.emplace_back(prior);
         if (!moved && !order && !style && !rebind && source->pickable == prior.pickable &&
             source->layers == prior.layers && source->castShadows == prior.castShadows) continue;
+        if (!edits) edits = &FrameWriter::items(frame);
+        auto& item = (*edits)[i];
         compatible &= source->pickable == prior.pickable && source->layers == prior.layers &&
                       source->castShadows == prior.castShadows &&
                       (m->determinant() < 0) == (prior.world.determinant() < 0);
@@ -273,8 +292,8 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         item.layers = source->layers;
         item.castShadows = source->castShadows;
         item.pickable = source->pickable;
-        item.pick = item.pickable ? std::uint32_t(frame.items.size()) : 0;
-        frame.changedItems.push_back(std::uint32_t(frame.items.size() - 1));
+        item.pick = item.pickable ? std::uint32_t(i + 1) : 0;
+        frame.changedItems.push_back(std::uint32_t(i));
         ++rebuilt;
     }
     frame.meshes = old.meshes;
@@ -286,6 +305,36 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
     }
     frame.blendedBegin = old.blendedBegin;
     frame.canvasBegin = old.canvasBegin;
+    if (materialsChanged) {
+        // Texture streaming commonly replaces a whole set of materials one for
+        // one. Preserve indices and batches unless a binding splits, merges or
+        // changes alpha class. Newly published meshes took the full path above.
+        std::vector<MaterialHandle> mapped(old.materials.size());
+        bool bijection = true;
+        for (const auto& item : frame.items) {
+            auto& dest = mapped[item.materialIndex];
+            if (dest && dest != item.material) { bijection = false; break; }
+            dest = item.material;
+        }
+        if (bijection) {
+            ResourceIndices table;
+            for (std::size_t i = 0; i < mapped.size(); ++i) {
+                if (addMaterial(frame, table, mapped[i], resources) != i) {
+                    bijection = false;
+                    break;
+                }
+                opacityChanged |= frame.materials[i].second.alpha != old.materials[i].second.alpha;
+            }
+        }
+        if (bijection) {
+            compatible = false;
+            materialsChanged = false;
+        } else {
+            frame.materials.clear();
+            frame.materialNames.clear();
+            frame.textures.clear();
+        }
+    }
     using Clock = std::chrono::steady_clock;
     auto start = stats ? Clock::now() : Clock::time_point{};
     if (materialsChanged) {
@@ -300,7 +349,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         if (stats) stats->sortMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         ResourceIndices indices;
         for (auto i : order) {
-            auto& item = frame.items[i];
+            auto& item = (*edits)[i];
             item.materialIndex = addMaterial(frame, indices, item.material, resources);
         }
         if (stats) start = Clock::now();
@@ -310,7 +359,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
             return i.tint.a < 1 || frame.materials[i.materialIndex].second.alpha == AlphaMode::Blend;
         };
         const auto byDepth = blendOrder(eye(frame));
-        reorder(frame.items, 0, frame.canvasBegin, [&](const DrawItem& a, const DrawItem& b) {
+        reorder(*edits, 0, frame.canvasBegin, [&](const DrawItem& a, const DrawItem& b) {
             if (blended(a) != blended(b)) return !blended(a);
             if (blended(a)) return byDepth(a, b);
             return std::tuple{batchKey(a), a.entity.slot} < std::tuple{batchKey(b), b.entity.slot};
@@ -319,9 +368,10 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
                                                         blended) - frame.items.begin());
     } else {
         frame.batches = old.batches;
-        if (blendChanged) reorder(frame.items, frame.blendedBegin, frame.canvasBegin, blendOrder(eye(frame)));
+        if (blendChanged && frame.canvasBegin - frame.blendedBegin > 1)
+            reorder(FrameWriter::items(frame), frame.blendedBegin, frame.canvasBegin, blendOrder(eye(frame)));
     }
-    if (canvasChanged) reorder(frame.items, frame.canvasBegin, std::uint32_t(frame.items.size()),
+    if (canvasChanged) reorder(*edits, frame.canvasBegin, std::uint32_t(frame.items.size()),
                                [](const DrawItem& a, const DrawItem& b) { return canvasKey(a) < canvasKey(b); });
     if (stats) {
         stats->rebuiltItems = rebuilt;
@@ -338,7 +388,8 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
 }
 
 Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& resources, std::uint64_t frameNumber,
-                                                 ExtractionStats* stats, const Frame* old, std::uint64_t tick = 0) {
+                                                 ExtractionStats* stats, const Frame* old, std::uint64_t tick = 0,
+                                                 bool verifyResources = false) {
     if (stats) *stats = {};
     if (world.locked()) return Error{ErrorCode::Locked, "frame", "extract between steps, not while the world is borrowed"};
     for (auto name : {"core.MeshInstance", "core.Light", "core.Lens"})
@@ -388,9 +439,9 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
     }
 
     if (old && old->skipped.empty()) {
-        if (refreshItems(*frame, *old, world, resources, stats))
+        if (refreshItems(*frame, *old, world, resources, stats, verifyResources))
             return std::shared_ptr<const Frame>(std::move(frame));
-        frame->items.clear();
+        frame->items = DrawItems{};
         frame->changedItems.clear();
     }
     ResourceIndices materialIndex, meshIndex;
@@ -464,13 +515,14 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
     if (stats) stats->sortMs += elapsedMs(itemsStart);
     frame->blendedBegin = std::uint32_t(opaque.size());
     frame->canvasBegin = std::uint32_t(opaque.size() + blended.size());
+    auto& items = FrameWriter::items(*frame);
     if (!frame->canvasBegin) {
-        frame->items = std::move(canvas);
+        items = std::move(canvas);
     } else {
-        frame->items = std::move(opaque);
-        frame->items.reserve(frame->items.size() + blended.size() + canvas.size());
-        for (auto& i : blended) frame->items.push_back(std::move(i));
-        for (auto& i : canvas) frame->items.push_back(std::move(i));
+        items = std::move(opaque);
+        items.reserve(items.size() + blended.size() + canvas.size());
+        for (auto& i : blended) items.push_back(std::move(i));
+        for (auto& i : canvas) items.push_back(std::move(i));
     }
     assignPicksAndBatches(*frame);
     if (stats) stats->rebuiltItems = frame->items.size();
@@ -486,8 +538,9 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
 Result<std::shared_ptr<const Frame>> FrameExtractor::extract(World& world, const Resources& resources,
                                                              std::uint64_t number, ExtractionStats* stats, std::uint64_t tick) {
     const bool reuse = previous_ && previous_->key.world == world.id() &&
-                       instances_ == world.count<MeshInstance>() && revision_ == resources.revision();
-    auto result = extractImpl(world, resources, number, stats, reuse ? previous_.get() : nullptr, tick);
+                       instances_ == world.count<MeshInstance>() && previous_->store == resources.id();
+    auto result = extractImpl(world, resources, number, stats, reuse ? previous_.get() : nullptr, tick,
+                              revision_ != resources.revision());
     if (auto* frame = std::get_if<std::shared_ptr<const Frame>>(&result)) {
         previous_ = *frame;
         instances_ = world.count<MeshInstance>();
@@ -502,6 +555,7 @@ Status resolve(const Hit& hit, const World& world, const Resources& resources) {
                      "hit on entity slot " + std::to_string(hit.entity.slot) + " " + why};
     };
     if (hit.frame.world != world.id()) return expired("belongs to another world");
+    if (hit.store != resources.id()) return expired("belongs to another resource store");
     if (world.check(hit.entity)) return expired("names an entity that was destroyed or replaced");
     const auto* instance = world.find<MeshInstance>(hit.entity);
     if (!instance) return expired("names an entity that no longer draws a mesh");
