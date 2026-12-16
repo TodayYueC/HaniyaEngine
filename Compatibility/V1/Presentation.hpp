@@ -21,6 +21,8 @@ public:
     using Overlay = std::function<void(render::World&, render::EntityHandle camera)>;
     std::shared_ptr<const haniya::render::Frame> frame(const haniya::Simulation&, std::uint64_t number,
                                                        const Overlay& overlay = {});
+    // Session and gizmo previews are already in world space; do not apply parents twice.
+    std::shared_ptr<const render::Frame> editorFrame(const Scene& worldSpace, std::uint64_t number);
     haniya::render::Resources& resources();
     // Empty for the camera, lights, or a foreign/stale handle.
     std::string entityId(haniya::render::EntityHandle) const;

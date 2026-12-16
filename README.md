@@ -20,7 +20,7 @@ Three.js 仅作编程体验参考。统一工作区、开放的游戏 API、场�
 
 ## 构建与运行
 
-需要 CMake ≥ 3.24、Python ≥ 3.9、C++20 编译器及 OpenGL 3.3 桌面。
+需要 CMake ≥ 3.24、Python ≥ 3.9、C++20 编译器。默认桌面应用使用 OpenGL 3.3；离线工具不需要图形或音频设备。
 首次配置联网下载 SHA-256 固定的依赖。Windows 使用 VS 2022 的 C++ 桌面开发工具：
 
 ```powershell
@@ -45,7 +45,9 @@ ctest --test-dir build --output-on-failure
 无图形环境时关闭 `HANIYA_GRAPHICS_TESTS`，或使用 Xvfb + Mesa 运行。
 
 渲染正在迁移到 Vulkan（[D-003](Docs/Decisions/D-003-ModernRendering.md)）。GPU 测试需要支持 Vulkan 1.3 的驱动，没有合适的 GPU 时自动跳过。常用选项如下，详见 [GPU 设备](Docs/Contracts/Gpu.md)：
-- `-DHANIYA_RENDER_OPENGL=OFF`：只构建 Vulkan 路径，不获取 raylib 与 ImGui；
+- `-DHANIYA_RENDER_OPENGL=OFF -DHANIYA_RENDER_VULKAN=OFF`：仅工具，支持 `haniya inspect`、`simulate`、`assets`、检查、回放和 `assetpack`，不生成可玩包；
+- `-DHANIYA_RENDER_OPENGL=OFF -DHANIYA_BUILD_PLAYER=ON -DHANIYA_BUILD_EDITOR=ON`：Vulkan 候选 Player 和编辑器。使用 SDL3、ImGui Vulkan 和预编译着色器，不需要 raylib 或 GL。省略两个产品开关时只提供工具、离屏观察和测试；
+- `-DHANIYA_BUILD_GL_COMPAT=ON`：额外构建 SDL3/glad 的 `player_gl`。独立配置、能力限制和模块观察语法见[产品构建契约](Docs/Contracts/Dependencies.md)；
 - `-DHANIYA_VULKAN_LAYER_PATH=<目录>`：让测试加载 Khronos 校验层，并开启同步校验；
 - `-DHANIYA_VULKAN_LOADER=<vulkan-1.dll>`：测试专用的加载器，在管理员会话中也能加载校验层；
 - `-DHANIYA_PROFILE=ON`：开启 Tracy 性能分析；
@@ -124,8 +126,8 @@ haniya edit Samples/Harbor.json --review Samples/Harbor.review.json
 `set`（changes）、`duplicate`、`delete`、`reparent`（parent 或 null）、`camera`
 （changes）、`inspect`、`undo` 和 `redo`。最多 512 个动作，独立会话起初无选中对象。
 输出 `changes` 描述字段差异，`queries` 包含查询点的局部数据、世界位置与朝向。
-只在显式追加 `--save` 且有变更时写盘一次。图形截图和 GPU 拾取仍需可用的 OpenGL
-上下文，但不要求打开交互编辑器。`describe` 的 `display` 字段列出各命令要求。
+只在显式追加 `--save` 且有变更时写盘一次。截图和 GPU 拾取需要图形设备，但不要求打开交互编辑器。
+`describe` 的 `display` 字段列出图形、编辑器和模块观察能力。Vulkan 候选支持无窗口读回。
 
 ### 让提案先通过验收再写入
 
@@ -167,8 +169,8 @@ haniya check Samples/Harbor.json Samples/Harbor.check.json --proposal Samples/Ha
   `color`、`clip`、`frame`、`flipped`、`eventTick`（截至当前未触发为 `null`）。
 - 双对象：`id` 和 `other` 配合 `distance`（同维度中心距离）或 `contact`
   （当前步 `id` 被 `other` 阻挡）。
-- `pixels` 为场景实体的可见像素数，不含 HUD。只有这类检查需要隐藏的 OpenGL
-  上下文；同一用例同一步的所有对象共用一次 GPU 回读，次数见 `readbacks`。
+- `pixels` 为场景实体的可见像素数，不含 HUD。只有这类检查需要图形读回服务；
+  同一用例同一步的所有对象共用一次 GPU 回读，次数见 `readbacks`。
 
 ### 基础场景操作
 

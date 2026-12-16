@@ -1,27 +1,44 @@
 #include "Gizmo.hpp"
-#include "Ui.hpp"
-#include "Apps/Window.hpp"
+#include "Apps/ViewportSize.hpp"
 #include "Engine/Rotation.hpp"
-#include "raymath.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 namespace haniya::studio {
 namespace {
 constexpr int centerHandle = 3;
 constexpr float arm = 60;
 constexpr float radius = 64;
-constexpr ImU32 colors[] = {ui::red,ui::green,ui::blue};
-constexpr Vector3 basis[] = {{1,0,0},{0,1,0},{0,0,1}};
+constexpr ImU32 colors[] = {IM_COL32(232,113,117,255),IM_COL32(114,194,135,255),IM_COL32(106,166,239,255)};
+constexpr base::Vec3 basis[] = {{1,0,0},{0,1,0},{0,0,1}};
+constexpr float radians = std::numbers::pi_v<float>/180;
+constexpr float degrees = 180/std::numbers::pi_v<float>;
+
+ImVec2 difference(ImVec2 a, ImVec2 b) { return {a.x-b.x,a.y-b.y}; }
+ImVec2 scaled(ImVec2 v, float s) { return {v.x*s,v.y*s}; }
+float dot(ImVec2 a, ImVec2 b) { return a.x*b.x+a.y*b.y; }
+float length(ImVec2 v) { return std::sqrt(dot(v,v)); }
+ImVec2 rotated(ImVec2 v, float angle) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    return {v.x*c-v.y*s,v.x*s+v.y*c};
+}
+
+base::Vec3 xyz(const Vec3& v) { return {v[0],v[1],v[2]}; }
+base::Vec3 unit(base::Vec3 v) {
+    const float n = base::length(v);
+    return n > 0 ? v*(1/n) : base::Vec3{};
+}
+
 struct Axis {
-    Vector2 direction{};
+    ImVec2 direction{};
     float pixelsPerUnit = 0;
     float depthRate = 0;
 };
 struct Handles {
-    Vector2 center{};
-    Vector3 right{1,0,0}, up{0,-1,0};
+    ImVec2 center{};
+    base::Vec3 right{1,0,0}, up{0,-1,0}, forward{};
     float scale = 1;
     std::array<Axis,3> axes{};
     bool visible = false;
@@ -36,63 +53,62 @@ Handles project(const Scene& world, std::size_t index) {
         h.axes[0] = {{1,0},1,0};
         h.axes[1] = {{0,1},1,0};
     } else {
-        const auto camera = viewCamera(world.camera);
-        const auto forward = Vector3Normalize(Vector3Subtract(camera.target,camera.position));
-        h.right = Vector3Normalize(Vector3CrossProduct(forward,camera.up));
-        h.up = Vector3CrossProduct(h.right,forward);
-        const auto relative = Vector3Subtract({p[0],p[1],p[2]},camera.position);
-        const float depth = Vector3DotProduct(relative,forward);
+        const auto& camera = world.camera;
+        const auto eye = xyz(camera.position);
+        h.forward = unit(xyz(camera.target)-eye);
+        const auto up = std::abs(h.forward.y) > .99999f ? base::Vec3{0,0,-1} : base::Vec3{0,1,0};
+        h.right = unit(base::cross(h.forward,up));
+        h.up = base::cross(h.right,h.forward);
+        const auto relative = xyz(p)-eye;
+        const float depth = base::dot(relative,h.forward);
         if (depth <= .01f) return h;
-        const bool ortho = camera.projection == CAMERA_ORTHOGRAPHIC;
-        h.scale = height / (ortho ? camera.fovy : 2*depth*std::tan(camera.fovy*DEG2RAD*.5f));
-        const Vector2 offset{Vector3DotProduct(relative,h.right)*h.scale,
-                             -Vector3DotProduct(relative,h.up)*h.scale};
-        h.center = Vector2Add({width*.5f,height*.5f},offset);
+        const bool ortho = camera.orthographic;
+        h.scale = height / (ortho ? camera.span : 2*depth*std::tan(camera.fov*radians*.5f));
+        const ImVec2 offset{base::dot(relative,h.right)*h.scale,-base::dot(relative,h.up)*h.scale};
+        h.center = {width*.5f+offset.x,height*.5f+offset.y};
         for (int a = 0; a < 3; ++a) {
-            const float rate = ortho ? 0 : Vector3DotProduct(basis[a],forward)/depth;
-            const Vector2 derivative{Vector3DotProduct(basis[a],h.right)*h.scale - offset.x*rate,
-                                    -Vector3DotProduct(basis[a],h.up)*h.scale - offset.y*rate};
-            const float length = Vector2Length(derivative);
-            if (length < h.scale*.05f) continue; // axis nearly parallel to the viewing ray
-            h.axes[a] = {Vector2Scale(derivative,1/length),length,rate};
+            const float rate = ortho ? 0 : base::dot(basis[a],h.forward)/depth;
+            const ImVec2 derivative{base::dot(basis[a],h.right)*h.scale - offset.x*rate,
+                                   -base::dot(basis[a],h.up)*h.scale - offset.y*rate};
+            const float slope = length(derivative);
+            if (slope < h.scale*.05f) continue; // axis nearly parallel to the viewing ray
+            h.axes[a] = {scaled(derivative,1/slope),slope,rate};
         }
     }
     h.visible = h.center.x >= 0 && h.center.x < width && h.center.y >= 0 && h.center.y < height;
     return h;
 }
 
-std::optional<Vector3> groundHit(const Scene& world, const Handles& h, Vector2 pixel, float y) {
-    const auto camera = viewCamera(world.camera);
-    auto origin = camera.position;
-    auto direction = Vector3Normalize(Vector3Subtract(camera.target,origin));
-    const auto offset = Vector3Add(Vector3Scale(h.right,pixel.x-width*.5f),
-                                   Vector3Scale(h.up,height*.5f-pixel.y));
-    if (camera.projection == CAMERA_ORTHOGRAPHIC)
-        origin = Vector3Add(origin,Vector3Scale(offset,1/h.scale));
+std::optional<base::Vec3> groundHit(const Scene& world, const Handles& h, ImVec2 pixel, float y) {
+    const auto& camera = world.camera;
+    auto origin = xyz(camera.position);
+    auto direction = h.forward;
+    const auto offset = h.right*(pixel.x-width*.5f) + h.up*(height*.5f-pixel.y);
+    if (camera.orthographic)
+        origin = origin + offset*(1/h.scale);
     else
-        direction = Vector3Normalize(Vector3Add(direction,Vector3Scale(offset,
-            2*std::tan(camera.fovy*DEG2RAD*.5f)/height)));
+        direction = unit(direction + offset*(2*std::tan(camera.fov*radians*.5f)/height));
     if (std::abs(direction.y) < .08f) return {};
     const float t = (y-origin.y)/direction.y;
     if (t <= 0) return {};
-    auto point = Vector3Add(origin,Vector3Scale(direction,t));
+    auto point = origin + direction*t;
     point.y = y;
     return point;
 }
 
-int hit(const Handles& h, Vector2 pixel, Tool tool, int rotationAxis, float scale) {
+int hit(const Handles& h, ImVec2 pixel, Tool tool, int rotationAxis, float scale) {
     if (!h.visible) return -1;
-    const auto delta = Vector2Scale(Vector2Subtract(pixel,h.center),scale);
+    const auto delta = scaled(difference(pixel,h.center),scale);
     if (tool == Tool::Rotate)
-        return std::abs(Vector2Length(delta)-radius) <= 8 ? rotationAxis : -1;
-    if (Vector2Length(delta) <= 10) return centerHandle;
+        return std::abs(length(delta)-radius) <= 8 ? rotationAxis : -1;
+    if (length(delta) <= 10) return centerHandle;
     int best = -1;
     float distance = 9;
     for (int a = 0; a < 3; ++a) {
         const auto& axis = h.axes[a];
         if (!axis.pixelsPerUnit) continue;
-        const float along = std::clamp(Vector2DotProduct(delta,axis.direction),15.f,arm);
-        const float d = Vector2Distance(delta,Vector2Scale(axis.direction,along));
+        const float along = std::clamp(dot(delta,axis.direction),15.f,arm);
+        const float d = length(difference(delta,scaled(axis.direction,along)));
         if (d < distance) { distance = d; best = a; }
     }
     return best;
@@ -107,7 +123,7 @@ const Scene& Gizmo::view(const Session& s) const {
     return drag_ ? drag_->preview : s.editorView();
 }
 
-bool Gizmo::begin(const Session& s, Vector2 pixel, bool direct) {
+bool Gizmo::begin(const Session& s, ImVec2 pixel, bool direct) {
     const auto* e = s.selection();
     if (!e || active() || pixel.x < 0 || pixel.y < 0 || pixel.x >= width || pixel.y >= height) return false;
     const auto index = std::size_t(e-s.scene().entities.data());
@@ -139,16 +155,16 @@ bool Gizmo::begin(const Session& s, Vector2 pixel, bool direct) {
     return true;
 }
 
-void Gizmo::update(const Session& s, Vector2 pixel, bool snap) {
+void Gizmo::update(const Session& s, ImVec2 pixel, bool snap) {
     if (!drag_) return;
     auto& d = *drag_;
     const auto& original = s.scene().entities[d.index];
     const auto h = project(s.editorView(),d.index);
     if (d.tool == Tool::Rotate) {
-        const auto from = Vector2Subtract(d.start,h.center);
-        const auto to = Vector2Subtract(pixel,h.center);
-        if (Vector2Length(to) < 4) return; // Direction is undefined at the pivot.
-        d.angle = std::atan2(from.x*to.y-from.y*to.x,Vector2DotProduct(from,to))*RAD2DEG;
+        const auto from = difference(d.start,h.center);
+        const auto to = difference(pixel,h.center);
+        if (length(to) < 4) return; // Direction is undefined at the pivot.
+        d.angle = std::atan2(from.x*to.y-from.y*to.x,dot(from,to))*degrees;
         if (snap) d.angle = std::round(d.angle/15)*15;
         d.value = original.rotation;
         const auto& world = s.view().entities;
@@ -176,31 +192,29 @@ void Gizmo::update(const Session& s, Vector2 pixel, bool snap) {
         else d.value = (rotation(d.parentRotation).inverted()*turn*rotation(world[d.index].rotation)).degrees();
         return;
     }
-    const auto offset = Vector2Subtract(pixel,d.start);
+    const auto offset = difference(pixel,d.start);
     const float increment = original.flat() ? 8.f : .25f;
     auto quantize = [&](float value) { return snap ? std::round(value/increment)*increment : value; };
     Vec3 delta{};
     if (d.ground) {
-        Vector3 v;
+        base::Vec3 v;
         if (d.grab) {
             const auto point = groundHit(d.preview,h,pixel,d.grab->y);
             if (!point) return; // Hold the last valid preview across the horizon.
-            v = Vector3Subtract(*point,*d.grab);
+            v = *point - *d.grab;
         } else {
             // Choose this mapping once at mouse-down so crossing the horizon
             // cannot switch between two incompatible grab offsets.
-            const Vector3 forward{h.right.z,0,-h.right.x};
-            v = Vector3Subtract(Vector3Scale(h.right,offset.x/h.scale),
-                                Vector3Scale(forward,offset.y/h.scale));
+            const base::Vec3 forward{h.right.z,0,-h.right.x};
+            v = h.right*(offset.x/h.scale) - forward*(offset.y/h.scale);
         }
         delta = {quantize(v.x),0,quantize(v.z)};
     } else if (d.axis == centerHandle) {
-        const auto v = Vector3Subtract(Vector3Scale(h.right,offset.x/h.scale),
-                                       Vector3Scale(h.up,offset.y/h.scale));
+        const auto v = h.right*(offset.x/h.scale) - h.up*(offset.y/h.scale);
         delta = {quantize(v.x),quantize(v.y),quantize(v.z)};
     } else {
         const auto& axis = h.axes[d.axis];
-        const float pixels = Vector2DotProduct(offset,axis.direction);
+        const float pixels = dot(offset,axis.direction);
         // Invert perspective projection: pixels = delta * slope / (1 + delta * depthRate).
         const float denominator = std::max(axis.pixelsPerUnit*.05f,axis.pixelsPerUnit-pixels*axis.depthRate);
         delta[d.axis] = d.tool == Tool::Move ? quantize(pixels/denominator) : quantize(2*pixels/denominator);
@@ -258,7 +272,7 @@ std::string Gizmo::description() const {
     return line;
 }
 
-void Gizmo::draw(const Session& s, ImVec2 origin, Vector2 pixel) const {
+void Gizmo::draw(const Session& s, ImVec2 origin, ImVec2 pixel) const {
     const auto* e = s.selection();
     if (!e) return;
     const auto h = project(view(s),std::size_t(e-s.scene().entities.data()));
@@ -268,7 +282,7 @@ void Gizmo::draw(const Session& s, ImVec2 origin, Vector2 pixel) const {
     const ImVec2 center{origin.x+h.center.x*displayScale,origin.y+h.center.y*displayScale};
     auto* draw = ImGui::GetWindowDrawList();
     constexpr ImU32 edge = IM_COL32(14,18,25,170);
-    auto point = [&](Vector2 dir,float distance) {
+    auto point = [&](ImVec2 dir,float distance) {
         return ImVec2{center.x+distance*dir.x,center.y+distance*dir.y};
     };
     auto tag = [&](ImVec2 at,int a) {
@@ -282,12 +296,14 @@ void Gizmo::draw(const Session& s, ImVec2 origin, Vector2 pixel) const {
         draw->AddCircle(center,radius,edge,112,3.5f);
         draw->AddCircle(center,radius,color,112,highlight==axis ? 2.5f : 1.6f);
         for (int i=0;i<12;++i) {
-            const auto dir = Vector2Rotate({1,0},i*30*DEG2RAD);
+            const auto dir = rotated({1,0},i*30*radians);
             draw->AddLine(point(dir,radius-1),point(dir,radius-(i%3 ? 4 : 8)),color,1.3f);
         }
         if (drag_) {
-            const auto dir = Vector2Normalize(Vector2Subtract(drag_->start,h.center));
-            const auto end = point(Vector2Rotate(dir,drag_->angle*DEG2RAD),radius);
+            const auto start = difference(drag_->start,h.center);
+            const float n = length(start);
+            const auto dir = n > 0 ? scaled(start,1/n) : ImVec2{};
+            const auto end = point(rotated(dir,drag_->angle*radians),radius);
             draw->AddLine(center,point(dir,radius),IM_COL32(255,255,255,150),1);
             draw->AddLine(center,end,color,1.5f);
             draw->AddCircleFilled(end,4,IM_COL32_WHITE);

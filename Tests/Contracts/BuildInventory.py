@@ -139,8 +139,8 @@ def snapshot(build, config):
             expected.update({"FrameRender", "RotatedPicking"})
     if editor:
         required.update({"HaniyaEngineDesktop", "haniya_editor", "haniya_imgui"})
+        expected.add("Studio")
         if gl:
-            expected.add("Studio")
             if display:
                 expected.update(DISPLAY)
         else:

@@ -1,5 +1,6 @@
 #include "VulkanEditor.hpp"
 #include "VulkanUi.hpp"
+#include "Gizmo.hpp"
 #include "Session.hpp"
 #include "Apps/Command.hpp"
 #include "Apps/ViewportSize.hpp"
@@ -50,12 +51,12 @@ struct Preview {
           objects(device), cache(objects), renderer(device,objects,cache,shaders) {}
 
     void record(gpu::Device& device, gpu::CommandList& list, gpu::TextureHandle color, gpu::TextureHandle ids,
-                std::uint64_t number) {
+                std::uint64_t number, const Scene* view) {
         while (!pending.empty() && device.done(pending.front().first)) {
             cache.complete(pending.front().second, scene.resources());
             pending.pop_front();
         }
-        snapshot = scene.frame(game, number);
+        snapshot = view ? scene.editorFrame(*view,number) : scene.frame(game, number);
         check(cache.prepare(*snapshot));
         get(renderer.draw(*snapshot, list, color));
         get(renderer.drawIds(*snapshot, list, ids));
@@ -82,10 +83,12 @@ struct Editor {
     std::unique_ptr<Session> document;
     std::unique_ptr<Preview> preview;
     std::string message;
-    bool playing{}, pro{}, closing{}, dirtyPrompt{};
+    bool playing{}, demo{}, pro{}, closing{}, dirtyPrompt{};
     float zoom = 1;
-    Vec3 dragStart{}, editPosition{};
-    std::string inspecting, dragging;
+    Vec3 editPosition{};
+    std::string inspecting;
+    Gizmo gizmo;
+    std::optional<ImVec2> pressed;
     std::uint64_t serial{}, number{};
     char file[1024]{};
 
@@ -140,8 +143,10 @@ struct Editor {
         ImGui::SameLine();
         ImGui::TextDisabled("  %s%s",session.file().filename().string().c_str(),session.dirty() ? " *" : "");
         ImGui::SameLine(385);
-        ImGui::BeginDisabled(playing);
-        auto shortcut = [&](ImGuiKey key) { return io.KeyCtrl && !io.WantTextInput && ImGui::IsKeyPressed(key,false); };
+        ImGui::BeginDisabled(playing || gizmo.active());
+        auto shortcut = [&](ImGuiKey key) {
+            return !playing && !gizmo.active() && io.KeyCtrl && !io.WantTextInput && ImGui::IsKeyPressed(key,false);
+        };
         if (ImGui::Button("Save") || shortcut(ImGuiKey_S)) action([&] { session.save(); message = "Saved"; });
         ImGui::SameLine();
         if ((ImGui::Button("Undo") || shortcut(ImGuiKey_Z)) && session.canUndo()) action([&] { session.undo(); });
@@ -150,6 +155,8 @@ struct Editor {
         ImGui::EndDisabled();
         ImGui::SameLine();
         if (ImGui::Button(playing ? "Stop" : "Play")) {
+            gizmo.cancel();
+            pressed.reset();
             playing = !playing;
             preview->game = Simulation(session.scene());
         }
@@ -174,7 +181,12 @@ struct Editor {
             serial = session.serial();
             editPosition = entity->position;
         }
-        ImGui::BeginDisabled(playing);
+        ImGui::BeginDisabled(playing || gizmo.active());
+        if (ImGui::RadioButton("Move",gizmo.tool == Tool::Move)) gizmo.tool = Tool::Move;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Size",gizmo.tool == Tool::Resize)) gizmo.tool = Tool::Resize;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Rotate",gizmo.tool == Tool::Rotate)) gizmo.tool = Tool::Rotate;
         ImGui::TextUnformatted("Position");
         ImGui::SetNextItemWidth(-1);
         ImGui::DragFloat3("##position",editPosition.data(),entity->flat() ? 1.f : .05f);
@@ -200,31 +212,32 @@ struct Editor {
         ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,(room.x-size.x)*.5f));
         ImGui::SetCursorPosY(ImGui::GetCursorPosY()+std::max(0.f,(room.y-size.y)*.5f));
         ImGui::Image(ui->texture(color),size);
-        if (playing) return;
+        if (playing || demo) return;
+        const auto min = ImGui::GetItemRectMin(), p = ImGui::GetMousePos();
+        const ImVec2 pixel{(p.x-min.x)/scale,(p.y-min.y)/scale};
+        gizmo.displayScale = scale;
         if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(0)) {
-            const auto min = ImGui::GetItemRectMin(), p = ImGui::GetMousePos();
             action([&] {
-                s.select(preview->pick(*device,ids,int((p.x-min.x)/scale),int((p.y-min.y)/scale)));
-                if (const auto* item = s.selection(); item && item->flat()) {
-                    dragStart = item->position;
-                    dragging = item->id;
-                }
+                if (pro && gizmo.begin(s,pixel)) return;
+                s.select(preview->pick(*device,ids,int(pixel.x),int(pixel.y)));
+                if (s.selection()) pressed = pixel;
             });
         }
-        if (!dragging.empty()) {
-            const auto d = ImGui::GetMouseDragDelta();
-            if (ImGui::IsMouseReleased(0)) {
-                if (dragging == s.selected() && (d.x || d.y)) {
-                    dragStart[0] += d.x / scale;
-                    dragStart[1] += d.y / scale;
-                    action([&] { s.change({{"position",dragStart}}); });
-                }
-                dragging.clear();
-            } else if (ImGui::IsMouseDragging(0)) {
-                const auto p = ImGui::GetMousePos();
-                ImGui::GetWindowDrawList()->AddLine({p.x-d.x,p.y-d.y},p,IM_COL32(80,230,186,255),2);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape,false) || ImGui::IsMouseClicked(1)) {
+            pressed.reset();
+            gizmo.cancel();
+        } else {
+            if (pressed && ImGui::IsMouseDragging(0,3)) {
+                gizmo.begin(s,*pressed,true);
+                pressed.reset();
             }
+            if (gizmo.active()) {
+                gizmo.update(s,pixel,ImGui::GetIO().KeyCtrl);
+                if (!ImGui::IsMouseDown(0)) action([&] { gizmo.finish(s); });
+            }
+            if (!ImGui::IsMouseDown(0)) pressed.reset();
         }
+        if (pro) gizmo.draw(s,min,pixel);
     }
 
     void panels() {
@@ -264,7 +277,7 @@ struct Editor {
                 ImGui::EndChild();
             }
         }
-        ImGui::TextUnformatted(message.c_str());
+        ImGui::TextUnformatted(gizmo.active() ? gizmo.description().c_str() : message.c_str());
         if (dirtyPrompt) ImGui::OpenPopup("Unsaved changes");
         if (ImGui::BeginPopupModal("Unsaved changes",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
             if (ImGui::Button("Save and close")) action([&] { document->save(); closing = true; });
@@ -280,6 +293,10 @@ struct Editor {
     void run(const char* screenshot) {
         while (!closing) {
             for (const auto& e : window->poll()) {
+                if (const auto* focus = std::get_if<platform::FocusEvent>(&e); focus && !focus->focused) {
+                    gizmo.cancel();
+                    pressed.reset();
+                }
                 if (std::holds_alternative<platform::CloseEvent>(e) || std::holds_alternative<platform::QuitEvent>(e)) {
                     dirtyPrompt = document && document->dirty();
                     closing = !dirtyPrompt;
@@ -301,7 +318,7 @@ struct Editor {
                     preview->game.advance(ImGui::GetIO().DeltaTime, {float(k[SDL_SCANCODE_D]-k[SDL_SCANCODE_A]),
                                                                      float(k[SDL_SCANCODE_W]-k[SDL_SCANCODE_S])});
                 }
-                preview->record(*device,list,color,ids,++number);
+                preview->record(*device,list,color,ids,++number,playing || demo ? nullptr : &gizmo.view(*document));
             }
             ui->draw(list,image);
             if (screenshot) {
@@ -334,6 +351,7 @@ Json vulkanEditor(int argc, char** argv) {
             auto tape = InputTape::load(session.scene(),tapePath.replace_extension(".replay.json"));
             const int tick = commandInteger(argv[start+1],int(tape.size())+1);
             tape.play(editor.preview->game,tick);
+            editor.demo = true;
             editor.message = "Replay tick " + std::to_string(tick);
         } else if ((option == "--review" || option == "--before") && argc == start + 2) {
             const auto changes = option == "--review" ? session.rehearse(readDocument(argv[start+1])) :
@@ -346,6 +364,12 @@ Json vulkanEditor(int argc, char** argv) {
         } else if (!option.empty()) {
             session.select(std::string(option));
             editor.pro = true;
+            if (argc == start + 2) {
+                const std::string_view tool = argv[start+1];
+                if (tool == "size") editor.gizmo.tool = Tool::Resize;
+                else if (tool == "rotate") editor.gizmo.tool = Tool::Rotate;
+                else if (tool != "move") throw std::invalid_argument("invalid transform tool");
+            }
         }
     }
     editor.run(image);

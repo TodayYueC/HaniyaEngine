@@ -1,3 +1,4 @@
+#include "raylib.h"
 #include "Studio/Panels.hpp"
 #include "Studio/Platform.hpp"
 #include "Studio/Feedback.hpp"
@@ -58,7 +59,7 @@ class Workspace {
     std::unique_ptr<Target> before_;
     std::filesystem::path demoFile_;
     InputTape tape_;
-    std::optional<Vector2> pressed_;
+    std::optional<ImVec2> pressed_;
     Target target_;
     Panels panels_;
     Gizmo gizmo_;
@@ -308,12 +309,13 @@ class Workspace {
         }
     }
     void input(Vector2 pixel, bool focus) {
+        const ImVec2 pointer{pixel.x,pixel.y};
         const auto& io = ImGui::GetIO();
         auto& s = session_;
         const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape,false);
         if (gizmo_.active()) {
             if (escape || !focus || ImGui::IsMouseClicked(1)) { gizmo_.cancel(); return; }
-            gizmo_.update(s,pixel,io.KeyCtrl || panels_.snap);
+            gizmo_.update(s,pointer,io.KeyCtrl || panels_.snap);
             if (!ImGui::IsMouseDown(0)) { gizmo_.finish(s); panels_.log("Transformed "+s.selected()); }
             return;
         }
@@ -331,11 +333,11 @@ class Workspace {
             if (panels_.view.hovered && ImGui::IsMouseClicked(0)) {
                 auto id = pick(s.editorView(),*assets_,viewCamera(s.editorView().camera),width,height,pixel);
                 s.select(std::move(id));
-                if (s.selection()) pressed_ = pixel;
+                if (s.selection()) pressed_ = pointer;
             }
             if (pressed_ && ImGui::IsMouseDragging(0,3) && gizmo_.begin(s,*pressed_,true)) {
                 pressed_.reset();
-                gizmo_.update(s,pixel,false);
+                gizmo_.update(s,pointer,false);
             }
             return;
         }
@@ -346,7 +348,7 @@ class Workspace {
         }
         if (panels_.view.hovered && (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1))) {
             const bool left = ImGui::IsMouseClicked(0);
-            if (left && !io.KeyShift && panels_.handles && gizmo_.begin(s,pixel)) return;
+            if (left && !io.KeyShift && panels_.handles && gizmo_.begin(s,pointer)) return;
             auto id = pick(s.editorView(),*assets_,viewCamera(s.editorView().camera),width,height,pixel);
             if (left && io.KeyShift && s.selection() && !id.empty()) s.reparent(id);
             else s.select(std::move(id));

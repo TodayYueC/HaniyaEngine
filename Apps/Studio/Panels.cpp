@@ -301,8 +301,10 @@ void Panels::viewport(const Session& s, Texture2D image, float top, Gizmo& gizmo
             draw->AddImage(ImTextureID(image.id),view.origin,
                 {view.origin.x+view.size.x,view.origin.y+view.size.y},{0,1},{1,0});
             gizmo.displayScale = view.size.x / width;
-            if (!playing_ && handles && !reviewing())
-                gizmo.draw(s,view.origin,view.hovered ? view.pixel(io.MousePos) : Vector2{-10000,-10000});
+            if (!playing_ && handles && !reviewing()) {
+                const auto pointer = view.hovered ? view.pixel(io.MousePos) : Vector2{-10000,-10000};
+                gizmo.draw(s,view.origin,{pointer.x,pointer.y});
+            }
             draw->PopClipRect();
             if (!playing_ && ImGui::BeginPopupContextItem("##sceneOptions")) {
                 objectMenu(s.selection());

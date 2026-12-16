@@ -4,6 +4,7 @@
 #include "Inspector.hpp"
 #include "Gizmo.hpp"
 #include "Layout.hpp"
+#include "raylib.h"
 #include <unordered_set>
 
 namespace haniya::studio {

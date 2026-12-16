@@ -318,6 +318,13 @@ std::shared_ptr<const render::Frame> Presentation::frame(const Simulation& simul
 
 render::Resources& Presentation::resources() { return impl_->resources; }
 
+std::shared_ptr<const render::Frame> Presentation::editorFrame(const Scene& view, std::uint64_t number) {
+    impl_->sync(view);
+    auto snapshot = get(impl_->extractor.extract(impl_->world, impl_->resources, number));
+    if (!snapshot->skipped.empty()) fail(snapshot->skipped.front().error);
+    return snapshot;
+}
+
 std::string Presentation::entityId(render::EntityHandle handle) const {
     if (handle.slot >= impl_->bindings.size()) return {};
     const auto& binding = impl_->bindings[handle.slot];

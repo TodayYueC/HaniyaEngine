@@ -1,3 +1,4 @@
+#include "raylib.h"
 #include "Panels.hpp"
 #include "Apps/Window.hpp"
 #include "Engine/Rotation.hpp"
