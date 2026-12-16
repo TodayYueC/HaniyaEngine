@@ -5,6 +5,7 @@
 // streaming uploads, the pipeline cache, memory budgets and GPU timing. Validation must stay silent.
 //   RhiTests [--require-validation]
 #include "GpuSupport.hpp"
+#include "../../Engine/Gpu/Dispatch.hpp"
 
 #include <haniya/gpu/Shaders.hpp>
 
@@ -360,6 +361,16 @@ void bindlessTextures(Device& device, const Shaders& shaders) {
     std::cout << "  bindless: 3 mip levels sampled through slots " << textureSlot << "/" << samplerSlot << "\n";
 }
 
+void dispatchBoundaries() {
+    using haniya::gpu::detail::validateDispatch;
+    constexpr std::array<std::uint32_t, 3> limits{65535, 65536, UINT32_MAX - 1};
+    ok(validateDispatch(limits, limits[0], limits[1], limits[2]));
+    CHECK(codeOf(validateDispatch(limits, limits[0] + 1, 1, 1)) == ErrorCode::OutOfRange);
+    CHECK(codeOf(validateDispatch(limits, 1, limits[1] + 1, 1)) == ErrorCode::OutOfRange);
+    CHECK(codeOf(validateDispatch(limits, 1, 1, UINT32_MAX)) == ErrorCode::OutOfRange);
+    ok(validateDispatch({UINT32_MAX, UINT32_MAX, UINT32_MAX}, UINT32_MAX, UINT32_MAX, UINT32_MAX));
+}
+
 void compute(Device& device, const Shaders& shaders) {
     ComputePipelineDesc desc;
     desc.compute = {shaders.compute.entries[0].spirv, shaders.compute.entries[0].name};
@@ -421,10 +432,24 @@ void compute(Device& device, const Shaders& shaders) {
         ok(device.destroy(staging));
     }
     {
-        auto list = device.commands(Queue::Compute);
-        list.setPipeline(pipeline);
-        list.dispatch(0xFFFFFFFFu);
-        CHECK(codeOf(device.submit(std::move(list))) == ErrorCode::OutOfRange);
+        const auto limits = device.dispatchLimits();
+        std::cout << "  dispatch limits: " << limits[0] << "x" << limits[1] << "x" << limits[2] << "\n";
+        for (std::size_t axis = 0; axis < limits.size(); ++axis) {
+            std::array<std::uint32_t, 3> groups{1, 1, 1};
+            if (limits[axis] == UINT32_MAX) {
+                // No representable overflow on this axis. Check equality without recording a huge dispatch.
+                groups[axis] = UINT32_MAX;
+                ok(haniya::gpu::detail::validateDispatch(limits, groups[0], groups[1], groups[2]));
+                continue;
+            }
+            groups[axis] = limits[axis] + 1;
+            auto list = device.commands(Queue::Compute);
+            list.setPipeline(pipeline);
+            list.dispatch(groups[0], groups[1], groups[2]);
+            // First error wins. If validation regresses, force InvalidValue before any GPU submission.
+            list.endPass();
+            CHECK(codeOf(device.submit(std::move(list))) == ErrorCode::OutOfRange);
+        }
         auto graphics = device.commands(Queue::Compute);
         graphics.beginPass({{{TextureHandle{}, std::nullopt}}, std::nullopt});
         CHECK(codeOf(device.submit(std::move(graphics))) == ErrorCode::InvalidValue);
@@ -821,6 +846,7 @@ void timing(Instance& instance, std::uint32_t index, const Shaders& shaders) {
 }
 
 int main(int argc, char** argv) try {
+    dispatchBoundaries();
     bool requireValidation = argc > 1 && std::string(argv[1]) == "--require-validation";
     auto created = Instance::create(testInstance());
     if (auto* error = std::get_if<Error>(&created)) {

@@ -1,6 +1,7 @@
 // Command recording, submission with automatic cross-list barriers, timeline synchronisation, the
 // upload ring and readback for haniya_gpu's Vulkan back end.
 #include "Internal.hpp"
+#include "Dispatch.hpp"
 #include "Profile.hpp"
 
 #include <algorithm>
@@ -484,16 +485,25 @@ void CommandList::drawIndexedIndirectCount(BufferHandle buffer, std::uint64_t of
     s.device->vk.vkCmdDrawIndexedIndirectCount(s.cmd, args, offset, counts, countOffset, maxCount, stride);
 }
 
+std::array<std::uint32_t, 3> Device::dispatchLimits() const noexcept {
+    return std::to_array(impl_->limits.maxComputeWorkGroupCount);
+}
+
+std::optional<Error> detail::validateDispatch(std::array<std::uint32_t, 3> limits, std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+    if (x > limits[0] || y > limits[1] || z > limits[2])
+        return Error{ErrorCode::OutOfRange, "commands.dispatch",
+                     "dispatch " + std::to_string(x) + "x" + std::to_string(y) + "x" + std::to_string(z) + " exceeds the adapter's group count limit"};
+    return std::nullopt;
+}
+
 void CommandList::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
     auto& s = *impl_;
     if (s.error)
         return;
     if (s.inPass || !s.hasPipeline || !s.computePipeline)
         return s.fail(Error{ErrorCode::InvalidValue, "commands.dispatch", "dispatch needs a compute pipeline, outside a pass"});
-    auto& max = s.device->limits.maxComputeWorkGroupCount;
-    if (x > max[0] || y > max[1] || z > max[2])
-        return s.fail(Error{ErrorCode::OutOfRange, "commands.dispatch",
-                            "dispatch " + std::to_string(x) + "x" + std::to_string(y) + "x" + std::to_string(z) + " exceeds the adapter's group count limit"});
+    if (auto error = validateDispatch(std::to_array(s.device->limits.maxComputeWorkGroupCount), x, y, z))
+        return s.fail(std::move(*error));
     s.device->vk.vkCmdDispatch(s.cmd, x, y, z);
 }
 

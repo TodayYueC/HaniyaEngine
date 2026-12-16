@@ -337,6 +337,8 @@ public:
     Result<std::uint32_t> bindless(SamplerHandle sampler) const;
     Result<std::uint32_t> bindless(BufferHandle buffer) const;
     BindlessLimits bindlessLimits() const noexcept;
+    // Inclusive workgroup count limits for dispatch, in X/Y/Z order.
+    std::array<std::uint32_t, 3> dispatchLimits() const noexcept;
 
     CommandList commands(Queue queue = Queue::Graphics);
     // Submits lists of one queue in order, as one batch, and returns at once.

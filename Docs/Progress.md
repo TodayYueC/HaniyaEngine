@@ -8,7 +8,8 @@
 
 - **阶段 G 进行中**：[G04-D2](StageG.md) 整数 PCM WAV 已从 raylib 移到现有 RIFF 检查路径。新旧实现均通过 `Tests/Audio.py` 的 8/16/24/32 位样本与截断对照；新实现 `ctest --test-dir build-gd1-gl -C Release -R "Audio|BuildInventory|Export" --output-on-failure` 3/3。回退点 `ae78f12`。下一步独立固定压缩音频、纹理、模型解码依赖及许可，分开设备创建，再迁 `assetpack`。新增预算尚未验收。
 - **G04-D1 构建与测试基线**：[复测命令与快照格式](Contracts/Dependencies.md)。Windows MSVC Release，独立目录 `build-gd1-{base,tools,gl,vk,dual}`，桌面组开启图形测试。基础 11/11、双关 31/31、GL 55/55、Vulkan 36/38、双后端 60/62。关 GL 时缺 `assetpack`、`haniya`、`player`、`HaniyaEngineDesktop` 和原 25 项测试，双关不等于已交付工具。快照与执行记录见各目录 `inventory.json`、`results.xml`。Linux 与无 GL 安装包未验证。
-  - AMD Radeon(TM) Graphics 32.0.12033.1030 上 `Rhi` 的 `dispatch(0xFFFFFFFFu)` 预期越界却提交成功；`Renderer` 的非拾取蓝色实例在 (50,89) 读到 RGB (1,0,0)。未改动的 `8fe6f96` 单独构建复现两项失败，日志 `build-gd1-control/Testing/Temporary/LastTest.log`。保留断言，后续核对设备工作组上限、颜色与 ID 读回。未因此改变默认后端或恢复 C02。回退 D1 只撤销检查和 CI 变动。
+  - AMD Radeon(TM) Graphics 32.0.12033.1030 上 `Rhi` 的 `dispatch(0xFFFFFFFFu)` 预期越界却提交成功；`Renderer` 的非拾取蓝色实例在 (50,89) 读到 RGB (1,0,0)。未改动的 `8fe6f96` 单独构建复现两项失败，日志 `build-gd1-control/Testing/Temporary/LastTest.log`。未因此改变默认后端或恢复 C02。
+  - `Rhi` 已修复：AMD 的 X 上限为 4294967295，RTX 4070 SUPER 为 2147483647，Y/Z 均为 65535。改用每轴真实上限加一，无法表示的溢出由合成限值覆盖，不向 GPU 提交巨大负载。`ctest --test-dir build-gd2-vk -C Release -R "^Rhi$" -V` 两设备通过，校验层不可用。
 - **G04 已完成测量，暂不切换默认后端。** [完整数据、误差和复测命令](Contracts/RenderBenchmark.md)。Windows S1–S4 共 36 组、21,846 个正式帧，另有 24 组 GPU 分阶段采样。S3 两块 GPU 都超出预算，UHD 770 的 S1、S4 也超标。保留 OpenGL 默认路径。网格版本缓存局部包围盒，GL 支持距离场文字和相邻画布合批。双后端回归 61/61，关闭 OpenGL 37/37。Linux 性能和无 GL 发行包未测。
 - **G03 已通过 Windows 本地验证** [渲染器](Contracts/Renderer.md)、[文字](Contracts/Text.md)：
   - **新模块。** `haniya_renderer` 用 `haniya_gpu` 绘制 `Frame`，包括：
