@@ -827,6 +827,72 @@ void shadows(Gpu& gpu) {
     std::cout << "  shadows: lit ground " << lit << ", shadowed " << dark << " (sum of 8-bit channels)\n";
 }
 
+// Clustered lighting gives the same picture as shading every pixel with every light: 96 coloured
+// point lights and a spot light over a ground plane, some just outside the view, seen by a
+// perspective and an orthographic camera.
+void clusteredLights(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const float pi = 3.14159265f;
+    const auto facingUp = haniya::base::axisAngle({1, 0, 0}, -pi / 2);
+    r::MaterialData groundMaterial;
+    groundMaterial.baseColor = {.7f, .7f, .7f, 1};
+    groundMaterial.roughness = .5f;
+    s.place(Pose{{0, 0, 0}, facingUp, {60, 60, 1}}, s.material(groundMaterial, "ground"));
+    for (int row = 0; row < 8; ++row)
+        for (int column = 0; column < 12; ++column) {
+            const auto e = value(s.world.create());
+            ok(s.world.setTransform(e, Pose{{column * 2.2f - 12.1f, .6f, row * 2.2f - 7.7f}, {}, {1, 1, 1}}));
+            r::Light l;
+            l.kind = r::LightKind::Point;
+            l.color = {float(column % 3 == 0), float(column % 3 == 1), float(row % 2 == 0 || column % 3 == 2)};
+            l.intensity = 2;
+            l.range = 2.5f;
+            ok(s.world.add(e, l));
+        }
+    const auto spot = value(s.world.create());
+    ok(s.world.setTransform(spot, Pose{{2, 4, 2}, facingUp, {1, 1, 1}}));
+    r::Light cone;
+    cone.kind = r::LightKind::Spot;
+    cone.range = 8;
+    cone.intensity = 3;
+    ok(s.world.add(spot, cone));
+    const auto camera = value(s.world.create());
+    ok(s.world.setTransform(camera, Pose{{0, 12, 0}, facingUp, {1, 1, 1}}));
+    r::Lens lens;
+    ok(s.world.add(camera, lens));
+    auto compare = [&](std::uint64_t number) {
+        auto frame = s.frame(number);
+        rr::Options brute = black(), clustered = black();
+        brute.clusteredLights = false;
+        gpu.draw(*frame, brute);
+        const auto reference = gpu.picture();
+        gpu.draw(*frame, clustered);
+        const auto picture = gpu.picture();
+        int worst = 0, lit = 0, darkest = 765;
+        for (std::uint32_t y = 0; y < H; ++y)
+            for (std::uint32_t x = 0; x < W; ++x) {
+                const auto a = reference.at(x, y);
+                darkest = std::min(darkest, a[0] + a[1] + a[2]);
+            }
+        for (std::uint32_t y = 0; y < H; ++y)
+            for (std::uint32_t x = 0; x < W; ++x) {
+                const auto a = reference.at(x, y), b = picture.at(x, y);
+                for (int c = 0; c < 3; ++c)
+                    worst = std::max(worst, std::abs(a[c] - b[c]));
+                lit += a[0] + a[1] + a[2] > darkest + 60;  // clearly lit by a point or spot light
+            }
+        CHECK(worst <= 1 && lit > int(W * H) / 6);
+        gpu.complete(number, s.resources);
+        return lit;
+    };
+    const auto perspective = compare(1);
+    s.world.find<r::Lens>(camera)->orthographic = true;
+    s.world.find<r::Lens>(camera)->height = 16;
+    const auto orthographic = compare(2);
+    std::cout << "  clustered lights: 97 lights match the reference (" << perspective << " and " << orthographic << " lit pixels)\n";
+}
+
 // Wrong targets and unprepared frames are rejected before anything is recorded.
 void rejections(Gpu& gpu) {
     gpu.fresh();
@@ -946,6 +1012,7 @@ int main(int argc, char** argv) try {
             residentScene(gpu);
             culling(gpu);
             shadows(gpu);
+            clusteredLights(gpu);
             rejections(gpu);
             throughput(gpu);
             release(gpu);

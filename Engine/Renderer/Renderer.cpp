@@ -44,7 +44,21 @@ struct CascadeGpu {
 struct Header {
     float ambient[4];
     std::uint32_t lightCount, shadowLight, cascades, shadowSize;
+    std::uint32_t directionalCount, pad[3];  // directional lights come first
     CascadeGpu cascade[cascadeCount];
+};
+// Clustered lighting: per view, a 16 x 9 x 24 grid with up to 31 local lights per cluster.
+constexpr std::uint32_t clusterX = 16, clusterY = 9, clusterZ = 24, clusterLights = 32;
+constexpr std::uint32_t clustersPerView = clusterX * clusterY * clusterZ;
+struct ViewGpu {
+    float rows[3][4];   // world to view
+    float lens[4];      // perspective: tan(fov/2) * aspect, tan(fov/2); orthographic: half width, half height
+    float depth[4];     // near, far, unused, 1 if orthographic
+    float viewport[4];  // pixels: x, y, width, height
+    std::uint32_t base, pad[3];  // first cluster of this view in the cluster lists
+};
+struct ClusterConstants {
+    std::uint32_t frame, views, clusters, view, lightCount, directionalCount, pad0, pad1;
 };
 struct LightGpu {
     float vector[4], color[4], spot[4], extra[4];
@@ -53,7 +67,9 @@ struct Constants {
     float view[4][4];
     float eye[4];
     std::uint32_t frame, instances, visible, vertices, vertexBase, materials, material, encode;
-    std::uint32_t shadowMap, reserved[3];  // bindless slot of the cascade atlas, or noTexture
+    std::uint32_t shadowMap;          // bindless slot of the cascade atlas, or noTexture
+    std::uint32_t views, viewRecord;  // view records and this view's index; views = noTexture: no clusters
+    std::uint32_t clusters;           // cluster light lists of every view
 };
 struct EffectConstants {
     std::uint32_t image, sampler, encode, pad;
@@ -68,7 +84,7 @@ struct CullConstants {
 };
 constexpr std::uint32_t cullGroup = 256;
 static_assert(sizeof(Vertex) == 48 && sizeof(Instance) == 176 && sizeof(MaterialGpu) == 80);
-static_assert(sizeof(Header) == 272 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
+static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 288 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
 
 constexpr std::uint32_t noTexture = 0xffffffffu;
 constexpr std::uint64_t indexAlignment = 16;
@@ -247,11 +263,12 @@ struct Materials::Impl {
     std::map<std::string, Entry, std::less<>> entries;  // "" is the standard material
     std::map<std::string, Entry, std::less<>> effects;
     gpu::CompiledShader cull;                           // flagMain, scanMain, scatterMain
+    gpu::CompiledShader clusters;                       // clusterMain
     std::uint64_t generation = 0;
     std::size_t compilations = 0;
 
     Status build(const std::string& name, std::string_view code, const std::vector<std::string>& params, bool effect = false) {
-        std::string text = effect ? detail::effectPrelude : detail::prelude;
+        std::string text = effect ? std::string(detail::effectPrelude) : std::string(detail::lightTypes) + detail::prelude;
         static constexpr char lanes[] = "xyzw";
         for (std::size_t i = 0; i < params.size(); ++i)
             text += "#define " + params[i] + " s.material." + lanes[i] + "\n";
@@ -301,6 +318,10 @@ Result<std::unique_ptr<Materials>> Materials::create(gpu::ShaderCompiler& compil
     if (auto* error = std::get_if<Error>(&cull))
         return Error{ErrorCode::Script, "shader.culling", "engine shader failed: " + error->path + ": " + error->message};
     impl->cull = std::get<gpu::CompiledShader>(std::move(cull));
+    auto clusters = compiler.compile(std::string(detail::lightTypes) + detail::clustering, "clusters.slang", {{"clusterMain", gpu::Stage::Compute}});
+    if (auto* error = std::get_if<Error>(&clusters))
+        return Error{ErrorCode::Script, "shader.clusters", "engine shader failed: " + error->path + ": " + error->message};
+    impl->clusters = std::get<gpu::CompiledShader>(std::move(clusters));
     return std::unique_ptr<Materials>(new Materials(std::move(impl)));
 }
 
@@ -544,6 +565,8 @@ struct Renderer::Impl {
         for (auto p : cullers)
             if (p)
                 device->destroy(p);
+        if (clusterer)
+            device->destroy(clusterer);
         for (auto& [key, p] : effectPipelines)
             device->destroy(p);
         if (sampler)
@@ -587,6 +610,16 @@ struct Renderer::Impl {
         HANIYA_TRY(handle, device->createPipeline(d));
         effectPipelines.emplace(key, handle);
         return handle;
+    }
+
+    gpu::PipelineHandle clusterer{};
+    Result<gpu::PipelineHandle> clusterPipeline() {
+        if (!clusterer) {
+            const auto* entry = materials->clusters.find("clusterMain");
+            HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{entry->spirv, entry->name}, sizeof(ClusterConstants), "cluster lights"}));
+            clusterer = p;
+        }
+        return clusterer;
     }
 
     Result<std::array<gpu::PipelineHandle, 3>> cullPipelines() {
@@ -795,6 +828,7 @@ struct Renderer::Impl {
             std::vector<std::uint32_t> itemOf;  // first item of each batch
             std::vector<Kind> kinds;
             std::uint32_t visible = 0;          // bindless slot of the compacted instance list
+            std::uint32_t viewIndex = 0;        // into the frame's view data
             gpu::BufferHandle args;
         };
         std::vector<Work> works;
@@ -922,14 +956,26 @@ struct Renderer::Impl {
         Header header{};
         const float ambient[4] = {options.ambient.x, options.ambient.y, options.ambient.z, 0};
         std::copy(ambient, ambient + 4, header.ambient);
+        // Directional lights first, so that shading loops over them and then the cluster's list.
+        std::vector<std::uint32_t> lightOrder;
+        for (int pass = 0; pass < 2; ++pass)
+            for (std::uint32_t i = 0; i < frame.lights.size(); ++i)
+                if ((frame.lights[i].light.kind == render::LightKind::Directional) == (pass == 0))
+                    lightOrder.push_back(i);
+        const auto directionalCount = static_cast<std::uint32_t>(
+            std::count_if(frame.lights.begin(), frame.lights.end(), [](const auto& l) { return l.light.kind == render::LightKind::Directional; }));
         header.lightCount = static_cast<std::uint32_t>(frame.lights.size());
-        header.shadowLight = shadowLight;
+        header.directionalCount = directionalCount;
+        header.shadowLight = UINT32_MAX;
+        for (std::uint32_t k = 0; k < lightOrder.size(); ++k)
+            if (lightOrder[k] == shadowLight)
+                header.shadowLight = k;
         header.cascades = cascadeCount;
         header.shadowSize = options.shadowSize;
         std::copy(cascades.begin(), cascades.end(), header.cascade);
         std::memcpy(frameData.data(), &header, sizeof header);
-        for (std::size_t i = 0; i < frame.lights.size(); ++i) {
-            const auto& l = frame.lights[i];
+        for (std::size_t i = 0; i < lightOrder.size(); ++i) {
+            const auto& l = frame.lights[lightOrder[i]];
             const bool directional = l.light.kind == render::LightKind::Directional;
             const auto v = directional ? l.direction : l.position;
             LightGpu g{{v.x, v.y, v.z, static_cast<float>(static_cast<int>(l.light.kind))},
@@ -996,6 +1042,53 @@ struct Renderer::Impl {
             }
         }
 
+        // Clustered lighting: one view record per camera, and its cluster light lists built on the GPU.
+        std::vector<ViewGpu> viewData;
+        std::vector<const render::ViewItem*> viewOf;
+        for (auto& w : works) {
+            if (w.shadow)
+                continue;
+            auto at = std::find(viewOf.begin(), viewOf.end(), w.view);
+            w.viewIndex = static_cast<std::uint32_t>(at - viewOf.begin());
+            if (at != viewOf.end())
+                continue;
+            viewOf.push_back(w.view);
+            const auto& lens = w.view->lens;
+            const auto inv = w.view->world.inverse().value_or(render::Affine{});
+            ViewGpu v{};
+            const float rows[3][4] = {{inv.axis[0].x, inv.axis[1].x, inv.axis[2].x, inv.origin.x},
+                                      {inv.axis[0].y, inv.axis[1].y, inv.axis[2].y, inv.origin.y},
+                                      {inv.axis[0].z, inv.axis[1].z, inv.axis[2].z, inv.origin.z}};
+            std::memcpy(v.rows, rows, sizeof rows);
+            const float t = std::tan(lens.fovY * .5f);
+            v.lens[0] = lens.orthographic ? lens.height * .5f * w.aspect : t * w.aspect;
+            v.lens[1] = lens.orthographic ? lens.height * .5f : t;
+            v.depth[0] = lens.nearPlane;
+            v.depth[1] = lens.farPlane;
+            v.depth[3] = lens.orthographic ? 1.0f : 0.0f;
+            const float viewport[4] = {static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
+                                       static_cast<float>(w.rect.height)};
+            std::copy(viewport, viewport + 4, v.viewport);
+            v.base = static_cast<std::uint32_t>(viewData.size()) * clustersPerView;
+            viewData.push_back(v);
+        }
+        const bool clustered = options.clusteredLights && !ids && !viewData.empty() && directionalCount < frame.lights.size();
+        std::uint32_t viewsSlot = noTexture, clusterSlot = noTexture;
+        if (clustered) {
+            HANIYA_TRY(views, transient(bytesOf(viewData), viewData.size() * sizeof(ViewGpu), gpu::Storage, "frame views"));
+            HANIYA_TRY(lists, transient({}, std::uint64_t{clustersPerView} * clusterLights * 4 * viewData.size(), gpu::Storage, "cluster lights"));
+            HANIYA_TRY(clusterPass, clusterPipeline());
+            viewsSlot = slotOf(views);
+            list.setPipeline(clusterPass);
+            for (std::uint32_t v = 0; v < viewData.size(); ++v) {
+                const ClusterConstants c{slotOf(frameBuffer), viewsSlot, slotOf(lists), v, header.lightCount, directionalCount, 0, 0};
+                list.pushConstants(std::as_bytes(std::span(&c, 1)));
+                list.dispatch((clustersPerView + 63) / 64);
+            }
+            list.barrier();
+            clusterSlot = slotOf(lists);
+        }
+
         // Effects that exist run on the 3D image; missing ones are reported and left out.
         std::vector<std::string> effects;
         if (!ids)
@@ -1018,6 +1111,8 @@ struct Renderer::Impl {
         };
 
         Constants constants{};
+        constants.views = viewsSlot;
+        constants.clusters = clusterSlot;
         constants.materials = slotOf(materialBuffer);
         constants.instances = sceneSlot;
         constants.frame = slotOf(frameBuffer);
@@ -1043,6 +1138,7 @@ struct Renderer::Impl {
                 constants.eye[1] = w.eye.y;
                 constants.eye[2] = w.eye.z;
                 constants.visible = w.visible;
+                constants.viewRecord = w.viewIndex;
                 for (std::size_t b = 0; b < w.batches.size(); ++b) {
                     const auto& item = frame.items[w.itemOf[b]];
                     const auto& material = frame.materials[item.materialIndex].second;

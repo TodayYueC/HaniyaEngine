@@ -4,6 +4,32 @@
 // Layouts here mirror the structures in Renderer.cpp.
 
 namespace haniya::renderer::detail {
+// Shared by materials and the cluster pass.
+constexpr const char* lightTypes = R"(
+struct LightData {
+    float4 vector;  // direction (directional) or position; w = kind (0 directional, 1 point, 2 spot)
+    float4 color;   // linear colour times intensity; w = range
+    float4 spot;    // xyz direction; w = cos(outer)
+    float4 extra;   // x = cos(inner)
+};
+static const uint lightsOffset = 288;
+struct ViewData {
+    float4 row0, row1, row2;  // world to view
+    float4 lens;              // perspective: tan(fov/2) * aspect, tan(fov/2); orthographic: half extents
+    float4 depth;             // near, far, unused, 1 if orthographic
+    float4 viewport;          // pixels: x, y, width, height
+    uint base, pad0, pad1, pad2;
+};
+static const uint clusterX = 16, clusterY = 9, clusterZ = 24, clusterLights = 32;
+
+// Depth slice of a view-space distance: logarithmic, or linear for orthographic views.
+uint sliceOf(ViewData v, float distance) {
+    float near = v.depth.x, far = v.depth.y;
+    float f = v.depth.w > 0.5 ? (distance - near) / (far - near) : log(max(distance, near) / near) / log(far / near);
+    return uint(clamp(f * float(clusterZ), 0.0, float(clusterZ - 1)));
+}
+)";
+
 constexpr const char* prelude = R"(
 [[vk::binding(0, 0)]] Texture2D textures[];
 [[vk::binding(1, 0)]] SamplerState samplers[];
@@ -22,7 +48,9 @@ struct Constants {
     uint material;       // index into it
     uint encode;         // 1: gamma-encode the output for an 8-bit UNORM target
     uint shadowMap;      // bindless slot of the cascade atlas, or 0xffffffff
-    uint reserved0, reserved1, reserved2;
+    uint views;          // view records, or 0xffffffff when lights are not clustered
+    uint view;           // this view's record
+    uint clusters;       // cluster light lists
 };
 [[vk::push_constant]] ConstantBuffer<Constants> pc;
 
@@ -47,14 +75,8 @@ struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // info.x: 
 struct FrameHeader {
     float4 ambient;
     uint lightCount, shadowLight, cascades, shadowSize;
+    uint directionalCount, pad0, pad1, pad2;  // directional lights come first
     CascadeData cascade[3];
-};
-static const uint lightsOffset = 272;
-struct LightData {
-    float4 vector;  // direction (directional) or position; w = kind (0 directional, 1 point, 2 spot)
-    float4 color;   // linear colour times intensity; w = range
-    float4 spot;    // xyz direction; w = cos(outer)
-    float4 extra;   // x = cos(inner)
 };
 
 // What a material shades. albedo already holds base colour * tint * vertex colour * texture.
@@ -68,6 +90,7 @@ struct Surface {
     float4 instance;  // instance params
     float metallic;
     float roughness;
+    float2 pixel;     // render target position, for screen-space lookups
 };
 
 static const float PI = 3.14159265;
@@ -125,7 +148,22 @@ float3 standardLighting(Surface s) {
     float nv = max(dot(n, v), 1e-4);
     // Ambient light from a uniform surrounding: diffuse plus reflection at normal incidence.
     float3 sum = header.ambient.rgb * (diffuseColor + f0);
-    for (uint i = 0; i < header.lightCount; ++i) {
+    // Directional lights, then the point and spot lights of this pixel's cluster (or all of them).
+    uint localFirst = header.directionalCount, localCount = header.lightCount - header.directionalCount;
+    uint listAt = 0xffffffffu;
+    if (pc.views != 0xffffffffu) {
+        ViewData view = buffers[pc.views].Load<ViewData>(pc.view * 112);
+        float2 rel = (s.pixel - view.viewport.xy) / view.viewport.zw;
+        uint tx = min(uint(max(rel.x, 0.0) * float(clusterX)), clusterX - 1);
+        uint ty = min(uint(max(rel.y, 0.0) * float(clusterY)), clusterY - 1);
+        uint tz = sliceOf(view, -dot(view.row2, float4(s.position, 1.0)));
+        listAt = (view.base + (tz * clusterY + ty) * clusterX + tx) * clusterLights * 4;
+        localCount = buffers[pc.clusters].Load(listAt);
+    }
+    for (uint k = 0; k < header.directionalCount + localCount; ++k) {
+        uint i = k < header.directionalCount ? k
+               : listAt == 0xffffffffu ? localFirst + (k - header.directionalCount)
+               : buffers[pc.clusters].Load(listAt + 4 + (k - header.directionalCount) * 4);
         LightData light = buffers[pc.frame].Load<LightData>(lightsOffset + i * 64);
         float3 l;
         float3 radiance = lightRadiance(light, s.position, l);
@@ -255,6 +293,7 @@ Surface surface(VertexOut i, bool front) {
     s.instance = i.instance;
     s.metallic = m.emissive.w;
     s.roughness = m.roughness;
+    s.pixel = i.position.xy;
     return s;
 }
 
@@ -393,6 +432,53 @@ float4 effectFragment(EffectOut i) : SV_Target {
     if (pc.encode != 0)
         c.rgb = pow(max(c.rgb, float3(0.0, 0.0, 0.0)), float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return c;
+}
+)";
+
+// Cluster light lists: one thread per cluster tests every point and spot light's sphere against the
+// cluster's view-space box and keeps the first 31 in light order. Word 0 of a list is its count.
+constexpr const char* clustering = R"(
+[[vk::binding(2, 0)]] RWByteAddressBuffer buffers[];
+struct ClusterConstants { uint frame, views, clusters, view, lightCount, directionalCount, pad0, pad1; };
+[[vk::push_constant]] ConstantBuffer<ClusterConstants> pc;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clusterMain(uint3 id : SV_DispatchThreadID) {
+    uint cluster = id.x;
+    if (cluster >= clusterX * clusterY * clusterZ)
+        return;
+    ViewData v = buffers[pc.views].Load<ViewData>(pc.view * 112);
+    uint tx = cluster % clusterX, ty = (cluster / clusterX) % clusterY, tz = cluster / (clusterX * clusterY);
+    float near = v.depth.x, far = v.depth.y;
+    bool ortho = v.depth.w > 0.5;
+    float z0 = float(tz) / float(clusterZ), z1 = float(tz + 1) / float(clusterZ);
+    float d0 = ortho ? near + (far - near) * z0 : near * pow(far / near, z0);
+    float d1 = ortho ? near + (far - near) * z1 : near * pow(far / near, z1);
+    // Tile rows start at the top of the viewport, where clip y is +1.
+    float x0 = -1.0 + 2.0 * float(tx) / float(clusterX), x1 = -1.0 + 2.0 * float(tx + 1) / float(clusterX);
+    float y1 = 1.0 - 2.0 * float(ty) / float(clusterY), y0 = 1.0 - 2.0 * float(ty + 1) / float(clusterY);
+    float3 low, high;
+    if (ortho) {
+        low = float3(x0 * v.lens.x, y0 * v.lens.y, -d1);
+        high = float3(x1 * v.lens.x, y1 * v.lens.y, -d0);
+    } else {
+        low = float3(min(x0 * v.lens.x * d0, x0 * v.lens.x * d1), min(y0 * v.lens.y * d0, y0 * v.lens.y * d1), -d1);
+        high = float3(max(x1 * v.lens.x * d0, x1 * v.lens.x * d1), max(y1 * v.lens.y * d0, y1 * v.lens.y * d1), -d0);
+    }
+    uint at = (v.base + cluster) * clusterLights * 4;
+    uint count = 0;
+    for (uint i = pc.directionalCount; i < pc.lightCount && count < clusterLights - 1; ++i) {
+        LightData l = buffers[pc.frame].Load<LightData>(lightsOffset + i * 64);
+        float4 p = float4(l.vector.xyz, 1.0);
+        float3 c = float3(dot(v.row0, p), dot(v.row1, p), dot(v.row2, p));
+        float3 d = c - clamp(c, low, high);
+        if (dot(d, d) <= l.color.w * l.color.w) {
+            buffers[pc.clusters].Store(at + 4 + count * 4, i);
+            ++count;
+        }
+    }
+    buffers[pc.clusters].Store(at, count);
 }
 )";
 }
