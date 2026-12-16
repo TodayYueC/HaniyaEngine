@@ -220,6 +220,10 @@ public:
     // both to the whole target.
     void setViewport(float x, float y, float width, float height, float minDepth = 0, float maxDepth = 1);
     void setScissor(std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height);
+    // Clears a pixel rectangle of every colour attachment and/or the depth attachment of the pass.
+    // Integer targets take the colour's bit pattern (0.0f clears to 0).
+    void clearRect(std::optional<std::array<float, 4>> color, std::optional<float> depth, std::int32_t x, std::int32_t y,
+                   std::uint32_t width, std::uint32_t height);
     // Front faces wind counter-clockwise unless set otherwise (for instances with negative scale).
     // setPipeline restores counter-clockwise.
     void setFrontFace(bool clockwise);
@@ -237,6 +241,10 @@ public:
     void use(TextureHandle texture);
     void use(BufferHandle buffer);
     void use(SamplerHandle sampler);
+    // Hands a buffer to the list, for per-frame data: the handle stays valid while the list is
+    // recorded and the buffer is destroyed at submission (released once the GPU is done with it),
+    // or when the list is dropped unsubmitted.
+    void release(BufferHandle buffer);
     // Orders all earlier work in this list before all later work (outside a pass).
     void barrier();
     // The submission waits until this ticket (from another queue or an upload) is done.
@@ -307,6 +315,9 @@ public:
     Result<Ticket> upload(TextureHandle texture, std::span<const std::byte> pixels, std::uint32_t mip = 0);
     // Submits pending uploads now (submit and wait also do this).
     Result<Ticket> flush();
+
+    // The description a texture was created with (swapchain images report their current size).
+    Result<TextureDesc> describe(TextureHandle texture) const;
 
     // Slots in the bindless table (descriptor set 0): binding 0 holds every Sampled texture,
     // binding 1 every sampler, binding 2 every Storage buffer. Indices are stable for the life of

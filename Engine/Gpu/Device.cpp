@@ -177,6 +177,8 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     v13.dynamicRendering = VK_TRUE;
     v13.synchronization2 = VK_TRUE;
+    // Required by Vulkan 1.3; Slang lowers `discard` to demote-to-helper-invocation.
+    v13.shaderDemoteToHelperInvocation = VK_TRUE;
     VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13};
     v12.timelineSemaphore = VK_TRUE;
     v12.bufferDeviceAddress = VK_TRUE;
@@ -942,13 +944,17 @@ std::optional<Error> Device::destroy(BufferHandle h) {
     if (d.batch.open)
         if (auto flushed = d.flushBatch(); std::holds_alternative<Error>(flushed))
             return std::get<Error>(flushed);
-    auto b = *d.buffers.take(h);
-    d.defer(b, [&d, b] {
-        vmaDestroyBuffer(d.allocator, b.buffer, b.allocation);
-        d.freeSlot(BufferBinding, b.slot);
-    });
+    d.releaseBuffer(h);
     d.collect();
     return std::nullopt;
+}
+
+void Device::Impl::releaseBuffer(BufferHandle h) {
+    auto b = *buffers.take(h);
+    defer(b, [this, b] {
+        vmaDestroyBuffer(allocator, b.buffer, b.allocation);
+        freeSlot(BufferBinding, b.slot);
+    });
 }
 
 std::optional<Error> Device::destroy(TextureHandle h) {
@@ -995,6 +1001,14 @@ std::optional<Error> Device::destroy(PipelineHandle h) {
     d.defer(*object, [&d, p = object->pipeline] { d.vk.vkDestroyPipeline(d.device, p, nullptr); });
     d.collect();
     return std::nullopt;
+}
+
+Result<TextureDesc> Device::describe(TextureHandle h) const {
+    std::shared_lock guard(impl_->lock);
+    auto* t = impl_->textures.get(h);
+    if (!t)
+        return stale("texture");
+    return TextureDesc{t->width, t->height, t->format, t->usage, t->label, t->mips};
 }
 
 Result<std::uint32_t> Device::bindless(TextureHandle h) const {

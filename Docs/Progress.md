@@ -4,8 +4,19 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，G01、G02 已完成，**下一项为 G03**。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，G01、G02 已完成，**G03 进行中**（第一步已完成）。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
+- **G03 第一步已通过 Windows 本地验证** [渲染器](Contracts/Renderer.md)：
+  - **新模块。** `haniya_renderer` 用 `haniya_gpu` 绘制 `Frame`，包括：
+    - 顶点拉取，一个管线可画任何网格；
+    - 实例化合批；
+    - PBR 标准材质，帧内全部光源参与计算；
+    - Slang 自定义材质，编译失败保留旧版本，未编译时回退并报告；
+    - 画布、多视口、半透明；
+    - `R32Uint` 的 ID 通道。
+  - **测试。** R08 的 FrameRender 用例已移植到 `Renderer` 测试，并新增负缩放、双面、缺 UV 与法线、alpha 遮罩、包装错误和目标检查。两块 GPU 全部通过，校验层与同步校验均为零。
+  - **RHI 补充。** 新增 `clearRect`、`describe`、`CommandList::release`，开启 `shaderDemoteToHelperInvocation`。此前已为 G03 补充间接绘制、整数目标、视口、正面朝向和混合模式。
+  - **未完成。** 常驻 GPU 场景、渲染图、计算剔除、分簇光照、级联阴影、后处理、2D 文字，以及 Street、Transit、Stage3Demo 迁移，见渲染器契约的“尚未完成”。
 - **G02 已通过 Windows 本地验证** [RHI](Contracts/Gpu.md#g02--rhi)：
   - **异步提交与多队列。** `submit` 立即返回时间线票据。适配器有独立的计算族、传输族时分别使用，否则共用图形队列。跨队列的读写依赖，由每个对象记下的“最后使用”和“最后上传”自动等待。
   - **自动屏障。** 列表只记录自己对纹理的首次和最终布局，提交时由衔接命令缓冲补上布局转换和全局屏障，因此多线程录制无需协调：4 个线程录制 4096 个相互重叠的绘制，与单线程结果逐字节相同。

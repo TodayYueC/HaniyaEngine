@@ -133,15 +133,22 @@ cmake -S . -B build -DHANIYA_VULKAN_LOADER=<loader-build>/loader/Release/vulkan-
   - 新增 `depthWrite`（透明物体测试深度但不写入）、`depthCompare`，以及深度偏移 `depthBias`、`depthBiasSlope`（阴影贴图）。
 - **通道内命令。**
   - `setViewport` 与 `setScissor` 以左上角为原点，视口同样做 y 翻转。
+  - `clearRect` 清除通道内一个像素矩形的所有颜色附件和/或深度附件。整数目标按颜色值的位模式清除。
   - `setFrontFace(true)` 把顺时针当作正面，用于负缩放实例。`setPipeline` 会恢复为逆时针。
 - **间接绘制。**
   - `drawIndirect`、`drawIndexedIndirect` 和 `drawIndexedIndirectCount` 读取 `Indirect` 用途缓冲区中的 Vulkan 原生记录。
   - 越界、未对齐、缺少用途都会被拒绝。多条记录需要 `multiDrawIndirect`；计数形式需要 `drawIndirectCount`，由 `Adapter::drawIndirectCount` 报告。
+- **列表持有的缓冲区。** `CommandList::release(buffer)` 把每帧数据的缓冲区交给列表：列表录制期间句柄有效，提交时销毁（GPU 用完后释放），列表未提交就丢弃时同样销毁。同一缓冲区交两次时，提交返回 `InvalidValue`。
+- **纹理描述。** `Device::describe(texture)` 返回创建时的描述，交换链图像返回当前尺寸。
 - **验收。**
   - R32Uint 目标上的实例化 ID 逐列正确。
   - 两条间接记录都被执行；GPU 端计数为 1 时，第二条记录不执行。
   - 左右两个视口中，翻转正面后的一侧被剔除；叠加混合两次得到 0.5。
-  - 越界和通道外调用都有失败用例。两块 GPU 上校验均为零。
+  - 越界和通道外调用都有失败用例。
+  - 局部清除只改动矩形内的像素。
+  - 列表持有的缓冲区在提交时失效，丢弃列表时同样失效，最后对象数回到原值。
+  - 两块 GPU 上校验均为零。
+- **特性。** 设备开启 Vulkan 1.3 必备的 `shaderDemoteToHelperInvocation`：Slang 会把 `discard` 编译成 demote 指令。
 
 ## G02 验收记录（2026-12-16，Windows 11，MSVC）
 

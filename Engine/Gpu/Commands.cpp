@@ -90,6 +90,14 @@ CommandList::Impl::~Impl() {
         return;
     if (pool.pool && !submitted)
         device->giveBack(std::move(pool));
+    if (!owned.empty()) {
+        std::unique_lock guard(device->lock);
+        if (device->batch.open)
+            (void)device->flushBatch();
+        for (auto h : owned)
+            if (device->buffers.get(h))
+                device->releaseBuffer(h);
+    }
     std::scoped_lock guard(device->poolLock);
     device->openLists.erase(serial);
 }
@@ -215,6 +223,8 @@ void CommandList::beginPass(const RenderPass& pass) {
     s.hasPipeline = false;
     s.passWidth = width;
     s.passHeight = height;
+    s.passColorCount = static_cast<std::uint32_t>(colors.size());
+    s.passHasDepth = pass.depth.has_value();
 }
 
 void CommandList::endPass() {
@@ -347,6 +357,36 @@ void CommandList::setScissor(std::int32_t x, std::int32_t y, std::uint32_t width
     s.device->vk.vkCmdSetScissor(s.cmd, 0, 1, &scissor);
 }
 
+void CommandList::clearRect(std::optional<std::array<float, 4>> color, std::optional<float> depth, std::int32_t x, std::int32_t y,
+                            std::uint32_t width, std::uint32_t height) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    if (!s.inPass)
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.clear", "clearRect outside a pass"});
+    if (x < 0 || y < 0 || width == 0 || height == 0 || static_cast<std::uint64_t>(x) + width > s.passWidth ||
+        static_cast<std::uint64_t>(y) + height > s.passHeight)
+        return s.fail(Error{ErrorCode::OutOfRange, "commands.clear", "the rectangle is empty or leaves the pass targets"});
+    if (depth && (!s.passHasDepth || !(*depth >= 0 && *depth <= 1)))
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.clear", "depth clear needs a depth target and a value in [0, 1]"});
+    std::vector<VkClearAttachment> attachments;
+    if (color)
+        for (std::uint32_t i = 0; i < s.passColorCount; ++i) {
+            VkClearAttachment a{VK_IMAGE_ASPECT_COLOR_BIT, i, {}};
+            std::memcpy(a.clearValue.color.float32, color->data(), sizeof(float) * 4);
+            attachments.push_back(a);
+        }
+    if (depth) {
+        VkClearAttachment a{VK_IMAGE_ASPECT_DEPTH_BIT, 0, {}};
+        a.clearValue.depthStencil.depth = *depth;
+        attachments.push_back(a);
+    }
+    if (attachments.empty())
+        return;
+    VkClearRect rect{{{x, y}, {width, height}}, 0, 1};
+    s.device->vk.vkCmdClearAttachments(s.cmd, static_cast<std::uint32_t>(attachments.size()), attachments.data(), 1, &rect);
+}
+
 void CommandList::setFrontFace(bool clockwise) {
     auto& s = *impl_;
     if (s.error)
@@ -354,6 +394,18 @@ void CommandList::setFrontFace(bool clockwise) {
     if (!s.inPass || !s.hasPipeline || s.computePipeline)
         return s.fail(Error{ErrorCode::InvalidValue, "commands.frontFace", "setFrontFace needs a graphics pipeline inside a pass"});
     s.device->vk.vkCmdSetFrontFace(s.cmd, clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE);
+}
+
+void CommandList::release(BufferHandle h) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    std::shared_lock guard(s.device->lock);
+    if (!s.device->buffers.get(h))
+        return s.fail(stale("commands.release", "buffer"));
+    if (std::any_of(s.owned.begin(), s.owned.end(), [&](BufferHandle o) { return o.index == h.index && o.generation == h.generation; }))
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.release", "the buffer is already released to this list"});
+    s.owned.push_back(h);
 }
 
 namespace {
@@ -641,6 +693,10 @@ Result<QueueValue> Device::Impl::submitLists(std::vector<std::unique_ptr<Command
         retired.push_back({{slot, value}, std::move(l->pool)});
         l->pool = {};
         l->submitted = true;
+        for (auto h : l->owned)
+            if (buffers.get(h))
+                releaseBuffer(h);
+        l->owned.clear();
     }
     for (auto& [index, after] : current)
         textures.slots[index].value.layout = after;

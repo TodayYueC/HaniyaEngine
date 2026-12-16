@@ -11,6 +11,7 @@ render = root/"Engine/Render"
 assets = root/"Engine/Assets"
 platform = root/"Engine/Platform"
 gpu = root/"Engine/Gpu"
+renderer = root/"Engine/Renderer"
 # target -> (module directory, public include directory, allowed link targets, readable public headers)
 modules = {
     "haniya_base": ("Base", base, base/"include", set(), [base/"include"]),
@@ -27,6 +28,9 @@ modules = {
                                                 "${CMAKE_DL_LIBS}", "Tracy::TracyClient"},
                    [gpu/"include", platform/"include", base/"include"]),
     "haniya_shaders": ("Gpu", gpu, gpu/"include", {"haniya_base", "haniya_slang"}, [gpu/"include", base/"include"]),
+    # G03: draws render frames with the RHI. It sees frames and the RHI, never scripts or raylib.
+    "haniya_renderer": ("Renderer", renderer, renderer/"include", {"haniya_render", "haniya_gpu", "haniya_shaders"},
+                        [renderer/"include", render/"include", world/"include", base/"include", gpu/"include", platform/"include"]),
     "haniya_gameapi": ("GameAPI", gameapi, gameapi/"include", {"haniya_world", "haniya_render", "haniya_lua", "nlohmann_json::nlohmann_json"},
                        [gameapi/"include", render/"include", world/"include", base/"include"]),
 }

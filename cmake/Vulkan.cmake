@@ -69,6 +69,11 @@ target_include_directories(haniya_shaders PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/En
 target_link_libraries(haniya_shaders PUBLIC haniya_base PRIVATE haniya_slang)
 install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.txt COMPONENT Editor OPTIONAL)
 
+# G03: draws render frames with haniya_gpu; replaces the raylib FrameRenderer.
+add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp)
+target_include_directories(haniya_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Renderer/include")
+target_link_libraries(haniya_renderer PUBLIC haniya_render haniya_gpu haniya_shaders)
+
 # Copies the Slang runtime next to an executable that links haniya_shaders.
 function(haniya_slang_runtime target)
   foreach(dll ${HANIYA_SLANG_RUNTIME})
@@ -99,7 +104,7 @@ if(HANIYA_PROFILE)
   install(FILES "${tracy_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME tracy.txt COMPONENT Editor)
 endif()
 
-foreach(leaf haniya_platform haniya_gpu haniya_shaders)
+foreach(leaf haniya_platform haniya_gpu haniya_shaders haniya_renderer)
   if(MSVC)
     target_compile_options(${leaf} PRIVATE /W4 /permissive- /utf-8)
   else()
@@ -142,6 +147,12 @@ if(BUILD_TESTING)
   haniya_slang_runtime(RhiTests)
   add_test(NAME Rhi COMMAND RhiTests ${validation_args})
   set_tests_properties(Rhi PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
+  # G03: the renderer for render frames, with the R08 FrameRender cases on the new backend.
+  add_executable(RendererTests Tests/Contracts/RendererTests.cpp)
+  target_link_libraries(RendererTests PRIVATE haniya_renderer)
+  haniya_slang_runtime(RendererTests)
+  add_test(NAME Renderer COMMAND RendererTests ${validation_args})
+  set_tests_properties(Renderer PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   if(HANIYA_GRAPHICS_TESTS)
     add_executable(WindowTests Tests/Contracts/WindowTests.cpp)
     target_link_libraries(WindowTests PRIVATE haniya_gpu haniya_platform SDL3::SDL3-static)

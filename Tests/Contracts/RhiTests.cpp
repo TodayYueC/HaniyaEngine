@@ -581,6 +581,26 @@ void drawState(Device& device, const Shaders& shaders) {
         CHECK(near(pixel(image, 32, 28, 4), {128, 0, 0, 255}));  // right, top: 0.5
     }
     {
+        // A cleared rectangle replaces only its pixels; the description reports the creation values.
+        auto list = device.commands();
+        list.beginPass({{{colour, std::nullopt}}, std::nullopt});
+        list.clearRect(std::array<float, 4>{0, 1, 0, 1}, std::nullopt, 24, 0, 8, 8);
+        list.endPass();
+        ok(device.submit(std::move(list)));
+        auto image = value(device.read(colour));
+        CHECK(near(pixel(image, 32, 28, 4), {0, 255, 0, 255}) && near(pixel(image, 32, 20, 4), {128, 0, 0, 255}));
+        auto desc = value(device.describe(colour));
+        CHECK(desc.width == 32 && desc.height == 32 && desc.format == Format::RGBA8Unorm && desc.label == "state");
+        auto bad = device.commands();
+        bad.beginPass({{{colour, std::nullopt}}, std::nullopt});
+        bad.clearRect(std::nullopt, 1.0f, 0, 0, 4, 4);  // the pass has no depth target
+        CHECK(codeOf(device.submit(std::move(bad))) == ErrorCode::InvalidValue);
+        auto beyond = device.commands();
+        beyond.beginPass({{{colour, std::nullopt}}, std::nullopt});
+        beyond.clearRect(std::array<float, 4>{0, 0, 0, 0}, std::nullopt, 30, 0, 4, 4);
+        CHECK(codeOf(device.submit(std::move(beyond))) == ErrorCode::OutOfRange);
+    }
+    {
         auto list = device.commands();
         list.setViewport(0, 0, 4, 4);  // outside a pass
         CHECK(codeOf(device.submit(std::move(list))) == ErrorCode::InvalidValue);
@@ -596,7 +616,38 @@ void drawState(Device& device, const Shaders& shaders) {
     for (auto p : {idPipeline, cullPipeline, addPipeline})
         ok(device.destroy(p));
     std::cout << "  draw state: R32Uint ids, indirect" << (device.adapter().drawIndirectCount ? " and indirect-count" : "")
-              << " draws, viewports, front faces, additive blending\n";
+              << " draws, viewports, front faces, additive blending, cleared rectangles\n";
+}
+
+// Buffers handed to a list live until it is submitted (or dropped), then follow deferred release.
+void listOwned(Device& device) {
+    const auto before = device.stats().buffers;
+    std::vector<std::uint32_t> data(64, 7);
+    auto kept = value(device.createBuffer({256, Storage, Memory::Device, "owned"}, bytes(data)));
+    {
+        auto list = device.commands();
+        list.use(kept);
+        list.release(kept);
+        CHECK(device.stats().buffers == before + 1);  // alive while the list is open
+        auto ticket = ok(device.submit(std::move(list)));
+        CHECK(codeOf(device.bindless(kept)) == ErrorCode::StaleHandle);  // dead at submission
+        ok(device.wait(ticket));
+    }
+    auto dropped = value(device.createBuffer({256, Storage, Memory::Device, "dropped"}));
+    {
+        auto list = device.commands();
+        list.release(dropped);
+    }
+    CHECK(codeOf(device.bindless(dropped)) == ErrorCode::StaleHandle);
+    auto twice = value(device.createBuffer({256, Storage, Memory::Device, "twice"}));
+    auto list = device.commands();
+    list.release(twice);
+    list.release(twice);
+    CHECK(codeOf(device.submit(std::move(list))) == ErrorCode::InvalidValue);
+    CHECK(codeOf(device.bindless(twice)) == ErrorCode::StaleHandle);  // the failed list was dropped
+    ok(device.waitIdle());
+    CHECK(device.stats().buffers == before);
+    std::cout << "  list-owned buffers: released at submission and when a list is dropped\n";
 }
 
 // Frames with two in flight, first without uploads, then streaming 4 MiB of texture data into a
@@ -790,6 +841,7 @@ int main(int argc, char** argv) try {
             compute(*device, shaders);
             threadedRecording(*device, shaders);
             drawState(*device, shaders);
+            listOwned(*device);
         }
         uploadFrames(*instance, a.index, shaders);
         std::vector<std::byte> mine;

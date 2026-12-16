@@ -1,0 +1,687 @@
+// G03 renderer on haniya_gpu, offscreen on every usable adapter. These are the R08 FrameRender
+// cases ported to the new backend:
+// - GPU pick ids agree with CPU picking, including occlusion and non-pickable items;
+// - moving an instance moves its pixels;
+// - custom materials keep their last good version and report fallbacks;
+// - the canvas does not depend on 3D;
+// - independent cameras draw into their own viewports;
+// - transparency mixes and textures keep the glTF orientation.
+// New cases: mirrored (negative-scale) instances, double-sided materials, missing UVs and normals,
+// alpha-mask cutoff, wrapper errors, and rejected targets and frames.
+#include "GpuSupport.hpp"
+
+#include <haniya/gpu/Shaders.hpp>
+#include <haniya/render/Components.hpp>
+#include <haniya/renderer/Renderer.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <set>
+
+namespace r = haniya::render;
+namespace rr = haniya::renderer;
+using Pose = haniya::world::Transform;
+using namespace gputest;
+
+namespace {
+constexpr std::uint32_t W = 160, H = 120;
+constexpr float aspect = float(W) / H;
+
+// A 1 x 1 pane facing +Z with glTF texture coordinates: (0, 0) is the image's top-left.
+r::MeshData pane() {
+    r::MeshData m;
+    m.positions = {{-.5f, -.5f, 0}, {.5f, -.5f, 0}, {.5f, .5f, 0}, {-.5f, .5f, 0}};
+    m.uvs = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+    m.indices = {0, 1, 2, 0, 2, 3};
+    return m;
+}
+
+struct Scene {
+    r::World world;
+    r::Resources resources;
+    r::MeshHandle quad;
+    Scene() {
+        ok(r::install(world));
+        auto txn = resources.begin();
+        quad = value(txn.mesh(pane(), "quad"));
+        ok(txn.commit());
+    }
+    r::MeshHandle mesh(r::MeshData data, std::string name) {
+        auto txn = resources.begin();
+        auto h = value(txn.mesh(std::move(data), std::move(name)));
+        ok(txn.commit());
+        return h;
+    }
+    r::TextureHandle texture(r::TextureData data, std::string name) {
+        auto txn = resources.begin();
+        auto h = value(txn.texture(std::move(data), std::move(name)));
+        ok(txn.commit());
+        return h;
+    }
+    r::MaterialHandle material(r::MaterialData data, std::string name) {
+        auto txn = resources.begin();
+        auto h = value(txn.material(std::move(data), std::move(name)));
+        ok(txn.commit());
+        return h;
+    }
+    r::MaterialHandle flat(r::Color color, std::string name, std::string shader = "unlit") {
+        r::MaterialData m;
+        m.baseColor = color;
+        m.shader = std::move(shader);
+        if (color.a < 1)
+            m.alpha = r::AlphaMode::Blend;
+        return material(m, std::move(name));
+    }
+    r::EntityHandle place(Pose pose, r::MaterialHandle mat, r::MeshHandle with = {}, std::array<float, 4> params = {}, std::uint32_t layers = 1) {
+        const auto e = value(world.create());
+        ok(world.setTransform(e, pose));
+        r::MeshInstance instance;
+        instance.mesh = with ? with : quad;
+        instance.materials[0] = mat;
+        instance.params = params;
+        instance.layers = layers;
+        ok(world.add(e, instance));
+        return e;
+    }
+    r::EntityHandle place(r::Vec3 at, float scale, r::MaterialHandle mat, std::array<float, 4> params = {}, std::uint32_t layers = 1) {
+        return place(Pose{at, {}, {scale, scale, scale}}, mat, {}, params, layers);
+    }
+    r::EntityHandle camera(r::Vec3 at, r::Lens lens = {}) {
+        const auto e = value(world.create());
+        ok(world.setTransform(e, Pose{at, {}, {1, 1, 1}}));
+        ok(world.add(e, lens));
+        return e;
+    }
+    void light() { ok(world.add(value(world.create()), r::Light{})); }
+    std::shared_ptr<const r::Frame> frame(std::uint64_t number) { return value(r::extract(world, resources, number)); }
+};
+
+// A colour or id image read back from the device; rows from the top.
+struct Picture {
+    std::vector<std::uint8_t> data;
+    std::array<int, 3> at(std::uint32_t x, std::uint32_t y) const {
+        const auto* p = &data[(std::size_t{y} * W + x) * 4];
+        return {p[0], p[1], p[2]};
+    }
+    std::uint32_t id(std::uint32_t x, std::uint32_t y) const {
+        std::uint32_t v;
+        std::memcpy(&v, &data[(std::size_t{y} * W + x) * 4], 4);
+        return v;
+    }
+    bool operator==(const Picture&) const = default;
+};
+
+bool is(std::array<int, 3> c, int red, int green, int blue, int tolerance = 2) {
+    return std::abs(c[0] - red) <= tolerance && std::abs(c[1] - green) <= tolerance && std::abs(c[2] - blue) <= tolerance;
+}
+
+std::uint32_t pickOf(const r::Frame& frame, r::EntityHandle e) {
+    for (const auto& item : frame.items)
+        if (item.entity == e)
+            return item.pick;
+    throw std::runtime_error("entity not drawn");
+}
+
+// Pixel of a world point at z for a perspective camera at c looking down -Z (fov 60 degrees).
+std::pair<std::uint32_t, std::uint32_t> pixel(r::Vec3 c, float x, float y, float z = 0) {
+    const float t = std::tan(1.0471976f / 2), d = c.z - z;
+    const float nx = (x - c.x) / d / t / aspect, ny = (y - c.y) / d / t;
+    return {std::uint32_t((nx + 1) * .5f * W), std::uint32_t((1 - ny) * .5f * H)};
+}
+std::pair<float, float> ndc(std::uint32_t x, std::uint32_t y) {
+    return {(float(x) + .5f) / W * 2 - 1, 1 - (float(y) + .5f) / H * 2};
+}
+
+// One cache per Resources: cache keys are handles of that store. Each case starts a fresh one.
+struct Gpu {
+    Device& device;
+    rr::Materials& materials;
+    rr::GpuDevice objects;
+    std::unique_ptr<r::DeviceCache> cache;
+    std::unique_ptr<rr::Renderer> renderer;
+    std::set<std::uint64_t> flying;
+    TextureHandle color, ids;
+    Gpu(Device& d, rr::Materials& m) : device(d), materials(m), objects(d) {
+        color = value(device.createTexture({W, H, Format::RGBA8Unorm, RenderTarget | CopySource, "colour"}));
+        ids = value(device.createTexture({W, H, Format::R32Uint, RenderTarget | CopySource, "ids"}));
+    }
+    ~Gpu() {
+        renderer.reset();
+        cache.reset();
+        device.destroy(color);
+        device.destroy(ids);
+    }
+    void fresh() {
+        renderer.reset();
+        cache = std::make_unique<r::DeviceCache>(objects);
+        renderer = std::make_unique<rr::Renderer>(device, objects, *cache, materials);
+        flying.clear();
+    }
+    void prepare(const r::Frame& frame) {
+        if (flying.insert(frame.key.frame).second)
+            ok(cache->prepare(frame));
+    }
+    void complete(std::uint64_t frame, const r::Resources& resources) {
+        for (auto f : flying)
+            if (f <= frame)
+                cache->complete(f, resources);
+        std::erase_if(flying, [&](std::uint64_t f) { return f <= frame; });
+    }
+    rr::Stats draw(const r::Frame& frame, const rr::Options& options = {}) {
+        prepare(frame);
+        auto list = device.commands();
+        auto stats = value(renderer->draw(frame, list, color, options));
+        gputest::ok(device.submit(std::move(list)));
+        return stats;
+    }
+    rr::Stats drawIds(const r::Frame& frame, const rr::Options& options = {}) {
+        prepare(frame);
+        auto list = device.commands();
+        auto stats = value(renderer->drawIds(frame, list, ids, options));
+        gputest::ok(device.submit(std::move(list)));
+        return stats;
+    }
+    Picture picture() { return {value(device.read(color))}; }
+    Picture idPicture() { return {value(device.read(ids))}; }
+};
+
+rr::Options black() {
+    rr::Options o;
+    o.clear = {0, 0, 0, 1};
+    return o;
+}
+
+// Every interior pixel of the ID image names what the CPU picks there; edge pixels may differ
+// by rasterization rules. Occlusion and non-pickable instances are reported the same way.
+void pickAgreement(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const auto red = s.flat({1, 0, 0, 1}, "red", ""), blue = s.flat({0, 0, 1, 1}, "blue", "");
+    std::vector<r::EntityHandle> grid;
+    for (int row = 0; row < 5; ++row)
+        for (int column = 0; column < 5; ++column)
+            grid.push_back(s.place({column * 1.5f, row * 1.5f, 0}, 1, red));
+    const auto front = s.place({3.4f, 3.4f, 1}, 1, red);  // Covers part of grid[12].
+    const auto ghost = s.place({0, 0, 2}, 1.2f, blue);     // Visible but not pickable.
+    s.world.find<r::MeshInstance>(ghost)->pickable = false;
+    s.light();
+    const r::Vec3 eye{3, 3, 12};
+    s.camera(eye);
+    auto frame = s.frame(1);
+    gpu.drawIds(*frame);
+    const auto ids = gpu.idPicture();
+    int hits = 0, misses = 0, errors = 0;
+    for (std::uint32_t y = 1; y < H - 1; y += 2)
+        for (std::uint32_t x = 1; x < W - 1; x += 2) {
+            const auto id = ids.id(x, y);
+            if (ids.id(x - 1, y) != id || ids.id(x + 1, y) != id || ids.id(x, y - 1) != id || ids.id(x, y + 1) != id)
+                continue;
+            const auto [nx, ny] = ndc(x, y);
+            const auto cpu = frame->pick(0, nx, ny, aspect);
+            const auto expected = std::holds_alternative<r::Hit>(cpu) ? std::get<r::Hit>(cpu).pick : 0u;
+            if (expected != id)
+                ++errors;
+            (id ? hits : misses)++;
+        }
+    if (errors)
+        throw std::runtime_error("GPU and CPU picking disagree on " + std::to_string(errors) + " pixels");
+    CHECK(hits > 150 && misses > 400);
+    const auto [ox, oy] = pixel(eye, 3.2f, 3.2f, 1);
+    CHECK(ids.id(ox, oy) == pickOf(*frame, front));
+    const auto [nx, ny] = ndc(ox, oy);
+    const auto all = frame->pickAll(0, nx, ny, aspect);
+    CHECK(all.size() == 2 && all[0].entity == front && all[1].entity == grid[12]);
+    const auto [gx, gy] = pixel(eye, .2f, .2f, 2);
+    CHECK(ids.id(gx, gy) == pickOf(*frame, grid[0]));
+    gpu.draw(*frame, black());
+    const auto ghostColor = gpu.picture().at(gx, gy);
+    // Blue: the standard material adds a little white (dielectric) specular, so red is not zero.
+    CHECK(ghostColor[2] > 100 && ghostColor[0] < 50 && ghostColor[0] == ghostColor[1]);
+    gpu.complete(1, s.resources);
+    std::cout << "  pick agreement: " << hits << " hit and " << misses << " empty pixels match the CPU\n";
+}
+
+// A moved instance moves its pixels; the earlier frame still draws the old position.
+void animation(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const auto e = s.place({-2, 0, 0}, 1, s.flat({1, 0, 0, 1}, "red"));
+    const r::Vec3 eye{0, 0, 8};
+    s.camera(eye);
+    auto first = s.frame(1);
+    ok(s.world.setTransform(e, Pose{{2, 0, 0}, {}, {1, 1, 1}}));
+    auto second = s.frame(2);
+    const auto [ax, ay] = pixel(eye, -2, 0);
+    const auto [bx, by] = pixel(eye, 2, 0);
+    gpu.drawIds(*second);
+    const auto ids = gpu.idPicture();
+    CHECK(ids.id(ax, ay) == 0 && ids.id(bx, by) == pickOf(*second, e));
+    gpu.draw(*first, black());
+    const auto old = gpu.picture();
+    CHECK(is(old.at(ax, ay), 255, 0, 0) && is(old.at(bx, by), 0, 0, 0));
+    gpu.complete(2, s.resources);
+}
+
+// Compile errors name the user's line and keep the last good version; unknown names fall back to
+// the standard material and are reported. Material and instance params reach the shader.
+void customMaterials(Gpu& gpu) {
+    gpu.fresh();
+    auto& m = gpu.materials;
+    const auto before = m.compilations();
+    const auto broken = m.compile({"unlit", "float4 shade(Surface s) {\n    return s.albedo * missing;\n}", {}});
+    CHECK(broken && broken->code == ErrorCode::Script && broken->path == "shader.unlit" &&
+          broken->message.find("line 2") != std::string::npos);
+    CHECK(m.compilations() == before + 1 && m.has("unlit"));
+    const auto params = m.compile({"bad", "float4 shade(Surface s) { return s.albedo; }", {"a", "b", "c", "d", "e"}});
+    CHECK(params && params->code == ErrorCode::OutOfRange);
+    const auto name = m.compile({"bad", "float4 shade(Surface s) { return s.albedo; }", {"not-a-name"}});
+    CHECK(name && name->code == ErrorCode::InvalidValue && !m.has("bad"));
+    // A wrong signature fails where the engine calls it, which is reported as such.
+    const auto wrapper = m.compile({"bad", "float3 shade(Surface s) { return s.albedo.rgb; }", {}});
+    CHECK(wrapper && wrapper->code == ErrorCode::Script && wrapper->message.rfind("engine wrapper failed", 0) == 0 && !m.has("bad"));
+    const auto quoted = m.compile({"a\"b", "float4 shade(Surface s) { return s.albedo; }", {}});
+    CHECK(quoted && quoted->code == ErrorCode::InvalidValue);
+    ok(m.compile({"mix", "float4 shade(Surface s) { return float4(strength, s.instance.y, s.instance.z, 1.0); }", {"strength"}}));
+
+    Scene s;
+    r::MaterialData mix;
+    mix.shader = "mix";
+    mix.params = {1, 0, 0, 0};
+    const auto mixed = s.material(mix, "mix");
+    s.place({-2, 0, 0}, 1, mixed, {0, 1, 0, 0});
+    s.place({0, 0, 0}, 1, mixed, {0, 0, 1, 0});
+    s.place({2, 0, 0}, 1, mixed, {0, 1, 0, 0});
+    s.place({0, 2, 0}, 1, s.flat({1, 0, 0, 1}, "red"));  // Still the last good unlit.
+    s.place({0, -2, 0}, 1, s.flat({.3f, .3f, .3f, 1}, "ghost", "ghost"));
+    s.light();
+    const r::Vec3 eye{0, 0, 8};
+    s.camera(eye);
+    auto frame = s.frame(1);
+    const auto stats = gpu.draw(*frame, black());
+    CHECK(stats.instances == 5 && stats.drawCalls == 3 && stats.fallbacks == std::vector<std::string>{"shader.ghost"});
+    const auto p = gpu.picture();
+    auto at = [&](float x, float y) {
+        const auto [px, py] = pixel(eye, x, y);
+        return p.at(px, py);
+    };
+    CHECK(is(at(-2, 0), 255, 255, 0) && is(at(0, 0), 255, 0, 255) && is(at(2, 0), 255, 255, 0));
+    CHECK(is(at(0, 2), 255, 0, 0));
+    const auto lit = at(0, -2);  // Standard lighting: grey, neither black nor full white.
+    CHECK(lit[0] > 40 && lit[0] < 250 && lit[0] == lit[1]);
+    gpu.complete(1, s.resources);
+}
+
+// The canvas draws after 3D without depth, ordered by layer then order. A frame of canvas only
+// looks the same with 3D off, and turning 3D off leaves the canvas untouched.
+void canvas(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const auto a = s.place({0, 0, 0}, 4, s.flat({1, 0, 0, 1}, "red"));
+    const auto b = s.place({2, 2, -5}, 4, s.flat({0, 1, 0, 1}, "green"));  // Behind a in depth.
+    ok(s.world.add(a, r::Canvas{0, 0}));
+    ok(s.world.add(b, r::Canvas{1, 0}));
+    r::Lens lens;
+    lens.orthographic = true;
+    lens.height = 12;
+    s.camera({0, 0, 10}, lens);
+    auto at = [](float x, float y) {
+        return std::pair{std::uint32_t((x / (6 * aspect) + 1) * .5f * W), std::uint32_t((1 - y / 6) * .5f * H)};
+    };
+    auto options = black();
+    auto flat = s.frame(1);
+    CHECK(flat->canvasBegin == 0 && flat->items.size() == 2);
+    gpu.draw(*flat, options);
+    const auto with3D = gpu.picture();
+    options.threeD = false;
+    gpu.draw(*flat, options);
+    CHECK(gpu.picture() == with3D);
+    const auto [ox, oy] = at(1, 1);    // Both overlap: the higher layer wins.
+    const auto [rx, ry] = at(-1, -1);  // Only a.
+    CHECK(is(with3D.at(ox, oy), 0, 255, 0) && is(with3D.at(rx, ry), 255, 0, 0));
+    gpu.drawIds(*flat);
+    {
+        const auto ids = gpu.idPicture();
+        const auto [nx, ny] = ndc(ox, oy);
+        CHECK(ids.id(ox, oy) == pickOf(*flat, b) && value(flat->pick(0, nx, ny, aspect)).entity == b);
+        CHECK(ids.id(rx, ry) == pickOf(*flat, a));
+    }
+    // A 3D pane in front of the canvas in depth still draws under it.
+    s.place({-1, -1, 5}, 6, s.flat({0, 0, 1, 1}, "blue"));
+    auto mixed = s.frame(2);
+    options.threeD = true;
+    gpu.draw(*mixed, options);
+    const auto [dx, dy] = at(-3.5f, -3.5f);  // Only d.
+    {
+        const auto both = gpu.picture();
+        CHECK(is(both.at(rx, ry), 255, 0, 0) && is(both.at(ox, oy), 0, 255, 0) && is(both.at(dx, dy), 0, 0, 255));
+    }
+    options.threeD = false;
+    gpu.draw(*mixed, options);
+    {
+        const auto flatOnly = gpu.picture();
+        CHECK(is(flatOnly.at(dx, dy), 0, 0, 0) && is(flatOnly.at(ox, oy), 0, 255, 0) && is(flatOnly.at(rx, ry), 255, 0, 0));
+    }
+    options.threeD = true;
+    options.canvas = false;
+    gpu.draw(*mixed, options);
+    {
+        const auto noCanvas = gpu.picture();
+        const auto [bx, by] = at(3, 3);  // Only b, which is canvas.
+        CHECK(is(noCanvas.at(rx, ry), 0, 0, 255) && is(noCanvas.at(ox, oy), 0, 0, 255) && is(noCanvas.at(bx, by), 0, 0, 0));
+    }
+    gpu.complete(2, s.resources);
+}
+
+// Two cameras with their own viewports and layers; pick coordinates are relative to each view.
+void viewports(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const auto left = s.place({0, 0, 0}, 2, s.flat({1, 0, 0, 1}, "red"), {}, 1);
+    const auto right = s.place({0, 0, 0}, 2, s.flat({0, 1, 0, 1}, "green"), {}, 2);
+    r::Lens a, b;
+    a.viewport = {0, 0, .5f, 1};
+    a.layers = 1;
+    a.order = 1;
+    b.viewport = {.5f, 0, .5f, 1};
+    b.layers = 2;
+    b.order = 0;
+    const auto ca = s.camera({0, 0, 8}, a);
+    const auto cb = s.camera({0, 0, 8}, b);
+    auto frame = s.frame(1);
+    CHECK(frame->views.size() == 2 && frame->views[0].camera == cb && frame->views[1].camera == ca);
+    gpu.draw(*frame, black());
+    {
+        const auto p = gpu.picture();
+        CHECK(is(p.at(W / 4, H / 2), 255, 0, 0) && is(p.at(3 * W / 4, H / 2), 0, 255, 0));
+        CHECK(is(p.at(2, H / 2), 0, 0, 0) && is(p.at(W - 3, H / 2), 0, 0, 0));
+    }
+    gpu.drawIds(*frame);
+    const auto ids = gpu.idPicture();
+    CHECK(ids.id(W / 4, H / 2) == pickOf(*frame, left) && ids.id(3 * W / 4, H / 2) == pickOf(*frame, right));
+    const float half = aspect / 2;
+    CHECK(value(frame->pick(1, 0, 0, half)).entity == left && value(frame->pick(0, 0, 0, half)).entity == right);
+    gpu.complete(1, s.resources);
+}
+
+// Blended surfaces draw after opaque ones without writing depth, so they mix with what is behind
+// and vanish behind nearer opaque surfaces. Textures use glTF orientation and are decoded from sRGB.
+void transparencyAndTextures(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    s.place({0, 0, 0}, 3, s.flat({1, 0, 0, 1}, "red"));
+    const auto glass = s.place({0, 0, 1}, 1, s.flat({0, 0, 1, .5f}, "glass"));
+    s.place({1, 0, -1}, 1, s.flat({0, 1, 0, .5f}, "hidden"));  // Behind the red pane.
+    r::TextureData t;
+    t.width = t.height = 2;
+    t.filter = r::Filter::Nearest;
+    t.pixels = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    r::MaterialData m;
+    m.shader = "unlit";
+    m.baseTexture = s.texture(t, "checker");
+    s.place({-4, 0, 0}, 2, s.material(m, "board"));
+    const r::Vec3 eye{0, 0, 10};
+    s.camera(eye);
+    auto frame = s.frame(1);
+    CHECK(frame->textures.size() == 1);
+    gpu.draw(*frame, black());
+    const auto p = gpu.picture();
+    const auto [gx, gy] = pixel(eye, 0, 0, 1);
+    const auto mixed = p.at(gx, gy);
+    CHECK(mixed[0] > 100 && mixed[0] < 160 && mixed[2] > 100 && mixed[2] < 160 && mixed[1] < 5);
+    const auto [hx, hy] = pixel(eye, 1, 0, -1);
+    CHECK(is(p.at(hx, hy), 255, 0, 0));
+    auto quadrant = [&](float x, float y) {
+        const auto [px, py] = pixel(eye, x, y);
+        return p.at(px, py);
+    };
+    CHECK(is(quadrant(-4.5f, .5f), 255, 0, 0) && is(quadrant(-3.5f, .5f), 0, 255, 0));
+    CHECK(is(quadrant(-4.5f, -.5f), 0, 0, 255) && is(quadrant(-3.5f, -.5f), 255, 255, 255));
+    gpu.drawIds(*frame);
+    const auto ids = gpu.idPicture();
+    CHECK(ids.id(gx, gy) == pickOf(*frame, glass) && value(frame->pick(0, ndc(gx, gy).first, ndc(gx, gy).second, aspect)).entity == glass);
+    gpu.complete(1, s.resources);
+}
+
+// Negative scale mirrors the winding: single-sided mirrored panes stay visible, pick like the
+// CPU, light like their unmirrored twins, and split instanced runs by handedness.
+void mirrored(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const auto grey = s.flat({.5f, .5f, .5f, 1}, "grey", "");
+    const auto plain = s.place(Pose{{-1.5f, 0, 0}, {}, {1, 1, 1}}, grey);
+    const auto flipped = s.place(Pose{{0, 0, 0}, {}, {-1, 1, 1}}, grey);
+    const auto both = s.place(Pose{{1.5f, 0, 0}, {}, {-1, -1, 1}}, grey);  // two flips: not mirrored
+    s.light();
+    const r::Vec3 eye{0, 0, 6};
+    s.camera(eye);
+    auto frame = s.frame(1);
+    const auto stats = gpu.draw(*frame, black());
+    CHECK(stats.instances == 3 && stats.drawCalls == 3);  // plain | flipped | both: handedness splits runs
+    const auto p = gpu.picture();
+    const auto [ax, ay] = pixel(eye, -1.5f, 0);
+    const auto [bx, by] = pixel(eye, 0, 0);
+    const auto [cx, cy] = pixel(eye, 1.5f, 0);
+    const auto reference = p.at(ax, ay);
+    CHECK(reference[0] > 60 && is(p.at(bx, by), reference[0], reference[1], reference[2], 1) &&
+          is(p.at(cx, cy), reference[0], reference[1], reference[2], 1));
+    gpu.drawIds(*frame);
+    const auto ids = gpu.idPicture();
+    CHECK(ids.id(ax, ay) == pickOf(*frame, plain) && ids.id(bx, by) == pickOf(*frame, flipped) && ids.id(cx, cy) == pickOf(*frame, both));
+    for (auto [x, y] : {std::pair{bx, by}, std::pair{cx, cy}}) {
+        const auto [nx, ny] = ndc(x, y);
+        CHECK(value(frame->pick(0, nx, ny, aspect)).pick == ids.id(x, y));
+    }
+    gpu.complete(1, s.resources);
+}
+
+// A pane turned away is culled when single-sided and drawn, lit on its back, when double-sided.
+void doubleSided(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const auto away = haniya::base::axisAngle({0, 1, 0}, 3.14159265f);
+    const auto single = s.place(Pose{{-1, 0, 0}, away, {1, 1, 1}}, s.flat({.8f, .8f, .8f, 1}, "single", ""));
+    r::MaterialData m;
+    m.baseColor = {.8f, .8f, .8f, 1};
+    m.doubleSided = true;
+    const auto twoSided = s.place(Pose{{1, 0, 0}, away, {1, 1, 1}}, s.material(m, "double"));
+    const auto facing = s.place(Pose{{0, 1.5f, 0}, {}, {1, 1, 1}}, s.material(m, "double-front"));
+    // The light shines along -Z, onto the camera-facing side, which is the back of the turned panes.
+    s.light();
+    const r::Vec3 eye{0, 0, 6};
+    s.camera(eye);
+    auto frame = s.frame(1);
+    gpu.draw(*frame, black());
+    const auto p = gpu.picture();
+    const auto [sx, sy] = pixel(eye, -1, 0);
+    const auto [dx, dy] = pixel(eye, 1, 0);
+    const auto [fx, fy] = pixel(eye, 0, 1.5f);
+    CHECK(is(p.at(sx, sy), 0, 0, 0));
+    const auto back = p.at(dx, dy), front = p.at(fx, fy);
+    CHECK(back[0] > 100 && is(back, front[0], front[1], front[2], 1));  // the back face is lit like a front face
+    gpu.drawIds(*frame);
+    const auto ids = gpu.idPicture();
+    CHECK(ids.id(sx, sy) == 0 && ids.id(dx, dy) == pickOf(*frame, twoSided) && ids.id(fx, fy) == pickOf(*frame, facing));
+    (void)single;
+    gpu.complete(1, s.resources);
+}
+
+// A mesh without UVs samples texel (0, 0) everywhere; without normals it is lit by computed ones.
+// Alpha-masked texels below the cutoff are not drawn and not picked.
+void missingAttributesAndMask(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    r::MeshData bare;
+    bare.positions = {{-.5f, -.5f, 0}, {.5f, -.5f, 0}, {.5f, .5f, 0}, {-.5f, .5f, 0}};
+    bare.indices = {0, 1, 2, 0, 2, 3};
+    const auto bareMesh = s.mesh(bare, "bare");
+    r::TextureData t;
+    t.width = t.height = 2;
+    t.filter = r::Filter::Nearest;
+    // Left column transparent, right column opaque; top-left texel red.
+    t.pixels = {255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 255, 0, 255, 255, 255, 255};
+    const auto texture = s.texture(t, "mask");
+    r::MaterialData plain;
+    plain.shader = "unlit";
+    plain.baseTexture = texture;
+    const auto noUv = s.place(Pose{{-1.5f, 0, 0}, {}, {1, 1, 1}}, s.material(plain, "no-uv"), bareMesh);
+    r::MaterialData masked = plain;
+    masked.alpha = r::AlphaMode::Mask;
+    const auto cut = s.place(Pose{{0, 0, 0}, {}, {1, 1, 1}}, s.material(masked, "masked"));
+    r::MaterialData lit;
+    lit.baseColor = {.6f, .6f, .6f, 1};
+    s.place(Pose{{1.5f, 0, 0}, {}, {1, 1, 1}}, s.material(lit, "lit"), bareMesh);
+    s.light();
+    const r::Vec3 eye{0, 0, 5};
+    s.camera(eye);
+    auto frame = s.frame(1);
+    gpu.draw(*frame, black());
+    const auto p = gpu.picture();
+    for (float x : {-1.8f, -1.2f})
+        for (float y : {-.3f, .3f}) {
+            const auto [px, py] = pixel(eye, x, y);
+            CHECK(is(p.at(px, py), 255, 0, 0));  // texel (0, 0) everywhere
+        }
+    const auto [lx, ly] = pixel(eye, -.25f, .25f);  // masked away
+    const auto [rx, ry] = pixel(eye, .25f, .25f);   // opaque green texel
+    CHECK(is(p.at(lx, ly), 0, 0, 0) && is(p.at(rx, ry), 0, 255, 0));
+    const auto [nx, ny] = pixel(eye, 1.5f, 0);
+    CHECK(p.at(nx, ny)[0] > 100);  // computed normals face the light
+    gpu.drawIds(*frame);
+    const auto ids = gpu.idPicture();
+    CHECK(ids.id(lx, ly) == 0 && ids.id(rx, ry) == pickOf(*frame, cut));
+    const auto [ux, uy] = pixel(eye, -1.5f, 0);
+    CHECK(ids.id(ux, uy) == pickOf(*frame, noUv));
+    gpu.complete(1, s.resources);
+}
+
+// Wrong targets and unprepared frames are rejected before anything is recorded.
+void rejections(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    s.place({0, 0, 0}, 1, s.flat({1, 0, 0, 1}, "red"));
+    s.camera({0, 0, 8});
+    auto frame = s.frame(1);
+    {
+        auto list = gpu.device.commands();
+        CHECK(codeOf(gpu.renderer->draw(*frame, list, gpu.color)) == ErrorCode::StaleHandle);  // not prepared
+    }
+    gpu.prepare(*frame);
+    {
+        auto list = gpu.device.commands();
+        CHECK(codeOf(gpu.renderer->draw(*frame, list, gpu.ids)) == ErrorCode::InvalidValue);
+        CHECK(codeOf(gpu.renderer->drawIds(*frame, list, gpu.color)) == ErrorCode::InvalidValue);
+        auto sampled = value(gpu.device.createTexture({4, 4, Format::RGBA8Unorm, Sampled | CopyDestination, "sampled"}));
+        CHECK(codeOf(gpu.renderer->draw(*frame, list, sampled)) == ErrorCode::InvalidValue);
+        CHECK(codeOf(gpu.renderer->draw(*frame, list, TextureHandle{})) == ErrorCode::StaleHandle);
+        gputest::ok(gpu.device.destroy(sampled));
+    }
+    gpu.complete(1, s.resources);
+}
+
+// Not asserted: frame cost for 10 000 instances that share or differ in params.
+void throughput(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const auto m = s.flat({1, 0, 0, 1}, "red", "");
+    std::vector<r::EntityHandle> all;
+    for (int i = 0; i < 10000; ++i)
+        all.push_back(s.place({float(i % 100) - 50, float(i / 100) - 50, 0}, .8f, m));
+    s.light();
+    s.camera({0, 0, 90});
+    for (int variant = 0; variant < 2; ++variant) {
+        if (variant)
+            for (std::size_t i = 0; i < all.size(); ++i)
+                s.world.find<r::MeshInstance>(all[i])->params = {float(i), 0, 0, 0};
+        auto frame = s.frame(std::uint64_t(variant) + 1);
+        gpu.prepare(*frame);
+        rr::Stats stats;
+        double best = 1e9;
+        for (int run = 0; run < 5; ++run) {
+            const auto start = std::chrono::steady_clock::now();
+            auto list = gpu.device.commands();
+            stats = value(gpu.renderer->draw(*frame, list, gpu.color));
+            gputest::ok(gpu.device.wait(gputest::ok(gpu.device.submit(std::move(list)))));
+            best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        std::cout << "  " << (variant ? "distinct params" : "shared params") << ": " << stats.drawCalls << " draw calls, "
+                  << stats.instances << " instances, best " << best << " ms\n";
+        gpu.complete(std::uint64_t(variant) + 1, s.resources);
+    }
+}
+
+// GPU objects follow the cache: replaced meshes are released once no frame uses them.
+void release(Gpu& gpu) {
+    Scene s;
+    s.place({0, 0, 0}, 1, s.flat({1, 0, 0, 1}, "red"));
+    s.camera({0, 0, 8});
+    gpu.fresh();
+    auto first = s.frame(1);
+    gpu.draw(*first);
+    const auto live = gpu.objects.live();
+    auto txn = s.resources.begin();
+    auto bigger = pane();
+    for (auto& p : bigger.positions)
+        p = p * 2.f;
+    ok(txn.replace(s.quad, bigger));
+    ok(txn.commit());
+    auto second = s.frame(2);
+    gpu.draw(*second);
+    CHECK(gpu.objects.live() == live + 1);
+    gpu.complete(1, s.resources);
+    CHECK(gpu.objects.live() == live);
+    gpu.complete(2, s.resources);
+    gpu.cache->shutdown();
+    CHECK(gpu.objects.live() == 0);
+}
+}
+
+int main(int argc, char** argv) try {
+    bool requireValidation = argc > 1 && std::string(argv[1]) == "--require-validation";
+    auto created = Instance::create(testInstance());
+    if (auto* error = std::get_if<Error>(&created)) {
+        if (error->code == ErrorCode::GpuUnavailable && !requireValidation) {
+            std::cout << "SKIP: " << error->message << "\n";
+            return 77;
+        }
+        (void)value(std::move(created));
+    }
+    auto instance = std::get<std::unique_ptr<Instance>>(std::move(created));
+    if (requireValidation)
+        CHECK(instance->validating());
+    auto compiler = value(ShaderCompiler::create());
+    int tested = 0;
+    for (auto& a : instance->adapters()) {
+        if (!a.usable())
+            continue;
+        std::cout << "adapter " << a.index << ": " << a.name << "\n";
+        auto device = value(instance->createDevice(a.index));
+        auto materials = value(rr::Materials::create(*compiler));
+        ok(materials->compile({"unlit", "float4 shade(Surface s) { return s.albedo; }", {}}));
+        {
+            Gpu gpu(*device, *materials);
+            pickAgreement(gpu);
+            animation(gpu);
+            customMaterials(gpu);
+            canvas(gpu);
+            viewports(gpu);
+            transparencyAndTextures(gpu);
+            mirrored(gpu);
+            doubleSided(gpu);
+            missingAttributesAndMask(gpu);
+            rejections(gpu);
+            throughput(gpu);
+            release(gpu);
+        }
+        gputest::ok(device->waitIdle());
+        ++tested;
+    }
+    CHECK(tested > 0);
+    requireClean(*instance);
+    std::cout << "renderer: " << tested << " adapter(s) passed\n";
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << "FAIL: " << e.what() << "\n";
+    return 1;
+}

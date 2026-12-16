@@ -1,0 +1,101 @@
+#pragma once
+// haniya_renderer: draws render::Frame snapshots with haniya_gpu (D-003, G03). It replaces the
+// raylib FrameRenderer with the same contract: device objects behind render::DeviceCache, the
+// standard material, named custom materials that keep their last good version when a compile
+// fails, the canvas pass, independent viewports and an ID pass whose ids equal Frame picks.
+// No Vulkan, Slang or raylib type appears here.
+#include <haniya/gpu/Gpu.hpp>
+#include <haniya/gpu/Shaders.hpp>
+#include <haniya/render/Device.hpp>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace haniya::renderer {
+using render::Error;
+using render::ErrorCode;
+using render::Status;
+template<class T> using Result = render::Result<T>;
+
+// Device objects for meshes and textures on a gpu::Device. Uploads go through the device's upload
+// ring; destroyed objects are released once the GPU is done with them.
+class GpuDevice final : public render::Device {
+public:
+    explicit GpuDevice(gpu::Device& device);
+    ~GpuDevice() override;
+    GpuDevice(const GpuDevice&) = delete;
+    GpuDevice& operator=(const GpuDevice&) = delete;
+    Result<std::uint64_t> upload(const render::MeshData& mesh) override;
+    Result<std::uint64_t> upload(const render::TextureData& texture) override;
+    void destroy(std::uint64_t object) override;
+    std::size_t live() const;
+
+    struct Impl;
+private:
+    friend class Renderer;
+    std::unique_ptr<Impl> impl_;
+};
+
+// A custom material: Slang that defines `float4 shade(Surface s)`. Up to four named parameters
+// map onto s.material.xyzw and are available under their names. Surface holds position, normal,
+// uv, albedo, emissive, material (params) and instance (instance params); standard(s) is the
+// standard lighting.
+struct ShaderSource {
+    std::string name, code;
+    std::vector<std::string> params;
+};
+
+// Compiled materials by name. A failed compile reports `shader.<name>` with the user's line and
+// keeps the last good version, so a typo never blanks the picture.
+class Materials {
+public:
+    // Compiles the standard material; fails only when the engine's own source does not compile.
+    static Result<std::unique_ptr<Materials>> create(gpu::ShaderCompiler& compiler);
+    ~Materials();
+    Materials(const Materials&) = delete;
+    Materials& operator=(const Materials&) = delete;
+    Status compile(const ShaderSource& source);
+    bool has(std::string_view name) const;
+    std::size_t compilations() const;
+
+    struct Impl;
+private:
+    friend class Renderer;
+    explicit Materials(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
+
+struct Options {
+    bool threeD = true, canvas = true;
+    render::Color clear{.05f, .07f, .1f, 1};
+    render::Vec3 ambient{.25f, .25f, .28f};
+};
+
+struct Stats {
+    std::size_t drawCalls{}, instances{};
+    // Material shaders drawn with the standard material because they are not compiled. The picture
+    // stays complete; callers show these names.
+    std::vector<std::string> fallbacks;
+};
+
+class Renderer {
+public:
+    Renderer(gpu::Device& device, GpuDevice& objects, render::DeviceCache& cache, Materials& materials);
+    ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+    // Records the colour image of the frame into a graphics list. 8-bit UNORM targets receive
+    // gamma-encoded colour; sRGB and float targets receive linear colour. The frame must have been
+    // prepared in the cache and stay alive until the list is submitted. On an error nothing usable
+    // is recorded and the list should be dropped.
+    Result<Stats> draw(const render::Frame& frame, gpu::CommandList& list, gpu::TextureHandle target, const Options& options = {});
+    // Records pick ids into an R32Uint render target: the nearest pickable surface per pixel,
+    // canvas on top, 0 where nothing is pickable.
+    Result<Stats> drawIds(const render::Frame& frame, gpu::CommandList& list, gpu::TextureHandle target, const Options& options = {});
+
+    struct Impl;
+private:
+    std::unique_ptr<Impl> impl_;
+};
+}

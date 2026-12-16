@@ -268,6 +268,9 @@ struct Device::Impl {
     bool reached(QueueValue v) const;     // any lock state
     std::optional<Error> waitFor(const detail::Timeline& values, std::uint64_t timeout = UINT64_MAX) const;  // any lock state
     void defer(const detail::Tracking& t, std::function<void()> release);
+    // Takes a live buffer out of the pool and defers its release; the caller holds `lock`
+    // exclusively and has flushed the upload batch.
+    void releaseBuffer(BufferHandle h);
     detail::CommandPool takePool(std::uint32_t family);  // takes poolLock
     void giveBack(detail::CommandPool pool);              // takes poolLock
     VkCommandBuffer nextBuffer(detail::CommandPool& pool);
@@ -305,7 +308,8 @@ struct CommandList::Impl {
     bool inPass = false;
     bool submitted = false;
     bool hasPipeline = false, computePipeline = false;
-    std::uint32_t passWidth = 0, passHeight = 0;
+    std::uint32_t passWidth = 0, passHeight = 0, passColorCount = 0;
+    bool passHasDepth = false;
     std::uint32_t pipelineConstants = 0;
     std::vector<Format> passColors;
     std::optional<Format> passDepth;
@@ -313,6 +317,7 @@ struct CommandList::Impl {
     std::unordered_map<std::uint32_t, std::size_t> textureAt;          // texture index -> position in textures
     std::unordered_map<std::uint64_t, std::uint32_t> refs;            // (kind << 32 | index) -> generation
     std::vector<Ticket> waits;
+    std::vector<BufferHandle> owned;  // destroyed at submission or when the list is dropped
 
     void fail(Error e) {
         if (!error)
