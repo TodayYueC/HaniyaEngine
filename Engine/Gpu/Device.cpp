@@ -589,7 +589,7 @@ void Device::Impl::writeSampler(std::uint32_t slot, VkSampler sampler) {
 }
 
 void Device::Impl::writeBuffer(std::uint32_t slot, VkBuffer buffer, std::uint64_t size) {
-    VkDescriptorBufferInfo info{buffer, 0, std::min<std::uint64_t>(size, limits.maxStorageBufferRange)};
+    VkDescriptorBufferInfo info{buffer, 0, size};
     VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     w.dstSet = set;
     w.dstBinding = BufferBinding;
@@ -641,6 +641,10 @@ Result<BufferHandle> Device::createBuffer(const BufferDesc& desc, std::span<cons
     auto& d = *impl_;
     if (desc.size == 0)
         return Error{ErrorCode::OutOfRange, "buffer.size", "buffer '" + desc.label + "' has size 0"};
+    // Storage descriptors expose the complete allocation to shader length queries.
+    if ((desc.usage & Storage) && desc.size > d.limits.maxStorageBufferRange)
+        return Error{ErrorCode::OutOfRange, "buffer.size", "storage buffer '" + desc.label +
+                     "' exceeds maxStorageBufferRange (" + std::to_string(d.limits.maxStorageBufferRange) + " bytes)"};
     if (initial.size() > desc.size)
         return Error{ErrorCode::OutOfRange, "buffer.initial",
                      "initial data (" + std::to_string(initial.size()) + " bytes) exceeds buffer '" + desc.label + "' (" + std::to_string(desc.size) + ")"};

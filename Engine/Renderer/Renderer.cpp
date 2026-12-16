@@ -183,8 +183,8 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
         std::any_of(mesh.indices.begin(), mesh.indices.end(), [](auto i) { return i > UINT16_MAX; });
     const std::uint64_t indexBytes = mesh.indices.size() * (wide ? 4ull : 2ull);
     const std::uint64_t vertexBase = (indexBytes + indexAlignment - 1) / indexAlignment * indexAlignment;
-    // The first 32 bytes retain all position, normal and UV bits. Do not
-    // upload a constant white float4 for meshes without vertex colours.
+    // On colourless meshes separate normal data from the position/UV stream
+    // so unlit, ID and shadow passes need only 20 bytes per vertex.
     const auto stride = mesh.colors.empty() ? offsetof(Vertex, color) : sizeof(Vertex);
     if (vertexBase + mesh.positions.size() * stride > 0xffffffffull)
         return Error{ErrorCode::OutOfRange, "device.mesh", "a mesh is limited to 4 GiB"};
@@ -201,7 +201,15 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
         const auto& p = mesh.positions[i];
         const auto& n = mesh.normals[i];
         const render::Vec2 uv = mesh.uvs.empty() ? render::Vec2{} : mesh.uvs[i];
-        const render::Color c = mesh.colors.empty() ? render::Color{} : mesh.colors[i];
+        if (mesh.colors.empty()) {
+            const float surface[] = {p.x, p.y, p.z, uv.x, uv.y};
+            const float normal[] = {n.x, n.y, n.z};
+            auto* base = data.data() + vertexBase;
+            std::memcpy(base + i * sizeof surface, surface, sizeof surface);
+            std::memcpy(base + mesh.positions.size() * sizeof surface + i * sizeof normal, normal, sizeof normal);
+            continue;
+        }
+        const auto c = mesh.colors[i];
         Vertex v{{p.x, p.y, p.z}, {n.x, n.y, n.z}, {uv.x, uv.y}, {c.r, c.g, c.b, c.a}};
         std::memcpy(data.data() + vertexBase + i * stride, &v, stride);
     }

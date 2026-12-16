@@ -235,13 +235,14 @@ InstanceData instanceAt(uint instance) {
 VertexData vertexAt(uint vertex, uint instance) {
     // Low bits of the aligned vertex offset select the stream layout.
     if ((pc.vertexBase & 2u) != 0) {
-        uint base = (pc.vertexBase & ~2u) + vertex * 32;
-        float4 a = asfloat(buffers[pc.vertices].Load4(base));
-        float4 b = asfloat(buffers[pc.vertices].Load4(base + 16));
+        uint start = pc.vertexBase & ~2u;
+        uint bytes;
+        buffers[pc.vertices].GetDimensions(bytes);
+        uint normals = start + ((bytes - start) / 32) * 20;
         VertexData compact;
-        compact.position = a.xyz;
-        compact.normal = float3(a.w, b.xy);
-        compact.uv = b.zw;
+        compact.position = asfloat(buffers[pc.vertices].Load3(start + vertex * 20));
+        compact.normal = asfloat(buffers[pc.vertices].Load3(normals + vertex * 12));
+        compact.uv = asfloat(buffers[pc.vertices].Load2(start + vertex * 20 + 12));
         compact.color = float4(1,1,1,1);
         return compact;
     }

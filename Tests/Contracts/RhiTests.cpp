@@ -490,6 +490,7 @@ void compute(Device& device, const Shaders& shaders) {
     desc.label = "fill";
     auto pipeline = value(device.createPipeline(desc));
     constexpr std::uint32_t count = 1000;
+    CHECK(codeOf(device.createBuffer({1ull << 32, Storage, Memory::Device, "oversized"})) == ErrorCode::OutOfRange);
     auto readable = value(device.createBuffer({count * 4, Storage, Memory::Readback, "readable"}));
     auto local = value(device.createBuffer({count * 4, Storage | TransferSource, Memory::Device, "local"}));
     auto out = value(device.createBuffer({count * 4, TransferDestination, Memory::Readback, "out"}));

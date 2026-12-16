@@ -30,7 +30,10 @@ void* operator new(std::size_t bytes, std::align_val_t alignment) {
     void* p = _aligned_malloc(bytes ? bytes : 1, a);
 #else
     void* p = nullptr;
-    if (posix_memalign(&p, a, bytes ? bytes : 1) != 0) throw std::bad_alloc();
+    // LLVM also calls aligned new with byte or word alignment. POSIX requires
+    // at least pointer alignment even when the requested type needs less.
+    const auto native = a < sizeof(void*) ? sizeof(void*) : a;
+    if (posix_memalign(&p, native, bytes ? bytes : 1) != 0) throw std::bad_alloc();
 #endif
     if (!p) throw std::bad_alloc();
     ++trial::allocations;

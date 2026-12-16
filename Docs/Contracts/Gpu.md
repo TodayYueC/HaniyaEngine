@@ -90,7 +90,7 @@ SDL3 关闭了 OpenGL、OpenGL ES、SDL 渲染器、SDL GPU、摄像头和音频
   - 所有管线共用一个描述符集 0，采用 update-after-bind 与 partially bound。三个绑定：
     - 绑定 0：所有 `Sampled` 纹理；
     - 绑定 1：所有采样器；
-    - 绑定 2：所有 `Storage` 缓冲区。
+    - 绑定 2：所有 `Storage` 缓冲区。单个描述符覆盖整个缓冲区，超过设备 `maxStorageBufferRange` 时创建返回 `out-of-range`，避免着色器读取到截断的长度。
   - 对象创建时取得稳定槽位，`Device::bindless(handle)` 返回该槽位。
   - 容量为驱动上限与 65536 纹理、2048 采样器（并且不超过采样器分配上限的一半）、65536 缓冲区三者的较小值。表满时返回 `out-of-range`。
   - Slang 写法是 `[[vk::binding(0, 0)]] Texture2D textures[]`，配合 `NonUniformResourceIndex`。
