@@ -83,6 +83,11 @@ struct Options {
     std::vector<std::string> effects;
     render::Color clear{.05f, .07f, .1f, 1};
     render::Vec3 ambient{.25f, .25f, .28f};
+    // Cascaded shadows for the first directional light with castShadows, fitted to the first 3D
+    // view up to shadowDistance; three cascades of shadowSize pixels each.
+    bool shadows = true;
+    float shadowDistance = 60;
+    std::uint32_t shadowSize = 1024;
 };
 
 struct Stats {

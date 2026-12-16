@@ -754,6 +754,79 @@ void renderGraph(Device& device) {
     std::cout << "  render graph: passes culled, transients shared and expired\n";
 }
 
+// A directional light with castShadows darkens the ground where opaque casters block it, without
+// acne on lit ground. Casters that do not cast, alpha-masked texels, a light that does not cast
+// and options.shadows = false leave the ground lit. The shadow pass runs before the frame; the ID
+// pass draws no shadows.
+void shadows(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const float pi = 3.14159265f;
+    const auto facingUp = haniya::base::axisAngle({1, 0, 0}, -pi / 2);  // a pane facing +Y
+    r::MaterialData groundMaterial;
+    groundMaterial.baseColor = {.8f, .8f, .8f, 1};
+    s.place(Pose{{0, 0, 0}, facingUp, {40, 40, 1}}, s.material(groundMaterial, "ground"));
+    r::MaterialData casterMaterial;
+    casterMaterial.baseColor = {.2f, .2f, .9f, 1};
+    casterMaterial.doubleSided = true;
+    s.place(Pose{{-3, 2, 0}, facingUp, {2, 2, 1}}, s.material(casterMaterial, "caster"));
+    const auto ghost = s.place(Pose{{3, 2, 0}, facingUp, {2, 2, 1}}, s.material(casterMaterial, "no-shadow"));
+    s.world.find<r::MeshInstance>(ghost)->castShadows = false;
+    // A masked caster whose half at -x is transparent: only the +x half casts.
+    r::TextureData half;
+    half.width = 2;
+    half.height = 1;
+    half.filter = r::Filter::Nearest;
+    half.pixels = {255, 255, 255, 0, 255, 255, 255, 255};
+    r::MaterialData masked = casterMaterial;
+    masked.alpha = r::AlphaMode::Mask;
+    masked.baseTexture = s.texture(half, "half");
+    s.place(Pose{{0, 2, -4}, facingUp, {2, 2, 1}}, s.material(masked, "masked"));
+    // The sun shines down and towards +X at 45 degrees, so each shadow falls 2 units to the +X side
+    // of its caster, where the camera above sees it.
+    const auto sun = value(s.world.create());
+    ok(s.world.setTransform(sun, Pose{{0, 10, 0}, haniya::base::axisAngle({0, 0, 1}, pi / 4) * facingUp, {1, 1, 1}}));
+    r::Light light;
+    light.castShadows = true;
+    ok(s.world.add(sun, light));
+    const auto camera = value(s.world.create());
+    ok(s.world.setTransform(camera, Pose{{0, 20, 0}, facingUp, {1, 1, 1}}));  // looks down; image up is -Z
+    ok(s.world.add(camera, r::Lens{}));
+    auto ground = [](float x, float z) {
+        const float t = std::tan(1.0471976f / 2), d = 20;
+        return std::pair{std::uint32_t((x / d / t / aspect + 1) * .5f * W), std::uint32_t((1 - (-z) / d / t) * .5f * H)};
+    };
+    auto shade = [&](const Picture& p, float x, float z) {
+        const auto [px, py] = ground(x, z);
+        const auto c = p.at(px, py);
+        return c[0] + c[1] + c[2];
+    };
+    auto frame = s.frame(1);
+    const auto stats = gpu.draw(*frame, black());
+    CHECK((stats.passes == std::vector<std::string>{"shadows", "frame"}));
+    const auto p = gpu.picture();
+    const int lit = shade(p, -6, 0);
+    CHECK(shade(p, -1, 0) < lit * 6 / 10);                     // the caster's shadow
+    CHECK(std::abs(shade(p, 6, 0) - lit) <= 3);               // a non-casting instance leaves none
+    CHECK(std::abs(shade(p, 1.5f, -4) - lit) <= 3);           // masked-away half: light passes
+    CHECK(shade(p, 2.5f, -4) < lit * 6 / 10);                 // opaque half: shadow
+    for (float x : {-8.f, -5.f, 5.f, 8.f})                    // lit ground is even: no acne
+        CHECK(std::abs(shade(p, x, 6) - lit) <= 3);
+    const int dark = shade(p, -1, 0);
+    // Without shadows, by option or by light, the shadowed spot is lit like the rest.
+    auto off = black();
+    off.shadows = false;
+    CHECK(gpu.draw(*frame, off).passes == std::vector<std::string>{"frame"});
+    CHECK(std::abs(shade(gpu.picture(), -1, 0) - lit) <= 3);
+    s.world.find<r::Light>(sun)->castShadows = false;
+    auto unshadowed = s.frame(2);
+    CHECK(gpu.draw(*unshadowed, black()).passes == std::vector<std::string>{"frame"});
+    CHECK(std::abs(shade(gpu.picture(), -1, 0) - lit) <= 3);
+    CHECK(gpu.drawIds(*frame).passes == std::vector<std::string>{"ids"});
+    gpu.complete(2, s.resources);
+    std::cout << "  shadows: lit ground " << lit << ", shadowed " << dark << " (sum of 8-bit channels)\n";
+}
+
 // Wrong targets and unprepared frames are rejected before anything is recorded.
 void rejections(Gpu& gpu) {
     gpu.fresh();
@@ -872,6 +945,7 @@ int main(int argc, char** argv) try {
             missingAttributesAndMask(gpu);
             residentScene(gpu);
             culling(gpu);
+            shadows(gpu);
             rejections(gpu);
             throughput(gpu);
             release(gpu);

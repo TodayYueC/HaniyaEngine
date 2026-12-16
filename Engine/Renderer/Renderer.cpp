@@ -36,9 +36,15 @@ struct MaterialGpu {
     float roughness, cutoff;
     std::uint32_t alphaMode, texture, sampler, doubleSided, pad0, pad1;
 };
+constexpr std::uint32_t cascadeCount = 3;
+struct CascadeGpu {
+    float rows[4][4];  // world to cascade clip: x, y in [-1, 1], depth in [0, 1]
+    float info[4];     // x = world size of one shadow-map texel
+};
 struct Header {
     float ambient[4];
-    std::uint32_t lightCount, pad0, pad1, pad2;
+    std::uint32_t lightCount, shadowLight, cascades, shadowSize;
+    CascadeGpu cascade[cascadeCount];
 };
 struct LightGpu {
     float vector[4], color[4], spot[4], extra[4];
@@ -47,6 +53,7 @@ struct Constants {
     float view[4][4];
     float eye[4];
     std::uint32_t frame, instances, visible, vertices, vertexBase, materials, material, encode;
+    std::uint32_t shadowMap, reserved[3];  // bindless slot of the cascade atlas, or noTexture
 };
 struct EffectConstants {
     std::uint32_t image, sampler, encode, pad;
@@ -61,7 +68,7 @@ struct CullConstants {
 };
 constexpr std::uint32_t cullGroup = 256;
 static_assert(sizeof(Vertex) == 48 && sizeof(Instance) == 176 && sizeof(MaterialGpu) == 80);
-static_assert(sizeof(Header) == 32 && sizeof(LightGpu) == 64 && sizeof(Constants) == 112);
+static_assert(sizeof(Header) == 272 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
 
 constexpr std::uint32_t noTexture = 0xffffffffu;
 constexpr std::uint64_t indexAlignment = 16;
@@ -259,7 +266,8 @@ struct Materials::Impl {
         if (effect)
             points = {{"effectVertex", gpu::Stage::Vertex}, {"effectFragment", gpu::Stage::Fragment}};
         else if (name.empty())
-            points.insert(points.end(), {{"idVertexMain", gpu::Stage::Vertex}, {"idMain", gpu::Stage::Fragment}});
+            points.insert(points.end(), {{"idVertexMain", gpu::Stage::Vertex}, {"idMain", gpu::Stage::Fragment},
+                                         {"shadowVertexMain", gpu::Stage::Vertex}, {"shadowMain", gpu::Stage::Fragment}});
         ++compilations;
         auto result = compiler->compile(text, file, points);
         if (auto* error = std::get_if<Error>(&result)) {
@@ -337,7 +345,67 @@ std::size_t Materials::compilations() const {
 // Renderer
 
 namespace {
-enum class Kind { Opaque, Blended, Canvas, Ids, IdsCanvas };
+enum class Kind { Opaque, Blended, Canvas, Ids, IdsCanvas, Shadow };
+
+render::Vec3 normalized(render::Vec3 v) {
+    const float length = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    return length > 0 ? render::Vec3{v.x / length, v.y / length, v.z / length} : render::Vec3{0, 0, -1};
+}
+float dotOf(render::Vec3 a, render::Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+render::Vec3 crossOf(render::Vec3 a, render::Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+
+// One cascade: an orthographic box along the light that holds the bounding sphere of the view
+// slice [near, far], snapped to whole texels so it does not shimmer as the camera moves, and
+// stretched towards the light to keep every caster in front of it.
+CascadeGpu fitCascade(const render::ViewItem& view, float aspect, float near, float far, render::Vec3 forward, const render::Bounds* casters,
+                      std::uint32_t size) {
+    std::array<render::Vec3, 8> corners;
+    for (int k = 0; k < 8; ++k) {
+        const float d = k < 4 ? near : far;
+        float hh, hw;
+        if (view.lens.orthographic) {
+            hh = view.lens.height * .5f;
+            hw = hh * aspect;
+        } else {
+            hh = d * std::tan(view.lens.fovY * .5f);
+            hw = hh * aspect;
+        }
+        corners[k] = view.world.point({k & 1 ? hw : -hw, k & 2 ? hh : -hh, -d});
+    }
+    render::Vec3 center{};
+    for (const auto& c : corners)
+        center = center + c * (1.0f / 8);
+    float radius = 0;
+    for (const auto& c : corners) {
+        const auto d = c - center;
+        radius = std::max(radius, std::sqrt(dotOf(d, d)));
+    }
+    radius = std::ceil(radius * 16) / 16;
+    forward = normalized(forward);
+    const render::Vec3 hint = std::abs(forward.y) < .99f ? render::Vec3{0, 1, 0} : render::Vec3{1, 0, 0};
+    const auto right = normalized(crossOf(forward, hint));
+    const auto up = crossOf(right, forward);
+    const float texel = 2 * radius / static_cast<float>(size);
+    const float cx = std::floor(dotOf(center, right) / texel) * texel, cy = std::floor(dotOf(center, up) / texel) * texel;
+    const float cz = dotOf(center, forward);
+    float nearest = -radius;
+    if (casters)
+        for (int k = 0; k < 8; ++k) {
+            const render::Vec3 p{k & 1 ? casters->high.x : casters->low.x, k & 2 ? casters->high.y : casters->low.y,
+                                 k & 4 ? casters->high.z : casters->low.z};
+            nearest = std::min(nearest, dotOf(p, forward) - cz);
+        }
+    const float depth = radius - nearest;
+    CascadeGpu c{};
+    const float rows[4][4] = {{right.x / radius, right.y / radius, right.z / radius, -cx / radius},
+                              {up.x / radius, up.y / radius, up.z / radius, -cy / radius},
+                              {forward.x / depth, forward.y / depth, forward.z / depth, (-cz - nearest) / depth},
+                              {0, 0, 0, 1}};
+    std::memcpy(c.rows, rows, sizeof rows);
+    c.info[0] = texel;
+    c.info[1] = radius;
+    return c;
+}
 
 struct Rect {
     std::int32_t x = 0, y = 0;
@@ -626,16 +694,22 @@ struct Renderer::Impl {
             }
         const bool ids = kind == Kind::Ids || kind == Kind::IdsCanvas;
         const bool canvas = kind == Kind::Canvas || kind == Kind::IdsCanvas;
-        const auto* vertex = entry.shader.find(ids ? "idVertexMain" : "vertexMain");
-        const auto* fragment = entry.shader.find(ids ? "idMain" : "fragmentMain");
+        const bool shadow = kind == Kind::Shadow;
+        const auto* vertex = entry.shader.find(shadow ? "shadowVertexMain" : ids ? "idVertexMain" : "vertexMain");
+        const auto* fragment = entry.shader.find(shadow ? "shadowMain" : ids ? "idMain" : "fragmentMain");
         gpu::GraphicsPipelineDesc d;
         d.vertex = {vertex->spirv, vertex->name};
         d.fragment = {fragment->spirv, fragment->name};
-        d.colors = {format};
+        if (!shadow)
+            d.colors = {format};
         d.depth = gpu::Format::D32Float;
-        d.cull = doubleSided ? gpu::Cull::None : gpu::Cull::Back;
+        d.cull = doubleSided || shadow ? gpu::Cull::None : gpu::Cull::Back;
+        if (shadow) {
+            d.depthBias = 1.0f;
+            d.depthBiasSlope = 1.5f;
+        }
         d.blend = kind == Kind::Blended || kind == Kind::Canvas ? gpu::Blend::Alpha : gpu::Blend::Opaque;
-        d.depthWrite = kind == Kind::Opaque || kind == Kind::Ids;
+        d.depthWrite = kind == Kind::Opaque || kind == Kind::Ids || shadow;
         d.depthCompare = canvas ? gpu::CompareOp::Always : gpu::CompareOp::LessEqual;
         d.pushConstantBytes = sizeof(Constants);
         d.label = "material " + (name.empty() ? std::string("standard") : name);
@@ -703,22 +777,6 @@ struct Renderer::Impl {
                     textures.push_back(t);
                 }
         }
-        std::vector<std::byte> frameData(sizeof(Header) + frame.lights.size() * sizeof(LightGpu));
-        Header header{{options.ambient.x, options.ambient.y, options.ambient.z, 0}, static_cast<std::uint32_t>(frame.lights.size()),
-                      desc.format == gpu::Format::RGBA8Unorm || desc.format == gpu::Format::BGRA8Unorm, 0, 0};
-        std::memcpy(frameData.data(), &header, sizeof header);
-        for (std::size_t i = 0; i < frame.lights.size(); ++i) {
-            const auto& l = frame.lights[i];
-            const bool directional = l.light.kind == render::LightKind::Directional;
-            const auto v = directional ? l.direction : l.position;
-            LightGpu g{{v.x, v.y, v.z, static_cast<float>(static_cast<int>(l.light.kind))},
-                       {l.light.color.x * l.light.intensity, l.light.color.y * l.light.intensity, l.light.color.z * l.light.intensity,
-                        l.light.range},
-                       {l.direction.x, l.direction.y, l.direction.z, std::cos(l.light.outer)},
-                       {std::cos(l.light.inner), 0, 0, 0}};
-            std::memcpy(frameData.data() + sizeof(Header) + i * sizeof(LightGpu), &g, sizeof g);
-        }
-
         // The resident scene: one instance slot per item, updated by copies recorded in this list.
         HANIYA_TRY(itemSlots, updateScene(frame, list, stats));
 
@@ -726,7 +784,9 @@ struct Renderer::Impl {
         // share a mesh range, material and handedness. Layers and pick filtering happen here; the
         // frustum test happens on the GPU.
         struct Work {
-            bool canvas = false;
+            bool canvas = false, shadow = false;
+            const render::ViewItem* view = nullptr;
+            float aspect = 1;
             Rect rect;
             float rows[4][4]{};
             render::Vec3 eye{};
@@ -747,7 +807,9 @@ struct Renderer::Impl {
                 w.rect = pixels(view.lens, width, height);
                 if (w.rect.width == 0 || w.rect.height == 0)
                     continue;
-                viewRows(view, static_cast<float>(w.rect.width) / static_cast<float>(w.rect.height), w.rows);
+                w.view = &view;
+                w.aspect = static_cast<float>(w.rect.width) / static_cast<float>(w.rect.height);
+                viewRows(view, w.aspect, w.rows);
                 w.eye = view.world.origin;
                 auto visible = [&](const DrawItem& item) { return (item.layers & view.lens.layers) && (!ids || item.pick); };
                 for (std::uint32_t i = from; i < to;) {
@@ -786,6 +848,97 @@ struct Renderer::Impl {
             plan(false);
         if (options.canvas && frame.canvasBegin < frame.items.size())
             plan(true);
+
+
+        // Cascaded shadows for the first directional light that casts them, fitted to the first 3D
+        // view: three cascades side by side in one depth atlas, drawn from the opaque casters.
+        std::uint32_t shadowLight = UINT32_MAX;
+        std::array<CascadeGpu, cascadeCount> cascades{};
+        const Work* mainView = nullptr;
+        for (const auto& w : works)
+            if (!w.canvas) {
+                mainView = &w;
+                break;
+            }
+        if (!ids && options.shadows && mainView && options.shadowSize > 0)
+            for (std::size_t i = 0; i < frame.lights.size(); ++i)
+                if (frame.lights[i].light.kind == render::LightKind::Directional && frame.lights[i].light.castShadows) {
+                    shadowLight = static_cast<std::uint32_t>(i);
+                    break;
+                }
+        if (shadowLight != UINT32_MAX) {
+            const auto& view = *mainView->view;
+            const float aspect = mainView->aspect;
+            std::optional<render::Bounds> casters;
+            for (std::uint32_t i = 0; i < frame.blendedBegin; ++i)
+                if (frame.items[i].castShadows) {
+                    const auto& b = frame.items[i].bounds;
+                    if (!casters)
+                        casters = b;
+                    casters->low = {std::min(casters->low.x, b.low.x), std::min(casters->low.y, b.low.y), std::min(casters->low.z, b.low.z)};
+                    casters->high = {std::max(casters->high.x, b.high.x), std::max(casters->high.y, b.high.y), std::max(casters->high.z, b.high.z)};
+                }
+            const float near = view.lens.nearPlane, far = std::max(near * 1.01f, std::min(view.lens.farPlane, options.shadowDistance));
+            float split = near;
+            for (std::uint32_t c = 0; c < cascadeCount; ++c) {
+                const float t = static_cast<float>(c + 1) / cascadeCount;
+                // Practical split: mostly logarithmic, partly uniform.
+                const float splitEnd = .75f * near * std::pow(far / near, t) + .25f * (near + (far - near) * t);
+                cascades[c] = fitCascade(view, aspect, split, splitEnd, frame.lights[shadowLight].direction, casters ? &*casters : nullptr,
+                                         options.shadowSize);
+                split = splitEnd;
+                Work w;
+                w.shadow = true;
+                w.rect = {static_cast<std::int32_t>(c * options.shadowSize), 0, options.shadowSize, options.shadowSize};
+                std::memcpy(w.rows, cascades[c].rows, sizeof w.rows);
+                for (std::uint32_t i = 0; i < frame.blendedBegin;) {
+                    const auto& item = frame.items[i];
+                    if (!item.castShadows) {
+                        ++i;
+                        continue;
+                    }
+                    std::uint32_t j = i + 1;
+                    while (j < frame.blendedBegin && frame.items[j].castShadows && frame.items[j].materialIndex == item.materialIndex &&
+                           frame.items[j].mesh == item.mesh && frame.items[j].meshVersion == item.meshVersion &&
+                           frame.items[j].first == item.first && frame.items[j].count == item.count)
+                        ++j;
+                    const auto first = static_cast<std::uint32_t>(w.records.size() / 2);
+                    for (std::uint32_t k = i; k < j; ++k)
+                        w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick});
+                    w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 2), item.count, item.first});
+                    w.itemOf.push_back(i);
+                    w.kinds.push_back(Kind::Shadow);
+                    i = j;
+                }
+                works.push_back(std::move(w));
+            }
+            // Shadow casters may lie outside every view; their meshes are needed too.
+            for (std::uint32_t i = 0; i < frame.blendedBegin; ++i)
+                if (frame.items[i].castShadows && !meshes[i])
+                    meshes[i] = objects->find(cache->object(frame.items[i].mesh, frame.items[i].meshVersion));
+        }
+
+        std::vector<std::byte> frameData(sizeof(Header) + frame.lights.size() * sizeof(LightGpu));
+        Header header{};
+        const float ambient[4] = {options.ambient.x, options.ambient.y, options.ambient.z, 0};
+        std::copy(ambient, ambient + 4, header.ambient);
+        header.lightCount = static_cast<std::uint32_t>(frame.lights.size());
+        header.shadowLight = shadowLight;
+        header.cascades = cascadeCount;
+        header.shadowSize = options.shadowSize;
+        std::copy(cascades.begin(), cascades.end(), header.cascade);
+        std::memcpy(frameData.data(), &header, sizeof header);
+        for (std::size_t i = 0; i < frame.lights.size(); ++i) {
+            const auto& l = frame.lights[i];
+            const bool directional = l.light.kind == render::LightKind::Directional;
+            const auto v = directional ? l.direction : l.position;
+            LightGpu g{{v.x, v.y, v.z, static_cast<float>(static_cast<int>(l.light.kind))},
+                       {l.light.color.x * l.light.intensity, l.light.color.y * l.light.intensity, l.light.color.z * l.light.intensity,
+                        l.light.range},
+                       {l.direction.x, l.direction.y, l.direction.z, std::cos(l.light.outer)},
+                       {std::cos(l.light.inner), 0, 0, 0}};
+            std::memcpy(frameData.data() + sizeof(Header) + i * sizeof(LightGpu), &g, sizeof g);
+        }
 
         // Per-frame buffers belong to the list, which destroys them once it has run.
         auto transient = [&](std::span<const std::byte> data, std::uint64_t size, std::uint32_t usage, const char* label) -> Result<gpu::BufferHandle> {
@@ -868,20 +1021,22 @@ struct Renderer::Impl {
         constants.materials = slotOf(materialBuffer);
         constants.instances = sceneSlot;
         constants.frame = slotOf(frameBuffer);
-        enum class Which { All, ThreeD, Canvas };
+        enum class Which { All, ThreeD, Canvas, Shadow };
         // Records the chosen views into the open pass.
-        auto drawWorks = [&](gpu::CommandList& l, Which which, gpu::Format format, bool encode, std::array<float, 4> clear) -> Status {
+        auto drawWorks = [&](gpu::CommandList& l, Which which, gpu::Format format, bool encode, std::array<float, 4> clear,
+                             std::uint32_t shadowMap) -> Status {
             gpu::PipelineHandle current{};
             bool clockwise = false;
             const GpuDevice::Impl::Object* boundMesh = nullptr;
             constants.encode = encode;
+            constants.shadowMap = shadowMap;
             for (const auto& w : works) {
-                if ((which == Which::ThreeD && w.canvas) || (which == Which::Canvas && !w.canvas))
+                if ((which == Which::Shadow) != w.shadow || (which == Which::ThreeD && w.canvas) || (which == Which::Canvas && !w.canvas))
                     continue;
                 l.setViewport(static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
                               static_cast<float>(w.rect.height));
                 l.setScissor(w.rect.x, w.rect.y, w.rect.width, w.rect.height);
-                if (!w.canvas)
+                if (!w.canvas && !w.shadow)
                     l.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
                 std::memcpy(constants.view, w.rows, sizeof w.rows);
                 constants.eye[0] = w.eye.x;
@@ -928,10 +1083,28 @@ struct Renderer::Impl {
         const auto depthImage = graph.import(depth);
         const gpu::TextureDesc hdr{width, height, gpu::Format::RGBA16Float, gpu::RenderTarget | gpu::Sampled, "scene colour"};
         const auto sceneImage = post ? graph.create(hdr) : finalImage;
-        graph.pass(ids ? "ids" : post ? "scene" : "frame", {}, {sceneImage, depthImage}, [&](gpu::CommandList& l) -> Status {
+        std::vector<detail::GraphTexture> sceneReads;
+        detail::GraphTexture shadowImage;
+        if (shadowLight != UINT32_MAX) {
+            shadowImage = graph.create({cascadeCount * options.shadowSize, options.shadowSize, gpu::Format::D32Float,
+                                        gpu::DepthTarget | gpu::Sampled, "shadow cascades"});
+            sceneReads.push_back(shadowImage);
+            graph.pass("shadows", {}, {shadowImage}, [&](gpu::CommandList& l) -> Status {
+                l.beginPass({{}, gpu::DepthAttachment{graph[shadowImage], 1.0f}});
+                auto drawn = drawWorks(l, Which::Shadow, desc.format, false, {}, noTexture);
+                l.endPass();
+                return drawn;
+            });
+        }
+        graph.pass(ids ? "ids" : post ? "scene" : "frame", sceneReads, {sceneImage, depthImage}, [&](gpu::CommandList& l) -> Status {
+            std::uint32_t shadowMap = noTexture;
+            if (shadowImage) {
+                HANIYA_TRY(slot, device->bindless(graph[shadowImage]));
+                shadowMap = slot;
+            }
             const auto clear = clearOf(post);
             l.beginPass({{{graph[sceneImage], clear}}, gpu::DepthAttachment{depth, 1.0f}});
-            auto drawn = drawWorks(l, post ? Which::ThreeD : Which::All, post ? hdr.format : desc.format, !post && unorm, clear);
+            auto drawn = drawWorks(l, post ? Which::ThreeD : Which::All, post ? hdr.format : desc.format, !post && unorm, clear, shadowMap);
             l.endPass();
             return drawn;
         });
@@ -958,7 +1131,7 @@ struct Renderer::Impl {
             if (std::any_of(works.begin(), works.end(), [](const Work& w) { return w.canvas; }))
                 graph.pass("canvas", {}, {finalImage, depthImage}, [&](gpu::CommandList& l) -> Status {
                     l.beginPass({{{target, std::nullopt}}, gpu::DepthAttachment{depth, std::nullopt}});
-                    auto drawn = drawWorks(l, Which::Canvas, desc.format, unorm, clearOf(false));
+                    auto drawn = drawWorks(l, Which::Canvas, desc.format, unorm, clearOf(false), noTexture);
                     l.endPass();
                     return drawn;
                 });

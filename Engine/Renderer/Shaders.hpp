@@ -21,6 +21,8 @@ struct Constants {
     uint materials;      // material buffer
     uint material;       // index into it
     uint encode;         // 1: gamma-encode the output for an 8-bit UNORM target
+    uint shadowMap;      // bindless slot of the cascade atlas, or 0xffffffff
+    uint reserved0, reserved1, reserved2;
 };
 [[vk::push_constant]] ConstantBuffer<Constants> pc;
 
@@ -41,7 +43,13 @@ struct MaterialData {
     uint alphaMode, texture;
     uint sampler, doubleSided, pad0, pad1;
 };
-struct FrameHeader { float4 ambient; uint lightCount, pad0, pad1, pad2; };
+struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // info.x: texel size in world units
+struct FrameHeader {
+    float4 ambient;
+    uint lightCount, shadowLight, cascades, shadowSize;
+    CascadeData cascade[3];
+};
+static const uint lightsOffset = 272;
 struct LightData {
     float4 vector;  // direction (directional) or position; w = kind (0 directional, 1 point, 2 spot)
     float4 color;   // linear colour times intensity; w = range
@@ -80,6 +88,30 @@ float3 lightRadiance(LightData l, float3 position, out float3 direction) {
     return l.color.rgb * fade;
 }
 
+// Fraction of the shadow light reaching a point: 3 x 3 PCF in the first cascade that holds it,
+// sampled a texel along the normal to avoid acne. 1 outside every cascade.
+float shadowFactor(FrameHeader header, float3 position, float3 normal) {
+    if (pc.shadowMap == 0xffffffffu)
+        return 1.0;
+    for (uint c = 0; c < header.cascades; ++c) {
+        CascadeData cd = header.cascade[c];
+        float4 p = float4(position + normal * cd.info.x * 1.5, 1.0);
+        float3 clip = float3(dot(cd.row0, p), dot(cd.row1, p), dot(cd.row2, p));
+        if (abs(clip.x) > 0.97 || abs(clip.y) > 0.97 || clip.z < 0.0 || clip.z > 1.0)
+            continue;
+        float size = float(header.shadowSize);
+        int2 base = int2(floor(float2((clip.x * 0.5 + 0.5 + float(c)) * size, (0.5 - clip.y * 0.5) * size)));
+        float lit = 0.0;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+                float stored = textures[NonUniformResourceIndex(pc.shadowMap)].Load(int3(base + int2(dx, dy), 0)).r;
+                lit += clip.z <= stored + 1e-4 ? 1.0 : 0.0;
+            }
+        return lit / 9.0;
+    }
+    return 1.0;
+}
+
 // Metallic-roughness BRDF: Lambert diffuse and GGX specular with Smith visibility and Schlick
 // Fresnel. Light colour is radiance at the surface, so diffuse needs no 1/pi.
 float3 standardLighting(Surface s) {
@@ -94,9 +126,11 @@ float3 standardLighting(Surface s) {
     // Ambient light from a uniform surrounding: diffuse plus reflection at normal incidence.
     float3 sum = header.ambient.rgb * (diffuseColor + f0);
     for (uint i = 0; i < header.lightCount; ++i) {
-        LightData light = buffers[pc.frame].Load<LightData>(32 + i * 64);
+        LightData light = buffers[pc.frame].Load<LightData>(lightsOffset + i * 64);
         float3 l;
         float3 radiance = lightRadiance(light, s.position, l);
+        if (i == header.shadowLight)
+            radiance *= shadowFactor(header, s.position, n);
         float nl = dot(n, l);
         if (nl <= 0.0)
             continue;
@@ -179,6 +213,25 @@ IdVertexOut idVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanIns
     return o;
 }
 
+// Shadow casters need only what the alpha mask reads.
+struct ShadowVertexOut {
+    float4 position : SV_Position;
+    float2 uv : UV;
+    float4 color : COLOR;
+};
+
+[shader("vertex")]
+ShadowVertexOut shadowVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID) {
+    VertexData v = buffers[pc.vertices].Load<VertexData>(pc.vertexBase + vertex * 48);
+    InstanceData t = instanceAt(instance);
+    float4 p = float4(v.position, 1.0);
+    ShadowVertexOut o;
+    o.position = project(float3(dot(t.row0, p), dot(t.row1, p), dot(t.row2, p)));
+    o.uv = v.uv;
+    o.color = v.color * t.tint;
+    return o;
+}
+
 float4 albedoOf(MaterialData m, float2 uv, float4 color) {
     float4 albedo = m.baseColor * color;
     if (m.texture != 0xffffffffu)
@@ -212,6 +265,12 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
     if (pc.encode != 0)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, c.a);
+}
+
+// Shadow casters write depth only; alpha-masked texels below the cutoff cast no shadow.
+[shader("fragment")]
+void shadowMain(ShadowVertexOut i) {
+    albedoOf(buffers[pc.materials].Load<MaterialData>(pc.material * 80), i.uv, i.color);
 }
 
 [shader("fragment")]
