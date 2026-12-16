@@ -588,6 +588,20 @@ struct Renderer::Impl {
         return samplerSlot;
     }
 
+    // The material shader an item is drawn with: its own if compiled, else the standard one.
+    const std::string& shaderOf(const Frame& frame, const DrawItem& item, bool ids) const {
+        static const std::string standard;
+        const auto& shader = frame.materials[item.materialIndex].second.shader;
+        return ids || !materials->entries.contains(shader) ? standard : shader;
+    }
+    // Items that one instanced draw can hold: same mesh range, pipeline and handedness.
+    bool batchable(const Frame& frame, const DrawItem& a, const DrawItem& b, bool ids) const {
+        return a.mesh == b.mesh && a.meshVersion == b.meshVersion && a.first == b.first && a.count == b.count &&
+               (a.world.determinant() < 0) == (b.world.determinant() < 0) &&
+               frame.materials[a.materialIndex].second.doubleSided == frame.materials[b.materialIndex].second.doubleSided &&
+               shaderOf(frame, a, ids) == shaderOf(frame, b, ids);
+    }
+
     Result<gpu::PipelineHandle> effectPipeline(const std::string& name, gpu::Format format) {
         const auto& entry = materials->effects.at(name);
         const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format));
@@ -823,7 +837,7 @@ struct Renderer::Impl {
             Rect rect;
             float rows[4][4]{};
             render::Vec3 eye{};
-            std::vector<std::uint32_t> records;  // (slot, pick) pairs
+            std::vector<std::uint32_t> records;  // (slot, pick, material, 0) per instance
             std::vector<BatchGpu> batches;
             std::vector<std::uint32_t> itemOf;  // first item of each batch
             std::vector<Kind> kinds;
@@ -853,23 +867,17 @@ struct Renderer::Impl {
                         continue;
                     }
                     const bool blended = !canvas && i >= frame.blendedBegin;
+                    // Consecutive items of one region (opaque, blended or canvas) that share a mesh
+                    // range, a pipeline and handedness become one instanced draw; instances keep
+                    // their order, so blended and canvas items still draw back to front and by layer.
+                    const std::uint32_t regionEnd = canvas || blended ? to : std::min(to, frame.blendedBegin);
                     std::uint32_t j = i + 1;
-                    // Opaque runs of one mesh range, material and handedness become one draw.
-                    if (!canvas && !blended) {
-                        const bool mirrored = item.world.determinant() < 0;
-                        while (j < to && j < frame.blendedBegin) {
-                            const auto& next = frame.items[j];
-                            if (!visible(next) || next.materialIndex != item.materialIndex || next.mesh != item.mesh ||
-                                next.meshVersion != item.meshVersion || next.first != item.first || next.count != item.count ||
-                                (next.world.determinant() < 0) != mirrored)
-                                break;
-                            ++j;
-                        }
-                    }
-                    const auto first = static_cast<std::uint32_t>(w.records.size() / 2);
+                    while (j < regionEnd && visible(frame.items[j]) && batchable(frame, item, frame.items[j], ids))
+                        ++j;
+                    const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
                     for (std::uint32_t k = i; k < j; ++k)
-                        w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick});
-                    w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 2), item.count, item.first});
+                        w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick, frame.items[k].materialIndex, 0});
+                    w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), item.count, item.first});
                     w.itemOf.push_back(i);
                     w.kinds.push_back(ids ? (canvas ? Kind::IdsCanvas : Kind::Ids) : canvas ? Kind::Canvas : blended ? Kind::Blended : Kind::Opaque);
                     i = j;
@@ -932,14 +940,15 @@ struct Renderer::Impl {
                         continue;
                     }
                     std::uint32_t j = i + 1;
-                    while (j < frame.blendedBegin && frame.items[j].castShadows && frame.items[j].materialIndex == item.materialIndex &&
-                           frame.items[j].mesh == item.mesh && frame.items[j].meshVersion == item.meshVersion &&
-                           frame.items[j].first == item.first && frame.items[j].count == item.count)
+                    // Every caster uses the standard shadow pipeline: only the mesh range matters.
+                    while (j < frame.blendedBegin && frame.items[j].castShadows && frame.items[j].mesh == item.mesh &&
+                           frame.items[j].meshVersion == item.meshVersion && frame.items[j].first == item.first &&
+                           frame.items[j].count == item.count)
                         ++j;
-                    const auto first = static_cast<std::uint32_t>(w.records.size() / 2);
+                    const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
                     for (std::uint32_t k = i; k < j; ++k)
-                        w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick});
-                    w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 2), item.count, item.first});
+                        w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick, frame.items[k].materialIndex, 0});
+                    w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), item.count, item.first});
                     w.itemOf.push_back(i);
                     w.kinds.push_back(Kind::Shadow);
                     i = j;
@@ -1012,12 +1021,12 @@ struct Renderer::Impl {
             auto& w = works[v];
             if (w.records.empty())
                 continue;
-            const auto count = static_cast<std::uint32_t>(w.records.size() / 2);
+            const auto count = static_cast<std::uint32_t>(w.records.size() / 4);
             const std::uint32_t blocks = (count + cullGroup - 1) / cullGroup;
-            HANIYA_TRY(records, transient(bytesOf(w.records), count * 8ull, gpu::Storage, "view records"));
+            HANIYA_TRY(records, transient(bytesOf(w.records), count * 16ull, gpu::Storage, "view records"));
             HANIYA_TRY(batches, transient(bytesOf(w.batches), w.batches.size() * sizeof(BatchGpu), gpu::Storage, "view batches"));
             HANIYA_TRY(scratch, transient({}, (count + blocks + 1) * 4ull, gpu::Storage, "view cull scratch"));
-            HANIYA_TRY(visible, transient({}, count * 8ull, gpu::Storage, "view visible"));
+            HANIYA_TRY(visible, transient({}, count * 16ull, gpu::Storage, "view visible"));
             HANIYA_TRY(args, transient({}, w.batches.size() * 20ull, gpu::Storage | gpu::Indirect, "view draws"));
             w.visible = slotOf(visible);
             w.args = args;
@@ -1142,8 +1151,7 @@ struct Renderer::Impl {
                 for (std::size_t b = 0; b < w.batches.size(); ++b) {
                     const auto& item = frame.items[w.itemOf[b]];
                     const auto& material = frame.materials[item.materialIndex].second;
-                    const std::string name = ids || !materials->entries.contains(material.shader) ? std::string() : material.shader;
-                    HANIYA_TRY(handle, pipeline(name, w.kinds[b], material.doubleSided, format));
+                    HANIYA_TRY(handle, pipeline(shaderOf(frame, item, ids), w.kinds[b], material.doubleSided, format));
                     if (handle.index != current.index || handle.generation != current.generation) {
                         l.setPipeline(handle);
                         current = handle;
@@ -1162,7 +1170,6 @@ struct Renderer::Impl {
                     }
                     constants.vertices = mesh->bufferSlot;
                     constants.vertexBase = mesh->vertexBase;
-                    constants.material = item.materialIndex;
                     l.pushConstants(std::as_bytes(std::span(&constants, 1)));
                     l.drawIndexedIndirect(w.args, b * 20, 1, 20);
                     ++stats.drawCalls;

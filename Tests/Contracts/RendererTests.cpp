@@ -670,7 +670,7 @@ void culling(Gpu& gpu) {
     s.camera(eye);
     auto frame = s.frame(1);
     const auto stats = gpu.drawIds(*frame);
-    CHECK(stats.instances == 826 && stats.drawCalls == 2);
+    CHECK(stats.instances == 826 && stats.drawCalls == 1);  // red and green share one pipeline
     const auto [hits, misses] = agree(*frame, gpu.idPicture());
     CHECK(hits > 2000);
     // Panes crossing the edge of the view are drawn: the border is mostly covered, and its corner
@@ -893,6 +893,62 @@ void clusteredLights(Gpu& gpu) {
     std::cout << "  clustered lights: 97 lights match the reference (" << perspective << " and " << orthographic << " lit pixels)\n";
 }
 
+// Canvas sprites of different materials on one mesh draw as one instanced call and still stack by
+// layer; translucent panes of different colours likewise share a draw and keep back-to-front order.
+void batching2D(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    std::vector<r::EntityHandle> sprites;
+    const r::Color colours[4] = {{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}, {1, 1, 0, 1}};
+    for (int i = 0; i < 8; ++i) {
+        // Each sprite overlaps the previous one by half; a higher layer must cover a lower one.
+        const auto e = s.place({float(i) * .5f - 2, 0, float(-i)}, 1, s.flat(colours[i % 4], "sprite" + std::to_string(i)));
+        ok(s.world.add(e, r::Canvas{i, 0}));
+        sprites.push_back(e);
+    }
+    r::Lens lens;
+    lens.orthographic = true;
+    lens.height = 6;
+    s.camera({0, 0, 10}, lens);
+    auto frame = s.frame(1);
+    const auto stats = gpu.draw(*frame, black());
+    CHECK(stats.drawCalls == 1 && stats.instances == 8);
+    const auto p = gpu.picture();
+    auto at = [](float x, float y) {
+        return std::pair{std::uint32_t((x / (3 * aspect) + 1) * .5f * W), std::uint32_t((1 - y / 3) * .5f * H)};
+    };
+    for (int i = 0; i < 8; ++i) {
+        // The right half of sprite i is covered by sprite i + 1, except for the last one.
+        const auto [x, y] = at(float(i) * .5f - 2 - .25f, 0);
+        const auto expected = colours[i % 4];
+        CHECK(is(p.at(x, y), int(expected.r * 255), int(expected.g * 255), int(expected.b * 255)));
+    }
+    const auto idStats = gpu.drawIds(*frame);
+    CHECK(idStats.drawCalls == 1);
+    const auto ids = gpu.idPicture();
+    for (int i = 0; i < 8; ++i) {
+        const auto [x, y] = at(float(i) * .5f - 2 - .25f, 0);
+        CHECK(ids.id(x, y) == pickOf(*frame, sprites[i]));
+    }
+    gpu.complete(1, s.resources);
+    // Two translucent panes of different colours in front of a white wall: one draw, and the
+    // nearer pane's colour dominates where they overlap.
+    Scene t;
+    t.place({0, 0, -1}, 4, t.flat({1, 1, 1, 1}, "wall"));
+    t.place({-.25f, 0, 0}, 1, t.flat({1, 0, 0, .6f}, "red glass"));
+    t.place({.25f, 0, 1}, 1, t.flat({0, 0, 1, .6f}, "blue glass"));
+    const r::Vec3 eye{0, 0, 8};
+    t.camera(eye);
+    gpu.fresh();
+    auto glass = t.frame(1);
+    const auto glassStats = gpu.draw(*glass, black());
+    CHECK(glassStats.drawCalls == 2);  // the wall, then both panes
+    const auto [ox, oy] = pixel(eye, 0, 0, .5f);
+    const auto overlap = gpu.picture().at(ox, oy);
+    CHECK(overlap[2] > overlap[0] + 40);
+    gpu.complete(1, t.resources);
+}
+
 // Wrong targets and unprepared frames are rejected before anything is recorded.
 void rejections(Gpu& gpu) {
     gpu.fresh();
@@ -1013,6 +1069,7 @@ int main(int argc, char** argv) try {
             culling(gpu);
             shadows(gpu);
             clusteredLights(gpu);
+            batching2D(gpu);
             rejections(gpu);
             throughput(gpu);
             release(gpu);

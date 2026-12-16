@@ -45,7 +45,7 @@ struct Constants {
     uint vertices;       // mesh buffer
     uint vertexBase;     // byte offset of the vertices in the mesh buffer
     uint materials;      // material buffer
-    uint material;       // index into it
+    uint material;       // unused: each instance carries its material
     uint encode;         // 1: gamma-encode the output for an 8-bit UNORM target
     uint shadowMap;      // bindless slot of the cascade atlas, or 0xffffffff
     uint views;          // view records, or 0xffffffff when lights are not clustered
@@ -200,6 +200,7 @@ struct VertexOut {
     float2 uv : UV;
     float4 color : COLOR;
     float4 instance : INSTANCE;
+    nointerpolation uint material : MATERIAL;  // per instance: a draw may mix materials
 };
 
 // The ID pass needs only what the alpha mask reads, and the item's pick.
@@ -208,6 +209,7 @@ struct IdVertexOut {
     float2 uv : UV;
     float4 color : COLOR;
     nointerpolation uint pick : PICK;
+    nointerpolation uint material : MATERIAL;
 };
 
 float4 project(float3 world) {
@@ -218,7 +220,7 @@ float4 project(float3 world) {
 // The indirect draw's first instance points into the visible list, so the Vulkan instance index
 // (which includes it) addresses the slot directly.
 InstanceData instanceAt(uint instance) {
-    uint slot = buffers[pc.visible].Load(instance * 8);
+    uint slot = buffers[pc.visible].Load(instance * 16);
     return buffers[pc.instances].Load<InstanceData>(slot * 176);
 }
 
@@ -235,6 +237,7 @@ VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanc
     o.uv = v.uv;
     o.color = v.color * t.tint;
     o.instance = t.params;
+    o.material = buffers[pc.visible].Load(instance * 16 + 8);
     return o;
 }
 
@@ -247,7 +250,8 @@ IdVertexOut idVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanIns
     o.position = project(float3(dot(t.row0, p), dot(t.row1, p), dot(t.row2, p)));
     o.uv = v.uv;
     o.color = v.color * t.tint;
-    o.pick = buffers[pc.visible].Load(instance * 8 + 4);  // picks are per frame, not resident
+    o.pick = buffers[pc.visible].Load(instance * 16 + 4);  // picks are per frame, not resident
+    o.material = buffers[pc.visible].Load(instance * 16 + 8);
     return o;
 }
 
@@ -256,6 +260,7 @@ struct ShadowVertexOut {
     float4 position : SV_Position;
     float2 uv : UV;
     float4 color : COLOR;
+    nointerpolation uint material : MATERIAL;
 };
 
 [shader("vertex")]
@@ -267,6 +272,7 @@ ShadowVertexOut shadowVertexMain(uint vertex : SV_VertexID, uint instance : SV_V
     o.position = project(float3(dot(t.row0, p), dot(t.row1, p), dot(t.row2, p)));
     o.uv = v.uv;
     o.color = v.color * t.tint;
+    o.material = buffers[pc.visible].Load(instance * 16 + 8);
     return o;
 }
 
@@ -280,7 +286,7 @@ float4 albedoOf(MaterialData m, float2 uv, float4 color) {
 }
 
 Surface surface(VertexOut i, bool front) {
-    MaterialData m = buffers[pc.materials].Load<MaterialData>(pc.material * 80);
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 80);
     float4 albedo = albedoOf(m, i.uv, i.color);
     Surface s;
     s.position = i.world;
@@ -309,12 +315,12 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
 // Shadow casters write depth only; alpha-masked texels below the cutoff cast no shadow.
 [shader("fragment")]
 void shadowMain(ShadowVertexOut i) {
-    albedoOf(buffers[pc.materials].Load<MaterialData>(pc.material * 80), i.uv, i.color);
+    albedoOf(buffers[pc.materials].Load<MaterialData>(i.material * 80), i.uv, i.color);
 }
 
 [shader("fragment")]
 uint idMain(IdVertexOut i) : SV_Target {
-    albedoOf(buffers[pc.materials].Load<MaterialData>(pc.material * 80), i.uv, i.color);
+    albedoOf(buffers[pc.materials].Load<MaterialData>(i.material * 80), i.uv, i.color);
     return i.pick;
 }
 )";
@@ -323,7 +329,7 @@ uint idMain(IdVertexOut i) : SV_Target {
 // flagMain   tests each record's bounds against the frustum and prefix-sums the flags per block;
 // scanMain   turns block totals into block offsets (one thread; blocks are 256 records);
 // scatterMain writes visible slots in record order and one indirect draw per batch.
-// Records are (slot, pick) pairs. Scratch holds, per record, (exclusive count in block << 1) | visible, then one value per block,
+// Records are (slot, pick, material, 0). Scratch holds, per record, (exclusive count in block << 1) | visible, then one value per block,
 // then the total. The order of visible instances never depends on thread timing.
 constexpr const char* culling = R"(
 [[vk::binding(2, 0)]] RWByteAddressBuffer buffers[];
@@ -352,7 +358,7 @@ uint blocks() { return (pc.count + 255) / 256; }
 void flagMain(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID) {
     uint i = id.x;
     uint flag = 0;
-    if (i < pc.count && inside(buffers[pc.records].Load(i * 8)))
+    if (i < pc.count && inside(buffers[pc.records].Load(i * 16)))
         flag = 1;
     sums[local.x] = flag;
     GroupMemoryBarrierWithGroupSync();
@@ -393,7 +399,7 @@ uint offsetOf(uint k) {
 void scatterMain(uint3 id : SV_DispatchThreadID) {
     uint i = id.x;
     if (i < pc.count && (buffers[pc.scratch].Load(i * 4) & 1) != 0)
-        buffers[pc.visible].Store2(offsetOf(i) * 8, buffers[pc.records].Load2(i * 8));
+        buffers[pc.visible].Store4(offsetOf(i) * 16, buffers[pc.records].Load4(i * 16));
     if (i < pc.batchCount) {
         uint4 b = buffers[pc.batches].Load4(i * 16);
         uint first = offsetOf(b.x);
