@@ -1,0 +1,7 @@
+# HaniyaEngine 交接 · 2026-12-16
+
+main 从 12fc895 接手。G03 的 D-005 文字模块及测试已补齐，资源事务成功才发布标签缓存。Windows Release 61/61 通过，双 GPU 拾取验证和 Editor 临时安装通过。build-doc-audit 启用双后端和 Vulkan 同步校验。Docs/Need.md 为接手时已有的未跟踪需求，单独保留。
+
+复测用 cmake --build build-doc-audit --config Release 和 ctest --test-dir build-doc-audit -C Release -j 4 --output-on-failure。文字仍限单页图集，新增字形整图重传。
+
+后续按 ImplementationPlan 的 G04 先登记预算再测量。G05 后恢复 C02，stash 中有未跟踪的 Engine/Import 文件，检查时使用 git stash show -u。不要提前应用。

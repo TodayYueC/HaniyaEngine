@@ -79,6 +79,12 @@ struct MaterialData {
     AlphaMode alpha = AlphaMode::Opaque;
     float cutoff = .5f;
     bool doubleSided = false;
+    // Colour is base colour (times texture and vertex colour) plus emissive, without lighting.
+    bool unlit = false;
+    // The base texture's first channel is a signed distance field (0.5 on the outline, as text
+    // glyphs are stored): it gives coverage, smoothed over one pixel, that multiplies alpha, and
+    // the texture adds no colour. Needs a base texture.
+    bool distanceField = false;
     // Custom shader program by name; empty uses the standard lit shader. params reach the shader
     // as the vec4 uniform materialParams.
     std::string shader;

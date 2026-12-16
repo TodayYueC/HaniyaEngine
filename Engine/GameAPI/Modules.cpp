@@ -1041,7 +1041,7 @@ int material(lua_State* L, Vm& vm) {
     count(vm, call);
     if (lua_type(L, 2) != LUA_TTABLE) throw Failure("ctx:material expects a table");
     onlyKeys(L, 2, "material", {"name", "base_color", "texture", "metallic", "roughness", "emissive", "normal_texture",
-                                "alpha", "cutoff", "double_sided", "shader", "params"});
+                                "alpha", "cutoff", "double_sided", "unlit", "shader", "params"});
     render::MaterialData m;
     m.baseColor = colorOpt(L, 2, "base_color", m.baseColor, "material");
     m.metallic = float(numberOpt(L, 2, "metallic", m.metallic, "material"));
@@ -1049,6 +1049,7 @@ int material(lua_State* L, Vm& vm) {
     m.cutoff = float(numberOpt(L, 2, "cutoff", m.cutoff, "material"));
     m.emissive = vec3Opt(L, 2, "emissive", m.emissive, "material");
     m.doubleSided = booleanOpt(L, 2, "double_sided", false, "material");
+    m.unlit = booleanOpt(L, 2, "unlit", false, "material");
     m.shader = textOpt(L, 2, "shader", {}, "material");
     m.params = fourOpt(L, 2, "params", m.params, "material");
     const auto alpha = textOpt(L, 2, "alpha", "opaque", "material");
@@ -1097,7 +1098,7 @@ std::uint64_t assetDigest(const render::ModelData& model) {
         render::hashValue(h, material.baseColor);
         h.f32(material.metallic).f32(material.roughness).u64(std::uint64_t(material.alpha)).f32(material.cutoff);
         hashValue(h, material.emissive);
-        h.boolean(material.doubleSided).text(material.shader);
+        h.boolean(material.doubleSided).boolean(material.unlit).boolean(material.distanceField).text(material.shader);
         render::hashFour(h, material.params);
     }
     return h.value();

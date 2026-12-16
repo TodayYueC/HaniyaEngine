@@ -12,6 +12,7 @@ assets = root/"Engine/Assets"
 platform = root/"Engine/Platform"
 gpu = root/"Engine/Gpu"
 renderer = root/"Engine/Renderer"
+text = root/"Engine/Text"
 # target -> (module directory, public include directory, allowed link targets, readable public headers)
 modules = {
     "haniya_base": ("Base", base, base/"include", set(), [base/"include"]),
@@ -31,6 +32,9 @@ modules = {
     # G03: draws render frames with the RHI. It sees frames and the RHI, never scripts or raylib.
     "haniya_renderer": ("Renderer", renderer, renderer/"include", {"haniya_render", "haniya_gpu", "haniya_shaders"},
                         [renderer/"include", render/"include", world/"include", base/"include", gpu/"include", platform/"include"]),
+    # D-005: fonts, shaping and labels. FreeType and HarfBuzz stay out of its public headers.
+    "haniya_text": ("Text", text, text/"include", {"haniya_render", "freetype", "harfbuzz"},
+                    [text/"include", render/"include", world/"include", base/"include"]),
     "haniya_gameapi": ("GameAPI", gameapi, gameapi/"include", {"haniya_world", "haniya_render", "haniya_lua", "nlohmann_json::nlohmann_json"},
                        [gameapi/"include", render/"include", world/"include", base/"include"]),
 }
@@ -39,6 +43,7 @@ fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include")}
 # Third-party headers a module may include, by label. Public headers never include them.
 external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
+            "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftmodapi.h", "hb.h"},
             "Gpu": {"dlfcn.h", "volk.h", "vk_mem_alloc.h", "SDL3/SDL_vulkan.h", "slang.h", "slang-com-ptr.h", "tracy/Tracy.hpp"}}
 
 
@@ -94,7 +99,7 @@ def rejects(fn, *args):
     try:
         fn(*args)
     except ValueError as error:
-        if " -> " in str(error) and str(error).split(" ")[0] in ("Base", "World", "Systems", "Render", "Assets", "GameAPI", "Platform", "Gpu"):
+        if " -> " in str(error) and str(error).split(" ")[0] in ("Base", "World", "Systems", "Render", "Assets", "GameAPI", "Platform", "Gpu", "Text"):
             return
     raise RuntimeError("dependency guard accepted forbidden edge")
 
@@ -103,7 +108,7 @@ if __name__ == "__main__":
     check_target((root/"CMakeLists.txt").read_text(encoding="utf8"))
     for module in (root/"cmake").glob("*.cmake"):
         check_target(module.read_text(encoding="utf8"))
-    for directory in (base, world, systems, render, assets, gameapi, platform, gpu):
+    for directory in (base, world, systems, render, assets, gameapi, platform, gpu, text):
         for path in directory.rglob("*"):
             if path.suffix in (".h",".hpp",".cpp",".inl",".cc"):
                 check_headers(path,path.read_text(encoding="utf8"))
@@ -138,3 +143,7 @@ if __name__ == "__main__":
     rejects(check_target, "target_link_libraries(haniya_gpu PUBLIC haniya_world)")
     rejects(check_target, "target_link_libraries(haniya_platform PRIVATE haniya_gpu)")
     rejects(check_headers,gpu/"Device.cpp",'#include <haniya/world/World.hpp>')
+    # Text hides FreeType and HarfBuzz and never reaches the device.
+    rejects(check_headers,text/"include"/"haniya"/"text"/"Text.hpp",'#include <hb.h>')
+    rejects(check_target, "target_link_libraries(haniya_text PRIVATE haniya_gpu)")
+    rejects(check_headers,render/"Frame.cpp",'#include <haniya/text/Text.hpp>')

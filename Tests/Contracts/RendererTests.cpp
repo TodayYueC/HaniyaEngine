@@ -13,6 +13,7 @@
 #include <haniya/gpu/Shaders.hpp>
 #include <haniya/render/Components.hpp>
 #include <haniya/renderer/Renderer.hpp>
+#include <haniya/text/Labels.hpp>
 
 #include "../../Engine/Renderer/Graph.hpp"  // private: tested directly below
 
@@ -949,6 +950,128 @@ void batching2D(Gpu& gpu) {
     gpu.complete(1, t.resources);
 }
 
+// D-005: labels are glyph meshes with the distance-field atlas material. Mixed Latin and Chinese
+// text draws on the canvas between two sprites by layer, unlit and antialiased; GPU picking of
+// glyph cells matches the CPU; unchanged labels are not laid out again; new glyphs replace the
+// atlas; removing a label removes its instance.
+void labels(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    ok(haniya::text::install(s.world));
+    auto library = value(haniya::text::Library::create());
+    const auto sans = value(library->loadFile(HANIYA_FONT_SANS));
+    const auto chinese = value(library->loadFile(HANIYA_FONT_SANS_SC));
+    CHECK(!library->fallbacks(sans, {chinese}));
+    auto labels = value(haniya::text::Labels::create(*library, s.resources));
+    const auto back = s.place({0, 0, 0}, 20, s.flat({0, 0, .2f, 1}, "backdrop"));
+    ok(s.world.add(back, r::Canvas{0, 0}));
+    const auto cover = s.place({2.5f, 0, 0}, 1.5f, s.flat({1, 0, 0, 1}, "cover"));
+    ok(s.world.add(cover, r::Canvas{2, 0}));
+    const auto text = value(s.world.create());
+    ok(s.world.setTransform(text, Pose{{-3, -.35f, 0}, {}, {1, 1, 1}}));
+    haniya::text::Label label;
+    label.text = "Haniya \xe4\xb8\x96\xe7\x95\x8c";  // "Haniya 世界"
+    label.size = 1.2f;
+    ok(s.world.add(text, label));
+    ok(s.world.add(text, r::Canvas{1, 0}));
+    r::Lens lens;
+    lens.orthographic = true;
+    lens.height = 6;
+    s.camera({0, 0, 10}, lens);
+    ok(labels->update(s.world));
+    CHECK(labels->skipped().empty() && labels->stats().labels == 1 && labels->stats().rebuilt == 1 && labels->stats().atlases == 1);
+    auto frame = s.frame(1);
+    const auto stats = gpu.draw(*frame, black());
+    CHECK(stats.drawCalls == 3);
+    const auto p = gpu.picture();
+    auto toPixel = [](float x, float y) {
+        return std::pair{std::uint32_t((x / (3 * aspect) + 1) * .5f * W), std::uint32_t((1 - y / 3) * .5f * H)};
+    };
+    // Inside the label's box: white glyph pixels, backdrop between them, edges in between; the
+    // red cover (layer 2) hides the end of the text.
+    const auto [x0, y0] = toPixel(-3, .9f);
+    const auto [x1, y1] = toPixel(1.7f, -.6f);
+    int glyph = 0, backdrop = 0, edge = 0;
+    for (auto y = y0; y < y1; ++y)
+        for (auto x = x0; x < x1; ++x) {
+            const auto c = p.at(x, y);
+            if (is(c, 255, 255, 255, 3))
+                ++glyph;
+            else if (is(c, 0, 0, 124, 4))  // linear 0.2, encoded
+                ++backdrop;
+            else if (c[0] == c[1] && c[2] > c[0])
+                ++edge;
+        }
+    const auto [cx, cy] = toPixel(2.5f, 0);
+    CHECK(glyph > 150 && backdrop > glyph && edge > 50 && is(p.at(cx, cy), 255, 0, 0));
+    gpu.drawIds(*frame);
+    const auto [hits, misses] = agree(*frame, gpu.idPicture());
+    CHECK(hits > 300);
+    const auto [hx, hy] = toPixel(-2.7f, .3f);  // inside the H
+    const auto [nx, ny] = ndc(hx, hy);
+    CHECK(value(frame->pick(0, nx, ny, aspect)).entity == text && gpu.idPicture().id(hx, hy) == pickOf(*frame, text));
+    gpu.complete(1, s.resources);
+    // Nothing changed: no layout. A colour change goes to the instance only.
+    s.world.find<haniya::text::Label>(text)->color = {1, 1, 0, 1};
+    ok(labels->update(s.world));
+    CHECK(labels->stats().rebuilt == 0 && labels->stats().atlases == 1 && s.world.find<r::MeshInstance>(text)->tint.b == 0);
+    // New characters: a new atlas, and the old material is released.
+    const auto oldMaterial = labels->material();
+    s.world.find<haniya::text::Label>(text)->text = "Vulkan \xe6\x96\x87\xe5\xad\x97";  // "Vulkan 文字"
+    ok(labels->update(s.world));
+    CHECK(labels->stats().rebuilt == 1 && labels->stats().atlases == 2 && !s.resources.material(oldMaterial) &&
+          s.world.find<r::MeshInstance>(text)->materials[0] == labels->material());
+    frame = s.frame(2);
+    gpu.draw(*frame, black());
+    const auto yellow = gpu.picture();
+    int yellowGlyph = 0;
+    for (auto y = y0; y < y1; ++y)
+        for (auto x = x0; x < x1; ++x)
+            yellowGlyph += is(yellow.at(x, y), 255, 255, 0, 3);
+    CHECK(yellowGlyph > 150);
+    gpu.complete(2, s.resources);
+    CHECK(!library->fallbacks(sans, {}));
+    ok(labels->update(s.world));
+    CHECK(labels->stats().rebuilt == 1);
+    CHECK(!library->fallbacks(sans, {}));
+    ok(labels->update(s.world));
+    CHECK(labels->stats().rebuilt == 0);
+    auto& current = *s.world.find<haniya::text::Label>(text);
+    const auto layers = current.layers;
+    current.layers = 0;
+    ok(labels->update(s.world));
+    CHECK(labels->skipped().size() == 1 && s.world.find<r::MeshInstance>(text)->layers == layers);
+    current.layers = layers;
+
+    // A bad label is reported and keeps its mesh; removing the label removes its instance.
+    s.world.find<haniya::text::Label>(text)->text = "\xff";
+    ok(labels->update(s.world));
+    CHECK(labels->skipped().size() == 1 && labels->skipped()[0].error.code == r::ErrorCode::InvalidValue && s.world.has<r::MeshInstance>(text));
+    ok(s.world.remove<haniya::text::Label>(text));
+    ok(labels->update(s.world));
+    CHECK(!s.world.has<r::MeshInstance>(text) && labels->stats().labels == 0);
+    // Exhaust material slots after staging both mesh and atlas. Retrying identical input
+    // must create a live mesh, not reuse the rolled-back handle.
+    r::Limits limits;
+    limits.resources = 1;
+    r::Resources limited(limits);
+    auto retry = value(haniya::text::Labels::create(*library, limited));
+    auto tx = limited.begin();
+    const auto blocker = value(tx.material(r::MaterialData{}, "blocker"));
+    ok(tx.commit());
+    ok(s.world.add(text, label));
+    CHECK(retry->update(s.world).has_value());
+    CHECK(!s.world.has<r::MeshInstance>(text) && limited.stats().meshes == 0 && limited.stats().textures == 0);
+    ok(limited.release(blocker));
+    ok(retry->update(s.world));
+    CHECK(retry->stats().rebuilt == 1 && s.world.has<r::MeshInstance>(text));
+    CHECK(limited.mesh(s.world.find<r::MeshInstance>(text)->mesh));
+    s.world.find<haniya::text::Label>(text)->text.clear();
+    ok(retry->update(s.world));
+    CHECK(!s.world.has<r::MeshInstance>(text) && limited.stats().meshes == 0);
+    std::cout << "  labels: " << glyph << " glyph, " << edge << " edge pixels; " << hits << " picked pixels agree\n";
+}
+
 // Wrong targets and unprepared frames are rejected before anything is recorded.
 void rejections(Gpu& gpu) {
     gpu.fresh();
@@ -1070,6 +1193,7 @@ int main(int argc, char** argv) try {
             shadows(gpu);
             clusteredLights(gpu);
             batching2D(gpu);
+            labels(gpu);
             rejections(gpu);
             throughput(gpu);
             release(gpu);

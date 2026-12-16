@@ -129,6 +129,8 @@ Status validate(const MaterialData& m) {
     if (!unit(m.metallic)) return Error{ErrorCode::OutOfRange, "material.metallic", "must be within 0..1"};
     if (!unit(m.roughness)) return Error{ErrorCode::OutOfRange, "material.roughness", "must be within 0..1"};
     if (!unit(m.cutoff)) return Error{ErrorCode::OutOfRange, "material.cutoff", "must be within 0..1"};
+    if (m.distanceField && !m.baseTexture)
+        return Error{ErrorCode::InvalidValue, "material.distance_field", "needs a base texture holding the distance field"};
     if (!finite(m.emissive) || m.emissive.x < 0 || m.emissive.y < 0 || m.emissive.z < 0)
         return invalid("material.emissive", "must be finite and not negative");
     for (float p : m.params)

@@ -51,6 +51,19 @@ the C++ toolchain and Python are build/test tools, not game dependencies.
 When updating raylib, review the bundled sources, terms and notice ranges
 again before changing the pinned hash.
 
+## Text
+
+Pinned by SHA-256 in `cmake/Text.cmake` for the Vulkan build. The Editor
+component installs the two unmodified fonts and the following notices.
+
+* FreeType 2.15.0, The FreeType Project, under the FreeType License
+  (`licenses/freetype.txt`). Glyph outlines and distance fields.
+* HarfBuzz 15.2.0, Old MIT (`licenses/harfbuzz.txt`). Text shaping.
+* Noto Sans Regular (notofonts.github.io revision
+  0e03236297f1d4827976821753e93efc2bce365a) and Noto Sans SC Regular
+  (noto-cjk Sans2.004), SIL OFL 1.1 (`licenses/Noto-OFL.txt`).
+  Copyright lines come from each font's name table.
+
 ## Review and packaging
 
 The image and audio paths also use bundled components such as stb_image,

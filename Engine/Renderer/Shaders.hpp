@@ -69,7 +69,7 @@ struct MaterialData {
     float4 params;
     float roughness, cutoff;
     uint alphaMode, texture;
-    uint sampler, doubleSided, pad0, pad1;
+    uint sampler, doubleSided, flags, pad;  // flags: 1 unlit, 2 distance field
 };
 struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // info.x: texel size in world units
 struct FrameHeader {
@@ -91,6 +91,7 @@ struct Surface {
     float metallic;
     float roughness;
     float2 pixel;     // render target position, for screen-space lookups
+    bool unlit;       // the material asks for albedo plus emissive, without lighting
 };
 
 static const float PI = 3.14159265;
@@ -187,6 +188,8 @@ float3 standardLighting(Surface s) {
 }
 
 float4 standard(Surface s) {
+    if (s.unlit)
+        return float4(s.albedo.rgb + s.emissive, s.albedo.a);
     return float4(standardLighting(s) + s.emissive, s.albedo.a);
 }
 )";
@@ -278,8 +281,16 @@ ShadowVertexOut shadowVertexMain(uint vertex : SV_VertexID, uint instance : SV_V
 
 float4 albedoOf(MaterialData m, float2 uv, float4 color) {
     float4 albedo = m.baseColor * color;
-    if (m.texture != 0xffffffffu)
-        albedo *= textures[NonUniformResourceIndex(m.texture)].Sample(samplers[NonUniformResourceIndex(m.sampler)], uv);
+    if (m.texture != 0xffffffffu) {
+        float4 texel = textures[NonUniformResourceIndex(m.texture)].Sample(samplers[NonUniformResourceIndex(m.sampler)], uv);
+        if ((m.flags & 2u) != 0u) {
+            // Signed distance: 0.5 on the outline. Coverage ramps over about one pixel at any scale.
+            float width = max(fwidth(texel.r), 1e-5);
+            albedo.a *= saturate((texel.r - 0.5) / width + 0.5);
+        } else {
+            albedo *= texel;
+        }
+    }
     if (m.alphaMode == 1 && albedo.a < m.cutoff)
         discard;
     return albedo;
@@ -300,6 +311,7 @@ Surface surface(VertexOut i, bool front) {
     s.metallic = m.emissive.w;
     s.roughness = m.roughness;
     s.pixel = i.position.xy;
+    s.unlit = (m.flags & 1u) != 0u;
     return s;
 }
 

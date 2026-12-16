@@ -34,7 +34,7 @@ struct MaterialGpu {
     float emissive[4];  // w = metallic
     float params[4];
     float roughness, cutoff;
-    std::uint32_t alphaMode, texture, sampler, doubleSided, pad0, pad1;
+    std::uint32_t alphaMode, texture, sampler, doubleSided, flags, pad;  // flags: 1 unlit, 2 distance field
 };
 constexpr std::uint32_t cascadeCount = 3;
 struct CascadeGpu {
@@ -816,6 +816,7 @@ struct Renderer::Impl {
             g.cutoff = m.cutoff;
             g.alphaMode = static_cast<std::uint32_t>(m.alpha);
             g.doubleSided = m.doubleSided;
+            g.flags = (m.unlit ? 1u : 0u) | (m.distanceField ? 2u : 0u);
             g.texture = noTexture;
             if (m.baseTexture)
                 if (const auto* t = objects->find(cache->object(m.baseTexture)); t && t->texture) {

@@ -144,6 +144,7 @@ target_compile_features(haniya_core PUBLIC cxx_std_20)
 target_link_libraries(haniya_core PUBLIC nlohmann_json::nlohmann_json PRIVATE haniya_lua)
 
 if(HANIYA_RENDER_VULKAN)
+  include(cmake/Text.cmake)
   include(cmake/Vulkan.cmake)
 endif()
 if(HANIYA_RENDER_OPENGL)
