@@ -1,46 +1,26 @@
 // G04 workloads. Both backends consume the same World and extracted Frame.
+#include "RenderTrial.hpp"
 #include "Engine/Glb.hpp"
-#include "Graphics/FrameRenderer.hpp"
 #include <haniya/text/Labels.hpp>
-#include <haniya/renderer/Renderer.hpp>
-#include <haniya/gpu/Shaders.hpp>
 #include <nlohmann/json.hpp>
-#include <raylib.h>
-#include <external/glad.h>
-#include <chrono>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
-#include <type_traits>
+#include <string>
+#include <vector>
 
-namespace r = haniya::render;
-namespace rr = haniya::renderer;
-namespace g = haniya::gpu;
+namespace trial {
 namespace t = haniya::text;
-namespace gl = haniya::gfx;
 using Pose = haniya::world::Transform;
 using Q = haniya::base::Quat;
 using Json = nlohmann::json;
-using Clock = std::chrono::steady_clock;
 using Path = std::filesystem::path;
-constexpr unsigned width = 960, height = 540;
 constexpr float tau = 2 * std::numbers::pi_v<float>;
 
-void check(r::Status s) {
-    if (s)
-        throw std::runtime_error(s->path + ": " + s->message);
-}
-template <class T> T take(r::Result<T> v) {
-    if (auto *e = std::get_if<r::Error>(&v))
-        check(*e);
-    return std::get<T>(std::move(v));
-}
-double ms(Clock::duration d) {
-    return std::chrono::duration<double, std::milli>(d).count();
-}
 Q pitch(float a) {
     return {std::sin(a / 2), 0, 0, std::cos(a / 2)};
 }
@@ -341,136 +321,18 @@ struct Scene {
     }
 };
 
-struct Sample {
-    double record{}, submit{}, wait{}, gpu{};
-    std::size_t draws{}, dispatches{}, triangles{};
-    std::uint64_t allocated{}, uploaded{};
-};
-
-struct Vulkan {
-    std::unique_ptr<g::Instance> instance = take(g::Instance::create({}));
-    std::unique_ptr<g::Device> device;
-    std::unique_ptr<g::ShaderCompiler> compiler = take(g::ShaderCompiler::create());
-    std::unique_ptr<rr::Materials> shaders = take(rr::Materials::create(*compiler));
-    rr::GpuDevice objects;
-    r::DeviceCache cache{objects};
-    rr::Renderer renderer;
-    g::TextureHandle target;
-    bool stages, reference;
-    std::vector<g::StageTime> intervals;
-    Vulkan(int id, bool profile, bool supersample)
-        : device(take(instance->createDevice(g::DeviceOptions{unsigned(id), 32ull << 20, {}, true, profile}))), objects(*device),
-          renderer(*device, objects, cache, *shaders), stages(profile), reference(supersample) {
-        const auto scale = reference ? 2u : 1u;
-        target = take(
-            device->createTexture({width * scale, height * scale, g::Format::RGBA8Unorm, g::RenderTarget | g::CopySource, "G04"}));
-        std::cout << device->adapter().name << std::endl;
-    }
-    ~Vulkan() { (void)device->destroy(target); }
-    std::uint64_t bytes() { return device->stats().uploadedBytes; }
-    void draw(const r::Frame &frame, Sample &s) {
-        const auto a = Clock::now();
-        auto list = device->commands();
-        rr::Options options;
-        options.clusteredLights = !reference;
-        auto stats = take(renderer.draw(frame, list, target, options));
-        if (!stats.fallbacks.empty())
-            throw std::runtime_error("Vulkan shader fallback");
-        const auto b = Clock::now();
-        auto ticket = take(device->submit(std::move(list)));
-        const auto c = Clock::now();
-        check(device->wait(ticket));
-        const auto d = Clock::now();
-        s.record = ms(b - a);
-        s.submit = ms(c - b);
-        s.wait = ms(d - c);
-        s.gpu = take(device->gpuTime(ticket));
-        if (stages)
-            intervals = take(device->stageTimes(ticket));
-        s.draws = stats.drawCalls;
-        s.dispatches = stats.dispatches;
-        s.triangles = stats.inputTriangles;
-        for (auto heap : device->memory())
-            if (heap.deviceLocal)
-                s.allocated += heap.allocated;
-    }
-    void capture(std::ostream &out) {
-        auto pixels = take(device->read(target));
-        out.write(reinterpret_cast<const char *>(pixels.data()), pixels.size());
-    }
-};
-
-struct Window {
-    Window() {
-        SetTraceLogLevel(LOG_WARNING);
-        SetConfigFlags(FLAG_WINDOW_HIDDEN);
-        InitWindow(64, 64, "G04");
-        if (!IsWindowReady() || !glGetQueryObjectui64v)
-            throw std::runtime_error("OpenGL timer unavailable");
-        std::cout << glGetString(GL_RENDERER) << std::endl;
-    }
-    ~Window() { CloseWindow(); }
-};
-struct OpenGL {
-    Window window;
-    gl::RaylibDevice objects;
-    r::DeviceCache cache{objects};
-    gl::Shaders shaders;
-    gl::Renderer renderer{objects, cache, shaders};
-    RenderTexture target = LoadRenderTexture(width, height);
-    GLuint query{};
-    OpenGL() { glGenQueries(1, &query); }
-    ~OpenGL() {
-        glDeleteQueries(1, &query);
-        UnloadRenderTexture(target);
-    }
-    std::uint64_t bytes() { return 0; }
-    void draw(const r::Frame &frame, Sample &s) {
-        const auto a = Clock::now();
-        glBeginQuery(GL_TIME_ELAPSED, query);
-        auto stats = take(renderer.draw(frame, target));
-        glEndQuery(GL_TIME_ELAPSED);
-        const auto b = Clock::now();
-        glFlush();
-        const auto c = Clock::now();
-        glFinish();
-        const auto d = Clock::now();
-        GLuint64 elapsed{};
-        glGetQueryObjectui64v(query, GL_QUERY_RESULT, &elapsed);
-        if (glGetError() != GL_NO_ERROR || !stats.fallbacks.empty())
-            throw std::runtime_error("OpenGL draw failed");
-        s.record = ms(b - a);
-        s.submit = ms(c - b);
-        s.wait = ms(d - c);
-        s.gpu = double(elapsed) / 1e6;
-        s.draws = stats.drawCalls;
-        for (const auto &i : frame.items)
-            s.triangles += i.count / 3;
-    }
-    void capture(std::ostream &out) {
-        Image image = LoadImageFromTexture(target.texture);
-        if (!image.data)
-            throw std::runtime_error("readback failed");
-        for (unsigned y = height; y > 0; --y)
-            out.write(static_cast<const char *>(image.data) + (y - 1) * width * 4, width * 4);
-        UnloadImage(image);
-    }
-};
-
-template <class Backend>
-void run(Backend &backend, int kind, const Path &path, const Path &output, int frames, Clock::time_point start) {
+void run(Backend &backend, int kind, const Path &path, const Path &output, int frames, Clock::time_point start, bool profile) {
+    auto &cache = backend.cache();
     std::ofstream csv;
     csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv.open(output);
     csv << "frame,phase,simulation_ms,stream_ms,extract_ms,prepare_ms,record_ms,submit_ms,wait_ms,gpu_ms,total_ms,draws,dispatches,"
            "input_triangles,device_bytes,uploaded_bytes,objects\n";
     std::ofstream stages;
-    if constexpr (std::is_same_v<Backend, Vulkan>) {
-        if (backend.stages) {
-            stages.exceptions(std::ios::failbit | std::ios::badbit);
-            stages.open(output.string() + ".stages");
-            stages << "frame,stage,gpu_ms\n";
-        }
+    if (profile) {
+        stages.exceptions(std::ios::failbit | std::ios::badbit);
+        stages.open(output.string() + ".stages");
+        stages << "frame,stage,gpu_ms\n";
     }
     auto ready = Clock::now();
     Scene scene(kind, path);
@@ -495,19 +357,18 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
         if (!frame->skipped.empty() || frame->items.empty())
             throw std::runtime_error("incomplete frame");
         auto d = Clock::now();
-        check(backend.cache.prepare(*frame));
+        check(cache.prepare(*frame));
         auto e = Clock::now();
         backend.draw(*frame, s);
-        backend.cache.complete(frame->key.frame, scene.resources);
+        cache.complete(frame->key.frame, scene.resources);
         auto end = Clock::now();
         if (!s.draws || !std::isfinite(s.gpu) || s.gpu <= 0)
             throw std::runtime_error("missing GPU work");
         csv << i << ',' << phase << ',' << ms(b - a) << ',' << ms(c - b) << ',' << ms(d - c) << ',' << ms(e - d) << ',' << s.record
             << ',' << s.submit << ',' << s.wait << ',' << s.gpu << ',' << ms(end - a) << ',' << s.draws << ',' << s.dispatches << ','
-            << s.triangles << ',' << s.allocated << ',' << backend.bytes() - bytes << ',' << backend.cache.stats().live << '\n';
-        if constexpr (std::is_same_v<Backend, Vulkan>)
-            for (const auto &interval : backend.intervals)
-                stages << i << ',' << interval.name << ',' << interval.milliseconds << '\n';
+            << s.triangles << ',' << s.allocated << ',' << backend.bytes() - bytes << ',' << cache.stats().live << '\n';
+        if (profile)
+            backend.writeStages(stages, i);
         if (i == -1) {
             std::ofstream image;
             image.exceptions(std::ios::badbit | std::ios::failbit);
@@ -517,6 +378,7 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
     }
     csv.close();
 }
+} // namespace trial
 
 int main(int argc, char **argv) try {
     const bool stages = argc == 7 && std::string(argv[6]) == "--stages";
@@ -526,14 +388,22 @@ int main(int argc, char **argv) try {
     int kind = std::stoi(argv[2]), frames = std::stoi(argv[5]);
     if (kind < 1 || kind > 4 || frames < 0 || std::filesystem::exists(argv[4]))
         throw std::runtime_error("bad scene, frame count or existing output");
-    auto start = Clock::now();
+    auto start = trial::Clock::now();
+    std::unique_ptr<trial::Backend> backend;
     if (std::string(argv[1]) == "GL") {
-        OpenGL gl;
-        run(gl, kind, argv[3], argv[4], frames, start);
+#ifdef HANIYA_TRIAL_OPENGL
+        backend = trial::createOpenGL();
+#else
+        throw std::runtime_error("OpenGL backend not built; configure with HANIYA_RENDER_OPENGL=ON");
+#endif
     } else {
-        Vulkan vk(std::stoi(argv[1]), stages, reference);
-        run(vk, kind, argv[3], argv[4], frames, start);
+#ifdef HANIYA_TRIAL_VULKAN
+        backend = trial::createVulkan(std::stoi(argv[1]), stages, reference);
+#else
+        throw std::runtime_error("Vulkan backend not built; configure with HANIYA_RENDER_VULKAN=ON");
+#endif
     }
+    trial::run(*backend, kind, argv[3], argv[4], frames, start, stages);
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

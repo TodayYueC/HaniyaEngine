@@ -62,6 +62,9 @@ def snapshot(build, config):
     gl = not base and enabled("RENDER_OPENGL")
     vk = not base and enabled("RENDER_VULKAN")
     display = enabled("GRAPHICS_TESTS")
+    tools = not base and enabled("BUILD_TOOLS")
+    player = not base and enabled("BUILD_PLAYER")
+    editor = not base and enabled("BUILD_EDITOR")
     targets = {}
     for row in (build/"targets.tsv").read_text(encoding="utf8").splitlines():
         name, key, value = row.split("\t", 2)
@@ -83,7 +86,7 @@ def snapshot(build, config):
     migration = {test: {"owner": owner, "registeredAs": test if test in names else None}
                  for owner, group in LEGACY.items() for test in group.split()}
     data = dict(platform=platform.system(), config=config, base=base, opengl=gl, vulkan=vk,
-                graphicsTests=display, targets=targets, components=components,
+                graphicsTests=display, tools=tools, player=player, editor=editor, targets=targets, components=components,
                 headers=headers, registered=names, migration=migration,
                 missingProducts=sorted(PRODUCTS - targets.keys()) if not base else [])
     (build/"inventory.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")
@@ -97,35 +100,62 @@ def snapshot(build, config):
     required = set("haniya_base haniya_assets haniya_assets_cli haniya_render haniya_world haniya_systems".split())
     if not base:
         expected.update(COMMON.split())
-        expected.update({"Glb", "Obj", "AssetPack", "Street", "V1Game", "V1Compatibility", "Audio", "Models", "Textures"})
-        expected.update(set(LEGACY["operations"].split()) - {"Feedback"})
-        required.update({"assetpack", "haniya_decode", "haniya_codecs", "haniya_operations", "haniya"})
-        require("install components", {"Tools"}, components)
+        expected.update({"Glb", "Obj"})
+        required.update({"haniya_decode", "haniya_codecs"})
         required.update("haniya_core haniya_gameapi haniya_document haniya_v1next".split())
         if not gl:
-            expected.update({"NoOpenGL", "OfflineCommand"})
+            expected.add("NoOpenGL")
+    if tools or editor:
+        expected.update({"Street", "V1Game", "V1Compatibility"})
+        expected.update(set(LEGACY["operations"].split()) - {"Feedback", "Script"})
+        required.update({"haniya_operations", "haniya"})
+    if tools:
+        required.add("assetpack")
+        expected.update({"AssetPack", "Audio", "Models", "Textures", "Script"})
+        require("install components", {"Tools"}, components)
+        if not editor:
+            expected.add("OfflineCommand")
+    if vk or gl:
+        expected.update({"Text", "Platform"})
+        if enabled("BUILD_RENDER_TRIAL"):
+            required.add("RenderTrial")
     if vk:
-        require("install components", {"Editor"}, components)
         required.update("haniya_gpu haniya_platform haniya_renderer haniya_text haniya_shaders".split())
         expected.update(VULKAN.split())
         if display:
             expected.add("Window")
     if gl:
-        required.update(PRODUCTS)
-        expected.update(set(migration) - (set() if display else DISPLAY))
-        require("install components", {"Editor", "Game"}, components)
+        expected.add("Stage3Demo")
+        if display:
+            expected.update({"FrameRender", "RotatedPicking"})
+    if editor:
+        required.update({"HaniyaEngineDesktop", "haniya_editor", "haniya_imgui"})
+        expected.add("Studio")
+        if display:
+            expected.update(DISPLAY)
+        require("install components", {"Editor"}, components)
+    if player:
+        required.add("player")
+        require("install components", {"Player"}, components)
         require("player build order", {"notices_file"},
                 targets.get("player", {}).get("MANUALLY_ADDED_DEPENDENCIES", []))
-        require("package inputs", {"assetpack", "player"},
-                targets.get("game_package", {}).get("MANUALLY_ADDED_DEPENDENCIES", []))
+        if tools:
+            expected.add("Export")
+            require("install components", {"Game"}, components)
+            require("package inputs", {"assetpack", "player"},
+                    targets.get("game_package", {}).get("MANUALLY_ADDED_DEPENDENCIES", []))
         if any("assetpack" in targets.get("player", {}).get(key, [])
                for key in ("linkClosure", "MANUALLY_ADDED_DEPENDENCIES")):
             raise ValueError("player depends on the packer")
-    if vk and gl:
-        required.add("RenderTrial")
+        forbidden = {"haniya_editor", "haniya_operations", "haniya_imgui", "haniya_slang", "haniya_shaders"}
+        if forbidden.intersection(targets.get("player", {}).get("linkClosure", [])):
+            raise ValueError("player links an authoring or shader development library")
+    unexpected = PRODUCTS.intersection(targets) - required
+    if unexpected:
+        raise ValueError(f"unexpected products: {sorted(unexpected)}")
     require("targets", required, targets)
     require("tests", expected, names)
-    guard(graph, gl)
+    guard(graph, editor)
 
 
 if __name__ == "__main__":

@@ -37,6 +37,8 @@ jobs:
           -DHANIYA_RENDER_VULKAN=${{ (matrix.backend == 'dual' || matrix.backend == 'vulkan') && 'ON' || 'OFF' }}
       - run: ${{ runner.os == 'Linux' && 'python3' || 'python' }} Tests/Contracts/BuildInventory.py build Release
       - run: cmake --build build --config Release --parallel 4
+      - if: matrix.backend != 'offline'
+        run: cmake --build build --config Release --target RenderTrial --parallel 4
       - name: Report test inventory and dependency versions
         shell: bash
         run: |

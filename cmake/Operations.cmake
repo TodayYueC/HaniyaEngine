@@ -3,7 +3,7 @@ add_library(haniya_operations Apps/Studio/Session.cpp Apps/Studio/Review.cpp App
   Apps/Studio/QuickEdit.cpp Apps/Studio/Dispatch.cpp Apps/Projects.cpp Apps/Checks.cpp Engine/Checks.cpp)
 target_link_libraries(haniya_operations PUBLIC haniya_decode)
 
-if(NOT HANIYA_RENDER_OPENGL)
+if(NOT HANIYA_BUILD_EDITOR)
   add_executable(haniya Apps/Command.cpp Apps/OfflineCommand.cpp)
   target_link_libraries(haniya PRIVATE haniya_operations)
   install(TARGETS haniya RUNTIME DESTINATION . COMPONENT Tools)
@@ -16,7 +16,7 @@ endif()
 
 if(BUILD_TESTING)
   set(graphics_arg)
-  if(HANIYA_RENDER_OPENGL AND HANIYA_GRAPHICS_TESTS)
+  if(HANIYA_BUILD_EDITOR AND HANIYA_GRAPHICS_TESTS)
     set(graphics_arg --graphics)
   endif()
   add_executable(haniya_v1 Compatibility/V1/Read.cpp)
@@ -41,8 +41,10 @@ if(BUILD_TESTING)
   add_test(NAME Proposals COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/Proposals.py" $<TARGET_FILE:haniya>)
   add_test(NAME Checks COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/Checks.py"
     $<TARGET_FILE:haniya> ${graphics_arg})
-  foreach(suite Textures Models Script Audio)
-    add_test(NAME ${suite} COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/${suite}.py"
-      $<TARGET_FILE:haniya> $<TARGET_FILE:assetpack> ${graphics_arg})
-  endforeach()
+  if(TARGET assetpack)
+    foreach(suite Textures Models Script Audio)
+      add_test(NAME ${suite} COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/${suite}.py"
+        $<TARGET_FILE:haniya> $<TARGET_FILE:assetpack> ${graphics_arg})
+    endforeach()
+  endif()
 endif()
