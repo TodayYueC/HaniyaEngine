@@ -73,6 +73,25 @@ with TemporaryDirectory() as folder:
         installed.write_text(json.dumps(overlap))
 
     select("tone.wav")
+    # PCM conversion must match the original dr_wav path, including discarded
+    # low bits. Hard pan avoids rounding through the centre gain.
+    overlap["audio"]["collect"]["pan"] = 1
+    installed.write_text(json.dumps(overlap))
+    for width in (1, 2, 3, 4):
+        expected = (-32768, -256, 0, 32512)
+        raw = bytes([0, 127, 128, 255]) if width == 1 else b"".join(
+            b"\xff" * (width - 2) + struct.pack("<h", value) for value in expected)
+        with wave.open(str(root/"tone.wav"), "wb") as stream:
+            stream.setparams((1, width, 48000, 0, "NONE", ""))
+            stream.writeframes(raw)
+        output = root/f"pcm{width}.wav"
+        call("mix", installed, output, route, "--tick", "1")
+        with wave.open(str(output)) as stream:
+            assert struct.unpack("<8h", stream.readframes(4))[1::2] == expected
+        tone = root/"tone.wav"
+        tone.write_bytes(tone.read_bytes()[:-1])
+        call("assets", installed, ok=False)
+    select("tone.wav")
     with wave.open(str(root/"tone.wav"),"wb") as stream:
         stream.setparams((2,2,24000,0,"NONE",""))
         stream.writeframes(struct.pack("<hhhh",2000,0,0,-2000))

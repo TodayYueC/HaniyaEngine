@@ -7,7 +7,6 @@
 #include "external/stb_vorbis.c"
 // The raylib target enables SUPPORT_FILEFORMAT_FLAC.
 #include "external/dr_flac.h"
-#include "raylib.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -96,17 +95,19 @@ std::vector<std::int16_t> decode(const fs::path& path, const std::string& name) 
             } else if (tag(pos,"data")) {
                 check(stride && pcm.empty() && length%stride == 0);
                 prepare(rate,channels,length/stride);
+                // Integer PCM only. WAV stores 8-bit samples unsigned; for signed
+                // 16/24/32-bit samples keep the high two bytes, as dr_wav does.
+                const auto width = stride/channels;
+                for (std::size_t i = 0; i < pcm.size(); ++i) {
+                    const auto end = data + (i+1)*width;
+                    pcm[i] = width == 1 ? short((int(bytes[end-1])-128)*256)
+                                       : short(number(end-2,2));
+                }
             }
             pos = data + length;
             if (pos < size) pos += length & 1u;
         }
         check(!pcm.empty());
-        const Wave wave = LoadWaveFromMemory(".wav",bytes.data(),int(size));
-        const bool valid = wave.data && wave.sampleSize == 16 && wave.channels == channels &&
-                           wave.sampleRate == rate && wave.frameCount == pcm.size()/channels;
-        if (valid) std::memcpy(pcm.data(),wave.data,pcm.size()*sizeof(short));
-        UnloadWave(wave);
-        check(valid);
     }
     // Interleave stereo at the bank boundary; duplicate mono for equal-power panning.
     const auto frames = pcm.size()/channels;
