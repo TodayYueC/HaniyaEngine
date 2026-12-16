@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace haniya::platform { class Window; }
@@ -247,6 +248,9 @@ public:
     void release(BufferHandle buffer);
     // Orders all earlier work in this list before all later work (outside a pass).
     void barrier();
+    // Stage boundaries outside passes. The first marker starts the clock. Later names
+    // describe the interval ending there. No commands unless stageTiming is enabled.
+    void timestamp(std::string_view name);
     // The submission waits until this ticket (from another queue or an upload) is done.
     void waitFor(Ticket ticket);
 
@@ -265,6 +269,13 @@ struct DeviceOptions {
     std::uint64_t uploadRing = 32ull << 20;  // bytes of the persistently mapped upload ring
     std::vector<std::byte> pipelineCache;    // from Device::pipelineCache; invalid data is ignored
     bool timing = false;                     // GPU timestamps around every graphics/compute submission
+    bool stageTiming = false;                // also collect up to 64 markers per command list
+};
+
+struct StageTime {
+    std::uint32_t list{};  // position in the submission
+    std::string name;
+    double milliseconds{};
 };
 
 struct BindlessLimits {
@@ -347,6 +358,7 @@ public:
     DeviceStats stats() const;
     // GPU milliseconds between the start and end of the submission (needs DeviceOptions::timing).
     Result<double> gpuTime(Ticket ticket);
+    Result<std::vector<StageTime>> stageTimes(Ticket ticket);
 
     Result<std::unique_ptr<Swapchain>> createSwapchain(platform::Window& window, bool vsync = true);
 

@@ -787,17 +787,35 @@ void smallRing(Instance& instance, std::uint32_t index) {
 void timing(Instance& instance, std::uint32_t index, const Shaders& shaders) {
     DeviceOptions options;
     options.adapter = index;
-    options.timing = true;
+    options.stageTiming = true;
     auto device = value(instance.createDevice(options));
     auto target = value(device->createTexture({512, 512, Format::RGBA8Unorm, RenderTarget, "timed"}));
     auto pipeline = value(device->createPipeline(graphicsDesc(shaders.quad, Format::RGBA8Unorm, sizeof(QuadConstants), "quad")));
     auto list = device->commands();
+    list.timestamp("begin");
     recordCells(list, target, pipeline, 0, 1024, 32, true);
+    list.timestamp("cells");
     auto t = ok(device->submit(std::move(list)));
+    const auto samples = value(device->stageTimes(t));
+    CHECK(samples.size() == 1 && samples[0].list == 0 && samples[0].name == "cells");
+    CHECK(samples[0].milliseconds > 0);
     double ms = value(device->gpuTime(t));
     CHECK(ms > 0.0 && ms < 1000.0);
     auto plain = value(instance.createDevice(index));
     CHECK(codeOf(plain->gpuTime(t)) == ErrorCode::InvalidValue);
+    CHECK(codeOf(plain->stageTimes(t)) == ErrorCode::InvalidValue);
+    for (int pass = 0; pass < 3; ++pass) {
+        std::array lists{device->commands(), device->commands()};
+        for (auto& commands : lists) {
+            commands.timestamp("begin");
+            commands.barrier();
+            commands.timestamp("barrier");
+        }
+        const auto stages = value(device->stageTimes(ok(device->submit(lists))));
+        CHECK(stages.size() == 2 && stages[0].list == 0 && stages[1].list == 1);
+        CHECK(stages[0].name == "barrier" && stages[1].name == "barrier");
+    }
+    CHECK(value(device->stageTimes(t))[0].name == "cells");
     std::cout << "  timing: 1024 draws took " << ms << " ms on the GPU\n";
 }
 }

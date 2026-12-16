@@ -134,6 +134,10 @@ struct CommandPool {
     std::uint32_t family = 0;
     std::vector<VkCommandBuffer> buffers;
     std::uint32_t used = 0;
+    static constexpr std::uint32_t maxMarkers = 64;
+    VkQueryPool markers = VK_NULL_HANDLE;
+    std::vector<std::string> names;
+    std::uint32_t listIndex = 0;
 };
 
 struct QueueState {
@@ -252,7 +256,8 @@ struct Device::Impl {
     VkPipelineCache cache = VK_NULL_HANDLE;
     bool cacheLoaded = false;
 
-    bool timing = false;
+    bool timing = false, stageTiming = false;
+    std::unordered_map<std::uint64_t, Result<std::vector<StageTime>>> stages;
     VkQueryPool queries = VK_NULL_HANDLE;
     static constexpr std::uint32_t timedSubmissions = 256;
     std::uint32_t nextQuery = 0;

@@ -784,6 +784,7 @@ struct Renderer::Impl {
         }
 
         Stats stats;
+        list.timestamp("start");
         if (!ids)
             for (const auto& [handle, material] : frame.materials)
                 if (!material.shader.empty() && !materials->entries.contains(material.shader) &&
@@ -827,6 +828,7 @@ struct Renderer::Impl {
         }
         // The resident scene: one instance slot per item, updated by copies recorded in this list.
         HANIYA_TRY(itemSlots, updateScene(frame, list, stats));
+        list.timestamp("resident");
 
         // What each view draws: records (instance slots) in draw order, grouped into batches that
         // share a mesh range, material and handedness. Layers and pick filtering happen here; the
@@ -1035,12 +1037,14 @@ struct Renderer::Impl {
                              slotOf(args), slotOf(batches), count, static_cast<std::uint32_t>(w.batches.size()), 0, 0});
         }
         if (!culls.empty()) {
+            list.timestamp("prepare");
             HANIYA_TRY(cullPasses, cullPipelines());
             for (int phase = 0; phase < 3; ++phase) {
                 list.setPipeline(cullPasses[phase]);
                 for (const auto& c : culls) {
                     list.pushConstants(std::as_bytes(std::span(&c, 1)));
                     const std::uint32_t blocks = (c.count + cullGroup - 1) / cullGroup;
+                    ++stats.dispatches;
                     if (phase == 0)
                         list.dispatch(blocks);
                     else if (phase == 1)
@@ -1050,6 +1054,7 @@ struct Renderer::Impl {
                 }
                 list.barrier();
             }
+            list.timestamp("cull");
         }
 
         // Clustered lighting: one view record per camera, and its cluster light lists built on the GPU.
@@ -1093,10 +1098,12 @@ struct Renderer::Impl {
             for (std::uint32_t v = 0; v < viewData.size(); ++v) {
                 const ClusterConstants c{slotOf(frameBuffer), viewsSlot, slotOf(lists), v, header.lightCount, directionalCount, 0, 0};
                 list.pushConstants(std::as_bytes(std::span(&c, 1)));
+                ++stats.dispatches;
                 list.dispatch((clustersPerView + 63) / 64);
             }
             list.barrier();
             clusterSlot = slotOf(lists);
+            list.timestamp("cluster");
         }
 
         // Effects that exist run on the 3D image; missing ones are reported and left out.
@@ -1174,6 +1181,7 @@ struct Renderer::Impl {
                     l.pushConstants(std::as_bytes(std::span(&constants, 1)));
                     l.drawIndexedIndirect(w.args, b * 20, 1, 20);
                     ++stats.drawCalls;
+                    stats.inputTriangles += std::size_t(item.count / 3) * (w.batches[b].end - w.batches[b].first);
                     stats.instances += w.batches[b].end - w.batches[b].first;
                 }
             }
@@ -1226,6 +1234,7 @@ struct Renderer::Impl {
                     const EffectConstants c{image, sampler, last && unorm, 0, {1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)}, {}};
                     l.pushConstants(std::as_bytes(std::span(&c, 1)));
                     l.draw(3);
+                    ++stats.inputTriangles;
                     l.endPass();
                     ++stats.drawCalls;
                     return {};

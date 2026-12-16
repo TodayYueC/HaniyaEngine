@@ -113,6 +113,7 @@ base::Result<std::vector<std::string>> Graph::execute(gpu::CommandList& list, Te
             cleanup();
             return *error;
         }
+        list.timestamp(passes_[p].name);
         ran.push_back(passes_[p].name);
         // Transients whose last use was this pass go back for later passes.
         for (std::size_t t = 0; t < textures_.size(); ++t)

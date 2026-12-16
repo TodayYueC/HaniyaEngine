@@ -137,7 +137,8 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     d.instance = &inst;
     d.adapter = chosen;
     d.physical = pd;
-    d.timing = options.timing;
+    d.timing = options.timing || options.stageTiming;
+    d.stageTiming = options.stageTiming;
 
     VkPhysicalDeviceDescriptorIndexingProperties indexing{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES};
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &indexing};
@@ -369,13 +370,16 @@ Device::Impl::~Impl() {
         }
     for (auto& s : pipelines.slots) if (s.live) vk.vkDestroyPipeline(device, s.value.pipeline, nullptr);
     for (auto& s : samplers.slots) if (s.live) vk.vkDestroySampler(device, s.value.sampler, nullptr);
-    if (batch.pool.pool)
-        vk.vkDestroyCommandPool(device, batch.pool.pool, nullptr);
+    auto destroyPool = [&](CommandPool& pool) {
+        if (pool.markers) vk.vkDestroyQueryPool(device, pool.markers, nullptr);
+        if (pool.pool) vk.vkDestroyCommandPool(device, pool.pool, nullptr);
+    };
+    destroyPool(batch.pool);
     for (auto& r : retired)
-        vk.vkDestroyCommandPool(device, r.pool.pool, nullptr);
+        destroyPool(r.pool);
     for (auto& [family, pools] : idle)
         for (auto& p : pools)
-            vk.vkDestroyCommandPool(device, p.pool, nullptr);
+            destroyPool(p);
     if (ring.buffer)
         vmaDestroyBuffer(allocator, ring.buffer, ring.allocation);
     if (queries) vk.vkDestroyQueryPool(device, queries, nullptr);
@@ -434,6 +438,28 @@ void Device::Impl::collect() {
     Timeline done = completed();
     for (std::size_t i = 0; i < retired.size();) {
         if (done[retired[i].when.slot] >= retired[i].when.value) {
+            // The timeline has completed. Read before handing this pool to another recorder.
+            auto& pool = retired[i].pool;
+            if (pool.names.size() > 1) {
+                const auto at = retired[i].when;
+                const auto key = std::uint64_t{at.slot} << 56 | at.value;
+                if (timed.contains(key)) {
+                    auto& result = stages.try_emplace(key, std::vector<StageTime>{}).first->second;
+                    std::uint64_t ticks[CommandPool::maxMarkers]{};
+                    auto status = vk.vkGetQueryPoolResults(device, pool.markers, 0, std::uint32_t(pool.names.size()),
+                                                           sizeof ticks, ticks, sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT);
+                    if (status != VK_SUCCESS) {
+                        result = vkError("gpu.stages", "vkGetQueryPoolResults", status);
+                    } else if (auto* out = std::get_if<std::vector<StageTime>>(&result)) {
+                        const auto bits = queues[at.slot].timestampBits;
+                        const auto mask = bits >= 64 ? ~0ull : (1ull << bits) - 1;
+                        for (std::size_t k = 1; k < pool.names.size(); ++k) {
+                            auto delta = (ticks[k] - ticks[k-1]) & mask;
+                            out->push_back({pool.listIndex, std::move(pool.names[k]), double(delta) * limits.timestampPeriod / 1e6});
+                        }
+                    }
+                }
+            }
             giveBack(std::move(retired[i].pool));
             retired[i] = std::move(retired.back());
             retired.pop_back();
@@ -486,6 +512,7 @@ CommandPool Device::Impl::takePool(std::uint32_t family) {
     if (pool.pool) {
         vk.vkResetCommandPool(device, pool.pool, 0);
         pool.used = 0;
+        pool.names.clear();
         return pool;
     }
     VkCommandPoolCreateInfo info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -1153,6 +1180,22 @@ DeviceStats Device::stats() const {
     s.uploadedBytes = d.uploadedBytes;
     s.pipelineCacheLoaded = d.cacheLoaded;
     return s;
+}
+
+Result<std::vector<StageTime>> Device::stageTimes(Ticket t) {
+    auto& d = *impl_;
+    if (!d.stageTiming)
+        return Error{ErrorCode::InvalidValue, "gpu.stages", "enable DeviceOptions::stageTiming first"};
+    if (auto error = wait(t)) return *error;
+    const auto v = d.resolve(t);
+    std::shared_lock guard(d.lock);
+    auto it = d.stages.find(std::uint64_t{v.slot} << 56 | v.value);
+    if (it == d.stages.end())
+        return Error{ErrorCode::InvalidValue, "gpu.stages", "no stage intervals or expired ticket"};
+    auto result = it->second;
+    if (auto* stages = std::get_if<std::vector<StageTime>>(&result))
+        std::stable_sort(stages->begin(), stages->end(), [](const auto& a, const auto& b) { return a.list < b.list; });
+    return result;
 }
 
 Result<double> Device::gpuTime(Ticket t) {

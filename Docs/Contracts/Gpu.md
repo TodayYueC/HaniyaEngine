@@ -104,6 +104,7 @@ SDL3 关闭了 OpenGL、OpenGL ES、SDL 渲染器、SDL GPU、摄像头和音频
   - `pipelineCache()` 返回带头部的数据：魔数、版本、厂商、设备、驱动版本、`pipelineCacheUUID`、长度和 FNV-1a 校验。
   - `DeviceOptions::pipelineCache` 只接受头部和校验都匹配的数据，否则忽略；驱动仍拒绝时以空缓存创建。
   - `stats().pipelineCacheLoaded` 报告是否采用了传入的缓存。
+- **阶段计时（G04）。** `DeviceOptions::stageTiming` 同时打开提交计时。命令列表在通道外调用 `timestamp(name)`，第一处为起点，之后每处给刚结束的区间命名。每列表最多 64 个标记，超限提交报错。未开计时时不分配阶段查询池。提交后 `stageTimes(ticket)` 等待完成并返回列表序号、区间名称与 GPU 毫秒，按提交顺序排列。与提交计时共用最近 256 次计时提交的保留窗口。没有可用区间或票据已过期时返回错误。记录器重用前已读取上一次的结果。
 - **显存预算。** 设备在可用时启用 `VK_EXT_memory_budget`。`memory()` 按堆返回总量、预算、进程用量和本 RHI 的分配量。
 - **GPU 计时。** 开启 `DeviceOptions::timing` 后，每次图形或计算提交前后各写一个时间戳。`gpuTime(ticket)` 返回毫秒，保留最近 256 次。
 - **统计。** `stats()` 返回存活对象数、待释放数、环的大小与占用，以及累计上传量。

@@ -96,6 +96,7 @@ struct Options {
 struct Stats {
     // Indirect draws recorded, and instances sent to GPU culling (after layer filtering).
     std::size_t drawCalls{}, instances{};
+    std::size_t dispatches{}, inputTriangles{};  // Includes shadow passes, before GPU culling.
     // Instance records copied into the resident scene; zero when nothing moved or changed.
     std::size_t uploadedInstances{};
     // Material shaders drawn with the standard material, and effects left out, because they are

@@ -565,6 +565,29 @@ void CommandList::use(SamplerHandle h) {
     s.reference(Kind::Sampler, h.index, h.generation, "commands.use");
 }
 
+void CommandList::timestamp(std::string_view name) {
+    auto& s = *impl_;
+    auto& d = *s.device;
+    if (!d.stageTiming || s.error || !d.queues[s.slot].timestampBits)
+        return;
+    if (s.inPass)
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.timestamp", "timestamp inside a pass"});
+    auto& pool = s.pool;
+    if (pool.names.size() >= pool.maxMarkers)
+        return s.fail(Error{ErrorCode::Exhausted, "commands.timestamp", "too many stage markers in this list"});
+    if (!pool.markers) {
+        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        info.queryCount = pool.maxMarkers;
+        if (auto r = d.vk.vkCreateQueryPool(d.device, &info, nullptr, &pool.markers); r != VK_SUCCESS)
+            return s.fail(vkError("commands.timestamp", "vkCreateQueryPool", r));
+    }
+    if (pool.names.empty())
+        d.vk.vkCmdResetQueryPool(s.cmd, pool.markers, 0, pool.maxMarkers);
+    d.vk.vkCmdWriteTimestamp2(s.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool.markers, std::uint32_t(pool.names.size()));
+    pool.names.emplace_back(name);
+}
+
 void CommandList::barrier() {
     auto& s = *impl_;
     if (s.error)
@@ -687,7 +710,9 @@ Result<QueueValue> Device::Impl::submitLists(std::vector<std::unique_ptr<Command
         return vkError("gpu.submit", "vkQueueSubmit2", r);
     }
     std::uint64_t value = ++q.submitted;
+    std::uint32_t listIndex = 0;
     for (auto& l : lists) {
+        l->pool.listIndex = listIndex++;
         for (auto& [k, generation] : l->refs)
             tracking(*this, static_cast<Kind>(k >> 32), static_cast<std::uint32_t>(k), generation)->lastUse[slot] = value;
         retired.push_back({{slot, value}, std::move(l->pool)});
@@ -702,7 +727,11 @@ Result<QueueValue> Device::Impl::submitLists(std::vector<std::unique_ptr<Command
         textures.slots[index].value.layout = after;
     retired.push_back({{slot, value}, std::move(glue)});
     if (stamp) {
-        std::erase_if(timed, [&](auto& entry) { return entry.second == query; });
+        std::erase_if(timed, [&](auto& entry) {
+            if (entry.second != query) return false;
+            stages.erase(entry.first);
+            return true;
+        });
         timed.emplace(std::uint64_t{slot} << 56 | value, query);
         ++nextQuery;
     }
