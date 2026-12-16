@@ -1,11 +1,20 @@
-"""G01: a build configured with HANIYA_RENDER_OPENGL=OFF fetches no raylib or Dear ImGui, builds no
-raylib target and links no OpenGL library into any executable or shared library."""
+"""Check configured inputs, static link maps and runtime imports, including staged files."""
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
 
 GL = ("opengl32.dll", "glu32.dll", "libgl.so", "libegl.so", "libglx.so", "libopengl.so", "libglesv2")
+BACKEND = re.compile(r"raylib|glfw|imgui_impl_opengl|glad(?:_gl)?[./_]|opengl32|lib(?:gl|egl|glx|opengl)\.")
+SYMBOL = re.compile(r"(?<![A-Za-z0-9])(?:gl(?!TF)[A-Z]\w*|wgl[A-Z]\w*|egl[A-Z]\w*)\b")
+
+
+def check_input(text, tools):
+    lower = text.lower()
+    if BACKEND.search(lower) or SYMBOL.search(text) or (
+            tools and re.search(r"imgui|editor_ui|sdl3|vulkan|haniya_(?:audio|gpu|renderer|platform)\b", lower)):
+        raise ValueError(f"forbidden dependency: {text.strip()[:200]}")
 
 
 def rva_to_offset(sections, rva):
@@ -56,44 +65,69 @@ def pe_imports(path):
 
 def elf_imports(path):
     try:
-        out = subprocess.run(["readelf", "-d", str(path)], capture_output=True, text=True, check=False).stdout
+        out = subprocess.run(["readelf", "-d", str(path)], capture_output=True, text=True, check=True).stdout
     except FileNotFoundError:
-        return None
+        raise SystemExit("FAIL: readelf required for ELF binaries")
     return [line.split("[", 1)[1].split("]", 1)[0].lower() for line in out.splitlines() if "(NEEDED)" in line]
 
 
-def main(build):
+def main(build, stage=None):
     cache = (build / "CMakeCache.txt").read_text(encoding="utf8", errors="replace")
-    if "HANIYA_RENDER_OPENGL:BOOL=OFF" not in cache:
+    if not re.search(r"^HANIYA_RENDER_OPENGL:BOOL=(OFF|NO|FALSE|0)$", cache, re.M | re.I):
         raise SystemExit("FAIL: the build was not configured with HANIYA_RENDER_OPENGL=OFF")
     deps = build / "_deps"
     fetched = sorted(p.name for p in deps.iterdir()) if deps.is_dir() else []
-    bad = [name for name in fetched if name.startswith(("raylib", "imgui", "glfw"))]
-    if bad:
-        raise SystemExit(f"FAIL: fetched {bad}")
+    tools = not re.search(r"^HANIYA_RENDER_VULKAN:BOOL=(ON|YES|TRUE|1)$", cache, re.M | re.I)
+    for name in fetched:
+        check_input(name, tools)
+    for line in (build/"targets.tsv").read_text(encoding="utf8").splitlines():
+        check_input(line, tools)
+    maps = list(build.glob("*.map"))
+    if not maps and sys.platform in ("win32", "linux"):
+        raise SystemExit("FAIL: no link maps")
+    for path in maps:
+        with path.open(encoding="utf8", errors="replace") as lines:
+            for line in lines:
+                check_input(line, tools)
     targets = (build / "CMakeFiles" / "TargetDirectories.txt")
-    if targets.is_file() and any(t in targets.read_text(encoding="utf8").lower() for t in ("/raylib.dir", "/editor_ui.dir", "/glfw.dir")):
-        raise SystemExit("FAIL: a raylib, glfw or editor_ui target exists")
+    if targets.is_file():
+        for line in targets.read_text(encoding="utf8").splitlines():
+            check_input(Path(line).name, tools)
+    root = stage or build
     checked = 0
-    for path in build.rglob("*"):
-        if deps in path.parents or not path.is_file():
+    for path in root.rglob("*"):
+        if not path.is_file() or (not stage and (deps in path.parents or "CMakeFiles" in path.parts)):
             continue
+        if stage:
+            check_input(path.relative_to(stage).as_posix(), tools)
         if path.suffix.lower() in (".exe", ".dll"):
             imports = pe_imports(path)
-        elif path.suffix in (".so",) or (path.suffix == "" and path.stat().st_mode & 0o111 and path.read_bytes()[:4] == b"\x7fELF"):
+        elif ".so" in path.suffixes or not path.suffix:
+            with path.open("rb") as f:
+                if f.read(4) != b"\x7fELF":
+                    continue
             imports = elf_imports(path)
-            if imports is None:
-                continue
         else:
             continue
         checked += 1
+        for name in imports:
+            check_input(name, tools)
         linked = [name for name in imports if name.startswith(GL)]
         if linked:
-            raise SystemExit(f"FAIL: {path.relative_to(build)} links {linked}")
+            raise SystemExit(f"FAIL: {path.relative_to(root)} links {linked}")
     if checked == 0:
         raise SystemExit("FAIL: no binaries found to check")
-    print(f"no OpenGL: {checked} binaries checked, fetched {fetched}")
+    print(f"no OpenGL: {checked} binaries, {len(maps)} maps checked, fetched {fetched}")
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    check_input("imgui.cpp", False)
+    check_input("??_C@_04KOKJIFOL@glTF@", True)  # MSVC string literal, not a GL entry point
+    for item, tools in [("imgui.cpp", True), ("imgui_impl_opengl3.cpp", False),
+                        ("__imp_glBindTexture", False), ("SDL3-static", True)]:
+        try:
+            check_input(item, tools)
+        except ValueError:
+            continue
+        raise RuntimeError(f"accepted {item}")
+    main(*(Path(arg).resolve() for arg in sys.argv[1:]))

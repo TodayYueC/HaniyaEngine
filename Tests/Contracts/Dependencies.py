@@ -99,7 +99,7 @@ def rejects(fn, *args):
     try:
         fn(*args)
     except ValueError as error:
-        if " -> " in str(error) and str(error).split(" ")[0] in ("Base", "World", "Systems", "Render", "Assets", "GameAPI", "Platform", "Gpu", "Text"):
+        if " -> " in str(error) and str(error).split(" ")[0] in {m[0] for m in modules.values()}:
             return
     raise RuntimeError("dependency guard accepted forbidden edge")
 
@@ -108,7 +108,7 @@ if __name__ == "__main__":
     check_target((root/"CMakeLists.txt").read_text(encoding="utf8"))
     for module in (root/"cmake").glob("*.cmake"):
         check_target(module.read_text(encoding="utf8"))
-    for directory in (base, world, systems, render, assets, gameapi, platform, gpu, text):
+    for directory in {m[1] for m in modules.values()}:
         for path in directory.rglob("*"):
             if path.suffix in (".h",".hpp",".cpp",".inl",".cc"):
                 check_headers(path,path.read_text(encoding="utf8"))
@@ -147,3 +147,5 @@ if __name__ == "__main__":
     rejects(check_headers,text/"include"/"haniya"/"text"/"Text.hpp",'#include <hb.h>')
     rejects(check_target, "target_link_libraries(haniya_text PRIVATE haniya_gpu)")
     rejects(check_headers,render/"Frame.cpp",'#include <haniya/text/Text.hpp>')
+    rejects(check_headers,renderer/"include"/"Public.hpp",'#include "../Graph.hpp"')
+    rejects(check_target, "target_link_libraries(haniya_renderer PRIVATE raylib)")

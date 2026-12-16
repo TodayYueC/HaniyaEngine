@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <source_location>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -23,15 +24,19 @@ template<class T> T value(Result<T> result) {
         throw std::runtime_error(describe(*error));
     return std::get<T>(std::move(result));
 }
-template<class T> Error failure(Result<T> result) {
-    CHECK(std::holds_alternative<Error>(result));
+template<class T> Error failure(Result<T> result, std::source_location site = std::source_location::current()) {
+    if (!std::holds_alternative<Error>(result))
+        throw std::runtime_error("expected an error, got success at " + std::string(site.file_name()) +
+                                 ":" + std::to_string(site.line()));
     return std::get<Error>(std::move(result));
 }
 inline ErrorCode codeOf(std::optional<Error> error) {
     CHECK(error.has_value());
     return error->code;
 }
-template<class T> ErrorCode codeOf(Result<T> result) { return failure(std::move(result)).code; }
+template<class T> ErrorCode codeOf(Result<T> result, std::source_location site = std::source_location::current()) {
+    return failure(std::move(result), site).code;
+}
 inline void ok(std::optional<Error> error) {
     if (error)
         throw std::runtime_error(describe(*error));

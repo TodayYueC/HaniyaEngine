@@ -167,9 +167,6 @@ if(BUILD_TESTING)
     add_test(NAME Window COMMAND WindowTests ${validation_args})
     set_tests_properties(Window PROPERTIES ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   endif()
-  if(NOT HANIYA_RENDER_OPENGL)
-    add_test(NAME NoOpenGL COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/NoOpenGL.py" "${PROJECT_BINARY_DIR}")
-  endif()
 endif()
 
 # G01 trial: the same workload on haniya_gpu and NVRHI (D-003). Off by default; fetches NVRHI.

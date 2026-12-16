@@ -20,16 +20,22 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, ubuntu-24.04]
+        backend: [dual, vulkan, offline, gl]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && matrix.backend != 'offline'
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev mesa-vulkan-drivers libxinerama-dev libxcursor-dev xvfb xauth \
             libxext-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
             libegl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev libpulse-dev libdbus-1-dev libudev-dev
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHANIYA_GRAPHICS_TESTS=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
+      - run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DHANIYA_GRAPHICS_TESTS=${{ runner.os == 'Linux' && matrix.backend != 'offline' && 'ON' || 'OFF' }}
+          -DHANIYA_RENDER_OPENGL=${{ (matrix.backend == 'dual' || matrix.backend == 'gl') && 'ON' || 'OFF' }}
+          -DHANIYA_RENDER_VULKAN=${{ (matrix.backend == 'dual' || matrix.backend == 'vulkan') && 'ON' || 'OFF' }}
+      - run: ${{ runner.os == 'Linux' && 'python3' || 'python' }} Tests/Contracts/BuildInventory.py build Release
       - run: cmake --build build --config Release --parallel 4
       - name: Report test inventory and dependency versions
         shell: bash
@@ -37,23 +43,33 @@ jobs:
           cmake --version
           ${{ runner.os == 'Linux' && 'python3' || 'python' }} --version
           ctest --test-dir build -C Release -N
-          git grep -E 'URL_HASH|target_link_libraries|add_dependencies' -- CMakeLists.txt
+          git grep -E 'URL_HASH' -- CMakeLists.txt cmake
+      - if: runner.os == 'Linux' && matrix.backend != 'offline'
+        run: xvfb-run -a ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-junit results.xml
+      - if: runner.os == 'Windows' || matrix.backend == 'offline'
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-junit results.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inventory-${{ matrix.os }}-${{ matrix.backend }}
+          path: |
+            build/inventory.json
+            build/results.xml
       - name: Measure no-change build
+        if: matrix.backend == 'dual'
         run: cmake -E time cmake --build build --config Release --parallel 4
-      - run: cmake --install build --config Release --component Game --prefix out/Harbor
-      - if: runner.os == 'Linux'
+      - if: matrix.backend == 'dual' || matrix.backend == 'gl'
+        run: cmake --install build --config Release --component Game --prefix out/Harbor
+      - if: runner.os == 'Linux' && matrix.backend == 'dual'
         run: |
-          xvfb-run -a ctest --test-dir build -C Release --output-on-failure --no-tests=error
           xvfb-run -a python3 Tests/Footprint.py build --graphics
           xvfb-run -a ./out/Harbor/player --smoke
           for game in Orchard Valley Glide; do
             xvfb-run -a python3 Tools/Export.py build "Samples/$game.json" "out/$game.zip" \
               --build-dir build --reuse-build --replay "Samples/$game.replay.json"
           done
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && matrix.backend == 'dual'
         run: |
-          ctest --test-dir build -C Release --output-on-failure --no-tests=error
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python Tests/Footprint.py build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           foreach ($game in "Orchard","Valley","Glide") {

@@ -11,3 +11,18 @@ Base 仅可包含本模块文件和标准头，公开头只能引用公开头。
 | audio → Objectives | R04 移入示例模块 |
 | operations → graphics / audio | T01、T02 用注入服务替换 |
 | player → assetpack | 仅构建顺序，C08 后取消，不能算作链接依赖 |
+
+## G04-D1 构建快照
+
+每组使用新目录，`BUILD_TESTING=ON`。基础组用 `HANIYA_BASE_ONLY=ON`，其余组分别将 `HANIYA_RENDER_VULKAN`、`HANIYA_RENDER_OPENGL` 设为 ON/ON、ON/OFF、OFF/ON、OFF/OFF。桌面覆盖需额外打开 `HANIYA_GRAPHICS_TESTS`。示例：
+
+```powershell
+cmake -S . -B build-gd1-vk -DHANIYA_RENDER_OPENGL=OFF -DHANIYA_GRAPHICS_TESTS=ON
+python Tests/Contracts/BuildInventory.py build-gd1-vk Release
+cmake --build build-gd1-vk --config Release --parallel 4
+ctest --test-dir build-gd1-vk -C Release --output-on-failure --output-junit results.xml
+```
+
+配置结束时 `targets.tsv` 记录项目目标的源码、直接链接、导出接口、公开包含路径和显式构建顺序。`BuildInventory` 生成 `inventory.json`，列出项目内链接闭包（第三方目标为终点）、受检查模块的公开头、顶层安装组件、可用测试、缺失应用和 25 项迁移映射。`migration` 以原名为键，`registeredAs` 为空表示未注册；按名称与同目录 `results.xml` 对照执行结果，跳过不算通过。CI 按平台和后端归档。组件存在不代表有对应应用，例如 Vulkan 的 Editor 组件可能只有字体和许可。
+
+`Dependencies` 检查源码与公开头边界。`BuildInventory` 对离线入口只放行明确列出的旧链接边；删除旧边时同步删除例外。新增错误链接、遗漏必需目标、私有头泄漏及 GL 符号都有负例。关 GL 时 `NoOpenGL` 检查目标、源码、静态映射（Windows MSVC、Linux）、PE/ELF 导入和下载目录；仅工具配置另禁 UI 与设备，Vulkan 配置允许 ImGui 核心。解包后可执行 `python Tests/NoOpenGL.py build-gd1-vk <解包目录>`；没有候选包时不作发行结论。

@@ -249,6 +249,8 @@ void pickAgreement(Gpu& gpu) {
     CHECK(ids.id(gx, gy) == pickOf(*frame, grid[0]));
     gpu.draw(*frame, black());
     const auto ghostColor = gpu.picture().at(gx, gy);
+    std::cout << "  non-pickable pixel (" << gx << ", " << gy << "): RGB "
+              << int(ghostColor[0]) << ", " << int(ghostColor[1]) << ", " << int(ghostColor[2]) << '\n';
     // Blue: the standard material adds a little white (dielectric) specular, so red is not zero.
     CHECK(ghostColor[2] > 100 && ghostColor[0] < 50 && ghostColor[0] == ghostColor[1]);
     gpu.complete(1, s.resources);
