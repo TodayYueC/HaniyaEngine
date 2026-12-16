@@ -26,7 +26,9 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libxinerama-dev libxcursor-dev xvfb xauth
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libxinerama-dev libxcursor-dev xvfb xauth \
+            libxext-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
+            libegl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev libpulse-dev libdbus-1-dev libudev-dev
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHANIYA_GRAPHICS_TESTS=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
       - run: cmake --build build --config Release --parallel 4
       - name: Report test inventory and dependency versions

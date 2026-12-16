@@ -159,9 +159,10 @@ Result<::Shader> load(const char* vs, const std::string& fs, const std::string& 
     captured = nullptr;
     if (shader.id != 0 && shader.id != rlGetShaderIdDefault()) return shader;
     UnloadShader(shader);
-    // Drivers write "0(12) : error ..." or "ERROR: 0:12: ...". #line 1 makes these user lines.
+    // Drivers write "0(12) : error ...", "ERROR: 0:12: ..." or, on Mesa, "0:12(5): error: ...".
+    // #line 1 makes these user lines.
     std::smatch match;
-    static const std::regex located(R"((?:\b0\((\d+)\)|\b0:(\d+):)\s*:?\s*(.*))");
+    static const std::regex located(R"((?:\b0\((\d+)\)|\b0:(\d+)(?:\(\d+\))?:)\s*:?\s*(.*))");
     std::string message = "compile failed";
     std::istringstream lines(log);
     for (std::string line; std::getline(lines, line);) {
