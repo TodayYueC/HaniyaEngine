@@ -11,11 +11,15 @@ class TextureQueue {
 public:
     struct Limits {
         std::size_t batches = 4, pixelBytes = 256u << 20, indicesPerBatch = 1024;
+        // Overlap filtering the first half with reading the second. Prepare must
+        // then be safe on distinct textures; the source reader stays serial.
+        bool parallelFilter = false;
     };
     // Check remainingBytes BEFORE allocating pixels. Decoder scratch is caller-owned.
     // Throw on read failure. Do not call queue methods from the reader or stop callbacks.
     using Reader = std::function<TextureData(std::uint64_t version, std::size_t index,
                                              std::size_t remainingBytes, std::stop_token)>;
+    using Prepare = std::function<Status(TextureData&)>;
     enum class Submit { Accepted, Busy, Stale, Invalid, Exhausted, Closed };
     enum class Failure { None, Read, InvalidTexture, Exhausted };
     struct Batch {
@@ -29,9 +33,10 @@ public:
     };
     struct Stats {
         std::size_t outstanding{}, ready{}, reservedBytes{}, peakBatches{}, peakBytes{};
+        double retirementMs{};
     };
 
-    TextureQueue(Limits limits, Reader reader);
+    TextureQueue(Limits limits, Reader reader, Prepare prepare = {});
     ~TextureQueue();
     TextureQueue(const TextureQueue&) = delete;
     TextureQueue& operator=(const TextureQueue&) = delete;
@@ -47,6 +52,9 @@ public:
     // Explicit end-of-stream drain. Never use in the ordinary frame loop.
     [[nodiscard]] std::optional<Batch> waitTake();
     Stats stats() const;
+    // Drop CPU references on the reader thread after the old snapshot has retired.
+    // The same pixel budget applies. Under pressure release synchronously instead.
+    void retire(std::vector<std::shared_ptr<const TextureData>> textures);
     // Permanently discard versions <= version. A running reader retains its
     // reservation until it returns, even if it ignores the stop request.
     void cancelThrough(std::uint64_t version);

@@ -18,6 +18,9 @@ using render::ErrorCode;
 using render::Status;
 template<class T> using Result = render::Result<T>;
 
+// CPU-only; call on the streaming worker to avoid filtering during upload.
+Status prepareMipmaps(render::TextureData& texture);
+
 // Device objects for meshes and textures on a gpu::Device. Uploads go through the device's upload
 // ring; destroyed objects are released once the GPU is done with them.
 class GpuDevice final : public render::Device {

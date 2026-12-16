@@ -1126,6 +1126,43 @@ void clusteredLights(Gpu& gpu) {
     std::cout << "  clustered lights: 97 lights match the reference (" << perspective << " and " << orthographic << " lit pixels)\n";
 }
 
+// Diagnostic workload, separate from the baked tile colours in the S3 timing run.
+void movingCanvasLight(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    r::Lens lens;
+    lens.orthographic = true;
+    lens.height = 6;
+    s.camera({0,0,6}, lens);
+    const auto tile = s.place({0,0,0}, 8, s.material({}, "lit tile"));
+    ok(s.world.add(tile, r::Canvas{}));
+    r::Light light;
+    light.kind = r::LightKind::Point;
+    light.range = 2;
+    light.intensity = 3;
+    light.color = {1,.25f,.1f};
+    const auto lamp = value(s.world.create());
+    ok(s.world.add(lamp,light));
+    r::FrameExtractor extractor;
+    for (int i = 0; i < 2; ++i) {
+        ok(s.world.setTransform(lamp,Pose{{i ? 2.f : -2.f,0,1}}));
+        auto frame = value(extractor.extract(s.world,s.resources,i+1));
+        auto options = black();
+        options.ambient = {0,0,0};
+        options.threeD = false;
+        const auto stats = gpu.draw(*frame,options);
+        CHECK(stats.drawCalls == 1 && stats.uploadedInstances == std::size_t(i == 0));
+        const auto image = gpu.picture();
+        CHECK(image.at(i ? 120 : 40,60)[0] > 100 && image.at(i ? 40 : 120,60)[0] == 0);
+        options.clusteredLights = false;
+        gpu.draw(*frame,options);
+        CHECK(gpu.picture() == image);
+        gpu.drawIds(*frame);
+        CHECK(gpu.idPicture().id(80,60) == pickOf(*frame,tile));
+        gpu.complete(i+1,s.resources);
+    }
+}
+
 // Canvas sprites of different materials on one mesh draw as one instanced call and still stack by
 // layer; translucent panes of different colours likewise share a draw and keep back-to-front order.
 void batching2D(Gpu& gpu) {
@@ -1497,6 +1534,7 @@ int main(int argc, char** argv) try {
             shadows(gpu);
             clusteredLights(gpu);
             clusterOverflow(gpu);
+            movingCanvasLight(gpu);
             batching2D(gpu);
             labels(gpu);
             rejections(gpu);

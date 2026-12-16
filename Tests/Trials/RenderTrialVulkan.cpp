@@ -39,6 +39,7 @@ struct Vulkan final : Backend {
         (void)device->destroy(target);
     }
     r::DeviceCache &cache() override { return resources; }
+    Filter mipFilter() const override { return rr::prepareMipmaps; }
     void sealUploads() override { uploads = take(device->flush()); }
     bool uploadsReady() override { return device->done(uploads); }
     void waitUploads() override { check(device->wait(uploads)); }
@@ -48,8 +49,8 @@ struct Vulkan final : Backend {
         auto list = device->commands();
         rr::Options options;
         options.measureCpu = true;
-        options.clusteredLights = !reference && lighting != Lighting::AllLights;
-        options.shadows = lighting != Lighting::NoShadows && lighting != Lighting::Unlit;
+        options.clusteredLights = !reference && lighting != Lighting::AllLights && lighting != Lighting::Matched;
+        options.shadows = lighting != Lighting::NoShadows && lighting != Lighting::Unlit && lighting != Lighting::Matched;
         if (frame.lights.size() > 31) options.clusterOverflow = counter;
         auto stats = take(renderer.draw(frame, list, target, options));
         if (!stats.fallbacks.empty())
@@ -90,6 +91,17 @@ struct Vulkan final : Backend {
     void capture(std::ostream &out) override {
         auto pixels = take(device->read(target));
         out.write(reinterpret_cast<const char *>(pixels.data()), pixels.size());
+    }
+    std::vector<std::uint32_t> captureIds(const r::Frame& frame) override {
+        auto ids = take(device->createTexture({width,height,g::Format::R32Uint,g::RenderTarget | g::CopySource,"evidence ids"}));
+        auto list = device->commands();
+        take(renderer.drawIds(frame,list,ids));
+        check(device->wait(take(device->submit(std::move(list)))));
+        auto data = take(device->read(ids));
+        check(device->destroy(ids));
+        std::vector<std::uint32_t> pixels(width*height);
+        std::memcpy(pixels.data(),data.data(),data.size());
+        return pixels;
     }
 };
 

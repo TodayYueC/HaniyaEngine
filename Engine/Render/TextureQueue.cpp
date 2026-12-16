@@ -4,6 +4,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <list>
 #include <mutex>
@@ -21,17 +22,20 @@ struct TextureQueue::Impl {
     };
     Limits limits;
     Reader reader;
+    Prepare prepare;
     std::mutex mutex;
     std::condition_variable wake;
     // Allocate nodes only on submission. Even reporting a worker allocation
     // failure must not require another allocation.
     std::list<Job> pending, active, ready;
+    std::vector<std::shared_ptr<const TextureData>> retired;
+    std::size_t retirementBytes{};
     Stats stats;
     std::uint64_t last{}, discarded{};
     bool closed{};
     std::thread worker;
 
-    Impl(Limits l, Reader r) : limits(l), reader(std::move(r)) {
+    Impl(Limits l, Reader r, Prepare p) : limits(l), reader(std::move(r)), prepare(std::move(p)) {
         if (!reader || !limits.batches || !limits.pixelBytes || !limits.indicesPerBatch)
             throw std::invalid_argument("invalid texture queue configuration");
         worker = std::thread([this] { run(); });
@@ -41,16 +45,29 @@ struct TextureQueue::Impl {
         auto& batch = job.batch;
         auto remaining = job.reservation;
         try {
-            batch.textures.reserve(batch.indices.size());
-            for (auto index : batch.indices) {
+            batch.textures.resize(batch.indices.size());
+            const auto split = limits.parallelFilter && prepare ? batch.indices.size()/2 : 0;
+            std::future<Failure> filtered;
+            const auto filter = [&](TextureData& texture) {
+                const auto maxBytes = texture.pixels.capacity() + mipBytes(texture.width,texture.height);
+                if (prepare(texture) || validate(texture)) return Failure::InvalidTexture;
+                return texture.pixels.capacity() + texture.mipPixels.capacity() > maxBytes
+                    ? Failure::Exhausted : Failure::None;
+            };
+            for (std::size_t n = 0; n < batch.indices.size(); ++n) {
+                const auto index = batch.indices[n];
                 if (job.stop.stop_requested()) break; // Discarded under lock in run().
                 if (!remaining) return Failure::Exhausted;
                 const auto start = std::chrono::steady_clock::now();
-                auto texture = reader(batch.version, index, remaining, job.stop.get_token());
+                auto& texture = batch.textures[n];
+                texture = reader(batch.version, index, remaining, job.stop.get_token());
                 batch.readerMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
                 if (texture.pixels.capacity() > remaining) return Failure::Exhausted;
                 if (validate(texture)) return Failure::InvalidTexture;
                 remaining -= texture.pixels.capacity();
+                const auto derived = prepare ? mipBytes(texture.width,texture.height) : texture.mipPixels.capacity();
+                if (derived > remaining) return Failure::Exhausted;
+                remaining -= derived;
                 // Four independent lanes keep fingerprinting off the critical CPU path.
                 std::uint64_t lanes[4]{index, texture.width, texture.height, texture.srgb};
                 std::size_t i = 0;
@@ -62,9 +79,17 @@ struct TextureQueue::Impl {
                 }
                 for (auto lane : lanes) batch.digest = (batch.digest ^ lane) * prime;
                 for (; i < texture.pixels.size(); ++i) batch.digest = (batch.digest ^ texture.pixels[i]) * prime;
-                batch.textures.push_back(std::move(texture));
+                if (n + 1 == split) {
+                    filtered = std::async(std::launch::async, [&, filter] {
+                        for (std::size_t j = 0; j < split && !job.stop.stop_requested(); ++j)
+                            if (auto error = filter(batch.textures[j]); error != Failure::None) return error;
+                        return Failure::None;
+                    });
+                } else if (n >= split && prepare) {
+                    if (auto error = filter(texture); error != Failure::None) return error;
+                }
             }
-            return Failure::None;
+            return filtered.valid() ? filtered.get() : Failure::None;
         } catch (const std::bad_alloc&) {
             return Failure::Exhausted;
         } catch (...) {
@@ -82,7 +107,20 @@ struct TextureQueue::Impl {
         using Clock = std::chrono::steady_clock;
         std::unique_lock lock(mutex);
         for (;;) {
-            wake.wait(lock, [&] { return closed || !pending.empty(); });
+            wake.wait(lock, [&] { return closed || !pending.empty() || !retired.empty(); });
+            if (!retired.empty()) {
+                std::vector<std::shared_ptr<const TextureData>> releasing;
+                releasing.swap(retired);
+                const auto bytes = std::exchange(retirementBytes, 0u);
+                lock.unlock();
+                const auto start = Clock::now();
+                releasing.clear();
+                const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now()-start).count();
+                lock.lock();
+                stats.reservedBytes -= bytes;
+                stats.retirementMs += elapsed;
+                continue;
+            }
             if (closed) return;
             active.splice(active.end(), pending, pending.begin());
             auto& job = active.front();
@@ -103,8 +141,8 @@ struct TextureQueue::Impl {
     }
 };
 
-TextureQueue::TextureQueue(Limits limits, Reader reader)
-    : impl_(std::make_unique<Impl>(limits, std::move(reader))) {}
+TextureQueue::TextureQueue(Limits limits, Reader reader, Prepare prepare)
+    : impl_(std::make_unique<Impl>(limits, std::move(reader), std::move(prepare))) {}
 
 TextureQueue::~TextureQueue() { close(); }
 
@@ -162,6 +200,25 @@ TextureQueue::Stats TextureQueue::stats() const {
     return impl_->stats;
 }
 
+void TextureQueue::retire(std::vector<std::shared_ptr<const TextureData>> textures) {
+    if (textures.empty()) return;
+    auto& q = *impl_;
+    std::lock_guard lock(q.mutex);
+    if (q.closed || !q.retired.empty()) return;
+    std::size_t bytes = 0;
+    for (const auto& texture : textures) {
+        if (!texture) continue;
+        const auto n = texture->pixels.capacity() + texture->mipPixels.capacity();
+        if (n > q.limits.pixelBytes - q.stats.reservedBytes - bytes) return;
+        bytes += n;
+    }
+    q.stats.reservedBytes += bytes;
+    q.stats.peakBytes = std::max(q.stats.peakBytes, q.stats.reservedBytes);
+    q.retirementBytes = bytes;
+    q.retired.swap(textures);
+    q.wake.notify_all();
+}
+
 void TextureQueue::cancelThrough(std::uint64_t version) {
     auto& q = *impl_;
     std::unique_lock lock(q.mutex);
@@ -202,11 +259,11 @@ Status TextureReplacement::stage(DeviceCache& cache, std::size_t budget) {
     const auto initial = handles_.size();
     while (handles_.size() < batch_.indices.size()) {
         auto& texture = batch_.textures[handles_.size()];
-        if (texture.pixels.size() > budget) {
+        if (texture.bytes() > budget) {
             if (handles_.size() != initial) break;
             return Error{ErrorCode::Exhausted, "stream", "one texture exceeds the per-step upload budget"};
         }
-        budget -= texture.pixels.size();
+        budget -= texture.bytes();
         auto created = transaction_.texture(std::move(texture));
         if (auto* e = std::get_if<Error>(&created)) {
             failed_ = true;

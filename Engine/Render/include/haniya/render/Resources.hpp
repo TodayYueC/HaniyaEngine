@@ -72,7 +72,12 @@ struct TextureData {
         TextureHandle previous;
         std::uint32_t x0{}, y0{}, x1{}, y1{};  // half-open, top-left origin
     } append{};
+    // Optional CPU-prepared RGBA8 levels 1..N, tightly packed in descending order.
+    // Level zero remains independently usable for picking and compatibility backends.
+    std::vector<std::uint8_t> mipPixels;
+    std::size_t bytes() const { return pixels.size() + mipPixels.size(); }
 };
+std::size_t mipBytes(std::uint32_t width, std::uint32_t height);
 
 enum class AlphaMode { Opaque, Mask, Blend };
 // Metallic-roughness PBR parameters. Instances hold only differences (tint, slot overrides).

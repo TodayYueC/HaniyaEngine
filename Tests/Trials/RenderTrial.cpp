@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -71,6 +72,7 @@ struct Scene {
     std::size_t admitted = 0;
     std::uint64_t published = 0;
     std::optional<r::TextureReplacement> pending;
+    std::vector<std::shared_ptr<const r::TextureData>> retired;
     std::unique_ptr<r::TextureQueue> queue; // join before destroying stream and source metadata
 
     Scene(int scene, const Path &path, Lighting mode) : kind(scene), lighting(mode) {
@@ -96,6 +98,12 @@ struct Scene {
         return e;
     }
     r::MeshHandle mesh(r::MeshData m) {
+        if (lighting == Lighting::Matched) {
+            // The comparison renderer's vertex stream is RGBA8. Give both
+            // renderers the same representable values in this diagnostic group.
+            const auto u8 = [](float c) { return std::round(std::clamp(c, 0.f, 1.f) * 255.f) / 255.f; };
+            for (auto& c : m.colors) c = {u8(c.r),u8(c.g),u8(c.b),u8(c.a)};
+        }
         auto tx = resources.begin();
         auto h = take(tx.mesh(std::move(m)));
         check(tx.commit());
@@ -104,7 +112,7 @@ struct Scene {
     r::MaterialHandle material(r::Color c, bool unlit = false) {
         r::MaterialData m;
         m.baseColor = c;
-        m.unlit = unlit || lighting == Lighting::Unlit;
+        m.unlit = unlit || lighting == Lighting::Unlit || lighting == Lighting::Matched;
         auto tx = resources.begin();
         auto h = take(tx.material(m));
         check(tx.commit());
@@ -234,6 +242,24 @@ struct Scene {
             throw std::runtime_error("invalid source texture dimensions");
         auto bytes = input->read(spec.at(3).get<std::size_t>(), size);
         d.pixels.assign(bytes.begin(), bytes.end());
+        if (lighting == Lighting::Matched) {
+            // Diagnostic only. Supply identical linear texels to both backends rather
+            // than comparing GL's approximate pow(2.2) with hardware sRGB decoding.
+            d.filter = r::Filter::Nearest;
+            if (d.srgb) {
+                static const auto table = [] {
+                    std::array<std::uint8_t,256> result{};
+                    for (unsigned i = 0; i < result.size(); ++i) {
+                        const auto c = i/255.;
+                        result[i] = std::uint8_t(std::lround(255*(c <= .04045 ? c/12.92 : std::pow((c+.055)/1.055,2.4))));
+                    }
+                    return result;
+                }();
+                for (std::size_t i = 0; i < size; i += 4)
+                    for (unsigned j = 0; j < 3; ++j) d.pixels[i+j] = table[d.pixels[i+j]];
+                d.srgb = false;
+            }
+        }
         return d;
     }
     r::MaterialData surface(int id, const std::vector<r::TextureHandle> &handles) {
@@ -254,7 +280,7 @@ struct Scene {
             m.baseTexture = handles.at(base);
         if (normal >= 0)
             m.normalTexture = handles.at(normal);
-        m.unlit = lighting == Lighting::Unlit;
+        m.unlit = lighting == Lighting::Unlit || lighting == Lighting::Matched;
         return m;
     }
     void bistro(const Path &path) {
@@ -297,24 +323,31 @@ struct Scene {
                 check(world.setParent(nodes.at(child), nodes[i], false));
         sun(false);
     }
-    void startStreaming() {
+    void startStreaming(Backend& backend) {
         if (textures.size() < 16) throw std::runtime_error("streaming requires at least 16 textures");
-        queue = std::make_unique<r::TextureQueue>(r::TextureQueue::Limits{3, 48u << 20, 16},
+        queue = std::make_unique<r::TextureQueue>(r::TextureQueue::Limits{3, 66u << 20, 16, true},
             [this](std::uint64_t, std::size_t index, std::size_t budget, std::stop_token) {
                 return loadTexture(index, budget);
-            });
+            }, backend.mipFilter());
     }
     // The worker never touches the world. Backpressure retains logical requests,
     // not additional pixel buffers. At most one version becomes visible per frame.
-    void streamStep(Backend& backend, int frame, bool request, bool finalFrame) {
+    void streamStep(Backend& backend, int frame, bool request, int frames) {
         const auto prior = published;
         if (request) requests.push_back({frame, Clock::now()});
+        // A batch needs its own visible frame. Once the backlog fills every
+        // remaining frame we must finish the oldest upload now, not coalesce it
+        // with its successor or postpone the wait until after measurement.
+        const bool deadline = frames && (frame >= frames ||
+            requests.size() - published >= static_cast<std::size_t>(frames - frame));
         while (admitted < requests.size()) {
             std::array<std::size_t, 16> indices;
             std::size_t bytes = 0;
             for (std::size_t j = 0; j < indices.size(); ++j) {
                 indices[j] = (cursor + j) % textures.size();
-                bytes += resources.texture(textures[indices[j]])->pixels.size();
+                const auto& tex = *resources.texture(textures[indices[j]]);
+                bytes += tex.pixels.size();
+                if (backend.mipFilter()) bytes += r::mipBytes(tex.width, tex.height);
             }
             const auto result = queue->submit(admitted + 1, indices, bytes);
             if (result == r::TextureQueue::Submit::Busy) break;
@@ -322,13 +355,13 @@ struct Scene {
             cursor += indices.size();
             ++admitted;
         }
-        if (pending && pending->staged() && finalFrame) backend.waitUploads();
+        if (pending && pending->staged() && deadline) backend.waitUploads();
         if (pending && pending->staged() && backend.uploadsReady()) {
             publish(*pending);
             pending.reset();
         }
         if (!pending) {
-            auto batch = finalFrame && published == prior ? queue->waitTake() : queue->tryTake();
+            auto batch = deadline && published == prior ? queue->waitTake() : queue->tryTake();
             if (!batch) return;
             if (batch->failure != r::TextureQueue::Failure::None || batch->version != published + 1)
                 throw std::runtime_error("failed or unordered background texture batch " + std::to_string(batch->version));
@@ -340,13 +373,14 @@ struct Scene {
         }
         if (!pending->staged()) {
             const auto start = Clock::now();
-            check(pending->stage(backend.cache(), (finalFrame ? 16u : 8u) << 20));
+            const auto budget = backend.mipFilter() ? 11u : 8u;
+            check(pending->stage(backend.cache(), (deadline && prior == published ? 2 * budget : budget) << 20));
             if (pending->staged()) backend.sealUploads();
             uploadMs += ms(Clock::now() - start);
         }
         // Charge final CPU and device waits to the measured interval. Any remaining
         // backlog still gets distinct drain frames, never coalesced publications.
-        if (finalFrame && prior == published && pending->staged()) {
+        if (deadline && prior == published && pending->staged()) {
             backend.waitUploads();
             publish(*pending);
             pending.reset();
@@ -354,6 +388,7 @@ struct Scene {
     }
     void publish(r::TextureReplacement& batch) {
         auto next = textures;
+        retired.reserve(batch.indices().size());
         for (std::size_t j = 0; j < batch.indices().size(); ++j)
             next.at(batch.indices()[j]) = batch.handles()[j];
         auto replacements = materials;
@@ -370,8 +405,10 @@ struct Scene {
             if (materials[i] != replacements[i])
                 check(resources.release(materials[i]));
         for (std::size_t i = 0; i < textures.size(); ++i)
-            if (textures[i] != next[i])
+            if (textures[i] != next[i]) {
+                retired.push_back(resources.share(textures[i]));
                 check(resources.release(textures[i]));
+            }
         textures.swap(next);
         materials.swap(replacements);
     }
@@ -395,8 +432,57 @@ struct Scene {
     }
 };
 
+// Separate, deliberately untimed run. Compare both extractors at the same
+// publication boundary, including asynchronous texture replacements.
+void evidence(Backend& backend, Scene& scene, const r::Frame& frame, const std::string& prefix) {
+    std::ostringstream color, referenceColor;
+    backend.capture(color);
+    const auto ids = backend.captureIds(frame);
+    auto full = take(r::extract(scene.world, scene.resources, frame.key.frame));
+    Sample ignored;
+    backend.draw(*full,ignored);
+    backend.capture(referenceColor);
+    auto referenceIds = backend.captureIds(*full);
+    auto write = [&](const char* extension, const char* data, std::size_t size) {
+        std::ofstream file;
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file.open(prefix + extension,std::ios::binary);
+        file.write(data,std::streamsize(size));
+        file.close();
+    };
+    const auto pixels = color.str();
+    write(".rgba",pixels.data(),pixels.size());
+    write(".ids",reinterpret_cast<const char*>(ids.data()),ids.size()*sizeof(std::uint32_t));
+    if (pixels != referenceColor.str() || ids != referenceIds) {
+        const auto reference = referenceColor.str();
+        write(".full.rgba",reference.data(),reference.size());
+        write(".full.ids",reinterpret_cast<const char*>(referenceIds.data()),referenceIds.size()*sizeof(std::uint32_t));
+        throw std::runtime_error(prefix + ": incremental colour or ID mismatch");
+    }
+    auto sources = Json::array();
+    std::vector<bool> seen(frame.items.size()+1);
+    for (auto id : ids) {
+        if (!id || seen.at(id)) continue;
+        seen[id] = true;
+        const auto* item = frame.item(id);
+        const auto* other = full->item(id);
+        if (!item || !other || item->entity != other->entity || item->mesh != other->mesh ||
+            item->meshVersion != other->meshVersion || item->material != other->material ||
+            item->slot != other->slot || item->part != other->part ||
+            item->first != other->first || item->count != other->count)
+            throw std::runtime_error(prefix + ": source mismatch at pick " + std::to_string(id));
+        sources.push_back({id,item->entity.slot,item->entity.generation,item->mesh.slot,item->mesh.generation,
+                           item->meshVersion,item->material.slot,item->material.generation,item->slot,item->part,
+                           item->first,item->count});
+    }
+    const auto report = Json{{"world",frame.key.world},{"frame",frame.key.frame},{"published",scene.published},
+                             {"sources",std::move(sources)}}.dump();
+    write(".sources.json",report.data(),report.size());
+    std::cout << "matched " << prefix << " visible_batch=" << scene.published << std::endl;
+}
+
 void run(Backend &backend, int kind, const Path &path, const Path &output, int frames, Clock::time_point start,
-         bool profile, bool fullExtraction, Lighting lighting) {
+         bool profile, bool fullExtraction, Lighting lighting, int slowFrame) {
     auto &cache = backend.cache();
     std::ofstream csv;
     csv.exceptions(std::ios::badbit | std::ios::failbit);
@@ -413,7 +499,7 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
     }
     auto ready = Clock::now();
     Scene scene(kind, path, lighting);
-    if (kind == 4) scene.startStreaming();
+    if (kind == 4) scene.startStreaming(backend);
     r::FrameExtractor extractor;
     auto loaded = Clock::now();
     std::cout << "backend_ms=" << ms(ready - start) << " scene_ms=" << ms(loaded - ready) << std::endl;
@@ -437,8 +523,9 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
         auto a = Clock::now();
         scene.step(phase);
         auto b = Clock::now();
+        const auto previouslyVisible = scene.published;
         if (kind == 4 && i >= 0)
-            scene.streamStep(backend, i, !draining && i % 3 == 0, frames && i >= frames - 1);
+            scene.streamStep(backend, i, !draining && i % 3 == 0, frames);
         auto c = Clock::now();
         r::ExtractionStats extraction;
         const auto number = std::uint64_t(i + 6);
@@ -446,12 +533,18 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
                                          : extractor.extract(scene.world, scene.resources, number, &extraction));
         if (!frame->skipped.empty() || frame->items.empty())
             throw std::runtime_error("incomplete frame");
+        if (!scene.retired.empty()) scene.queue->retire(std::move(scene.retired));
         auto d = Clock::now();
         double uploadMs;
         check(cache.prepare(*frame, &uploadMs));
         auto e = Clock::now();
         backend.draw(*frame, s);
+        if (slowFrame >= 0 && (i == 0 || i == frames/2 || i == frames-1 || i == slowFrame ||
+            (scene.published != previouslyVisible && (scene.published == 1 || scene.published == std::uint64_t((frames+2)/3)))))
+            evidence(backend,scene,*frame,output.string()+"."+std::to_string(i));
         cache.complete(frame->key.frame, scene.resources);
+        if (scene.queue && frames && i >= frames-1 && scene.published == scene.requests.size())
+            scene.queue->close(); // Include the last retirement and thread join in this frame.
         auto end = Clock::now();
         if (scene.published && scene.requests[scene.published - 1].visible < 0) {
             auto& trace = scene.requests[scene.published - 1];
@@ -487,6 +580,8 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
     }
     csv.close();
     if (scene.queue) {
+        const auto stats = scene.queue->stats();
+        std::cout << "peak_queue_bytes=" << stats.peakBytes << " retire_ms=" << stats.retirementMs << '\n';
         std::ofstream log;
         log.exceptions(std::ios::failbit | std::ios::badbit);
         log.open(output.string() + ".stream");
@@ -504,19 +599,27 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
 int main(int argc, char **argv) try {
     const bool stages = argc == 7 && std::string(argv[6]) == "--stages";
     const bool reference = argc == 7 && std::string(argv[6]) == "--reference";
-    const bool full = argc == 7 && std::string(argv[6]) == "--full-extraction";
+    const bool matchedFull = argc == 7 && std::string_view(argv[6]) == "--matched-full";
+    const bool full = matchedFull || (argc == 7 && std::string_view(argv[6]) == "--full-extraction");
+    const bool verify = argc == 7 && std::string_view(argv[6]).starts_with("--evidence=");
     auto lighting = trial::Lighting::Normal;
     if (argc == 7) {
         const std::string arg = argv[6];
         if (arg == "--all-lights") lighting = trial::Lighting::AllLights;
         if (arg == "--no-shadows") lighting = trial::Lighting::NoShadows;
         if (arg == "--unlit") lighting = trial::Lighting::Unlit;
+        if (arg == "--matched" || matchedFull) lighting = trial::Lighting::Matched;
     }
     const bool diagnostic = lighting != trial::Lighting::Normal;
-    if (argc != 6 && !full && !((stages || reference || diagnostic) && std::string(argv[1]) != "GL"))
-        throw std::runtime_error("RenderTrial GL|adapter scene(1-4) BistroDir output.csv frames(0=60s) [--stages|--reference|--full-extraction|--all-lights|--no-shadows|--unlit]");
+    if (argc != 6 && !full && !verify && lighting != trial::Lighting::Matched &&
+        !((stages || reference || diagnostic) && std::string(argv[1]) != "GL"))
+        throw std::runtime_error("RenderTrial GL|adapter scene(1-4) BistroDir output.csv frames(0=60s) [--stages|--reference|--full-extraction|--all-lights|--no-shadows|--unlit|--evidence=frame|--matched|--matched-full]");
     if (diagnostic) std::cout << "diagnostic only: " << argv[6] << '\n';
     int kind = std::stoi(argv[2]), frames = std::stoi(argv[5]);
+    if (lighting == trial::Lighting::Matched && (kind == 4 || !frames))
+        throw std::runtime_error("matched diagnostics require a fixed S1-S3 workload");
+    const int slowFrame = verify ? std::stoi(std::string(argv[6]).substr(11)) : -1;
+    if (verify && (slowFrame < 0 || slowFrame >= frames)) throw std::runtime_error("invalid evidence phase");
     if (kind < 1 || kind > 4 || frames < 0 || std::filesystem::exists(argv[4]))
         throw std::runtime_error("bad scene, frame count or existing output");
     auto start = trial::Clock::now();
@@ -534,7 +637,7 @@ int main(int argc, char **argv) try {
         throw std::runtime_error("Vulkan backend not built; configure with HANIYA_RENDER_VULKAN=ON");
 #endif
     }
-    trial::run(*backend, kind, argv[3], argv[4], frames, start, stages, full, lighting);
+    trial::run(*backend, kind, argv[3], argv[4], frames, start, stages, full, lighting, slowFrame);
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

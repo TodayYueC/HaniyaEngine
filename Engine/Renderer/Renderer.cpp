@@ -282,7 +282,25 @@ void downsample(const std::uint8_t* src, std::uint8_t* dst, unsigned width, unsi
 }
 }
 
+Status prepareMipmaps(render::TextureData& texture) {
+    if (auto error = render::validate(texture)) return error;
+    if (texture.format != render::PixelFormat::RGBA8 || texture.filter != render::Filter::Linear) return {};
+    auto width = texture.width, height = texture.height;
+    texture.mipPixels.resize(render::mipBytes(width,height));
+    const auto* source = texture.pixels.data();
+    auto* next = texture.mipPixels.data();
+    while (width > 1 || height > 1) {
+        (texture.srgb ? downsample<true> : downsample<false>)(source,next,width,height);
+        source = next;
+        width = std::max(1u,width/2);
+        height = std::max(1u,height/2);
+        next += std::size_t(width) * height * 4;
+    }
+    return {};
+}
+
 Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
+    if (auto error = render::validate(texture)) return *error;
     auto& d = *impl_->device;
     if (texture.width == 0 || texture.height == 0)
         return Error{ErrorCode::InvalidValue, "device.texture", "a texture needs a size"};
@@ -316,15 +334,24 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     // upload copies into the ring immediately. Subsequent levels can shrink in
     // place, since no output pixel overtakes the next unread source footprint.
     const auto* previous = source.data();
+    auto prepared = std::span(texture.mipPixels);
     auto width = desc.width, height = desc.height;
     for (unsigned level = 1; level < desc.mips; ++level) {
         const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2);
-        if (level == 1) rgba.resize(std::size_t{w} * h * 4);
-        (texture.srgb ? downsample<true> : downsample<false>)(previous, rgba.data(), width, height);
-        if (auto r = d.upload(handle, std::as_bytes(std::span(rgba.data(), std::size_t{w} * h * 4)), level);
+        const auto length = std::size_t{w} * h * 4;
+        std::span<const std::uint8_t> pixelsAtLevel;
+        if (!prepared.empty()) {
+            pixelsAtLevel = prepared.first(length);
+            prepared = prepared.subspan(length);
+        } else {
+            if (level == 1) rgba.resize(length);
+            (texture.srgb ? downsample<true> : downsample<false>)(previous, rgba.data(), width, height);
+            pixelsAtLevel = std::span(rgba.data(), length);
+            previous = rgba.data();
+        }
+        if (auto r = d.upload(handle, std::as_bytes(pixelsAtLevel), level);
             std::holds_alternative<Error>(r))
             return fail(std::get<Error>(r));
-        previous = rgba.data();
         width = w;
         height = h;
     }

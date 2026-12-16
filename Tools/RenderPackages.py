@@ -35,6 +35,9 @@ def main():
         results[scene.stem] = dict(
             player=player.stat().st_size, archive=path.stat().st_size,
             unpacked=sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()),
+            # Player entry -> return from first presentation, not scanout time.
+            startup=[json.loads(subprocess.check_output([player, "--startup"], cwd=output, timeout=60))
+                     for _ in range(3)],
             smoke=[sample(player, ["--smoke"], output) for _ in range(3)])
     (output / "sizes.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 

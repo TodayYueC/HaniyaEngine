@@ -42,6 +42,8 @@ struct Sample {
 struct Backend {
     virtual ~Backend() = default;
     virtual r::DeviceCache &cache() = 0;
+    using Filter = r::Status (*)(r::TextureData&);
+    virtual Filter mipFilter() const { return nullptr; }
     virtual std::uint64_t bytes() = 0;
     virtual void draw(const r::Frame &frame, Sample &sample) = 0;
     // One staged batch at a time. Legacy uploads complete in the owning GL context.
@@ -49,10 +51,11 @@ struct Backend {
     virtual bool uploadsReady() { return true; }
     virtual void waitUploads() {}
     virtual void capture(std::ostream &out) = 0;
+    virtual std::vector<std::uint32_t> captureIds(const r::Frame& frame) = 0;
     virtual void writeStages(std::ostream &out, int frame) = 0;
 };
 
-enum class Lighting { Normal, AllLights, NoShadows, Unlit };
+enum class Lighting { Normal, AllLights, NoShadows, Unlit, Matched };
 std::unique_ptr<Backend> createVulkan(int adapter, bool stages, bool reference, Lighting lighting);
 std::unique_ptr<Backend> createOpenGL();
 } // namespace trial

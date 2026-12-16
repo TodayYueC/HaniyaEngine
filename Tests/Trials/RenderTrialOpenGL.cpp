@@ -65,6 +65,19 @@ struct OpenGL final : Backend {
             out.write(static_cast<const char *>(image.data) + (y - 1) * width * 4, width * 4);
         UnloadImage(image);
     }
+    std::vector<std::uint32_t> captureIds(const r::Frame& frame) override {
+        take(renderer.drawIds(frame,target));
+        Image image = LoadImageFromTexture(target.texture);
+        if (!image.data) throw std::runtime_error("ID readback failed");
+        std::vector<std::uint32_t> ids(width*height);
+        for (unsigned y = 0; y < height; ++y)
+            for (unsigned x = 0; x < width; ++x) {
+                const auto pixel = static_cast<Color*>(image.data)[(height-1-y)*width+x];
+                ids[y*width+x] = gl::Renderer::decode(pixel.r,pixel.g,pixel.b);
+            }
+        UnloadImage(image);
+        return ids;
+    }
 };
 
 std::unique_ptr<Backend> createOpenGL() {

@@ -129,6 +129,37 @@ void cancel() {
     CHECK(q.submit(8, one, 4) == Submit::Stale);
 }
 
+void workerFilter() {
+    TextureQueue q({2,64,2,true}, [](auto, auto index, auto, auto) {
+        TextureData data;
+        data.width = data.height = 2;
+        data.pixels.resize(16,static_cast<std::uint8_t>(index));
+        return data;
+    }, [](TextureData& data) -> Status {
+        data.mipPixels.resize(mipBytes(data.width,data.height),data.pixels.front());
+        return {};
+    });
+    CHECK(q.submit(1,one,16) == Submit::Accepted);
+    CHECK(q.waitTake()->failure == Failure::Exhausted);
+    CHECK(q.submit(2,one,20) == Submit::Accepted);
+    auto batch = q.waitTake();
+    CHECK(batch && batch->failure == Failure::None && batch->textures[0].bytes() == 20);
+    CHECK(batch->textures[0].mipPixels.size() == 4);
+    batch->textures[0].mipPixels.pop_back();
+    CHECK(validate(batch->textures[0])->path == "texture.mips");
+    CHECK(q.submit(3,two,40) == Submit::Accepted);
+    auto pair = q.waitTake();
+    CHECK(pair && pair->failure == Failure::None);
+    CHECK(pair->textures.at(0).mipPixels.front() == 7 && pair->textures.at(1).mipPixels.front() == 3);
+    CHECK(!q.waitTake());
+    auto old = std::make_shared<TextureData>(std::move(pair->textures.front()));
+    std::weak_ptr<const TextureData> previous = old;
+    q.retire({old});
+    old.reset();
+    q.close();
+    CHECK(previous.expired() && q.stats().reservedBytes == 0);
+}
+
 void publication() {
     struct Fake : Device {
         bool fail{};
@@ -227,6 +258,7 @@ int main() {
         history();
         errors();
         cancel();
+        workerFilter();
         publication();
         shutdown();
     } catch (const std::exception& error) {

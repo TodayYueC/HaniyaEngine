@@ -146,12 +146,25 @@ Status validate(const MeshData& m) {
     return {};
 }
 
+std::size_t mipBytes(std::uint32_t width, std::uint32_t height) {
+    std::size_t bytes = 0;
+    while (width > 1 || height > 1) {
+        width = std::max(width / 2, 1u);
+        height = std::max(height / 2, 1u);
+        bytes += std::size_t(width) * height * 4;
+    }
+    return bytes;
+}
+
 Status validate(const TextureData& t) {
     if (!t.width || !t.height || t.width > 16384 || t.height > 16384)
         return Error{ErrorCode::OutOfRange, "texture.size", "width and height must be 1..16384"};
     const auto expected = std::size_t(t.width) * t.height * channels(t.format);
     if (t.pixels.size() != expected)
         return invalid("texture.pixels", "has " + std::to_string(t.pixels.size()) + " bytes, expected " + std::to_string(expected));
+    if (!t.mipPixels.empty() && (t.format != PixelFormat::RGBA8 || t.filter != Filter::Linear ||
+                                t.mipPixels.size() != mipBytes(t.width, t.height)))
+        return invalid("texture.mips", "expected all smaller levels of a linear-filtered RGBA8 texture");
     return {};
 }
 
@@ -338,7 +351,7 @@ Result<TextureHandle> Resources::Transaction::texture(TextureData data, std::str
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
     if (auto error = validate(data)) return *error;
-    const auto size = data.pixels.size();
+    const auto size = data.bytes();
     if (auto error = impl.room(impl.textures, size, "texture")) return *error;
     if (data.append.previous && !atlasAppend(owner_->texture(data.append.previous), data))
         data.append = {};

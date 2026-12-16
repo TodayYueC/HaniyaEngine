@@ -3,6 +3,7 @@
 #include "Engine/Replay.hpp"
 
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <optional>
 
@@ -22,8 +23,11 @@ struct PlayerOverlay {
 // window events and presentation; neither the simulation nor the tape knows it.
 template<class Display, class Audio>
 int runPlayer(int argc, char** argv) try {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
     const std::string_view mode = argc > 1 ? argv[1] : "";
-    const bool verify = mode == "--verify-win", smoke = mode == "--smoke";
+    const bool startup = mode == "--startup";
+    const bool verify = mode == "--verify-win", smoke = mode == "--smoke" || startup;
     const bool record = mode == "--record", playback = mode == "--replay";
     const bool usesTape = record || playback || verify;
     auto stop = InputTape::limit;
@@ -36,7 +40,7 @@ int runPlayer(int argc, char** argv) try {
         argc -= 2;
     }
     if (usesTape ? (argc != 3 && argc != 4) : (argc > 2 || (!smoke && mode.starts_with("--"))))
-        throw std::invalid_argument("player [scene.json | --smoke | (--record|--replay|--verify-win) tape.json [scene.json]]");
+        throw std::invalid_argument("player [scene.json | --smoke | --startup | (--record|--replay|--verify-win) tape.json [scene.json]]");
     if (record && std::filesystem::exists(argv[2]))
         throw std::invalid_argument("recording already exists; choose a new filename");
     Display display(smoke || verify);
@@ -50,6 +54,7 @@ int runPlayer(int argc, char** argv) try {
     std::optional<Audio> audio;
     if (verify || smoke) (void)SoundBank(initial,file);
     else audio.emplace(initial,file);
+    const auto ready = Clock::now();
     if (verify) {
         tape.play(game);
         display.draw(game, {});
@@ -82,6 +87,12 @@ int runPlayer(int argc, char** argv) try {
         if (record || playback)
             overlay = {record ? "REC" : paused ? "PAUSED" : "REPLAY", record ? stop : tape.size()};
         display.draw(game, overlay);
+        if (startup) {
+            const auto presented = Clock::now();
+            std::printf("{\"readyMs\":%.3f,\"firstPresentMs\":%.3f}\n",
+                        std::chrono::duration<double,std::milli>(ready-start).count(),
+                        std::chrono::duration<double,std::milli>(presented-start).count());
+        }
         if (smoke || (record && tape.size() == stop) || (playback && game.ticks() == tape.size())) break;
     }
     if (record) {
