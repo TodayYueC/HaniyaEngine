@@ -32,7 +32,34 @@ haniya observe Samples/Glide.json - Samples/Glide.replay.json --tick 61
     收到交互时生成临时引导路径
 ```
 
-这里生成的路面可提前构建，灯柱复用同一模型，信号相位属于每个实例。运行时允许添加、移除、重挂对象及组件。游戏自行定义规则，验收时不应添加专用的“信号灯”引擎枚举。2D 可用同一套组件驱动地块通行与精灵变化。
+这里生成的路面可提前构建，灯柱复用同一模型，信号相位属于每个实例。
+
+### 程序化创作（目标接口，依据 [D-004](Decisions/D-004-ProceduralAuthoring.md)）
+
+下例示意语义层级，确切名称在 P02–P05 中确定，当前尚未实现：
+
+```lua
+local gen = require "haniya.gen"
+
+api.generator{
+    name = "city.block",            -- lifetime 默认为 "static"：构建期求值，发行包不含本函数
+    params = {seed = 7, floors = {8, 20}, width = 24},
+    build = function(b, p)
+        local rnd = b:random(p.seed)
+        local street = gen.curve.catmull{{-60, 0, 0}, {0, 0, 12}, {60, 0, 0}}
+        b:mesh("road", gen.sweep(street, gen.shape.rect(12, 0.2)), b:material("asphalt"))
+        b:instances("lamps", gen.scatter.along(street, {spacing = 15, offset = 7}), b:asset("Models/lamp.glb"))
+        local tower = gen.box(p.width, 3, p.width):array{count = rnd:int(p.floors[1], p.floors[2]), step = {0, 3, 0}}
+        b:mesh("tower", tower:bevel(0.1), b:material{base_color = gen.color.oklch(0.7, 0.05, 250), roughness = 0.6})
+        b:instances("windows", gen.facade.grid(tower, {cell = {1.5, 3}}), b:asset("Models/window.glb"))
+    end,
+}
+```
+
+- 每个调用返回不可变的内容描述，由引擎本机批量求值并缓存。
+- 灯与窗是带成员键的实例集合，可以单独选中、覆盖或提取。
+- 同样的写法用于 2D：`gen.path`、`gen.shape`、矢量填充与描边、TileMap 与散布。
+- 需要运行时变化时声明 `lifetime = "dynamic"`，并提供局部更新函数，使用同一套算子。运行时允许添加、移除、重挂对象及组件。游戏自行定义规则，验收时不应添加专用的“信号灯”引擎枚举。2D 可用同一套组件驱动地块通行与精灵变化。
 
 | 能力 | 最低设计要求 |
 | --- | --- |
