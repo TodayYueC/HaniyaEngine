@@ -2,6 +2,7 @@
 #include "Shaders.hpp"
 
 #include <haniya/renderer/Renderer.hpp>
+#include <haniya/render/ViewOrder.hpp>
 
 #include <algorithm>
 #include <array>
@@ -550,13 +551,17 @@ struct Renderer::Impl {
     std::unique_ptr<detail::TexturePool> poolStorage;
     detail::TexturePool& pool = *poolStorage;
 
-    // Resident instances. Slots are stable per (entity, material slot) while the item exists, so a
+    // Resident instances. Multiple ranges may use the same material slot. Keep the
+    // identity of the range, not just its material binding, so a
     // still scene copies nothing. `onGpu` is what the buffer holds once every recorded list has
     // run, which is why lists must be submitted in the order they were recorded.
     gpu::BufferHandle scene;
     std::uint32_t sceneSlot = 0, sceneCapacity = 0;
     std::vector<Instance> onGpu, next;
-    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::uint32_t> slots;
+    using SlotKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
+    std::vector<SlotKey> layout;
+    std::vector<std::uint32_t> orderedSlots, changedSlots;
+    std::uint64_t residentSnapshot{};
     std::vector<std::uint32_t> freeSlots;
     std::uint32_t slotCount = 0;
 
@@ -649,39 +654,43 @@ struct Renderer::Impl {
         return cullers;
     }
 
-    Result<std::vector<std::uint32_t>> updateScene(const Frame& frame, gpu::CommandList& list, Stats& stats) {
-        using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;
-        std::vector<std::uint32_t> itemSlots(frame.items.size(), UINT32_MAX);
-        std::map<Key, std::uint32_t> kept;
-        for (std::size_t i = 0; i < frame.items.size(); ++i) {
-            const auto& item = frame.items[i];
-            const Key key{item.entity.slot, item.entity.generation, item.slot};
-            if (auto it = slots.find(key); it != slots.end()) {
-                itemSlots[i] = it->second;
-                kept.emplace(key, it->second);
-                slots.erase(it);
+    static SlotKey slotKey(const DrawItem& item) {
+        return {item.entity.world, item.entity.slot, item.entity.generation, item.part, item.first, item.count};
+    }
+
+    void reconcileSlots(const Frame& frame) {
+        if (layout.size() == frame.items.size() && std::equal(layout.begin(), layout.end(), frame.items.begin(),
+            [](const SlotKey& key, const DrawItem& item) { return key == slotKey(item); })) return;
+        // Only membership and order edits require an index. Reclaim removed slots
+        // before assigning new ones so a full replacement need not grow the buffer.
+        std::map<SlotKey, std::uint32_t> old;
+        for (std::size_t i = 0; i < layout.size(); ++i) old.emplace(layout[i], orderedSlots[i]);
+        layout.resize(frame.items.size());
+        orderedSlots.assign(layout.size(), UINT32_MAX);
+        for (std::size_t i = 0; i < layout.size(); ++i) {
+            layout[i] = slotKey(frame.items[i]);
+            if (auto it = old.find(layout[i]); it != old.end()) {
+                orderedSlots[i] = it->second;
+                old.erase(it);
             }
         }
-        for (const auto& [key, slot] : slots)
-            freeSlots.push_back(slot);
-        for (std::size_t i = 0; i < frame.items.size(); ++i)
-            if (itemSlots[i] == UINT32_MAX) {
-                const auto& item = frame.items[i];
-                std::uint32_t slot;
-                if (!freeSlots.empty()) {
-                    slot = freeSlots.back();
-                    freeSlots.pop_back();
-                } else {
-                    slot = slotCount++;
-                }
-                itemSlots[i] = slot;
-                kept.emplace(Key{item.entity.slot, item.entity.generation, item.slot}, slot);
+        for (const auto& entry : old) freeSlots.push_back(entry.second);
+        for (auto& slot : orderedSlots) {
+            if (slot != UINT32_MAX) continue;
+            if (freeSlots.empty()) slot = slotCount++;
+            else {
+                slot = freeSlots.back();
+                freeSlots.pop_back();
             }
-        slots = std::move(kept);
+        }
+    }
+
+    Result<std::span<const std::uint32_t>> updateScene(const Frame& frame, gpu::CommandList& list, Stats& stats) {
+        const bool same = residentSnapshot && residentSnapshot == frame.snapshot;
+        const bool delta = residentSnapshot && residentSnapshot == frame.changesFrom;
+        residentSnapshot = 0; // After a failed upload retry from the complete snapshot.
+        if (!same && !delta) reconcileSlots(frame);
         next.resize(slotCount);
-        for (std::size_t i = 0; i < frame.items.size(); ++i)
-            next[itemSlots[i]] = instanceOf(frame.items[i]);
-        stats.rebuiltInstances = frame.items.size();
 
         if (!scene || slotCount > sceneCapacity) {
             const std::uint32_t capacity = std::max({64u, slotCount, sceneCapacity * 2});
@@ -698,19 +707,32 @@ struct Renderer::Impl {
 
         // Changed slots, merged into runs across small gaps, staged in one host-visible buffer.
         std::vector<std::pair<std::uint32_t, std::uint32_t>> runs;  // [first, end)
-        std::size_t changed = 0;
-        for (std::uint32_t s = 0; s < slotCount; ++s) {
-            if (s < onGpu.size() && std::memcmp(&onGpu[s], &next[s], sizeof(Instance)) == 0)
-                continue;
-            ++changed;
+        changedSlots.clear();
+        const auto update = [&](std::size_t i) {
+            const auto s = orderedSlots[i];
+            next[s] = instanceOf(frame.items[i]);
+            ++stats.rebuiltInstances;
+            if (s >= onGpu.size() || std::memcmp(&onGpu[s], &next[s], sizeof(Instance)) != 0)
+                changedSlots.push_back(s);
+        };
+        if (delta) {
+            for (auto i : frame.changedItems) update(i);
+        } else if (!same) {
+            for (std::size_t i = 0; i < frame.items.size(); ++i) update(i);
+        }
+        if (!std::is_sorted(changedSlots.begin(), changedSlots.end()))
+            std::sort(changedSlots.begin(), changedSlots.end());
+        for (auto s : changedSlots) {
             if (!runs.empty() && s - runs.back().second <= 8)
                 runs.back().second = s + 1;
             else
                 runs.push_back({s, s + 1});
         }
-        stats.uploadedInstances = changed;
-        if (runs.empty())
-            return itemSlots;
+        stats.uploadedInstances = changedSlots.size();
+        if (runs.empty()) {
+            residentSnapshot = frame.snapshot;
+            return std::span<const std::uint32_t>(orderedSlots);
+        }
         std::vector<Instance> staged;
         for (auto [first, last] : runs)
             staged.insert(staged.end(), next.begin() + first, next.begin() + last);
@@ -724,8 +746,11 @@ struct Renderer::Impl {
         }
         list.release(staging);
         list.barrier();
-        onGpu = next;
-        return itemSlots;
+        onGpu.resize(slotCount);
+        for (auto [first, last] : runs)
+            std::copy(next.begin() + first, next.begin() + last, onGpu.begin() + first);
+        residentSnapshot = frame.snapshot;
+        return std::span<const std::uint32_t>(orderedSlots);
     }
 
     Result<gpu::PipelineHandle> pipeline(const std::string& name, Kind kind, bool doubleSided, gpu::Format format) {
@@ -794,12 +819,9 @@ struct Renderer::Impl {
                     stats.fallbacks.push_back("shader." + material.shader);
 
         // Device objects of every item that may be drawn; a missing one means the frame was not prepared.
-        const std::uint32_t begin = options.threeD ? 0 : frame.canvasBegin;
-        const std::uint32_t end = options.canvas ? static_cast<std::uint32_t>(frame.items.size()) : frame.canvasBegin;
-        std::vector<const GpuDevice::Impl::Object*> meshes(frame.items.size(), nullptr);
-        for (std::uint32_t i = begin; i < end; ++i) {
-            const auto& item = frame.items[i];
-            meshes[i] = objects->find(cache->object(item.mesh, item.meshVersion));
+        std::vector<const GpuDevice::Impl::Object*> meshes(frame.meshes.size());
+        for (std::size_t i = 0; i < meshes.size(); ++i) {
+            meshes[i] = objects->find(cache->object(frame.meshes[i].first, frame.meshSources[i].version));
             if (!meshes[i] || !meshes[i]->buffer)
                 return Error{ErrorCode::StaleHandle, "device", "frame " + std::to_string(frame.key.frame) + " was not prepared"};
         }
@@ -877,27 +899,40 @@ struct Renderer::Impl {
                 viewRows(view, w.aspect, w.rows);
                 w.eye = view.world.origin;
                 auto visible = [&](const DrawItem& item) { return (item.layers & view.lens.layers) && (!ids || item.pick); };
-                for (std::uint32_t i = from; i < to;) {
-                    const auto& item = frame.items[i];
-                    if (!visible(item)) {
-                        ++i;
-                        continue;
+                // Batch consecutive compatible instances within each region, in view order.
+                auto emit = [&](std::uint32_t i, std::uint32_t end, Kind kind, auto indexOf) {
+                    while (i < end) {
+                        const auto source = indexOf(i++);
+                        const auto& item = frame.items[source];
+                        if (!visible(item)) continue;
+                        const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
+                        auto append = [&](std::uint32_t k) {
+                            w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick, frame.items[k].materialIndex, 0});
+                        };
+                        append(source);
+                        while (i < end) {
+                            const auto next = indexOf(i);
+                            if (!visible(frame.items[next]) || !batchable(frame, item, frame.items[next], ids)) break;
+                            append(next);
+                            ++i;
+                        }
+                        w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), item.count, item.first});
+                        w.itemOf.push_back(source);
+                        w.kinds.push_back(kind);
                     }
-                    const bool blended = !canvas && i >= frame.blendedBegin;
-                    // Consecutive items of one region (opaque, blended or canvas) that share a mesh
-                    // range, a pipeline and handedness become one instanced draw; instances keep
-                    // their order, so blended and canvas items still draw back to front and by layer.
-                    const std::uint32_t regionEnd = canvas || blended ? to : std::min(to, frame.blendedBegin);
-                    std::uint32_t j = i + 1;
-                    while (j < regionEnd && visible(frame.items[j]) && batchable(frame, item, frame.items[j], ids))
-                        ++j;
-                    const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
-                    for (std::uint32_t k = i; k < j; ++k)
-                        w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick, frame.items[k].materialIndex, 0});
-                    w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), item.count, item.first});
-                    w.itemOf.push_back(i);
-                    w.kinds.push_back(ids ? (canvas ? Kind::IdsCanvas : Kind::Ids) : canvas ? Kind::Canvas : blended ? Kind::Blended : Kind::Opaque);
-                    i = j;
+                };
+                const auto direct = [](std::uint32_t i) { return i; };
+                if (canvas) {
+                    emit(from, to, ids ? Kind::IdsCanvas : Kind::Canvas, direct);
+                } else {
+                    emit(from, frame.blendedBegin, ids ? Kind::Ids : Kind::Opaque, direct);
+                    const auto kind = ids ? Kind::Ids : Kind::Blended;
+                    if (render::needsBlendOrder(frame, view)) {
+                        const auto order = render::blendOrderForView(frame, view);
+                        emit(0, static_cast<std::uint32_t>(order.size()), kind, [&](auto i) { return order[i].index; });
+                    } else {
+                        emit(frame.blendedBegin, to, kind, direct);
+                    }
                 }
                 // A view with nothing to draw still clears its rectangle.
                 works.push_back(std::move(w));
@@ -972,10 +1007,6 @@ struct Renderer::Impl {
                 }
                 works.push_back(std::move(w));
             }
-            // Shadow casters may lie outside every view; their meshes are needed too.
-            for (std::uint32_t i = 0; i < frame.blendedBegin; ++i)
-                if (frame.items[i].castShadows && !meshes[i])
-                    meshes[i] = objects->find(cache->object(frame.items[i].mesh, frame.items[i].meshVersion));
         }
 
         std::vector<std::byte> frameData(sizeof(Header) + frame.lights.size() * sizeof(LightGpu));
@@ -1022,8 +1053,8 @@ struct Renderer::Impl {
         auto slotOf = [&](gpu::BufferHandle b) { return std::get<std::uint32_t>(device->bindless(b)); };
         HANIYA_TRY(materialBuffer, transient(bytesOf(materialData), materialData.size() * sizeof(MaterialGpu), gpu::Storage, "frame materials"));
         HANIYA_TRY(frameBuffer, transient(frameData, frameData.size(), gpu::Storage, "frame lights"));
-        for (std::uint32_t i = begin; i < end; ++i)
-            list.use(meshes[i]->buffer);
+        for (const auto* mesh : meshes)
+            list.use(mesh->buffer);
         for (const auto* t : textures)
             list.use(t->texture);
 
@@ -1193,7 +1224,7 @@ struct Renderer::Impl {
                         l.setFrontFace(mirrored);
                         clockwise = mirrored;
                     }
-                    const auto* mesh = meshes[w.itemOf[b]];
+                    const auto* mesh = meshes[frame.items[w.itemOf[b]].meshIndex];
                     if (mesh != boundMesh) {
                         l.setIndexBuffer(mesh->buffer, 0, true);
                         boundMesh = mesh;

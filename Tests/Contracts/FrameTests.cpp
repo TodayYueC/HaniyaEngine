@@ -207,7 +207,12 @@ void devices() {
     auto first = value(extract(f.world, f.resources, 1));
     ok(cache.prepare(*first));
     CHECK(cache.stats().live == 1 && device.alive.size() == 1);
-    CHECK(cache.stats().cacheHits == 99 && cache.stats().cacheMisses == 1);
+    CHECK(cache.stats().cacheHits == 0 && cache.stats().cacheMisses == 1 && cache.stats().duplicateMeshes == 99);
+    Facade foreign;
+    auto unrelated = value(extract(foreign.world, foreign.resources, 2));
+    CHECK(cache.prepare(*unrelated)->code == ErrorCode::ForeignHandle);
+    cache.complete(1, foreign.resources);
+    CHECK(cache.stats().inFlight == 1);
     const auto v1 = first->items[0].meshVersion;
     const auto oldObject = cache.object(f.window, v1);
     // Reload the window mesh while frame 1 is still being drawn.
@@ -222,7 +227,7 @@ void devices() {
     auto second = value(extract(f.world, f.resources, 2));
     ok(cache.prepare(*second));
     CHECK(device.alive.size() == 2 && cache.object(f.window, v2) != oldObject);
-    CHECK(cache.stats().cacheHits == 198 && cache.stats().cacheMisses == 2);
+    CHECK(cache.stats().cacheHits == 0 && cache.stats().cacheMisses == 2 && cache.stats().duplicateMeshes == 198);
     // Frame 1 still holds the old geometry and can finish.
     CHECK(first->items[0].data->positions[1].x == .5f && second->items[0].data->positions[1].x == .6f);
     cache.complete(2, f.resources);

@@ -8,9 +8,15 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
     using Clock = std::chrono::steady_clock;
     if (uploadMs) *uploadMs = 0;
     if (closed_) return Error{ErrorCode::Locked, "device", "the device cache was shut down"};
+    if (store_ && store_ != frame.store)
+        return Error{ErrorCode::ForeignHandle, "device", "frame belongs to a different resource store"};
+    if (frame.meshes.size() != frame.meshSources.size() || frame.meshes.size() > frame.items.size())
+        return Error{ErrorCode::InvalidValue, "device", "incomplete mesh source table"};
     if (inFlight_.contains(frame.key.frame))
         return Error{ErrorCode::Conflict, "device", "frame " + std::to_string(frame.key.frame) + " is already in flight"};
-    std::vector<Key> used, uploaded;
+    std::vector<Entry*> used;
+    used.reserve(frame.meshes.size() + frame.textures.size());
+    std::vector<Key> uploaded;
     auto rollback = [&] {
         for (const auto& k : uploaded) {
             device_->destroy(entries_.at(k).object);
@@ -19,9 +25,9 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
         }
     };
     auto ensure = [&](const Key& key, auto&& upload) -> Status {
-        used.push_back(key);
-        if (entries_.contains(key)) {
+        if (auto found = entries_.find(key); found != entries_.end()) {
             ++cacheHits_;
+            used.push_back(&found->second);
             return {};
         }
         ++cacheMisses_;
@@ -34,20 +40,22 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
         ++created_;
         return {};
     };
-    for (const auto& item : frame.items)
-        if (auto error = ensure({0, item.mesh.slot, item.mesh.generation, item.meshVersion}, [&] { return device_->upload(*item.data); })) {
+    for (std::size_t i = 0; i < frame.meshes.size(); ++i) {
+        auto handle = frame.meshes[i].first;
+        const auto& source = frame.meshSources[i];
+        if (auto error = ensure({0, handle.slot, handle.generation, source.version}, [&] { return device_->upload(*source.data); })) {
             rollback();
             return error;
         }
+    }
     for (const auto& [handle, data] : frame.textures)
         if (auto error = ensure({1, handle.slot, handle.generation, 1}, [&] { return device_->upload(*data); })) {
             rollback();
             return error;
         }
-    for (const auto& key : used) {
-        auto& entry = entries_.at(key);
-        entry.lastUsed = std::max(entry.lastUsed, frame.key.frame);
-    }
+    for (auto* entry : used) entry->lastUsed = std::max(entry->lastUsed, frame.key.frame);
+    duplicateMeshes_ += frame.items.size() - frame.meshes.size();
+    store_ = frame.store;
     inFlight_.insert(frame.key.frame);
     return {};
 }
@@ -63,6 +71,7 @@ std::uint64_t DeviceCache::object(TextureHandle texture) const {
 }
 
 void DeviceCache::complete(std::uint64_t frame, const Resources& resources) {
+    if (resources.id() != store_) return;
     inFlight_.erase(frame);
     for (auto it = entries_.begin(); it != entries_.end();) {
         const auto [kind, slot, generation, version] = it->first;
@@ -92,6 +101,6 @@ void DeviceCache::shutdown() {
 }
 
 DeviceStats DeviceCache::stats() const {
-    return {entries_.size(), inFlight_.size(), created_, destroyed_, cacheHits_, cacheMisses_};
+    return {entries_.size(), inFlight_.size(), created_, destroyed_, cacheHits_, cacheMisses_, duplicateMeshes_};
 }
 }

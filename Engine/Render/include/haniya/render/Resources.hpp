@@ -183,6 +183,7 @@ public:
     Stats stats() const;
     // Process-local cache stamp. Unique across stores, changes only on publication or release.
     std::uint64_t revision() const noexcept;
+    std::uint64_t id() const noexcept;
     const Limits& limits() const noexcept;
 
 private:

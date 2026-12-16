@@ -484,6 +484,44 @@ void viewports(Gpu& gpu) {
     gpu.complete(1, s.resources);
 }
 
+// Opposite cameras see the same two panes in reverse order, with the same frame pick ids.
+void blendedViewports(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    r::MaterialData glass;
+    glass.shader = "unlit";
+    glass.alpha = r::AlphaMode::Blend;
+    glass.doubleSided = true;
+    glass.baseColor = {1, 0, 0, .5f};
+    const auto red = s.place({0, 0, 1}, 3, s.material(glass, "red"));
+    glass.baseColor = {0, 0, 1, .5f};
+    // Its centre is farther from both eyes by radial distance, but nearer the right camera in Z.
+    const auto blue = s.place({6, 0, -1}, 16, s.material(glass, "blue"));
+    r::Lens lens;
+    lens.viewport = {0, 0, .5f, 1};
+    s.camera({0, 0, 8}, lens);
+    lens.viewport = {.5f, 0, .5f, 1};
+    lens.order = 1;
+    const auto back = s.camera({0, 0, -8}, lens);
+    ok(s.world.setTransform(back, Pose{{0, 0, -8}, haniya::base::axisAngle({0, 1, 0}, 3.14159265f), {1, 1, 1}}));
+
+    const auto frame = s.frame(1);
+    CHECK(frame->views.size() == 2 && frame->blendedBegin == 0 && frame->canvasBegin == 2);
+    const auto redId = pickOf(*frame, red), blueId = pickOf(*frame, blue);
+    CHECK(blueId == 1 && redId == 2);
+    gpu.draw(*frame, black());
+    const auto p = gpu.picture();
+    CHECK(is(p.at(W / 4, H / 2), 128, 0, 64));
+    CHECK(is(p.at(3 * W / 4, H / 2), 64, 0, 128));
+    gpu.drawIds(*frame);
+    const auto ids = gpu.idPicture();
+    CHECK(ids.id(W / 4, H / 2) == redId && ids.id(3 * W / 4, H / 2) == blueId);
+    CHECK(value(frame->pick(0, 0, 0, aspect / 2)).pick == redId);
+    CHECK(value(frame->pick(1, 0, 0, aspect / 2)).pick == blueId);
+    CHECK(frame->item(redId)->entity == red && frame->item(blueId)->entity == blue);
+    gpu.complete(1, s.resources);
+}
+
 // Blended surfaces draw after opaque ones without writing depth, so they mix with what is behind
 // and vanish behind nearer opaque surfaces. Textures use glTF orientation and are decoded from sRGB.
 void transparencyAndTextures(Gpu& gpu) {
@@ -669,6 +707,28 @@ void residentScene(Gpu& gpu) {
     const auto [rx, ry] = pixel(eye, -2.5f, 0);
     CHECK(gpu.idPicture().id(ax, ay) == pickOf(*fourth, added) && gpu.idPicture().id(rx, ry) == 0);
     gpu.complete(4, s.resources);
+
+    // Two ranges use the same slot. The second is wholly offscreen; its culling
+    // bounds must not overwrite the first on a subsequent colour/ID pass.
+    auto split = pane();
+    for (auto p : pane().positions) split.positions.push_back(p + r::Vec3{100, 0, 0});
+    split.uvs.clear();
+    split.indices.insert(split.indices.end(), {4, 5, 6, 4, 6, 7});
+    split.submeshes = {{0, 6, 0}, {6, 6, 0}};
+    const auto two = s.place(Pose{{0, 0, 1}}, red, s.mesh(std::move(split), "two ranges"));
+    r::FrameExtractor stream;
+    auto fifth = value(stream.extract(s.world, s.resources, 5));
+    CHECK(gpu.draw(*fifth, black()).uploadedInstances == 2);
+    auto sixth = value(stream.extract(s.world, s.resources, 6));
+    const auto still = gpu.drawIds(*sixth);
+    CHECK(still.uploadedInstances == 0 && still.rebuiltInstances == 0);
+    CHECK(gpu.idPicture().id(W / 2, H / 2) == pickOf(*sixth, two));
+    ok(s.world.setTransform(two, Pose{{0, 0, 2}}));
+    auto seventh = value(stream.extract(s.world, s.resources, 7));
+    const auto moved = gpu.draw(*seventh, black());
+    CHECK(moved.uploadedInstances == 2 && moved.rebuiltInstances == 2);
+    CHECK(gpu.drawIds(*fifth).uploadedInstances == 2); // A non-successor requires reconciliation.
+    gpu.complete(7, s.resources);
 }
 
 // Instances outside the frustum are culled on the GPU; instances crossing its edges, behind
@@ -1235,6 +1295,7 @@ int main(int argc, char** argv) try {
             effects(gpu);
             canvas(gpu);
             viewports(gpu);
+            blendedViewports(gpu);
             transparencyAndTextures(gpu);
             mirrored(gpu);
             doubleSided(gpu);

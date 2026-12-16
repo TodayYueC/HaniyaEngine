@@ -75,11 +75,20 @@ struct Hit {
 
 struct Frame {
     FrameKey key;
+    // Process-local identities, not replay or picking ids. A nonzero changesFrom names
+    // the exact snapshot whose ordered instance slots changed only at changedItems.
+    std::uint64_t store{}, snapshot{}, changesFrom{};
+    std::vector<std::uint32_t> changedItems;
     std::vector<ViewItem> views;  // In entity slot order.
     std::vector<LightItem> lights;
     std::vector<std::pair<MaterialHandle, MaterialData>> materials;
     std::vector<std::string> materialNames;  // Parallel to materials.
     std::vector<std::pair<MeshHandle, std::string>> meshes;  // Names at extraction time.
+    struct MeshSource {
+        std::uint64_t version;
+        std::shared_ptr<const MeshData> data;
+    };
+    std::vector<MeshSource> meshSources;  // Parallel to meshes, one entry per live version.
     // Textures used by the frame's materials, kept alive with the frame.
     std::vector<std::pair<TextureHandle, std::shared_ptr<const TextureData>>> textures;
     // Opaque and masked 3D items first, grouped by batch; blended 3D items back to front from

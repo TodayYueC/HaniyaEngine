@@ -19,8 +19,8 @@ public:
 
 struct DeviceStats {
     std::size_t live{}, inFlight{}, created{}, destroyed{};
-    // Lifetime prepare lookups (per draw item and listed texture), including failed uploads.
-    std::size_t cacheHits{}, cacheMisses{};
+    // Lifetime prepare lookups per unique resource version, including failed uploads.
+    std::size_t cacheHits{}, cacheMisses{}, duplicateMeshes{};
 };
 
 class DeviceCache {
@@ -56,6 +56,8 @@ private:
     std::set<std::uint64_t> inFlight_;
     std::size_t created_{}, destroyed_{};
     std::size_t cacheHits_{}, cacheMisses_{};
+    std::size_t duplicateMeshes_{};
+    std::uint64_t store_{};
     bool closed_{};
 };
 }

@@ -1,5 +1,6 @@
 #include <haniya/render/Frame.hpp>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -269,9 +270,11 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         item.castShadows = source->castShadows;
         item.pickable = source->pickable;
         item.pick = item.pickable ? std::uint32_t(frame.items.size()) : 0;
+        frame.changedItems.push_back(std::uint32_t(frame.items.size() - 1));
         ++rebuilt;
     }
     frame.meshes = old.meshes;
+    frame.meshSources = old.meshSources;
     if (!materialsChanged) {
         frame.materials = old.materials;
         frame.materialNames = old.materialNames;
@@ -321,6 +324,11 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         stats->sortMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     }
     if (materialsChanged || opacityChanged) assignPicksAndBatches(frame);
+    if (!canvasChanged && !materialsChanged && !opacityChanged &&
+        (!blendChanged || frame.blendedBegin == frame.canvasBegin))
+        frame.changesFrom = old.snapshot;
+    else
+        frame.changedItems.clear();
     return true;
 }
 
@@ -339,6 +347,9 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
     world.updateTransforms();
     if (stats) stats->transformsMs = elapsedMs(transformsStart);
     auto frame = std::make_shared<Frame>();
+    static std::atomic<std::uint64_t> sequence{1};
+    frame->snapshot = sequence.fetch_add(1, std::memory_order_relaxed);
+    frame->store = resources.id();
     frame->key = {world.id(), frameNumber, 0};
     auto affine = [&](EntityHandle h) -> std::optional<Affine> {
         auto m = world.worldTransform(h);
@@ -374,6 +385,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
         if (refreshItems(*frame, *old, world, resources, stats))
             return std::shared_ptr<const Frame>(std::move(frame));
         frame->items.clear();
+        frame->changedItems.clear();
     }
     ResourceIndices materialIndex, meshIndex;
     std::vector<DrawItem> opaque, blended, canvas;
@@ -396,7 +408,10 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
         auto data = resources.share(instance.mesh);
         const auto meshKey = std::pair{instance.mesh.slot, instance.mesh.generation};
         auto [meshIt, newMesh] = meshIndex.try_emplace(meshKey, std::uint32_t(frame->meshes.size()));
-        if (newMesh) frame->meshes.emplace_back(instance.mesh, resources.name(instance.mesh));
+        if (newMesh) {
+            frame->meshes.emplace_back(instance.mesh, resources.name(instance.mesh));
+            frame->meshSources.push_back({resources.version(instance.mesh), data});
+        }
         const auto bounds = resources.rangeBounds(instance.mesh);
         for (std::size_t part = 0; part < bounds.size(); ++part) {
             const auto range = data->submeshes.empty() ? Submesh{0, std::uint32_t(data->indices.size()), 0} : data->submeshes[part];

@@ -1,4 +1,5 @@
 #include "FrameRenderer.hpp"
+#include <haniya/render/ViewOrder.hpp>
 #include "raylib.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -624,21 +625,28 @@ struct Renderer::Impl {
                 group.clear();
                 return status;
             };
-            for (std::uint32_t i = begin; i < end; ++i) {
+            auto drawItem = [&](std::uint32_t i) -> Status {
                 const auto& item = frame.items[i];
-                if (!visible(item, view, ids)) continue;
+                if (!visible(item, view, ids)) return {};
                 const bool blended = i >= frame.blendedBegin;
                 const bool same = !group.empty() && (canvas || !blended) && group.back()->materialIndex == item.materialIndex &&
                                   group.back()->mesh == item.mesh && group.back()->meshVersion == item.meshVersion &&
                                   group.back()->first == item.first && group.back()->count == item.count;
                 if (!group.empty() && !same)
-                    if (auto error = flush()) return restore(error);
+                    if (auto error = flush()) return error;
                 // Blended surfaces test depth but do not write it, after every opaque surface.
                 if (blended && !ids && !canvas) rlDisableDepthMask();
                 group.push_back(&item);
-                if (blended && !canvas)
-                    if (auto error = flush()) return restore(error);
-            }
+                if (blended && !canvas) return flush();
+                return {};
+            };
+            const bool reorder = !canvas && render::needsBlendOrder(frame, view);
+            const auto directEnd = reorder ? frame.blendedBegin : end;
+            for (std::uint32_t i = begin; i < directEnd; ++i)
+                if (auto error = drawItem(i)) return restore(error);
+            if (reorder)
+                for (auto entry : render::blendOrderForView(frame, view))
+                    if (auto error = drawItem(entry.index)) return restore(error);
             if (auto error = flush()) return restore(error);
             rlEnableDepthMask();
         }

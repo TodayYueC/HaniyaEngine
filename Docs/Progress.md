@@ -6,7 +6,9 @@
 
 按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，G01、G02、G03 已完成，G04 测量完成，性能未达标，暂缓 G05。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
-- **阶段 G 进行中**：[G04-P1](StageG.md) 新增 `FrameExtractor`，静态记录按身份复用，增量刷新变换、样式、材质引用及顺序。资源发布、网格拓扑或成员变化保守回全量，旧帧保留。下一步 P2 唯一资源准备、常驻槽及 2D。回退点 `0fec771`。
+- **阶段 G 进行中**：[G04-P2](StageG.md) 按唯一资源版本准备，缓存绑定资源库；常驻槽区分世界、实体代次和子网格范围。仅对连续快照应用变化集，跳帧和旧帧重新核对。次视口独立排序透明项，保留拾取 ID。下一步复用视图批次、合并字形和局部上传。回退点 `94c1dc6`。
+  - `build-gd1-base` 12/12，Vulkan Renderer、Stage3DemoVulkan 和 GL FrameRender、Stage3Demo 通过。`build-gp2-slots` 两设备四场景固定序列各一轮，8 张起点图与 P0 逐字节一致。S3 总 P99 为 RTX 13.41 / AMD 19.66 ms，RTX 常驻更新中位数 0.042 ms。S4 两设备仍有卡顿，不能据单轮切换默认。
+- **G04-P1** 新增 `FrameExtractor`，静态记录按身份复用，增量刷新变换、样式、材质引用及顺序。资源发布、网格拓扑或成员变化保守回全量，旧帧保留。回退点 `0fec771`。
   - `build-gd1-base` Release 12/12，`IncrementalFrame` 对照静止、只移相机、500 移动、全变、写指针、重排、换父、销毁复用、资源回滚、跨世界与旧帧拾取。两设备四场景 `build-gp1-probe` 起点颜色与 `build-gp0-fixed` 逐字节相同。RTX 单轮 S3 同一程序 `Tools/RenderTrials.py ... --fixed --scenes 3 --backends 1 --repeats 1` 有无 `--full-extraction` 对照，`build-gp1-{full,fast}` 提取中位数 29.06 → 8.24 ms，中位重建 104756 → 500，总帧中位数 56.80 → 38.72 ms，仍超标。
 - **G04-P0** 新增[分项测量、采集与重算](Contracts/RenderBenchmark.md)。`build-gp0-probe` 固定 120 帧单轮诊断，RTX 4070 SUPER 的 S3 总 P99 62.57 ms，GPU 1.29 ms，提取 35.80 ms（排序 17.74 ms），常驻更新 14.99 ms。每帧 104756 条实例，测量线程最多 109047 次 C++ 分配。`build-gp0-fixed` 另存三轮共 36 组固定相位和 timings.json，不替代墙钟验收。回退点 `dc98515`。
 - **G04-D6** 新增[产品开关与构建入口](Contracts/Dependencies.md)，保留旧默认。Vulkan Player、编辑器、像素观察和发行闭包尚未接入；配置明确拒绝不支持的组合。回退点 `06b29f8`。

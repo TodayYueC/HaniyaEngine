@@ -200,7 +200,8 @@ Status computeNormals(MeshData& m) {
 }
 
 struct Resources::Impl {
-    std::uint64_t revision = nextRevision();
+    const std::uint64_t id = nextRevision();
+    std::uint64_t revision = id;
     Limits limits;
     Store<MeshData> meshes;
     Store<TextureData> textures;
@@ -276,6 +277,7 @@ struct Resources::Impl {
 Resources::Resources(Limits limits) : impl_(std::make_unique<Impl>()) { impl_->limits = limits; }
 Resources::~Resources() = default;
 std::uint64_t Resources::revision() const noexcept { return impl_->revision; }
+std::uint64_t Resources::id() const noexcept { return impl_->id; }
 const Limits& Resources::limits() const noexcept { return impl_->limits; }
 
 Resources::Transaction::Transaction(Resources& owner) : owner_(&owner), id_(++owner.impl_->transactions) {}
