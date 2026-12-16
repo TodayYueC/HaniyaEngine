@@ -4,8 +4,14 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成，阶段 4 进行中，**下一项为 C02**。
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，**下一项为 G01**。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
+- **渲染方向修正（文档，2026-12-16）** [D-003](Decisions/D-003-ModernRendering.md) 取代 D-002 的“保留 raylib”结论：
+  - **架构。** 自有薄 RHI `haniya_gpu`，Vulkan 1.3+ 为主力后端，平台层改用 SDL3，着色器统一用 Slang。OpenGL 退为构建期可剔除、需要显式开启的兼容渲染器。
+  - **raylib 拆解。** 窗口与输入改用 SDL3；图像、音频和字体改为直接使用 stb、miniaudio 等；模型改用 fastgltf。
+  - **计划。** 执行手册插入阶段 G（G01–G05），C02 移到 G05 之后，并改用成熟库。A01、A11、Roadmap、Development 和 Pipeline 契约已同步修改。
+  - **实测设备。** 本机 RTX 4070 SUPER 支持 Vulkan 1.4.351，同机 Intel 核显支持 Vulkan 1.3.293，作为高低两档实测设备。
+  - **尚未做。** 本条只改了文档，还没有代码和性能数据。Vulkan 主力地位的最终确认取决于 G04 的实测。
 - **C01 已通过 Windows 本地验证** [导入器接口与依赖读取](Contracts/Assets.md)新增基础构建模块 `haniya_assets`，不含窗口、设备或第三方库。所有输入经带根目录的读取器访问：越界、链接、只差大小写的拼写都会被拒绝，并记录实际读取与查找过的路径。导入器只接收字节并列出引用和子资源。内置 v1 场景、glTF、GLB、OBJ、MTL、图像与音频签名、Lua、GLSL 和缓冲区。`<文件>.meta` 保存稳定资产 ID、导入设置和子资源 ID，重新扫描时保留已有 ID 并报告增删。依赖读取器一次给出全部错误，每条都指向引用方的文件与字段，并提供正向、反向索引及传递闭包。资产检查、模板复制和 `assetpack` 现在共用同一结果，导出清单升为格式 2 并记录依赖表，由独立的 Python 读取器复核。`haniya_assets` 命令行工具无设备列出引用。Windows 上大小写不符原本会被静默接受，Audio 测试据此修正。完整构建（开启图形测试）54/54，基础构建 10/10；WSL GCC 12 基础构建 10/10、GameAPI 通过，且无警告。F03 用例全部通过。
 - **阶段 3 退出演示 已通过 Windows 本地验证** 两个游戏只由工程文件组成，由不含游戏代码的宿主运行。`Samples/Games/Street` 有一个 Lua 模块和一个 GLSL 着色器：生成带车道线的路面，四个信号灯循环变色，十二段导引线每步摆动，`glow` 动作把信号灯切到自定义着色器。`Samples/Games/Transit` 是纯 2D 线路：全部实例都在画布上，由正交相机观看。运行中修改线路并热重载，列车保留所在段和进度，改走新线路。两者都完成以下验证：
   - 录制，暂停，在帧上拾取对象，经 `core.Origin` 查到生成它的模块、系统和脚本行；
