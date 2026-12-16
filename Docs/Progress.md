@@ -1,8 +1,11 @@
 # HaniyaEngine 当前进度
 
-更新于 2026-12-16。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
+更新于 2026-12-17。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
 
 ## 重构起点与本地验证
+
+- **阶段 G · 仍待异机验收**。截至 `11d003c`，Windows UHD 770 和 RTX 4070 SUPER 共 130,734 帧、24 轮全功能预算通过。分离法线流后 UHD 的 S2 全功能 GPU P50 从 18.34 降至 15.26 ms。RTX 共同画质 12 个采样点颜色、ID、来源零错配。见[最终测量和硬件复现](Contracts/RenderBenchmark.md)。
+- **退出与回退**。[固定巡游](StageG.md)完成改灯、站名修改、Slang 第 2 行错误定位、保留最后有效画面、修复、保存、重开与独立包回放。Windows 两套独立 Valley 包按 GL → Vulkan → GL 均在第 293 tick 获胜。Windows 77/77、73/73，[Native 12/12](https://github.com/TodayYueC/HaniyaEngine/actions/runs/49787922795)，其中 Ubuntu llvmpipe 已运行独立包。Intel GL、AMD S2 复选和原生 Linux 硬件仍未证实，保留现有默认值。
 
 - **P6 · Windows UHD 770**。按需读取阴影级联，缩小默认上传环，四场景 17,430 帧、12 轮全部通过预算。S1 GPU P99 从约 30.7 降到 11.6 ms，S2 设备本地峰值从 460.05 降到 444.05 MiB。修正 GL 的透明混合、不透明写入及背景量化，RTX 共同子集 S2 起点仍有 91 个拾取 ID 不同。详见[数据和复现](Contracts/RenderBenchmark.md)。Intel GL、AMD 的 S2 同画质复选、原生 Linux 硬件与完整退出演示仍缺证据，G05-F 暂不切换。
 
