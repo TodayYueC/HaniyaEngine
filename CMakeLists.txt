@@ -151,6 +151,15 @@ if(HANIYA_RENDER_OPENGL)
   include(cmake/Legacy.cmake)
 endif()
 
+if(HANIYA_RENDER_VULKAN AND HANIYA_RENDER_OPENGL)
+  add_executable(RenderTrial EXCLUDE_FROM_ALL Tests/Trials/RenderTrial.cpp)
+  target_link_libraries(RenderTrial PRIVATE raylib haniya_renderer haniya_text haniya_graphics haniya_framerender)
+  target_compile_definitions(RenderTrial PRIVATE
+    "HANIYA_FONT_SANS=\"${HANIYA_FONT_SANS}\""
+    "HANIYA_SAMPLES=\"${PROJECT_SOURCE_DIR}/Samples\"")
+  haniya_slang_runtime(RenderTrial)
+endif()
+
 if(BUILD_TESTING)
   # R04: the v1 example module on the new world.
   add_library(haniya_v1game STATIC Compatibility/V1/Game.cpp)

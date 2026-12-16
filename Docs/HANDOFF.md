@@ -1,9 +1,9 @@
 # HaniyaEngine 交接 · 2026-12-16
 
-main 从 12fc895 接手。G03 的 D-005 文字模块及测试已补齐，资源事务成功才发布标签缓存。Windows Release 61/61 通过，双 GPU 拾取验证和 Editor 临时安装通过。build-doc-audit 启用双后端和 Vulkan 同步校验。Docs/Need.md 为接手时已有的未跟踪需求，单独保留。
+main。G03 文字与兼容性修复已交付。GitHub Native #49737916336 四项通过，Ubuntu 61/61。Linux CI 使用 mesa-vulkan-drivers；后处理同像素直接读取，偏移保持线性过滤。
 
-复测用 cmake --build build-doc-audit --config Release 和 ctest --test-dir build-doc-audit -C Release -j 4 --output-on-failure。文字仍限单页图集，新增字形整图重传。
+**G04 已完成测量，暂缓 G05。** [完整报告与复测命令](Contracts/RenderBenchmark.md)。Windows Release 主采样 36 组、21,846 帧，另有两块 GPU 各 4 个场景 × 3 轮阶段时间戳。引擎改动包括网格版本范围缓存、GL 相邻画布合批及距离场文字、可选 GPU 阶段计时和绘制统计。双后端 build-doc-audit 61/61，关闭 OpenGL 的 build-vk 37/37。复测使用 cmake --build <目录> --config Release 和 ctest --test-dir <目录> -C Release -j 4 --output-on-failure。
 
-GitHub Native #49734630445 在 Ubuntu 的 Window 初始化缺少 VK_KHR_surface，另四个 Vulkan 测试跳过。工作流增加 mesa-vulkan-drivers，保留窗口和呈现断言。#49736929069 的 Window 已通过，llvmpipe 双反色逐字节比较失败。后处理改用片元坐标直接读取同像素，保留偏移时的线性采样及原断言，新增半像素测试。
+本机 build-doc-audit 下 niagara 是 Bistro 数据源，scene 是预处理结果，g04-full 与 g04-pack 是原始数据，g04-measurements.zip 为数值归档。g04-py 为 FLIP 库，复测设置 PYTHONPATH 指向它。bistro 是试验过的 AVIF 转换，几何偏移不匹配，勿用于正式测量。资产和生成文件不提交。Docs/Need.md 为接手时已有未跟踪需求，保留原状。C02 在 stash 中，含 Engine/Import 未跟踪文件，使用 git stash show -u 检查，G05 后恢复。
 
-G04 已开始。见 Docs/Contracts/RenderBenchmark.md，原始数据在 build-doc-audit/g04-01，复测使用新目录。下一步从 Street 构建 S1，记录 OpenGL 可比范围与基线，分离帧提取和渲染录制。G05 后恢复 C02，stash 中有未跟踪的 Engine/Import 文件，检查时使用 git stash show -u。不要提前应用。
+下一步先解决 S3 提取和录制，再看核显 S1 片元开销和 S4 同步重载。回到 D-003 比较候选与同画质基线，保持原预算和 3 轮测法。未测原生 Linux 性能、Intel GL、动态 2D 光照和无 GL 发行包。G05 仍未获性能数据支持。
