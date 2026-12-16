@@ -73,7 +73,10 @@ struct Options {
 };
 
 struct Stats {
+    // Indirect draws recorded, and instances sent to GPU culling (after layer filtering).
     std::size_t drawCalls{}, instances{};
+    // Instance records copied into the resident scene; zero when nothing moved or changed.
+    std::size_t uploadedInstances{};
     // Material shaders drawn with the standard material because they are not compiled. The picture
     // stays complete; callers show these names.
     std::vector<std::string> fallbacks;
@@ -85,6 +88,8 @@ public:
     ~Renderer();
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
+    // Lists recorded by one renderer must be submitted in the order they were recorded: each
+    // carries the scene changes since the previous one.
     // Records the colour image of the frame into a graphics list. 8-bit UNORM targets receive
     // gamma-encoded colour; sRGB and float targets receive linear colour. The frame must have been
     // prepared in the cache and stay alive until the list is submitted. On an error nothing usable

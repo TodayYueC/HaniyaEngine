@@ -193,8 +193,29 @@ rr::Options black() {
     return o;
 }
 
-// Every interior pixel of the ID image names what the CPU picks there; edge pixels may differ
-// by rasterization rules. Occlusion and non-pickable instances are reported the same way.
+// Compares every interior pixel of the ID image with the CPU pick at its centre; edge pixels may
+// differ by rasterization rules. Returns hit and empty pixel counts; throws on a disagreement.
+std::pair<int, int> agree(const r::Frame& frame, const Picture& ids) {
+    int hits = 0, misses = 0, errors = 0;
+    for (std::uint32_t y = 1; y < H - 1; y += 2)
+        for (std::uint32_t x = 1; x < W - 1; x += 2) {
+            const auto id = ids.id(x, y);
+            if (ids.id(x - 1, y) != id || ids.id(x + 1, y) != id || ids.id(x, y - 1) != id || ids.id(x, y + 1) != id)
+                continue;
+            const auto [nx, ny] = ndc(x, y);
+            const auto cpu = frame.pick(0, nx, ny, aspect);
+            const auto expected = std::holds_alternative<r::Hit>(cpu) ? std::get<r::Hit>(cpu).pick : 0u;
+            if (expected != id)
+                ++errors;
+            (id ? hits : misses)++;
+        }
+    if (errors)
+        throw std::runtime_error("GPU and CPU picking disagree on " + std::to_string(errors) + " pixels");
+    return {hits, misses};
+}
+
+// Every interior pixel of the ID image names what the CPU picks there. Occlusion and
+// non-pickable instances are reported the same way.
 void pickAgreement(Gpu& gpu) {
     gpu.fresh();
     Scene s;
@@ -212,21 +233,7 @@ void pickAgreement(Gpu& gpu) {
     auto frame = s.frame(1);
     gpu.drawIds(*frame);
     const auto ids = gpu.idPicture();
-    int hits = 0, misses = 0, errors = 0;
-    for (std::uint32_t y = 1; y < H - 1; y += 2)
-        for (std::uint32_t x = 1; x < W - 1; x += 2) {
-            const auto id = ids.id(x, y);
-            if (ids.id(x - 1, y) != id || ids.id(x + 1, y) != id || ids.id(x, y - 1) != id || ids.id(x, y + 1) != id)
-                continue;
-            const auto [nx, ny] = ndc(x, y);
-            const auto cpu = frame->pick(0, nx, ny, aspect);
-            const auto expected = std::holds_alternative<r::Hit>(cpu) ? std::get<r::Hit>(cpu).pick : 0u;
-            if (expected != id)
-                ++errors;
-            (id ? hits : misses)++;
-        }
-    if (errors)
-        throw std::runtime_error("GPU and CPU picking disagree on " + std::to_string(errors) + " pixels");
+    const auto [hits, misses] = agree(*frame, ids);
     CHECK(hits > 150 && misses > 400);
     const auto [ox, oy] = pixel(eye, 3.2f, 3.2f, 1);
     CHECK(ids.id(ox, oy) == pickOf(*frame, front));
@@ -556,6 +563,87 @@ void missingAttributesAndMask(Gpu& gpu) {
     gpu.complete(1, s.resources);
 }
 
+// The resident scene copies only what changed: nothing for a still frame or a second pass, one
+// record for a moved or added instance, and freed slots are reused.
+void residentScene(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const auto red = s.flat({1, 0, 0, 1}, "red");
+    std::vector<r::EntityHandle> panes;
+    for (int i = 0; i < 6; ++i)
+        panes.push_back(s.place({float(i) - 2.5f, 0, 0}, .8f, red));
+    const r::Vec3 eye{0, 0, 8};
+    s.camera(eye);
+    auto first = s.frame(1);
+    CHECK(gpu.draw(*first, black()).uploadedInstances == 6);
+    CHECK(gpu.draw(*first, black()).uploadedInstances == 0);
+    CHECK(gpu.drawIds(*first).uploadedInstances == 0);
+    gpu.complete(1, s.resources);
+    ok(s.world.setTransform(panes[2], Pose{{-.5f, 2, 0}, {}, {.8f, .8f, .8f}}));
+    auto second = s.frame(2);
+    CHECK(gpu.draw(*second, black()).uploadedInstances == 1);
+    const auto [mx, my] = pixel(eye, -.5f, 2);
+    const auto [ox, oy] = pixel(eye, -.5f, 0);
+    CHECK(is(gpu.picture().at(mx, my), 255, 0, 0) && is(gpu.picture().at(ox, oy), 0, 0, 0));
+    gpu.complete(2, s.resources);
+    ok(s.world.destroy(panes[0]));
+    auto third = s.frame(3);
+    CHECK(gpu.draw(*third, black()).uploadedInstances == 0);  // a removed instance copies nothing
+    const auto added = s.place({0, -2, 0}, .8f, red);
+    auto fourth = s.frame(4);
+    CHECK(gpu.draw(*fourth, black()).uploadedInstances == 1);  // takes the freed slot
+    gpu.drawIds(*fourth);
+    const auto [ax, ay] = pixel(eye, 0, -2);
+    const auto [rx, ry] = pixel(eye, -2.5f, 0);
+    CHECK(gpu.idPicture().id(ax, ay) == pickOf(*fourth, added) && gpu.idPicture().id(rx, ry) == 0);
+    gpu.complete(4, s.resources);
+}
+
+// Instances outside the frustum are culled on the GPU; instances crossing its edges, behind
+// nearer ones or in a second view are kept. Picking still agrees with the CPU everywhere.
+void culling(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const auto red = s.flat({1, 0, 0, 1}, "red", ""), green = s.flat({0, 1, 0, 1}, "green", "");
+    for (int row = -12; row <= 12; ++row)
+        for (int column = -16; column <= 16; ++column)
+            s.place({column * 1.1f, row * 1.1f, 0}, 1, (row + column) % 2 ? red : green);
+    s.place({0, 0, 20}, 1, red);  // behind the camera
+    s.light();
+    const r::Vec3 eye{.3f, .2f, 9};
+    s.camera(eye);
+    auto frame = s.frame(1);
+    const auto stats = gpu.drawIds(*frame);
+    CHECK(stats.instances == 826 && stats.drawCalls == 2);
+    const auto [hits, misses] = agree(*frame, gpu.idPicture());
+    CHECK(hits > 2000);
+    // Panes crossing the edge of the view are drawn: the border is mostly covered, and its corner
+    // pixels agree with the CPU too.
+    const auto ids = gpu.idPicture();
+    int gpuBorder = 0, cpuBorder = 0;
+    auto count = [&](std::uint32_t x, std::uint32_t y) {
+        const auto [nx, ny] = ndc(x, y);
+        gpuBorder += ids.id(x, y) != 0;
+        cpuBorder += std::holds_alternative<r::Hit>(frame->pick(0, nx, ny, aspect));
+    };
+    for (std::uint32_t x = 0; x < W; ++x) {
+        count(x, 0);
+        count(x, H - 1);
+    }
+    for (std::uint32_t y = 1; y + 1 < H; ++y) {
+        count(0, y);
+        count(W - 1, y);
+    }
+    CHECK(cpuBorder > 200 && std::abs(gpuBorder - cpuBorder) <= 12);  // rasterization differs only at pane edges
+    for (auto [x, y] : {std::pair{0u, 0u}, std::pair{W - 1, 0u}, std::pair{0u, H - 1}, std::pair{W - 1, H - 1}}) {
+        const auto [nx, ny] = ndc(x, y);
+        const auto cpu = frame->pick(0, nx, ny, aspect);
+        CHECK(ids.id(x, y) == (std::holds_alternative<r::Hit>(cpu) ? std::get<r::Hit>(cpu).pick : 0u));
+    }
+    gpu.complete(1, s.resources);
+    std::cout << "  culling: " << hits << " hit and " << misses << " empty pixels match the CPU with 826 candidates\n";
+}
+
 // Wrong targets and unprepared frames are rejected before anything is recorded.
 void rejections(Gpu& gpu) {
     gpu.fresh();
@@ -670,6 +758,8 @@ int main(int argc, char** argv) try {
             mirrored(gpu);
             doubleSided(gpu);
             missingAttributesAndMask(gpu);
+            residentScene(gpu);
+            culling(gpu);
             rejections(gpu);
             throughput(gpu);
             release(gpu);

@@ -14,8 +14,8 @@ struct Constants {
     float4 viewRow0, viewRow1, viewRow2, viewRow3;
     float4 eye;          // xyz camera position
     uint frame;          // frame buffer: header and lights
-    uint instances;      // instance buffer
-    uint instanceBase;   // first instance of this draw
+    uint instances;      // resident instance buffer, by slot
+    uint visible;        // this view's visible records (slot, pick); indexed by the instance index
     uint vertices;       // mesh buffer
     uint vertexBase;     // byte offset of the vertices in the mesh buffer
     uint materials;      // material buffer
@@ -30,7 +30,8 @@ struct InstanceData {
     float4 normal0, normal1, normal2;  // inverse-transpose rows
     float4 tint;
     float4 params;
-    uint pick; uint pad0, pad1, pad2;
+    uint pad0, pad1, pad2, pad3;
+    float4 low, high;  // world bounds
 };
 struct MaterialData {
     float4 baseColor;
@@ -142,11 +143,17 @@ float4 project(float3 world) {
     return float4(dot(pc.viewRow0, w), dot(pc.viewRow1, w), dot(pc.viewRow2, w), dot(pc.viewRow3, w));
 }
 
+// The indirect draw's first instance points into the visible list, so the Vulkan instance index
+// (which includes it) addresses the slot directly.
+InstanceData instanceAt(uint instance) {
+    uint slot = buffers[pc.visible].Load(instance * 8);
+    return buffers[pc.instances].Load<InstanceData>(slot * 176);
+}
+
 [shader("vertex")]
-VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
+VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID) {
     VertexData v = buffers[pc.vertices].Load<VertexData>(pc.vertexBase + vertex * 48);
-    uint index = pc.instanceBase + instance;
-    InstanceData t = buffers[pc.instances].Load<InstanceData>(index * 144);
+    InstanceData t = instanceAt(instance);
     float4 p = float4(v.position, 1.0);
     float3 world = float3(dot(t.row0, p), dot(t.row1, p), dot(t.row2, p));
     VertexOut o;
@@ -160,15 +167,15 @@ VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
 }
 
 [shader("vertex")]
-IdVertexOut idVertexMain(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
+IdVertexOut idVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID) {
     VertexData v = buffers[pc.vertices].Load<VertexData>(pc.vertexBase + vertex * 48);
-    InstanceData t = buffers[pc.instances].Load<InstanceData>((pc.instanceBase + instance) * 144);
+    InstanceData t = instanceAt(instance);
     float4 p = float4(v.position, 1.0);
     IdVertexOut o;
     o.position = project(float3(dot(t.row0, p), dot(t.row1, p), dot(t.row2, p)));
     o.uv = v.uv;
     o.color = v.color * t.tint;
-    o.pick = t.pick;
+    o.pick = buffers[pc.visible].Load(instance * 8 + 4);  // picks are per frame, not resident
     return o;
 }
 
@@ -212,6 +219,90 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
 uint idMain(IdVertexOut i) : SV_Target {
     albedoOf(buffers[pc.materials].Load<MaterialData>(pc.material * 80), i.uv, i.color);
     return i.pick;
+}
+)";
+
+// GPU culling, in three dispatches per view with barriers between them:
+// flagMain   tests each record's bounds against the frustum and prefix-sums the flags per block;
+// scanMain   turns block totals into block offsets (one thread; blocks are 256 records);
+// scatterMain writes visible slots in record order and one indirect draw per batch.
+// Records are (slot, pick) pairs. Scratch holds, per record, (exclusive count in block << 1) | visible, then one value per block,
+// then the total. The order of visible instances never depends on thread timing.
+constexpr const char* culling = R"(
+[[vk::binding(2, 0)]] RWByteAddressBuffer buffers[];
+struct CullConstants {
+    uint cull, view, records, instances, scratch, visible, args, batches, count, batchCount, pad0, pad1;
+};
+[[vk::push_constant]] ConstantBuffer<CullConstants> pc;
+groupshared uint sums[256];
+
+bool inside(uint slot) {
+    float3 low = asfloat(buffers[pc.instances].Load3(slot * 176 + 144));
+    float3 high = asfloat(buffers[pc.instances].Load3(slot * 176 + 160));
+    for (uint p = 0; p < 6; ++p) {
+        float4 plane = asfloat(buffers[pc.cull].Load4(pc.view * 96 + p * 16));
+        float3 corner = float3(plane.x >= 0 ? high.x : low.x, plane.y >= 0 ? high.y : low.y, plane.z >= 0 ? high.z : low.z);
+        if (dot(plane.xyz, corner) + plane.w < 0)
+            return false;
+    }
+    return true;
+}
+
+uint blocks() { return (pc.count + 255) / 256; }
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void flagMain(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID) {
+    uint i = id.x;
+    uint flag = 0;
+    if (i < pc.count && inside(buffers[pc.records].Load(i * 8)))
+        flag = 1;
+    sums[local.x] = flag;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint step = 1; step < 256; step <<= 1) {
+        uint add = local.x >= step ? sums[local.x - step] : 0;
+        GroupMemoryBarrierWithGroupSync();
+        sums[local.x] += add;
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (i < pc.count)
+        buffers[pc.scratch].Store(i * 4, ((sums[local.x] - flag) << 1) | flag);
+    if (local.x == 255)
+        buffers[pc.scratch].Store((pc.count + group.x) * 4, sums[255]);
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void scanMain() {
+    uint total = 0;
+    for (uint b = 0; b < blocks(); ++b) {
+        uint at = (pc.count + b) * 4;
+        uint sum = buffers[pc.scratch].Load(at);
+        buffers[pc.scratch].Store(at, total);
+        total += sum;
+    }
+    buffers[pc.scratch].Store((pc.count + blocks()) * 4, total);
+}
+
+// Visible records before record k.
+uint offsetOf(uint k) {
+    if (k >= pc.count)
+        return buffers[pc.scratch].Load((pc.count + blocks()) * 4);
+    return buffers[pc.scratch].Load((pc.count + k / 256) * 4) + (buffers[pc.scratch].Load(k * 4) >> 1);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void scatterMain(uint3 id : SV_DispatchThreadID) {
+    uint i = id.x;
+    if (i < pc.count && (buffers[pc.scratch].Load(i * 4) & 1) != 0)
+        buffers[pc.visible].Store2(offsetOf(i) * 8, buffers[pc.records].Load2(i * 8));
+    if (i < pc.batchCount) {
+        uint4 b = buffers[pc.batches].Load4(i * 16);
+        uint first = offsetOf(b.x);
+        buffers[pc.args].Store4(i * 20, uint4(b.z, offsetOf(b.y) - first, b.w, 0));
+        buffers[pc.args].Store(i * 20 + 16, first);
+    }
 }
 )";
 }

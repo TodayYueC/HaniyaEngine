@@ -25,7 +25,8 @@ struct Instance {
     float normals[3][4];
     float tint[4];
     float params[4];
-    std::uint32_t pick, pad[3];
+    std::uint32_t pad[4];
+    float low[4], high[4];  // world bounds, for culling
 };
 struct MaterialGpu {
     float baseColor[4];
@@ -44,9 +45,17 @@ struct LightGpu {
 struct Constants {
     float view[4][4];
     float eye[4];
-    std::uint32_t frame, instances, instanceBase, vertices, vertexBase, materials, material, pad;
+    std::uint32_t frame, instances, visible, vertices, vertexBase, materials, material, pad;
 };
-static_assert(sizeof(Vertex) == 48 && sizeof(Instance) == 144 && sizeof(MaterialGpu) == 80);
+// One culled draw: records [first, end) of a view, drawn with one mesh range.
+struct BatchGpu {
+    std::uint32_t first, end, indexCount, firstIndex;
+};
+struct CullConstants {
+    std::uint32_t cull, view, records, instances, scratch, visible, args, batches, count, batchCount, pad0, pad1;
+};
+constexpr std::uint32_t cullGroup = 256;
+static_assert(sizeof(Vertex) == 48 && sizeof(Instance) == 176 && sizeof(MaterialGpu) == 80);
 static_assert(sizeof(Header) == 32 && sizeof(LightGpu) == 64 && sizeof(Constants) == 112);
 
 constexpr std::uint32_t noTexture = 0xffffffffu;
@@ -224,6 +233,7 @@ struct Materials::Impl {
     };
     gpu::ShaderCompiler* compiler{};
     std::map<std::string, Entry, std::less<>> entries;  // "" is the standard material
+    gpu::CompiledShader cull;                           // flagMain, scanMain, scatterMain
     std::uint64_t generation = 0;
     std::size_t compilations = 0;
 
@@ -270,6 +280,11 @@ Result<std::unique_ptr<Materials>> Materials::create(gpu::ShaderCompiler& compil
     impl->compiler = &compiler;
     if (auto error = impl->build("", "float4 shade(Surface s) { return standard(s); }\n", {}))
         return *error;
+    auto cull = compiler.compile(detail::culling, "culling.slang",
+                                 {{"flagMain", gpu::Stage::Compute}, {"scanMain", gpu::Stage::Compute}, {"scatterMain", gpu::Stage::Compute}});
+    if (auto* error = std::get_if<Error>(&cull))
+        return Error{ErrorCode::Script, "shader.culling", "engine shader failed: " + error->path + ": " + error->message};
+    impl->cull = std::get<gpu::CompiledShader>(std::move(cull));
     return std::unique_ptr<Materials>(new Materials(std::move(impl)));
 }
 
@@ -380,8 +395,23 @@ Instance instanceOf(const DrawItem& item) {
     const float tint[4] = {item.tint.r, item.tint.g, item.tint.b, item.tint.a};
     std::copy(tint, tint + 4, o.tint);
     std::copy(item.params.begin(), item.params.end(), o.params);
-    o.pick = item.pick;
+    const float low[4] = {item.bounds.low.x, item.bounds.low.y, item.bounds.low.z, 0};
+    const float high[4] = {item.bounds.high.x, item.bounds.high.y, item.bounds.high.z, 0};
+    std::copy(low, low + 4, o.low);
+    std::copy(high, high + 4, o.high);
     return o;
+}
+
+// Clip-space planes (x, y, z) . p + w >= 0 of a view: left, right, bottom, top, near (z >= 0), far.
+void planesOf(const float m[4][4], float out[6][4]) {
+    for (int c = 0; c < 4; ++c) {
+        out[0][c] = m[3][c] + m[0][c];
+        out[1][c] = m[3][c] - m[0][c];
+        out[2][c] = m[3][c] + m[1][c];
+        out[3][c] = m[3][c] - m[1][c];
+        out[4][c] = m[2][c];
+        out[5][c] = m[3][c] - m[2][c];
+    }
 }
 
 bool colourTarget(gpu::Format f) {
@@ -400,12 +430,118 @@ struct Renderer::Impl {
     std::map<std::tuple<std::string, std::uint64_t, int, bool, int>, gpu::PipelineHandle> pipelines;
     gpu::TextureHandle depth;
     std::uint32_t depthWidth = 0, depthHeight = 0;
+    std::array<gpu::PipelineHandle, 3> cullers{};
+
+    // Resident instances. Slots are stable per (entity, material slot) while the item exists, so a
+    // still scene copies nothing. `onGpu` is what the buffer holds once every recorded list has
+    // run, which is why lists must be submitted in the order they were recorded.
+    gpu::BufferHandle scene;
+    std::uint32_t sceneSlot = 0, sceneCapacity = 0;
+    std::vector<Instance> onGpu, next;
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::uint32_t> slots;
+    std::vector<std::uint32_t> freeSlots;
+    std::uint32_t slotCount = 0;
 
     ~Impl() {
         for (auto& [key, p] : pipelines)
             device->destroy(p);
+        for (auto p : cullers)
+            if (p)
+                device->destroy(p);
         if (depth)
             device->destroy(depth);
+        if (scene)
+            device->destroy(scene);
+    }
+
+    Result<std::array<gpu::PipelineHandle, 3>> cullPipelines() {
+        static constexpr const char* names[3] = {"flagMain", "scanMain", "scatterMain"};
+        for (int i = 0; i < 3; ++i)
+            if (!cullers[i]) {
+                const auto* entry = materials->cull.find(names[i]);
+                gpu::ComputePipelineDesc d{{entry->spirv, entry->name}, sizeof(CullConstants), std::string("culling ") + names[i]};
+                HANIYA_TRY(p, device->createPipeline(d));
+                cullers[i] = p;
+            }
+        return cullers;
+    }
+
+    Result<std::vector<std::uint32_t>> updateScene(const Frame& frame, gpu::CommandList& list, Stats& stats) {
+        using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;
+        std::vector<std::uint32_t> itemSlots(frame.items.size(), UINT32_MAX);
+        std::map<Key, std::uint32_t> kept;
+        for (std::size_t i = 0; i < frame.items.size(); ++i) {
+            const auto& item = frame.items[i];
+            const Key key{item.entity.slot, item.entity.generation, item.slot};
+            if (auto it = slots.find(key); it != slots.end()) {
+                itemSlots[i] = it->second;
+                kept.emplace(key, it->second);
+                slots.erase(it);
+            }
+        }
+        for (const auto& [key, slot] : slots)
+            freeSlots.push_back(slot);
+        for (std::size_t i = 0; i < frame.items.size(); ++i)
+            if (itemSlots[i] == UINT32_MAX) {
+                const auto& item = frame.items[i];
+                std::uint32_t slot;
+                if (!freeSlots.empty()) {
+                    slot = freeSlots.back();
+                    freeSlots.pop_back();
+                } else {
+                    slot = slotCount++;
+                }
+                itemSlots[i] = slot;
+                kept.emplace(Key{item.entity.slot, item.entity.generation, item.slot}, slot);
+            }
+        slots = std::move(kept);
+        next.resize(slotCount);
+        for (std::size_t i = 0; i < frame.items.size(); ++i)
+            next[itemSlots[i]] = instanceOf(frame.items[i]);
+
+        if (!scene || slotCount > sceneCapacity) {
+            const std::uint32_t capacity = std::max({64u, slotCount, sceneCapacity * 2});
+            HANIYA_TRY(grown, device->createBuffer({std::uint64_t{capacity} * sizeof(Instance), gpu::Storage | gpu::TransferDestination,
+                                                   gpu::Memory::Device, "scene instances"}));
+            if (scene)
+                list.release(scene);  // earlier lists, submitted first, still read it
+            scene = grown;
+            sceneSlot = std::get<std::uint32_t>(device->bindless(scene));
+            sceneCapacity = capacity;
+            onGpu.clear();  // everything is copied again
+        }
+        list.use(scene);
+
+        // Changed slots, merged into runs across small gaps, staged in one host-visible buffer.
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> runs;  // [first, end)
+        std::size_t changed = 0;
+        for (std::uint32_t s = 0; s < slotCount; ++s) {
+            if (s < onGpu.size() && std::memcmp(&onGpu[s], &next[s], sizeof(Instance)) == 0)
+                continue;
+            ++changed;
+            if (!runs.empty() && s - runs.back().second <= 8)
+                runs.back().second = s + 1;
+            else
+                runs.push_back({s, s + 1});
+        }
+        stats.uploadedInstances = changed;
+        if (runs.empty())
+            return itemSlots;
+        std::vector<Instance> staged;
+        for (auto [first, last] : runs)
+            staged.insert(staged.end(), next.begin() + first, next.begin() + last);
+        HANIYA_TRY(staging, device->createBuffer({staged.size() * sizeof(Instance), gpu::TransferSource, gpu::Memory::Upload, "scene changes"},
+                                                 bytesOf(staged)));
+        std::uint64_t offset = 0;
+        for (auto [first, last] : runs) {
+            const std::uint64_t bytes = std::uint64_t{last - first} * sizeof(Instance);
+            list.copyBuffer(staging, offset, scene, std::uint64_t{first} * sizeof(Instance), bytes);
+            offset += bytes;
+        }
+        list.release(staging);
+        list.barrier();
+        onGpu = next;
+        return itemSlots;
     }
 
     Result<gpu::PipelineHandle> pipeline(const std::string& name, Kind kind, bool doubleSided, gpu::Format format) {
@@ -500,9 +636,6 @@ struct Renderer::Impl {
                     textures.push_back(t);
                 }
         }
-        std::vector<Instance> instanceData(std::max<std::size_t>(frame.items.size(), 1));
-        for (std::size_t i = 0; i < frame.items.size(); ++i)
-            instanceData[i] = instanceOf(frame.items[i]);
         std::vector<std::byte> frameData(sizeof(Header) + frame.lights.size() * sizeof(LightGpu));
         Header header{{options.ambient.x, options.ambient.y, options.ambient.z, 0}, static_cast<std::uint32_t>(frame.lights.size()),
                       desc.format == gpu::Format::RGBA8Unorm || desc.format == gpu::Format::BGRA8Unorm, 0, 0};
@@ -518,101 +651,37 @@ struct Renderer::Impl {
                        {std::cos(l.light.inner), 0, 0, 0}};
             std::memcpy(frameData.data() + sizeof(Header) + i * sizeof(LightGpu), &g, sizeof g);
         }
-        std::array<gpu::BufferHandle, 3> perFrame{};
-        auto releaseFrame = [&] {
-            for (auto b : perFrame)
-                if (b)
-                    device->destroy(b);
+
+        // The resident scene: one instance slot per item, updated by copies recorded in this list.
+        HANIYA_TRY(itemSlots, updateScene(frame, list, stats));
+
+        // What each view draws: records (instance slots) in draw order, grouped into batches that
+        // share a mesh range, material and handedness. Layers and pick filtering happen here; the
+        // frustum test happens on the GPU.
+        struct Work {
+            bool canvas = false;
+            Rect rect;
+            float rows[4][4]{};
+            render::Vec3 eye{};
+            std::vector<std::uint32_t> records;  // (slot, pick) pairs
+            std::vector<BatchGpu> batches;
+            std::vector<std::uint32_t> itemOf;  // first item of each batch
+            std::vector<Kind> kinds;
+            std::uint32_t visible = 0;          // bindless slot of the compacted instance list
+            gpu::BufferHandle args;
         };
-        std::array<std::uint32_t, 3> slots{};
-        const std::array<std::span<const std::byte>, 3> contents{bytesOf(materialData), bytesOf(instanceData), std::span<const std::byte>(frameData)};
-        const char* labels[3] = {"frame materials", "frame instances", "frame lights"};
-        for (int i = 0; i < 3; ++i) {
-            auto b = device->createBuffer({contents[i].size(), gpu::Storage, gpu::Memory::Device, labels[i]}, contents[i]);
-            if (auto* error = std::get_if<Error>(&b)) {
-                releaseFrame();
-                return *error;
-            }
-            perFrame[i] = std::get<gpu::BufferHandle>(b);
-            slots[i] = std::get<std::uint32_t>(device->bindless(perFrame[i]));
-        }
-
-        // Everything reached through the bindless table is declared before the pass. The list owns
-        // the per-frame buffers and destroys them once it has run.
-        for (auto b : perFrame) {
-            list.use(b);
-            list.release(b);
-        }
-        for (std::uint32_t i = begin; i < end; ++i)
-            list.use(meshes[i]->buffer);
-        for (const auto* t : textures)
-            list.use(t->texture);
-
-        const auto clear = ids ? std::array<float, 4>{0, 0, 0, 0}
-                               : std::array<float, 4>{options.clear.r, options.clear.g, options.clear.b, options.clear.a};
-        list.beginPass({{{target, clear}}, gpu::DepthAttachment{depth, 1.0f}});
-        Constants constants{};
-        constants.materials = slots[0];
-        constants.instances = slots[1];
-        constants.frame = slots[2];
-        gpu::PipelineHandle current{};
-        bool clockwise = false;
-        const GpuDevice::Impl::Object* boundMesh = nullptr;
-
-        auto drawRun = [&](std::uint32_t first, std::uint32_t count, Kind kind) -> Status {
-            const auto& item = frame.items[first];
-            const auto& material = frame.materials[item.materialIndex].second;
-            const std::string name = ids || !materials->entries.contains(material.shader) ? std::string() : material.shader;
-            auto p = pipeline(name, kind, material.doubleSided, desc.format);
-            if (auto* error = std::get_if<Error>(&p))
-                return *error;
-            const auto handle = std::get<gpu::PipelineHandle>(p);
-            if (handle.index != current.index || handle.generation != current.generation) {
-                list.setPipeline(handle);
-                current = handle;
-                clockwise = false;
-                boundMesh = nullptr;
-            }
-            // A mirrored transform turns the winding over; the front face follows it.
-            const bool mirrored = item.world.determinant() < 0;
-            if (mirrored != clockwise) {
-                list.setFrontFace(mirrored);
-                clockwise = mirrored;
-            }
-            const auto* mesh = meshes[first];
-            if (mesh != boundMesh) {
-                list.setIndexBuffer(mesh->buffer, 0, true);
-                boundMesh = mesh;
-            }
-            constants.instanceBase = first;
-            constants.vertices = mesh->bufferSlot;
-            constants.vertexBase = mesh->vertexBase;
-            constants.material = item.materialIndex;
-            list.pushConstants(std::as_bytes(std::span(&constants, 1)));
-            list.drawIndexed(item.count, count, item.first, 0, 0);
-            ++stats.drawCalls;
-            stats.instances += count;
-            return {};
-        };
-
-        auto pass = [&](bool canvas) -> Status {
+        std::vector<Work> works;
+        auto plan = [&](bool canvas) {
             const std::uint32_t from = canvas ? frame.canvasBegin : 0;
             const std::uint32_t to = canvas ? static_cast<std::uint32_t>(frame.items.size()) : frame.canvasBegin;
             for (const auto& view : frame.views) {
-                const Rect rect = pixels(view.lens, width, height);
-                if (rect.width == 0 || rect.height == 0)
+                Work w;
+                w.canvas = canvas;
+                w.rect = pixels(view.lens, width, height);
+                if (w.rect.width == 0 || w.rect.height == 0)
                     continue;
-                list.setViewport(static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.width),
-                                 static_cast<float>(rect.height));
-                list.setScissor(rect.x, rect.y, rect.width, rect.height);
-                if (!canvas)
-                    list.clearRect(clear, 1.0f, rect.x, rect.y, rect.width, rect.height);
-                const float aspect = static_cast<float>(rect.width) / static_cast<float>(rect.height);
-                viewRows(view, aspect, constants.view);
-                const auto eye = view.world.origin;
-                constants.eye[0] = eye.x;
-                constants.eye[1] = eye.y;
-                constants.eye[2] = eye.z;
+                viewRows(view, static_cast<float>(w.rect.width) / static_cast<float>(w.rect.height), w.rows);
+                w.eye = view.world.origin;
                 auto visible = [&](const DrawItem& item) { return (item.layers & view.lens.layers) && (!ids || item.pick); };
                 for (std::uint32_t i = from; i < to;) {
                     const auto& item = frame.items[i];
@@ -622,7 +691,7 @@ struct Renderer::Impl {
                     }
                     const bool blended = !canvas && i >= frame.blendedBegin;
                     std::uint32_t j = i + 1;
-                    // Opaque runs of one mesh range, material and handedness become one instanced draw.
+                    // Opaque runs of one mesh range, material and handedness become one draw.
                     if (!canvas && !blended) {
                         const bool mirrored = item.world.determinant() < 0;
                         while (j < to && j < frame.blendedBegin) {
@@ -634,21 +703,136 @@ struct Renderer::Impl {
                             ++j;
                         }
                     }
-                    const Kind kind = ids ? (canvas ? Kind::IdsCanvas : Kind::Ids)
-                                          : canvas ? Kind::Canvas : blended ? Kind::Blended : Kind::Opaque;
-                    if (auto error = drawRun(i, j - i, kind))
-                        return error;
+                    const auto first = static_cast<std::uint32_t>(w.records.size() / 2);
+                    for (std::uint32_t k = i; k < j; ++k)
+                        w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick});
+                    w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 2), item.count, item.first});
+                    w.itemOf.push_back(i);
+                    w.kinds.push_back(ids ? (canvas ? Kind::IdsCanvas : Kind::Ids) : canvas ? Kind::Canvas : blended ? Kind::Blended : Kind::Opaque);
                     i = j;
                 }
+                // A view with nothing to draw still clears its rectangle.
+                works.push_back(std::move(w));
             }
-            return {};
         };
-
-        Status status;
         if (options.threeD)
-            status = pass(false);
-        if (!status && options.canvas && frame.canvasBegin < frame.items.size())
-            status = pass(true);
+            plan(false);
+        if (options.canvas && frame.canvasBegin < frame.items.size())
+            plan(true);
+
+        // Per-frame buffers belong to the list, which destroys them once it has run.
+        auto transient = [&](std::span<const std::byte> data, std::uint64_t size, std::uint32_t usage, const char* label) -> Result<gpu::BufferHandle> {
+            HANIYA_TRY(b, device->createBuffer({std::max<std::uint64_t>(size, 4), usage, gpu::Memory::Device, label}, data));
+            list.use(b);
+            list.release(b);
+            return b;
+        };
+        auto slotOf = [&](gpu::BufferHandle b) { return std::get<std::uint32_t>(device->bindless(b)); };
+        HANIYA_TRY(materialBuffer, transient(bytesOf(materialData), materialData.size() * sizeof(MaterialGpu), gpu::Storage, "frame materials"));
+        HANIYA_TRY(frameBuffer, transient(frameData, frameData.size(), gpu::Storage, "frame lights"));
+        for (std::uint32_t i = begin; i < end; ++i)
+            list.use(meshes[i]->buffer);
+        for (const auto* t : textures)
+            list.use(t->texture);
+
+        // GPU culling: flag the records inside each view's frustum, prefix-sum them per block,
+        // then compact the visible slots in draw order and write one indirect draw per batch.
+        std::vector<float> planes(std::max<std::size_t>(works.size(), 1) * 24);
+        for (std::size_t v = 0; v < works.size(); ++v)
+            planesOf(works[v].rows, reinterpret_cast<float(*)[4]>(planes.data() + v * 24));
+        HANIYA_TRY(planeBuffer, transient(bytesOf(planes), planes.size() * sizeof(float), gpu::Storage, "frame frustums"));
+        std::vector<CullConstants> culls;
+        for (std::size_t v = 0; v < works.size(); ++v) {
+            auto& w = works[v];
+            if (w.records.empty())
+                continue;
+            const auto count = static_cast<std::uint32_t>(w.records.size() / 2);
+            const std::uint32_t blocks = (count + cullGroup - 1) / cullGroup;
+            HANIYA_TRY(records, transient(bytesOf(w.records), count * 8ull, gpu::Storage, "view records"));
+            HANIYA_TRY(batches, transient(bytesOf(w.batches), w.batches.size() * sizeof(BatchGpu), gpu::Storage, "view batches"));
+            HANIYA_TRY(scratch, transient({}, (count + blocks + 1) * 4ull, gpu::Storage, "view cull scratch"));
+            HANIYA_TRY(visible, transient({}, count * 8ull, gpu::Storage, "view visible"));
+            HANIYA_TRY(args, transient({}, w.batches.size() * 20ull, gpu::Storage | gpu::Indirect, "view draws"));
+            w.visible = slotOf(visible);
+            w.args = args;
+            culls.push_back({slotOf(planeBuffer), static_cast<std::uint32_t>(v), slotOf(records), sceneSlot, slotOf(scratch), w.visible,
+                             slotOf(args), slotOf(batches), count, static_cast<std::uint32_t>(w.batches.size()), 0, 0});
+        }
+        if (!culls.empty()) {
+            HANIYA_TRY(cullPasses, cullPipelines());
+            for (int phase = 0; phase < 3; ++phase) {
+                list.setPipeline(cullPasses[phase]);
+                for (const auto& c : culls) {
+                    list.pushConstants(std::as_bytes(std::span(&c, 1)));
+                    const std::uint32_t blocks = (c.count + cullGroup - 1) / cullGroup;
+                    if (phase == 0)
+                        list.dispatch(blocks);
+                    else if (phase == 1)
+                        list.dispatch(1);
+                    else
+                        list.dispatch(std::max(blocks, (c.batchCount + cullGroup - 1) / cullGroup));
+                }
+                list.barrier();
+            }
+        }
+
+        const auto clear = ids ? std::array<float, 4>{0, 0, 0, 0}
+                               : std::array<float, 4>{options.clear.r, options.clear.g, options.clear.b, options.clear.a};
+        list.beginPass({{{target, clear}}, gpu::DepthAttachment{depth, 1.0f}});
+        Constants constants{};
+        constants.materials = slotOf(materialBuffer);
+        constants.instances = sceneSlot;
+        constants.frame = slotOf(frameBuffer);
+        gpu::PipelineHandle current{};
+        bool clockwise = false;
+        const GpuDevice::Impl::Object* boundMesh = nullptr;
+        Status status;
+        for (const auto& w : works) {
+            list.setViewport(static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
+                             static_cast<float>(w.rect.height));
+            list.setScissor(w.rect.x, w.rect.y, w.rect.width, w.rect.height);
+            if (!w.canvas)
+                list.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
+            std::memcpy(constants.view, w.rows, sizeof w.rows);
+            constants.eye[0] = w.eye.x;
+            constants.eye[1] = w.eye.y;
+            constants.eye[2] = w.eye.z;
+            constants.visible = w.visible;
+            for (std::size_t b = 0; b < w.batches.size() && !status; ++b) {
+                const auto& item = frame.items[w.itemOf[b]];
+                const auto& material = frame.materials[item.materialIndex].second;
+                const std::string name = ids || !materials->entries.contains(material.shader) ? std::string() : material.shader;
+                auto p = pipeline(name, w.kinds[b], material.doubleSided, desc.format);
+                if (auto* error = std::get_if<Error>(&p)) {
+                    status = *error;
+                    break;
+                }
+                const auto handle = std::get<gpu::PipelineHandle>(p);
+                if (handle.index != current.index || handle.generation != current.generation) {
+                    list.setPipeline(handle);
+                    current = handle;
+                    clockwise = false;
+                }
+                // A mirrored transform turns the winding over; the front face follows it.
+                const bool mirrored = item.world.determinant() < 0;
+                if (mirrored != clockwise) {
+                    list.setFrontFace(mirrored);
+                    clockwise = mirrored;
+                }
+                const auto* mesh = meshes[w.itemOf[b]];
+                if (mesh != boundMesh) {
+                    list.setIndexBuffer(mesh->buffer, 0, true);
+                    boundMesh = mesh;
+                }
+                constants.vertices = mesh->bufferSlot;
+                constants.vertexBase = mesh->vertexBase;
+                constants.material = item.materialIndex;
+                list.pushConstants(std::as_bytes(std::span(&constants, 1)));
+                list.drawIndexedIndirect(w.args, b * 20, 1, 20);
+                ++stats.drawCalls;
+                stats.instances += w.batches[b].end - w.batches[b].first;
+            }
+        }
         list.endPass();
         if (status)
             return *status;
