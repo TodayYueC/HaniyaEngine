@@ -133,4 +133,4 @@ if __name__ == "__main__":
     rejects(check_target, "target_link_libraries(haniya_gpu PRIVATE raylib)")
     rejects(check_target, "target_link_libraries(haniya_gpu PUBLIC haniya_world)")
     rejects(check_target, "target_link_libraries(haniya_platform PRIVATE haniya_gpu)")
-    rejects(check_headers,gpu/"Vulkan.cpp",'#include <haniya/world/World.hpp>')
+    rejects(check_headers,gpu/"Device.cpp",'#include <haniya/world/World.hpp>')

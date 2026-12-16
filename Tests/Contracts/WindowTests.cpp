@@ -1,5 +1,7 @@
 // G01: an SDL3 window, input translation and a Vulkan swapchain that presents, survives a resize
 // and a minimise, and leaves the validation layer silent. Needs a desktop session.
+#include "GpuSupport.hpp"
+
 #include <haniya/gpu/Gpu.hpp>
 #include <haniya/platform/Window.hpp>
 
@@ -13,8 +15,6 @@
 using namespace haniya;
 using haniya::base::codeName;
 using haniya::base::ErrorCode;
-
-#define CHECK(...) do { if (!(__VA_ARGS__)) throw std::runtime_error(std::string(#__VA_ARGS__) + " @ line " + std::to_string(__LINE__)); } while(false)
 
 namespace {
 template<class T> T value(base::Result<T> result) {
@@ -42,8 +42,8 @@ bool frame(gpu::Device& device, gpu::Swapchain& swapchain, std::array<float, 4> 
 
 int main(int argc, char** argv) try {
     bool requireValidation = argc > 1 && std::string(argv[1]) == "--require-validation";
-    ok(platform::initialize());
-    ok(platform::initialize());  // idempotent
+    ok(platform::initialize(gputest::testLoader()));
+    ok(platform::initialize(gputest::testLoader()));  // idempotent
     CHECK(!platform::vulkanInstanceExtensions().empty());
     CHECK(std::get<base::Error>(platform::Window::create({"bad", 0, 10})).code == ErrorCode::OutOfRange);
     auto window = value(platform::Window::create({"HaniyaEngine G01", 320, 240, true, false}));
@@ -77,9 +77,7 @@ int main(int argc, char** argv) try {
     }
     CHECK(key && button && quit);
 
-    gpu::InstanceOptions options;
-    options.validation = true;
-    options.presentation = true;
+    gpu::InstanceOptions options = gputest::testInstance(true, true);
     auto instance = value(gpu::Instance::create(options));
     if (requireValidation)
         CHECK(instance->validating());
@@ -87,7 +85,7 @@ int main(int argc, char** argv) try {
     std::cout << "presenting on " << device->adapter().name << "\n";
     {
         // A non-presenting instance refuses to build a swapchain.
-        auto plain = value(gpu::Instance::create({}));
+        auto plain = value(gpu::Instance::create(gputest::testInstance(false)));
         auto offscreen = value(plain->createDevice());
         CHECK(std::get<base::Error>(offscreen->createSwapchain(*window)).code == ErrorCode::InvalidValue);
     }
@@ -141,10 +139,7 @@ int main(int argc, char** argv) try {
 
     swapchain.reset();
     device.reset();
-    auto diagnostics = instance->diagnostics();
-    for (auto& m : diagnostics.messages)
-        std::cout << m << "\n";
-    CHECK(diagnostics.errors == 0 && diagnostics.warnings == 0);
+    gputest::requireClean(*instance);
     instance.reset();
     window.reset();
     platform::shutdown();

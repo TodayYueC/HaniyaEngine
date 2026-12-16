@@ -181,10 +181,12 @@ trial::Result trial::runNvrhi(const Workload& w) {
         device->waitForIdle();
 
         auto frame = [&](bool many, Timing& timing, std::vector<std::uint8_t>& pixels) {
-            std::vector<double> record, submit;
+            std::vector<double> record, submit, gpu;
+            auto timer = device->createTimerQuery();
             for (std::uint32_t f = 0; f < w.frames; ++f) {
                 auto t0 = Clock::now();
                 commands->open();
+                commands->beginTimerQuery(timer);
                 commands->clearTextureFloat(target, nvrhi::AllSubresources, nvrhi::Color(0, 0, 0, 1));
                 nvrhi::GraphicsState state;
                 state.setPipeline(pipeline).setFramebuffer(framebuffer).addBindingSet(bindingSet)
@@ -203,6 +205,7 @@ trial::Result trial::runNvrhi(const Workload& w) {
                     commands->setPushConstants(&c, sizeof(c));
                     commands->draw(nvrhi::DrawArguments().setVertexCount(6).setInstanceCount(w.instances));
                 }
+                commands->endTimerQuery(timer);
                 commands->close();
                 auto t1 = Clock::now();
                 device->executeCommandList(commands);
@@ -210,9 +213,11 @@ trial::Result trial::runNvrhi(const Workload& w) {
                 auto t2 = Clock::now();
                 record.push_back(ms(t0, t1));
                 submit.push_back(ms(t1, t2));
+                gpu.push_back(device->getTimerQueryTime(timer) * 1000.0);
+                device->resetTimerQuery(timer);
                 device->runGarbageCollection();
             }
-            timing = {median(record), median(submit)};
+            timing = {median(record), median(submit), median(gpu)};
             commands->open();
             commands->copyTexture(staging, nvrhi::TextureSlice(), target, nvrhi::TextureSlice());
             commands->close();

@@ -24,7 +24,10 @@ double ms(Clock::time_point a, Clock::time_point b) { return std::chrono::durati
 
 trial::Result trial::runOwn(const Workload& w) {
     auto instance = value(Instance::create({}));
-    auto device = value(instance->createDevice(w.adapter));
+    DeviceOptions options;
+    options.adapter = w.adapter;
+    options.timing = true;
+    auto device = value(instance->createDevice(options));
     Result result{"haniya_gpu", device->adapter().name, {}, {}, {}, {}};
     auto data = makeInstances(std::max(w.draws, w.instances));
     // BEGIN WORKLOAD
@@ -43,7 +46,7 @@ trial::Result trial::runOwn(const Workload& w) {
     auto pipeline = value(device->createPipeline(desc));
 
     auto frame = [&](bool many, Timing& timing, std::vector<std::uint8_t>& pixels) {
-        std::vector<double> record, submit;
+        std::vector<double> record, submit, gpu;
         for (std::uint32_t f = 0; f < w.frames; ++f) {
             auto t0 = Clock::now();
             auto list = device->commands();
@@ -64,12 +67,14 @@ trial::Result trial::runOwn(const Workload& w) {
             }
             list.endPass();
             auto t1 = Clock::now();
-            ok(device->submit(std::move(list)));
+            auto done = value(device->submit(std::move(list)));
+            ok(device->wait(done));
             auto t2 = Clock::now();
             record.push_back(ms(t0, t1));
             submit.push_back(ms(t1, t2));
+            gpu.push_back(value(device->gpuTime(done)));
         }
-        timing = {median(record), median(submit)};
+        timing = {median(record), median(submit), median(gpu)};
         pixels = value(device->read(target));
     };
     // END WORKLOAD

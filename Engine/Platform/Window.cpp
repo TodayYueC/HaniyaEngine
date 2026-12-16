@@ -48,12 +48,12 @@ std::optional<std::pair<SDL_WindowID, Event>> translate(const SDL_Event& e) {
 }
 }
 
-std::optional<Error> initialize() {
+std::optional<Error> initialize(const std::string& vulkanLoader) {
     if (started)
         return std::nullopt;
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD))
         return failure("SDL_Init");
-    if (!SDL_Vulkan_LoadLibrary(nullptr)) {
+    if (!SDL_Vulkan_LoadLibrary(vulkanLoader.empty() ? nullptr : vulkanLoader.c_str())) {
         auto error = failure("Vulkan loader");
         SDL_Quit();
         return error;

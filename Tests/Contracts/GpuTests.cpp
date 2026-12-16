@@ -3,43 +3,15 @@
 //   GpuTests                          draw on every usable adapter
 //   GpuTests --require-validation     additionally fail unless the validation layer ran clean
 //   GpuTests --expect-unavailable     the environment hides all drivers; expect a readable error
-#include <haniya/gpu/Gpu.hpp>
+#include "GpuSupport.hpp"
+
 #include <haniya/gpu/Shaders.hpp>
 
-#include <array>
 #include <cstring>
-#include <iostream>
-#include <stdexcept>
-#include <string>
-#include <vector>
 
-using namespace haniya::gpu;
-using haniya::base::ErrorCode;
-using haniya::base::codeName;
-
-#define CHECK(...) do { if (!(__VA_ARGS__)) throw std::runtime_error(std::string(#__VA_ARGS__) + " @ line " + std::to_string(__LINE__)); } while(false)
+using namespace gputest;
 
 namespace {
-template<class T> T value(Result<T> result) {
-    if (auto* error = std::get_if<Error>(&result))
-        throw std::runtime_error(std::string(codeName(error->code)) + " " + error->path + ": " + error->message);
-    return std::get<T>(std::move(result));
-}
-template<class T> Error failure(Result<T> result) {
-    CHECK(std::holds_alternative<Error>(result));
-    return std::get<Error>(std::move(result));
-}
-ErrorCode codeOf(std::optional<Error> error) {
-    CHECK(error.has_value());
-    return error->code;
-}
-void ok(std::optional<Error> error) {
-    if (error)
-        throw std::runtime_error(std::string(codeName(error->code)) + " " + error->path + ": " + error->message);
-}
-template<class T> std::span<const std::byte> bytes(const std::vector<T>& v) { return std::as_bytes(std::span(v)); }
-template<class T> std::span<const std::byte> bytes(const T& v) { return std::as_bytes(std::span(&v, 1)); }
-
 // Instanced quads: per-vertex corner, per-instance offset and colour, push constants for scale and depth.
 constexpr const char* shaderSource = R"(struct Constants { float2 scale; float depth; float pad; };
 [[vk::push_constant]] ConstantBuffer<Constants> pc;
@@ -75,18 +47,6 @@ GraphicsPipelineDesc pipelineDesc(const Scene& s, std::optional<Format> depth) {
     d.pushConstantBytes = sizeof(Constants);
     d.label = depth ? "quads-depth" : "quads";
     return d;
-}
-
-std::array<std::uint8_t, 4> pixel(const std::vector<std::uint8_t>& image, std::uint32_t width, std::uint32_t x, std::uint32_t y) {
-    auto* p = &image[(std::size_t{y} * width + x) * 4];
-    return {p[0], p[1], p[2], p[3]};
-}
-
-bool near(std::array<std::uint8_t, 4> got, std::array<std::uint8_t, 4> want) {
-    for (int i = 0; i < 4; ++i)
-        if (got[i] + 2 < want[i] || got[i] > want[i] + 2)
-            return false;
-    return true;
 }
 
 void drawOn(Instance& instance, std::uint32_t index, ShaderCompiler& compiler) {
@@ -304,8 +264,8 @@ int main(int argc, char** argv) try {
         CHECK(missing.code == ErrorCode::GpuUnavailable && missing.message.find("no-such-dir") != std::string::npos);
         std::cout << "no loader reported as " << codeName(missing.code) << ": " << missing.message << "\n";
         // A loader with no driver: the test environment points the loader at a missing driver file.
-        // Elevated processes make the loader ignore that variable; then this half is not exercised.
-        auto result = Instance::create({true, false, {}, {}});
+        // The system loader ignores that variable in elevated processes; then this half is not exercised.
+        auto result = Instance::create(testInstance());
         if (std::holds_alternative<std::unique_ptr<Instance>>(result)) {
             std::cout << "NOTE: the loader ignored VK_DRIVER_FILES (elevated process?); no-driver case not exercised\n";
         } else {
@@ -323,7 +283,7 @@ int main(int argc, char** argv) try {
 
     // Requirements no adapter meets produce a readable reason per adapter.
     {
-        InstanceOptions options;
+        InstanceOptions options = testInstance(false);
         options.requirements.api = {9, 0, 0};
         auto created = Instance::create(options);
         if (auto* instance = std::get_if<std::unique_ptr<Instance>>(&created)) {
@@ -338,7 +298,7 @@ int main(int argc, char** argv) try {
         }
     }
 
-    auto created = Instance::create({true, false, {}, {}});
+    auto created = Instance::create(testInstance());
     if (auto* error = std::get_if<Error>(&created)) {
         if (error->code == ErrorCode::GpuUnavailable && !requireValidation) {
             std::cout << "SKIP: " << error->message << "\n";
@@ -367,11 +327,8 @@ int main(int argc, char** argv) try {
         std::cout << "SKIP: no usable Vulkan 1.3 adapter\n";
         return 77;
     }
-    auto diagnostics = instance->diagnostics();
-    for (auto& m : diagnostics.messages)
-        std::cout << m << "\n";
-    CHECK(diagnostics.errors == 0 && diagnostics.warnings == 0);
-    std::cout << "drew on " << drawn << " adapter(s); validation messages: " << diagnostics.errors + diagnostics.warnings << "\n";
+    requireClean(*instance);
+    std::cout << "drew on " << drawn << " adapter(s)\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "FAIL: " << e.what() << "\n";

@@ -75,7 +75,8 @@ int main() try {
     auto& shader = std::get<haniya::gpu::CompiledShader>(compiled);
     auto instance = std::get<std::unique_ptr<haniya::gpu::Instance>>(haniya::gpu::Instance::create({}));
     std::printf("workload lines: haniya_gpu %d, nvrhi %d\n", workloadLines(HANIYA_TRIAL_DIR "/RhiOwn.cpp"), workloadLines(HANIYA_TRIAL_DIR "/RhiNvrhi.cpp"));
-    std::printf("%-28s %-11s %12s %12s %12s %12s %9s\n", "adapter", "backend", "4096 rec ms", "4096 gpu ms", "inst rec ms", "inst gpu ms", "diff px");
+    std::printf("%-28s %-11s %9s %9s %9s %9s %9s %9s %8s\n", "adapter", "backend", "4096 rec", "4096 done", "4096 gpu", "inst rec",
+                "inst done", "inst gpu", "diff px");
     int failures = 0;
     for (auto& a : instance->adapters()) {
         if (!a.usable())
@@ -86,13 +87,37 @@ int main() try {
         w.vertexEntry = shader.entries[0].name;
         w.fragmentEntry = shader.entries[1].name;
         w.adapter = a.index;
-        auto own = trial::runOwn(w);
-        auto nv = trial::runNvrhi(w);
-        std::size_t diff = differing(own.manyPixels, nv.manyPixels) + differing(own.instancedPixels, nv.instancedPixels);
+        // GPU clocks ramp with load, so the first back end to run would be measured cold. Warm up
+        // with both, then alternate the order over several rounds and keep the median of each column.
+        (void)trial::runOwn(w);
+        (void)trial::runNvrhi(w);
+        constexpr int rounds = 6;
+        std::vector<trial::Result> owns, nvs;
+        std::size_t diff = 0;
+        for (int round = 0; round < rounds; ++round) {
+            if (round % 2 == 0) {
+                owns.push_back(trial::runOwn(w));
+                nvs.push_back(trial::runNvrhi(w));
+            } else {
+                nvs.push_back(trial::runNvrhi(w));
+                owns.push_back(trial::runOwn(w));
+            }
+            diff += differing(owns.back().manyPixels, nvs.back().manyPixels) + differing(owns.back().instancedPixels, nvs.back().instancedPixels);
+        }
         failures += diff != 0;
-        for (auto* r : {&own, &nv})
-            std::printf("%-28.28s %-11s %12.3f %12.3f %12.3f %12.3f %9zu\n", r->adapter.c_str(), r->backend.c_str(), r->manyDraws.recordMs,
-                        r->manyDraws.submitMs, r->instanced.recordMs, r->instanced.submitMs, diff);
+        for (auto* results : {&owns, &nvs}) {
+            auto column = [&](auto pick) {
+                std::vector<double> v;
+                for (auto& r : *results)
+                    v.push_back(pick(r));
+                return trial::median(v);
+            };
+            auto& r = results->front();
+            std::printf("%-28.28s %-11s %9.3f %9.3f %9.3f %9.3f %9.3f %9.3f %8zu\n", r.adapter.c_str(), r.backend.c_str(),
+                        column([](auto& x) { return x.manyDraws.recordMs; }), column([](auto& x) { return x.manyDraws.submitMs; }),
+                        column([](auto& x) { return x.manyDraws.gpuMs; }), column([](auto& x) { return x.instanced.recordMs; }),
+                        column([](auto& x) { return x.instanced.submitMs; }), column([](auto& x) { return x.instanced.gpuMs; }), diff);
+        }
     }
     return failures ? 1 : 0;
 } catch (const std::exception& e) {

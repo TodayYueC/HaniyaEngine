@@ -40,7 +40,8 @@ add_library(haniya_platform STATIC Engine/Platform/Window.cpp)
 target_include_directories(haniya_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Platform/include")
 target_link_libraries(haniya_platform PUBLIC haniya_base PRIVATE SDL3::SDL3-static)
 
-add_library(haniya_gpu STATIC Engine/Gpu/Vulkan.cpp Engine/Gpu/Vma.cpp "${volk_SOURCE_DIR}/volk.c")
+add_library(haniya_gpu STATIC Engine/Gpu/Instance.cpp Engine/Gpu/Device.cpp Engine/Gpu/Commands.cpp Engine/Gpu/Swapchain.cpp
+  Engine/Gpu/Vma.cpp "${volk_SOURCE_DIR}/volk.c")
 target_include_directories(haniya_gpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Gpu/include")
 target_include_directories(haniya_gpu SYSTEM PRIVATE "${volk_SOURCE_DIR}" "${vma_SOURCE_DIR}/include")
 target_compile_definitions(haniya_gpu PRIVATE VK_NO_PROTOTYPES VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
@@ -78,9 +79,12 @@ endfunction()
 # Validation: point at a directory holding VkLayer_khronos_validation.json. Tests then require
 # zero validation messages; without it they run unvalidated and say so.
 set(HANIYA_VULKAN_LAYER_PATH "" CACHE PATH "Directory with the Khronos validation layer manifest")
-# Fail instead of running unvalidated when the layer cannot be loaded. The loader ignores
-# VK_ADD_LAYER_PATH in elevated processes; register the layer in the registry for those.
+# Fail instead of running unvalidated when the layer cannot be loaded.
 option(HANIYA_VULKAN_REQUIRE_VALIDATION "GPU tests fail unless the validation layer is active" OFF)
+# A Vulkan loader for the tests only. The system loader ignores VK_ADD_LAYER_PATH and
+# VK_DRIVER_FILES in elevated processes; a loader built with LOADER_USE_UNSAFE_FILE_SEARCH=ON
+# honours them, so validation and the no-driver case run there too (see Docs/Contracts/Gpu.md).
+set(HANIYA_VULKAN_LOADER "" CACHE FILEPATH "Vulkan loader library used by the GPU tests")
 
 option(HANIYA_PROFILE "Build Tracy zones into development builds" OFF)
 if(HANIYA_PROFILE)
@@ -114,9 +118,15 @@ if(BUILD_TESTING)
   haniya_slang_runtime(GpuTests)
   set(validation_args)
   set(validation_env)
-  if(HANIYA_VULKAN_LAYER_PATH)
-    set(validation_env "VK_ADD_LAYER_PATH=${HANIYA_VULKAN_LAYER_PATH}")
+  set(loader_env)
+  if(HANIYA_VULKAN_LOADER)
+    set(loader_env "HANIYA_VULKAN_LOADER=${HANIYA_VULKAN_LOADER}")
   endif()
+  if(HANIYA_VULKAN_LAYER_PATH)
+    # Synchronisation validation checks the barriers between lists and queues as well.
+    set(validation_env "VK_ADD_LAYER_PATH=${HANIYA_VULKAN_LAYER_PATH}" "VK_KHRONOS_VALIDATION_VALIDATE_SYNC=1")
+  endif()
+  list(APPEND validation_env ${loader_env})
   if(HANIYA_VULKAN_REQUIRE_VALIDATION)
     set(validation_args --require-validation)
   endif()
@@ -125,7 +135,13 @@ if(BUILD_TESTING)
   # The loader sees no driver at all: the error must be readable and nothing may crash.
   add_test(NAME GpuUnavailable COMMAND GpuTests --expect-unavailable)
   set_tests_properties(GpuUnavailable PROPERTIES ENVIRONMENT
-    "VK_DRIVER_FILES=${CMAKE_CURRENT_BINARY_DIR}/no-such-driver.json;VK_ICD_FILENAMES=${CMAKE_CURRENT_BINARY_DIR}/no-such-driver.json")
+    "VK_DRIVER_FILES=${CMAKE_CURRENT_BINARY_DIR}/no-such-driver.json;VK_ICD_FILENAMES=${CMAKE_CURRENT_BINARY_DIR}/no-such-driver.json;${loader_env}")
+  # G02: timelines, queues, uploads, deferred release, bindless resources, compute, caches.
+  add_executable(RhiTests Tests/Contracts/RhiTests.cpp)
+  target_link_libraries(RhiTests PRIVATE haniya_gpu haniya_shaders)
+  haniya_slang_runtime(RhiTests)
+  add_test(NAME Rhi COMMAND RhiTests ${validation_args})
+  set_tests_properties(Rhi PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   if(HANIYA_GRAPHICS_TESTS)
     add_executable(WindowTests Tests/Contracts/WindowTests.cpp)
     target_link_libraries(WindowTests PRIVATE haniya_gpu haniya_platform SDL3::SDL3-static)

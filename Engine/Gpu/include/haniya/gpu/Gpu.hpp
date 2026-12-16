@@ -1,8 +1,12 @@
 #pragma once
 // haniya_gpu: the engine's thin rendering hardware interface (D-003). Modelled on Vulkan 1.3
-// concepts; no Vulkan, VMA or SDL type appears in this header. G01 covers instance and device
-// selection, buffers, render targets, graphics pipelines, command recording, readback and
-// presentation. G02 adds bindless tables, pipeline caches, multiple queues and the upload ring.
+// concepts; no Vulkan, VMA or SDL type appears in this header.
+//   G01: instance and device selection, buffers, render targets, graphics pipelines, command
+//        recording, readback and presentation.
+//   G02: asynchronous submission on timeline semaphores, graphics/compute/transfer queues,
+//        automatic barriers between lists (so lists can be recorded on several threads), deferred
+//        release, the upload ring, samplers and sampled textures with mipmaps, the bindless
+//        resource table, compute pipelines, the pipeline cache, memory budgets and GPU timing.
 #include <haniya/base/Result.hpp>
 
 #include <array>
@@ -23,7 +27,8 @@ using base::Result;
 enum class AdapterKind { Discrete, Integrated, Virtual, Cpu, Other };
 
 // Optional capabilities. Required ones (Vulkan 1.3 core: dynamic rendering, synchronization2,
-// timeline semaphores, descriptor indexing, buffer device address) are checked, not listed.
+// timeline semaphores, buffer device address, update-after-bind descriptor indexing) are checked,
+// not listed.
 struct Features {
     bool meshShader = false;
     bool rayTracing = false;
@@ -48,6 +53,8 @@ struct Adapter {
     std::string driver;
     std::uint64_t localMemory = 0;  // bytes of device-local heap
     Features features;
+    bool dedicatedTransfer = false;  // a transfer-only queue family usable for uploads
+    bool dedicatedCompute = false;   // a compute queue family without graphics
     std::vector<std::string> missing;  // readable reasons this adapter cannot be used; empty = usable
     bool usable() const noexcept { return missing.empty(); }
 };
@@ -65,11 +72,12 @@ struct InstanceOptions {
 };
 
 struct Diagnostics {
-    std::uint32_t errors = 0, warnings = 0;
-    std::vector<std::string> messages;  // the first 64 validation messages, in order
+    std::uint32_t errors = 0, warnings = 0;  // validation and performance messages
+    std::uint32_t notes = 0;                 // general loader messages (missing manifests and the like)
+    std::vector<std::string> messages;       // the first 64 messages, in order
 };
 
-enum class Format : std::uint8_t { RGBA8Unorm, BGRA8Unorm, RGBA8Srgb, BGRA8Srgb, RGBA16Float, D32Float };
+enum class Format : std::uint8_t { RGBA8Unorm, BGRA8Unorm, RGBA8Srgb, BGRA8Srgb, RGBA16Float, D32Float, R8Unorm };
 enum class VertexFormat : std::uint8_t { Float, Float2, Float3, Float4, UByte4Norm };
 
 enum BufferUsage : std::uint32_t {
@@ -79,10 +87,22 @@ enum class Memory : std::uint8_t { Device, Upload, Readback };
 
 enum TextureUsage : std::uint32_t { RenderTarget = 1, DepthTarget = 2, Sampled = 4, CopySource = 8, CopyDestination = 16 };
 
+// Graphics also runs compute and transfer work. Compute and Transfer use dedicated queue families
+// when the adapter has them, so their work overlaps graphics; otherwise they share the graphics queue.
+enum class Queue : std::uint8_t { Graphics, Compute, Transfer };
+
 // Handles carry a generation. A destroyed or foreign handle is rejected, never reused silently.
 struct BufferHandle { std::uint32_t index = 0, generation = 0; explicit operator bool() const noexcept { return generation != 0; } };
 struct TextureHandle { std::uint32_t index = 0, generation = 0; explicit operator bool() const noexcept { return generation != 0; } };
 struct PipelineHandle { std::uint32_t index = 0, generation = 0; explicit operator bool() const noexcept { return generation != 0; } };
+struct SamplerHandle { std::uint32_t index = 0, generation = 0; explicit operator bool() const noexcept { return generation != 0; } };
+
+// A point on a queue's timeline: work submitted up to it is complete once the ticket is done.
+struct Ticket {
+    Queue queue = Queue::Graphics;
+    std::uint64_t value = 0;
+    explicit operator bool() const noexcept { return value != 0; }
+};
 
 struct BufferDesc {
     std::uint64_t size = 0;
@@ -95,6 +115,18 @@ struct TextureDesc {
     std::uint32_t width = 0, height = 0;
     Format format = Format::RGBA8Unorm;
     std::uint32_t usage = RenderTarget | CopySource;
+    std::string label;
+    std::uint32_t mips = 1;  // render and depth targets have one level
+};
+
+enum class Filter : std::uint8_t { Nearest, Linear };
+enum class AddressMode : std::uint8_t { Repeat, Mirror, Clamp };
+
+struct SamplerDesc {
+    Filter filter = Filter::Linear;
+    Filter mipFilter = Filter::Linear;
+    AddressMode address = AddressMode::Repeat;
+    float anisotropy = 1.0f;  // clamped to the adapter's limit; 1 disables it
     std::string label;
 };
 
@@ -119,6 +151,8 @@ struct ShaderStage {
     std::string entry = "main";
 };
 
+// Every pipeline sees the bindless table as descriptor set 0 (see Device::bindless) and up to
+// 128 bytes of push constants shared by all stages.
 struct GraphicsPipelineDesc {
     ShaderStage vertex, fragment;
     std::vector<VertexBinding> bindings;
@@ -128,7 +162,13 @@ struct GraphicsPipelineDesc {
     Topology topology = Topology::Triangles;
     Cull cull = Cull::Back;
     bool blend = false;
-    std::uint32_t pushConstantBytes = 0;  // visible to vertex and fragment stages, at most 128
+    std::uint32_t pushConstantBytes = 0;  // a multiple of 4, at most 128
+    std::string label;
+};
+
+struct ComputePipelineDesc {
+    ShaderStage compute;
+    std::uint32_t pushConstantBytes = 0;
     std::string label;
 };
 
@@ -149,8 +189,11 @@ struct RenderPass {
 
 class Device;
 
-// Records commands. One list belongs to one thread until it is submitted. Errors (stale handle,
-// draw outside a pass) are latched and returned by Device::submit; later calls are ignored.
+// Records commands for one queue. A list belongs to one thread until it is submitted; several
+// threads may record their own lists at once. Image layouts and memory hazards between lists are
+// resolved at submission, so a list never needs to know what ran before it. Within one list,
+// barrier() orders shader writes before later reads. Errors (stale handle, draw outside a pass)
+// are latched and returned by Device::submit; later calls are ignored.
 class CommandList {
 public:
     CommandList(CommandList&&) noexcept;
@@ -159,13 +202,25 @@ public:
 
     void beginPass(const RenderPass& pass);
     void endPass();
-    void setPipeline(PipelineHandle pipeline);
+    void setPipeline(PipelineHandle pipeline);  // graphics inside a pass, compute outside
     void setVertexBuffer(std::uint32_t binding, BufferHandle buffer, std::uint64_t offset = 0);
     void setIndexBuffer(BufferHandle buffer, std::uint64_t offset = 0, bool wide = true);
     void pushConstants(std::span<const std::byte> bytes, std::uint32_t offset = 0);
     void draw(std::uint32_t vertices, std::uint32_t instances = 1, std::uint32_t firstVertex = 0, std::uint32_t firstInstance = 0);
     void drawIndexed(std::uint32_t indices, std::uint32_t instances = 1, std::uint32_t firstIndex = 0,
                      std::int32_t vertexOffset = 0, std::uint32_t firstInstance = 0);
+    void dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1);
+    void copyBuffer(BufferHandle source, std::uint64_t sourceOffset, BufferHandle destination, std::uint64_t destinationOffset,
+                    std::uint64_t bytes);
+    // Declares a resource reached through its bindless index, outside a pass. The list then keeps
+    // it alive, waits for its uploads, and (for a Sampled texture) makes it readable by shaders.
+    void use(TextureHandle texture);
+    void use(BufferHandle buffer);
+    void use(SamplerHandle sampler);
+    // Orders all earlier work in this list before all later work (outside a pass).
+    void barrier();
+    // The submission waits until this ticket (from another queue or an upload) is done.
+    void waitFor(Ticket ticket);
 
     struct Impl;
 private:
@@ -177,25 +232,89 @@ private:
 
 class Swapchain;
 
+struct DeviceOptions {
+    std::optional<std::uint32_t> adapter;    // empty = first usable discrete, then integrated, then any
+    std::uint64_t uploadRing = 32ull << 20;  // bytes of the persistently mapped upload ring
+    std::vector<std::byte> pipelineCache;    // from Device::pipelineCache; invalid data is ignored
+    bool timing = false;                     // GPU timestamps around every graphics/compute submission
+};
+
+struct BindlessLimits {
+    std::uint32_t textures = 0, samplers = 0, buffers = 0;
+};
+
+struct MemoryHeap {
+    std::uint64_t size = 0;
+    std::uint64_t budget = 0;  // what the process may use now (VK_EXT_memory_budget when present)
+    std::uint64_t usage = 0;   // what the process uses now
+    std::uint64_t allocated = 0;  // bytes in haniya_gpu allocations
+    bool deviceLocal = false;
+};
+
+struct DeviceStats {
+    std::uint32_t buffers = 0, textures = 0, pipelines = 0, samplers = 0;  // live objects
+    std::uint32_t pendingReleases = 0;  // destroyed objects still waiting for the GPU
+    std::uint64_t ringUsed = 0, ringSize = 0;
+    std::uint64_t uploadedBytes = 0;    // through the ring since creation
+    bool pipelineCacheLoaded = false;   // DeviceOptions::pipelineCache was accepted
+};
+
 class Device {
 public:
     ~Device();
     const Adapter& adapter() const noexcept;
 
+    // Device-memory buffers receive initial data through the upload ring; the first submission
+    // that references the buffer waits for it. Upload and Readback buffers are written directly.
     Result<BufferHandle> createBuffer(const BufferDesc& desc, std::span<const std::byte> initial = {});
     Result<TextureHandle> createTexture(const TextureDesc& desc);
+    Result<SamplerHandle> createSampler(const SamplerDesc& desc);
     Result<PipelineHandle> createPipeline(const GraphicsPipelineDesc& desc);
+    Result<PipelineHandle> createPipeline(const ComputePipelineDesc& desc);
+    // The handle is dead at once; the object is released when the GPU has finished every
+    // submission that referenced it and no list recorded before the call is still open.
     std::optional<Error> destroy(BufferHandle buffer);
     std::optional<Error> destroy(TextureHandle texture);
+    std::optional<Error> destroy(SamplerHandle sampler);
     std::optional<Error> destroy(PipelineHandle pipeline);
-    // Writes into an Upload buffer. Device buffers take their contents at creation in G01.
-    std::optional<Error> write(BufferHandle buffer, std::span<const std::byte> bytes, std::uint64_t offset = 0);
 
-    CommandList commands();
-    // Executes the list and waits for completion (G02 adds asynchronous submission).
-    std::optional<Error> submit(CommandList&& list);
-    // Tightly packed rows, 4 bytes per pixel, for the 8-bit colour formats.
+    // Writes into an Upload buffer after the GPU has finished reading it.
+    std::optional<Error> write(BufferHandle buffer, std::span<const std::byte> bytes, std::uint64_t offset = 0);
+    // Copies through the upload ring. The ticket is done when the data has landed; submissions
+    // that reference the destination wait for it automatically. Textures take tightly packed rows
+    // of one mip level and need CopyDestination usage.
+    Result<Ticket> upload(BufferHandle buffer, std::span<const std::byte> bytes, std::uint64_t offset = 0);
+    Result<Ticket> upload(TextureHandle texture, std::span<const std::byte> pixels, std::uint32_t mip = 0);
+    // Submits pending uploads now (submit and wait also do this).
+    Result<Ticket> flush();
+
+    // Slots in the bindless table (descriptor set 0): binding 0 holds every Sampled texture,
+    // binding 1 every sampler, binding 2 every Storage buffer. Indices are stable for the life of
+    // the object and are reused only after it has been released.
+    Result<std::uint32_t> bindless(TextureHandle texture) const;
+    Result<std::uint32_t> bindless(SamplerHandle sampler) const;
+    Result<std::uint32_t> bindless(BufferHandle buffer) const;
+    BindlessLimits bindlessLimits() const noexcept;
+
+    CommandList commands(Queue queue = Queue::Graphics);
+    // Submits lists of one queue in order, as one batch, and returns at once.
+    Result<Ticket> submit(CommandList&& list);
+    Result<Ticket> submit(std::span<CommandList> lists);
+    std::optional<Error> wait(Ticket ticket, std::uint64_t timeoutNanoseconds = UINT64_MAX);
+    bool done(Ticket ticket) const;
+    std::optional<Error> waitIdle();
+
+    // Tightly packed rows, 4 bytes per pixel, for the 8-bit four-channel colour formats.
     Result<std::vector<std::uint8_t>> read(TextureHandle texture);
+    // Contents of an Upload or Readback buffer once the GPU has finished with it.
+    Result<std::vector<std::byte>> read(BufferHandle buffer);
+
+    // Serialised pipeline cache for DeviceOptions::pipelineCache, tagged with this adapter.
+    Result<std::vector<std::byte>> pipelineCache() const;
+    std::vector<MemoryHeap> memory() const;
+    DeviceStats stats() const;
+    // GPU milliseconds between the start and end of the submission (needs DeviceOptions::timing).
+    Result<double> gpuTime(Ticket ticket);
 
     Result<std::unique_ptr<Swapchain>> createSwapchain(platform::Window& window, bool vsync = true);
 
@@ -233,6 +352,7 @@ public:
     bool validating() const noexcept;
     // Picks the adapter by index, or the first usable discrete, then integrated, then any.
     Result<std::unique_ptr<Device>> createDevice(std::optional<std::uint32_t> adapter = {});
+    Result<std::unique_ptr<Device>> createDevice(const DeviceOptions& options);
     Diagnostics diagnostics() const;
 
     struct Impl;
@@ -243,4 +363,6 @@ private:
 
 const char* formatName(Format format) noexcept;
 const char* kindName(AdapterKind kind) noexcept;
+const char* queueName(Queue queue) noexcept;
+std::uint32_t bytesPerPixel(Format format) noexcept;
 }

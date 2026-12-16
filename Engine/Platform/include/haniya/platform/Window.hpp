@@ -14,7 +14,9 @@ using base::Error;
 using base::Result;
 
 // Starts the video and input subsystems once per process. Safe to call again.
-std::optional<Error> initialize();
+// vulkanLoader: path of the Vulkan loader library; empty = the system loader. It must match
+// gpu::InstanceOptions::loader, because surfaces are created through this loader.
+std::optional<Error> initialize(const std::string& vulkanLoader = {});
 void shutdown();
 // Instance extensions a Vulkan surface on this platform needs. Requires initialize().
 std::vector<std::string> vulkanInstanceExtensions();

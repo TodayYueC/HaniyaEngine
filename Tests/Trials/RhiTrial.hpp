@@ -21,6 +21,7 @@ struct Workload {
 struct Timing {
     double recordMs = 0;  // median CPU time to record the command list
     double submitMs = 0;  // median CPU time from submit until the GPU finished
+    double gpuMs = 0;     // median GPU time between timestamps around the frame's commands
 };
 
 struct Result {
