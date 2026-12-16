@@ -348,6 +348,17 @@ void effects(Gpu& gpu) {
     CHECK(gpu.draw(*frame, options).passes == std::vector<std::string>{"frame"});
     const auto plain = gpu.picture();
     CHECK(is(plain.at(x, y), 255, 0, 0) && is(plain.at(W - x, H - y), 0, 0, 0) && is(plain.at(cx, cy), 0, 255, 0));
+    // An exact centre read must not leak neighbouring colours. Fractional offsets
+    // still use the linear sampler, including along a high-contrast edge.
+    ok(m.compile(rr::EffectSource{"half", "float4 effect(float2 uv) { return source(uv + float2(0.5 * texel().x, 0)); }"}));
+    options.effects = {"half"};
+    gpu.draw(*frame, options);
+    const auto shifted = gpu.picture();
+    auto edge = x;
+    while (edge + 1 < W && plain.at(edge + 1, y)[0] == 255)
+        ++edge;
+    CHECK(edge + 1 < W && is(plain.at(edge + 1, y), 0, 0, 0));
+    CHECK(is(shifted.at(edge, y), 186, 0, 0));  // linear 0.5 encoded with gamma 2.2
     options.effects = {"invert"};
     const auto inverted = gpu.draw(*frame, options);
     CHECK((inverted.passes == std::vector<std::string>{"scene", "effect invert", "canvas"}));
