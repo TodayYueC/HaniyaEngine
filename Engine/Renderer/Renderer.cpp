@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -62,7 +63,7 @@ struct MaterialGpu {
     float emissive[4];  // w = metallic
     float params[4];
     float roughness, cutoff;
-    std::uint32_t alphaMode, texture, sampler, doubleSided, flags, pad;  // flags: 1 unlit, 2 distance field
+    std::uint32_t alphaMode, texture, sampler, normalTexture, flags, normalSampler;  // flags: 1 unlit, 2 distance field
 };
 constexpr std::uint32_t cascadeCount = 3;
 struct CascadeGpu {
@@ -212,6 +213,81 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
     return id;
 }
 
+namespace {
+// Filter colour in linear light. Keep pow out of the upload loop; alpha and
+// data channels (including encoded normal vectors) are already linear.
+struct SrgbTables {
+    std::array<unsigned, 256> linear;
+    std::array<std::uint8_t, 16384> encoded;
+    static const SrgbTables& get() {
+        static const SrgbTables tables;
+        return tables;
+    }
+    SrgbTables() {
+        for (unsigned i = 0; i < linear.size(); ++i) {
+            const double v = i / 255.0;
+            linear[i] = unsigned(0.5 + 16383 * (v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4)));
+        }
+        for (unsigned i = 0; i < encoded.size(); ++i) {
+            const double v = i / 16383.0;
+            encoded[i] = std::uint8_t(0.5 + 255 * (v <= .0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - .055));
+        }
+    }
+};
+
+// A source footprint spans two texels, or three with fractional ends on an
+// odd axis. In units of 1/dstSize their weights sum to srcSize.
+struct Footprint {
+    unsigned count, weights[3];
+};
+Footprint footprint(unsigned size, unsigned pos) {
+    if (size == 1) return {1, {1}};
+    if (size % 2 == 0) return {2, {size / 2, size / 2}};
+    return {3, {size / 2 - pos, size / 2, pos + 1}};
+}
+
+template<bool srgb>
+void downsample(const std::uint8_t* src, std::uint8_t* dst, unsigned width, unsigned height) {
+    const auto* tables = srgb ? &SrgbTables::get() : nullptr;
+    const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2);
+    const auto area = std::uint64_t{width} * height;
+    for (unsigned y = 0; y < h; ++y) {
+        const auto* row = src + std::size_t{y} * 8 * width;
+        if ((width | height) % 2 == 0) {
+            // Common 2x2 case, including every level of square power-of-two textures.
+            for (unsigned x = 0; x < w; ++x, row += 8, dst += 4) {
+                const auto* next = row + width * 4;
+                for (int c = 0; c < 4; ++c) {
+                    if (srgb && c < 3) {
+                        const auto& l = tables->linear;
+                        dst[c] = tables->encoded[(l[row[c]] + l[row[c + 4]] + l[next[c]] + l[next[c + 4]] + 2) / 4];
+                    } else {
+                        dst[c] = std::uint8_t((row[c] + row[c + 4] + next[c] + next[c + 4] + 2) / 4);
+                    }
+                }
+            }
+            continue;
+        }
+        const auto fy = footprint(height, y);
+        for (unsigned x = 0; x < w; ++x, dst += 4) {
+            const auto fx = footprint(width, x);
+            std::uint64_t sum[4]{};
+            for (unsigned j = 0; j < fy.count; ++j)
+                for (unsigned i = 0; i < fx.count; ++i) {
+                    const auto* p = row + 4 * (j * width + x * 2 + i);
+                    const auto weight = std::uint64_t{fy.weights[j]} * fx.weights[i];
+                    for (int c = 0; c < 4; ++c)
+                        sum[c] += weight * (srgb && c < 3 ? tables->linear[p[c]] : p[c]);
+                }
+            for (int c = 0; c < 4; ++c) {
+                const auto v = (sum[c] + area / 2) / area;
+                dst[c] = srgb && c < 3 ? tables->encoded[v] : std::uint8_t(v);
+            }
+        }
+    }
+}
+}
+
 Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     auto& d = *impl_->device;
     if (texture.width == 0 || texture.height == 0)
@@ -219,6 +295,8 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     const std::size_t pixels = std::size_t{texture.width} * texture.height;
     std::vector<std::uint8_t> rgba;
     if (texture.format == render::PixelFormat::R8) {
+        if (texture.pixels.size() != pixels)
+            return Error{ErrorCode::InvalidValue, "device.texture", "pixel data does not match the size"};
         // Grey: one channel spread over colour, opaque.
         rgba.resize(pixels * 4);
         for (std::size_t i = 0; i < pixels; ++i) {
@@ -231,6 +309,9 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
         return Error{ErrorCode::InvalidValue, "device.texture", "pixel data does not match the size"};
     gpu::TextureDesc desc{texture.width, texture.height, texture.srgb ? gpu::Format::RGBA8Srgb : gpu::Format::RGBA8Unorm,
                           gpu::Sampled | gpu::CopyDestination, "texture"};
+    // Atlas patches update level zero only. Nearest stays pixel-exact even under minification.
+    if (texture.format == render::PixelFormat::RGBA8 && texture.filter == render::Filter::Linear && !texture.append.previous)
+        desc.mips = std::bit_width(std::max(texture.width, texture.height));
     HANIYA_TRY(handle, d.createTexture(desc));
     auto fail = [&](Error e) -> Result<std::uint64_t> {
         d.destroy(handle);
@@ -238,6 +319,21 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     };
     if (auto r = d.upload(handle, std::as_bytes(std::span(source))); std::holds_alternative<Error>(r))
         return fail(std::get<Error>(r));
+    // upload copies into the ring immediately. Subsequent levels can shrink in
+    // place, since no output pixel overtakes the next unread source footprint.
+    const auto* previous = source.data();
+    auto width = desc.width, height = desc.height;
+    for (unsigned level = 1; level < desc.mips; ++level) {
+        const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2);
+        if (level == 1) rgba.resize(std::size_t{w} * h * 4);
+        (texture.srgb ? downsample<true> : downsample<false>)(previous, rgba.data(), width, height);
+        if (auto r = d.upload(handle, std::as_bytes(std::span(rgba.data(), std::size_t{w} * h * 4)), level);
+            std::holds_alternative<Error>(r))
+            return fail(std::get<Error>(r));
+        previous = rgba.data();
+        width = w;
+        height = h;
+    }
     const int which = (texture.filter == render::Filter::Nearest ? 0 : 2) + (texture.wrap == render::Wrap::Clamp ? 1 : 0);
     if (!impl_->samplers[which]) {
         gpu::SamplerDesc s;
@@ -933,15 +1029,22 @@ struct Renderer::Impl {
             g.roughness = m.roughness;
             g.cutoff = m.cutoff;
             g.alphaMode = static_cast<std::uint32_t>(m.alpha);
-            g.doubleSided = m.doubleSided;
             g.flags = (m.unlit ? 1u : 0u) | (m.distanceField ? 2u : 0u);
-            g.texture = noTexture;
-            if (m.baseTexture)
-                if (const auto* t = objects->find(cache->object(m.baseTexture)); t && t->texture) {
-                    g.texture = t->textureSlot;
-                    g.sampler = t->samplerSlot;
+            auto bind = [&](render::TextureHandle h, std::uint32_t& slot, std::uint32_t& samplerIndex) {
+                slot = noTexture;
+                if (!h) return;
+                if (const auto* t = objects->find(cache->object(h)); t && t->texture) {
+                    slot = t->textureSlot;
+                    samplerIndex = t->samplerSlot;
                     textures.push_back(t);
                 }
+            };
+            bind(m.baseTexture, g.texture, g.sampler);
+            // A custom shader can inspect s.normal even when lighting is disabled.
+            if (m.unlit && m.shader.empty())
+                g.normalTexture = noTexture;
+            else
+                bind(m.normalTexture, g.normalTexture, g.normalSampler);
         }
         // View preparation and command recording interleave. Each split ends one interval
         // and starts the next at the same instant.

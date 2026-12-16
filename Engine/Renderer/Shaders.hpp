@@ -69,7 +69,7 @@ struct MaterialData {
     float4 params;
     float roughness, cutoff;
     uint alphaMode, texture;
-    uint sampler, doubleSided, flags, pad;  // flags: 1 unlit, 2 distance field
+    uint sampler, normalTexture, flags, normalSampler;  // flags: 1 unlit, 2 distance field
 };
 struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // info.x: texel size in world units
 struct FrameHeader {
@@ -318,12 +318,37 @@ float4 albedoOf(MaterialData m, float2 uv, float4 color) {
     return albedo;
 }
 
+// Recover the tangent frame from world-space derivatives, including the sign
+// of mirrored UVs and transforms. No tangent stream is required.
+float3 mappedNormal(MaterialData m, VertexOut i, float3 n) {
+    float2 dx = ddx(i.uv), dy = ddy(i.uv);
+    float3 px = ddx(i.world), py = ddy(i.world);
+    float det = dx.x * dy.y - dx.y * dy.x;
+    if (det * det <= 1e-10 * dot(dx, dx) * dot(dy, dy))
+        return n;
+    float3 du = (px * dy.y - py * dx.y) * sign(det);
+    float3 dv = (py * dx.x - px * dy.x) * sign(det);
+    float3 t = du - n * dot(n, du);
+    float3 b = cross(n, t);
+    float handedness = dot(b, dv);
+    if (handedness * handedness <= 1e-10 * dot(du, du) * dot(dv, dv))
+        return n;
+    float3 v = textures[NonUniformResourceIndex(m.normalTexture)].SampleGrad(
+        samplers[NonUniformResourceIndex(m.normalSampler)], i.uv, dx, dy).xyz * 2.0 - 1.0;
+    // Opposing normals may cancel during minification (including UNORM rounding).
+    if (dot(v, v) < 1e-4)
+        return n;
+    return normalize(normalize(t) * v.x + normalize(b) * (sign(handedness) * v.y) + n * v.z);
+}
+
 Surface surface(VertexOut i, bool front) {
     MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 80);
+    float3 n = normalize(i.normal);
+    if (m.normalTexture != 0xffffffffu)
+        n = mappedNormal(m, i, n);
     float4 albedo = albedoOf(m, i.uv, i.color);
     Surface s;
     s.position = i.world;
-    float3 n = normalize(i.normal);
     s.normal = front ? n : -n;
     s.uv = i.uv;
     s.albedo = albedo;

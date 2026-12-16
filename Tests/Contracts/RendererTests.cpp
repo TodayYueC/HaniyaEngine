@@ -561,6 +561,117 @@ void transparencyAndTextures(Gpu& gpu) {
     gpu.complete(1, s.resources);
 }
 
+void normalMapping(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    r::TextureData map;
+    map.width = map.height = 1;
+    map.srgb = false;
+    map.pixels = {255, 128, 128, 255};  // tangent +X
+    r::MaterialData m;
+    m.baseColor = {.6f, .6f, .6f, 1};
+    const auto plain = s.material(m, "plain");
+    m.normalTexture = s.texture(map, "tilted");
+    const auto tilted = s.material(m, "mapped");
+    map.pixels = {128, 128, 255, 255};
+    m.normalTexture = s.texture(map, "flat");
+    const auto flat = s.material(m, "flat normal");
+    auto collapsed = pane();
+    for (auto& uv : collapsed.uvs) uv.y = uv.x;
+    const auto line = s.mesh(collapsed, "singular uv");
+    collapsed.uvs.clear();
+    const auto bare = s.mesh(collapsed, "no uv");
+    s.place({-3, 0, 0}, 1, plain);
+    s.place({-1.5f, 0, 0}, 1, flat);
+    const auto mapped = s.place({0, 0, 0}, 1, tilted);
+    s.place(Pose{{1.5f, 0, 0}, {}, {1, 1, 1}}, tilted, line);
+    s.place(Pose{{3, 0, 0}, {}, {1, 1, 1}}, tilted, bare);
+    s.place(Pose{{0, 1.5f, 0}, {}, {-1, 1, 1}}, tilted);
+    const auto sun = value(s.world.create());
+    ok(s.world.add(sun, r::Light{}));
+    const r::Vec3 eye{0, 0, 6};
+    s.camera(eye);
+    auto options = black();
+    options.ambient = {0, 0, 0};
+    const auto frame = s.frame(1);
+    gpu.draw(*frame, options);
+    const auto front = gpu.picture();
+    auto red = [&](const Picture& p, float x, float y = 0) {
+        const auto [px, py] = pixel(eye, x, y);
+        return p.at(px, py)[0];
+    };
+    const auto reference = red(front, -3);
+    CHECK(reference > 160 && red(front, 0) < 40);
+    for (float x : {-1.5f, 1.5f, 3.f})
+        CHECK(std::abs(red(front, x) - reference) <= 2);
+    gpu.drawIds(*frame);
+    CHECK(gpu.idPicture().id(W / 2, H / 2) == pickOf(*frame, mapped));
+
+    // Rotate the light toward +X: a mirrored instance has the opposite tangent.
+    ok(s.world.setTransform(sun, Pose{{}, haniya::base::axisAngle({0, 1, 0}, 1.0471976f), {1, 1, 1}}));
+    gpu.draw(*s.frame(2), options);
+    const auto side = gpu.picture();
+    CHECK(red(side, 0) > 160 && red(side, 0, 1.5f) == 0);
+    CHECK(std::abs(red(side, -1.5f) - red(side, -3)) <= 3);  // neutral normal is linear data
+    gpu.complete(2, s.resources);
+}
+
+void minification(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    r::Lens lens;
+    lens.orthographic = true;
+    lens.height = 7.5f;  // 16 pixels per pane, an 8x8 texel footprint
+    s.camera({0, 0, 6}, lens);
+    r::TextureData t;
+    t.width = t.height = 128;
+    for (unsigned i = 0; i < t.width * t.height; ++i) {
+        // Level zero samples black at every pixel centre. Level three covers
+        // exactly two bright columns out of eight, independent of phase.
+        const std::uint8_t v = i % 8 < 2 ? 128 : 0;
+        t.pixels.insert(t.pixels.end(), {v, v, v, 255});
+    }
+    auto place = [&](float x, const std::string& name) {
+        r::MaterialData m;
+        m.unlit = true;
+        m.baseTexture = s.texture(t, name);
+        s.place({x, 0, 0}, 1, s.material(m, name + " material"));
+    };
+    place(-3, "srgb");
+    t.srgb = false;
+    place(-1, "linear");
+    t.filter = r::Filter::Nearest;
+    place(1, "nearest");
+    t.filter = r::Filter::Linear;
+    t.format = r::PixelFormat::R8;
+    t.pixels.resize(t.width * t.height);
+    for (unsigned i = 0; i < t.pixels.size(); ++i) t.pixels[i] = i % 8 < 2 ? 128 : 0;
+    place(3, "atlas");
+    // Repeating an odd-width strip once per pixel reaches its 1x1 level.
+    // The last texel must contribute exactly one fifth, not be dropped.
+    t.format = r::PixelFormat::RGBA8;
+    t.width = 5;
+    t.height = 1;
+    t.pixels = {0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255};
+    auto strip = pane();
+    for (auto& uv : strip.uvs) uv.x *= 16;
+    r::MaterialData odd;
+    odd.unlit = true;
+    odd.baseTexture = s.texture(t, "5x1");
+    s.place(Pose{{0, 2, 0}, {}, {1, 1, 1}}, s.material(odd, "odd"), s.mesh(strip, "strip"));
+    gpu.draw(*s.frame(1), black());
+    const auto p = gpu.picture();
+    // RGBA8Unorm output uses gamma 2.2. sRGB 128 decodes to ~0.216, UNORM to ~0.502.
+    for (unsigned x = W / 2 - 6; x < W / 2 + 6; ++x) {
+        CHECK(is(p.at(x - 48, H / 2), 68, 68, 68));
+        CHECK(is(p.at(x - 16, H / 2), 99, 99, 99));
+        CHECK(is(p.at(x + 16, H / 2), 0, 0, 0, 0));
+        CHECK(is(p.at(x + 48, H / 2), 0, 0, 0, 0));
+        CHECK(is(p.at(x, H / 2 - 32), 123, 123, 123));
+    }
+    gpu.complete(1, s.resources);
+}
+
 // Negative scale mirrors the winding: single-sided mirrored panes stay visible, pick like the
 // CPU, light like their unmirrored twins, and split instanced runs by handedness.
 void mirrored(Gpu& gpu) {
@@ -1376,6 +1487,8 @@ int main(int argc, char** argv) try {
             viewports(gpu);
             blendedViewports(gpu);
             transparencyAndTextures(gpu);
+            normalMapping(gpu);
+            minification(gpu);
             mirrored(gpu);
             doubleSided(gpu);
             missingAttributesAndMask(gpu);
