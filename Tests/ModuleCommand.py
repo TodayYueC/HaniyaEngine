@@ -1,0 +1,92 @@
+"""Run with: python Tests/ModuleCommand.py <path-to-haniya>"""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def run(exe, project, seed, ops):
+    request = project.parent / "request.json"
+    request.write_text(json.dumps({"seed": seed, "ops": ops}), encoding="utf-8")
+    proc = subprocess.run([exe, "module", project, request], capture_output=True, timeout=120)
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    response = json.loads(proc.stdout)
+    assert response["ok"], response
+    data = response["result"]
+    assert data["backend"] == "vulkan" and data["viewport"] == [320, 180], data
+    assert all(s["ok"] for s in data["shaders"]), data["shaders"]
+    results = data["results"]
+    assert [r["op"] for r in results] == [o["op"] for o in ops]
+    for result in results:
+        if "frameKey" in result:
+            assert not result["fallbacks"] and not result["skipped"], result
+    return results
+
+
+def check_hit(project, result, module, mesh):
+    hit = result["hit"]
+    assert result["id"] > 0 and 0 <= result["depth"] <= 1, result
+    assert hit["mesh"] == mesh and hit["meshVersion"] > 0 and hit["materialGeneration"] > 0
+    file = f"Modules/{module}.lua"
+    lines = (project / file).read_text(encoding="utf-8").splitlines()
+    line = next(i for i, text in enumerate(lines, 1) if "-- " + mesh in text)
+    assert hit["origin"] == {"module": module, "system": module + ".build",
+                             "location": f"{file}:{line}", "tick": 0}, hit
+
+
+def street(exe, project):
+    source = (project / "Shaders/glow.slang").read_text(encoding="utf-8")
+    broken = source.replace("* strength", "* missingStrength")
+    line = next(i for i, text in enumerate(broken.splitlines(), 1) if "missingStrength" in text)
+    fixed = source.replace("* strength", "* strength * 0.0")
+    signal = {"op": "query", "mesh": "signal"}
+    results = run(exe, project, 2024, [
+        {"op": "step", "count": 60}, signal,
+        {"op": "action", "name": "glow", "value": 1}, {"op": "step", "count": 1},
+        {"op": "action", "name": "glow", "value": 0}, {"op": "step", "count": 30},
+        signal, {"op": "reload", "name": "glow", "code": broken}, signal,
+        {"op": "reload", "name": "glow", "code": fixed}, signal,
+        {"op": "reload", "name": "glow"}, signal,
+    ])
+    plain = results[1]
+    before, failure, unchanged, repair, after, restore, restored = results[6:]
+    check_hit(project, plain, "street", "signal")
+    check_hit(project, before, "street", "signal")
+    assert plain["hit"]["material"] == "signal" and plain["frameKey"]["tick"] == 60
+    assert before["hit"]["material"] == "signal glow" and before["hit"]["shader"] == "glow"
+    assert 0 < before["depth"] < 1 and before["frameKey"]["tick"] == 91
+    assert before["frameKey"]["frame"] > plain["frameKey"]["frame"]
+    assert all(r["frameKey"] == before["frameKey"] for r in results[6:])
+    assert not failure["ok"] and failure["diagnostic"]["file"] == "Shaders/glow.slang"
+    assert failure["diagnostic"]["line"] == line and failure["diagnostic"]["message"]
+    assert failure["changedPixels"] == 0 and unchanged == before
+    assert failure["shaderVersion"] == before["hit"]["shaderVersion"] == 1
+    assert repair["ok"] and repair["changedPixels"] > 0 and before["rgba"] != after["rgba"]
+    assert repair["colorHash"] == after["colorHash"] != before["colorHash"]
+    assert repair["shaderVersion"] == after["hit"]["shaderVersion"] == 2
+    assert restore["ok"] and restore["shaderVersion"] == 3
+    assert restored["colorHash"] == before["colorHash"]
+    for result in (failure, repair, restore):
+        assert result["sameIds"] and result["sameDepth"] and result["outsideShaderPixels"] == 0
+
+
+def transit(exe, project):
+    _, stop, train, background = run(exe, project, 77, [
+        {"op": "step", "count": 60}, {"op": "query", "mesh": "stop"},
+        {"op": "query", "mesh": "train"}, {"op": "query", "x": 0, "y": 0},
+    ])
+    check_hit(project, stop, "transit", "stop")
+    check_hit(project, train, "transit", "train")
+    assert train["hit"]["material"] == "train" and stop["hit"]["material"] == "stop"
+    assert train["frameKey"] == stop["frameKey"] == background["frameKey"]
+    assert train["id"] != stop["id"] and background["id"] == 0 and background["hit"] is None
+
+
+if __name__ == "__main__":
+    executable = Path(sys.argv[1]).resolve()
+    games = Path(__file__).resolve().parents[1] / "Samples/Games"
+    with tempfile.TemporaryDirectory() as temp:
+        street(executable, shutil.copytree(games / "Street", Path(temp) / "one"))
+        transit(executable, shutil.copytree(games / "Transit", Path(temp) / "two"))

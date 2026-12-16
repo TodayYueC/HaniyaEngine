@@ -11,6 +11,9 @@ SYMBOL = re.compile(r"(?<![A-Za-z0-9])(?:gl(?!TF)[A-Z]\w*|wgl[A-Z]\w*|egl[A-Z]\w
 
 
 def check_input(text, tools):
+    # An MSVC string literal is not an import. Keep inspecting the owning object.
+    if "??_C@" in text:
+        text = re.sub(r"\?\?_C@\S+", "", text)
     lower = text.lower()
     if BACKEND.search(lower) or SYMBOL.search(text) or (
             tools and re.search(r"imgui|editor_ui|sdl3|vulkan|haniya_(?:audio|gpu|renderer|platform)\b", lower)):
@@ -132,6 +135,7 @@ def main(build, stage=None):
 if __name__ == "__main__":
     check_input("imgui.cpp", False)
     check_input("??_C@_04KOKJIFOL@glTF@", True)  # MSVC string literal, not a GL entry point
+    check_input("??_C@_0CN@JALCHFBP@module?3?5Vulkan?5development?5tool@ 00001000 Command.obj", True)
     for item, tools in [("imgui.cpp", True), ("imgui_impl_opengl3.cpp", False),
                         ("__imp_glBindTexture", False), ("SDL3-static", True)]:
         try:

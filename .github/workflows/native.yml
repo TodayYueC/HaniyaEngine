@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, ubuntu-24.04]
-        backend: [dual, vulkan, offline, gl]
+        backend: [dual, vulkan, offline, gl, sdlgl]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,13 +33,15 @@ jobs:
       - run: >-
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           -DHANIYA_GRAPHICS_TESTS=${{ runner.os == 'Linux' && matrix.backend != 'offline' && 'ON' || 'OFF' }}
-          -DHANIYA_RENDER_OPENGL=${{ (matrix.backend == 'dual' || matrix.backend == 'gl') && 'ON' || 'OFF' }}
+          -DHANIYA_RENDER_OPENGL=${{ (matrix.backend == 'dual' || matrix.backend == 'gl' || matrix.backend == 'sdlgl') && 'ON' || 'OFF' }}
           -DHANIYA_RENDER_VULKAN=${{ (matrix.backend == 'dual' || matrix.backend == 'vulkan') && 'ON' || 'OFF' }}
-          -DHANIYA_BUILD_PLAYER=${{ matrix.backend != 'offline' && 'ON' || 'OFF' }}
-          -DHANIYA_BUILD_EDITOR=${{ matrix.backend != 'offline' && 'ON' || 'OFF' }}
+          -DHANIYA_BUILD_PLAYER=${{ (matrix.backend != 'offline' && matrix.backend != 'sdlgl') && 'ON' || 'OFF' }}
+          -DHANIYA_BUILD_EDITOR=${{ (matrix.backend != 'offline' && matrix.backend != 'sdlgl') && 'ON' || 'OFF' }}
+          -DHANIYA_BUILD_RENDER_TRIAL=${{ (matrix.backend != 'offline' && matrix.backend != 'sdlgl') && 'ON' || 'OFF' }}
+          -DHANIYA_BUILD_GL_COMPAT=${{ matrix.backend == 'sdlgl' && 'ON' || 'OFF' }}
       - run: ${{ runner.os == 'Linux' && 'python3' || 'python' }} Tests/Contracts/BuildInventory.py build Release
       - run: cmake --build build --config Release --parallel 4
-      - if: matrix.backend != 'offline'
+      - if: matrix.backend != 'offline' && matrix.backend != 'sdlgl'
         run: cmake --build build --config Release --target RenderTrial --parallel 4
       - name: Report test inventory and dependency versions
         shell: bash
@@ -66,7 +68,9 @@ jobs:
       - name: Measure no-change build
         if: matrix.backend == 'dual'
         run: cmake -E time cmake --build build --config Release --parallel 4
-      - if: matrix.backend != 'offline'
+      - if: matrix.backend == 'sdlgl'
+        run: cmake --install build --config Release --component GlPlayer --prefix out/GlPlayer
+      - if: matrix.backend != 'offline' && matrix.backend != 'sdlgl'
         run: cmake --install build --config Release --component Game --prefix out/Harbor
       - if: matrix.backend == 'vulkan'
         run: ${{ runner.os == 'Linux' && 'python3' || 'python' }} Tests/NoOpenGL.py build out/Harbor

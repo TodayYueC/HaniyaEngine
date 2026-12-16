@@ -65,6 +65,7 @@ def snapshot(build, config):
     tools = not base and enabled("BUILD_TOOLS")
     player = not base and enabled("BUILD_PLAYER")
     editor = not base and enabled("BUILD_EDITOR")
+    compat = not base and enabled("BUILD_GL_COMPAT")
     targets = {}
     for row in (build/"targets.tsv").read_text(encoding="utf8").splitlines():
         name, key, value = row.split("\t", 2)
@@ -124,7 +125,15 @@ def snapshot(build, config):
         expected.update(VULKAN.split())
         if display:
             expected.add("Window")
-    if gl:
+    if compat:
+        required.update({"haniya_gl_compat", "player_gl", "haniya_glad33"})
+        expected.update({"GlCompat", "SdlPlayback", "Presentation"})
+        if display:
+            expected.update({"GlCompatPixels", "GlWinOrchard", "GlWinValley", "GlWinGlide"})
+        if {"raylib", "haniya_gpu", "haniya_editor", "haniya_shaders"}.intersection(
+                targets.get("player_gl", {}).get("linkClosure", [])):
+            raise ValueError("SDL compatibility player links a legacy or Vulkan dependency")
+    if gl and (not compat or player or editor or enabled("BUILD_RENDER_TRIAL")):
         expected.add("Stage3Demo")
         if display:
             expected.update({"FrameRender", "RotatedPicking"})

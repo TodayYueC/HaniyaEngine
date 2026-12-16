@@ -111,7 +111,16 @@ Json gameState(const Simulation& sim) {
 
 static Json run(int argc, char** argv, const DesktopCommands* desktop) {
     const std::string_view cmd = argc > 1 ? argv[1] : "describe";
-    if (cmd == "describe" && argc <= 2) return describe(desktop);
+    if (cmd == "describe" && argc <= 2) {
+        auto capabilities = describe(desktop);
+        capabilities["display"]["moduleObservation"] = bool(desktop && desktop->module);
+        if (desktop && desktop->module) capabilities["commands"].push_back("module project request.json");
+        return capabilities;
+    }
+    if (cmd == "module") {
+        if (!desktop || !desktop->module) throw std::invalid_argument("module: project observation unavailable in this build");
+        return desktop->module(argc,argv);
+    }
     const bool editor = cmd=="edit" || cmd=="editor-shot" || cmd=="studio" || cmd=="feedback" ||
                         cmd=="projects" || cmd=="projects-shot";
     const bool render = cmd=="profile" || cmd=="capture" || cmd=="observe" || cmd=="pick";

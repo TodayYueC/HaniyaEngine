@@ -19,6 +19,10 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   OpenGL, image loading and audio. Its bundled GLFW is zlib/libpng licensed.
   The compatibility build adapts build-tree copies of raudio, rmodels and
   rtextures to avoid compiling a second copy of the shared decoders.
+* [glad 0.1.36](https://github.com/Dav1dde/glad/tree/v0.1.36):
+  MIT and Khronos notices, pinned by SHA-256 in `cmake/GlCompat.cmake`.
+  The explicit SDL compatibility player generates a GL 3.3 core loader from
+  glad's packaged registry and installs its original license as `glad.txt`.
 * [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15): MIT, Johannes
   Kuhlmann and contributors, including the MIT JSON parser by Serge A. Zaitsev.
 * [stb](https://github.com/nothings/stb/tree/f0569113c93ad095470c54bf34a17b36646bbbb5):

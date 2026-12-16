@@ -19,8 +19,11 @@ Base 仅可包含本模块文件和标准头，公开头只能引用公开头。
 - 离线工具：关闭两个后端，构建 `haniya` 和 `assetpack`，安装 `--component Tools`。`describe` 的 `display.graphicsAvailable` 为假。无窗口命令、混音、回放、提案和工程检查共用一套实现，像素和编辑器请求返回错误。
 - 独立兼容 Player：关 Vulkan、工具、编辑器和测试，开 GL 和 Player，构建 `player`。`--component Player` 只有程序和许可，不能称作可玩包。需要完整游戏时启用工具，构建 `game_package` 再安装 `--component Game`。
 - 独立兼容编辑器：关 Vulkan、工具、Player 和测试，开 GL 和编辑器，构建 `HaniyaEngineDesktop`，安装 `--component Editor`。桌面 `haniya` 自带命令入口，不生成打包器。
+- SDL3 / glad 兼容候选：`cmake -S . -B build-gl33 -DHANIYA_RENDER_VULKAN=OFF -DHANIYA_RENDER_OPENGL=ON -DHANIYA_BUILD_GL_COMPAT=ON -DHANIYA_BUILD_PLAYER=OFF -DHANIYA_BUILD_EDITOR=OFF -DHANIYA_BUILD_RENDER_TRIAL=OFF -DHANIYA_GRAPHICS_TESTS=ON`。构建 `player_gl`，安装 `--component GlPlayer`，用 `player_gl --capabilities` 查看边界。该组合不获取 raylib、GLFW 或 Vulkan。使用桌面 GL 3.3、最多 4 灯，无自定义 Slang、PBR、阴影或法线贴图；不支持的要求显式报错。
 - Vulkan 候选：`cmake -S . -B build-candidate -DHANIYA_RENDER_OPENGL=OFF -DHANIYA_RENDER_VULKAN=ON -DHANIYA_BUILD_TOOLS=ON -DHANIYA_BUILD_PLAYER=ON -DHANIYA_BUILD_EDITOR=ON -DHANIYA_GRAPHICS_TESTS=ON`。完整构建后测试 `ctest --test-dir build-candidate -C Release --output-on-failure`。独立安装游戏 `cmake --install build-candidate --config Release --component Game --prefix build-candidate/game`，复核 `python Tests/NoOpenGL.py build-candidate build-candidate/game`。不构建编辑器时仍可以 `haniya observe` 和 `pick` 使用无窗口 Vulkan。Player 的着色器由 `BakeShaders` 在构建机生成，运行时不需要开发编译器。
 - 基准：`HANIYA_BUILD_RENDER_TRIAL` 默认跟随 `BUILD_TESTING`。任一后端启用时可单独构建 `RenderTrial`。选择未编入的后端会报错，绝不回退。
+
+Vulkan 开发工具支持 `haniya module Samples/Games/Street request.json`，请求如 `{"seed":2024,"ops":[{"op":"step","count":60},{"op":"query","mesh":"signal"}]}`。`query` 也接受像素 `x`、`y`；`reload` 指定 `name` 和可选 `code`，省略源码则重读文件。失败保留上次成功编译的版本，返回错误文件、行号、画面变化数及 ID、深度对照。`Tests/ModuleCommand.py` 覆盖热替换、恢复、来源和 Transit 查询。Slang 动态库随开发工具安装，不随 Player 安装。
 
 ## G04-D1 构建快照
 
