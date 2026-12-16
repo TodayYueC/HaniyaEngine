@@ -70,7 +70,7 @@ target_link_libraries(haniya_shaders PUBLIC haniya_base PRIVATE haniya_slang)
 install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.txt COMPONENT Editor OPTIONAL)
 
 # G03: draws render frames with haniya_gpu; replaces the raylib FrameRenderer.
-add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp)
+add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/Graph.cpp)
 target_include_directories(haniya_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Renderer/include")
 target_link_libraries(haniya_renderer PUBLIC haniya_render haniya_gpu haniya_shaders)
 

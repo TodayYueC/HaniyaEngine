@@ -14,6 +14,8 @@
 #include <haniya/render/Components.hpp>
 #include <haniya/renderer/Renderer.hpp>
 
+#include "../../Engine/Renderer/Graph.hpp"  // private: tested directly below
+
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -317,6 +319,60 @@ void customMaterials(Gpu& gpu) {
     CHECK(is(at(0, 2), 255, 0, 0));
     const auto lit = at(0, -2);  // Standard lighting: grey, neither black nor full white.
     CHECK(lit[0] > 40 && lit[0] < 250 && lit[0] == lit[1]);
+    gpu.complete(1, s.resources);
+}
+
+// Effects apply to the 3D image only, in order, and never to pick ids. A broken effect keeps the
+// last good one; a missing one is left out and reported. Each runs as a render graph pass.
+void effects(Gpu& gpu) {
+    gpu.fresh();
+    auto& m = gpu.materials;
+    ok(m.compile(rr::EffectSource{"invert", "float4 effect(float2 uv) {\n    float4 c = source(uv);\n    return float4(1.0 - c.rgb, 1.0);\n}"}));
+    const auto broken = m.compile(rr::EffectSource{"invert", "float4 effect(float2 uv) {\n    return nope;\n}"});
+    CHECK(broken && broken->path == "shader.invert" && broken->message.find("line 2") != std::string::npos && m.hasEffect("invert"));
+    CHECK(!m.has("invert"));  // effects and materials have separate names
+    Scene s;
+    // Upper-left placement shows the image is not flipped by the effect pass.
+    const auto e = s.place({-2, 1.5f, 0}, 1, s.flat({1, 0, 0, 1}, "red"));
+    const auto label = s.place({2, 1.5f, 0}, 1, s.flat({0, 1, 0, 1}, "label"));
+    ok(s.world.add(label, r::Canvas{0, 0}));
+    const r::Vec3 eye{0, 0, 8};
+    s.camera(eye);
+    auto frame = s.frame(1);
+    const auto [x, y] = pixel(eye, -2, 1.5f);
+    const auto [cx, cy] = pixel(eye, 2, 1.5f);
+    auto options = black();
+    CHECK(gpu.draw(*frame, options).passes == std::vector<std::string>{"frame"});
+    const auto plain = gpu.picture();
+    CHECK(is(plain.at(x, y), 255, 0, 0) && is(plain.at(W - x, H - y), 0, 0, 0) && is(plain.at(cx, cy), 0, 255, 0));
+    options.effects = {"invert"};
+    const auto inverted = gpu.draw(*frame, options);
+    CHECK((inverted.passes == std::vector<std::string>{"scene", "effect invert", "canvas"}));
+    {
+        const auto p = gpu.picture();
+        // The 3D image is inverted; the canvas drawn after the effects is not.
+        CHECK(is(p.at(x, y), 0, 255, 255) && is(p.at(W - x, H - y), 255, 255, 255) && is(p.at(cx, cy), 0, 255, 0));
+    }
+    options.effects = {"invert", "invert"};
+    gpu.draw(*frame, options);
+    CHECK(gpu.picture() == plain);
+    options.effects = {"blur"};
+    const auto stats = gpu.draw(*frame, options);
+    CHECK(stats.fallbacks == std::vector<std::string>{"effect.blur"} && gpu.picture() == plain);
+    // A non-black clear colour looks the same with and without effects that keep the image.
+    ok(m.compile(rr::EffectSource{"copy", "float4 effect(float2 uv) { return source(uv); }"}));
+    rr::Options grey;
+    gpu.draw(*frame, grey);
+    const auto direct = gpu.picture();
+    grey.effects = {"copy"};
+    gpu.draw(*frame, grey);
+    const auto copied = gpu.picture();
+    CHECK(is(copied.at(1, 1), direct.at(1, 1)[0], direct.at(1, 1)[1], direct.at(1, 1)[2], 1));
+    options.effects = {"invert"};
+    const auto idStats = gpu.drawIds(*frame, options);
+    CHECK(idStats.passes == std::vector<std::string>{"ids"} && idStats.fallbacks.empty());
+    const auto ids = gpu.idPicture();
+    CHECK(ids.id(x, y) == pickOf(*frame, e) && ids.id(W - x, H - y) == 0);
     gpu.complete(1, s.resources);
 }
 
@@ -644,6 +700,60 @@ void culling(Gpu& gpu) {
     std::cout << "  culling: " << hits << " hit and " << misses << " empty pixels match the CPU with 826 candidates\n";
 }
 
+// The render graph runs needed passes in order, drops a pass nobody reads, shares one pooled
+// texture between transients whose lifetimes do not overlap, and expires unused pool entries.
+void renderGraph(Device& device) {
+    namespace d = haniya::renderer::detail;
+    d::TexturePool pool(device);
+    auto target = value(device.createTexture({8, 8, Format::RGBA8Unorm, RenderTarget | CopySource, "graph target"}));
+    const TextureDesc transient{8, 8, Format::RGBA16Float, RenderTarget | Sampled, "graph transient"};
+    std::vector<TextureHandle> seen;
+    auto clearInto = [&](d::Graph& g, d::GraphTexture t, std::array<float, 4> colour) {
+        return [&, t, colour](CommandList& l) -> std::optional<Error> {
+            seen.push_back(g[t]);
+            l.beginPass({{{g[t], colour}}, std::nullopt});
+            l.endPass();
+            return std::nullopt;
+        };
+    };
+    {
+        d::Graph g;
+        const auto out = g.import(target);
+        const auto a = g.create(transient), b = g.create(transient), unused = g.create(transient);
+        g.pass("a", {}, {a}, clearInto(g, a, {1, 0, 0, 1}));
+        g.pass("unused", {}, {unused}, clearInto(g, unused, {0, 0, 1, 1}));
+        g.pass("read a", {a}, {out}, clearInto(g, out, {0, 0, 0, 1}));
+        g.pass("b", {}, {b}, clearInto(g, b, {0, 1, 0, 1}));  // starts after a's last use
+        g.pass("read b", {b}, {out}, clearInto(g, out, {0, 1, 0, 1}));
+        auto list = device.commands();
+        const auto ran = value(g.execute(list, pool));
+        CHECK((ran == std::vector<std::string>{"a", "read a", "b", "read b"}));
+        CHECK(pool.size() == 1 && seen[0].index == seen[2].index && seen[0].generation == seen[2].generation);
+        gputest::ok(device.submit(std::move(list)));
+        CHECK(near(gputest::pixel(value(device.read(target)), 8, 3, 3), {0, 255, 0, 255}));
+    }
+    // Overlapping lifetimes need two textures.
+    {
+        d::Graph g;
+        const auto out = g.import(target);
+        const auto a = g.create(transient), b = g.create(transient);
+        g.pass("a", {}, {a}, clearInto(g, a, {1, 0, 0, 1}));
+        g.pass("b", {}, {b}, clearInto(g, b, {0, 1, 0, 1}));
+        g.pass("both", {a, b}, {out}, clearInto(g, out, {0, 0, 0, 1}));
+        auto list = device.commands();
+        value(g.execute(list, pool));
+        CHECK(pool.size() == 2);
+        gputest::ok(device.submit(std::move(list)));
+    }
+    pool.endFrame();
+    for (std::uint32_t i = 0; i <= d::TexturePool::keepFrames; ++i)
+        pool.endFrame();
+    CHECK(pool.size() == 0);
+    gputest::ok(device.waitIdle());
+    gputest::ok(device.destroy(target));
+    std::cout << "  render graph: passes culled, transients shared and expired\n";
+}
+
 // Wrong targets and unprepared frames are rejected before anything is recorded.
 void rejections(Gpu& gpu) {
     gpu.fresh();
@@ -745,6 +855,7 @@ int main(int argc, char** argv) try {
             continue;
         std::cout << "adapter " << a.index << ": " << a.name << "\n";
         auto device = value(instance->createDevice(a.index));
+        renderGraph(*device);
         auto materials = value(rr::Materials::create(*compiler));
         ok(materials->compile({"unlit", "float4 shade(Surface s) { return s.albedo; }", {}}));
         {
@@ -752,6 +863,7 @@ int main(int argc, char** argv) try {
             pickAgreement(gpu);
             animation(gpu);
             customMaterials(gpu);
+            effects(gpu);
             canvas(gpu);
             viewports(gpu);
             transparencyAndTextures(gpu);

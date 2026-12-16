@@ -1,3 +1,4 @@
+#include "Graph.hpp"
 #include "Shaders.hpp"
 
 #include <haniya/renderer/Renderer.hpp>
@@ -37,7 +38,7 @@ struct MaterialGpu {
 };
 struct Header {
     float ambient[4];
-    std::uint32_t lightCount, encode, pad0, pad1;
+    std::uint32_t lightCount, pad0, pad1, pad2;
 };
 struct LightGpu {
     float vector[4], color[4], spot[4], extra[4];
@@ -45,7 +46,11 @@ struct LightGpu {
 struct Constants {
     float view[4][4];
     float eye[4];
-    std::uint32_t frame, instances, visible, vertices, vertexBase, materials, material, pad;
+    std::uint32_t frame, instances, visible, vertices, vertexBase, materials, material, encode;
+};
+struct EffectConstants {
+    std::uint32_t image, sampler, encode, pad;
+    float texel[2], pad2[2];
 };
 // One culled draw: records [first, end) of a view, drawn with one mesh range.
 struct BatchGpu {
@@ -233,24 +238,27 @@ struct Materials::Impl {
     };
     gpu::ShaderCompiler* compiler{};
     std::map<std::string, Entry, std::less<>> entries;  // "" is the standard material
+    std::map<std::string, Entry, std::less<>> effects;
     gpu::CompiledShader cull;                           // flagMain, scanMain, scatterMain
     std::uint64_t generation = 0;
     std::size_t compilations = 0;
 
-    Status build(const std::string& name, std::string_view code, const std::vector<std::string>& params) {
-        std::string text = detail::prelude;
+    Status build(const std::string& name, std::string_view code, const std::vector<std::string>& params, bool effect = false) {
+        std::string text = effect ? detail::effectPrelude : detail::prelude;
         static constexpr char lanes[] = "xyzw";
         for (std::size_t i = 0; i < params.size(); ++i)
             text += "#define " + params[i] + " s.material." + lanes[i] + "\n";
         const std::string file = (name.empty() ? std::string("standard") : name) + ".slang";
         text += "#line 1 \"" + file + "\"\n";
         text += code;
-        text += "\n#line 1 \"material-entries\"\n";
+        text += effect ? "\n#line 1 \"effect-entries\"\n" : "\n#line 1 \"material-entries\"\n";
         for (const auto& p : params)
             text += "#undef " + p + "\n";
-        text += detail::entries;
+        text += effect ? detail::effectEntries : detail::entries;
         std::vector<gpu::EntryPoint> points{{"vertexMain", gpu::Stage::Vertex}, {"fragmentMain", gpu::Stage::Fragment}};
-        if (name.empty())
+        if (effect)
+            points = {{"effectVertex", gpu::Stage::Vertex}, {"effectFragment", gpu::Stage::Fragment}};
+        else if (name.empty())
             points.insert(points.end(), {{"idVertexMain", gpu::Stage::Vertex}, {"idMain", gpu::Stage::Fragment}});
         ++compilations;
         auto result = compiler->compile(text, file, points);
@@ -267,7 +275,7 @@ struct Materials::Impl {
                 return Error{ErrorCode::Script, path, "line " + line + ": " + error->message};
             return Error{ErrorCode::Script, path, "engine wrapper failed: " + error->message};
         }
-        entries[name] = Entry{std::get<gpu::CompiledShader>(std::move(result)), ++generation};
+        (effect ? effects : entries)[name] = Entry{std::get<gpu::CompiledShader>(std::move(result)), ++generation};
         return {};
     }
 };
@@ -288,10 +296,25 @@ Result<std::unique_ptr<Materials>> Materials::create(gpu::ShaderCompiler& compil
     return std::unique_ptr<Materials>(new Materials(std::move(impl)));
 }
 
+namespace {
+bool printableName(std::string_view name) {
+    return !name.empty() &&
+           std::none_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 32 || c == '"' || c == '\\'; });
+}
+}
+
+Status Materials::compile(const EffectSource& source) {
+    if (!printableName(source.name))
+        return Error{ErrorCode::InvalidValue, "shader", "an effect needs a printable name without quotes or backslashes"};
+    return impl_->build(source.name, source.code, {}, true);
+}
+
+bool Materials::hasEffect(std::string_view name) const {
+    return impl_->effects.contains(name);
+}
+
 Status Materials::compile(const ShaderSource& source) {
-    if (source.name.empty() || std::any_of(source.name.begin(), source.name.end(), [](char c) {
-            return static_cast<unsigned char>(c) < 32 || c == '"' || c == '\\';
-        }))
+    if (!printableName(source.name))
         return Error{ErrorCode::InvalidValue, "shader", "a material needs a printable name without quotes or backslashes"};
     const std::string path = "shader." + source.name;
     if (source.params.size() > 4)
@@ -431,6 +454,11 @@ struct Renderer::Impl {
     gpu::TextureHandle depth;
     std::uint32_t depthWidth = 0, depthHeight = 0;
     std::array<gpu::PipelineHandle, 3> cullers{};
+    std::map<std::tuple<std::string, std::uint64_t, int>, gpu::PipelineHandle> effectPipelines;
+    gpu::SamplerHandle sampler;
+    std::uint32_t samplerSlot = 0;
+    std::unique_ptr<detail::TexturePool> poolStorage;
+    detail::TexturePool& pool = *poolStorage;
 
     // Resident instances. Slots are stable per (entity, material slot) while the item exists, so a
     // still scene copies nothing. `onGpu` is what the buffer holds once every recorded list has
@@ -448,10 +476,49 @@ struct Renderer::Impl {
         for (auto p : cullers)
             if (p)
                 device->destroy(p);
+        for (auto& [key, p] : effectPipelines)
+            device->destroy(p);
+        if (sampler)
+            device->destroy(sampler);
         if (depth)
             device->destroy(depth);
         if (scene)
             device->destroy(scene);
+    }
+
+    explicit Impl(gpu::Device& d) : device(&d), poolStorage(std::make_unique<detail::TexturePool>(d)) {}
+
+    Result<std::uint32_t> linearSampler() {
+        if (!sampler) {
+            HANIYA_TRY(created, device->createSampler({gpu::Filter::Linear, gpu::Filter::Linear, gpu::AddressMode::Clamp, 1.0f, "effect sampler"}));
+            sampler = created;
+            samplerSlot = std::get<std::uint32_t>(device->bindless(sampler));
+        }
+        return samplerSlot;
+    }
+
+    Result<gpu::PipelineHandle> effectPipeline(const std::string& name, gpu::Format format) {
+        const auto& entry = materials->effects.at(name);
+        const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format));
+        if (auto it = effectPipelines.find(key); it != effectPipelines.end())
+            return it->second;
+        for (auto it = effectPipelines.begin(); it != effectPipelines.end();)
+            if (std::get<0>(it->first) == name && std::get<1>(it->first) != entry.generation) {
+                device->destroy(it->second);
+                it = effectPipelines.erase(it);
+            } else {
+                ++it;
+            }
+        gpu::GraphicsPipelineDesc d;
+        d.vertex = {entry.shader.entries[0].spirv, entry.shader.entries[0].name};
+        d.fragment = {entry.shader.entries[1].spirv, entry.shader.entries[1].name};
+        d.colors = {format};
+        d.cull = gpu::Cull::None;
+        d.pushConstantBytes = sizeof(EffectConstants);
+        d.label = "effect " + name;
+        HANIYA_TRY(handle, device->createPipeline(d));
+        effectPipelines.emplace(key, handle);
+        return handle;
     }
 
     Result<std::array<gpu::PipelineHandle, 3>> cullPipelines() {
@@ -776,73 +843,137 @@ struct Renderer::Impl {
             }
         }
 
-        const auto clear = ids ? std::array<float, 4>{0, 0, 0, 0}
-                               : std::array<float, 4>{options.clear.r, options.clear.g, options.clear.b, options.clear.a};
-        list.beginPass({{{target, clear}}, gpu::DepthAttachment{depth, 1.0f}});
+        // Effects that exist run on the 3D image; missing ones are reported and left out.
+        std::vector<std::string> effects;
+        if (!ids)
+            for (const auto& name : options.effects) {
+                if (materials->effects.contains(name))
+                    effects.push_back(name);
+                else if (std::find(stats.fallbacks.begin(), stats.fallbacks.end(), "effect." + name) == stats.fallbacks.end())
+                    stats.fallbacks.push_back("effect." + name);
+            }
+        const bool unorm = desc.format == gpu::Format::RGBA8Unorm || desc.format == gpu::Format::BGRA8Unorm;
+        const bool post = !ids && options.threeD && !effects.empty();
+        // `clear` is the colour as an 8-bit UNORM target shows it; a linear target gets it decoded.
+        auto clearOf = [&](bool linear) {
+            if (ids)
+                return std::array<float, 4>{0, 0, 0, 0};
+            const auto& c = options.clear;
+            if (linear && unorm)
+                return std::array<float, 4>{std::pow(c.r, 2.2f), std::pow(c.g, 2.2f), std::pow(c.b, 2.2f), c.a};
+            return std::array<float, 4>{c.r, c.g, c.b, c.a};
+        };
+
         Constants constants{};
         constants.materials = slotOf(materialBuffer);
         constants.instances = sceneSlot;
         constants.frame = slotOf(frameBuffer);
-        gpu::PipelineHandle current{};
-        bool clockwise = false;
-        const GpuDevice::Impl::Object* boundMesh = nullptr;
-        Status status;
-        for (const auto& w : works) {
-            list.setViewport(static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
-                             static_cast<float>(w.rect.height));
-            list.setScissor(w.rect.x, w.rect.y, w.rect.width, w.rect.height);
-            if (!w.canvas)
-                list.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
-            std::memcpy(constants.view, w.rows, sizeof w.rows);
-            constants.eye[0] = w.eye.x;
-            constants.eye[1] = w.eye.y;
-            constants.eye[2] = w.eye.z;
-            constants.visible = w.visible;
-            for (std::size_t b = 0; b < w.batches.size() && !status; ++b) {
-                const auto& item = frame.items[w.itemOf[b]];
-                const auto& material = frame.materials[item.materialIndex].second;
-                const std::string name = ids || !materials->entries.contains(material.shader) ? std::string() : material.shader;
-                auto p = pipeline(name, w.kinds[b], material.doubleSided, desc.format);
-                if (auto* error = std::get_if<Error>(&p)) {
-                    status = *error;
-                    break;
+        enum class Which { All, ThreeD, Canvas };
+        // Records the chosen views into the open pass.
+        auto drawWorks = [&](gpu::CommandList& l, Which which, gpu::Format format, bool encode, std::array<float, 4> clear) -> Status {
+            gpu::PipelineHandle current{};
+            bool clockwise = false;
+            const GpuDevice::Impl::Object* boundMesh = nullptr;
+            constants.encode = encode;
+            for (const auto& w : works) {
+                if ((which == Which::ThreeD && w.canvas) || (which == Which::Canvas && !w.canvas))
+                    continue;
+                l.setViewport(static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
+                              static_cast<float>(w.rect.height));
+                l.setScissor(w.rect.x, w.rect.y, w.rect.width, w.rect.height);
+                if (!w.canvas)
+                    l.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
+                std::memcpy(constants.view, w.rows, sizeof w.rows);
+                constants.eye[0] = w.eye.x;
+                constants.eye[1] = w.eye.y;
+                constants.eye[2] = w.eye.z;
+                constants.visible = w.visible;
+                for (std::size_t b = 0; b < w.batches.size(); ++b) {
+                    const auto& item = frame.items[w.itemOf[b]];
+                    const auto& material = frame.materials[item.materialIndex].second;
+                    const std::string name = ids || !materials->entries.contains(material.shader) ? std::string() : material.shader;
+                    HANIYA_TRY(handle, pipeline(name, w.kinds[b], material.doubleSided, format));
+                    if (handle.index != current.index || handle.generation != current.generation) {
+                        l.setPipeline(handle);
+                        current = handle;
+                        clockwise = false;
+                    }
+                    // A mirrored transform turns the winding over; the front face follows it.
+                    const bool mirrored = item.world.determinant() < 0;
+                    if (mirrored != clockwise) {
+                        l.setFrontFace(mirrored);
+                        clockwise = mirrored;
+                    }
+                    const auto* mesh = meshes[w.itemOf[b]];
+                    if (mesh != boundMesh) {
+                        l.setIndexBuffer(mesh->buffer, 0, true);
+                        boundMesh = mesh;
+                    }
+                    constants.vertices = mesh->bufferSlot;
+                    constants.vertexBase = mesh->vertexBase;
+                    constants.material = item.materialIndex;
+                    l.pushConstants(std::as_bytes(std::span(&constants, 1)));
+                    l.drawIndexedIndirect(w.args, b * 20, 1, 20);
+                    ++stats.drawCalls;
+                    stats.instances += w.batches[b].end - w.batches[b].first;
                 }
-                const auto handle = std::get<gpu::PipelineHandle>(p);
-                if (handle.index != current.index || handle.generation != current.generation) {
-                    list.setPipeline(handle);
-                    current = handle;
-                    clockwise = false;
-                }
-                // A mirrored transform turns the winding over; the front face follows it.
-                const bool mirrored = item.world.determinant() < 0;
-                if (mirrored != clockwise) {
-                    list.setFrontFace(mirrored);
-                    clockwise = mirrored;
-                }
-                const auto* mesh = meshes[w.itemOf[b]];
-                if (mesh != boundMesh) {
-                    list.setIndexBuffer(mesh->buffer, 0, true);
-                    boundMesh = mesh;
-                }
-                constants.vertices = mesh->bufferSlot;
-                constants.vertexBase = mesh->vertexBase;
-                constants.material = item.materialIndex;
-                list.pushConstants(std::as_bytes(std::span(&constants, 1)));
-                list.drawIndexedIndirect(w.args, b * 20, 1, 20);
-                ++stats.drawCalls;
-                stats.instances += w.batches[b].end - w.batches[b].first;
             }
+            return {};
+        };
+
+        // Passes: the frame (or the 3D scene into a float target, then each effect, then the canvas
+        // on the final target).
+        detail::Graph graph;
+        const auto finalImage = graph.import(target);
+        const auto depthImage = graph.import(depth);
+        const gpu::TextureDesc hdr{width, height, gpu::Format::RGBA16Float, gpu::RenderTarget | gpu::Sampled, "scene colour"};
+        const auto sceneImage = post ? graph.create(hdr) : finalImage;
+        graph.pass(ids ? "ids" : post ? "scene" : "frame", {}, {sceneImage, depthImage}, [&](gpu::CommandList& l) -> Status {
+            const auto clear = clearOf(post);
+            l.beginPass({{{graph[sceneImage], clear}}, gpu::DepthAttachment{depth, 1.0f}});
+            auto drawn = drawWorks(l, post ? Which::ThreeD : Which::All, post ? hdr.format : desc.format, !post && unorm, clear);
+            l.endPass();
+            return drawn;
+        });
+        if (post) {
+            auto source = sceneImage;
+            for (std::size_t k = 0; k < effects.size(); ++k) {
+                const bool last = k + 1 == effects.size();
+                const auto destination = last ? finalImage : graph.create(hdr);
+                graph.pass("effect " + effects[k], {source}, {destination}, [&, k, last, source, destination](gpu::CommandList& l) -> Status {
+                    HANIYA_TRY(handle, effectPipeline(effects[k], last ? desc.format : hdr.format));
+                    HANIYA_TRY(sampler, linearSampler());
+                    HANIYA_TRY(image, device->bindless(graph[source]));
+                    l.beginPass({{{graph[destination], std::nullopt}}, std::nullopt});
+                    l.setPipeline(handle);
+                    const EffectConstants c{image, sampler, last && unorm, 0, {1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)}, {}};
+                    l.pushConstants(std::as_bytes(std::span(&c, 1)));
+                    l.draw(3);
+                    l.endPass();
+                    ++stats.drawCalls;
+                    return {};
+                });
+                source = destination;
+            }
+            if (std::any_of(works.begin(), works.end(), [](const Work& w) { return w.canvas; }))
+                graph.pass("canvas", {}, {finalImage, depthImage}, [&](gpu::CommandList& l) -> Status {
+                    l.beginPass({{{target, std::nullopt}}, gpu::DepthAttachment{depth, std::nullopt}});
+                    auto drawn = drawWorks(l, Which::Canvas, desc.format, unorm, clearOf(false));
+                    l.endPass();
+                    return drawn;
+                });
         }
-        list.endPass();
-        if (status)
-            return *status;
+        auto ran = graph.execute(list, pool);
+        pool.endFrame();
+        if (auto* error = std::get_if<Error>(&ran))
+            return *error;
+        stats.passes = std::get<std::vector<std::string>>(std::move(ran));
         return stats;
     }
 };
 
 Renderer::Renderer(gpu::Device& device, GpuDevice& objects, render::DeviceCache& cache, Materials& materials)
-    : impl_(std::make_unique<Impl>()) {
-    impl_->device = &device;
+    : impl_(std::make_unique<Impl>(device)) {
     impl_->objects = objects.impl_.get();
     impl_->cache = &cache;
     impl_->materials = materials.impl_.get();

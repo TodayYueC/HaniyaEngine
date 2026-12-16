@@ -46,7 +46,14 @@ struct ShaderSource {
     std::vector<std::string> params;
 };
 
-// Compiled materials by name. A failed compile reports `shader.<name>` with the user's line and
+// A post effect: Slang that defines `float4 effect(float2 uv)`. `source(uv)` samples the image so
+// far (linear colour, uv (0, 0) at the top left) and `texel()` is the size of one pixel in uv.
+// Effects run on the 3D image, in order, before the canvas.
+struct EffectSource {
+    std::string name, code;
+};
+
+// Compiled materials and effects by name. A failed compile reports `shader.<name>` with the user's line and
 // keeps the last good version, so a typo never blanks the picture.
 class Materials {
 public:
@@ -56,7 +63,9 @@ public:
     Materials(const Materials&) = delete;
     Materials& operator=(const Materials&) = delete;
     Status compile(const ShaderSource& source);
+    Status compile(const EffectSource& source);  // same rules; names are separate from materials
     bool has(std::string_view name) const;
+    bool hasEffect(std::string_view name) const;
     std::size_t compilations() const;
 
     struct Impl;
@@ -68,6 +77,10 @@ private:
 
 struct Options {
     bool threeD = true, canvas = true;
+    // Post effects by name, applied in order to the 3D image (never to pick ids). A missing name
+    // is left out and reported as `effect.<name>`. With effects the 3D image is drawn into a
+    // 16-bit float target first.
+    std::vector<std::string> effects;
     render::Color clear{.05f, .07f, .1f, 1};
     render::Vec3 ambient{.25f, .25f, .28f};
 };
@@ -77,9 +90,10 @@ struct Stats {
     std::size_t drawCalls{}, instances{};
     // Instance records copied into the resident scene; zero when nothing moved or changed.
     std::size_t uploadedInstances{};
-    // Material shaders drawn with the standard material because they are not compiled. The picture
-    // stays complete; callers show these names.
+    // Material shaders drawn with the standard material, and effects left out, because they are
+    // not compiled. The picture stays complete; callers show these names.
     std::vector<std::string> fallbacks;
+    std::vector<std::string> passes;  // render graph passes that ran, in order
 };
 
 class Renderer {

@@ -20,7 +20,7 @@ struct Constants {
     uint vertexBase;     // byte offset of the vertices in the mesh buffer
     uint materials;      // material buffer
     uint material;       // index into it
-    uint pad;
+    uint encode;         // 1: gamma-encode the output for an 8-bit UNORM target
 };
 [[vk::push_constant]] ConstantBuffer<Constants> pc;
 
@@ -41,7 +41,7 @@ struct MaterialData {
     uint alphaMode, texture;
     uint sampler, doubleSided, pad0, pad1;
 };
-struct FrameHeader { float4 ambient; uint lightCount, encode, pad0, pad1; };
+struct FrameHeader { float4 ambient; uint lightCount, pad0, pad1, pad2; };
 struct LightData {
     float4 vector;  // direction (directional) or position; w = kind (0 directional, 1 point, 2 spot)
     float4 color;   // linear colour times intensity; w = range
@@ -209,8 +209,7 @@ Surface surface(VertexOut i, bool front) {
 float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
     float4 c = shade(surface(i, front));
     float3 rgb = max(c.rgb, float3(0.0, 0.0, 0.0));
-    FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
-    if (header.encode != 0)
+    if (pc.encode != 0)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, c.a);
 }
@@ -303,6 +302,38 @@ void scatterMain(uint3 id : SV_DispatchThreadID) {
         buffers[pc.args].Store4(i * 20, uint4(b.z, offsetOf(b.y) - first, b.w, 0));
         buffers[pc.args].Store(i * 20 + 16, first);
     }
+}
+)";
+
+// Post effects: prelude, user code defining `float4 effect(float2 uv)`, then the entries.
+constexpr const char* effectPrelude = R"(
+[[vk::binding(0, 0)]] Texture2D textures[];
+[[vk::binding(1, 0)]] SamplerState samplers[];
+struct EffectConstants { uint image; uint sampler; uint encode; uint pad; float2 texelSize; float2 pad2; };
+[[vk::push_constant]] ConstantBuffer<EffectConstants> pc;
+float4 source(float2 uv) {
+    return textures[NonUniformResourceIndex(pc.image)].SampleLevel(samplers[NonUniformResourceIndex(pc.sampler)], uv, 0);
+}
+float2 texel() { return pc.texelSize; }
+)";
+
+constexpr const char* effectEntries = R"(
+struct EffectOut { float4 position : SV_Position; float2 uv : UV; };
+// A full-screen triangle; uv (0, 0) is the top left, like texture rows.
+[shader("vertex")]
+EffectOut effectVertex(uint id : SV_VertexID) {
+    float2 corner = float2((id << 1) & 2, id & 2);
+    EffectOut o;
+    o.position = float4(corner * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = float2(corner.x, 1.0 - corner.y);
+    return o;
+}
+[shader("fragment")]
+float4 effectFragment(EffectOut i) : SV_Target {
+    float4 c = effect(i.uv);
+    if (pc.encode != 0)
+        c.rgb = pow(max(c.rgb, float3(0.0, 0.0, 0.0)), float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
+    return c;
 }
 )";
 }
