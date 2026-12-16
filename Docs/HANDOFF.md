@@ -4,4 +4,6 @@ main 从 12fc895 接手。G03 的 D-005 文字模块及测试已补齐，资源�
 
 复测用 cmake --build build-doc-audit --config Release 和 ctest --test-dir build-doc-audit -C Release -j 4 --output-on-failure。文字仍限单页图集，新增字形整图重传。
 
+GitHub Native #49734630445 在 Ubuntu 的 Window 初始化缺少 VK_KHR_surface，另四个 Vulkan 测试跳过。工作流增加 mesa-vulkan-drivers，保留窗口和呈现断言。
+
 后续按 ImplementationPlan 的 G04 先登记预算再测量。G05 后恢复 C02，stash 中有未跟踪的 Engine/Import 文件，检查时使用 git stash show -u。不要提前应用。
