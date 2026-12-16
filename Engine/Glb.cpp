@@ -2,7 +2,7 @@
 #include "AssetPath.hpp"
 #include "Formats.hpp"
 
-#include <external/cgltf.h>
+#include <cgltf.h>
 
 #include <algorithm>
 #include <cmath>

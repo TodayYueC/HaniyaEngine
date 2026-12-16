@@ -6,7 +6,6 @@
 #include "rlgl.h"
 #include <algorithm>
 #include <limits>
-#include <map>
 
 namespace haniya {
 namespace {
@@ -90,25 +89,6 @@ void upload(Mesh& mesh, const Geometry& source, Textures::Usage usage) {
     mesh.normals = nullptr;
     mesh.colors = nullptr;
 }
-}
-
-nlohmann::json inspectModels(const Scene& scene, const fs::path& sceneFile) {
-    auto models = nlohmann::json::array();
-    const auto root = fs::canonical(fs::absolute(sceneFile).parent_path());
-    std::map<std::string, std::vector<std::string>> references;
-    for (const auto& e : scene.entities)
-        if (!e.model.empty()) references[e.model].push_back(e.id);
-    for (const auto& [path, ids] : references) {
-        const auto geometry = loadGeometry(resolveAsset(root,path));
-        auto buffers = nlohmann::json::array();
-        for (const auto& uri : geometry.dependencies) {
-            const auto prefix = path.substr(0,path.find_last_of('/')+1);
-            buffers.push_back(prefix+uri);
-        }
-        models.push_back({{"path",path}, {"entities",ids}, {"sourceSize",geometry.sourceSize},
-                          {"triangles",geometry.vertices.size()/3},{"buffers",std::move(buffers)}});
-    }
-    return models;
 }
 
 RenderAssets::RenderAssets(const Scene& scene, const fs::path& sceneFile, Usage usage)

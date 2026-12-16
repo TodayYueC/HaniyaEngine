@@ -1,4 +1,4 @@
-"""Extract original notices from the hash-pinned raylib 5.5 desktop sources."""
+"""Keep the desktop notice filename compatible with existing v1 archives."""
 from pathlib import Path
 import sys
 
@@ -40,4 +40,8 @@ for name, ranges in sorted(sections.items()):
         if len(lines) < (end or start):
             raise ValueError(f"Review license range for {name}")
         parts.append("\n".join(lines[start - 1:end]))
+for label, license_file in zip(("stb", "cgltf", "dr_libs"), sys.argv[3:]):
+    license_path = Path(license_file)
+    parts.append(f"--- {label} / {license_path.name} ---")
+    parts.append(license_path.read_text(encoding="utf-8"))
 output.write_text("\n\n".join(parts) + "\n", encoding="utf-8")

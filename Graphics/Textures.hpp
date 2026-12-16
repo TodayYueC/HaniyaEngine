@@ -4,11 +4,8 @@
 #include <unordered_map>
 
 namespace haniya {
-// CPU-only RGBA8 image (first GIF frame). Caller must UnloadImage.
+// Browser adapter: raylib-owned RGBA8 copy (first GIF frame). Caller must UnloadImage.
 Image loadSpriteImage(const std::filesystem::path& file);
-
-// Decodes each referenced file once. No OpenGL context required.
-nlohmann::json inspectTextures(const Scene& scene, const std::filesystem::path& sceneFile);
 
 class Textures {
 public:

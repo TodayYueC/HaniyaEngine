@@ -175,7 +175,7 @@ def export(args):
     build = args.build_dir.resolve()
     if not args.reuse_build:
         run(["cmake", "-S", ROOT, "-B", build, f"-DCMAKE_BUILD_TYPE={args.config}"])
-        run(["cmake", "--build", build, "--config", args.config, "--target", "player", "--parallel", "4"])
+        run(["cmake", "--build", build, "--config", args.config, "--target", "game_package", "--parallel", "4"])
     output.parent.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, HANIYA_EXPORT_SCENE=str(source))
     env.pop("DESTDIR", None)

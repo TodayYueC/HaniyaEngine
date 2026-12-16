@@ -1,0 +1,35 @@
+# Source-format compatibility for v1 projects. No playback or graphics device.
+FetchContent_Declare(stb
+  URL https://codeload.github.com/nothings/stb/tar.gz/f0569113c93ad095470c54bf34a17b36646bbbb5
+  URL_HASH SHA256=4d05c96640ae3a8cbdafdad8d344b50ce610802f78aee80154acdb8e266282e0
+  SOURCE_SUBDIR unused)
+FetchContent_Declare(cgltf
+  URL https://codeload.github.com/jkuhlmann/cgltf/tar.gz/refs/tags/v1.15
+  URL_HASH SHA256=84e352092e5cd6aab7f66de62ddb66beb5e6f18d412ca9d12950d7a55bfef25a
+  SOURCE_SUBDIR unused)
+FetchContent_Declare(dr_libs
+  URL https://codeload.github.com/mackron/dr_libs/tar.gz/dfbebc36e7a17a0f9511798c1bd77d96f0e74413
+  URL_HASH SHA256=3b985f8c14fd34718ba209f8df265f49bdbd0800e51b6fec559e4ecfd98d2261
+  SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(stb cgltf dr_libs)
+
+add_library(haniya_codecs STATIC Engine/Codecs.c "${stb_SOURCE_DIR}/stb_vorbis.c")
+target_include_directories(haniya_codecs SYSTEM PUBLIC
+  "${stb_SOURCE_DIR}" "${cgltf_SOURCE_DIR}" "${dr_libs_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(haniya_codecs PRIVATE /W0)
+else()
+  target_compile_options(haniya_codecs PRIVATE -w)
+  target_link_libraries(haniya_codecs PRIVATE m)
+endif()
+
+add_library(haniya_decode STATIC Engine/Glb.cpp Engine/Obj.cpp Engine/AssetInspection.cpp Audio/Mixer.cpp)
+target_link_libraries(haniya_decode PUBLIC haniya_core haniya_assets PRIVATE haniya_codecs)
+
+if(BUILD_TESTING)
+  foreach(suite Glb Obj)
+    add_executable(${suite}Tests Tests/${suite}Tests.cpp)
+    target_link_libraries(${suite}Tests PRIVATE haniya_decode)
+    add_test(NAME ${suite} COMMAND ${suite}Tests)
+  endforeach()
+endif()

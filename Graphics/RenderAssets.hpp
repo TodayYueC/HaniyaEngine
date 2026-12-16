@@ -2,8 +2,6 @@
 #include "Textures.hpp"
 
 namespace haniya {
-nlohmann::json inspectModels(const Scene& scene, const std::filesystem::path& sceneFile);
-
 // All resources belong to one window/context and must be released before CloseWindow.
 class RenderAssets {
 public:

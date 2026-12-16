@@ -1,7 +1,7 @@
 # Native dependencies
 
 HaniyaEngine's own MIT license does not replace these upstream terms. The build
-fetches unmodified archives pinned by SHA-256 in CMakeLists.txt.
+fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
 
 * [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0):
   MIT, Niels Lohmann and contributors. Scene and command serialization.
@@ -17,9 +17,17 @@ fetches unmodified archives pinned by SHA-256 in CMakeLists.txt.
 * [raylib 5.5](https://github.com/raysan5/raylib/tree/5.5):
   zlib/libpng, Ramon Santamaria and contributors. Desktop windowing, input,
   OpenGL, image loading and audio. Its bundled GLFW is zlib/libpng licensed.
-* [cgltf bundled with raylib 5.5](https://github.com/raysan5/raylib/blob/5.5/src/external/cgltf.h):
-  MIT, Johannes Kuhlmann and contributors, with MIT JSON parser by Serge A.
-  Zaitsev. The static GLB and glTF importer uses the implementation built into raylib.
+  The compatibility build adapts build-tree copies of raudio, rmodels and
+  rtextures to avoid compiling a second copy of the shared decoders.
+* [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15): MIT, Johannes
+  Kuhlmann and contributors, including the MIT JSON parser by Serge A. Zaitsev.
+* [stb](https://github.com/nothings/stb/tree/f0569113c93ad095470c54bf34a17b36646bbbb5):
+  stb_image and stb_vorbis, MIT option, Sean Barrett and contributors.
+* [dr_libs](https://github.com/mackron/dr_libs/tree/dfbebc36e7a17a0f9511798c1bd77d96f0e74413):
+  dr_mp3 and dr_flac, MIT-0 option, David Reid and contributors.
+  The three independent CPU decoder archives are pinned in `cmake/Decoders.cmake`.
+  Their licenses are installed individually with Tools and appended to the
+  existing v1 desktop notice file for compatibility with older ZIP readers.
 * [raylib bundled components](https://github.com/raysan5/raylib/tree/5.5/src/external):
   the Game component includes upstream copyright and license excerpts in
   `raylib-external.txt`, including optional codecs not required by every scene.

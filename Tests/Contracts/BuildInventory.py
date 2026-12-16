@@ -24,7 +24,6 @@ PRODUCTS = {"assetpack", "haniya", "player", "HaniyaEngineDesktop"}
 # Only the old paths through these specific edges are allowed, not arbitrary paths
 # to the same endpoints. In particular player -> assetpack is NOT a link.
 EXCEPTIONS = {
-    "assetpack": {"haniya_graphics", "haniya_audio"},
     "haniya_operations": {"haniya_graphics", "haniya_audio"},
     "haniya_graphics": {"raylib"},
     "haniya_audio": {"raylib"},
@@ -57,7 +56,7 @@ def guard(graph, legacy):
                 if legacy and dst in EXCEPTIONS.get(src, ()):
                     continue
                 if dst not in {"haniya_base", "haniya_assets", "haniya_core", "haniya_lua",
-                               "nlohmann_json::nlohmann_json", "m"}:
+                               "haniya_decode", "haniya_codecs", "nlohmann_json::nlohmann_json", "m"}:
                     raise ValueError("unexpected offline link: " + " -> ".join(path + [dst]))
 
 
@@ -104,6 +103,9 @@ def snapshot(build, config):
     required = set("haniya_base haniya_assets haniya_assets_cli haniya_render haniya_world haniya_systems".split())
     if not base:
         expected.update(COMMON.split())
+        expected.update({"Glb", "Obj", "AssetPack"})
+        required.update({"assetpack", "haniya_decode", "haniya_codecs"})
+        require("install components", {"Tools"}, components)
         required.update("haniya_core haniya_gameapi haniya_document haniya_v1next".split())
         if not gl:
             expected.add("NoOpenGL")
@@ -117,10 +119,13 @@ def snapshot(build, config):
         required.update(PRODUCTS)
         expected.update(set(migration) - (set() if display else DISPLAY))
         require("install components", {"Editor", "Game"}, components)
-        require("player build order", {"assetpack", "notices_file"},
+        require("player build order", {"notices_file"},
                 targets.get("player", {}).get("MANUALLY_ADDED_DEPENDENCIES", []))
-        if "assetpack" in targets.get("player", {}).get("linkClosure", []):
-            raise ValueError("player links the packer")
+        require("package inputs", {"assetpack", "player"},
+                targets.get("game_package", {}).get("MANUALLY_ADDED_DEPENDENCIES", []))
+        if any("assetpack" in targets.get("player", {}).get(key, [])
+               for key in ("linkClosure", "MANUALLY_ADDED_DEPENDENCIES")):
+            raise ValueError("player depends on the packer")
     if vk and gl:
         required.add("RenderTrial")
     require("targets", required, targets)

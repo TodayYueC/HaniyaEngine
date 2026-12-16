@@ -2,11 +2,10 @@
 #include "Engine/AssetPath.hpp"
 #include "Engine/Formats.hpp"
 #include <memory>
-#include "external/dr_mp3.h"
+#include <dr_mp3.h>
 #define STB_VORBIS_HEADER_ONLY
-#include "external/stb_vorbis.c"
-// The raylib target enables SUPPORT_FILEFORMAT_FLAC.
-#include "external/dr_flac.h"
+#include <stb_vorbis.c>
+#include <dr_flac.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>

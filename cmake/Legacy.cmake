@@ -7,8 +7,29 @@ FetchContent_Declare(imgui
   URL https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/v1.91.9b-docking
   URL_HASH SHA256=466fdef9b18de15f0bb6e288e3d00ffa3d82200ec458ce5e4f724a161d9528a5)
 FetchContent_MakeAvailable(raylib imgui)
-target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1 SUPPORT_FILEFORMAT_BMP=1
-  SUPPORT_FILEFORMAT_TGA=1 SUPPORT_FILEFORMAT_FLAC=1)
+# Keep raylib's window, PNG icon loading, image export and audio stream API.
+# Its stock translation units also define the codecs used by haniya_decode.
+# Adapt build-tree copies only, leaving the pinned upstream files unchanged.
+foreach(unit raudio rmodels rtextures)
+  set(original "${raylib_SOURCE_DIR}/src/${unit}.c")
+  file(READ "${original}" source)
+  if(unit STREQUAL "rtextures")
+    string(REPLACE "#define STB_IMAGE_IMPLEMENTATION" "" source "${source}")
+    string(REPLACE "\"external/stb_image.h\"" "<stb_image.h>" source "${source}")
+  else()
+    string(REPLACE "#include \"config.h\"" "#include \"config.h\"
+#undef SUPPORT_FILEFORMAT_GLTF
+#undef SUPPORT_FILEFORMAT_OGG
+#undef SUPPORT_FILEFORMAT_MP3
+#undef SUPPORT_FILEFORMAT_FLAC" source "${source}")
+  endif()
+  set(adapted "${PROJECT_BINARY_DIR}/compat/${unit}.c")
+  file(CONFIGURE OUTPUT "${adapted}" CONTENT "// Haniya: use shared CPU codecs.\n@source@" @ONLY)
+  set_source_files_properties("${original}" TARGET_DIRECTORY raylib PROPERTIES HEADER_FILE_ONLY TRUE)
+  target_sources(raylib PRIVATE "${adapted}")
+endforeach()
+target_include_directories(raylib PRIVATE "${stb_SOURCE_DIR}")
+target_link_libraries(raylib "$<LINK_ONLY:haniya_codecs>")
 
 add_library(editor_ui STATIC
   ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp
@@ -18,10 +39,10 @@ target_include_directories(editor_ui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_S
 target_link_libraries(editor_ui PRIVATE ${CMAKE_DL_LIBS})
 install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses RENAME imgui.txt COMPONENT Editor)
 
-add_library(haniya_audio Audio/Mixer.cpp Audio/Playback.cpp)
-target_link_libraries(haniya_audio PUBLIC haniya_core raylib)
-add_library(haniya_graphics Graphics/Viewport.cpp Graphics/Textures.cpp Graphics/RenderAssets.cpp Engine/Glb.cpp Engine/Obj.cpp)
-target_link_libraries(haniya_graphics PUBLIC haniya_core haniya_assets raylib)
+add_library(haniya_audio Audio/Playback.cpp)
+target_link_libraries(haniya_audio PUBLIC haniya_decode raylib)
+add_library(haniya_graphics Graphics/Viewport.cpp Graphics/Textures.cpp Graphics/RenderAssets.cpp)
+target_link_libraries(haniya_graphics PUBLIC haniya_decode raylib)
 add_library(haniya_modelimport STATIC Graphics/ModelImport.cpp)
 target_link_libraries(haniya_modelimport PUBLIC haniya_render PRIVATE haniya_graphics)
 target_include_directories(haniya_modelimport PUBLIC ${PROJECT_SOURCE_DIR})
@@ -30,8 +51,6 @@ target_include_directories(haniya_framerender PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(haniya_framerender PUBLIC haniya_render PRIVATE raylib)
 
 add_executable(player Apps/Player.cpp)
-add_executable(assetpack Tools/AssetPack.cpp)
-target_link_libraries(assetpack PRIVATE haniya_graphics haniya_audio)
 add_library(haniya_operations Apps/Studio/Session.cpp Apps/Studio/Review.cpp Apps/Studio/Inbox.cpp Engine/Checks.cpp
   Apps/Projects.cpp Apps/Studio/QuickEdit.cpp Apps/Studio/Dispatch.cpp)
 target_link_libraries(haniya_operations PUBLIC haniya_graphics haniya_audio)
@@ -59,8 +78,6 @@ install(CODE "
 add_custom_command(TARGET haniya POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
   "${imgui_SOURCE_DIR}/LICENSE.txt" "$<TARGET_FILE_DIR:haniya>/imgui-license.txt")
 
-set(HANIYA_SCENE "${PROJECT_SOURCE_DIR}/Samples/Harbor.json" CACHE FILEPATH "Scene for the standalone player")
-get_filename_component(HANIYA_SCENE "${HANIYA_SCENE}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
 find_package(Python3 3.9 COMPONENTS Interpreter REQUIRED)
 set(identity "${PROJECT_BINARY_DIR}/identity")
 add_custom_command(OUTPUT "${identity}/WindowIcon.hpp" "${identity}/HaniyaEngine.ico" "${identity}/HaniyaEngine.png"
@@ -77,24 +94,12 @@ endif()
 set(notices "${PROJECT_BINARY_DIR}/raylib-external.txt")
 add_custom_command(OUTPUT "${notices}" COMMAND Python3::Interpreter
   "${PROJECT_SOURCE_DIR}/Tools/Notices.py" "${raylib_SOURCE_DIR}/src/external" "${notices}"
-  DEPENDS Tools/Notices.py CMakeLists.txt VERBATIM)
+  ${codec_notices}
+  DEPENDS Tools/Notices.py CMakeLists.txt ${codec_notices} VERBATIM)
 add_custom_target(notices_file DEPENDS "${notices}")
 add_dependencies(haniya notices_file)
-add_dependencies(player notices_file assetpack)
-install(CODE "
-  set(scene \"${HANIYA_SCENE}\")
-  if(DEFINED ENV{HANIYA_EXPORT_SCENE})
-    set(scene \"\$ENV{HANIYA_EXPORT_SCENE}\")
-  endif()
-  set(dependencies)
-  if(DEFINED ENV{HANIYA_EXPORT_DEPENDENCIES})
-    set(dependencies \"\$ENV{HANIYA_EXPORT_DEPENDENCIES}\")
-  endif()
-  execute_process(COMMAND \"$<TARGET_FILE:assetpack>\" \"\${scene}\"
-    \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\" \${dependencies} COMMAND_ERROR_IS_FATAL ANY)
-  file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}\" TYPE FILE RENAME scene.json FILES \"\${scene}\")
-" COMPONENT Game)
-install(TARGETS player RUNTIME DESTINATION . COMPONENT Game)
+add_dependencies(player notices_file)
+haniya_game_package()
 foreach(component Editor Game)
   install(FILES LICENSE ThirdParty.md "${notices}" DESTINATION licenses COMPONENT ${component})
   install(FILES "${json_SOURCE_DIR}/LICENSE.MIT" DESTINATION licenses RENAME json.txt COMPONENT ${component})
@@ -119,18 +124,12 @@ if(BUILD_TESTING)
   add_executable(DispatchTests Tests/DispatchTests.cpp)
   target_link_libraries(DispatchTests PRIVATE haniya_operations)
   add_test(NAME Dispatch COMMAND DispatchTests)
-  add_executable(ObjTests Tests/ObjTests.cpp)
-  target_link_libraries(ObjTests PRIVATE haniya_graphics)
-  add_test(NAME Obj COMMAND ObjTests)
   add_executable(InboxTests Tests/InboxTests.cpp)
   target_link_libraries(InboxTests PRIVATE haniya_operations)
   add_test(NAME Inbox COMMAND InboxTests)
   add_executable(StudioTests Tests/StudioTests.cpp)
   target_link_libraries(StudioTests PRIVATE haniya_editor)
   add_test(NAME Studio COMMAND StudioTests)
-  add_executable(GlbTests Tests/GlbTests.cpp)
-  target_link_libraries(GlbTests PRIVATE haniya_graphics)
-  add_test(NAME Glb COMMAND GlbTests)
   add_test(NAME Agent COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Agent.py
     $<TARGET_FILE:haniya> ${PROJECT_SOURCE_DIR}/Samples/Harbor.json)
   add_test(NAME Proposals COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Proposals.py $<TARGET_FILE:haniya>)

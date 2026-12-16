@@ -1,5 +1,5 @@
 #pragma once
-#include "Graphics/RenderAssets.hpp"
+#include "Engine/AssetInspection.hpp"
 #include "Audio/Mixer.hpp"
 #include <haniya/assets/Dependencies.hpp>
 #include <set>

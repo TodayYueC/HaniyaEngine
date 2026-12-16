@@ -149,6 +149,8 @@ add_library(haniya_core Engine/Scene.cpp Engine/Simulation.cpp Engine/Collision.
 target_include_directories(haniya_core PUBLIC ${PROJECT_SOURCE_DIR})
 target_compile_features(haniya_core PUBLIC cxx_std_20)
 target_link_libraries(haniya_core PUBLIC nlohmann_json::nlohmann_json PRIVATE haniya_lua)
+include(cmake/Decoders.cmake)
+include(cmake/Packaging.cmake)
 
 if(HANIYA_RENDER_VULKAN)
   include(cmake/Text.cmake)
@@ -156,6 +158,9 @@ if(HANIYA_RENDER_VULKAN)
 endif()
 if(HANIYA_RENDER_OPENGL)
   include(cmake/Legacy.cmake)
+else()
+  install(CODE "message(FATAL_ERROR \"Game installation requires a player; use --component Tools for offline tools\")"
+    COMPONENT Game EXCLUDE_FROM_ALL)
 endif()
 
 if(HANIYA_RENDER_VULKAN AND HANIYA_RENDER_OPENGL)
