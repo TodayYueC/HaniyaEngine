@@ -227,9 +227,27 @@ InstanceData instanceAt(uint instance) {
     return buffers[pc.instances].Load<InstanceData>(slot * 176);
 }
 
+VertexData vertexAt(uint vertex, uint instance) {
+    if (pc.vertexBase != 1)
+        return buffers[pc.vertices].Load<VertexData>(pc.vertexBase + vertex * 48);
+    // A glyph batch shares the first six indices of a canonical quad. The
+    // fourth visible word identifies its rectangle; slot and pick still name the label.
+    uint offset = (buffers[pc.visible].Load(instance * 16 + 12) - 1) * 32;
+    float4 rect = asfloat(buffers[pc.vertices].Load4(offset));
+    float4 uv = asfloat(buffers[pc.vertices].Load4(offset + 16));
+    bool right = vertex == 1 || vertex == 2;
+    bool top = vertex >= 2;
+    VertexData v;
+    v.position = float3(right ? rect.z : rect.x, top ? rect.w : rect.y, 0);
+    v.normal = float3(0, 0, 1);
+    v.uv = float2(right ? uv.z : uv.x, top ? uv.w : uv.y);
+    v.color = float4(1, 1, 1, 1);
+    return v;
+}
+
 [shader("vertex")]
 VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID) {
-    VertexData v = buffers[pc.vertices].Load<VertexData>(pc.vertexBase + vertex * 48);
+    VertexData v = vertexAt(vertex, instance);
     InstanceData t = instanceAt(instance);
     float4 p = float4(v.position, 1.0);
     float3 world = float3(dot(t.row0, p), dot(t.row1, p), dot(t.row2, p));
@@ -246,7 +264,7 @@ VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanc
 
 [shader("vertex")]
 IdVertexOut idVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID) {
-    VertexData v = buffers[pc.vertices].Load<VertexData>(pc.vertexBase + vertex * 48);
+    VertexData v = vertexAt(vertex, instance);
     InstanceData t = instanceAt(instance);
     float4 p = float4(v.position, 1.0);
     IdVertexOut o;

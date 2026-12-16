@@ -67,6 +67,11 @@ struct TextureData {
     Filter filter = Filter::Linear;
     Wrap wrap = Wrap::Repeat;
     std::vector<std::uint8_t> pixels;  // Rows from the top, tightly packed.
+    // Optional hint only. The full snapshot remains authoritative for other devices and replay.
+    struct AtlasAppend {
+        TextureHandle previous;
+        std::uint32_t x0{}, y0{}, x1{}, y1{};  // half-open, top-left origin
+    } append{};
 };
 
 enum class AlphaMode { Opaque, Mask, Blend };

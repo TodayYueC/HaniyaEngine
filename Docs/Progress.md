@@ -6,7 +6,8 @@
 
 按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，G01、G02、G03 已完成，G04 测量完成，性能未达标，暂缓 G05。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
-- **阶段 G 进行中**：[G04-P2](StageG.md) 按唯一资源版本准备，缓存绑定资源库；常驻槽区分世界、实体代次和子网格范围。仅对连续快照应用变化集，跳帧和旧帧重新核对。次视口独立排序透明项，保留拾取 ID。下一步复用视图批次、合并字形和局部上传。回退点 `94c1dc6`。
+- **阶段 G 进行中**：[G04-P2](StageG.md) 按唯一资源版本准备，缓存绑定资源库；常驻槽区分世界、实体代次和子网格范围。仅对连续快照应用变化集，跳帧和旧帧重新核对。次视口独立排序透明项，保留拾取 ID。下一步 P3 分簇溢出与核显分析。回退点 `94c1dc6`。
+  - Vulkan 复用视图批次、剔除和间接参数缓冲，标准字形共享四边形；只追加的图集在旧帧完成时允许局部上传，否则保留独立版本。放弃录制会使常驻状态失效。`build-gd2-vk` Release 58/58，含 2000 标签、重复材质槽、丢弃列表、纹理矩形边界测试。`build-gp2-batch` S3 绘制 2002 → 3，RTX / AMD 单轮 P99 9.29 / 13.03 ms；两设备四场景起点与 P0 均零差异，非全程画质验收。S4 AMD 75.65 ms 仍超标。
   - `build-gd1-base` 12/12，Vulkan Renderer、Stage3DemoVulkan 和 GL FrameRender、Stage3Demo 通过。`build-gp2-slots` 两设备四场景固定序列各一轮，8 张起点图与 P0 逐字节一致。S3 总 P99 为 RTX 13.41 / AMD 19.66 ms，RTX 常驻更新中位数 0.042 ms。S4 两设备仍有卡顿，不能据单轮切换默认。
 - **G04-P1** 新增 `FrameExtractor`，静态记录按身份复用，增量刷新变换、样式、材质引用及顺序。资源发布、网格拓扑或成员变化保守回全量，旧帧保留。回退点 `0fec771`。
   - `build-gd1-base` Release 12/12，`IncrementalFrame` 对照静止、只移相机、500 移动、全变、写指针、重排、换父、销毁复用、资源回滚、跨世界与旧帧拾取。两设备四场景 `build-gp1-probe` 起点颜色与 `build-gp0-fixed` 逐字节相同。RTX 单轮 S3 同一程序 `Tools/RenderTrials.py ... --fixed --scenes 3 --backends 1 --repeats 1` 有无 `--full-extraction` 对照，`build-gp1-{full,fast}` 提取中位数 29.06 → 8.24 ms，中位重建 104756 → 500，总帧中位数 56.80 → 38.72 ms，仍超标。

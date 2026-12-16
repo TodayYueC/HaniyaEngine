@@ -28,6 +28,7 @@ public:
     GpuDevice& operator=(const GpuDevice&) = delete;
     Result<std::uint64_t> upload(const render::MeshData& mesh) override;
     Result<std::uint64_t> upload(const render::TextureData& texture) override;
+    Result<bool> uploadAtlas(std::uint64_t object, const render::TextureData& texture) override;
     void destroy(std::uint64_t object) override;
     std::size_t live() const;
 

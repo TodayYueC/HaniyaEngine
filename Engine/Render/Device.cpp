@@ -48,11 +48,53 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
             return error;
         }
     }
-    for (const auto& [handle, data] : frame.textures)
-        if (auto error = ensure({1, handle.slot, handle.generation, 1}, [&] { return device_->upload(*data); })) {
+    // Only the last fallible operation may mutate a resident object. Other atlases in
+    // the same transaction take the normal, independently rollbackable upload path.
+    auto textureKey = [](TextureHandle h) { return Key{1, h.slot, h.generation, 1}; };
+    auto pending = frame.textures.end();
+    for (auto it = frame.textures.begin(); it != frame.textures.end(); ++it) {
+        const auto& [handle, data] = *it;
+        const auto previous = data->append.previous;
+        const auto key = textureKey(handle);
+        if (previous && pending == frame.textures.end() && !entries_.contains(key)) {
+            const auto old = entries_.find(textureKey(previous));
+            if (old != entries_.end() && (inFlight_.empty() || *inFlight_.begin() > old->second.lastUsed) &&
+                std::none_of(frame.textures.begin(), frame.textures.end(),
+                             [&](const auto& t) { return t.first == previous || (t.first == handle && &t != &*it); })) {
+                pending = it;
+                continue;
+            }
+        }
+        if (auto error = ensure(key, [&] { return device_->upload(*data); })) {
             rollback();
             return error;
         }
+    }
+    if (pending != frame.textures.end()) {
+        const auto& [handle, data] = *pending;
+        const auto key = textureKey(handle);
+        const auto old = entries_.find(textureKey(data->append.previous));
+        const auto start = uploadMs ? Clock::now() : Clock::time_point{};
+        auto patched = device_->uploadAtlas(old->second.object, *data);
+        if (uploadMs) *uploadMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        if (auto* error = std::get_if<Error>(&patched)) {
+            ++cacheMisses_;
+            rollback();
+            return *error;
+        }
+        if (std::get<bool>(patched)) {
+            ++cacheMisses_;
+            // Transfer sole ownership. Preparing an older snapshot again must reload
+            // its exact pixels, never return this now-newer texture under the old key.
+            auto node = entries_.extract(old);
+            node.key() = key;
+            node.mapped().lastUsed = frame.key.frame;
+            entries_.insert(std::move(node));
+        } else if (auto error = ensure(key, [&] { return device_->upload(*data); })) {
+            rollback();
+            return error;
+        }
+    }
     for (auto* entry : used) entry->lastUsed = std::max(entry->lastUsed, frame.key.frame);
     duplicateMeshes_ += frame.items.size() - frame.meshes.size();
     store_ = frame.store;

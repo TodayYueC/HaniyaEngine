@@ -78,6 +78,7 @@ struct Frame {
     // Process-local identities, not replay or picking ids. A nonzero changesFrom names
     // the exact snapshot whose ordered instance slots changed only at changedItems.
     std::uint64_t store{}, snapshot{}, changesFrom{};
+    std::uint64_t batchLayout{}; // Shared only while order, visibility and draw compatibility match.
     std::vector<std::uint32_t> changedItems;
     std::vector<ViewItem> views;  // In entity slot order.
     std::vector<LightItem> lights;

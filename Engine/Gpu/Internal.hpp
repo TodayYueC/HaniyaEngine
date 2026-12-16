@@ -292,7 +292,8 @@ struct Device::Impl {
     Result<std::uint64_t> ringAllocate(std::uint64_t bytes, std::uint64_t align);
     Result<QueueValue> flushBatch();
     Result<QueueValue> uploadBuffer(detail::BufferObject& b, std::span<const std::byte> bytes, std::uint64_t offset);
-    Result<QueueValue> uploadTexture(detail::TextureObject& t, std::span<const std::byte> pixels, std::uint32_t mip);
+    Result<QueueValue> uploadTexture(detail::TextureObject& t, std::span<const std::byte> pixels, std::uint32_t mip,
+                                     std::uint32_t x = 0, std::uint32_t y = 0, std::uint32_t w = 0, std::uint32_t h = 0);
 
     struct SubmitExtras {
         std::vector<VkSemaphoreSubmitInfo> waits, signals;  // binary semaphores (swapchain)
@@ -312,6 +313,7 @@ struct CommandList::Impl {
     std::optional<Error> error;
     bool inPass = false;
     bool submitted = false;
+    std::shared_ptr<std::atomic<SubmissionState>> submission;
     bool hasPipeline = false, computePipeline = false;
     std::uint32_t passWidth = 0, passHeight = 0, passColorCount = 0;
     bool passHasDepth = false;

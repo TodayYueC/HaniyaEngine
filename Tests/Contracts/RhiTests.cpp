@@ -331,6 +331,20 @@ void bindlessTextures(Device& device, const Shaders& shaders) {
     }
     CHECK(device.done(landed));
 
+    auto atlas = value(device.createTexture({4, 4, Format::RGBA8Unorm, Sampled | CopyDestination | CopySource, "patch"}));
+    value(device.upload(atlas, bytes(mip0)));
+    const auto uploaded = device.stats().uploadedBytes;
+    CHECK(codeOf(device.uploadRegion(atlas, UINT32_MAX, 0, 2, 2, bytes(mip1))) == ErrorCode::OutOfRange);
+    CHECK(codeOf(device.uploadRegion(atlas, 1, 1, 2, 2, bytes(mip2))) == ErrorCode::OutOfRange);
+    value(device.uploadRegion(atlas, 1, 1, 2, 2, bytes(mip1)));
+    CHECK(device.stats().uploadedBytes - uploaded == mip1.size());
+    const auto patched = value(device.read(atlas));
+    auto expected = mip0;
+    for (unsigned y : {1u, 2u})
+        std::copy_n(mip1.begin(), 8, expected.begin() + (y * 4 + 1) * 4);
+    CHECK(patched == expected);
+    ok(device.destroy(atlas));
+
     // Failures: wrong sizes, levels, usage, and slots of objects without them.
     CHECK(codeOf(device.upload(texture, bytes(mip1), 0)) == ErrorCode::OutOfRange);
     CHECK(codeOf(device.upload(texture, bytes(mip2), 3)) == ErrorCode::OutOfRange);
@@ -644,6 +658,47 @@ void drawState(Device& device, const Shaders& shaders) {
               << " draws, viewports, front faces, additive blending, cleared rectangles\n";
 }
 
+void submissionStates(Device& device) {
+    const auto dropped = device.commands().submissionState();
+    CHECK(dropped->load() == SubmissionState::Abandoned);
+
+    auto target = device.commands();
+    const auto replaced = target.submissionState();
+    {
+        auto source = device.commands();
+        const auto state = source.submissionState();
+        CHECK(state->load() == SubmissionState::Recording);
+        auto moved = std::move(source);
+        CHECK(!source.submissionState());
+        CHECK(moved.submissionState() == state);
+        target = std::move(moved);
+        CHECK(replaced->load() == SubmissionState::Abandoned);
+        CHECK(target.submissionState() == state);
+    }
+    const auto single = target.submissionState();
+    CHECK(single->load() == SubmissionState::Recording);
+    ok(device.submit(std::move(target)));
+    CHECK(single->load() == SubmissionState::Submitted);
+
+    CommandList batch[]{device.commands(), device.commands()};
+    const auto first = batch[0].submissionState();
+    const auto second = batch[1].submissionState();
+    CHECK(first != second);
+    ok(device.submit(batch));
+    CHECK(first->load() == SubmissionState::Submitted);
+    CHECK(second->load() == SubmissionState::Submitted);
+
+    CommandList rejected[]{device.commands(), device.commands()};
+    const auto valid = rejected[0].submissionState();
+    const auto invalid = rejected[1].submissionState();
+    rejected[1].endPass();
+    CHECK(invalid->load() == SubmissionState::Recording);
+    CHECK(codeOf(device.submit(rejected)) == ErrorCode::InvalidValue);
+    CHECK(valid->load() == SubmissionState::Abandoned);
+    CHECK(invalid->load() == SubmissionState::Abandoned);
+    ok(device.waitIdle());
+}
+
 // Buffers handed to a list live until it is submitted (or dropped), then follow deferred release.
 void listOwned(Device& device) {
     const auto before = device.stats().buffers;
@@ -668,7 +723,9 @@ void listOwned(Device& device) {
     auto list = device.commands();
     list.release(twice);
     list.release(twice);
+    const auto failed = list.submissionState();
     CHECK(codeOf(device.submit(std::move(list))) == ErrorCode::InvalidValue);
+    CHECK(failed->load() == SubmissionState::Abandoned);
     CHECK(codeOf(device.bindless(twice)) == ErrorCode::StaleHandle);  // the failed list was dropped
     ok(device.waitIdle());
     CHECK(device.stats().buffers == before);
@@ -885,6 +942,7 @@ int main(int argc, char** argv) try {
             compute(*device, shaders);
             threadedRecording(*device, shaders);
             drawState(*device, shaders);
+            submissionStates(*device);
             listOwned(*device);
         }
         uploadFrames(*instance, a.index, shaders);

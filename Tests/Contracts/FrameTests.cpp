@@ -264,6 +264,98 @@ void devices() {
     CHECK(cache.prepare(*fourth)->code == ErrorCode::Locked);
 }
 
+void atlasUploads() {
+    struct AtlasDevice : FakeDevice {
+        std::map<std::uint64_t, std::vector<std::uint8_t>> images;
+        std::size_t bytes = 0;
+        bool supported = true;
+        using FakeDevice::upload;
+        Result<std::uint64_t> upload(const TextureData& data) override {
+            const auto id = value(FakeDevice::upload(data));
+            images[id] = data.pixels;
+            bytes += data.pixels.size();
+            return id;
+        }
+        Result<bool> uploadAtlas(std::uint64_t id, const TextureData& data) override {
+            if (!supported) return false;
+            if (fail) return Error{ErrorCode::Exhausted, "atlas", "upload failed"};
+            const auto& a = data.append;
+            for (auto y = a.y0; y < a.y1; ++y)
+                for (auto x = a.x0; x < a.x1; ++x) {
+                    const auto i = y * data.width + x;
+                    images.at(id).at(i) = data.pixels.at(i);
+                    ++bytes;
+                }
+            return true;
+        }
+        void destroy(std::uint64_t id) override {
+            images.erase(id);
+            FakeDevice::destroy(id);
+        }
+    } first, second, unsupported;
+    Resources resources;
+    TextureData data;
+    data.width = 5;
+    data.height = 4;
+    data.format = PixelFormat::R8;
+    data.srgb = false;
+    data.pixels.resize(20);
+    data.pixels[1] = 77;
+    auto publish = [&] {
+        auto tx = resources.begin();
+        const auto handle = value(tx.texture(data));
+        ok(tx.commit());
+        return handle;
+    };
+    const auto old = publish();
+    Frame a, b;
+    a.store = b.store = resources.id();
+    a.key.frame = 1;
+    b.key.frame = 2;
+    a.textures.emplace_back(old, resources.share(old));
+    DeviceCache cache(first), busy(second), fallback(unsupported);
+    unsupported.supported = false;
+    ok(cache.prepare(a));
+    ok(busy.prepare(a));
+    ok(fallback.prepare(a));
+    cache.complete(1, resources);
+    fallback.complete(1, resources);
+    const auto original = cache.object(old);
+    data.append = {old, 2, 1, 4, 3};
+    data.pixels[7] = 41;
+    data.pixels[13] = 99;
+    const auto next = publish();
+    b.textures.emplace_back(next, resources.share(next));
+    CHECK(b.textures[0].second->append.previous == old);
+    data.pixels[19] = 1;  // stale dirty rectangle
+    CHECK(!resources.texture(publish())->append.previous);
+    data.pixels[19] = 0;
+    data.append.y0 = data.append.x0 = 0;
+    data.pixels[1] = 12;  // not append-only
+    CHECK(!resources.texture(publish())->append.previous);
+    ok(resources.release(old));
+
+    first.fail = true;
+    CHECK(cache.prepare(b)->code == ErrorCode::Exhausted);
+    CHECK(cache.object(old) == original && !cache.object(next) && !cache.stats().inFlight);
+    CHECK(first.images.at(original) == a.textures[0].second->pixels);
+    first.fail = false;
+    ok(cache.prepare(b));
+    CHECK(first.bytes == 24 && !cache.object(old) && cache.object(next) == original);
+    CHECK(first.images.at(original) == b.textures[0].second->pixels);
+    ok(cache.prepare(a));  // replay an extracted, released version
+    CHECK(cache.object(old) != original && first.bytes == 44);
+    CHECK(first.images.at(cache.object(old)) == a.textures[0].second->pixels);
+    CHECK(first.images.at(original) == b.textures[0].second->pixels);
+    for (auto* other : {&busy, &fallback}) {
+        ok(other->prepare(b));
+        CHECK(other->object(next) != other->object(old) && other->object(old));
+    }
+    CHECK(second.bytes == 40 && unsupported.bytes == 40);
+    CHECK(second.images.at(busy.object(old)) == a.textures[0].second->pixels);
+    CHECK(second.images.at(busy.object(next)) == b.textures[0].second->pixels);
+}
+
 void conflicts() {
     Facade f;
     auto a = f.resources.begin(), b = f.resources.begin();
@@ -312,6 +404,7 @@ int main() {
         replaced();
         layering();
         devices();
+        atlasUploads();
         conflicts();
         misuse();
     } catch (const std::exception& error) {

@@ -119,6 +119,18 @@ void atlas() {
     CHECK(view.x1 <= view.x0);
     value(f.library->layout("SDF", f.sans));
     CHECK(f.library->atlas().x1 <= f.library->atlas().x0);  // nothing new
+    auto replay = std::vector<std::uint8_t>(view.pixels.begin(), view.pixels.end());
+    value(f.library->layout("SDF世", f.sans));
+    const auto next = f.library->atlas();
+    CHECK(next.version == view.version + 1 && next.x0 > 0 && next.x1 < next.width);
+    for (auto y = next.y0; y < next.y1; ++y) {
+        const auto start = std::size_t{y} * next.width + next.x0;
+        for (auto i = start; i < start + next.x1 - next.x0; ++i) {
+            CHECK(replay[i] == 0);
+            replay[i] = next.pixels[i];
+        }
+    }
+    CHECK(std::equal(replay.begin(), replay.end(), next.pixels.begin()));
     // A small atlas fills up and says so.
     auto small = value(t::Library::create(64));
     const auto font = value(small->loadFile(HANIYA_FONT_SANS_SC));

@@ -309,12 +309,39 @@ Result<MeshHandle> Resources::Transaction::mesh(MeshData data, std::string name)
     return MeshHandle{slot, impl.meshes.slots[slot].generation};
 }
 
+// A shared font library can be cleaned between updates by another Labels instance.
+// Never trust a dirty rectangle that misses changed pixels or overwrites existing ink.
+static bool atlasAppend(const TextureData* old, const TextureData& data) {
+    const auto& a = data.append;
+    if (!old || old->width != data.width || old->height != data.height ||
+        old->format != PixelFormat::R8 || data.format != PixelFormat::R8 || old->srgb || data.srgb ||
+        old->filter != data.filter || old->wrap != data.wrap ||
+        a.x0 >= a.x1 || a.y0 >= a.y1 || a.x1 > data.width || a.y1 > data.height ||
+        (a.x1 - a.x0 == data.width && a.y1 - a.y0 == data.height))
+        return false;
+    const auto* before = old->pixels.data();
+    const auto* after = data.pixels.data();
+    std::size_t start = 0;
+    for (auto y = a.y0; y < a.y1; ++y) {
+        const std::size_t row = std::size_t{y} * data.width;
+        if (!std::equal(before + start, before + row + a.x0, after + start))
+            return false;
+        for (auto i = row + a.x0; i < row + a.x1; ++i)
+            if (before[i] && before[i] != after[i])
+                return false;
+        start = row + a.x1;
+    }
+    return std::equal(before + start, before + data.pixels.size(), after + start);
+}
+
 Result<TextureHandle> Resources::Transaction::texture(TextureData data, std::string name) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
     if (auto error = validate(data)) return *error;
     const auto size = data.pixels.size();
     if (auto error = impl.room(impl.textures, size, "texture")) return *error;
+    if (data.append.previous && !atlasAppend(owner_->texture(data.append.previous), data))
+        data.append = {};
     const auto slot = impl.add(impl.textures, std::move(data), std::move(name), size, id_);
     created_.emplace_back(TextureKind, slot);
     return TextureHandle{slot, impl.textures.slots[slot].generation};

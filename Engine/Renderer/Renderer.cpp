@@ -23,6 +23,32 @@ namespace {
 struct Vertex {
     float position[3], normal[3], uv[2], color[4];
 };
+struct Glyph {
+    float rect[4], uv[4];
+};
+
+// Only fold the canonical label quads. Hand-authored distance fields with arbitrary
+// topology, vertex colours or normals continue through the ordinary mesh path.
+bool glyphRun(const Frame& frame, const DrawItem& item) {
+    if (!item.canvas || !frame.materials[item.materialIndex].second.distanceField) return false;
+    const auto& m = *item.data;
+    if (item.first || !item.count || item.count != m.indices.size() || item.count % 6 ||
+        m.positions.size() != item.count / 6 * 4 || m.uvs.size() != m.positions.size() ||
+        m.normals.size() != m.positions.size() || !m.colors.empty()) return false;
+    for (std::uint32_t i = 0; i < item.count; i += 6) {
+        const auto v = i / 6 * 4;
+        const std::array indices{v, v + 1, v + 2, v, v + 2, v + 3};
+        if (!std::equal(indices.begin(), indices.end(), m.indices.begin() + i)) return false;
+        const auto a = m.positions[v], b = m.positions[v + 2];
+        const auto u = m.uvs[v], t = m.uvs[v + 2];
+        if (a.z != 0 || b.z != 0 || m.positions[v + 1] != render::Vec3{b.x, a.y, 0} ||
+            m.positions[v + 3] != render::Vec3{a.x, b.y, 0} ||
+            m.uvs[v + 1] != render::Vec2{t.x, u.y} || m.uvs[v + 3] != render::Vec2{u.x, t.y}) return false;
+        for (auto j = v; j < v + 4; ++j)
+            if (m.normals[j] != render::Vec3{0, 0, 1}) return false;
+    }
+    return true;
+}
 struct Instance {
     float rows[3][4];
     float normals[3][4];
@@ -239,6 +265,31 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     const auto id = impl_->next++;
     impl_->objects.emplace(id, o);
     return id;
+}
+
+Result<bool> GpuDevice::uploadAtlas(std::uint64_t object, const render::TextureData& texture) {
+    const auto* target = impl_->find(object);
+    const auto& a = texture.append;
+    if (!target || !target->texture || !a.previous || texture.format != render::PixelFormat::R8 ||
+        texture.srgb || a.x0 >= a.x1 || a.y0 >= a.y1 || a.x1 > texture.width || a.y1 > texture.height ||
+        texture.pixels.size() != std::size_t{texture.width} * texture.height)
+        return false;
+    const auto width = a.x1 - a.x0, height = a.y1 - a.y0;
+    std::vector<std::uint8_t> rgba(std::size_t{width} * height * 4);
+    auto* out = rgba.data();
+    for (auto y = a.y0; y < a.y1; ++y) {
+        const auto* row = texture.pixels.data() + std::size_t{y} * texture.width + a.x0;
+        for (std::uint32_t x = 0; x < width; ++x, out += 4) {
+            out[0] = out[1] = out[2] = row[x];
+            out[3] = 255;
+        }
+    }
+    auto result = impl_->device->uploadRegion(target->texture, a.x0, a.y0, width, height, std::as_bytes(std::span(rgba)));
+    if (auto* error = std::get_if<Error>(&result)) {
+        if (error->code == ErrorCode::Unsupported) return false;
+        return *error;
+    }
+    return true;
 }
 
 void GpuDevice::destroy(std::uint64_t object) {
@@ -562,8 +613,36 @@ struct Renderer::Impl {
     std::vector<SlotKey> layout;
     std::vector<std::uint32_t> orderedSlots, changedSlots;
     std::uint64_t residentSnapshot{};
+    std::shared_ptr<const std::atomic<gpu::SubmissionState>> pendingScene;
+    std::uint64_t slotLayout{};
     std::vector<std::uint32_t> freeSlots;
     std::uint32_t slotCount = 0;
+
+    struct Buffers {
+        gpu::Device* device{};
+        gpu::BufferHandle records, batches, scratch, visible, args, glyphs;
+        ~Buffers() {
+            for (auto b : {records, batches, scratch, visible, args, glyphs})
+                if (b) device->destroy(b);
+        }
+    };
+    struct Work {
+        bool canvas = false, shadow = false;
+        const render::ViewItem* view = nullptr; // refreshed each recording
+        float aspect = 1;
+        Rect rect;
+        float rows[4][4]{};
+        render::Vec3 eye{};
+        std::vector<std::uint32_t> records; // slot, pick, material, 1-based glyph or zero
+        std::vector<BatchGpu> batches;
+        std::vector<std::uint32_t> itemOf;
+        std::vector<Kind> kinds;
+        std::vector<Glyph> glyphs;
+        std::uint32_t visible{}, viewIndex{}, layers{};
+        std::uint64_t layout{}, slots{};
+        std::unique_ptr<Buffers> buffers;
+    };
+    std::array<std::vector<Work>, 2> plans; // colour and ID can have different filtering
 
     ~Impl() {
         for (auto& [key, p] : pipelines)
@@ -663,6 +742,7 @@ struct Renderer::Impl {
             [](const SlotKey& key, const DrawItem& item) { return key == slotKey(item); })) return;
         // Only membership and order edits require an index. Reclaim removed slots
         // before assigning new ones so a full replacement need not grow the buffer.
+        ++slotLayout;
         std::map<SlotKey, std::uint32_t> old;
         for (std::size_t i = 0; i < layout.size(); ++i) old.emplace(layout[i], orderedSlots[i]);
         layout.resize(frame.items.size());
@@ -686,6 +766,18 @@ struct Renderer::Impl {
     }
 
     Result<std::span<const std::uint32_t>> updateScene(const Frame& frame, gpu::CommandList& list, Stats& stats) {
+        if (pendingScene) {
+            const auto state = pendingScene->load(std::memory_order_acquire);
+            if (state == gpu::SubmissionState::Submitted) {
+                pendingScene.reset();
+            } else if (state == gpu::SubmissionState::Abandoned || pendingScene != list.submissionState()) {
+                // A different open list can still be discarded. Make this one
+                // independently correct instead of assuming the earlier copies ran.
+                onGpu.clear();
+                residentSnapshot = 0;
+                pendingScene.reset();
+            }
+        }
         const bool same = residentSnapshot && residentSnapshot == frame.snapshot;
         const bool delta = residentSnapshot && residentSnapshot == frame.changesFrom;
         residentSnapshot = 0; // After a failed upload retry from the complete snapshot.
@@ -746,6 +838,7 @@ struct Renderer::Impl {
         }
         list.release(staging);
         list.barrier();
+        pendingScene = list.submissionState();
         onGpu.resize(slotCount);
         for (auto [first, last] : runs)
             std::copy(next.begin() + first, next.begin() + last, onGpu.begin() + first);
@@ -869,35 +962,39 @@ struct Renderer::Impl {
         // What each view draws: records (instance slots) in draw order, grouped into batches that
         // share a mesh range, material and handedness. Layers and pick filtering happen here; the
         // frustum test happens on the GPU.
-        struct Work {
-            bool canvas = false, shadow = false;
-            const render::ViewItem* view = nullptr;
-            float aspect = 1;
-            Rect rect;
-            float rows[4][4]{};
-            render::Vec3 eye{};
-            std::vector<std::uint32_t> records;  // (slot, pick, material, 0) per instance
-            std::vector<BatchGpu> batches;
-            std::vector<std::uint32_t> itemOf;  // first item of each batch
-            std::vector<Kind> kinds;
-            std::uint32_t visible = 0;          // bindless slot of the compacted instance list
-            std::uint32_t viewIndex = 0;        // into the frame's view data
-            gpu::BufferHandle args;
+        auto& works = plans[ids ? 1 : 0];
+        std::size_t workCount = 0;
+        const bool custom = std::any_of(frame.materials.begin(), frame.materials.end(),
+                                        [](const auto& m) { return !m.second.shader.empty(); });
+        auto acquire = [&](bool canvas, bool shadow, std::uint32_t layers, bool allowReuse) -> Work& {
+            if (works.size() == workCount) works.emplace_back();
+            auto& w = works[workCount++];
+            const bool reuse = allowReuse && !custom && w.layout && w.layout == frame.batchLayout &&
+                               w.slots == slotLayout && w.canvas == canvas && w.shadow == shadow && w.layers == layers;
+            if (!reuse) {
+                w = Work{};
+                w.layout = frame.batchLayout;
+                w.slots = slotLayout;
+                w.layers = layers;
+                w.canvas = canvas;
+                w.shadow = shadow;
+            }
+            return w;
         };
-        std::vector<Work> works;
         auto plan = [&](bool canvas) {
             const std::uint32_t from = canvas ? frame.canvasBegin : 0;
             const std::uint32_t to = canvas ? static_cast<std::uint32_t>(frame.items.size()) : frame.canvasBegin;
             for (const auto& view : frame.views) {
-                Work w;
-                w.canvas = canvas;
-                w.rect = pixels(view.lens, width, height);
-                if (w.rect.width == 0 || w.rect.height == 0)
-                    continue;
+                const auto rect = pixels(view.lens, width, height);
+                if (rect.width == 0 || rect.height == 0) continue;
+                auto& w = acquire(canvas, false, view.lens.layers, canvas || !render::needsBlendOrder(frame, view));
+                w.rect = rect;
                 w.view = &view;
                 w.aspect = static_cast<float>(w.rect.width) / static_cast<float>(w.rect.height);
                 viewRows(view, w.aspect, w.rows);
                 w.eye = view.world.origin;
+                if (!w.batches.empty()) continue;
+                w.records.reserve(std::size_t(to - from) * 4);
                 auto visible = [&](const DrawItem& item) { return (item.layers & view.lens.layers) && (!ids || item.pick); };
                 // Batch consecutive compatible instances within each region, in view order.
                 auto emit = [&](std::uint32_t i, std::uint32_t end, Kind kind, auto indexOf) {
@@ -906,17 +1003,35 @@ struct Renderer::Impl {
                         const auto& item = frame.items[source];
                         if (!visible(item)) continue;
                         const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
+                        const bool glyphs = glyphRun(frame, item);
                         auto append = [&](std::uint32_t k) {
-                            w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick, frame.items[k].materialIndex, 0});
+                            const auto& current = frame.items[k];
+                            if (!glyphs) {
+                                w.records.insert(w.records.end(), {itemSlots[k], current.pick, current.materialIndex, 0});
+                                return;
+                            }
+                            const auto& m = *current.data;
+                            for (std::size_t v = 0; v < m.positions.size(); v += 4) {
+                                const auto a = m.positions[v], b = m.positions[v + 2];
+                                const auto u = m.uvs[v], t = m.uvs[v + 2];
+                                w.glyphs.push_back({{a.x, a.y, b.x, b.y}, {u.x, u.y, t.x, t.y}});
+                                w.records.insert(w.records.end(), {itemSlots[k], current.pick, current.materialIndex,
+                                                                  std::uint32_t(w.glyphs.size())});
+                            }
                         };
                         append(source);
                         while (i < end) {
                             const auto next = indexOf(i);
-                            if (!visible(frame.items[next]) || !batchable(frame, item, frame.items[next], ids)) break;
+                            const auto& candidate = frame.items[next];
+                            if (!visible(candidate)) break;
+                            if (glyphs) {
+                                if (item.material != candidate.material || !glyphRun(frame, candidate) ||
+                                    (item.world.determinant() < 0) != (candidate.world.determinant() < 0)) break;
+                            } else if (!batchable(frame, item, candidate, ids) || glyphRun(frame, candidate)) break;
                             append(next);
                             ++i;
                         }
-                        w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), item.count, item.first});
+                        w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), glyphs ? 6u : item.count, item.first});
                         w.itemOf.push_back(source);
                         w.kinds.push_back(kind);
                     }
@@ -934,11 +1049,9 @@ struct Renderer::Impl {
                         emit(frame.blendedBegin, to, kind, direct);
                     }
                 }
-                // A view with nothing to draw still clears its rectangle.
-                works.push_back(std::move(w));
             }
         };
-        if (options.threeD)
+        if (options.threeD && frame.canvasBegin)
             plan(false);
         if (options.canvas && frame.canvasBegin < frame.items.size())
             plan(true);
@@ -949,7 +1062,7 @@ struct Renderer::Impl {
         std::uint32_t shadowLight = UINT32_MAX;
         std::array<CascadeGpu, cascadeCount> cascades{};
         const Work* mainView = nullptr;
-        for (const auto& w : works)
+        for (const auto& w : std::span(works).first(workCount))
             if (!w.canvas) {
                 mainView = &w;
                 break;
@@ -981,10 +1094,10 @@ struct Renderer::Impl {
                 cascades[c] = fitCascade(view, aspect, split, splitEnd, frame.lights[shadowLight].direction, casters ? &*casters : nullptr,
                                          options.shadowSize);
                 split = splitEnd;
-                Work w;
-                w.shadow = true;
+                auto& w = acquire(false, true, 0, true);
                 w.rect = {static_cast<std::int32_t>(c * options.shadowSize), 0, options.shadowSize, options.shadowSize};
                 std::memcpy(w.rows, cascades[c].rows, sizeof w.rows);
+                if (!w.batches.empty()) continue;
                 for (std::uint32_t i = 0; i < frame.blendedBegin;) {
                     const auto& item = frame.items[i];
                     if (!item.castShadows) {
@@ -1005,10 +1118,10 @@ struct Renderer::Impl {
                     w.kinds.push_back(Kind::Shadow);
                     i = j;
                 }
-                works.push_back(std::move(w));
             }
         }
 
+        works.resize(workCount);
         std::vector<std::byte> frameData(sizeof(Header) + frame.lights.size() * sizeof(LightGpu));
         Header header{};
         const float ambient[4] = {options.ambient.x, options.ambient.y, options.ambient.z, 0};
@@ -1071,15 +1184,30 @@ struct Renderer::Impl {
                 continue;
             const auto count = static_cast<std::uint32_t>(w.records.size() / 4);
             const std::uint32_t blocks = (count + cullGroup - 1) / cullGroup;
-            HANIYA_TRY(records, transient(bytesOf(w.records), count * 16ull, gpu::Storage, "view records"));
-            HANIYA_TRY(batches, transient(bytesOf(w.batches), w.batches.size() * sizeof(BatchGpu), gpu::Storage, "view batches"));
-            HANIYA_TRY(scratch, transient({}, (count + blocks + 1) * 4ull, gpu::Storage, "view cull scratch"));
-            HANIYA_TRY(visible, transient({}, count * 16ull, gpu::Storage, "view visible"));
-            HANIYA_TRY(args, transient({}, w.batches.size() * 20ull, gpu::Storage | gpu::Indirect, "view draws"));
-            w.visible = slotOf(visible);
-            w.args = args;
-            culls.push_back({slotOf(planeBuffer), static_cast<std::uint32_t>(v), slotOf(records), sceneSlot, slotOf(scratch), w.visible,
-                             slotOf(args), slotOf(batches), count, static_cast<std::uint32_t>(w.batches.size()), 0, 0});
+            if (!w.buffers) {
+                auto b = std::make_unique<Buffers>();
+                b->device = device;
+                auto allocate = [&](gpu::BufferHandle& handle, std::uint64_t bytes, const char* label,
+                                    std::span<const std::byte> data = {}, std::uint32_t extra = 0) -> Status {
+                    HANIYA_TRY(created, device->createBuffer({bytes, gpu::Storage | extra, gpu::Memory::Device, label}, data));
+                    handle = created;
+                    return {};
+                };
+                if (auto e = allocate(b->records, count * 16ull, "view records", bytesOf(w.records))) return *e;
+                if (auto e = allocate(b->batches, bytesOf(w.batches).size(), "view batches", bytesOf(w.batches))) return *e;
+                if (auto e = allocate(b->scratch, (count + blocks + 1) * 4ull, "view cull scratch")) return *e;
+                if (auto e = allocate(b->visible, count * 16ull, "view visible")) return *e;
+                if (auto e = allocate(b->args, w.batches.size() * 20ull, "view draws", {}, gpu::Indirect)) return *e;
+                if (!w.glyphs.empty())
+                    if (auto e = allocate(b->glyphs, bytesOf(w.glyphs).size(), "view glyphs", bytesOf(w.glyphs))) return *e;
+                w.buffers = std::move(b);
+            }
+            const auto& b = *w.buffers;
+            for (auto handle : {b.records, b.batches, b.scratch, b.visible, b.args, b.glyphs})
+                if (handle) list.use(handle);
+            w.visible = slotOf(b.visible);
+            culls.push_back({slotOf(planeBuffer), static_cast<std::uint32_t>(v), slotOf(b.records), sceneSlot, slotOf(b.scratch), w.visible,
+                             slotOf(b.args), slotOf(b.batches), count, static_cast<std::uint32_t>(w.batches.size()), 0, 0});
         }
         if (!culls.empty()) {
             finishPhase(stats.viewsMs);
@@ -1224,17 +1352,18 @@ struct Renderer::Impl {
                         l.setFrontFace(mirrored);
                         clockwise = mirrored;
                     }
-                    const auto* mesh = meshes[frame.items[w.itemOf[b]].meshIndex];
+                    const auto* mesh = meshes[item.meshIndex];
                     if (mesh != boundMesh) {
                         l.setIndexBuffer(mesh->buffer, 0, true);
                         boundMesh = mesh;
                     }
-                    constants.vertices = mesh->bufferSlot;
-                    constants.vertexBase = mesh->vertexBase;
+                    const bool glyphs = w.records[4 * w.batches[b].first + 3] != 0;
+                    constants.vertices = glyphs ? slotOf(w.buffers->glyphs) : mesh->bufferSlot;
+                    constants.vertexBase = glyphs ? 1u : mesh->vertexBase; // mesh offsets are 16-byte aligned
                     l.pushConstants(std::as_bytes(std::span(&constants, 1)));
-                    l.drawIndexedIndirect(w.args, b * 20, 1, 20);
+                    l.drawIndexedIndirect(w.buffers->args, b * 20, 1, 20);
                     ++stats.drawCalls;
-                    stats.inputTriangles += std::size_t(item.count / 3) * (w.batches[b].end - w.batches[b].first);
+                    stats.inputTriangles += std::size_t(w.batches[b].indexCount / 3) * (w.batches[b].end - w.batches[b].first);
                     stats.instances += w.batches[b].end - w.batches[b].first;
                 }
             }

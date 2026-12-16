@@ -87,6 +87,8 @@ void CommandList::Impl::transition(TextureHandle h, TextureObject& t, VkImageLay
 }
 
 CommandList::Impl::~Impl() {
+    if (!submitted && submission)
+        submission->store(SubmissionState::Abandoned, std::memory_order_release);
     if (!device)
         return;
     if (pool.pool && !submitted)
@@ -107,6 +109,14 @@ CommandList::CommandList(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 CommandList::CommandList(CommandList&&) noexcept = default;
 CommandList& CommandList::operator=(CommandList&&) noexcept = default;
 CommandList::~CommandList() = default;
+
+std::shared_ptr<const std::atomic<SubmissionState>> CommandList::submissionState() const {
+    if (!impl_)
+        return {};
+    if (!impl_->submission)
+        impl_->submission = std::make_shared<std::atomic<SubmissionState>>(SubmissionState::Recording);
+    return impl_->submission;
+}
 
 CommandList Device::commands(Queue queue) {
     auto& d = *impl_;
@@ -728,6 +738,8 @@ Result<QueueValue> Device::Impl::submitLists(std::vector<std::unique_ptr<Command
         retired.push_back({{slot, value}, std::move(l->pool)});
         l->pool = {};
         l->submitted = true;
+        if (l->submission)
+            l->submission->store(SubmissionState::Submitted, std::memory_order_release);
         for (auto h : l->owned)
             if (buffers.get(h))
                 releaseBuffer(h);
@@ -965,7 +977,8 @@ Result<QueueValue> Device::Impl::uploadBuffer(BufferObject& b, std::span<const s
     return b.ready;
 }
 
-Result<QueueValue> Device::Impl::uploadTexture(TextureObject& t, std::span<const std::byte> pixels, std::uint32_t mip) {
+Result<QueueValue> Device::Impl::uploadTexture(TextureObject& t, std::span<const std::byte> pixels, std::uint32_t mip,
+                                               std::uint32_t x0, std::uint32_t y0, std::uint32_t w, std::uint32_t h) {
     auto where = "texture." + t.label;
     if (!(t.usage & CopyDestination))
         return Error{ErrorCode::InvalidValue, where, "texture '" + t.label + "' lacks CopyDestination usage"};
@@ -974,6 +987,14 @@ Result<QueueValue> Device::Impl::uploadTexture(TextureObject& t, std::span<const
     if (mip >= t.mips)
         return Error{ErrorCode::OutOfRange, where, "mip " + std::to_string(mip) + " of a texture with " + std::to_string(t.mips) + " levels"};
     std::uint32_t width = std::max(1u, t.width >> mip), height = std::max(1u, t.height >> mip);
+    if (w) {
+        if (x0 >= width || y0 >= height || w > width - x0 || h > height - y0)
+            return Error{ErrorCode::OutOfRange, where, "patch exceeds texture dimensions"};
+        if (t.layout == VK_IMAGE_LAYOUT_UNDEFINED || pixels.size() > ring.size / 4)
+            return Error{ErrorCode::Unsupported, where, "patch requires an initialized texture and a single upload piece"};
+        width = w;
+        height = h;
+    }
     std::uint64_t row = std::uint64_t{width} * bytesPerPixel(t.format);
     if (pixels.size() != row * height)
         return Error{ErrorCode::OutOfRange, where,
@@ -1005,7 +1026,7 @@ Result<QueueValue> Device::Impl::uploadTexture(TextureObject& t, std::span<const
         VkBufferImageCopy region{};
         region.bufferOffset = to;
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1};
-        region.imageOffset = {0, static_cast<std::int32_t>(y), 0};
+        region.imageOffset = {static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0 + y), 0};
         region.imageExtent = {width, rows, 1};
         vk.vkCmdCopyBufferToImage(batch.cmd, ring.buffer, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         y += rows;
@@ -1044,6 +1065,19 @@ Result<Ticket> Device::upload(TextureHandle h, std::span<const std::byte> pixels
     auto landed = d.uploadTexture(*t, pixels, mip);
     if (auto* e = std::get_if<Error>(&landed))
         return *e;
+    return d.ticket(std::get<QueueValue>(landed));
+}
+
+Result<Ticket> Device::uploadRegion(TextureHandle h, std::uint32_t x, std::uint32_t y, std::uint32_t width,
+                                     std::uint32_t height, std::span<const std::byte> pixels) {
+    auto& d = *impl_;
+    std::unique_lock guard(d.lock);
+    auto* t = d.textures.get(h);
+    if (!t) return stale("gpu.upload", "texture");
+    if (!t->allocation || !width || !height)
+        return Error{ErrorCode::InvalidValue, "gpu.upload", "a nonempty patch of an owned texture is required"};
+    auto landed = d.uploadTexture(*t, pixels, 0, x, y, width, height);
+    if (auto* e = std::get_if<Error>(&landed)) return *e;
     return d.ticket(std::get<QueueValue>(landed));
 }
 

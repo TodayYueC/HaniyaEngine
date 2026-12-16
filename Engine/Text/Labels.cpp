@@ -146,6 +146,8 @@ Status Labels::update(World& world) {
         texture.srgb = false;
         texture.wrap = render::Wrap::Clamp;
         texture.pixels.assign(view.pixels.begin(), view.pixels.end());
+        if (oldAtlas && view.x0 < view.x1 && view.y0 < view.y1)
+            texture.append = {oldAtlas, view.x0, view.y0, view.x1, view.y1};
         auto atlas = tx.texture(std::move(texture), "glyph atlas");
         if (auto* error = std::get_if<Error>(&atlas))
             return *error;

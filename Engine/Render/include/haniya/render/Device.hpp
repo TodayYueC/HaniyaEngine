@@ -14,6 +14,9 @@ public:
     virtual ~Device() = default;
     virtual Result<std::uint64_t> upload(const MeshData& mesh) = 0;
     virtual Result<std::uint64_t> upload(const TextureData& texture) = 0;
+    // Patch a completed predecessor in place. False requests a full upload; neither
+    // false nor an error may modify the previous contents.
+    virtual Result<bool> uploadAtlas(std::uint64_t, const TextureData&) { return false; }
     virtual void destroy(std::uint64_t object) = 0;
 };
 

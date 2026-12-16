@@ -230,6 +230,7 @@ void reorder(std::vector<DrawItem>& items, std::uint32_t first, std::uint32_t la
 // field: structural edits can preserve pool size and writes through pointers have no stamp.
 bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources& resources, ExtractionStats* stats) {
     bool canvasChanged = false, materialsChanged = false, opacityChanged = false;
+    bool compatible = true;
     const auto eye = [](const Frame& f) { return f.views.empty() ? Vec3{} : f.views.front().world.origin; };
     bool blendChanged = eye(frame) != eye(old);
     std::size_t rebuilt = 0;
@@ -248,6 +249,9 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         auto& item = frame.items.emplace_back(prior);
         if (!moved && !order && !style && !rebind && source->pickable == prior.pickable &&
             source->layers == prior.layers && source->castShadows == prior.castShadows) continue;
+        compatible &= source->pickable == prior.pickable && source->layers == prior.layers &&
+                      source->castShadows == prior.castShadows &&
+                      (m->determinant() < 0) == (prior.world.determinant() < 0);
         if (style || rebind) {
             if (validate(*source, resources)) return false;
             materialsChanged |= rebind;
@@ -325,9 +329,10 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
     }
     if (materialsChanged || opacityChanged) assignPicksAndBatches(frame);
     if (!canvasChanged && !materialsChanged && !opacityChanged &&
-        (!blendChanged || frame.blendedBegin == frame.canvasBegin))
+        (!blendChanged || frame.blendedBegin == frame.canvasBegin)) {
         frame.changesFrom = old.snapshot;
-    else
+        if (compatible) frame.batchLayout = old.batchLayout;
+    } else
         frame.changedItems.clear();
     return true;
 }
@@ -349,6 +354,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
     auto frame = std::make_shared<Frame>();
     static std::atomic<std::uint64_t> sequence{1};
     frame->snapshot = sequence.fetch_add(1, std::memory_order_relaxed);
+    frame->batchLayout = frame->snapshot;
     frame->store = resources.id();
     frame->key = {world.id(), frameNumber, 0};
     auto affine = [&](EntityHandle h) -> std::optional<Affine> {

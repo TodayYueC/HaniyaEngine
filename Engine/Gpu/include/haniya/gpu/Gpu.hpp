@@ -10,6 +10,7 @@
 #include <haniya/base/Result.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -197,6 +198,8 @@ struct RenderPass {
 
 class Device;
 
+enum class SubmissionState { Recording, Submitted, Abandoned };
+
 // Records commands for one queue. A list belongs to one thread until it is submitted; several
 // threads may record their own lists at once. Image layouts and memory hazards between lists are
 // resolved at submission, so a list never needs to know what ran before it. Within one list,
@@ -207,6 +210,10 @@ public:
     CommandList(CommandList&&) noexcept;
     CommandList& operator=(CommandList&&) noexcept;
     ~CommandList();
+
+    // Lazily observes this recording across moves. Submitted means queued, not GPU-complete;
+    // dropped or rejected lists become Abandoned. A moved-from list returns an empty pointer.
+    [[nodiscard]] std::shared_ptr<const std::atomic<SubmissionState>> submissionState() const;
 
     void beginPass(const RenderPass& pass);
     void endPass();
@@ -324,6 +331,10 @@ public:
     // of one mip level and need CopyDestination usage.
     Result<Ticket> upload(BufferHandle buffer, std::span<const std::byte> bytes, std::uint64_t offset = 0);
     Result<Ticket> upload(TextureHandle texture, std::span<const std::byte> pixels, std::uint32_t mip = 0);
+    // Tightly packed patch of a previously uploaded base level. A patch that cannot
+    // be recorded in one piece returns Unsupported before touching the texture.
+    Result<Ticket> uploadRegion(TextureHandle texture, std::uint32_t x, std::uint32_t y,
+                                std::uint32_t width, std::uint32_t height, std::span<const std::byte> pixels);
     // Submits pending uploads now (submit and wait also do this).
     Result<Ticket> flush();
 

@@ -728,6 +728,11 @@ void residentScene(Gpu& gpu) {
     const auto moved = gpu.draw(*seventh, black());
     CHECK(moved.uploadedInstances == 2 && moved.rebuiltInstances == 2);
     CHECK(gpu.drawIds(*fifth).uploadedInstances == 2); // A non-successor requires reconciliation.
+    {
+        auto dropped = gpu.device.commands();
+        CHECK(value(gpu.renderer->draw(*seventh, dropped, gpu.color, black())).uploadedInstances == 2);
+    }
+    CHECK(gpu.draw(*seventh, black()).uploadedInstances == seventh->items.size());
     gpu.complete(7, s.resources);
 }
 
@@ -1105,6 +1110,39 @@ void labels(Gpu& gpu) {
             yellowGlyph += is(yellow.at(x, y), 255, 255, 0, 3);
     CHECK(yellowGlyph > 150);
     gpu.complete(2, s.resources);
+    // A run of labels has one draw per compatible layer, not one per label.
+    // The original glyph must retain its own ID even when the following labels share the draw.
+    std::vector<r::EntityHandle> others;
+    haniya::text::Label shortText;
+    shortText.text = "Hi";
+    shortText.size = .1f;
+    for (int i = 0; i < 1999; ++i) {
+        const auto e = value(s.world.create());
+        ok(s.world.setTransform(e, Pose{{(i % 50) * .15f - 3.8f, (i / 50) * .04f + 1, 0}}));
+        ok(s.world.add(e, shortText));
+        ok(s.world.add(e, r::Canvas{1, 0}));
+        others.push_back(e);
+    }
+    ok(labels->update(s.world));
+    CHECK(labels->stats().labels == 2000);
+    auto many = s.frame(3);
+    CHECK(gpu.draw(*many, black()).drawCalls == 3);
+    CHECK(gpu.drawIds(*many).drawCalls == 3);
+    const auto picture = gpu.idPicture();
+    const auto firstOther = pickOf(*many, others.front());
+    const auto originalId = pickOf(*many, text), coverId = pickOf(*many, cover);
+    CHECK(firstOther != originalId);
+    bool foundOther = false, foundOriginal = false;
+    for (unsigned y = 0; y < H; ++y)
+        for (unsigned x = 0; x < W; ++x) {
+            auto id = picture.id(x, y);
+            foundOriginal |= id == originalId;
+            foundOther |= id >= firstOther && id < coverId;
+        }
+    CHECK(foundOriginal && foundOther);
+    gpu.complete(3, s.resources);
+    for (auto e : others) ok(s.world.destroy(e));
+    ok(labels->update(s.world));
     CHECK(!library->fallbacks(sans, {}));
     ok(labels->update(s.world));
     CHECK(labels->stats().rebuilt == 1);
