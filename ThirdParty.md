@@ -25,6 +25,27 @@ fetches unmodified archives pinned by SHA-256 in CMakeLists.txt.
   `raylib-external.txt`, including optional codecs not required by every scene.
   For dual-licensed public-domain/MIT components use the MIT option.
 
+Vulkan renderer foundation (D-003, `cmake/Vulkan.cmake`, pinned by SHA-256 there):
+
+* [SDL 3.4.22](https://github.com/libsdl-org/SDL/tree/release-3.4.22):
+  zlib, Sam Lantinga and contributors. Windows, input and Vulkan surfaces;
+  built static with its OpenGL, renderer, GPU, camera and audio parts off.
+* [volk (vulkan-sdk-1.4.370.0)](https://github.com/zeux/volk):
+  MIT, Arseny Kapoulkine. Vulkan function loading, compiled into `haniya_gpu`.
+* [Vulkan Memory Allocator 3.5.0](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/tree/v3.5.0):
+  MIT, Advanced Micro Devices. GPU memory sub-allocation.
+* [Vulkan-Headers (vulkan-sdk-1.4.370.0)](https://github.com/KhronosGroup/Vulkan-Headers):
+  Apache-2.0 or MIT, The Khronos Group. Headers only.
+* [Slang 2026.24.1](https://github.com/shader-slang/slang/releases/tag/v2026.24.1):
+  Apache-2.0 with LLVM exception, Slang project contributors. The shader
+  compiler library is used by development builds, tools and the editor; its
+  DLLs are copied next to the programs that need them. Game players load
+  precompiled SPIR-V and do not ship Slang.
+* [Tracy 0.15.0](https://github.com/wolfpld/tracy/tree/v0.15.0), only with
+  `HANIYA_PROFILE=ON`: BSD-3-Clause, Bartosz Taudul. Never in release players.
+* [NVRHI (648f745)](https://github.com/NVIDIAGameWorks/nvrhi), only with
+  `HANIYA_RHI_TRIAL=ON`: MIT, NVIDIA. A comparison program, not part of the engine.
+
 The platform supplies its system libraries and graphics driver. CMake,
 the C++ toolchain and Python are build/test tools, not game dependencies.
 When updating raylib, review the bundled sources, terms and notice ranges

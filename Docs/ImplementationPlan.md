@@ -165,8 +165,8 @@
 
 | 编号 | 前置 | 每项交付 | 正常与异常验收 |
 | --- | --- | --- | --- |
-| G01 | R09 | 平台层与工具链验证。SDL3 窗口与输入；volk、VMA、Slang 固定版本获取；Vulkan 设备、交换链、校验层与无窗口离屏设备；Tracy 仅限开发构建。CMake 选项 `HANIYA_RENDER_VULKAN`（默认开）与 `HANIYA_RENDER_OPENGL`。对照自写薄 RHI 与 NVRHI：同一实例化绘制的代码量、CPU 提交时间和 descriptor heap 接入 | 两块 GPU 上都能创建设备并离屏绘制、读回。缺 Vulkan 或缺少必需特性时给出可读错误，不崩溃。关闭 OpenGL 的配置不获取、不链接 GL。Slang 编译错误给出用户源码行号。RHI 选型结论写入 D-003 |
-| G02 | G01 | `haniya_gpu` RHI：缓冲区、纹理、采样器、无绑定资源表、管线与管线缓存、多队列命令录制、时间线同步、暂存环与传输队列上传、延迟释放、显存预算查询 | 契约测试覆盖越界、重复释放、在途资源释放、上传与绘制竞态、校验层零报错。4 个线程并行录制的结果与单线程一致。上传期间帧时间不出现尖峰 |
+| G01 | R09 | （已完成，见 [GPU 设备](Contracts/Gpu.md)）平台层与工具链验证。SDL3 窗口与输入；volk、VMA、Slang 固定版本获取；Vulkan 设备、交换链、校验层与无窗口离屏设备；Tracy 仅限开发构建。CMake 选项 `HANIYA_RENDER_VULKAN`（默认开）与 `HANIYA_RENDER_OPENGL`。对照自写薄 RHI 与 NVRHI：同一实例化绘制的代码量、CPU 提交时间和 descriptor heap 接入 | 两块 GPU 上都能创建设备并离屏绘制、读回。缺 Vulkan 或缺少必需特性时给出可读错误，不崩溃。关闭 OpenGL 的配置不获取、不链接 GL。Slang 编译错误给出用户源码行号。RHI 选型结论写入 D-003 |
+| G02 | G01 | `haniya_gpu` RHI：缓冲区、纹理、采样器、无绑定资源表、管线与管线缓存、多队列命令录制、时间线同步、暂存环与传输队列上传、延迟释放、显存预算查询 | 契约测试覆盖越界、重复释放、在途资源释放、上传与绘制竞态、校验层零报错（需在 HKLM 登记校验层或以非提权会话运行）。用 GPU 时间戳查明 G01 对照中 Intel 核显“提交到完成”比 NVRHI 慢 0.2–0.3 ms 的原因并消除。4 个线程并行录制的结果与单线程一致。上传期间帧时间不出现尖峰 |
 | G03 | G02 | 新渲染器：从 `Frame` 增量维护 GPU 场景，渲染图，计算剔除与间接绘制，PBR，分簇光照，级联阴影，后处理，2D 批处理与文字，ID 通道，Slang 自定义材质（沿用 `shader` 与 `params`）及编译失败保留旧版本 | 移植 R08 全部 FrameRender 用例，拾取与 CPU 一致。Street、Transit 与 Stage3Demo 在新后端上通过。负缩放、透明、双面、缺 UV、着色器错误均有用例 |
 | G04 | G03 | 基准场景 S1–S4 和测量工具：GPU 时间戳、帧时间分布、卡顿计数、Draw call、内存、显存、加载、FLIP 画质、包体。两块 GPU，OpenGL 基线对照 | 预算在测量前写下，每组 ≥3 轮并保留原始样本。按 D-003 的确认条件给出结论，未测项标“未测” |
 | G05 | G04 | 切换默认：Vulkan 为默认；OpenGL 退为显式开启的兼容渲染器（SDL3 GL 上下文 + glad，消费 `Frame`），默认构建去掉 raylib；编辑器 ImGui 改为 SDL3 + Vulkan；Player、导出与许可证清单更新 | 默认构建和“关闭 OpenGL”构建全部测试通过，包内无 OpenGL 代码与 raylib。显式开启 OpenGL 的构建能跑通兼容用例。包体变化与许可证清单入档 |

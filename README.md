@@ -44,6 +44,12 @@ ctest --test-dir build --output-on-failure
 
 无图形环境时关闭 `HANIYA_GRAPHICS_TESTS`，或使用 Xvfb + Mesa 运行。
 
+渲染正在迁移到 Vulkan（[D-003](Docs/Decisions/D-003-ModernRendering.md)）。GPU 测试需要支持 Vulkan 1.3 的驱动，没有合适的 GPU 时自动跳过。常用选项如下，详见 [GPU 设备](Docs/Contracts/Gpu.md)：
+- `-DHANIYA_RENDER_OPENGL=OFF`：只构建 Vulkan 路径，不获取 raylib 与 ImGui；
+- `-DHANIYA_VULKAN_LAYER_PATH=<目录>`：让测试加载 Khronos 校验层；
+- `-DHANIYA_PROFILE=ON`：开启 Tracy 性能分析；
+- `-DHANIYA_RHI_TRIAL=ON`：构建与 NVRHI 的对照程序。
+
 ## HaniyaEngine 编辑器
 
 Windows 双击 `build\Release\HaniyaEngine.exe`，Linux 运行 `./build/HaniyaEngine`，

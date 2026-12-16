@@ -9,6 +9,8 @@ systems = root/"Engine/Systems"
 gameapi = root/"Engine/GameAPI"
 render = root/"Engine/Render"
 assets = root/"Engine/Assets"
+platform = root/"Engine/Platform"
+gpu = root/"Engine/Gpu"
 # target -> (module directory, public include directory, allowed link targets, readable public headers)
 modules = {
     "haniya_base": ("Base", base, base/"include", set(), [base/"include"]),
@@ -18,11 +20,22 @@ modules = {
     "haniya_render": ("Render", render, render/"include", {"haniya_world"},
                       [render/"include", world/"include", base/"include"]),
     "haniya_assets": ("Assets", assets, assets/"include", {"haniya_base"}, [assets/"include", base/"include"]),
+    # D-003: the platform layer and the RHI. Neither sees the world, scripts or the old renderer.
+    "haniya_platform": ("Platform", platform, platform/"include", {"haniya_base", "SDL3::SDL3-static"},
+                        [platform/"include", base/"include"]),
+    "haniya_gpu": ("Gpu", gpu, gpu/"include", {"haniya_base", "haniya_platform", "Vulkan::Headers", "SDL3::SDL3-static",
+                                                "${CMAKE_DL_LIBS}", "Tracy::TracyClient"},
+                   [gpu/"include", platform/"include", base/"include"]),
+    "haniya_shaders": ("Gpu", gpu, gpu/"include", {"haniya_base", "haniya_slang"}, [gpu/"include", base/"include"]),
     "haniya_gameapi": ("GameAPI", gameapi, gameapi/"include", {"haniya_world", "haniya_render", "haniya_lua", "nlohmann_json::nlohmann_json"},
                        [gameapi/"include", render/"include", world/"include", base/"include"]),
 }
+# Fetched third-party sources and include directories a module may compile in, by label.
+fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include")}
 # Third-party headers a module may include, by label. Public headers never include them.
-external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"}}
+external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
+            "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
+            "Gpu": {"dlfcn.h", "volk.h", "vk_mem_alloc.h", "SDL3/SDL_vulkan.h", "slang.h", "slang-com-ptr.h", "tracy/Tracy.hpp"}}
 
 
 def check_target(source):
@@ -43,6 +56,8 @@ def check_target(source):
                 if token in links:
                     continue
                 raise ValueError(f"{label} link -> " + token)
+            if token in ("SYSTEM",) or any(token == f or token.startswith(f + "/") for f in fetched.get(label, ())):
+                continue
             if token.startswith("$" + "{CMAKE_CURRENT_SOURCE_DIR}/"):
                 token = token.split("/",1)[1]
             target = (root/token).resolve()
@@ -53,7 +68,7 @@ def check_target(source):
 
 def owner(file):
     for item in modules.values():
-        if file.is_relative_to(item[1]):
+        if file.is_relative_to(item[1]) and item[0] != "Gpu" or item[0] == "Gpu" and file.is_relative_to(gpu):
             return item
     raise ValueError(f"unknown module for {file}")
 
@@ -75,14 +90,16 @@ def rejects(fn, *args):
     try:
         fn(*args)
     except ValueError as error:
-        if " -> " in str(error) and str(error).split(" ")[0] in ("Base", "World", "Systems", "Render", "Assets", "GameAPI"):
+        if " -> " in str(error) and str(error).split(" ")[0] in ("Base", "World", "Systems", "Render", "Assets", "GameAPI", "Platform", "Gpu"):
             return
     raise RuntimeError("dependency guard accepted forbidden edge")
 
 
 if __name__ == "__main__":
     check_target((root/"CMakeLists.txt").read_text(encoding="utf8"))
-    for directory in (base, world, systems, render, assets, gameapi):
+    for module in (root/"cmake").glob("*.cmake"):
+        check_target(module.read_text(encoding="utf8"))
+    for directory in (base, world, systems, render, assets, gameapi, platform, gpu):
         for path in directory.rglob("*"):
             if path.suffix in (".h",".hpp",".cpp",".inl",".cc"):
                 check_headers(path,path.read_text(encoding="utf8"))
@@ -109,3 +126,11 @@ if __name__ == "__main__":
     rejects(check_target, "target_link_libraries(haniya_assets PUBLIC haniya_world)")
     rejects(check_headers,assets/"Importers.cpp",'#include <nlohmann/json.hpp>')
     rejects(check_headers,assets/"Dependencies.cpp",'#include "Engine/AssetPath.hpp"')
+    # The RHI and platform layer hide Vulkan, SDL and Slang and never reach the world or raylib.
+    rejects(check_headers,gpu/"include"/"haniya"/"gpu"/"Gpu.hpp",'#include <volk.h>')
+    rejects(check_headers,gpu/"include"/"haniya"/"gpu"/"Shaders.hpp",'#include <slang.h>')
+    rejects(check_headers,platform/"include"/"haniya"/"platform"/"Window.hpp",'#include <SDL3/SDL.h>')
+    rejects(check_target, "target_link_libraries(haniya_gpu PRIVATE raylib)")
+    rejects(check_target, "target_link_libraries(haniya_gpu PUBLIC haniya_world)")
+    rejects(check_target, "target_link_libraries(haniya_platform PRIVATE haniya_gpu)")
+    rejects(check_headers,gpu/"Vulkan.cpp",'#include <haniya/world/World.hpp>')

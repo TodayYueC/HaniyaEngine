@@ -7,7 +7,8 @@ namespace haniya::base {
 enum class ErrorCode {
     InvalidId, OutOfRange, StaleHandle, Exhausted, ForeignHandle, MissingComponent,
     DuplicateComponent, Locked, Cycle, InvalidValue, Conflict, Undeclared, Script, Expired,
-    MissingInput, OutsideRoot, CaseConflict, Unsupported, Corrupt, Unknown
+    MissingInput, OutsideRoot, CaseConflict, Unsupported, Corrupt, GpuUnavailable, GpuFeature, GpuFailure,
+    ShaderCompile, Unknown
 };
 
 constexpr std::string_view codeName(ErrorCode code) noexcept {
@@ -31,6 +32,10 @@ constexpr std::string_view codeName(ErrorCode code) noexcept {
     case ErrorCode::CaseConflict: return "path.case";
     case ErrorCode::Unsupported: return "format.unsupported";
     case ErrorCode::Corrupt: return "input.corrupt";
+    case ErrorCode::GpuUnavailable: return "gpu.unavailable";
+    case ErrorCode::GpuFeature: return "gpu.feature";
+    case ErrorCode::GpuFailure: return "gpu.failure";
+    case ErrorCode::ShaderCompile: return "shader.compile";
     default: return "unknown";
     }
 }

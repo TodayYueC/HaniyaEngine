@@ -4,8 +4,19 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，**下一项为 G01**。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，G01 已完成，**下一项为 G02**。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
+- **G01 已通过 Windows 本地验证** [平台层、GPU 设备与着色器编译](Contracts/Gpu.md)：
+  - **新模块。** 新增 `haniya_platform`（SDL3 窗口与输入）、`haniya_gpu`（Vulkan 1.3 薄 RHI，基于 volk 与 VMA）和 `haniya_shaders`（Slang 编译为 SPIR-V）。所有版本都按 SHA-256 固定，不需要安装 Vulkan SDK。
+  - **CMake 拆分。** 构建分为核心、`cmake/Vulkan.cmake` 和 `cmake/Legacy.cmake` 三部分。`HANIYA_RENDER_OPENGL=OFF` 时整套 raylib、ImGui 编辑器和旧工具都不获取、不构建；`NoOpenGL` 检查了 38 个二进制的导入表，都没有链接 GL。
+  - **两块 GPU。** RTX 4070 SUPER 和 UHD 770 都完成了离屏实例化绘制、深度测试和读回。各类失败都返回可读错误且不崩溃：版本或特性不满足时，逐台列出原因；找不到加载器时，返回 `gpu.unavailable`；Slang 错误定位到源码的行和列。
+  - **交换链。** 能呈现、缩放、最小化后恢复，输入事件翻译正确。
+  - **RHI 选型。** 与 NVRHI 对照后继续使用自写 RHI，结果写入 [D-003](Decisions/D-003-ModernRendering.md)：两者出图逐像素一致；工作负载代码 43 行对 82 行；CPU 录制持平或更快；NVRHI 不支持 descriptor heap。Intel 上提交到完成慢约 0.2–0.3 ms，列入 G02。
+  - **检查结果。** WSL GCC 12 编译新模块无警告；依赖守卫已覆盖新模块。
+  - **未完成。**
+    - 本机会话以管理员权限运行，Vulkan 加载器会忽略层路径环境变量，所以校验层没有实际运行。要启用，需要把它登记到 HKLM 注册表，由用户决定。
+    - “装了加载器、但没有驱动”的情况同样无法模拟。
+    - Linux 只做了编译检查。
 - **程序化创作与构建优化复核（文档，2026-12-16）** 新增 [D-004](Decisions/D-004-ProceduralAuthoring.md)：
   - **内容模型。** 创作调用返回不可变的内容描述，由本机代码批量求值并按摘要缓存。生成器有 `static`、`load`、`dynamic` 三种生命周期，默认 `static`，构建期审计输入。
   - **统一通路。** 生成内容、导入资产与手工编辑共用身份、覆盖、来源、依赖、渲染、物理与编辑器。

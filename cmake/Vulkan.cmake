@@ -1,0 +1,156 @@
+# Vulkan renderer foundation (D-003, G01): SDL3 platform layer, volk, VMA, Vulkan-Headers and the
+# Slang shader compiler, all at pinned versions. Nothing here needs an installed Vulkan SDK.
+FetchContent_Declare(vulkan_headers
+  URL https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/refs/tags/vulkan-sdk-1.4.370.0
+  URL_HASH SHA256=e5c30210ffe513138552c12f5e3cc98224c9982df6ed93a4b7c76e7a8524ac1e)
+# volk and VMA are compiled into haniya_gpu directly; their own CMake projects are not used.
+FetchContent_Declare(volk
+  URL https://codeload.github.com/zeux/volk/tar.gz/refs/tags/vulkan-sdk-1.4.370.0
+  URL_HASH SHA256=95a1baa6c87a59da748f16a8aa96e44e6b2a5ae37d5e4969d6a00f39a0024292
+  SOURCE_SUBDIR unused)
+FetchContent_Declare(vma
+  URL https://codeload.github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/tar.gz/refs/tags/v3.5.0
+  URL_HASH SHA256=c5f3db848fca9cb9726b41f256cc3007773321fa92a86d1e0902e66474e8a9e3
+  SOURCE_SUBDIR unused)
+FetchContent_Declare(sdl3
+  URL https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.22
+  URL_HASH SHA256=57f2e10625fcc9190e3393d1c28dc9162e86c72414c50fff679d3e3c3519c349)
+if(WIN32)
+  FetchContent_Declare(slang
+    URL https://github.com/shader-slang/slang/releases/download/v2026.24.1/slang-2026.24.1-windows-x86_64.zip
+    URL_HASH SHA256=ce59e80bc83f2d7356e77ee5bb91ba28fa22efed293c1215e1cf3ed99c2a4cd2
+    SOURCE_SUBDIR unused)
+else()
+  FetchContent_Declare(slang
+    URL https://github.com/shader-slang/slang/releases/download/v2026.24.1/slang-2026.24.1-linux-x86_64.tar.gz
+    URL_HASH SHA256=1363fee47ee95a0b6041504fea1d8a89d83d96f546a38a53fe4584bd77a912c9
+    SOURCE_SUBDIR unused)
+endif()
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+# The Vulkan renderer needs no OpenGL; SDL's renderer, GPU API and camera are not used.
+foreach(off SDL_OPENGL SDL_OPENGLES SDL_RENDER SDL_GPU SDL_CAMERA SDL_AUDIO)
+  set(${off} OFF CACHE BOOL "" FORCE)
+endforeach()
+FetchContent_MakeAvailable(vulkan_headers volk vma sdl3 slang)
+
+add_library(haniya_platform STATIC Engine/Platform/Window.cpp)
+target_include_directories(haniya_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Platform/include")
+target_link_libraries(haniya_platform PUBLIC haniya_base PRIVATE SDL3::SDL3-static)
+
+add_library(haniya_gpu STATIC Engine/Gpu/Vulkan.cpp Engine/Gpu/Vma.cpp "${volk_SOURCE_DIR}/volk.c")
+target_include_directories(haniya_gpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Gpu/include")
+target_include_directories(haniya_gpu SYSTEM PRIVATE "${volk_SOURCE_DIR}" "${vma_SOURCE_DIR}/include")
+target_compile_definitions(haniya_gpu PRIVATE VK_NO_PROTOTYPES VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
+target_link_libraries(haniya_gpu PUBLIC haniya_base haniya_platform PRIVATE Vulkan::Headers SDL3::SDL3-static ${CMAKE_DL_LIBS})
+if(MSVC)
+  set_source_files_properties(Engine/Gpu/Vma.cpp "${volk_SOURCE_DIR}/volk.c" PROPERTIES COMPILE_OPTIONS "/W0")
+else()
+  set_source_files_properties(Engine/Gpu/Vma.cpp "${volk_SOURCE_DIR}/volk.c" PROPERTIES COMPILE_OPTIONS "-w")
+endif()
+
+add_library(haniya_slang SHARED IMPORTED)
+if(WIN32)
+  set_target_properties(haniya_slang PROPERTIES
+    IMPORTED_LOCATION "${slang_SOURCE_DIR}/bin/slang-compiler.dll"
+    IMPORTED_IMPLIB "${slang_SOURCE_DIR}/lib/slang-compiler.lib")
+  set(HANIYA_SLANG_RUNTIME "${slang_SOURCE_DIR}/bin/slang-compiler.dll" "${slang_SOURCE_DIR}/bin/slang-glslang.dll"
+    "${slang_SOURCE_DIR}/bin/slang-glsl-module.dll")
+else()
+  set_target_properties(haniya_slang PROPERTIES IMPORTED_LOCATION "${slang_SOURCE_DIR}/lib/libslang-compiler.so")
+  set(HANIYA_SLANG_RUNTIME)
+endif()
+set_target_properties(haniya_slang PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${slang_SOURCE_DIR}/include")
+add_library(haniya_shaders STATIC Engine/Gpu/Shaders.cpp)
+target_include_directories(haniya_shaders PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Gpu/include")
+target_link_libraries(haniya_shaders PUBLIC haniya_base PRIVATE haniya_slang)
+install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.txt COMPONENT Editor OPTIONAL)
+
+# Copies the Slang runtime next to an executable that links haniya_shaders.
+function(haniya_slang_runtime target)
+  foreach(dll ${HANIYA_SLANG_RUNTIME})
+    add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:${target}>")
+  endforeach()
+endfunction()
+
+# Validation: point at a directory holding VkLayer_khronos_validation.json. Tests then require
+# zero validation messages; without it they run unvalidated and say so.
+set(HANIYA_VULKAN_LAYER_PATH "" CACHE PATH "Directory with the Khronos validation layer manifest")
+# Fail instead of running unvalidated when the layer cannot be loaded. The loader ignores
+# VK_ADD_LAYER_PATH in elevated processes; register the layer in the registry for those.
+option(HANIYA_VULKAN_REQUIRE_VALIDATION "GPU tests fail unless the validation layer is active" OFF)
+
+option(HANIYA_PROFILE "Build Tracy zones into development builds" OFF)
+if(HANIYA_PROFILE)
+  FetchContent_Declare(tracy
+    URL https://codeload.github.com/wolfpld/tracy/tar.gz/refs/tags/v0.15.0
+    URL_HASH SHA256=3d57da54aa67d7875da1e8fecd0bd5957675cef73c27dd52bffb6ab8d290a5e6)
+  set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
+  set(TRACY_ON_DEMAND ON CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(tracy)
+  target_link_libraries(haniya_gpu PUBLIC Tracy::TracyClient)
+  target_compile_definitions(haniya_gpu PUBLIC HANIYA_PROFILE=1)
+  install(FILES "${tracy_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME tracy.txt COMPONENT Editor)
+endif()
+
+foreach(leaf haniya_platform haniya_gpu haniya_shaders)
+  if(MSVC)
+    target_compile_options(${leaf} PRIVATE /W4 /permissive- /utf-8)
+  else()
+    target_compile_options(${leaf} PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+endforeach()
+if(NOT MSVC)
+  # Vulkan structures are initialised as {sType} with the rest zeroed, by design.
+  target_compile_options(haniya_gpu PRIVATE -Wno-missing-field-initializers)
+endif()
+
+if(BUILD_TESTING)
+  # Offscreen drawing on every usable adapter; skipped (77) on machines without a Vulkan 1.3 GPU.
+  add_executable(GpuTests Tests/Contracts/GpuTests.cpp)
+  target_link_libraries(GpuTests PRIVATE haniya_gpu haniya_shaders)
+  haniya_slang_runtime(GpuTests)
+  set(validation_args)
+  set(validation_env)
+  if(HANIYA_VULKAN_LAYER_PATH)
+    set(validation_env "VK_ADD_LAYER_PATH=${HANIYA_VULKAN_LAYER_PATH}")
+  endif()
+  if(HANIYA_VULKAN_REQUIRE_VALIDATION)
+    set(validation_args --require-validation)
+  endif()
+  add_test(NAME Gpu COMMAND GpuTests ${validation_args})
+  set_tests_properties(Gpu PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
+  # The loader sees no driver at all: the error must be readable and nothing may crash.
+  add_test(NAME GpuUnavailable COMMAND GpuTests --expect-unavailable)
+  set_tests_properties(GpuUnavailable PROPERTIES ENVIRONMENT
+    "VK_DRIVER_FILES=${CMAKE_CURRENT_BINARY_DIR}/no-such-driver.json;VK_ICD_FILENAMES=${CMAKE_CURRENT_BINARY_DIR}/no-such-driver.json")
+  if(HANIYA_GRAPHICS_TESTS)
+    add_executable(WindowTests Tests/Contracts/WindowTests.cpp)
+    target_link_libraries(WindowTests PRIVATE haniya_gpu haniya_platform SDL3::SDL3-static)
+    add_test(NAME Window COMMAND WindowTests ${validation_args})
+    set_tests_properties(Window PROPERTIES ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
+  endif()
+  if(NOT HANIYA_RENDER_OPENGL)
+    add_test(NAME NoOpenGL COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/NoOpenGL.py" "${PROJECT_BINARY_DIR}")
+  endif()
+endif()
+
+# G01 trial: the same workload on haniya_gpu and NVRHI (D-003). Off by default; fetches NVRHI.
+option(HANIYA_RHI_TRIAL "Build the haniya_gpu versus NVRHI comparison" OFF)
+if(HANIYA_RHI_TRIAL)
+  set(NVRHI_WITH_DX12 OFF CACHE BOOL "" FORCE)
+  set(NVRHI_WITH_DX11 OFF CACHE BOOL "" FORCE)
+  set(NVRHI_INSTALL OFF CACHE BOOL "" FORCE)
+  set(NVRHI_FETCH_VULKAN_HEADERS OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(nvrhi
+    URL https://codeload.github.com/NVIDIAGameWorks/nvrhi/tar.gz/648f745142a929a1a61c91799a3be1f6969bbcf8
+    URL_HASH SHA256=acde87c5a72199eae1335df8c2e421c3ca59cebbf240dd86282274d0e758a9ce)
+  FetchContent_MakeAvailable(nvrhi)
+  add_executable(RhiTrial Tests/Trials/RhiTrial.cpp Tests/Trials/RhiOwn.cpp Tests/Trials/RhiNvrhi.cpp)
+  target_link_libraries(RhiTrial PRIVATE haniya_gpu haniya_shaders nvrhi nvrhi_vk Vulkan::Headers)
+  target_compile_definitions(RhiTrial PRIVATE "HANIYA_TRIAL_DIR=\"${PROJECT_SOURCE_DIR}/Tests/Trials\"")
+  target_compile_features(RhiTrial PRIVATE cxx_std_20)
+  haniya_slang_runtime(RhiTrial)
+endif()

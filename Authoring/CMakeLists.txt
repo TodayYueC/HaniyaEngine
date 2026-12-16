@@ -27,8 +27,10 @@ if(BUILD_TESTING)
   add_executable(AuthorHierarchyTests ../Tests/Contracts/AuthorHierarchyTests.cpp)
   target_link_libraries(AuthorHierarchyTests PRIVATE haniya_authoring)
   add_test(NAME AuthorHierarchy COMMAND AuthorHierarchyTests)
-  add_test(NAME Migration COMMAND Python3::Interpreter
-    "${PROJECT_SOURCE_DIR}/Tests/Migration.py" $<TARGET_FILE:haniya> $<TARGET_FILE:haniya_document>)
+  if(HANIYA_RENDER_OPENGL)  # the migration check drives the legacy editor executable
+    add_test(NAME Migration COMMAND Python3::Interpreter
+      "${PROJECT_SOURCE_DIR}/Tests/Migration.py" $<TARGET_FILE:haniya> $<TARGET_FILE:haniya_document>)
+  endif()
   add_executable(IdentityTests ../Tests/Contracts/IdentityTests.cpp)
   target_link_libraries(IdentityTests PRIVATE haniya_authoring)
   add_test(NAME Identity COMMAND IdentityTests)
