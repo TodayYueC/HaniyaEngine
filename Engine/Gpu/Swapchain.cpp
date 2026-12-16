@@ -214,8 +214,9 @@ Result<TextureHandle> Swapchain::acquire() {
     return s.images[index];
 }
 
-std::optional<Error> Swapchain::present(CommandList&& list) {
+std::optional<Error> Swapchain::present(CommandList&& list, Ticket* completion) {
     HANIYA_ZONE("gpu.present");
+    if (completion) *completion = {};
     auto& s = *impl_;
     auto& d = *s.device;
     auto owned = std::move(list.impl_);
@@ -268,6 +269,7 @@ std::optional<Error> Swapchain::present(CommandList&& list) {
         return failure;
     }
     s.frameDone[s.frame] = std::get<QueueValue>(submitted);
+    if (completion) *completion = d.ticket(s.frameDone[s.frame]);
     VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     info.waitSemaphoreCount = 1;
     info.pWaitSemaphores = &s.finished[index];

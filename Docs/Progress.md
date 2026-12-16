@@ -4,9 +4,13 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，G01、G02、G03 已完成，G04 测量完成，性能未达标，暂缓 G05。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2、阶段 3 已完成。2026-12-16 起按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G](StageG.md)。G05 为非默认候选，暂不切换默认。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
-- **阶段 G 进行中**：[G04-P4](StageG.md) 新增有界后台队列与事务式纹理替换，等上传票据完成后在帧边界切换。`TextureQueue` 覆盖损坏、背压、分帧预算、过期、取消、退出及不同内容重绑。下一步 P5 多帧与画质。回退点 `f18f050`。
+- **G05-A/B/C/E 候选进行中**。Windows Release，`build-ga-vk` Vulkan Player + 工具 70/70，`build-gc-vk` 另开 Vulkan 编辑器 71/71，`build-gd6-dual` 旧桌面双后端 71/71。测试名不同，详见各目录 inventory.json 及 results.xml，不能按总数宣称功能相同。Vulkan 两组已启用 1.4.370 校验和同步校验。共享 v1 模拟、输入带、CPU 适配、独立游戏 HUD；Vulkan 离屏按 FrameKey 异步取颜色、ID、深度，过期拒绝。编辑器用 SDL3 + ImGui Vulkan，游戏拾取不含 UI；支持会话、试玩、截图和反馈。仍需 G05-D、新框架工程宿主、完整交互及退出演练。
+  - `Tools/RenderPackages.py build-ga-vk build-ga-vk/metrics`：Vulkan Player 5,622,784 字节，空场景 ZIP 2,882,503，Valley ZIP 3,021,369；三个新进程烟测（含退出）分别 1326/762/745、1209/833/893 ms。Valley 独立 ZIP 烟测且第 293 步获胜，Orchard、Valley、Glide 三个 `Win*` 通过，旧 ZIP 仍能校验。发现 MSVC 的 SDL 断言路径后通过 SDL_ASSERT_FILE 去除，`Tests/NoOpenGL.py build-ga-vk build-ga-vk/clean-game` 通过。运行程序不链接 Slang，构建期烘焙并校验必需变体。回退点 `a90e0c2`。
+- **G04-P5/P6**：法线贴图、镜像 UV、线性光 mip 和缩小采样、跨帧目标、管线热替换、设备重建与取消测试已落地。`build-gp5-validation/SOURCES.txt` 记录本地隔离 loader 和校验层的来源摘要。早期双后端 Rhi 上传 P95 有一次 8.26 ms 超限，未改阈值，隔离复测连续三轮及后续完整回归通过。
+  - [36 组、56,241 帧及 24 组 GPU 阶段测量](Contracts/RenderBenchmark.md)。Vulkan 24 轮总 P99 达标，AMD S1 一轮 CPU 和两设备 S4 各一轮卡顿超标。同画质、Linux、原 UHD 770、重载后全过程图像证据不全，仍不满足 G05-F。
+- **G04-P4** 新增有界后台队列与事务式纹理替换，等上传票据完成后在帧边界切换。`TextureQueue` 覆盖损坏、背压、分帧预算、过期、取消、退出及不同内容重绑。回退点 `f18f050`。
   - `build-gd1-base` Release 13/13。初版流读取 S4 最后一批到第 1320 帧才可见，改只读映射后 RTX 单轮仍卡 5 帧。再将普通帧上传拆为 8 MiB 后，`Tools/RenderTrials.py ... --scenes 4 --backends 1 0` 在 `build-gp4-split` 测三轮，六轮均在第 119 帧（从 0 起）完成第 40 批，批次摘要一致。RTX P99 6.25/5.83/5.95 ms，卡顿 0/0/0；AMD 18.80/19.51/20.39 ms，卡顿 0/1/0。该轮已包含 P5 法线与 mip 工作区代码，不替代最终干净构建复测。
 - **G04-P3** 第 32 盏局部灯触发全灯回退并统计溢出簇，0/31/32/64 灯与全灯参考逐像素相同，`build-gd2-vk` Renderer 两设备通过。回退点 `a0127e5`。
   - `build-gp3-lights`：S1 固定 120 帧，`RenderTrial 0 1 . <文件> 120` 分别用 `--stages`、`--no-shadows`、`--unlit`、`--all-lights` 诊断。AMD 首 30 帧 GPU 中位数 10.68、6.08、1.75、61.48 ms。全功能与全灯起点两设备均逐字节相同，正常负载无溢出。逐帧批内近到远排序虽将 AMD GPU 中位数从约 9.6 降至 6 ms，CPU 约增加 3 ms，RTX 总中位数从 3.45 增至 6.48 ms，未合入。UHD 770 和 Linux 硬件未复测；深度预通道等额外实验尚无结论。

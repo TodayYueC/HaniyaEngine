@@ -14,12 +14,13 @@ Base 仅可包含本模块文件和标准头，公开头只能引用公开头。
 
 ## G04-D6 产品选择
 
-工具开关 `HANIYA_BUILD_TOOLS` 默认开启。迁移期 `HANIYA_BUILD_PLAYER` 和 `HANIYA_BUILD_EDITOR` 在新目录默认跟随 `HANIYA_RENDER_OPENGL`，显式请求尚未接入的 Vulkan 宿主会在配置时失败。不要在不同组合间共用缓存。`HANIYA_BASE_ONLY` 仍优先返回，不下载依赖。
+工具开关 `HANIYA_BUILD_TOOLS` 默认开启。迁移期 `HANIYA_BUILD_PLAYER` 和 `HANIYA_BUILD_EDITOR` 在新目录默认跟随 `HANIYA_RENDER_OPENGL`。不要在不同组合间共用缓存。`HANIYA_BASE_ONLY` 仍优先返回，不下载依赖。
 
 - 离线工具：关闭两个后端，构建 `haniya` 和 `assetpack`，安装 `--component Tools`。`describe` 的 `display.graphicsAvailable` 为假。无窗口命令、混音、回放、提案和工程检查共用一套实现，像素和编辑器请求返回错误。
 - 独立兼容 Player：关 Vulkan、工具、编辑器和测试，开 GL 和 Player，构建 `player`。`--component Player` 只有程序和许可，不能称作可玩包。需要完整游戏时启用工具，构建 `game_package` 再安装 `--component Game`。
 - 独立兼容编辑器：关 Vulkan、工具、Player 和测试，开 GL 和编辑器，构建 `HaniyaEngineDesktop`，安装 `--component Editor`。桌面 `haniya` 自带命令入口，不生成打包器。
-- 基准：`HANIYA_BUILD_RENDER_TRIAL` 默认跟随 `BUILD_TESTING`。任一后端启用时可单独构建 `RenderTrial`。选择未编入的后端会报错，绝不回退。只启用 Vulkan 并不表示已提供 Vulkan Player 和编辑器。
+- Vulkan 候选：`cmake -S . -B build-candidate -DHANIYA_RENDER_OPENGL=OFF -DHANIYA_RENDER_VULKAN=ON -DHANIYA_BUILD_TOOLS=ON -DHANIYA_BUILD_PLAYER=ON -DHANIYA_BUILD_EDITOR=ON -DHANIYA_GRAPHICS_TESTS=ON`。完整构建后测试 `ctest --test-dir build-candidate -C Release --output-on-failure`。独立安装游戏 `cmake --install build-candidate --config Release --component Game --prefix build-candidate/game`，复核 `python Tests/NoOpenGL.py build-candidate build-candidate/game`。不构建编辑器时仍可以 `haniya observe` 和 `pick` 使用无窗口 Vulkan。Player 的着色器由 `BakeShaders` 在构建机生成，运行时不需要开发编译器。
+- 基准：`HANIYA_BUILD_RENDER_TRIAL` 默认跟随 `BUILD_TESTING`。任一后端启用时可单独构建 `RenderTrial`。选择未编入的后端会报错，绝不回退。
 
 ## G04-D1 构建快照
 

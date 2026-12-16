@@ -30,7 +30,7 @@ modules = {
                    [gpu/"include", platform/"include", base/"include"]),
     "haniya_shaders": ("Gpu", gpu, gpu/"include", {"haniya_base", "haniya_slang"}, [gpu/"include", base/"include"]),
     # G03: draws render frames with the RHI. It sees frames and the RHI, never scripts or raylib.
-    "haniya_renderer": ("Renderer", renderer, renderer/"include", {"haniya_render", "haniya_gpu", "haniya_shaders"},
+    "haniya_renderer": ("Renderer", renderer, renderer/"include", {"haniya_render", "haniya_gpu"},
                         [renderer/"include", render/"include", world/"include", base/"include", gpu/"include", platform/"include"]),
     # D-005: fonts, shaping and labels. FreeType and HarfBuzz stay out of its public headers.
     "haniya_text": ("Text", text, text/"include", {"haniya_render", "freetype", "harfbuzz"},
@@ -91,6 +91,8 @@ def check_headers(file, text):
             continue
         if file == gpu/"Swapchain.cpp" and name == "SDL3/SDL_video.h":
             continue  # Validate the surface flags before creating an SDL Vulkan surface.
+        if file == renderer/"Baked.cpp" and name == "BakedShaders.inc":
+            continue  # Generated SPIR-V words; no compiler interface or source text.
         candidates = [(d/name).resolve() for d in [file.parent, *readable]]
         allowed = readable if file.is_relative_to(public) else [directory, *readable]
         if not any(p.is_file() and any(p.is_relative_to(a) for a in allowed) for p in candidates):
@@ -151,3 +153,4 @@ if __name__ == "__main__":
     rejects(check_headers,render/"Frame.cpp",'#include <haniya/text/Text.hpp>')
     rejects(check_headers,renderer/"include"/"Public.hpp",'#include "../Graph.hpp"')
     rejects(check_target, "target_link_libraries(haniya_renderer PRIVATE raylib)")
+    rejects(check_target, "target_link_libraries(haniya_renderer PRIVATE haniya_shaders)")

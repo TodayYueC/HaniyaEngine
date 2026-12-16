@@ -57,7 +57,7 @@ install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.tx
 # G03: draws render frames with haniya_gpu; replaces the raylib FrameRenderer.
 add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/Graph.cpp)
 target_include_directories(haniya_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Renderer/include")
-target_link_libraries(haniya_renderer PUBLIC haniya_render haniya_gpu haniya_shaders)
+target_link_libraries(haniya_renderer PUBLIC haniya_render haniya_gpu)
 
 # Copies the Slang runtime next to an executable that links haniya_shaders.
 function(haniya_slang_runtime target)
@@ -65,6 +65,7 @@ function(haniya_slang_runtime target)
     add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:${target}>")
   endforeach()
 endfunction()
+include(cmake/BakedShaders.cmake)
 
 # Validation: point at a directory holding VkLayer_khronos_validation.json. Tests then require
 # zero validation messages; without it they run unvalidated and say so.
@@ -134,18 +135,23 @@ if(BUILD_TESTING)
   set_tests_properties(Rhi PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   # G03: the renderer for render frames, with the R08 FrameRender cases on the new backend.
   add_executable(RendererTests Tests/Contracts/RendererTests.cpp)
-  target_link_libraries(RendererTests PRIVATE haniya_renderer haniya_text)
+  target_link_libraries(RendererTests PRIVATE haniya_material_compiler haniya_text)
   target_compile_definitions(RendererTests PRIVATE "HANIYA_FONT_SANS=\"${HANIYA_FONT_SANS}\"" "HANIYA_FONT_SANS_SC=\"${HANIYA_FONT_SANS_SC}\"")
   haniya_slang_runtime(RendererTests)
   add_test(NAME Renderer COMMAND RendererTests ${validation_args})
   set_tests_properties(Renderer PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   # The Stage 3 demo games (Street, Transit) drawn offscreen by the new renderer.
   add_executable(Stage3DemoVulkanTests Tests/Stage3DemoTests.cpp)
-  target_link_libraries(Stage3DemoVulkanTests PRIVATE haniya_gameapi haniya_renderer)
+  target_link_libraries(Stage3DemoVulkanTests PRIVATE haniya_gameapi haniya_material_compiler)
   target_compile_definitions(Stage3DemoVulkanTests PRIVATE HANIYA_DEMO_VULKAN=1)
   haniya_slang_runtime(Stage3DemoVulkanTests)
   add_test(NAME Stage3DemoVulkan COMMAND Stage3DemoVulkanTests "${PROJECT_SOURCE_DIR}/Samples" --graphics)
   set_tests_properties(Stage3DemoVulkan PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
+  add_executable(InFlightTests Tests/Contracts/InFlightTests.cpp)
+  target_link_libraries(InFlightTests PRIVATE haniya_material_compiler)
+  haniya_slang_runtime(InFlightTests)
+  add_test(NAME InFlight COMMAND InFlightTests ${validation_args})
+  set_tests_properties(InFlight PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   if(HANIYA_GRAPHICS_TESTS)
     add_executable(WindowTests Tests/Contracts/WindowTests.cpp)
     target_link_libraries(WindowTests PRIVATE haniya_gpu haniya_platform SDL3::SDL3-static)

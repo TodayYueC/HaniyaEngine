@@ -1,4 +1,5 @@
 #include "Observation.hpp"
+#include "PixelCoverage.hpp"
 #include "Offscreen.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -57,25 +58,6 @@ public:
     }
 };
 
-struct Coverage {
-    int pixels = 0;
-    int left = width, top = height, right = -1, bottom = -1;
-    int sampleX = 0, sampleY = 0;
-    int longest = 0;
-    void add(int start, int end, int y) {
-        pixels += end - start;
-        left = std::min(left, start);
-        right = std::max(right, end - 1);
-        top = std::min(top, y);
-        bottom = y;
-        // Midpoint of a visible run is always on the object, unlike a bounding-box center.
-        if (end - start > longest) {
-            longest = end - start;
-            sampleX = (start + end) / 2;
-            sampleY = y;
-        }
-    }
-};
 }
 
 void saveTarget(const Target& target, const char* path) {
@@ -106,7 +88,7 @@ std::vector<std::size_t> visiblePixels(const Simulation& sim, const RenderAssets
 Json observe(const Simulation& sim, const RenderAssets& assets, const char* maskPath) {
     Frame frame(sim, assets, true);
     const auto& entities = sim.world().entities;
-    std::vector<Coverage> stats(entities.size() + 1);
+    std::vector<PixelCoverage> stats(entities.size() + 1);
     for (int y = 0; y < height; ++y) {
         int x = 0;
         while (x < width) {

@@ -61,12 +61,16 @@ public:
     ~Window();
     // Events for this window since the last call, plus process-wide quit requests.
     std::vector<Event> poll();
+    // Called synchronously while any window polls, before translation. The native event
+    // is borrowed only for the call. Pass nullptr to detach; do not re-enter poll().
+    using NativeEventHook = void (*)(const void* event, void* user);
+    void setNativeEventHook(NativeEventHook hook, void* user = nullptr);
     std::uint32_t pixelWidth() const;
     std::uint32_t pixelHeight() const;
     bool minimized() const;
     std::optional<Error> setTextInput(bool enabled);
     void setTitle(const std::string& title);
-    // The SDL_Window*, for the GPU layer only. Not part of the game API.
+    // The SDL_Window*, for native backends only. Not part of the game API.
     void* native() const noexcept;
 
 private:

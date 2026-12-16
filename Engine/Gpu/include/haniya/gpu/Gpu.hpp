@@ -21,6 +21,7 @@
 #include <vector>
 
 namespace haniya::platform { class Window; }
+namespace haniya::gpu::detail { struct NativeAccess; }
 
 namespace haniya::gpu {
 using base::Error;
@@ -244,6 +245,10 @@ public:
     void dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1);
     void copyBuffer(BufferHandle source, std::uint64_t sourceOffset, BufferHandle destination, std::uint64_t destinationOffset,
                     std::uint64_t bytes);
+    // Graphics list, outside a pass. Copies mip 0 of a CopySource (RGBA8, R32Uint or D32Float)
+    // to offset 0 of a TransferDestination Readback buffer, tightly packed, 4 bytes per texel.
+    // No conversion or wait. Read the buffer after the submission ticket completes.
+    void copyTextureToBuffer(TextureHandle source, BufferHandle destination);
     // Declares a resource reached through its bindless index, outside a pass. The list then keeps
     // it alive, waits for its uploads, and (for a Sampled texture) makes it readable by shaders.
     void use(TextureHandle texture);
@@ -265,6 +270,7 @@ public:
 private:
     friend class Device;
     friend class Swapchain;
+    friend struct detail::NativeAccess;
     explicit CommandList(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };
@@ -379,6 +385,7 @@ public:
 private:
     friend class Instance;
     friend class Swapchain;
+    friend struct detail::NativeAccess;
     explicit Device(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };
@@ -389,7 +396,8 @@ class Swapchain {
 public:
     ~Swapchain();
     Result<TextureHandle> acquire();
-    std::optional<Error> present(CommandList&& list);
+    // Optional graphics completion ticket for retiring resources of the submitted frame.
+    std::optional<Error> present(CommandList&& list, Ticket* completion = nullptr);
     Format format() const noexcept;
     std::uint32_t width() const noexcept;
     std::uint32_t height() const noexcept;

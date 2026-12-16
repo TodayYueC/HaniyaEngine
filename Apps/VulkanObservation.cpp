@@ -1,0 +1,127 @@
+#include "VulkanObservation.hpp"
+#include <array>
+#include <cstring>
+#include <stdexcept>
+
+namespace haniya {
+namespace {
+template<class T> T require(base::Result<T> result) {
+    if (auto* error = std::get_if<base::Error>(&result))
+        throw std::runtime_error(error->path + ": " + error->message);
+    return std::get<T>(std::move(result));
+}
+}
+
+struct VulkanObservation::Impl {
+    gpu::Device& device;
+    render::Resources& resources;
+    renderer::GpuDevice objects;
+    render::DeviceCache cache;
+    renderer::Renderer renderer;
+    std::uint32_t width, height;
+    gpu::TextureHandle color, ids;
+    struct Slot {
+        std::array<gpu::BufferHandle, 3> buffers{};
+        gpu::Ticket ticket;
+        renderer::Stats stats;
+        std::shared_ptr<const render::Frame> source;
+    };
+    std::array<Slot, 3> slots;
+
+    Impl(gpu::Device& d, renderer::Materials& shaders, render::Resources& r, std::uint32_t w, std::uint32_t h)
+        : device(d), resources(r), objects(d), cache(objects), renderer(d, objects, cache, shaders), width(w), height(h) {}
+    ~Impl() {
+        for (auto& slot : slots) {
+            if (slot.source) {
+                (void)device.wait(slot.ticket);
+                cache.complete(slot.source->key.frame, resources);
+            }
+            for (auto b : slot.buffers) if (b) device.destroy(b);
+        }
+        if (color) device.destroy(color);
+        if (ids) device.destroy(ids);
+    }
+
+    render::Status record(Slot& slot, const render::Frame& frame, bool frustumCulling) {
+        for (auto& buffer : slot.buffers) {
+            if (buffer) continue;
+            auto result = device.createBuffer({std::uint64_t(width) * height * 4, gpu::TransferDestination,
+                                               gpu::Memory::Readback, "observation"});
+            if (auto* error = std::get_if<base::Error>(&result)) return *error;
+            buffer = std::get<gpu::BufferHandle>(result);
+        }
+        auto list = device.commands();
+        renderer::Options options;
+        options.frustumCulling = frustumCulling;
+        options.traceBatches = true;
+        options.depthReadback = slot.buffers[2];
+        auto draw = renderer.draw(frame, list, color, options);
+        if (auto* error = std::get_if<base::Error>(&draw)) return *error;
+        slot.stats = std::get<renderer::Stats>(std::move(draw));
+        list.copyTextureToBuffer(color, slot.buffers[0]);
+        options.depthReadback = {};
+        options.traceBatches = false;
+        auto pick = renderer.drawIds(frame, list, ids, options);
+        if (auto* error = std::get_if<base::Error>(&pick)) return *error;
+        list.copyTextureToBuffer(ids, slot.buffers[1]);
+        auto submit = device.submit(std::move(list));
+        if (auto* error = std::get_if<base::Error>(&submit)) return *error;
+        slot.ticket = std::get<gpu::Ticket>(submit);
+        return {};
+    }
+};
+
+VulkanObservation::VulkanObservation(gpu::Device& device, renderer::Materials& shaders, render::Resources& resources,
+                                     std::uint32_t width, std::uint32_t height)
+    : impl_(std::make_unique<Impl>(device, shaders, resources, width, height)) {
+    impl_->color = require(device.createTexture({width, height, gpu::Format::RGBA8Unorm,
+                                                gpu::RenderTarget | gpu::CopySource, "observation color"}));
+    impl_->ids = require(device.createTexture({width, height, gpu::Format::R32Uint,
+                                              gpu::RenderTarget | gpu::CopySource, "observation IDs"}));
+}
+VulkanObservation::~VulkanObservation() = default;
+
+render::Status VulkanObservation::enqueue(std::shared_ptr<const render::Frame> frame, bool frustumCulling) {
+    auto& d = *impl_;
+    if (!frame || frame->store != d.resources.id())
+        return base::Error{base::ErrorCode::ForeignHandle, "observation", "missing or foreign frame"};
+    for (auto& slot : d.slots) {
+        if (slot.source) continue;
+        if (auto error = d.cache.prepare(*frame)) return error;
+        if (auto error = d.record(slot, *frame, frustumCulling)) {
+            d.cache.complete(frame->key.frame, d.resources);
+            return error;
+        }
+        slot.source = std::move(frame);
+        return {};
+    }
+    return base::Error{base::ErrorCode::Exhausted, "observation", "read a pending frame before submitting another"};
+}
+
+render::Result<ObservedFrame> VulkanObservation::read(render::FrameKey key) {
+    auto& d = *impl_;
+    for (auto& slot : d.slots) {
+        if (!slot.source || slot.source->key != key) continue;
+        if (auto error = d.device.wait(slot.ticket)) return *error;
+        ObservedFrame result;
+        result.width = d.width;
+        result.height = d.height;
+        auto copy = [&](std::size_t index, auto& values) -> render::Status {
+            auto read = d.device.read(slot.buffers[index]);
+            if (auto* error = std::get_if<base::Error>(&read)) return *error;
+            const auto& bytes = std::get<std::vector<std::byte>>(read);
+            values.resize(bytes.size() / sizeof(values[0]));
+            std::memcpy(values.data(), bytes.data(), bytes.size());
+            return {};
+        };
+        if (auto error = copy(0, result.rgba)) return *error;
+        if (auto error = copy(1, result.ids)) return *error;
+        if (auto error = copy(2, result.depth)) return *error;
+        result.frame = std::move(slot.source);
+        result.stats = std::move(slot.stats);
+        d.cache.complete(key.frame, d.resources);
+        return result;
+    }
+    return base::Error{base::ErrorCode::Expired, "observation", "frame key is stale or unknown"};
+}
+}

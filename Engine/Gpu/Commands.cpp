@@ -547,6 +547,58 @@ void CommandList::copyBuffer(BufferHandle source, std::uint64_t sourceOffset, Bu
     s.device->vk.vkCmdCopyBuffer(s.cmd, src->buffer, dst->buffer, 1, &region);
 }
 
+namespace {
+void copyBaseLevel(const VolkDeviceTable& vk, VkCommandBuffer cmd, const TextureObject& src, VkBuffer dst) {
+    VkBufferImageCopy copy{};
+    const VkImageAspectFlags aspect = isDepth(src.format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    copy.imageSubresource = {aspect, 0, 0, 1};
+    copy.imageExtent = {src.width, src.height, 1};
+    vk.vkCmdCopyImageToBuffer(cmd, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &copy);
+
+    // Make the transfer visible to mapped host reads after the timeline wait and invalidate.
+    VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = dst;
+    barrier.size = std::uint64_t{src.width} * src.height * 4;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.bufferMemoryBarrierCount = 1;
+    dep.pBufferMemoryBarriers = &barrier;
+    vk.vkCmdPipelineBarrier2(cmd, &dep);
+}
+}
+
+void CommandList::copyTextureToBuffer(TextureHandle source, BufferHandle destination) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    constexpr auto where = "commands.copyTextureToBuffer";
+    if (s.queue != Queue::Graphics || s.inPass)
+        return s.fail(Error{ErrorCode::InvalidValue, where, "texture copies need a graphics list outside a pass"});
+    std::shared_lock guard(s.device->lock);
+    auto* src = s.device->textures.get(source);
+    auto* dst = s.device->buffers.get(destination);
+    if (!src || !dst)
+        return s.fail(stale(where, src ? "destination buffer" : "source texture"));
+    if (!(src->usage & CopySource))
+        return s.fail(Error{ErrorCode::InvalidValue, where, "source texture lacks CopySource usage"});
+    if (src->format != Format::RGBA8Unorm && src->format != Format::RGBA8Srgb &&
+        src->format != Format::R32Uint && src->format != Format::D32Float)
+        return s.fail(Error{ErrorCode::Unsupported, where, std::string("cannot copy ") + formatName(src->format)});
+    if (dst->memory != Memory::Readback || !(dst->usage & TransferDestination))
+        return s.fail(Error{ErrorCode::InvalidValue, where, "destination must be a TransferDestination readback buffer"});
+    if (dst->size < std::uint64_t{src->width} * src->height * 4)
+        return s.fail(Error{ErrorCode::OutOfRange, where, "destination buffer is too small for the base level"});
+    if (!s.reference(Kind::Texture, source.index, source.generation, where) ||
+        !s.reference(Kind::Buffer, destination.index, destination.generation, where))
+        return;
+    s.transition(source, *src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    copyBaseLevel(s.device->vk, s.cmd, *src, dst->buffer);
+}
+
 void CommandList::use(TextureHandle h) {
     auto& s = *impl_;
     if (s.error)
@@ -1125,12 +1177,11 @@ Result<std::vector<std::uint8_t>> Device::read(TextureHandle h) {
         std::shared_lock guard(d.lock);
         auto& s = *list.impl_;
         TextureObject* t = d.textures.get(h);
-        if (t && !s.error && s.reference(Kind::Texture, h.index, h.generation, "texture")) {
+        if (!t)
+            s.fail(stale("texture", "source texture"));
+        else if (!s.error && s.reference(Kind::Texture, h.index, h.generation, "texture")) {
             s.transition(h, *t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            VkBufferImageCopy copy{};
-            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            copy.imageExtent = {width, height, 1};
-            d.vk.vkCmdCopyImageToBuffer(s.cmd, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &copy);
+            copyBaseLevel(d.vk, s.cmd, *t, buffer);
         }
     }
     auto submitted = submit(std::move(list));

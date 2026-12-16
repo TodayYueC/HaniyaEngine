@@ -15,8 +15,13 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = "manifest.json"
-LICENSES = {"licenses/" + name for name in (
-    "LICENSE", "ThirdParty.md", "glfw.txt", "json.txt", "lua.txt", "raylib.txt", "raylib-external.txt")}
+COMMON = {"licenses/" + name for name in ("LICENSE", "ThirdParty.md", "json.txt", "lua.txt")}
+RUNTIME = {
+    "opengl": {"licenses/glfw.txt", "licenses/raylib.txt", "licenses/raylib-external.txt"},
+    "vulkan": {"fonts/NotoSans-Regular.ttf"} | {"licenses/" + name for name in (
+        "sdl3.txt", "volk.txt", "vma.txt", "vulkan-headers.txt", "Apache-2.0.txt", "Noto-OFL.txt",
+        "freetype.txt", "harfbuzz.txt", "stb.txt", "cgltf.txt", "dr_libs.txt", "jsmn.txt")},
+}
 
 
 def digest(stream):
@@ -100,10 +105,11 @@ def dependency_list(items):
     return items, targets
 
 
-def pack(stage, path, config, dependencies):
+def pack(stage, path, config, dependencies, backend):
     system = platform.system()
     player = "player.exe" if system == "Windows" else "player"
     manifest = {"format": 2, "system": system, "config": config, "entry": player, "files": {},
+                "backend": backend,
                 "dependencies": dependency_list(dependencies)[0]}
     with zipfile.ZipFile(path, "x") as archive:
         for file in sorted(stage.rglob("*"), key=lambda p: p.as_posix()):
@@ -143,7 +149,10 @@ def verify(archive):
             raise ValueError("packaged dependency list and scene references disagree")
     elif "dependencies" in manifest:
         raise ValueError("unexpected dependency list in format 1")
-    expected = LICENSES | {player, "scene.json"} | found
+    backend = manifest.get("backend", "opengl")  # Legacy formats predate backend selection.
+    if backend not in RUNTIME:
+        raise ValueError("unsupported player backend")
+    expected = COMMON | RUNTIME[backend] | {player, "scene.json"} | found
     if set(archive.namelist()) != expected | {MANIFEST} or set(manifest["files"]) != expected:
         raise ValueError("archive, scene references and manifest disagree")
     total = 0
@@ -156,7 +165,7 @@ def verify(archive):
             if digest(src) != item["sha256"]:
                 raise ValueError(f"SHA-256 mismatch: {name}")
         total += entry.file_size
-    return {"system": manifest["system"], "config": manifest["config"], "entry": player,
+    return {"system": manifest["system"], "config": manifest["config"], "entry": player, "backend": backend,
             "revision": scene["revision"], "files": len(expected), "unpackedBytes": total}
 
 
@@ -190,7 +199,9 @@ def export(args):
             raise ValueError("installed scene mismatch; rebuild the export tools")
         if not listing.is_file():
             raise ValueError("assetpack wrote no dependency list; rebuild the export tools")
-        pack(stage, candidate, args.config, json.loads(listing.read_bytes(), object_pairs_hook=unique))
+        marker = build / "game-backend.txt"
+        backend = marker.read_text(encoding="utf8").strip() if marker.exists() else "opengl"
+        pack(stage, candidate, args.config, json.loads(listing.read_bytes(), object_pairs_hook=unique), backend)
         with zipfile.ZipFile(candidate) as archive:
             report = verify(archive)
             report["runtime"] = "not run"

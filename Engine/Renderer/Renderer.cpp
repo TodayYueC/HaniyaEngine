@@ -1,5 +1,5 @@
 #include "Graph.hpp"
-#include "Shaders.hpp"
+#include "Materials.hpp"
 
 #include <haniya/renderer/Renderer.hpp>
 #include <haniya/render/ViewOrder.hpp>
@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -129,11 +128,6 @@ template<class T> std::span<const std::byte> bytesOf(const std::vector<T>& v) {
         return std::move(*name##Error);                                  \
     auto name = std::get<0>(std::move(name##Result))
 
-bool identifier(std::string_view s) {
-    if (s.empty() || !(std::isalpha(static_cast<unsigned char>(s[0])) || s[0] == '_'))
-        return false;
-    return std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
-}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -403,104 +397,63 @@ std::size_t GpuDevice::live() const {
 // ---------------------------------------------------------------------------------------------
 // Materials
 
-struct Materials::Impl {
-    struct Entry {
-        gpu::CompiledShader shader;
-        std::uint64_t generation = 0;
-    };
-    gpu::ShaderCompiler* compiler{};
-    std::map<std::string, Entry, std::less<>> entries;  // "" is the standard material
-    std::map<std::string, Entry, std::less<>> effects;
-    gpu::CompiledShader cull;                           // flagMain, scanMain, scatterMain
-    gpu::CompiledShader clusters;                       // clusterMain
-    std::uint64_t generation = 0;
-    std::size_t compilations = 0;
-
-    Status build(const std::string& name, std::string_view code, const std::vector<std::string>& params, bool effect = false) {
-        std::string text = effect ? std::string(detail::effectPrelude) : std::string(detail::lightTypes) + detail::prelude;
-        static constexpr char lanes[] = "xyzw";
-        for (std::size_t i = 0; i < params.size(); ++i)
-            text += "#define " + params[i] + " s.material." + lanes[i] + "\n";
-        const std::string file = (name.empty() ? std::string("standard") : name) + ".slang";
-        text += "#line 1 \"" + file + "\"\n";
-        text += code;
-        text += effect ? "\n#line 1 \"effect-entries\"\n" : "\n#line 1 \"material-entries\"\n";
-        for (const auto& p : params)
-            text += "#undef " + p + "\n";
-        text += effect ? detail::effectEntries : detail::entries;
-        std::vector<gpu::EntryPoint> points{{"vertexMain", gpu::Stage::Vertex}, {"fragmentMain", gpu::Stage::Fragment}};
-        if (effect)
-            points = {{"effectVertex", gpu::Stage::Vertex}, {"effectFragment", gpu::Stage::Fragment}};
-        else if (name.empty())
-            points.insert(points.end(), {{"idVertexMain", gpu::Stage::Vertex}, {"idMain", gpu::Stage::Fragment},
-                                         {"shadowVertexMain", gpu::Stage::Vertex}, {"shadowMain", gpu::Stage::Fragment}});
-        ++compilations;
-        auto result = compiler->compile(text, file, points);
-        if (auto* error = std::get_if<Error>(&result)) {
-            // path is "<file>:<line>:<column>" of the first error.
-            std::string where = error->path, line;
-            if (auto last = where.rfind(':'); last != std::string::npos)
-                if (auto colon = where.rfind(':', last - 1); colon != std::string::npos) {
-                    line = where.substr(colon + 1, last - colon - 1);
-                    where.resize(colon);
-                }
-            const std::string path = "shader." + (name.empty() ? std::string("standard") : name);
-            if (where == file && !line.empty())
-                return Error{ErrorCode::Script, path, "line " + line + ": " + error->message};
-            return Error{ErrorCode::Script, path, "engine wrapper failed: " + error->message};
-        }
-        (effect ? effects : entries)[name] = Entry{std::get<gpu::CompiledShader>(std::move(result)), ++generation};
-        return {};
-    }
-};
-
 Materials::Materials(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Materials::~Materials() = default;
 
-Result<std::unique_ptr<Materials>> Materials::create(gpu::ShaderCompiler& compiler) {
-    auto impl = std::make_unique<Impl>();
-    impl->compiler = &compiler;
-    if (auto error = impl->build("", "float4 shade(Surface s) { return standard(s); }\n", {}))
-        return *error;
-    auto cull = compiler.compile(detail::culling, "culling.slang",
-                                 {{"flagMain", gpu::Stage::Compute}, {"scanMain", gpu::Stage::Compute}, {"scatterMain", gpu::Stage::Compute}});
-    if (auto* error = std::get_if<Error>(&cull))
-        return Error{ErrorCode::Script, "shader.culling", "engine shader failed: " + error->path + ": " + error->message};
-    impl->cull = std::get<gpu::CompiledShader>(std::move(cull));
-    auto clusters = compiler.compile(std::string(detail::lightTypes) + detail::clustering, "clusters.slang", {{"clusterMain", gpu::Stage::Compute}});
-    if (auto* error = std::get_if<Error>(&clusters))
-        return Error{ErrorCode::Script, "shader.clusters", "engine shader failed: " + error->path + ": " + error->message};
-    impl->clusters = std::get<gpu::CompiledShader>(std::move(clusters));
-    return std::unique_ptr<Materials>(new Materials(std::move(impl)));
-}
-
 namespace {
-bool printableName(std::string_view name) {
-    return !name.empty() &&
-           std::none_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 32 || c == '"' || c == '\\'; });
+// Check the actual OpEntryPoint as well as the label: swapped modules can have valid SPIR-V headers.
+bool matchesEntry(const gpu::CompiledEntry& entry) {
+    const auto& words = entry.spirv;
+    if (words.size() < 5 || words[0] != 0x07230203u)
+        return false;
+    const unsigned model = entry.stage == gpu::Stage::Vertex ? 0 : entry.stage == gpu::Stage::Fragment ? 4 : 5;
+    bool found = false;
+    for (std::size_t i = 5; i < words.size();) {
+        const auto count = words[i] >> 16;
+        if (!count || count > words.size() - i)
+            return false;
+        if ((words[i] & 0xffff) == 15 && count >= 4 && words[i + 1] == model &&
+            (count - 3) * sizeof(std::uint32_t) > entry.name.size() &&
+            std::memcmp(&words[i + 3], entry.name.c_str(), entry.name.size() + 1) == 0)
+            found = true;
+        i += count;
+    }
+    return found;
+}
+
+Status validateModule(const std::string& path, const gpu::CompiledShader& shader, const std::vector<gpu::EntryPoint>& required) {
+    for (const auto& point : required) {
+        const auto* entry = shader.find(point.name);
+        if (!entry)
+            return Error{ErrorCode::InvalidValue, path + "." + point.name, "missing shader variant"};
+        if (entry->stage != point.stage || !matchesEntry(*entry))
+            return Error{ErrorCode::InvalidValue, path + "." + point.name, "invalid SPIR-V or mismatched entry point/stage"};
+    }
+    if (shader.entries.size() != required.size())
+        return Error{ErrorCode::InvalidValue, path, "unexpected or duplicate shader variant"};
+    return {};
 }
 }
 
-Status Materials::compile(const EffectSource& source) {
-    if (!printableName(source.name))
-        return Error{ErrorCode::InvalidValue, "shader", "an effect needs a printable name without quotes or backslashes"};
-    return impl_->build(source.name, source.code, {}, true);
+Status Materials::Impl::validate() const {
+    auto standard = entries.find("");
+    if (standard == entries.end())
+        return Error{ErrorCode::InvalidValue, "shader.standard", "missing standard material"};
+    if (auto error = validateModule("shader.standard", standard->second.shader, detail::standardPoints))
+        return error;
+    if (auto error = validateModule("shader.culling", cull, detail::cullPoints))
+        return error;
+    return validateModule("shader.clusters", clusters, detail::clusterPoints);
+}
+
+Result<std::unique_ptr<Materials>> Materials::Impl::load(std::unique_ptr<Impl> impl) {
+    if (auto error = impl->validate())
+        return *error;
+    return std::unique_ptr<Materials>(new Materials(std::move(impl)));
 }
 
 bool Materials::hasEffect(std::string_view name) const {
     return impl_->effects.contains(name);
-}
-
-Status Materials::compile(const ShaderSource& source) {
-    if (!printableName(source.name))
-        return Error{ErrorCode::InvalidValue, "shader", "a material needs a printable name without quotes or backslashes"};
-    const std::string path = "shader." + source.name;
-    if (source.params.size() > 4)
-        return Error{ErrorCode::OutOfRange, path, "at most 4 params, got " + std::to_string(source.params.size())};
-    for (const auto& p : source.params)
-        if (!identifier(p))
-            return Error{ErrorCode::InvalidValue, path, "param '" + p + "' is not an identifier"};
-    return impl_->build(source.name, source.code, source.params);
 }
 
 bool Materials::has(std::string_view name) const {
@@ -993,7 +946,7 @@ struct Renderer::Impl {
             if (depth)
                 device->destroy(depth);
             depth = {};
-            HANIYA_TRY(created, device->createTexture({width, height, gpu::Format::D32Float, gpu::DepthTarget, "renderer depth"}));
+            HANIYA_TRY(created, device->createTexture({width, height, gpu::Format::D32Float, gpu::DepthTarget | gpu::CopySource, "renderer depth"}));
             depth = created;
             depthWidth = width;
             depthHeight = height;
@@ -1277,8 +1230,9 @@ struct Renderer::Impl {
         // GPU culling: flag the records inside each view's frustum, prefix-sum them per block,
         // then compact the visible slots in draw order and write one indirect draw per batch.
         std::vector<float> planes(std::max<std::size_t>(works.size(), 1) * 24);
-        for (std::size_t v = 0; v < works.size(); ++v)
-            planesOf(works[v].rows, reinterpret_cast<float(*)[4]>(planes.data() + v * 24));
+        if (options.frustumCulling)
+            for (std::size_t v = 0; v < works.size(); ++v)
+                planesOf(works[v].rows, reinterpret_cast<float(*)[4]>(planes.data() + v * 24));
         HANIYA_TRY(planeBuffer, transient(bytesOf(planes), planes.size() * sizeof(float), gpu::Storage, "frame frustums"));
         std::vector<CullConstants> culls;
         for (std::size_t v = 0; v < works.size(); ++v) {
@@ -1473,6 +1427,7 @@ struct Renderer::Impl {
                     constants.vertexBase = glyphs ? 1u : mesh->vertexBase; // mesh offsets are 16-byte aligned
                     l.pushConstants(std::as_bytes(std::span(&constants, 1)));
                     l.drawIndexedIndirect(w.buffers->args, b * 20, 1, 20);
+                    if (options.traceBatches && !w.shadow) stats.batchItems.push_back(w.itemOf[b]);
                     ++stats.drawCalls;
                     stats.inputTriangles += std::size_t(w.batches[b].indexCount / 3) * (w.batches[b].end - w.batches[b].first);
                     stats.instances += w.batches[b].end - w.batches[b].first;
@@ -1546,6 +1501,8 @@ struct Renderer::Impl {
         pool.endFrame();
         if (auto* error = std::get_if<Error>(&ran))
             return *error;
+        if (options.depthReadback)
+            list.copyTextureToBuffer(depth, options.depthReadback);
         stats.passes = std::get<std::vector<std::string>>(std::move(ran));
         finishPhase(stats.commandsMs);
         return stats;

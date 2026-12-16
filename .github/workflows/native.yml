@@ -35,6 +35,8 @@ jobs:
           -DHANIYA_GRAPHICS_TESTS=${{ runner.os == 'Linux' && matrix.backend != 'offline' && 'ON' || 'OFF' }}
           -DHANIYA_RENDER_OPENGL=${{ (matrix.backend == 'dual' || matrix.backend == 'gl') && 'ON' || 'OFF' }}
           -DHANIYA_RENDER_VULKAN=${{ (matrix.backend == 'dual' || matrix.backend == 'vulkan') && 'ON' || 'OFF' }}
+          -DHANIYA_BUILD_PLAYER=${{ matrix.backend != 'offline' && 'ON' || 'OFF' }}
+          -DHANIYA_BUILD_EDITOR=${{ matrix.backend != 'offline' && 'ON' || 'OFF' }}
       - run: ${{ runner.os == 'Linux' && 'python3' || 'python' }} Tests/Contracts/BuildInventory.py build Release
       - run: cmake --build build --config Release --parallel 4
       - if: matrix.backend != 'offline'
@@ -64,8 +66,10 @@ jobs:
       - name: Measure no-change build
         if: matrix.backend == 'dual'
         run: cmake -E time cmake --build build --config Release --parallel 4
-      - if: matrix.backend == 'dual' || matrix.backend == 'gl'
+      - if: matrix.backend != 'offline'
         run: cmake --install build --config Release --component Game --prefix out/Harbor
+      - if: matrix.backend == 'vulkan'
+        run: ${{ runner.os == 'Linux' && 'python3' || 'python' }} Tests/NoOpenGL.py build out/Harbor
       - if: runner.os == 'Linux' && matrix.backend == 'dual'
         run: |
           xvfb-run -a python3 Tests/Footprint.py build --graphics

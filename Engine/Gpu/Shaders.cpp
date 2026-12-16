@@ -59,13 +59,6 @@ std::string entryName(const std::vector<std::uint32_t>& words) {
 }
 }
 
-const CompiledEntry* CompiledShader::find(std::string_view name) const {
-    for (auto& e : entries)
-        if (e.name == name)
-            return &e;
-    return nullptr;
-}
-
 namespace {
 // "file:line:col" or "file:line" after a "-->" marker of the current Slang format.
 bool location(std::string_view text, Diagnostic& d) {

@@ -750,7 +750,9 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     object.label = desc.label;
     if (VkResult r = vmaCreateImage(d.allocator, &info, &alloc, &object.image, &object.allocation, nullptr); r != VK_SUCCESS)
         return vkError(where, "vmaCreateImage", r);
-    object.view = d.createView(object.image, desc.format, desc.mips);
+    // Transfer-only images are valid copy sources but cannot have a Vulkan image view.
+    if (desc.usage & (Sampled | RenderTarget | DepthTarget))
+        object.view = d.createView(object.image, desc.format, desc.mips);
     std::unique_lock guard(d.lock);
     if (desc.usage & Sampled) {
         object.slot = d.allocateSlot(TextureBinding);
@@ -1119,7 +1121,8 @@ Result<std::vector<std::byte>> Device::read(BufferHandle h) {
     BufferObject* b = d.buffers.get(h);
     if (!b)
         return stale("buffer");
-    vmaInvalidateAllocation(d.allocator, b->allocation, 0, VK_WHOLE_SIZE);
+    if (auto r = vmaInvalidateAllocation(d.allocator, b->allocation, 0, VK_WHOLE_SIZE); r != VK_SUCCESS)
+        return vkError("buffer", "vmaInvalidateAllocation", r);
     std::vector<std::byte> out(b->size);
     std::memcpy(out.data(), b->mapped, b->size);
     return out;

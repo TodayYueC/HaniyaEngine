@@ -338,7 +338,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
 }
 
 Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& resources, std::uint64_t frameNumber,
-                                                 ExtractionStats* stats, const Frame* old) {
+                                                 ExtractionStats* stats, const Frame* old, std::uint64_t tick = 0) {
     if (stats) *stats = {};
     if (world.locked()) return Error{ErrorCode::Locked, "frame", "extract between steps, not while the world is borrowed"};
     for (auto name : {"core.MeshInstance", "core.Light", "core.Lens"})
@@ -356,7 +356,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
     frame->snapshot = sequence.fetch_add(1, std::memory_order_relaxed);
     frame->batchLayout = frame->snapshot;
     frame->store = resources.id();
-    frame->key = {world.id(), frameNumber, 0};
+    frame->key = {world.id(), frameNumber, tick};
     auto affine = [&](EntityHandle h) -> std::optional<Affine> {
         auto m = world.worldTransform(h);
         if (auto* a = std::get_if<Affine>(&m)) return *a;
@@ -484,10 +484,10 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
 }
 
 Result<std::shared_ptr<const Frame>> FrameExtractor::extract(World& world, const Resources& resources,
-                                                             std::uint64_t number, ExtractionStats* stats) {
+                                                             std::uint64_t number, ExtractionStats* stats, std::uint64_t tick) {
     const bool reuse = previous_ && previous_->key.world == world.id() &&
                        instances_ == world.count<MeshInstance>() && revision_ == resources.revision();
-    auto result = extractImpl(world, resources, number, stats, reuse ? previous_.get() : nullptr);
+    auto result = extractImpl(world, resources, number, stats, reuse ? previous_.get() : nullptr, tick);
     if (auto* frame = std::get_if<std::shared_ptr<const Frame>>(&result)) {
         previous_ = *frame;
         instances_ = world.count<MeshInstance>();

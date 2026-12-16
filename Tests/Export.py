@@ -41,6 +41,11 @@ with tempfile.TemporaryDirectory(prefix="Export Test ") as folder:
         # The manifest carries the native dependency result (C01) that chose the packaged files.
         manifest = json.loads(original.read("manifest.json"))
         assert manifest["format"] == 2
+        vulkan = manifest["backend"] == "vulkan"
+        if vulkan:
+            assert "fonts/NotoSans-Regular.ttf" in original.namelist()
+            assert not any(any(label in name.lower() for label in ("raylib","glfw","slang","imgui","assetpack"))
+                           for name in original.namelist())
         assert {"from":"scene.json","field":"audio/collect/path","to":"Sounds/spark.wav","kind":"sound"} \
             in manifest["dependencies"]
         for change, message in ((lambda m: m["dependencies"].pop(), "disagree"),
@@ -61,7 +66,10 @@ with tempfile.TemporaryDirectory(prefix="Export Test ") as folder:
                 assert message in call("verify",rewritten,ok=False)
             else:
                 assert call("verify",rewritten)["files"] == result["files"]
-        for omitted in ("licenses/LICENSE","Sounds/clear.wav",None):
+        required = ["licenses/LICENSE", "Sounds/clear.wav", None]
+        if vulkan:
+            required.extend(["licenses/sdl3.txt", "licenses/vma.txt", "fonts/NotoSans-Regular.ttf"])
+        for omitted in required:
             corrupt = path / "invalid.zip"
             with zipfile.ZipFile(corrupt,"w") as modified:
                 for item in original.infolist():

@@ -2,21 +2,37 @@
 add_library(haniya_operations Apps/Studio/Session.cpp Apps/Studio/Review.cpp Apps/Studio/Inbox.cpp
   Apps/Studio/QuickEdit.cpp Apps/Studio/Dispatch.cpp Apps/Projects.cpp Apps/Checks.cpp Engine/Checks.cpp)
 target_link_libraries(haniya_operations PUBLIC haniya_decode)
+if(HANIYA_BUILD_EDITOR)
+  add_library(haniya_feedback STATIC Apps/Studio/FeedbackData.cpp)
+  target_link_libraries(haniya_feedback PUBLIC haniya_core PRIVATE haniya_codecs)
+endif()
 
 if(NOT HANIYA_BUILD_EDITOR)
-  add_executable(haniya Apps/Command.cpp Apps/OfflineCommand.cpp)
+  if(HANIYA_RENDER_VULKAN)
+    add_executable(haniya Apps/Command.cpp Apps/VulkanCommand.cpp Apps/Png.c)
+    target_link_libraries(haniya PRIVATE haniya_observation haniya_presentation haniya_baked_materials haniya_codecs)
+  else()
+    add_executable(haniya Apps/Command.cpp Apps/OfflineCommand.cpp)
+  endif()
   target_link_libraries(haniya PRIVATE haniya_operations)
   install(TARGETS haniya RUNTIME DESTINATION . COMPONENT Tools)
 
   if(BUILD_TESTING)
-    add_test(NAME OfflineCommand COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/OfflineCommand.py"
-      $<TARGET_FILE:haniya>)
+    if(HANIYA_RENDER_VULKAN)
+      add_executable(OfflineCommandTests Apps/Command.cpp Apps/OfflineCommand.cpp)
+      target_link_libraries(OfflineCommandTests PRIVATE haniya_operations)
+      add_test(NAME OfflineCommand COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/OfflineCommand.py"
+        $<TARGET_FILE:OfflineCommandTests> $<TARGET_FILE:haniya>)
+    else()
+      add_test(NAME OfflineCommand COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/OfflineCommand.py"
+        $<TARGET_FILE:haniya>)
+    endif()
   endif()
 endif()
 
 if(BUILD_TESTING)
   set(graphics_arg)
-  if(HANIYA_BUILD_EDITOR AND HANIYA_GRAPHICS_TESTS)
+  if((HANIYA_BUILD_EDITOR OR HANIYA_RENDER_VULKAN) AND HANIYA_GRAPHICS_TESTS)
     set(graphics_arg --graphics)
   endif()
   add_executable(haniya_v1 Compatibility/V1/Read.cpp)

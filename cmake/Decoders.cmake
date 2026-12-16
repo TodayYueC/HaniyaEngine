@@ -12,6 +12,17 @@ FetchContent_Declare(dr_libs
   URL_HASH SHA256=3b985f8c14fd34718ba209f8df265f49bdbd0800e51b6fec559e4ecfd98d2261
   SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(stb cgltf dr_libs)
+# cgltf embeds jsmn; its copyright is in the header rather than the top-level license.
+file(READ "${cgltf_SOURCE_DIR}/cgltf.h" cgltf_header)
+string(FIND "${cgltf_header}" "Copyright (c) 2010 Serge A. Zaitsev" start)
+if(start EQUAL -1)
+  message(FATAL_ERROR "Review the embedded jsmn license in cgltf.h")
+endif()
+string(SUBSTRING "${cgltf_header}" ${start} -1 jsmn)
+string(FIND "${jsmn}" "*/" end)
+string(SUBSTRING "${jsmn}" 0 ${end} jsmn)
+unset(cgltf_header)
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/jsmn.txt" CONTENT "@jsmn@\n" @ONLY)
 
 add_library(haniya_codecs STATIC Engine/Codecs.c "${stb_SOURCE_DIR}/stb_vorbis.c")
 target_include_directories(haniya_codecs SYSTEM PUBLIC

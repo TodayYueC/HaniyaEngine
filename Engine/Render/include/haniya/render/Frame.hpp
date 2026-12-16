@@ -125,7 +125,7 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
 class FrameExtractor {
 public:
     Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& resources, std::uint64_t frame,
-                                                ExtractionStats* stats = nullptr);
+                                                ExtractionStats* stats = nullptr, std::uint64_t tick = 0);
 private:
     std::shared_ptr<const Frame> previous_;
     std::size_t instances_{};

@@ -12,7 +12,7 @@ from Dependencies import modules
 BASE = "Base World Digest Schedule Systems Transport Render Frame IncrementalFrame TextureQueue Assets Dependencies BuildInventory"
 COMMON = """GameAPI V1GameModule Scene Simulation Collision Hierarchy Objectives Animation Replay
 ScriptState Rotation AuthorWorkflow Journal Session Overrides Generation AuthorHierarchy Identity Schema"""
-VULKAN = "Text Gpu GpuUnavailable Rhi Renderer Stage3DemoVulkan"
+VULKAN = "Text Gpu GpuUnavailable Rhi Renderer Stage3DemoVulkan InFlight BakedVariants BakedDraw Presentation Observation"
 LEGACY = {
     "assets": "Audio Glb Models Obj Textures Export",
     "operations": "Agent Checks Dispatch Feedback Inbox Migration Projects Proposals Script",
@@ -42,7 +42,7 @@ def paths(graph, start):
 
 
 def guard(graph, desktop):
-    roots = {"assetpack", "haniya_operations", "haniya_assets_cli", "haniya_assets", "haniya_decode"}
+    roots = {"assetpack", "haniya_operations", "haniya_assets_cli", "haniya_assets", "haniya_decode", "OfflineCommandTests"}
     if not desktop:
         roots.add("haniya")
     for start in roots:
@@ -130,15 +130,25 @@ def snapshot(build, config):
             expected.update({"FrameRender", "RotatedPicking"})
     if editor:
         required.update({"HaniyaEngineDesktop", "haniya_editor", "haniya_imgui"})
-        expected.add("Studio")
-        if display:
-            expected.update(DISPLAY)
+        if gl:
+            expected.add("Studio")
+            if display:
+                expected.update(DISPLAY)
+        else:
+            required.add("haniya_vulkan_ui")
+            if display:
+                expected.update({"Feedback", "Graphics", "VulkanCommand"})
         require("install components", {"Editor"}, components)
     if player:
         required.add("player")
         require("install components", {"Player"}, components)
-        require("player build order", {"notices_file"},
-                targets.get("player", {}).get("MANUALLY_ADDED_DEPENDENCIES", []))
+        if gl:
+            require("player build order", {"notices_file"},
+                    targets.get("player", {}).get("MANUALLY_ADDED_DEPENDENCIES", []))
+        elif vk:
+            expected.add("SdlPlayback")
+            require("player runtime", {"haniya_baked_materials", "haniya_sdl_audio", "haniya_presentation"},
+                    targets.get("player", {}).get("linkClosure", []))
         if tools:
             expected.add("Export")
             require("install components", {"Game"}, components)
@@ -147,7 +157,8 @@ def snapshot(build, config):
         if any("assetpack" in targets.get("player", {}).get(key, [])
                for key in ("linkClosure", "MANUALLY_ADDED_DEPENDENCIES")):
             raise ValueError("player depends on the packer")
-        forbidden = {"haniya_editor", "haniya_operations", "haniya_imgui", "haniya_slang", "haniya_shaders"}
+        forbidden = {"haniya_editor", "haniya_operations", "haniya_imgui", "haniya_slang", "haniya_shaders",
+                     "haniya_material_compiler", "BakeShaders"}
         if forbidden.intersection(targets.get("player", {}).get("linkClosure", [])):
             raise ValueError("player links an authoring or shader development library")
     unexpected = PRODUCTS.intersection(targets) - required
@@ -155,7 +166,7 @@ def snapshot(build, config):
         raise ValueError(f"unexpected products: {sorted(unexpected)}")
     require("targets", required, targets)
     require("tests", expected, names)
-    guard(graph, editor)
+    guard(graph, editor or vk)
 
 
 if __name__ == "__main__":

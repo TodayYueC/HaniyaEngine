@@ -16,8 +16,13 @@ constexpr SDL_InitFlags subsystems = SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT
 bool started = false;
 std::optional<std::string> loadedVulkan;
 // Events read from SDL but addressed to another window wait here until that window polls.
-std::map<SDL_WindowID, std::deque<Event>>& pending() {
-    static std::map<SDL_WindowID, std::deque<Event>> queue;
+struct Inbox {
+    std::deque<Event> events;
+    Window::NativeEventHook hook = nullptr;
+    void* user = nullptr;
+};
+std::map<SDL_WindowID, Inbox>& pending() {
+    static std::map<SDL_WindowID, Inbox> queue;
     return queue;
 }
 
@@ -162,23 +167,37 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
     return std::unique_ptr<Window>(new Window(std::move(impl)));
 }
 
+void Window::setNativeEventHook(NativeEventHook hook, void* user) {
+    auto& inbox = pending().at(impl_->id);
+    inbox.hook = hook;
+    inbox.user = user;
+}
+
 std::vector<Event> Window::poll() {
     SDL_PumpEvents();
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+        // Dispatch immediately: pointers in e (notably text input) cannot be queued.
+        for (auto& [id, inbox] : pending()) {
+            if (!inbox.hook)
+                continue;
+            auto* target = SDL_GetWindowFromEvent(&e);
+            if (!target || SDL_GetWindowID(target) == id)
+                inbox.hook(&e, inbox.user);
+        }
         auto item = translate(e);
         if (!item)
             continue;
         if (std::holds_alternative<QuitEvent>(item->second)) {
             for (auto& [id, queue] : pending())
-                queue.push_back(QuitEvent{});
+                queue.events.push_back(QuitEvent{});
             continue;
         }
         if (auto it = pending().find(item->first); it != pending().end())
-            it->second.push_back(std::move(item->second));
+            it->second.events.push_back(std::move(item->second));
     }
     std::vector<Event> out;
-    auto& mine = pending()[impl_->id];
+    auto& mine = pending()[impl_->id].events;
     out.assign(std::make_move_iterator(mine.begin()), std::make_move_iterator(mine.end()));
     mine.clear();
     return out;

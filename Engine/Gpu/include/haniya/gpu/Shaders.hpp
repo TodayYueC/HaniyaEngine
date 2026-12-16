@@ -34,7 +34,12 @@ struct CompiledEntry {
 struct CompiledShader {
     std::vector<CompiledEntry> entries;  // in the order requested
     std::vector<Diagnostic> warnings;
-    const CompiledEntry* find(std::string_view name) const;
+    const CompiledEntry* find(std::string_view name) const {
+        for (const auto& entry : entries)
+            if (entry.name == name)
+                return &entry;
+        return nullptr;
+    }
 };
 
 class ShaderCompiler {

@@ -110,6 +110,15 @@ def main(build, stage=None):
         else:
             continue
         checked += 1
+        if stage and path.name in ("player", "player.exe"):
+            if any(re.search(r"slang|imgui|glfw|raylib", name, re.I) for name in imports):
+                raise SystemExit(f"FAIL: player has development/legacy imports: {imports}")
+            binary = path.read_bytes().lower()
+            for folder in (build, Path(__file__).resolve().parents[1], Path.home()):
+                for spelling in (folder.as_posix(), str(folder)):
+                    prefix = spelling.lower()
+                    if any(prefix.encode(codec) in binary for codec in ("utf-8", "utf-16le")):
+                        raise SystemExit(f"FAIL: embedded build path in {path.name}: {folder}")
         for name in imports:
             check_input(name, tools)
         linked = [name for name in imports if name.startswith(GL)]

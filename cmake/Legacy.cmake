@@ -52,7 +52,7 @@ function(haniya_legacy_editor)
 add_library(haniya_editor Apps/Studio/Gizmo.cpp Apps/Studio/Platform.cpp Apps/Studio/Stage.cpp Apps/Studio/ProjectHub.cpp
   Apps/Studio/Ui.cpp Apps/Studio/Layout.cpp Apps/Studio/Panels.cpp Apps/Studio/HierarchyPanel.cpp
   Apps/Studio/Inspector.cpp Apps/Studio/Browser.cpp Apps/Studio/Annotation.cpp Apps/Studio/Feedback.cpp)
-target_link_libraries(haniya_editor PUBLIC haniya_operations editor_ui haniya_graphics haniya_audio)
+target_link_libraries(haniya_editor PUBLIC haniya_operations editor_ui haniya_graphics haniya_audio PRIVATE haniya_feedback)
 if(WIN32)
   target_link_libraries(haniya_editor PRIVATE comdlg32)
 endif()

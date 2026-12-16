@@ -16,7 +16,7 @@
 namespace haniya {
 using Json = nlohmann::json;
 
-static Json describe(bool graphics) {
+static Json describe(const DesktopCommands* desktop) {
     return {
         {"version", 1}, {"viewport", {width, height}}, {"tickHz", 60},
         {"commands", {"init scene", "inspect scene", "assets scene", "world scene", "preview scene patch", "apply scene patch",
@@ -40,7 +40,8 @@ static Json describe(bool graphics) {
                     {"example",Json::parse(R"({"revision":0,"actions":[{"op":"select","id":"player"},{"op":"duplicate"},{"op":"inspect"}]})")}}},
         {"feedback",{{"note",Json::parse(R"({"text":"Adjust the roof","polygon":[[389,90],[482,90],[482,142],[389,142]]})")},
                      {"reply","Write proposal.json beside request.json. Never edit the source scene without explicit permission."}}},
-        {"display",{{"graphicsAvailable",graphics},{"desktop",{"edit","projects"}},
+        {"display",{{"graphicsAvailable",bool(desktop && desktop->render)},{"editorAvailable",bool(desktop && desktop->editor)},
+                    {"desktop",{"edit","projects"}},
                     {"hiddenGraphics",{"capture","profile","pick","observe","editor-shot","studio","feedback","projects-shot"}},
                     {"check","no window unless a pixels assertion is requested"},
                     {"noWindow",{"session","inbox","diff","preview","apply","inspect","simulate","world","assets","mix","overlaps","bench","bind","init"}}}},
@@ -110,11 +111,11 @@ Json gameState(const Simulation& sim) {
 
 static Json run(int argc, char** argv, const DesktopCommands* desktop) {
     const std::string_view cmd = argc > 1 ? argv[1] : "describe";
-    if (cmd == "describe" && argc <= 2) return describe(desktop != nullptr);
+    if (cmd == "describe" && argc <= 2) return describe(desktop);
     const bool editor = cmd=="edit" || cmd=="editor-shot" || cmd=="studio" || cmd=="feedback" ||
                         cmd=="projects" || cmd=="projects-shot";
     const bool render = cmd=="profile" || cmd=="capture" || cmd=="observe" || cmd=="pick";
-    if ((editor || render) && !desktop)
+    if ((editor && (!desktop || !desktop->editor)) || (render && (!desktop || !desktop->render)))
         throw std::invalid_argument(std::string(cmd)+": graphics service unavailable in this build");
     if (editor) return desktop->editor(argc,argv);
     if (argc < 3) throw std::invalid_argument("missing scene path");
@@ -129,7 +130,7 @@ static Json run(int argc, char** argv, const DesktopCommands* desktop) {
         throw std::invalid_argument("check scene suite.json [--proposal actions.json [--save]]");
     }
     if (cmd == "init" && argc == 3) {
-        const auto scene = parseScene(describe(desktop != nullptr).at("scene"));
+        const auto scene = parseScene(describe(desktop).at("scene"));
         save(path, scene);
         return serialize(scene);
     }

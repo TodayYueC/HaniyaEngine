@@ -12,7 +12,7 @@ target_compile_definitions(RenderTrial PRIVATE
 if(HANIYA_RENDER_VULKAN)
   target_sources(RenderTrial PRIVATE Tests/Trials/RenderTrialVulkan.cpp)
   target_compile_definitions(RenderTrial PRIVATE HANIYA_TRIAL_VULKAN)
-  target_link_libraries(RenderTrial PRIVATE haniya_renderer)
+  target_link_libraries(RenderTrial PRIVATE haniya_material_compiler)
   haniya_slang_runtime(RenderTrial)
 endif()
 

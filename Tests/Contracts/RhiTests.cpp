@@ -162,6 +162,104 @@ void timelines(Device& device, const Shaders& shaders) {
     ok(device.destroy(target));
 }
 
+void textureReadback(Device& device, const Shaders& shaders) {
+    constexpr std::uint32_t width = 12, height = 5, size = width * height * 4;
+    auto color = value(device.createTexture({width, height, Format::RGBA8Unorm, CopyDestination | CopySource, "read color", 2}));
+    auto ids = value(device.createTexture({width, height, Format::R32Uint, RenderTarget | CopySource, "read ids"}));
+    auto depth = value(device.createTexture({width, height, Format::D32Float, DepthTarget | CopySource, "read depth"}));
+    auto desc = graphicsDesc(shaders.id, Format::R32Uint, sizeof(IdConstants), "read ids");
+    desc.depth = Format::D32Float;
+    auto pipeline = value(device.createPipeline(desc));
+    auto output = [&] { return value(device.createBuffer({size, TransferDestination, Memory::Readback, "snapshot"})); };
+    struct Snapshot {
+        BufferHandle color, ids, depth;
+        Ticket ticket;
+    };
+    std::array<Snapshot, 4> frames{};
+    // Reuse the images without waiting. Only the destination buffers are per-frame.
+    for (std::uint32_t i = 0; i < frames.size(); ++i) {
+        auto& frame = frames[i];
+        frame = {output(), output(), output(), {}};
+        std::vector<std::uint8_t> pixels(size);
+        for (std::uint32_t j = 0; j < size; ++j)
+            pixels[j] = static_cast<std::uint8_t>(i + j);
+        value(device.upload(color, bytes(pixels)));
+        auto list = device.commands();
+        list.beginPass({{{ids, std::array<float, 4>{}}}, DepthAttachment{depth, 1.0f}});
+        list.setPipeline(pipeline);
+        list.pushConstants(bytes(IdConstants{100 + 4 * i, 0.125f * static_cast<float>(i + 1), 0, 0}));
+        list.draw(6, 3);
+        list.endPass();
+        list.copyTextureToBuffer(color, frame.color);
+        list.copyTextureToBuffer(ids, frame.ids);
+        list.copyTextureToBuffer(depth, frame.depth);
+        frame.ticket = ok(device.submit(std::move(list)));
+    }
+    ok(device.destroy(pipeline));
+    ok(device.destroy(color));
+    ok(device.wait(frames.back().ticket));
+    for (std::uint32_t i = 0; i < frames.size(); ++i) {
+        auto& frame = frames[i];
+        CHECK(device.done(frame.ticket));
+        auto rgba = value(device.read(frame.color));
+        auto picks = value(device.read(frame.ids));
+        auto z = value(device.read(frame.depth));
+        for (std::uint32_t j = 0; j < size; ++j)
+            CHECK(rgba[j] == static_cast<std::byte>(i + j));
+        for (std::uint32_t j = 0; j < width * height; ++j) {
+            const auto column = (j % width) / (width / 4);
+            std::uint32_t id;
+            float sample;
+            std::memcpy(&id, picks.data() + j * 4, 4);
+            std::memcpy(&sample, z.data() + j * 4, 4);
+            CHECK(id == (column == 3 ? 0 : 100 + 4 * i + column));
+            CHECK(sample == (column == 3 ? 1.0f : 0.125f * static_cast<float>(i + 1)));
+        }
+        ok(device.destroy(frame.color));
+        ok(device.destroy(frame.ids));
+        ok(device.destroy(frame.depth));
+    }
+
+    auto out = output();
+    auto small = value(device.createBuffer({size - 1, TransferDestination, Memory::Readback, "short"}));
+    auto local = value(device.createBuffer({size, TransferDestination, Memory::Device, "not mapped"}));
+    auto wrong = value(device.createBuffer({size, TransferSource, Memory::Readback, "wrong usage"}));
+    auto target = value(device.createTexture({width, height, Format::RGBA8Unorm, RenderTarget, "no copy"}));
+    auto hdr = value(device.createTexture({width, height, Format::RGBA16Float, CopySource, "unsupported"}));
+    auto rejected = [&](TextureHandle src, BufferHandle dst, Queue queue = Queue::Graphics) {
+        auto list = device.commands(queue);
+        list.copyTextureToBuffer(src, dst);
+        return codeOf(device.submit(std::move(list)));
+    };
+    CHECK(rejected(depth, small) == ErrorCode::OutOfRange);
+    CHECK(rejected(ids, local) == ErrorCode::InvalidValue);
+    CHECK(rejected(ids, wrong) == ErrorCode::InvalidValue);
+    CHECK(rejected(target, out) == ErrorCode::InvalidValue);
+    CHECK(rejected(hdr, out) == ErrorCode::Unsupported);
+    CHECK(rejected(depth, out, Queue::Transfer) == ErrorCode::InvalidValue);
+    CHECK(rejected(ids, out, Queue::Compute) == ErrorCode::InvalidValue);
+    auto inside = device.commands();
+    inside.beginPass({{}, DepthAttachment{depth, 1.0f}});
+    inside.copyTextureToBuffer(ids, out);
+    CHECK(codeOf(device.submit(std::move(inside))) == ErrorCode::InvalidValue);
+    auto staleSource = device.commands();
+    staleSource.copyTextureToBuffer(ids, out);
+    ok(device.destroy(ids));
+    CHECK(codeOf(device.submit(std::move(staleSource))) == ErrorCode::StaleHandle);
+    CHECK(rejected(ids, out) == ErrorCode::StaleHandle);
+    auto staleDestination = device.commands();
+    staleDestination.copyTextureToBuffer(depth, out);
+    ok(device.destroy(out));
+    CHECK(codeOf(device.submit(std::move(staleDestination))) == ErrorCode::StaleHandle);
+    CHECK(rejected(depth, out) == ErrorCode::StaleHandle);
+    ok(device.destroy(depth));
+    ok(device.destroy(target));
+    ok(device.destroy(hdr));
+    ok(device.destroy(small));
+    ok(device.destroy(local));
+    ok(device.destroy(wrong));
+}
+
 // Eight frames rewrite the same device-local instance buffer through the upload ring between
 // draws, without waiting in between. Every frame must see exactly its own colour.
 void uploadRace(Device& device, const Shaders& shaders) {
@@ -936,6 +1034,7 @@ int main(int argc, char** argv) try {
             auto limits = device->bindlessLimits();
             std::cout << "  bindless table: " << limits.textures << " textures, " << limits.samplers << " samplers, " << limits.buffers << " buffers\n";
             timelines(*device, shaders);
+            textureReadback(*device, shaders);
             uploadRace(*device, shaders);
             releases(*device, shaders);
             bindlessTextures(*device, shaders);

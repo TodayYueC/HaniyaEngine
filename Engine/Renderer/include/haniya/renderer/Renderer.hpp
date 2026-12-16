@@ -58,7 +58,8 @@ struct EffectSource {
 // keeps the last good version, so a typo never blanks the picture.
 class Materials {
 public:
-    // Compiles the standard material; fails only when the engine's own source does not compile.
+    // create and both compile overloads require haniya_material_compiler. The compiler must
+    // outlive the materials. Release players use bakedMaterials() from Baked.hpp instead.
     static Result<std::unique_ptr<Materials>> create(gpu::ShaderCompiler& compiler);
     ~Materials();
     Materials(const Materials&) = delete;
@@ -95,6 +96,10 @@ struct Options {
     bool measureCpu = false;
     // Optional 4-byte TransferDestination readback. Read only after this list is submitted.
     gpu::BufferHandle clusterOverflow{};
+    // Optional TransferDestination readback of this draw's depth (width * height D32Float texels).
+    gpu::BufferHandle depthReadback{};
+    bool frustumCulling = true;
+    bool traceBatches = false;
 };
 
 struct Stats {
@@ -113,6 +118,7 @@ struct Stats {
     double viewsMs{};     // view/shadow batches, lighting data and transient buffer setup
     double commandsMs{};  // cull/cluster dispatch recording, pipeline setup and render graph
     std::size_t rebuiltInstances{};  // CPU instance records built, including unchanged ones
+    std::vector<std::uint32_t> batchItems; // first item per non-shadow indirect draw, if requested
 };
 
 class Renderer {
