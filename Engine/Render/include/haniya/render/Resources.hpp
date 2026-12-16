@@ -181,6 +181,7 @@ public:
     bool known(TextureHandle handle) const;
     bool known(MaterialHandle handle) const;
     const MeshData* staged(MeshHandle handle) const;
+    const TextureData* staged(TextureHandle handle) const;
 
     Status release(MeshHandle handle);
     Status release(MaterialHandle handle);

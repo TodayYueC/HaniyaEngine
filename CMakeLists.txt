@@ -17,7 +17,7 @@ add_library(haniya_systems STATIC Engine/Systems/Physics.cpp Engine/Systems/Pres
 target_include_directories(haniya_systems PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Systems/include")
 target_link_libraries(haniya_systems PUBLIC haniya_world)
 add_library(haniya_render STATIC Engine/Render/Resources.cpp Engine/Render/Components.cpp Engine/Render/Frame.cpp
-  Engine/Render/Device.cpp)
+  Engine/Render/Device.cpp Engine/Render/TextureQueue.cpp)
 target_include_directories(haniya_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Render/include")
 target_link_libraries(haniya_render PUBLIC haniya_world)
 add_library(haniya_assets STATIC Engine/Assets/Sources.cpp Engine/Assets/Json.cpp Engine/Assets/Importers.cpp
@@ -67,6 +67,9 @@ if(BUILD_TESTING)
   add_executable(IncrementalFrameTests Tests/Contracts/IncrementalFrameTests.cpp)
   target_link_libraries(IncrementalFrameTests PRIVATE haniya_render)
   add_test(NAME IncrementalFrame COMMAND IncrementalFrameTests)
+  add_executable(TextureQueueTests Tests/Contracts/TextureQueueTests.cpp)
+  target_link_libraries(TextureQueueTests PRIVATE haniya_render)
+  add_test(NAME TextureQueue COMMAND TextureQueueTests)
   add_executable(AssetsTests Tests/Contracts/AssetsTests.cpp)
   target_link_libraries(AssetsTests PRIVATE haniya_assets)
   add_test(NAME Assets COMMAND AssetsTests "${CMAKE_CURRENT_SOURCE_DIR}/Samples" $<TARGET_FILE:haniya_assets_cli>)

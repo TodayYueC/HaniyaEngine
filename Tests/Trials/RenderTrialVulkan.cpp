@@ -19,6 +19,7 @@ struct Vulkan final : Backend {
     rr::Renderer renderer;
     g::TextureHandle target;
     g::BufferHandle counter;
+    g::Ticket uploads{};
     Lighting lighting;
     bool stages, reference;
     std::vector<g::StageTime> intervals;
@@ -38,6 +39,9 @@ struct Vulkan final : Backend {
         (void)device->destroy(target);
     }
     r::DeviceCache &cache() override { return resources; }
+    void sealUploads() override { uploads = take(device->flush()); }
+    bool uploadsReady() override { return device->done(uploads); }
+    void waitUploads() override { check(device->wait(uploads)); }
     std::uint64_t bytes() override { return device->stats().uploadedBytes; }
     void draw(const r::Frame &frame, Sample &s) override {
         const auto a = Clock::now();

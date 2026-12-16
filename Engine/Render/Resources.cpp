@@ -446,6 +446,10 @@ const MeshData* Resources::staged(MeshHandle h) const {
     const auto* s = impl_->meshes.find(h);
     return s ? s->data.get() : nullptr;
 }
+const TextureData* Resources::staged(TextureHandle h) const {
+    const auto* s = impl_->textures.find(h);
+    return s ? s->data.get() : nullptr;
+}
 
 Status Resources::release(MeshHandle h) {
     if (auto error = check(h)) return error;

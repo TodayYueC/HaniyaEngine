@@ -4,6 +4,23 @@
 #include <vector>
 
 namespace haniya::render {
+Status DeviceCache::stageTexture(const Resources& resources, TextureHandle texture) {
+    if (closed_) return Error{ErrorCode::Locked, "device", "the device cache was shut down"};
+    if (store_ && store_ != resources.id())
+        return Error{ErrorCode::ForeignHandle, "device", "texture belongs to a different resource store"};
+    const auto* source = resources.staged(texture);
+    if (!source || resources.texture(texture))
+        return Error{ErrorCode::InvalidValue, "device", "expected a pending texture"};
+    const Key key{1, texture.slot, texture.generation, 1};
+    if (entries_.contains(key)) return {};
+    auto object = device_->upload(*source);
+    if (auto* error = std::get_if<Error>(&object)) return *error;
+    entries_.emplace(key, Entry{std::get<std::uint64_t>(object), 0});
+    store_ = resources.id();
+    ++created_;
+    return {};
+}
+
 Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
     using Clock = std::chrono::steady_clock;
     if (uploadMs) *uploadMs = 0;
@@ -118,7 +135,7 @@ void DeviceCache::complete(std::uint64_t frame, const Resources& resources) {
     for (auto it = entries_.begin(); it != entries_.end();) {
         const auto [kind, slot, generation, version] = it->first;
         const bool current = kind == 0 ? resources.version(MeshHandle{slot, generation}) == version
-                                       : resources.texture(TextureHandle{slot, generation}) != nullptr;
+                                       : resources.known(TextureHandle{slot, generation});
         // In use while any unfinished frame at or before its last use exists.
         const bool used = std::any_of(inFlight_.begin(), inFlight_.end(), [&](std::uint64_t f) { return f <= it->second.lastUsed; });
         if (!current && !used) {

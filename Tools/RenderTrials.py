@@ -57,7 +57,14 @@ def collect(exe, scene, root, backend, kind, repeat, fixed=False, full_extractio
         rows = list(csv.DictReader(f))
     if not rows or [int(r["frame"]) for r in rows] != list(range(-5, len(rows)-5)):
         raise ValueError(f"{path}: broken sequence")
-    if frames and len(rows) != frames + 5:
+    if kind == 4 and "drain" in rows[0]:
+        if len(rows) < frames + 5 or any(int(r["drain"]) != (int(r["frame"]) >= frames) for r in rows):
+            raise ValueError(f"{path}: invalid drain boundary")
+        if any(int(r["requested"]) != min(40, int(r["frame"]) // 3 + 1) for r in rows[5:]):
+            raise ValueError(f"{path}: request cadence changed")
+        if int(rows[-1]["visible"]) != 40 or int(rows[-1]["backlog"]):
+            raise ValueError(f"{path}: missing final texture batch")
+    elif frames and len(rows) != frames + 5:
         raise ValueError(f"{path}: incomplete run")
     if not frames and (seconds < 60 or float(rows[-1]["phase"]) < .95):
         raise ValueError(f"{path}: incomplete tour")

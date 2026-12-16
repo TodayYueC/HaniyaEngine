@@ -1,6 +1,7 @@
 // G04 workloads. Both backends consume the same World and extracted Frame.
 #include "RenderTrial.hpp"
 #include "Engine/Glb.hpp"
+#include <haniya/render/TextureQueue.hpp>
 #include <haniya/text/Labels.hpp>
 #include <nlohmann/json.hpp>
 #include <array>
@@ -12,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "TrialInput.hpp"
 
 namespace trial {
 namespace t = haniya::text;
@@ -50,13 +52,26 @@ struct Scene {
     std::unique_ptr<t::Library> fonts;
     std::unique_ptr<t::Labels> labels;
     std::vector<r::EntityHandle> trains;
-    std::ifstream stream;
+    std::unique_ptr<TrialInput> input;
     Json data;
     std::vector<r::TextureHandle> textures;
     std::vector<r::MaterialHandle> materials;
     std::vector<std::pair<r::EntityHandle, int>> props;
     std::size_t cursor = 0;
-    double readMs = 0;
+    double uploadMs = 0, readMs = 0;
+    struct Request {
+        int frame;
+        Clock::time_point requested;
+        std::uint64_t digest{};
+        double workerMs{};
+        int visible = -1;
+        double latency{};
+    };
+    std::vector<Request> requests;
+    std::size_t admitted = 0;
+    std::uint64_t published = 0;
+    std::optional<r::TextureReplacement> pending;
+    std::unique_ptr<r::TextureQueue> queue; // join before destroying stream and source metadata
 
     Scene(int scene, const Path &path, Lighting mode) : kind(scene), lighting(mode) {
         check(r::install(world));
@@ -208,16 +223,17 @@ struct Scene {
             throw std::runtime_error("missing labels");
     }
 
-    r::TextureData loadTexture(int id) {
-        auto &spec = data.at("textures").at(id);
+    r::TextureData loadTexture(std::size_t id, std::size_t budget = SIZE_MAX) {
+        const auto &spec = std::as_const(data).at("textures").at(id);
         r::TextureData d;
         d.width = spec.at(0);
         d.height = spec.at(1);
         d.srgb = spec.at(2);
-        const auto start = Clock::now();
-        stream.seekg(spec.at(3).get<std::streamoff>());
-        readArray(stream, d.pixels, std::size_t(d.width) * d.height * 4);
-        readMs += ms(Clock::now() - start);
+        const auto size = std::size_t(d.width) * d.height * 4;
+        if (!d.width || !d.height || d.width > 16384 || d.height > 16384 || size > budget)
+            throw std::runtime_error("invalid source texture dimensions");
+        auto bytes = input->read(spec.at(3).get<std::size_t>(), size);
+        d.pixels.assign(bytes.begin(), bytes.end());
         return d;
     }
     r::MaterialData surface(int id, const std::vector<r::TextureHandle> &handles) {
@@ -243,6 +259,8 @@ struct Scene {
     }
     void bistro(const Path &path) {
         std::ifstream(path / "scene.json") >> data;
+        input = std::make_unique<TrialInput>(path / "data.bin");
+        std::ifstream stream;
         stream.exceptions(std::ios::failbit | std::ios::badbit);
         stream.open(path / "data.bin", std::ios::binary);
         std::vector<r::MeshHandle> meshes;
@@ -279,22 +297,73 @@ struct Scene {
                 check(world.setParent(nodes.at(child), nodes[i], false));
         sun(false);
     }
-    // Stage a new set before rebinding. Previous GPU objects retire on cache completion.
-    void reload() {
-        auto next = textures;
-        auto tx = resources.begin();
-        for (int j = 0; j < 16; ++j) {
-            auto i = cursor++ % textures.size();
-            next[i] = take(tx.texture(loadTexture(int(i))));
+    void startStreaming() {
+        if (textures.size() < 16) throw std::runtime_error("streaming requires at least 16 textures");
+        queue = std::make_unique<r::TextureQueue>(r::TextureQueue::Limits{3, 48u << 20, 16},
+            [this](std::uint64_t, std::size_t index, std::size_t budget, std::stop_token) {
+                return loadTexture(index, budget);
+            });
+    }
+    // The worker never touches the world. Backpressure retains logical requests,
+    // not additional pixel buffers. At most one version becomes visible per frame.
+    void streamStep(Backend& backend, int frame, bool request, bool finalFrame) {
+        const auto prior = published;
+        if (request) requests.push_back({frame, Clock::now()});
+        while (admitted < requests.size()) {
+            std::array<std::size_t, 16> indices;
+            std::size_t bytes = 0;
+            for (std::size_t j = 0; j < indices.size(); ++j) {
+                indices[j] = (cursor + j) % textures.size();
+                bytes += resources.texture(textures[indices[j]])->pixels.size();
+            }
+            const auto result = queue->submit(admitted + 1, indices, bytes);
+            if (result == r::TextureQueue::Submit::Busy) break;
+            if (result != r::TextureQueue::Submit::Accepted) throw std::runtime_error("texture queue rejected batch");
+            cursor += indices.size();
+            ++admitted;
         }
+        if (pending && pending->staged() && finalFrame) backend.waitUploads();
+        if (pending && pending->staged() && backend.uploadsReady()) {
+            publish(*pending);
+            pending.reset();
+        }
+        if (!pending) {
+            auto batch = finalFrame && published == prior ? queue->waitTake() : queue->tryTake();
+            if (!batch) return;
+            if (batch->failure != r::TextureQueue::Failure::None || batch->version != published + 1)
+                throw std::runtime_error("failed or unordered background texture batch " + std::to_string(batch->version));
+            auto& trace = requests.at(batch->version - 1);
+            readMs = batch->readerMs;
+            trace.workerMs = batch->prepareMs;
+            trace.digest = batch->digest;
+            pending.emplace(resources, std::move(*batch));
+        }
+        if (!pending->staged()) {
+            const auto start = Clock::now();
+            check(pending->stage(backend.cache(), (finalFrame ? 16u : 8u) << 20));
+            if (pending->staged()) backend.sealUploads();
+            uploadMs += ms(Clock::now() - start);
+        }
+        // Charge final CPU and device waits to the measured interval. Any remaining
+        // backlog still gets distinct drain frames, never coalesced publications.
+        if (finalFrame && prior == published && pending->staged()) {
+            backend.waitUploads();
+            publish(*pending);
+            pending.reset();
+        }
+    }
+    void publish(r::TextureReplacement& batch) {
+        auto next = textures;
+        for (std::size_t j = 0; j < batch.indices().size(); ++j)
+            next.at(batch.indices()[j]) = batch.handles()[j];
         auto replacements = materials;
         for (std::size_t i = 0; i < materials.size(); ++i) {
             auto m = surface(int(i), next);
             const auto &prev = *resources.material(materials[i]);
             if (m.baseTexture != prev.baseTexture || m.normalTexture != prev.normalTexture)
-                replacements[i] = take(tx.material(m));
+                replacements[i] = take(batch.material(m));
         }
-        check(tx.commit());
+        check(batch.publish(published, true));
         for (auto [e, i] : props)
             world.find<r::MeshInstance>(e)->materials[0] = replacements[i];
         for (std::size_t i = 0; i < materials.size(); ++i)
@@ -334,7 +403,8 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
     csv.open(output);
     csv << "frame,phase,simulation_ms,stream_ms,extract_ms,prepare_ms,record_ms,submit_ms,wait_ms,gpu_ms,total_ms,draws,dispatches,"
            "input_triangles,device_bytes,uploaded_bytes,objects,cpu_ms,transforms_ms,sort_ms,read_ms,decode_ms,upload_ms,"
-           "rebuilt_items,cache_hits,cache_misses,allocations,resident_ms,views_ms,commands_ms,rebuilt_instances,ring_bytes,overflow_clusters\n";
+           "rebuilt_items,cache_hits,cache_misses,allocations,resident_ms,views_ms,commands_ms,rebuilt_instances,ring_bytes,overflow_clusters,"
+           "requested,visible,backlog,queue_bytes,drain\n";
     std::ofstream stages;
     if (profile) {
         stages.exceptions(std::ios::failbit | std::ios::badbit);
@@ -343,6 +413,7 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
     }
     auto ready = Clock::now();
     Scene scene(kind, path, lighting);
+    if (kind == 4) scene.startStreaming();
     r::FrameExtractor extractor;
     auto loaded = Clock::now();
     std::cout << "backend_ms=" << ms(ready - start) << " scene_ms=" << ms(loaded - ready) << std::endl;
@@ -351,18 +422,23 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
         if (i == 0)
             tour = Clock::now();
         float phase = i <= 0 ? 0.f : frames ? float(i) / frames : float(ms(Clock::now() - tour) / 60000.);
-        if (phase >= 1)
-            break;
+        const bool draining = phase >= 1;
+        if (draining) {
+            if (scene.published == scene.requests.size()) break;
+            if (Clock::now() - scene.requests.back().requested > std::chrono::seconds(30))
+                throw std::runtime_error("texture stream did not drain");
+            phase = frames ? float(frames - 1) / frames : 1.f;
+        }
         Sample s;
-        scene.readMs = 0;
+        scene.uploadMs = scene.readMs = 0;
         const auto before = cache.stats();
         const auto allocations = allocationCount();
         auto bytes = backend.bytes();
         auto a = Clock::now();
         scene.step(phase);
         auto b = Clock::now();
-        if (kind == 4 && i >= 0 && i % 3 == 0)
-            scene.reload();
+        if (kind == 4 && i >= 0)
+            scene.streamStep(backend, i, !draining && i % 3 == 0, frames && i >= frames - 1);
         auto c = Clock::now();
         r::ExtractionStats extraction;
         const auto number = std::uint64_t(i + 6);
@@ -377,6 +453,11 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
         backend.draw(*frame, s);
         cache.complete(frame->key.frame, scene.resources);
         auto end = Clock::now();
+        if (scene.published && scene.requests[scene.published - 1].visible < 0) {
+            auto& trace = scene.requests[scene.published - 1];
+            trace.visible = i;
+            trace.latency = ms(end - trace.requested);
+        }
         const auto allocated = allocationCount() - allocations;
         const auto after = cache.stats();
         if (!s.draws || !std::isfinite(s.gpu) || s.gpu <= 0)
@@ -388,12 +469,13 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
         else csv << ',';
         // Bistro input is predecoded RGBA; leave decode_ms empty, not a fictitious zero.
         csv << ',' << after.live << ',' << ms(e - a) + s.record + s.submit << ',' << extraction.transformsMs << ','
-            << extraction.sortMs << ',' << scene.readMs << ",," << uploadMs << ',' << extraction.rebuiltItems << ','
+            << extraction.sortMs << ',' << scene.readMs << ",," << uploadMs + scene.uploadMs << ',' << extraction.rebuiltItems << ','
             << after.cacheHits - before.cacheHits << ',' << after.cacheMisses - before.cacheMisses << ',' << allocated << ',';
         if (s.detailed)
             csv << s.resident << ',' << s.views << ',' << s.commands << ',' << s.rebuiltInstances << ',' << s.ringUsed << ',' << s.overflow;
         else csv << ",,,,,";
-        csv << '\n';
+        csv << ',' << scene.requests.size() << ',' << scene.published << ',' << scene.requests.size() - scene.published
+            << ',' << (scene.queue ? scene.queue->stats().reservedBytes : 0) << ',' << draining << '\n';
         if (profile)
             backend.writeStages(stages, i);
         if (i == -1) {
@@ -404,6 +486,18 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
         }
     }
     csv.close();
+    if (scene.queue) {
+        std::ofstream log;
+        log.exceptions(std::ios::failbit | std::ios::badbit);
+        log.open(output.string() + ".stream");
+        log << "version,request_frame,visible_frame,worker_ms,latency_ms,digest\n";
+        for (std::size_t i = 0; i < scene.requests.size(); ++i) {
+            const auto& r = scene.requests[i];
+            if (r.visible < r.frame) throw std::runtime_error("incomplete texture publication");
+            log << i + 1 << ',' << r.frame << ',' << r.visible << ',' << r.workerMs << ',' << r.latency << ',' << r.digest << '\n';
+        }
+        log.close();
+    }
 }
 } // namespace trial
 

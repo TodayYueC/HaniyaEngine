@@ -16,6 +16,8 @@
 
 ### 四场景复现
 
+P4 起 S4 的 `read_ms` 在主线程取到批次时登记后台读取耗时，不计入 `cpu_ms`。每轮另存 `.csv.stream`：版本、请求帧、实际完成呈现的帧、后台准备毫秒、端到端毫秒和内容指纹。每三帧请求 16 张，共 40 批。后台队列上限 3 批、48 MiB，主线程只保留一批待发布数据；每帧最多提交 8 MiB 源像素，末帧可处理剩余的 16 MiB 并将等待计入实测。若 120 帧后仍有积压，追加带 `drain=1` 的排空帧并计入分位数，`visible_by_end` 失败，不将晚到结果当成达标。诊断用 `--all-lights`、`--no-shadows`、`--unlit` 不得混入正式采样。
+
 以下为仓库根目录的 PowerShell 命令。构建目录同时打开 Vulkan、OpenGL，RenderTrial 仅显式构建，不进入 Player。测量工具在 Windows Python 3.12、numpy 2.5.4、Pillow 13.0.0、psutil 7.2.2、flip-evaluator 1.7 上验证。用当前环境或单独虚拟环境安装这些依赖。
 
 ```powershell

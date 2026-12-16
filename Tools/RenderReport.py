@@ -52,7 +52,9 @@ def profile(path):
     for row in read_csv(path):
         if int(row["frame"]) >= 0:
             grouped.setdefault(row["stage"], []).append(float(row["gpu_ms"]))
-    if not grouped or any(len(v) != 24 for v in grouped.values()):
+    frames = [r for r in read_csv(path.with_suffix("")) if int(r["frame"]) >= 0]
+    if (sum(r.get("drain", "0") == "0" for r in frames) != 24 or not grouped
+            or any(len(v) != len(frames) for v in grouped.values())):
         raise ValueError(f"incomplete profile {path}")
     return {key: distribution(v) for key, v in grouped.items()}
 
@@ -64,8 +66,27 @@ def summarize(path, kind):
     run = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     run["first_frame_ms"] = float(rows[0]["total_ms"])
     rows = rows[5:]
-    if (kind == 1 and float(rows[-1]["phase"]) < .95) or (kind != 1 and len(rows) != 120):
+    streamed = kind == 4 and "drain" in rows[0]
+    if (kind == 1 and float(rows[-1]["phase"]) < .95) or (kind != 1 and not streamed and len(rows) != 120):
         raise ValueError(f"{path}: incomplete workload")
+    if streamed:
+        if len(rows) < 120 or any(int(r["drain"]) != (i >= 120) or int(r["requested"]) != min(i // 3 + 1, 40)
+                                  for i, r in enumerate(rows)):
+            raise ValueError(f"{path}: invalid request sequence")
+        events = read_csv(Path(str(path) + ".stream"))
+        visible = [i for i, row in enumerate(rows) if int(row["visible"]) != (int(rows[i-1]["visible"]) if i else 0)]
+        if len(events) != 40 or len(visible) != 40:
+            raise ValueError(f"{path}: expected 40 visible batches")
+        for i, event in enumerate(events):
+            if (int(event["version"]) != i+1 or int(event["request_frame"]) != 3*i
+                    or int(event["visible_frame"]) != visible[i] or int(rows[visible[i]]["visible"]) != i+1
+                    or visible[i] < 3*i or not event["digest"]):
+                raise ValueError(f"{path}: inconsistent batch {i+1}")
+        run["stream"] = dict(batches=len(events), last_visible=visible[-1], drain_frames=len(rows)-120,
+                             drain_ms=sum(float(r["total_ms"]) for r in rows[120:]),
+                             latency_ms=distribution([float(e["latency_ms"]) for e in events]),
+                             worker_ms=distribution([float(e["worker_ms"]) for e in events]),
+                             slowest=max(events, key=lambda e: float(e["latency_ms"])))
     run["frames"] = len(rows)
     for field in rows[0]:
         if field in ("frame", "phase"):
@@ -91,8 +112,10 @@ def summarize(path, kind):
         run["hitches"] = sum(t > 2 * median for t in totals)
         if "budget_checks" in run:
             run["budget_checks"]["hitches"] = run["hitches"] <= 1
-        run["reload_ms"] = distribution([float(r["total_ms"]) for r in rows if int(r["frame"]) % 3 == 0])
-        run["steady_ms"] = distribution([float(r["total_ms"]) for r in rows if int(r["frame"]) % 3])
+        if streamed:
+            run["budget_checks"]["visible_by_end"] = visible[-1] < 120
+        run["reload_ms"] = distribution([float(r["total_ms"]) for r in rows[:120] if int(r["frame"]) % 3 == 0])
+        run["steady_ms"] = distribution([float(r["total_ms"]) for r in rows[:120] if int(r["frame"]) % 3])
     return run
 
 

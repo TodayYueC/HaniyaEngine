@@ -44,6 +44,10 @@ struct Backend {
     virtual r::DeviceCache &cache() = 0;
     virtual std::uint64_t bytes() = 0;
     virtual void draw(const r::Frame &frame, Sample &sample) = 0;
+    // One staged batch at a time. Legacy uploads complete in the owning GL context.
+    virtual void sealUploads() {}
+    virtual bool uploadsReady() { return true; }
+    virtual void waitUploads() {}
     virtual void capture(std::ostream &out) = 0;
     virtual void writeStages(std::ostream &out, int frame) = 0;
 };
