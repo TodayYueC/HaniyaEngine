@@ -123,6 +123,26 @@ cmake -S . -B build -DHANIYA_VULKAN_LOADER=<loader-build>/loader/Release/vulkan-
 
 `Diagnostics` 把仅属“通用”类型的消息（加载器读不到其他软件层清单之类）计为 `notes`，不算校验错误。
 
+### G03 前置扩展
+
+为新渲染器补充的接口，验收在 `Rhi` 的 draw state 用例中：
+
+- **格式。** `R32Uint`（ID 通道）、`R32Float`、`RGBA32Float`。`read` 支持所有 4 字节非深度格式，`R32Uint` 按原值返回。
+- **管线状态。**
+  - `Blend` 取代布尔值，取值为 `Opaque`、`Alpha`、`Premultiplied`、`Additive`。
+  - 新增 `depthWrite`（透明物体测试深度但不写入）、`depthCompare`，以及深度偏移 `depthBias`、`depthBiasSlope`（阴影贴图）。
+- **通道内命令。**
+  - `setViewport` 与 `setScissor` 以左上角为原点，视口同样做 y 翻转。
+  - `setFrontFace(true)` 把顺时针当作正面，用于负缩放实例。`setPipeline` 会恢复为逆时针。
+- **间接绘制。**
+  - `drawIndirect`、`drawIndexedIndirect` 和 `drawIndexedIndirectCount` 读取 `Indirect` 用途缓冲区中的 Vulkan 原生记录。
+  - 越界、未对齐、缺少用途都会被拒绝。多条记录需要 `multiDrawIndirect`；计数形式需要 `drawIndirectCount`，由 `Adapter::drawIndirectCount` 报告。
+- **验收。**
+  - R32Uint 目标上的实例化 ID 逐列正确。
+  - 两条间接记录都被执行；GPU 端计数为 1 时，第二条记录不执行。
+  - 左右两个视口中，翻转正面后的一侧被剔除；叠加混合两次得到 0.5。
+  - 越界和通道外调用都有失败用例。两块 GPU 上校验均为零。
+
 ## G02 验收记录（2026-12-16，Windows 11，MSVC）
 
 校验层 1.4.370 与同步校验在以下全部测试中都实际运行，两块 GPU 均为 0 个错误、0 个警告。

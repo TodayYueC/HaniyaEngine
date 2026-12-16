@@ -73,6 +73,9 @@ void memoryBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd) {
     vk.vkCmdPipelineBarrier2(cmd, &dep);
 }
 
+static_assert(static_cast<int>(CompareOp::Never) == VK_COMPARE_OP_NEVER && static_cast<int>(CompareOp::LessEqual) == VK_COMPARE_OP_LESS_OR_EQUAL &&
+              static_cast<int>(CompareOp::GreaterEqual) == VK_COMPARE_OP_GREATER_OR_EQUAL && static_cast<int>(CompareOp::Always) == VK_COMPARE_OP_ALWAYS);
+
 namespace {
 constexpr int TextureBinding = 0, SamplerBinding = 1, BufferBinding = 2;
 
@@ -185,10 +188,13 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     v12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
     v12.shaderSampledImageArrayNonUniformIndexing = have12.shaderSampledImageArrayNonUniformIndexing;
     v12.shaderStorageBufferArrayNonUniformIndexing = have12.shaderStorageBufferArrayNonUniformIndexing;
+    v12.drawIndirectCount = have12.drawIndirectCount;
     VkPhysicalDeviceVulkan11Features v11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12};
     v11.shaderDrawParameters = have11.shaderDrawParameters;  // SV_VertexID and SV_InstanceID in Slang
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
     features.features.samplerAnisotropy = have.features.samplerAnisotropy;
+    features.features.multiDrawIndirect = have.features.multiDrawIndirect;
+    d.multiDrawIndirect = have.features.multiDrawIndirect;
     d.maxAnisotropy = have.features.samplerAnisotropy ? d.limits.maxSamplerAnisotropy : 1.0f;
 
     vki.vkEnumerateDeviceExtensionProperties(pd, nullptr, &count, nullptr);
@@ -619,6 +625,7 @@ Result<BufferHandle> Device::createBuffer(const BufferDesc& desc, std::span<cons
     if (desc.usage & Storage) info.usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     if (desc.usage & TransferSource) info.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     if (desc.usage & TransferDestination) info.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (desc.usage & Indirect) info.usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
     if (desc.memory == Memory::Device)
         info.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;  // the upload ring writes device buffers
     info.sharingMode = d.sharing(true, info.queueFamilyIndexCount, info.pQueueFamilyIndices);
@@ -836,29 +843,32 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     raster.cullMode = desc.cull == Cull::None ? VK_CULL_MODE_NONE : desc.cull == Cull::Back ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_FRONT_BIT;
     raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;  // with the flipped viewport, matching the engine's y-up convention
     raster.lineWidth = 1.0f;
+    raster.depthBiasEnable = desc.depthBias != 0 || desc.depthBiasSlope != 0;
+    raster.depthBiasConstantFactor = desc.depthBias;
+    raster.depthBiasSlopeFactor = desc.depthBiasSlope;
     VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     depth.depthTestEnable = desc.depth.has_value();
-    depth.depthWriteEnable = desc.depth.has_value();
-    depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    depth.depthWriteEnable = desc.depth.has_value() && desc.depthWrite;
+    depth.depthCompareOp = static_cast<VkCompareOp>(desc.depthCompare);  // CompareOp mirrors VkCompareOp
     std::vector<VkPipelineColorBlendAttachmentState> blends(desc.colors.size());
     for (auto& b : blends) {
         b.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-        b.blendEnable = desc.blend;
-        b.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-        b.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        b.blendEnable = desc.blend != Blend::Opaque;
+        b.srcColorBlendFactor = desc.blend == Blend::Premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
+        b.dstColorBlendFactor = desc.blend == Blend::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         b.colorBlendOp = VK_BLEND_OP_ADD;
         b.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        b.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        b.dstAlphaBlendFactor = desc.blend == Blend::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         b.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = static_cast<std::uint32_t>(blends.size());
     blend.pAttachments = blends.data();
-    VkDynamicState dynamics[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkDynamicState dynamics[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_FRONT_FACE};
     VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dynamic.dynamicStateCount = 2;
+    dynamic.dynamicStateCount = 3;
     dynamic.pDynamicStates = dynamics;
     std::vector<VkFormat> colorFormats;
     for (Format f : desc.colors)

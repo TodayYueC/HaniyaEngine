@@ -55,6 +55,7 @@ struct Adapter {
     Features features;
     bool dedicatedTransfer = false;  // a transfer-only queue family usable for uploads
     bool dedicatedCompute = false;   // a compute queue family without graphics
+    bool drawIndirectCount = false;  // drawIndexedIndirectCount is available
     std::vector<std::string> missing;  // readable reasons this adapter cannot be used; empty = usable
     bool usable() const noexcept { return missing.empty(); }
 };
@@ -77,11 +78,11 @@ struct Diagnostics {
     std::vector<std::string> messages;       // the first 64 messages, in order
 };
 
-enum class Format : std::uint8_t { RGBA8Unorm, BGRA8Unorm, RGBA8Srgb, BGRA8Srgb, RGBA16Float, D32Float, R8Unorm };
+enum class Format : std::uint8_t { RGBA8Unorm, BGRA8Unorm, RGBA8Srgb, BGRA8Srgb, RGBA16Float, D32Float, R8Unorm, R32Uint, R32Float, RGBA32Float };
 enum class VertexFormat : std::uint8_t { Float, Float2, Float3, Float4, UByte4Norm };
 
 enum BufferUsage : std::uint32_t {
-    Vertex = 1, Index = 2, Uniform = 4, Storage = 8, TransferSource = 16, TransferDestination = 32,
+    Vertex = 1, Index = 2, Uniform = 4, Storage = 8, TransferSource = 16, TransferDestination = 32, Indirect = 64,
 };
 enum class Memory : std::uint8_t { Device, Upload, Readback };
 
@@ -144,6 +145,9 @@ struct VertexBinding {
 };
 
 enum class Cull : std::uint8_t { None, Back, Front };
+enum class CompareOp : std::uint8_t { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
+// Colour blending: Alpha is src*a + dst*(1-a); Premultiplied is src + dst*(1-a); Additive is src*a + dst.
+enum class Blend : std::uint8_t { Opaque, Alpha, Premultiplied, Additive };
 enum class Topology : std::uint8_t { Triangles, TriangleStrip, Lines };
 
 struct ShaderStage {
@@ -161,7 +165,10 @@ struct GraphicsPipelineDesc {
     std::optional<Format> depth;
     Topology topology = Topology::Triangles;
     Cull cull = Cull::Back;
-    bool blend = false;
+    Blend blend = Blend::Opaque;
+    bool depthWrite = true;
+    CompareOp depthCompare = CompareOp::LessEqual;
+    float depthBias = 0, depthBiasSlope = 0;  // constant and slope-scaled, for shadow maps
     std::uint32_t pushConstantBytes = 0;  // a multiple of 4, at most 128
     std::string label;
 };
@@ -209,6 +216,19 @@ public:
     void draw(std::uint32_t vertices, std::uint32_t instances = 1, std::uint32_t firstVertex = 0, std::uint32_t firstInstance = 0);
     void drawIndexed(std::uint32_t indices, std::uint32_t instances = 1, std::uint32_t firstIndex = 0,
                      std::int32_t vertexOffset = 0, std::uint32_t firstInstance = 0);
+    // Pixel rectangles with the origin at the top left, inside the current pass. beginPass resets
+    // both to the whole target.
+    void setViewport(float x, float y, float width, float height, float minDepth = 0, float maxDepth = 1);
+    void setScissor(std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height);
+    // Front faces wind counter-clockwise unless set otherwise (for instances with negative scale).
+    // setPipeline restores counter-clockwise.
+    void setFrontFace(bool clockwise);
+    // Arguments are VkDrawIndirectCommand / VkDrawIndexedIndirectCommand records in an Indirect
+    // buffer. The Count form reads the number of draws from countBuffer, capped at maxCount.
+    void drawIndirect(BufferHandle buffer, std::uint64_t offset, std::uint32_t count, std::uint32_t stride = 16);
+    void drawIndexedIndirect(BufferHandle buffer, std::uint64_t offset, std::uint32_t count, std::uint32_t stride = 20);
+    void drawIndexedIndirectCount(BufferHandle buffer, std::uint64_t offset, BufferHandle countBuffer, std::uint64_t countOffset,
+                                  std::uint32_t maxCount, std::uint32_t stride = 20);
     void dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1);
     void copyBuffer(BufferHandle source, std::uint64_t sourceOffset, BufferHandle destination, std::uint64_t destinationOffset,
                     std::uint64_t bytes);
@@ -304,7 +324,8 @@ public:
     bool done(Ticket ticket) const;
     std::optional<Error> waitIdle();
 
-    // Tightly packed rows, 4 bytes per pixel, for the 8-bit four-channel colour formats.
+    // Tightly packed rows of 4-byte pixels: the 8-bit four-channel colour formats (as RGBA), R32Uint
+    // and R32Float.
     Result<std::vector<std::uint8_t>> read(TextureHandle texture);
     // Contents of an Upload or Readback buffer once the GPU has finished with it.
     Result<std::vector<std::byte>> read(BufferHandle buffer);

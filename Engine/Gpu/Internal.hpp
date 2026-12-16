@@ -218,6 +218,7 @@ struct Device::Impl {
     std::array<std::uint8_t, 3> slotOf{0, 0, 0};  // logical Queue -> physical slot
     std::vector<std::uint32_t> families;          // distinct families in use (concurrent sharing)
     float maxAnisotropy = 1.0f;
+    bool multiDrawIndirect = false;
 
     // Guards the pools, object tracking, queues, garbage, the ring and the upload batch. Recording
     // threads take it shared for handle lookups; creation, destruction and submission take it
@@ -304,6 +305,7 @@ struct CommandList::Impl {
     bool inPass = false;
     bool submitted = false;
     bool hasPipeline = false, computePipeline = false;
+    std::uint32_t passWidth = 0, passHeight = 0;
     std::uint32_t pipelineConstants = 0;
     std::vector<Format> passColors;
     std::optional<Format> passDepth;

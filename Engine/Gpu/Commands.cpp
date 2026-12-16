@@ -213,6 +213,8 @@ void CommandList::beginPass(const RenderPass& pass) {
     vk.vkCmdSetScissor(s.cmd, 0, 1, &scissor);
     s.inPass = true;
     s.hasPipeline = false;
+    s.passWidth = width;
+    s.passHeight = height;
 }
 
 void CommandList::endPass() {
@@ -248,6 +250,8 @@ void CommandList::setPipeline(PipelineHandle h) {
     if (!s.reference(Kind::Pipeline, h.index, h.generation, "commands.pipeline"))
         return;
     s.device->vk.vkCmdBindPipeline(s.cmd, p->compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS, p->pipeline);
+    if (!p->compute)
+        s.device->vk.vkCmdSetFrontFace(s.cmd, VK_FRONT_FACE_COUNTER_CLOCKWISE);
     s.hasPipeline = true;
     s.computePipeline = p->compute;
     s.pipelineConstants = p->pushConstantBytes;
@@ -316,6 +320,116 @@ void CommandList::drawIndexed(std::uint32_t indices, std::uint32_t instances, st
     if (!s.inPass || !s.hasPipeline || s.computePipeline)
         return s.fail(Error{ErrorCode::InvalidValue, "commands.draw", "drawIndexed without a graphics pipeline inside a pass"});
     s.device->vk.vkCmdDrawIndexed(s.cmd, indices, instances, firstIndex, vertexOffset, firstInstance);
+}
+
+void CommandList::setViewport(float x, float y, float width, float height, float minDepth, float maxDepth) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    if (!s.inPass)
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.viewport", "setViewport outside a pass"});
+    if (!(width > 0) || !(height > 0) || !(minDepth >= 0 && minDepth <= 1) || !(maxDepth >= 0 && maxDepth <= 1))
+        return s.fail(Error{ErrorCode::OutOfRange, "commands.viewport", "the viewport needs a positive size and depths in [0, 1]"});
+    // Flipped like the pass viewport, so that +y is up in clip space.
+    VkViewport viewport{x, y + height, width, -height, minDepth, maxDepth};
+    s.device->vk.vkCmdSetViewport(s.cmd, 0, 1, &viewport);
+}
+
+void CommandList::setScissor(std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    if (!s.inPass)
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.scissor", "setScissor outside a pass"});
+    if (x < 0 || y < 0)
+        return s.fail(Error{ErrorCode::OutOfRange, "commands.scissor", "the scissor rectangle starts at a negative position"});
+    VkRect2D scissor{{x, y}, {width, height}};
+    s.device->vk.vkCmdSetScissor(s.cmd, 0, 1, &scissor);
+}
+
+void CommandList::setFrontFace(bool clockwise) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    if (!s.inPass || !s.hasPipeline || s.computePipeline)
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.frontFace", "setFrontFace needs a graphics pipeline inside a pass"});
+    s.device->vk.vkCmdSetFrontFace(s.cmd, clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE);
+}
+
+namespace {
+// Checks an indirect argument range and returns the Vulkan buffer, or latches an error.
+VkBuffer indirectBuffer(CommandList::Impl& s, BufferHandle h, std::uint64_t offset, std::uint32_t count, std::uint32_t stride,
+                        std::uint32_t record, const char* where) {
+    if (!s.inPass || !s.hasPipeline || s.computePipeline) {
+        s.fail(Error{ErrorCode::InvalidValue, where, "indirect draws need a graphics pipeline inside a pass"});
+        return VK_NULL_HANDLE;
+    }
+    BufferObject* b = s.device->buffers.get(h);
+    if (!b) {
+        s.fail(stale(where, "indirect buffer"));
+        return VK_NULL_HANDLE;
+    }
+    if (!(b->usage & Indirect)) {
+        s.fail(Error{ErrorCode::InvalidValue, where, "buffer '" + b->label + "' lacks Indirect usage"});
+        return VK_NULL_HANDLE;
+    }
+    if (offset % 4 || stride % 4 || stride < record) {
+        s.fail(Error{ErrorCode::InvalidValue, where, "indirect offsets and strides must be 4-byte aligned and strides at least " + std::to_string(record)});
+        return VK_NULL_HANDLE;
+    }
+    if (count > 1 && !s.device->multiDrawIndirect) {
+        s.fail(Error{ErrorCode::GpuFeature, where, s.device->adapter.name + " lacks multiDrawIndirect"});
+        return VK_NULL_HANDLE;
+    }
+    if (count > s.device->limits.maxDrawIndirectCount) {
+        s.fail(Error{ErrorCode::OutOfRange, where, std::to_string(count) + " draws exceed the adapter's indirect draw limit"});
+        return VK_NULL_HANDLE;
+    }
+    std::uint64_t end = count == 0 ? offset : offset + std::uint64_t{count - 1} * stride + record;
+    if (end > b->size) {
+        s.fail(Error{ErrorCode::OutOfRange, where,
+                     std::to_string(count) + " records from " + std::to_string(offset) + " exceed buffer '" + b->label + "' (" + std::to_string(b->size) + " bytes)"});
+        return VK_NULL_HANDLE;
+    }
+    if (!s.reference(Kind::Buffer, h.index, h.generation, where))
+        return VK_NULL_HANDLE;
+    return b->buffer;
+}
+}
+
+void CommandList::drawIndirect(BufferHandle buffer, std::uint64_t offset, std::uint32_t count, std::uint32_t stride) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    std::shared_lock guard(s.device->lock);
+    if (VkBuffer b = indirectBuffer(s, buffer, offset, count, stride, 16, "commands.drawIndirect"))
+        s.device->vk.vkCmdDrawIndirect(s.cmd, b, offset, count, stride);
+}
+
+void CommandList::drawIndexedIndirect(BufferHandle buffer, std::uint64_t offset, std::uint32_t count, std::uint32_t stride) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    std::shared_lock guard(s.device->lock);
+    if (VkBuffer b = indirectBuffer(s, buffer, offset, count, stride, 20, "commands.drawIndexedIndirect"))
+        s.device->vk.vkCmdDrawIndexedIndirect(s.cmd, b, offset, count, stride);
+}
+
+void CommandList::drawIndexedIndirectCount(BufferHandle buffer, std::uint64_t offset, BufferHandle countBuffer, std::uint64_t countOffset,
+                                           std::uint32_t maxCount, std::uint32_t stride) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    if (!s.device->adapter.drawIndirectCount)
+        return s.fail(Error{ErrorCode::GpuFeature, "commands.drawIndirectCount", s.device->adapter.name + " lacks drawIndirectCount"});
+    std::shared_lock guard(s.device->lock);
+    VkBuffer args = indirectBuffer(s, buffer, offset, maxCount, stride, 20, "commands.drawIndirectCount");
+    if (!args)
+        return;
+    VkBuffer counts = indirectBuffer(s, countBuffer, countOffset, 1, 4, 4, "commands.drawIndirectCount");
+    if (!counts)
+        return;
+    s.device->vk.vkCmdDrawIndexedIndirectCount(s.cmd, args, offset, counts, countOffset, maxCount, stride);
 }
 
 void CommandList::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) {

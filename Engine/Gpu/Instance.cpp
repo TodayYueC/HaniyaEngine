@@ -55,6 +55,9 @@ VkFormat toVk(Format f) {
     case Format::RGBA16Float: return VK_FORMAT_R16G16B16A16_SFLOAT;
     case Format::D32Float: return VK_FORMAT_D32_SFLOAT;
     case Format::R8Unorm: return VK_FORMAT_R8_UNORM;
+    case Format::R32Uint: return VK_FORMAT_R32_UINT;
+    case Format::R32Float: return VK_FORMAT_R32_SFLOAT;
+    case Format::RGBA32Float: return VK_FORMAT_R32G32B32A32_SFLOAT;
     }
     return VK_FORMAT_UNDEFINED;
 }
@@ -67,6 +70,9 @@ std::optional<Format> fromVk(VkFormat f) {
     case VK_FORMAT_B8G8R8A8_SRGB: return Format::BGRA8Srgb;
     case VK_FORMAT_R16G16B16A16_SFLOAT: return Format::RGBA16Float;
     case VK_FORMAT_R8_UNORM: return Format::R8Unorm;
+    case VK_FORMAT_R32_UINT: return Format::R32Uint;
+    case VK_FORMAT_R32_SFLOAT: return Format::R32Float;
+    case VK_FORMAT_R32G32B32A32_SFLOAT: return Format::RGBA32Float;
     default: return std::nullopt;
     }
 }
@@ -114,6 +120,9 @@ const char* formatName(Format f) noexcept {
     case Format::RGBA16Float: return "rgba16f";
     case Format::D32Float: return "d32f";
     case Format::R8Unorm: return "r8";
+    case Format::R32Uint: return "r32u";
+    case Format::R32Float: return "r32f";
+    case Format::RGBA32Float: return "rgba32f";
     }
     return "unknown";
 }
@@ -122,6 +131,7 @@ std::uint32_t bytesPerPixel(Format f) noexcept {
     switch (f) {
     case Format::R8Unorm: return 1;
     case Format::RGBA16Float: return 8;
+    case Format::RGBA32Float: return 16;
     default: return 4;
     }
 }
@@ -236,6 +246,7 @@ Adapter describe(const VolkInstanceTable& vki, VkPhysicalDevice pd, std::uint32_
     if (!v13.dynamicRendering) a.missing.push_back(missingText("dynamicRendering"));
     if (!v13.synchronization2) a.missing.push_back(missingText("synchronization2"));
     if (!v12.timelineSemaphore) a.missing.push_back(missingText("timelineSemaphore"));
+    a.drawIndirectCount = v12.drawIndirectCount;
     if (!v12.bufferDeviceAddress) a.missing.push_back(missingText("bufferDeviceAddress"));
     if (!v12.descriptorIndexing || !v12.runtimeDescriptorArray || !v12.descriptorBindingPartiallyBound ||
         !v12.descriptorBindingSampledImageUpdateAfterBind || !v12.descriptorBindingStorageBufferUpdateAfterBind ||

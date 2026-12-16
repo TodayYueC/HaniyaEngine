@@ -70,6 +70,22 @@ void computeMain(uint3 id : SV_DispatchThreadID) {
 }
 )";
 
+// Columns of quads carrying an integer id, for R32Uint targets and indirect draws.
+constexpr const char* idSource = R"(struct Constants { uint id; float depth; float pad0; float pad1; };
+[[vk::push_constant]] ConstantBuffer<Constants> pc;
+static const float2 corners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
+struct VertexOut { float4 position : SV_Position; nointerpolation uint id : ID; };
+VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
+    VertexOut o;
+    float2 c = corners[vertex] * float2(0.25, 1.0) + float2(-0.75 + 0.5 * float(instance), 0.0);
+    o.position = float4(c, pc.depth, 1.0);
+    o.id = pc.id + instance;
+    return o;
+}
+uint fragmentMain(VertexOut i) : SV_Target { return i.id; }
+)";
+
+struct IdConstants { std::uint32_t id; float depth, pad0, pad1; };
 struct QuadConstants { float offset[2]; float scale[2]; float color[4]; };
 struct SampleConstants { std::uint32_t texture, sampler; float lod, pad; };
 struct ComputeConstants { std::uint32_t buffer, count, add, pad; };
@@ -77,7 +93,7 @@ struct Vertex2 { float x, y; };
 struct Colour { float r, g, b, a; };
 
 struct Shaders {
-    CompiledShader quad, instance, sample, compute;
+    CompiledShader quad, instance, sample, compute, id;
 };
 
 GraphicsPipelineDesc graphicsDesc(const CompiledShader& s, Format target, std::uint32_t constants, const char* label) {
@@ -459,6 +475,130 @@ void threadedRecording(Device& device, const Shaders& shaders) {
     std::cout << "  threads: " << threads << " lists recorded in parallel match one list (" << draws << " draws)\n";
 }
 
+std::uint32_t idAt(const std::vector<std::uint8_t>& image, std::uint32_t width, std::uint32_t x, std::uint32_t y) {
+    std::uint32_t v;
+    std::memcpy(&v, &image[(std::size_t{y} * width + x) * 4], 4);
+    return v;
+}
+
+// Integer targets, viewports, front faces, blend modes and indirect draws (used by the G03 renderer).
+void drawState(Device& device, const Shaders& shaders) {
+    auto ids = value(device.createTexture({32, 32, Format::R32Uint, RenderTarget | CopySource, "ids"}));
+    auto idDesc = graphicsDesc(shaders.id, Format::R32Uint, sizeof(IdConstants), "ids");
+    auto idPipeline = value(device.createPipeline(idDesc));
+    auto clearIds = [&](CommandList& list) {
+        list.beginPass({{{ids, std::array<float, 4>{0, 0, 0, 0}}}, std::nullopt});
+        list.setPipeline(idPipeline);
+    };
+    // Direct instanced draw: columns 0..2 carry ids 7, 8, 9; column 3 stays 0.
+    {
+        auto list = device.commands();
+        clearIds(list);
+        list.pushConstants(bytes(IdConstants{7, 0.5f, 0, 0}));
+        list.draw(6, 3);
+        list.endPass();
+        ok(device.submit(std::move(list)));
+        auto image = value(device.read(ids));
+        CHECK(idAt(image, 32, 4, 16) == 7 && idAt(image, 32, 12, 16) == 8 && idAt(image, 32, 20, 16) == 9 && idAt(image, 32, 28, 16) == 0);
+    }
+    // Indirect: two records, the second with three instances.
+    struct DrawArgs { std::uint32_t vertices, instances, firstVertex, firstInstance; };
+    struct IndexedArgs { std::uint32_t indices, instances, firstIndex; std::int32_t vertexOffset; std::uint32_t firstInstance; };
+    std::vector<DrawArgs> draws{{6, 1, 0, 0}, {6, 3, 0, 0}};
+    auto args = value(device.createBuffer({sizeof(DrawArgs) * 2, Indirect, Memory::Device, "args"}, bytes(draws)));
+    {
+        auto list = device.commands();
+        clearIds(list);
+        list.pushConstants(bytes(IdConstants{20, 0.5f, 0, 0}));
+        list.drawIndirect(args, 0, 2, sizeof(DrawArgs));
+        list.endPass();
+        ok(device.submit(std::move(list)));
+        auto image = value(device.read(ids));
+        CHECK(idAt(image, 32, 4, 16) == 20 && idAt(image, 32, 12, 16) == 21 && idAt(image, 32, 20, 16) == 22 && idAt(image, 32, 28, 16) == 0);
+    }
+    // Indexed indirect with a GPU-side count of 1 out of 2 records: the second (4 instances) never runs.
+    std::vector<std::uint32_t> indices{0, 1, 2, 3, 4, 5};
+    auto indexBuffer = value(device.createBuffer({indices.size() * 4, Index, Memory::Device, "indices"}, bytes(indices)));
+    std::vector<IndexedArgs> indexed{{6, 2, 0, 0, 0}, {6, 4, 0, 0, 0}};
+    auto indexedArgs = value(device.createBuffer({sizeof(IndexedArgs) * 2, Indirect, Memory::Device, "indexed"}, bytes(indexed)));
+    auto countBuffer = value(device.createBuffer({4, Indirect, Memory::Device, "count"}, bytes(std::uint32_t{1})));
+    if (device.adapter().drawIndirectCount) {
+        auto list = device.commands();
+        clearIds(list);
+        list.setIndexBuffer(indexBuffer);
+        list.pushConstants(bytes(IdConstants{40, 0.5f, 0, 0}));
+        list.drawIndexedIndirectCount(indexedArgs, 0, countBuffer, 0, 2, sizeof(IndexedArgs));
+        list.endPass();
+        ok(device.submit(std::move(list)));
+        auto image = value(device.read(ids));
+        CHECK(idAt(image, 32, 4, 16) == 40 && idAt(image, 32, 12, 16) == 41 && idAt(image, 32, 20, 16) == 0 && idAt(image, 32, 28, 16) == 0);
+    }
+    // Indirect failures.
+    {
+        auto list = device.commands();
+        clearIds(list);
+        list.drawIndirect(indexBuffer, 0, 1);  // no Indirect usage
+        CHECK(codeOf(device.submit(std::move(list))) == ErrorCode::InvalidValue);
+        auto past = device.commands();
+        clearIds(past);
+        past.drawIndirect(args, 16, 2, sizeof(DrawArgs));  // the second record would end at 48 > 32
+        CHECK(codeOf(device.submit(std::move(past))) == ErrorCode::OutOfRange);
+        auto outside = device.commands();
+        outside.drawIndirect(args, 0, 1);
+        CHECK(codeOf(device.submit(std::move(outside))) == ErrorCode::InvalidValue);
+    }
+
+    // Viewports, front faces and additive blending on a colour target.
+    auto colour = value(device.createTexture({32, 32, Format::RGBA8Unorm, RenderTarget | CopySource, "state"}));
+    auto culled = graphicsDesc(shaders.quad, Format::RGBA8Unorm, sizeof(QuadConstants), "culled");
+    culled.cull = Cull::Back;
+    auto cullPipeline = value(device.createPipeline(culled));
+    auto additive = graphicsDesc(shaders.quad, Format::RGBA8Unorm, sizeof(QuadConstants), "additive");
+    additive.blend = Blend::Additive;
+    auto addPipeline = value(device.createPipeline(additive));
+    QuadConstants full{{0, 0}, {1, 1}, {0.25f, 0, 0, 1}};
+    {
+        auto list = device.commands();
+        list.beginPass({{{colour, std::array<float, 4>{0, 0, 0, 1}}}, std::nullopt});
+        list.setPipeline(cullPipeline);
+        list.setViewport(0, 0, 16, 32);  // left half only
+        list.pushConstants(bytes(full));
+        list.draw(6);
+        list.setViewport(16, 0, 16, 32);
+        list.setFrontFace(true);  // the counter-clockwise quad is now a back face
+        list.draw(6);
+        list.setPipeline(addPipeline);
+        list.setViewport(0, 0, 32, 16);  // top half, added twice
+        list.pushConstants(bytes(full));
+        list.draw(6);
+        list.draw(6);
+        list.endPass();
+        ok(device.submit(std::move(list)));
+        auto image = value(device.read(colour));
+        CHECK(near(pixel(image, 32, 4, 24), {64, 0, 0, 255}));   // left, bottom: one draw
+        CHECK(near(pixel(image, 32, 28, 24), {0, 0, 0, 255}));   // right, bottom: culled
+        CHECK(near(pixel(image, 32, 4, 4), {191, 0, 0, 255}));   // left, top: 0.25 + 0.5
+        CHECK(near(pixel(image, 32, 28, 4), {128, 0, 0, 255}));  // right, top: 0.5
+    }
+    {
+        auto list = device.commands();
+        list.setViewport(0, 0, 4, 4);  // outside a pass
+        CHECK(codeOf(device.submit(std::move(list))) == ErrorCode::InvalidValue);
+        auto empty = device.commands();
+        empty.beginPass({{{colour, std::nullopt}}, std::nullopt});
+        empty.setViewport(0, 0, 0, 4);
+        CHECK(codeOf(device.submit(std::move(empty))) == ErrorCode::OutOfRange);
+    }
+    for (auto t : {ids, colour})
+        ok(device.destroy(t));
+    for (auto b : {args, indexBuffer, indexedArgs, countBuffer})
+        ok(device.destroy(b));
+    for (auto p : {idPipeline, cullPipeline, addPipeline})
+        ok(device.destroy(p));
+    std::cout << "  draw state: R32Uint ids, indirect" << (device.adapter().drawIndirectCount ? " and indirect-count" : "")
+              << " draws, viewports, front faces, additive blending\n";
+}
+
 // Frames with two in flight, first without uploads, then streaming 4 MiB of texture data into a
 // rotating set of textures every frame.
 void uploadFrames(Instance& instance, std::uint32_t index, const Shaders& shaders) {
@@ -630,6 +770,7 @@ int main(int argc, char** argv) try {
     shaders.instance = value(compiler->compile(instanceSource, "instance.slang", {{"vertexMain", Stage::Vertex}, {"fragmentMain", Stage::Fragment}}));
     shaders.sample = value(compiler->compile(sampleSource, "sample.slang", {{"vertexMain", Stage::Vertex}, {"fragmentMain", Stage::Fragment}}));
     shaders.compute = value(compiler->compile(computeSource, "fill.slang", {{"computeMain", Stage::Compute}}));
+    shaders.id = value(compiler->compile(idSource, "id.slang", {{"vertexMain", Stage::Vertex}, {"fragmentMain", Stage::Fragment}}));
 
     int tested = 0;
     std::vector<std::byte> foreign;
@@ -648,6 +789,7 @@ int main(int argc, char** argv) try {
             bindlessTextures(*device, shaders);
             compute(*device, shaders);
             threadedRecording(*device, shaders);
+            drawState(*device, shaders);
         }
         uploadFrames(*instance, a.index, shaders);
         std::vector<std::byte> mine;
