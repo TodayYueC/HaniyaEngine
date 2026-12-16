@@ -323,8 +323,27 @@ void effects(Gpu& gpu) {
     gpu.complete(1, s.resources);
 }
 
-// The canvas draws after 3D and effects without depth, ordered by layer then order. A frame of
-// canvas only looks the same with 3D off, and turning 3D off leaves the canvas untouched.
+// Grouping adjacent canvas items must preserve the top colour and pick ID.
+void orderedCanvasBatch(Gpu& gpu) {
+    gpu.fresh();
+    Scene s;
+    const auto m = s.flat({1, 1, 1, 1}, "batch");
+    const auto a = s.place({0, 0, 0}, 4, m);
+    const auto b = s.place({0, 0, 0}, 2, m);
+    s.world.find<r::MeshInstance>(a)->tint = {1, 0, 0, 1};
+    s.world.find<r::MeshInstance>(b)->tint = {0, 1, 0, 1};
+    ok(s.world.add(b, r::Canvas{2, 0}));
+    ok(s.world.add(a, r::Canvas{1, 0}));
+    s.camera({0, 0, 10});
+    auto frame = s.frame(1);
+    CHECK(gpu.draw(*frame, black()).drawCalls == 1);
+    CHECK(is(Picture(gpu.target).at(W / 2, H / 2), 0, 255, 0));
+    CHECK(gpu.ids(*frame).drawCalls == 1);
+    CHECK(Picture(gpu.target).id(W / 2, H / 2) == pickOf(*frame, b));
+    gpu.complete(1, s.resources);
+}
+
+// The canvas draws after 3D and effects without depth, ordered by layer then order.
 void canvas(Gpu& gpu) {
     gpu.fresh();
     Scene s;
@@ -524,6 +543,7 @@ int main() try {
         animation(gpu);
         shaders(gpu);
         effects(gpu);
+        orderedCanvasBatch(gpu);
         canvas(gpu);
         viewports(gpu);
         transparencyAndTextures(gpu);

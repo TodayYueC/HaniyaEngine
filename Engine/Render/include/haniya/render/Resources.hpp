@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -157,6 +158,8 @@ public:
     const MeshData* mesh(MeshHandle handle) const;
     // Shared, immutable data for snapshots; empty for stale or uncommitted handles.
     std::shared_ptr<const MeshData> share(MeshHandle handle) const;
+    // Local bounds in submesh order (one for a full mesh), until replacement or release.
+    std::span<const Bounds> rangeBounds(MeshHandle handle) const;
     std::shared_ptr<const TextureData> share(TextureHandle handle) const;
     const TextureData* texture(TextureHandle handle) const;
     const MaterialData* material(MaterialHandle handle) const;

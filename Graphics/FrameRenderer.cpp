@@ -63,6 +63,7 @@ uniform vec3 emissive;
 uniform vec4 materialParams;
 uniform int hasTexture;
 uniform int srgbTexture;
+uniform int surfaceFlags;
 uniform int maskMode;
 uniform float cutoff;
 uniform vec3 ambient;
@@ -111,7 +112,10 @@ void main() {
     if (hasTexture == 1) {
         vec4 t = texture(texture0, fragTexCoord);
         if (srgbTexture == 1) t.rgb = pow(t.rgb, vec3(2.2));
-        albedo *= t;
+        if ((surfaceFlags & 2) != 0)
+            albedo.a *= clamp((t.r - 0.5) / max(fwidth(t.r), 1e-5) + 0.5, 0.0, 1.0);
+        else
+            albedo *= t;
     }
     if (maskMode == 1 && albedo.a < cutoff) discard;
     if (idPass == 1) {
@@ -120,7 +124,7 @@ void main() {
     }
     vec3 n = normalize(fragNormal);
     if (!gl_FrontFacing) n = -n;
-    vec4 c = shade(Surface(fragPosition, n, fragTexCoord, albedo, emissive, materialParams, fragInstance));
+    vec4 c = (surfaceFlags & 1) != 0 ? vec4(albedo.rgb + emissive, albedo.a) : shade(Surface(fragPosition, n, fragTexCoord, albedo, emissive, materialParams, fragInstance));
     finalColor = vec4(pow(max(c.rgb, vec3(0.0)), vec3(1.0 / 2.2)), c.a);
 }
 )";
@@ -179,7 +183,7 @@ Result<::Shader> load(const char* vs, const std::string& fs, const std::string& 
 
 struct Program {
     ::Shader shader{};
-    int baseColor{}, emissive{}, materialParams{}, hasTexture{}, srgbTexture{}, maskMode{}, cutoff{}, ambient{},
+    int baseColor{}, emissive{}, materialParams{}, hasTexture{}, srgbTexture{}, surfaceFlags{}, maskMode{}, cutoff{}, ambient{},
         lightCount{}, lightVector{}, lightColor{}, lightSpot{}, idPass{};
     // Per-instance attributes: transform (4 slots), tint, params and pick id. -1 when unused.
     int transform{}, tint{}, params{}, id{};
@@ -194,6 +198,7 @@ struct Program {
         materialParams = at("materialParams");
         hasTexture = at("hasTexture");
         srgbTexture = at("srgbTexture");
+        surfaceFlags = at("surfaceFlags");
         maskMode = at("maskMode");
         cutoff = at("cutoff");
         ambient = at("ambient");
@@ -568,6 +573,8 @@ struct Renderer::Impl {
         }
         const int textured = texture ? 1 : 0;
         if (prog.hasTexture >= 0) SetShaderValue(s, prog.hasTexture, &textured, SHADER_UNIFORM_INT);
+        const int flags = (material.unlit ? 1 : 0) | (material.distanceField ? 2 : 0);
+        if (prog.surfaceFlags >= 0) SetShaderValue(s, prog.surfaceFlags, &flags, SHADER_UNIFORM_INT);
         if (prog.srgbTexture >= 0) SetShaderValue(s, prog.srgbTexture, &srgb, SHADER_UNIFORM_INT);
         material.doubleSided ? rlDisableBackfaceCulling() : rlEnableBackfaceCulling();
         data.resize(items.size() * instanceFloats);
@@ -621,7 +628,7 @@ struct Renderer::Impl {
                 const auto& item = frame.items[i];
                 if (!visible(item, view, ids)) continue;
                 const bool blended = i >= frame.blendedBegin;
-                const bool same = !group.empty() && !blended && !canvas && group.back()->materialIndex == item.materialIndex &&
+                const bool same = !group.empty() && (canvas || !blended) && group.back()->materialIndex == item.materialIndex &&
                                   group.back()->mesh == item.mesh && group.back()->meshVersion == item.meshVersion &&
                                   group.back()->first == item.first && group.back()->count == item.count;
                 if (!group.empty() && !same)
@@ -629,7 +636,7 @@ struct Renderer::Impl {
                 // Blended surfaces test depth but do not write it, after every opaque surface.
                 if (blended && !ids && !canvas) rlDisableDepthMask();
                 group.push_back(&item);
-                if (blended || canvas)
+                if (blended && !canvas)
                     if (auto error = flush()) return restore(error);
             }
             if (auto error = flush()) return restore(error);

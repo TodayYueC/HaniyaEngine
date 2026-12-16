@@ -148,6 +148,31 @@ void transactions() {
     CHECK(resources.check(MeshHandle{})->code == ErrorCode::InvalidId);
 }
 
+void versionBounds() {
+    Resources resources;
+    auto tx = resources.begin();
+    auto data = quad();
+    data.positions.push_back({50, 0, 0});  // Unreferenced outlier.
+    data.uvs.push_back({});
+    auto mesh = value(tx.mesh(data));
+    CHECK(resources.rangeBounds(mesh).empty());
+    CHECK(!tx.commit());
+    CHECK(resources.rangeBounds(mesh).size() == 1 && resources.rangeBounds(mesh)[0].high.x == 1);
+    data.indices[0] = 4;
+    data.submeshes = {{0, 3, 0}, {3, 3, 1}};
+    {
+        auto rollback = resources.begin();
+        CHECK(!rollback.replace(mesh, data));
+        CHECK(resources.rangeBounds(mesh)[0].high.x == 1);
+    }
+    CHECK(resources.rangeBounds(mesh)[0].high.x == 1);
+    auto change = resources.begin();
+    CHECK(!change.replace(mesh, data) && !change.commit());
+    auto ranges = resources.rangeBounds(mesh);
+    CHECK(ranges.size() == 2 && ranges[0].high.x == 50 && ranges[1].high.x == 1);
+    CHECK(!resources.release(mesh) && resources.rangeBounds(mesh).empty());
+}
+
 void budgets() {
     Limits limits;
     limits.bytes = bytes(quad()) * 2 + 10;
@@ -233,6 +258,7 @@ int main() {
         meshes();
         textures();
         transactions();
+        versionBounds();
         budgets();
         components();
         observers();

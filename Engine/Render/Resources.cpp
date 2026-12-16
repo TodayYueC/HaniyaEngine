@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <type_traits>
 
 namespace haniya::render {
 namespace {
@@ -10,6 +11,29 @@ bool finite(Color c) { return std::isfinite(c.r) && std::isfinite(c.g) && std::i
 bool unit(float v) { return std::isfinite(v) && v >= 0 && v <= 1; }
 Error invalid(std::string path, std::string message) { return Error{ErrorCode::InvalidValue, std::move(path), std::move(message)}; }
 std::string at(const char* field, std::size_t i) { return std::string("mesh.") + field + "[" + std::to_string(i) + "]"; }
+
+Bounds rangeBounds(const MeshData& mesh, std::uint32_t first, std::uint32_t count) {
+    Bounds b{};
+    // Validation guarantees a non-empty, in-bounds range.
+    b.low = b.high = mesh.positions[mesh.indices[first]];
+    for (std::size_t i = first + 1; i < std::size_t(first) + count; ++i) {
+        const auto& p = mesh.positions[mesh.indices[i]];
+        b.low = {std::min(b.low.x, p.x), std::min(b.low.y, p.y), std::min(b.low.z, p.z)};
+        b.high = {std::max(b.high.x, p.x), std::max(b.high.y, p.y), std::max(b.high.z, p.z)};
+    }
+    return b;
+}
+
+struct MeshVersion final : MeshData {
+    std::vector<Bounds> ranges;
+    explicit MeshVersion(MeshData mesh) : MeshData(std::move(mesh)) {
+        ranges.reserve(std::max<std::size_t>(1, submeshes.size()));
+        if (submeshes.empty())
+            ranges.push_back(rangeBounds(*this, 0, std::uint32_t(indices.size())));
+        for (const auto& part : submeshes)
+            ranges.push_back(rangeBounds(*this, part.first, part.count));
+    }
+};
 
 enum Kind { MeshKind, TextureKind, MaterialKind, ReplaceMeshKind };
 enum class State { Free, Pending, Live };
@@ -22,7 +46,8 @@ struct Store {
         std::uint64_t transaction{}, version{};
         std::size_t bytes{}, nextBytes{};
         std::string name;
-        std::shared_ptr<const T> data, next;  // next is a staged replacement.
+        using Stored = std::conditional_t<std::is_same_v<T, MeshData>, MeshVersion, T>;
+        std::shared_ptr<const Stored> data, next;  // next is a staged replacement.
         std::uint64_t nextTransaction{};
     };
     std::vector<Slot> slots;
@@ -71,7 +96,8 @@ std::size_t channels(PixelFormat format) noexcept { return format == PixelFormat
 
 std::size_t bytes(const MeshData& m) noexcept {
     return m.positions.size() * sizeof(Vec3) + m.normals.size() * sizeof(Vec3) + m.uvs.size() * sizeof(Vec2) +
-           m.colors.size() * sizeof(Color) + m.indices.size() * sizeof(std::uint32_t) + m.submeshes.size() * sizeof(Submesh);
+           m.colors.size() * sizeof(Color) + m.indices.size() * sizeof(std::uint32_t) + m.submeshes.size() * sizeof(Submesh) +
+           std::max<std::size_t>(1, m.submeshes.size()) * sizeof(Bounds);
 }
 
 Status validate(const MeshData& m) {
@@ -199,7 +225,7 @@ struct Resources::Impl {
         s.transaction = transaction;
         s.bytes = size;
         s.name = std::move(name);
-        s.data = std::make_shared<const T>(std::move(data));
+        s.data = std::make_shared<const typename Store<T>::Slot::Stored>(std::move(data));
         s.version = ++versions;
         bytes += size;
         ++pending;
@@ -308,7 +334,7 @@ Status Resources::Transaction::replace(MeshHandle handle, MeshData data) {
     const auto size = bytes(data);
     if (size > impl.limits.bytes - std::min(impl.limits.bytes, impl.bytes))
         return Error{ErrorCode::Exhausted, "mesh", "resource budget of " + std::to_string(impl.limits.bytes) + " bytes exceeded"};
-    s.next = std::make_shared<const MeshData>(std::move(data));
+    s.next = std::make_shared<const MeshVersion>(std::move(data));
     s.nextBytes = size;
     s.nextTransaction = id_;
     impl.bytes += size;
@@ -348,6 +374,12 @@ std::shared_ptr<const TextureData> Resources::share(TextureHandle h) const {
 std::shared_ptr<const MeshData> Resources::share(MeshHandle h) const {
     const auto* s = impl_->meshes.find(h);
     return s && s->state == State::Live ? s->data : nullptr;
+}
+
+std::span<const Bounds> Resources::rangeBounds(MeshHandle h) const {
+    const auto* s = impl_->meshes.find(h);
+    if (!s || s->state != State::Live) return {};
+    return s->data->ranges;
 }
 
 const MeshData* Resources::mesh(MeshHandle h) const { return live(impl_->meshes, h); }

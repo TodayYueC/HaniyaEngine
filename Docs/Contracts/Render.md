@@ -12,6 +12,8 @@
 
 `validate` 的错误路径指向具体元素，例如 `mesh.indices[7]: index 9 is outside 4 vertices`、`mesh.uvs: has 3 entries for 4 positions`。另有两个工具函数：`computeNormals` 按面积加权生成平滑法线，退化顶点取 +Y；`bounds` 计算包围盒。
 
+`Resources::rangeBounds(handle)` 为每个已提交网格版本缓存按索引范围计算的局部包围盒，顺序与子网格一致。没有子网格时只返回一个。未被索引引用的顶点不参与。缓存计入网格字节预算，提交替换前仍读取旧版本。替换或释放后原视图失效，旧 Frame 内的世界包围盒不变。
+
 **纹理**。`TextureData` 支持 RGBA8 和 R8，可设 sRGB 标记、过滤和环绕方式。宽高为 1–16384，像素字节数必须等于宽 × 高 × 通道数。
 
 **材质**。`MaterialData` 为金属度–粗糙度 PBR：

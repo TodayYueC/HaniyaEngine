@@ -26,21 +26,6 @@ Bounds transformBounds(const Bounds& local, const Affine& m) {
     return out;
 }
 
-Bounds rangeBounds(const MeshData& mesh, std::uint32_t first, std::uint32_t count) {
-    Bounds b{};
-    bool any = false;
-    for (std::uint32_t i = first; i < first + count; ++i) {
-        const auto& p = mesh.positions[mesh.indices[i]];
-        if (!any) {
-            b.low = b.high = p;
-            any = true;
-        }
-        b.low = {std::min(b.low.x, p.x), std::min(b.low.y, p.y), std::min(b.low.z, p.z)};
-        b.high = {std::max(b.high.x, p.x), std::max(b.high.y, p.y), std::max(b.high.z, p.z)};
-    }
-    return b;
-}
-
 bool slab(const Bounds& b, Vec3 o, Vec3 d, float far) {
     float t0 = 0, t1 = far;
     const float lo[3]{b.low.x, b.low.y, b.low.z}, hi[3]{b.high.x, b.high.y, b.high.z}, oo[3]{o.x, o.y, o.z}, dd[3]{d.x, d.y, d.z};
@@ -200,7 +185,12 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
 
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> materialIndex, meshIndex;
     std::vector<DrawItem> opaque, blended, canvas;
-    for (auto h : sorted("core.MeshInstance")) {
+    auto handles = sorted("core.MeshInstance");
+    const auto canvasType = world.typeNamed("core.Canvas");
+    const auto canvasCount = canvasType ? world.pool(*canvasType)->handles().size() : 0;
+    canvas.reserve(std::min(handles.size(), canvasCount));
+    opaque.reserve(handles.size() - std::min(handles.size(), canvasCount));
+    for (auto h : handles) {
         const auto& instance = *world.find<MeshInstance>(h);
         if (auto error = validate(instance, resources)) {
             frame->skipped.push_back({h, *error});
@@ -213,13 +203,13 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
         }
         auto data = resources.share(instance.mesh);
         const auto meshKey = std::pair{instance.mesh.slot, instance.mesh.generation};
-        auto [meshIt, newMesh] = meshIndex.emplace(meshKey, std::uint32_t(frame->meshes.size()));
+        auto [meshIt, newMesh] = meshIndex.try_emplace(meshKey, std::uint32_t(frame->meshes.size()));
         if (newMesh) frame->meshes.emplace_back(instance.mesh, resources.name(instance.mesh));
-        std::vector<Submesh> ranges = data->submeshes;
-        if (ranges.empty()) ranges.push_back({0, std::uint32_t(data->indices.size()), 0});
-        for (const auto& range : ranges) {
+        const auto bounds = resources.rangeBounds(instance.mesh);
+        for (std::size_t part = 0; part < bounds.size(); ++part) {
+            const auto range = data->submeshes.empty() ? Submesh{0, std::uint32_t(data->indices.size()), 0} : data->submeshes[part];
             const auto material = instance.materials[range.slot];
-            auto [it, inserted] = materialIndex.emplace(std::pair{material.slot, material.generation}, std::uint32_t(frame->materials.size()));
+            auto [it, inserted] = materialIndex.try_emplace(std::pair{material.slot, material.generation}, std::uint32_t(frame->materials.size()));
             if (inserted) {
                 const auto& materialData = *resources.material(material);
                 frame->materials.emplace_back(material, materialData);
@@ -254,7 +244,7 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
                 item.layer = c->layer;
                 item.order = c->order;
             }
-            item.bounds = transformBounds(rangeBounds(*data, range.first, range.count), *m);
+            item.bounds = transformBounds(bounds[part], *m);
             const bool blend = frame->materials[it->second].second.alpha == AlphaMode::Blend || instance.tint.a < 1;
             (item.canvas ? canvas : blend ? blended : opaque).push_back(std::move(item));
         }
@@ -279,11 +269,16 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
     std::stable_sort(canvas.begin(), canvas.end(), [](const DrawItem& a, const DrawItem& b) {
         return std::tuple{a.layer, a.order, a.entity.slot, a.slot} < std::tuple{b.layer, b.order, b.entity.slot, b.slot};
     });
-    frame->items = std::move(opaque);
-    frame->blendedBegin = std::uint32_t(frame->items.size());
-    for (auto& i : blended) frame->items.push_back(std::move(i));
-    frame->canvasBegin = std::uint32_t(frame->items.size());
-    for (auto& i : canvas) frame->items.push_back(std::move(i));
+    frame->blendedBegin = std::uint32_t(opaque.size());
+    frame->canvasBegin = std::uint32_t(opaque.size() + blended.size());
+    if (!frame->canvasBegin) {
+        frame->items = std::move(canvas);
+    } else {
+        frame->items = std::move(opaque);
+        frame->items.reserve(frame->items.size() + blended.size() + canvas.size());
+        for (auto& i : blended) frame->items.push_back(std::move(i));
+        for (auto& i : canvas) frame->items.push_back(std::move(i));
+    }
     for (std::uint32_t i = 0; i < frame->items.size(); ++i) {
         auto& item = frame->items[i];
         item.pick = item.pickable ? i + 1 : 0;
