@@ -137,6 +137,7 @@ if(BUILD_TESTING)
   # Stage 3 exit demo: two game projects run, replayed and queried; drawn when graphics tests are on.
   add_executable(Stage3DemoTests Tests/Stage3DemoTests.cpp)
   target_link_libraries(Stage3DemoTests PRIVATE haniya_gameapi haniya_framerender raylib)
+  target_compile_definitions(Stage3DemoTests PRIVATE HANIYA_DEMO_OPENGL=1)
   add_test(NAME Stage3Demo COMMAND Stage3DemoTests "${PROJECT_SOURCE_DIR}/Samples" $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)
   add_test(NAME Checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/Tests/Checks.py
     $<TARGET_FILE:haniya> $<$<BOOL:${HANIYA_GRAPHICS_TESTS}>:--graphics>)

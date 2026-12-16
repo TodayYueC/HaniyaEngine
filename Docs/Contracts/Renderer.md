@@ -85,7 +85,7 @@ G03 分步交付，本页记录已完成的部分，以及仍未完成的部分�
 
 - **镜面高光。** 标准材质带白色的介质镜面高光，所以纯蓝表面的红、绿分量不为零。
 - **光照公式。** R08 是纯 Lambert 加线性距离衰减，与上面的标准材质不同，同一场景的亮度会略有变化。
-- **着色语言。** 自定义材质从 GLSL 改为 Slang。示例项目的 `.glsl` 材质将在 Street 迁移时改写。
+- **着色语言。** 自定义材质从 GLSL 改为 Slang。项目在 `Shaders/` 中可同时放 `.glsl`（旧渲染器）和 `.slang`（新渲染器），两者的首行都可以写 `// params: a, b`。Street 的 `glow` 已有两种版本。
 - **后处理效果。** 尚未移植，`EffectSource` 与 `Options::effects` 在后处理步骤中重新提供。
 
 ## 测试
@@ -115,9 +115,18 @@ G03 分步交付，本页记录已完成的部分，以及仍未完成的部分�
 | `rejections` | 未 `prepare` 的帧返回 `StaleHandle`；颜色画进 ID 目标、ID 画进颜色目标、非渲染目标都返回 `InvalidValue`；空句柄返回 `StaleHandle` |
 | 编译失败 | `shade` 签名错误报告 `engine wrapper failed`；带引号的名称返回 `InvalidValue` |
 
+**示例游戏**
+
+`Stage3DemoVulkan` 与 `Stage3Demo` 使用同一份源码（`Tests/Stage3DemoTests.cpp`），通过编译开关选择后端。Vulkan 版不依赖 `HANIYA_GRAPHICS_TESTS`，总是离屏绘制；机器上没有 Vulkan 1.3 GPU 时跳过。项目文件与脚本都不改，Street 与 Transit 在新渲染器上同样满足 R08 的断言：
+
+- Street 的信号灯换用 `glow` 后明显更亮；
+- 只有标准材质时报告 `shader.glow` 回退；
+- GPU ID 与 CPU 拾取一致；
+- Transit 是纯画布场景，开关 3D 得到逐字节相同的图像，列车的橙色画在车站之上。
+
 ## 验收记录（G03 第一步）
 
-两块 GPU 全部用例通过，校验层与同步校验均为零错误、零警告。
+两块 GPU 全部用例通过，校验层与同步校验均为零错误、零警告。`Stage3DemoVulkan` 在 RTX 4070 SUPER 上通过，校验同样为零。
 
 - **拾取一致性。** 235 个命中像素与 4045 个空像素和 CPU 结果一致。
 - **1 万实例。** 只合成 1 次绘制。Debug 构建、开启校验时，从录制到 GPU 完成的最好成绩为：
@@ -137,7 +146,6 @@ G03 分步交付，本页记录已完成的部分，以及仍未完成的部分�
 - 分簇光照与级联阴影。
 - 后处理与效果。
 - 2D 批处理与文字。
-- Street、Transit、Stage3Demo 在新后端上通过。
 
 ## 已知限制
 
