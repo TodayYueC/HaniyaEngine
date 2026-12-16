@@ -1,6 +1,8 @@
 # HaniyaEngine 交接 · 2026-12-17
 
-main，渲染与演示代码截至 `11d003c`。覆盖范围见 [Progress](Progress.md)。[G05-F](StageG.md) 未切默认，仍需异机硬件证据。
+main，阶段 4 从 `b00caf3` 开始。按本轮计划将无设备 C02 的前置改为 C01、G04-D6。G05-F 未切默认，异机验收独立保留。
+
+4.1 复用 stash 中的统一输出和校验，拆出 Engine/Content 与 Engine/Import。复用固定版本 cgltf、stb_image、dr_wav。独立命令 [contentc](Assets.md) 在 build-c4/Release。双后端关闭，Windows Release 首轮 53/53。下一步 P01 内容图与原生算子，生成与导入共用 content::Output。旧 v1 路径暂未改动。
 
 本机 Windows，Vulkan 0 为 RTX 4070 SUPER，1 为 Intel UHD 770。GL 实测 RTX，不能替代 Intel GL。Debian 是 WSL 1。双后端 Release 在 build-doc-audit，Bistro 用其 scene 目录，Python 设置 PYTHONPATH=build-doc-audit/g04-py。保留 g04-full、g04-pack、niagara、g04-measurements.zip。不要用 bistro 的 AVIF 试验数据。其他机器的 build-gp6 等只见于报告。
 
@@ -12,4 +14,4 @@ G05-F 下一步核对硬件。Windows 为临时副本指定低功耗 GPU 仍返�
 
 异机运行 Tools/StageGHardware.py 串行测量。先确认活动桌面 GL 与 Vulkan 适配器一致。每台保留 hardware.json 和原始目录。达标后按 G05-F 单独提交默认值与迁移说明。离线反例测试见 Tests/StageGHardwareTests.py 和 Tests/RenderPairEvidence.py。
 
-接手时 AGENTS.md 已修改，保留用户改动。C02 在 stash@{0}，含未跟踪 Engine/Import，阶段 G 验收后用 git stash show -u 核对再迁入。不得把构建产物、外部资产或这两项带入 G 提交。
+接手时 AGENTS.md 已修改，保留用户改动。stash@{0} 保留作 C02 历史对照，已选择性迁入，不再整体 apply。未采用其中的自写 PNG、glTF、WAV 解码器和私有 JSON 接口搬迁。

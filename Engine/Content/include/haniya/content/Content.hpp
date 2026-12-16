@@ -1,0 +1,157 @@
+#pragma once
+// Normalized, device-free content (C02). Importers and generators write the same types through
+// the same Output, so both pass the same validation before anything reaches a device.
+#include <haniya/base/Math.hpp>
+#include <haniya/render/Resources.hpp>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace haniya::content {
+using base::Error;
+using base::ErrorCode;
+using render::Status;
+template<class T> using Result = base::Result<T>;
+
+// How a texture's values are meant: color is sRGB-encoded; data and normal are linear and are
+// never color-converted.
+enum class Usage { Color, Data, Normal };
+std::string_view usageName(Usage) noexcept;
+
+struct ImageAsset {
+    bool operator==(const ImageAsset&) const = default;
+    render::TextureData texture;   // Always RGBA8 rows from the top.
+    Usage usage = Usage::Color;
+    std::string sourceFormat;      // "rgba8", "rgb16", "palette8", "gray1", ...
+    std::uint32_t sourceChannels{};
+    std::uint32_t bitDepth{};
+    bool alpha{};                  // Some pixel is not fully opaque.
+};
+
+// One texture a material uses, with the channels it reads. Roles: baseColor, normal,
+// metallicRoughness (G roughness, B metallic), occlusion (R), emissive.
+struct TextureSlot {
+    bool operator==(const TextureSlot&) const = default;
+    std::string role;
+    std::uint32_t image{};
+    Usage usage = Usage::Color;
+    std::string channels;          // "rgba", "rgb", "g:roughness b:metallic", "r"
+    std::uint32_t uvSet{};
+};
+
+struct MaterialAsset {
+    bool operator==(const MaterialAsset&) const = default;
+    std::string key, name;
+    render::MaterialData data;     // Handles stay empty; textures are named by slot.
+    std::vector<TextureSlot> textures;
+};
+
+// One drawable part. A glTF mesh maps to a part per primitive. The first retains
+// the C01 mesh key, later parts append "/primitive/<index>".
+struct MeshAsset {
+    bool operator==(const MeshAsset&) const = default;
+    std::string key, name;
+    render::MeshData data;
+    std::vector<std::uint32_t> materials;  // Material index per submesh slot.
+};
+
+// Nodes keep their source hierarchy: parents come before children and siblings keep their
+// source order. `local` is relative to the parent; roots are relative to the model.
+struct NodeAsset {
+    bool operator==(const NodeAsset&) const = default;
+    std::string key, name;
+    std::int32_t parent = -1;
+    base::Affine local;
+    std::vector<std::uint32_t> meshes;   // Parts of the node's source mesh, in order.
+    bool mirrored{};               // Negative determinant of the accumulated transform.
+};
+
+// What normalization did, so a reader can tell source units from engine units.
+struct ModelFacts {
+    bool operator==(const ModelFacts&) const = default;
+    std::string units = "meter";   // Source unit before `scale`.
+    float scale = 1;               // Applied to root transforms.
+    std::string up = "+Y", front = "+Z";  // Source axes; the engine is +Y up, -Z forward.
+    std::string axisConversion = "none";
+    std::string origin = "source"; // "source", "center" or "bottom"
+    base::Vec3 offset{};           // Added to root translations to place the origin.
+    render::Bounds bounds{};       // Of all meshes in model space, after scale and offset.
+};
+
+struct ModelAsset {
+    bool operator==(const ModelAsset&) const = default;
+    std::vector<NodeAsset> nodes;
+    std::vector<MeshAsset> meshes;
+    std::vector<MaterialAsset> materials;
+    std::vector<ImageAsset> images;
+    ModelFacts facts;
+};
+
+struct SoundAsset {
+    bool operator==(const SoundAsset&) const = default;
+    std::uint32_t sampleRate{}, channels{};
+    std::uint64_t frames{};
+    double seconds{};
+    std::string sourceFormat;      // "pcm16", "pcm24", "float32", ...
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> loop;  // First and last frame.
+    std::vector<float> samples;    // Interleaved, in [-1, 1].
+};
+
+// A degradation that was allowed: what was dropped or reduced, and where.
+struct Loss {
+    std::string where;
+    std::string what;
+    bool operator==(const Loss&) const = default;
+};
+
+Status validate(const ImageAsset&);
+Status validate(const ModelAsset&);
+Status validate(const SoundAsset&);
+
+// The one way importers and generators hand content on. Each call carries a key unique in the
+// source (the subresource key, or the generator's own name).
+class Output {
+public:
+    virtual ~Output() = default;
+    virtual Status image(std::string key, ImageAsset) = 0;
+    virtual Status model(std::string key, ModelAsset) = 0;
+    virtual Status sound(std::string key, SoundAsset) = 0;
+    virtual void loss(Loss) = 0;
+    virtual void dependency(std::string path) = 0;
+};
+
+// Validates every asset before keeping it. Duplicate keys are schedule.conflict.
+class Collector final : public Output {
+public:
+    Status image(std::string key, ImageAsset) override;
+    Status model(std::string key, ModelAsset) override;
+    Status sound(std::string key, SoundAsset) override;
+    void loss(Loss) override;
+    void dependency(std::string path) override;
+
+    std::map<std::string, ImageAsset> images;
+    std::map<std::string, ModelAsset> models;
+    std::map<std::string, SoundAsset> sounds;
+    std::vector<Loss> losses;
+    std::vector<std::string> dependencies;  // Sorted, unique, root-relative.
+
+private:
+    Status claim(const std::string& key);
+};
+
+// Derive world bounds, mirrored flags and the origin from an unscaled hierarchy.
+Status normalize(ModelAsset&, float scale = 1, std::string_view origin = "source");
+
+// Places a model in render resources: images, materials, meshes, in that order, in the caller's
+// transaction. Material slots other than baseColor and normal are not representable there.
+struct Uploaded {
+    std::vector<render::TextureHandle> textures;
+    std::vector<render::MaterialHandle> materials;
+    std::vector<render::MeshHandle> meshes;
+};
+Result<Uploaded> upload(const ModelAsset&, render::Resources::Transaction&);
+
+}

@@ -1,5 +1,23 @@
 # 资产支持范围与生产流程
 
+## 阶段 4 · 无设备规范化导入
+
+在开启 Tools 的非基础构建中执行以下命令。工具只读源目录，每次输出一个 JSON 文档，出错时返回非零退出码和结构化的 code、path、message。
+
+```powershell
+build-c4/Release/contentc.exe Samples Models/fox.glb scale=2 origin=bottom
+build-c4/Release/contentc.exe Samples Art/pip.png usage=color strict=true
+build-c4/Release/contentc.exe Samples Sounds/spark.wav
+```
+
+命令自动读取相邻的 `.meta`，参数优先于同名设置。scale 为正数，origin 为 source、center 或 bottom，usage 为 color、normal 或 data。strict=true 拒绝有损归一化。C++ 调用者通过 [importFile](../Engine/Import/include/haniya/import/Import.hpp) 传入已解析的设置。导入器与生成器都向 [content::Output](../Engine/Content/include/haniya/content/Content.hpp) 提交，Collector 检查重复键、层级、几何、纹理绑定与音频范围。upload 仅填充调用者的资源事务，节点层级仍由内容模型保存。
+
+- PNG 以顶行优先 RGBA8 保存，颜色纹理按 sRGB 解释，法线和数据使用线性值。记录源通道、位深与实际透明度。16 位降为 8 位时报告损失。
+- WAV 支持整数 PCM 8/16/24/32 和浮点 32，保留采样率、交错声道、帧数、时长与单个正向循环。样本须在 [-1,1]。
+- 静态三角形 glTF 2.0 / GLB 复用 C01 子资源键与 URI 检查。支持 GLB 内嵌 BIN、外部本地缓冲区和 PNG 图片，拒绝 data URI、稀疏访问器、蒙皮与动画。按活动场景保留父子关系，共享网格按图元拆分。缩放与原点偏移只施加到根节点。记录轴向、镜像与模型空间边界。除基色和法线外的材质纹理通道保留绑定信息并报告当前渲染限制。
+
+以上描述的是 C02 工具与库。旧工程的加载和发行路径仍沿用下述 v1 接口。
+
 ## 0.1 开发预览
 
 先用 `haniya describe` 查看当前二进制公布的格式，再用 `haniya assets Samples/Valley.json` 检查实际引用。扩展名来自 [Formats.hpp](../Engine/Formats.hpp)。文件通过检查，只能证明当前导入路径接受它。依赖关系由[资产依赖契约](Contracts/Assets.md)统一给出：`haniya assets` 的 `dependencies` 项与基础构建中的 `haniya_assets list` 无需图形设备即可列出全部引用、引用方字段和错误，模板复制与打包使用同一结果。引用路径须与磁盘拼写逐字一致，大小写不同也会报错。

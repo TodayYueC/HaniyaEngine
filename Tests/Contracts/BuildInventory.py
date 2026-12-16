@@ -101,8 +101,8 @@ def snapshot(build, config):
     required = set("haniya_base haniya_assets haniya_assets_cli haniya_render haniya_world haniya_systems".split())
     if not base:
         expected.update(COMMON.split())
-        expected.update({"Glb", "Obj"})
-        required.update({"haniya_decode", "haniya_codecs"})
+        expected.update({"Glb", "Obj", "Content"})
+        required.update({"haniya_decode", "haniya_codecs", "haniya_import", "haniya_content"})
         required.update("haniya_core haniya_gameapi haniya_document haniya_v1next".split())
         if not gl:
             expected.add("NoOpenGL")
@@ -111,7 +111,10 @@ def snapshot(build, config):
         expected.update(set(LEGACY["operations"].split()) - {"Feedback", "Script"})
         required.update({"haniya_operations", "haniya"})
     if tools:
-        required.add("assetpack")
+        required.update({"assetpack", "contentc"})
+        expected.add("ContentCommand")
+        require("content compiler", {"haniya_import", "haniya_content", "haniya_assets", "haniya_codecs"},
+                targets.get("contentc", {}).get("linkClosure", []))
         expected.update({"AssetPack", "Audio", "Models", "Textures", "Script"})
         require("install components", {"Tools"}, components)
         if not editor:
@@ -166,7 +169,7 @@ def snapshot(build, config):
         if any("assetpack" in targets.get("player", {}).get(key, [])
                for key in ("linkClosure", "MANUALLY_ADDED_DEPENDENCIES")):
             raise ValueError("player depends on the packer")
-        forbidden = {"haniya_editor", "haniya_operations", "haniya_imgui", "haniya_slang", "haniya_shaders",
+        forbidden = {"haniya_import", "contentc", "haniya_editor", "haniya_operations", "haniya_imgui", "haniya_slang", "haniya_shaders",
                      "haniya_material_compiler", "BakeShaders"}
         if forbidden.intersection(targets.get("player", {}).get("linkClosure", [])):
             raise ValueError("player links an authoring or shader development library")

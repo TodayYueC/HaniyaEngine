@@ -28,7 +28,7 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
 * [stb](https://github.com/nothings/stb/tree/f0569113c93ad095470c54bf34a17b36646bbbb5):
   stb_image and stb_vorbis, MIT option, Sean Barrett and contributors.
 * [dr_libs](https://github.com/mackron/dr_libs/tree/dfbebc36e7a17a0f9511798c1bd77d96f0e74413):
-  dr_mp3 and dr_flac, MIT-0 option, David Reid and contributors.
+  dr_mp3, dr_flac and dr_wav, MIT-0 option, David Reid and contributors.
   The three independent CPU decoder archives are pinned in `cmake/Decoders.cmake`.
   Their licenses are installed individually with Tools and appended to the
   existing v1 desktop notice file for compatibility with older ZIP readers.

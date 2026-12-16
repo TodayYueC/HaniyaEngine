@@ -45,11 +45,13 @@ using MaterialHandle = Handle<struct MaterialTag>;
 // A contiguous index range drawn with one material slot of the instance.
 struct Submesh {
     std::uint32_t first = 0, count = 0, slot = 0;
+    bool operator==(const Submesh&) const = default;
 };
 
 // Indexed triangles. Optional attributes are empty or have one entry per position.
 // Counter-clockwise triangles face outwards; +Y is up, -Z is forward.
 struct MeshData {
+    bool operator==(const MeshData&) const = default;
     std::vector<Vec3> positions, normals;
     std::vector<Vec2> uvs;
     std::vector<Color> colors;
@@ -59,12 +61,14 @@ struct MeshData {
 
 struct Bounds {
     Vec3 low, high;
+    bool operator==(const Bounds&) const = default;
 };
 
 enum class PixelFormat { RGBA8, R8 };
 enum class Filter { Linear, Nearest };
 enum class Wrap { Repeat, Clamp };
 struct TextureData {
+    bool operator==(const TextureData&) const = default;
     std::uint32_t width{}, height{};
     PixelFormat format = PixelFormat::RGBA8;
     bool srgb = true;  // Color textures are sRGB; data textures such as normals are linear.
@@ -73,6 +77,7 @@ struct TextureData {
     std::vector<std::uint8_t> pixels;  // Rows from the top, tightly packed.
     // Optional hint only. The full snapshot remains authoritative for other devices and replay.
     struct AtlasAppend {
+        bool operator==(const AtlasAppend&) const = default;
         TextureHandle previous;
         std::uint32_t x0{}, y0{}, x1{}, y1{};  // half-open, top-left origin
     } append{};
@@ -86,6 +91,7 @@ std::size_t mipBytes(std::uint32_t width, std::uint32_t height);
 enum class AlphaMode { Opaque, Mask, Blend };
 // Metallic-roughness PBR parameters. Instances hold only differences (tint, slot overrides).
 struct MaterialData {
+    bool operator==(const MaterialData&) const = default;
     Color baseColor;
     TextureHandle baseTexture;
     float metallic = 0, roughness = 1;

@@ -4,6 +4,8 @@
 
 ## 重构起点与本地验证
 
+- **阶段 4 · C02**。按计划独立推进无设备导入，保留 G05-F 异机验收。统一内容输出、PNG、静态层级 glTF/GLB、WAV 和 [contentc](Assets.md) 已落地。Windows Release 双关 build-c4 53/53，安装后 NoOpenGL 检查 3 个程序、44 个映射。测试覆盖 21 个仓库样例、外部依赖与错误定位、严格模式、共享网格与镜像层级、导入和程序化构造逐字段比较。
+
 - **阶段 G · 仍待异机验收**。截至 `11d003c`，Windows UHD 770 和 RTX 4070 SUPER 共 130,734 帧、24 轮全功能预算通过。分离法线流后 UHD 的 S2 全功能 GPU P50 从 18.34 降至 15.26 ms。RTX 共同画质 12 个采样点颜色、ID、来源零错配。见[最终测量和硬件复现](Contracts/RenderBenchmark.md)。
 - **退出与回退**。[固定巡游](StageG.md)完成改灯、站名修改、Slang 第 2 行错误定位、保留最后有效画面、修复、保存、重开与独立包回放。Windows 两套独立 Valley 包按 GL → Vulkan → GL 均在第 293 tick 获胜。Windows 77/77、73/73，[Native 12/12](https://github.com/TodayYueC/HaniyaEngine/actions/runs/49787922795)，其中 Ubuntu llvmpipe 已运行独立包。Intel GL、AMD S2 复选和原生 Linux 硬件仍未证实，保留现有默认值。
 

@@ -9,12 +9,18 @@ systems = root/"Engine/Systems"
 gameapi = root/"Engine/GameAPI"
 render = root/"Engine/Render"
 assets = root/"Engine/Assets"
+content = root/"Engine/Content"
+importers = root/"Engine/Import"
 platform = root/"Engine/Platform"
 gpu = root/"Engine/Gpu"
 renderer = root/"Engine/Renderer"
 text = root/"Engine/Text"
 # target -> (module directory, public include directory, allowed link targets, readable public headers)
 modules = {
+    "haniya_content": ("Content", content, content/"include", {"haniya_render"},
+                       [content/"include", render/"include", world/"include", base/"include"]),
+    "haniya_import": ("Import", importers, importers/"include", {"haniya_assets", "haniya_content", "haniya_codecs"},
+                      [importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
     "haniya_base": ("Base", base, base/"include", set(), [base/"include"]),
     "haniya_world": ("World", world, world/"include", {"haniya_base"}, [world/"include", base/"include"]),
     "haniya_systems": ("Systems", systems, systems/"include", {"haniya_world"},
@@ -42,6 +48,7 @@ modules = {
 fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include")}
 # Third-party headers a module may include, by label. Public headers never include them.
 external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
+            "Import": {"stb_image.h", "dr_wav.h", "cgltf.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
             "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftmodapi.h", "hb.h"},
             "Gpu": {"dlfcn.h", "volk.h", "vk_mem_alloc.h", "SDL3/SDL_vulkan.h", "slang.h", "slang-com-ptr.h", "tracy/Tracy.hpp"}}
@@ -137,6 +144,9 @@ if __name__ == "__main__":
     rejects(check_target, "target_link_libraries(haniya_assets PRIVATE raylib)")
     rejects(check_target, "target_link_libraries(haniya_assets PRIVATE nlohmann_json::nlohmann_json)")
     rejects(check_target, "target_link_libraries(haniya_assets PUBLIC haniya_world)")
+    rejects(check_target, "target_link_libraries(haniya_content PRIVATE haniya_import)")
+    rejects(check_target, "target_link_libraries(haniya_import PRIVATE haniya_gpu)")
+    rejects(check_headers, importers/"include"/"Public.hpp", "#include <cgltf.h>")
     rejects(check_headers,assets/"Importers.cpp",'#include <nlohmann/json.hpp>')
     rejects(check_headers,assets/"Dependencies.cpp",'#include "Engine/AssetPath.hpp"')
     # The RHI and platform layer hide Vulkan, SDL and Slang and never reach the world or raylib.
