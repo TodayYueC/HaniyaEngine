@@ -20,6 +20,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <fstream>
+#include <iomanip>
 #include <memory>
 #include <set>
 
@@ -1097,7 +1099,7 @@ void rejections(Gpu& gpu) {
 }
 
 // Not asserted: frame cost for 10 000 instances that share or differ in params.
-void throughput(Gpu& gpu) {
+void throughput(Gpu& gpu, std::ostream* samples = nullptr) {
     gpu.fresh();
     Scene s;
     const auto m = s.flat({1, 0, 0, 1}, "red", "");
@@ -1114,12 +1116,28 @@ void throughput(Gpu& gpu) {
         gpu.prepare(*frame);
         rr::Stats stats;
         double best = 1e9;
-        for (int run = 0; run < 5; ++run) {
-            const auto start = std::chrono::steady_clock::now();
+        using Clock = std::chrono::steady_clock;
+        auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+        for (int run = samples ? -20 : 0; run < (samples ? 200 : 5); ++run) {
+            const auto start = Clock::now();
             auto list = gpu.device.commands();
             stats = value(gpu.renderer->draw(*frame, list, gpu.color));
-            gputest::ok(gpu.device.wait(gputest::ok(gpu.device.submit(std::move(list)))));
-            best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+            const auto recorded = Clock::now();
+            const auto ticket = gputest::ok(gpu.device.submit(std::move(list)));
+            const auto submitted = Clock::now();
+            gputest::ok(gpu.device.wait(ticket));
+            const auto done = Clock::now();
+            if (run < 0)
+                continue;
+            best = std::min(best, ms(done - start));
+            if (samples) {
+                const auto& adapter = gpu.device.adapter();
+                *samples << adapter.index << ',' << std::quoted(adapter.name, '"', '"') << ','
+                         << (variant ? "distinct" : "shared") << ',' << run << ',' << stats.instances << ','
+                         << stats.drawCalls << ',' << stats.uploadedInstances << ',' << ms(recorded - start) << ','
+                         << ms(submitted - recorded) << ',' << ms(done - submitted) << ',' << ms(done - start) << ','
+                         << value(gpu.device.gpuTime(ticket)) << '\n';
+            }
         }
         std::cout << "  " << (variant ? "distinct params" : "shared params") << ": " << stats.drawCalls << " draw calls, "
                   << stats.instances << " instances, best " << best << " ms\n";
@@ -1155,7 +1173,16 @@ void release(Gpu& gpu) {
 
 int main(int argc, char** argv) try {
     bool requireValidation = argc > 1 && std::string(argv[1]) == "--require-validation";
-    auto created = Instance::create(testInstance());
+    const bool benchmark = argc == 3 && std::string(argv[1]) == "--benchmark";
+    CHECK(argc == 1 || (requireValidation && argc == 2) || benchmark);
+    std::ofstream samples;
+    if (benchmark) {
+        samples.exceptions(std::ios::badbit | std::ios::failbit);
+        samples.open(argv[2]);
+        samples << "adapter,name,variant,frame,instances,draws,uploaded,record_ms,submit_ms,wait_ms,total_ms,gpu_ms\n"
+                << std::setprecision(12);
+    }
+    auto created = Instance::create(testInstance(!benchmark));
     if (auto* error = std::get_if<Error>(&created)) {
         if (error->code == ErrorCode::GpuUnavailable && !requireValidation) {
             std::cout << "SKIP: " << error->message << "\n";
@@ -1172,7 +1199,18 @@ int main(int argc, char** argv) try {
         if (!a.usable())
             continue;
         std::cout << "adapter " << a.index << ": " << a.name << "\n";
-        auto device = value(instance->createDevice(a.index));
+        DeviceOptions options;
+        options.adapter = a.index;
+        options.timing = benchmark;
+        auto device = value(instance->createDevice(options));
+        if (benchmark) {
+            auto materials = value(rr::Materials::create(*compiler));
+            Gpu gpu(*device, *materials);
+            throughput(gpu, &samples);
+            gputest::ok(device->waitIdle());
+            ++tested;
+            continue;
+        }
         renderGraph(*device);
         auto materials = value(rr::Materials::create(*compiler));
         ok(materials->compile({"unlit", "float4 shade(Surface s) { return s.albedo; }", {}}));
@@ -1201,6 +1239,8 @@ int main(int argc, char** argv) try {
         gputest::ok(device->waitIdle());
         ++tested;
     }
+    if (benchmark)
+        samples.close();
     CHECK(tested > 0);
     requireClean(*instance);
     std::cout << "renderer: " << tested << " adapter(s) passed\n";

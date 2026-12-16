@@ -4,8 +4,9 @@
 
 ## 重构起点与本地验证
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，G01、G02、G03 已完成，下一步 G04。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
+按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，G01、G02、G03 已完成，G04 已开始。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
+- **G04 进行中** [测量说明](Contracts/RenderBenchmark.md)。Windows 双 GPU 已完成 3 轮常驻实例预实验，保留 2400 帧原始样本。S1–S4 与 OpenGL 对照未测。
 - **G03 已通过 Windows 本地验证** [渲染器](Contracts/Renderer.md)、[文字](Contracts/Text.md)：
   - **新模块。** `haniya_renderer` 用 `haniya_gpu` 绘制 `Frame`，包括：
     - 顶点拉取，一个管线可画任何网格；
