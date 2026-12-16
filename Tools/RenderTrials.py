@@ -30,15 +30,17 @@ def provenance(args):
                 platform=platform.platform(), machine=platform.node(), config=args.exe.parent.name,
                 executable=digest(args.exe), inputs={p.name: digest(p) for p in inputs},
                 workload="fixed" if args.fixed else "wall-clock S1; fixed S2-S4",
-                seed="deterministic", backends=args.backends, scenes=args.scenes, repeats=args.repeats)
+                seed="deterministic", backends=args.backends, scenes=args.scenes, repeats=args.repeats,
+                extraction="full" if args.full_extraction else "incremental")
 
 
-def collect(exe, scene, root, backend, kind, repeat, fixed=False):
+def collect(exe, scene, root, backend, kind, repeat, fixed=False, full_extraction=False):
     path = root / f"S{kind}-{backend}-{repeat}.csv"
     frames = 0 if kind == 1 and not fixed else 120
     start = time.perf_counter()
     with path.with_suffix(".log").open("w", encoding="utf-8") as log:
-        with psutil.Popen([str(exe.resolve()), backend, str(kind), str(scene), str(path), str(frames)],
+        options = ["--full-extraction"] if full_extraction else []
+        with psutil.Popen([str(exe.resolve()), backend, str(kind), str(scene), str(path), str(frames), *options],
                           stdout=log, stderr=subprocess.STDOUT) as child:
             peak = 0
             while child.poll() is None:
@@ -72,6 +74,7 @@ if __name__ == "__main__":
     parser.add_argument("--scenes", nargs="+", type=int, default=[1, 2, 3, 4])
     parser.add_argument("--fixed", action="store_true", help="120 fixed phases including S1; not a wall-clock run")
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--full-extraction", action="store_true", help="Run the original snapshot extraction path")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("repeats must be positive")
@@ -81,4 +84,4 @@ if __name__ == "__main__":
     for kind in args.scenes:
         for backend in args.backends:
             for repeat in range(1, args.repeats + 1):
-                collect(args.exe, args.scene, args.output, backend, kind, repeat, args.fixed)
+                collect(args.exe, args.scene, args.output, backend, kind, repeat, args.fixed, args.full_extraction)

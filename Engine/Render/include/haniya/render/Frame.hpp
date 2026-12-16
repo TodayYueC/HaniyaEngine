@@ -46,6 +46,7 @@ struct DrawItem {
     bool canvas = false;
     std::int32_t layer{}, order{};
     Bounds bounds;  // World space.
+    std::uint32_t part{};  // Submesh ordinal; multiple ranges may share a material slot.
 };
 
 // Items [begin, end) share mesh, version, range and material and can be drawn instanced.
@@ -108,6 +109,18 @@ struct ExtractionStats {
 // Resets stats on entry. Without stats, extraction does not read the clock.
 Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& resources, std::uint64_t frame,
                                              ExtractionStats* stats = nullptr);
+
+// One per publishing stream. Owns the last immutable snapshot, never pointers into the World.
+// Recheck membership on structural changes, invalidate on resource publication.
+class FrameExtractor {
+public:
+    Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& resources, std::uint64_t frame,
+                                                ExtractionStats* stats = nullptr);
+private:
+    std::shared_ptr<const Frame> previous_;
+    std::size_t instances_{};
+    std::uint64_t revision_{};
+};
 
 // Whether a hit from an older frame still names the same object now. A destroyed entity, a
 // reused slot, a removed instance or a replaced mesh returns frame.expired.

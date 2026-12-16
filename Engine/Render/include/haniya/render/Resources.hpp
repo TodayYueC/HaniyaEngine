@@ -181,6 +181,8 @@ public:
     Status release(MaterialHandle handle);
     Status release(TextureHandle handle);  // Refused while a live material uses it.
     Stats stats() const;
+    // Process-local cache stamp. Unique across stores, changes only on publication or release.
+    std::uint64_t revision() const noexcept;
     const Limits& limits() const noexcept;
 
 private:

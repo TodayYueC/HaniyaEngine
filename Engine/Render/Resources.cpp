@@ -1,11 +1,17 @@
 #include <haniya/render/Resources.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <optional>
 #include <type_traits>
 
 namespace haniya::render {
 namespace {
+std::uint64_t nextRevision() {
+    static std::atomic<std::uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 bool finite(Vec2 v) { return std::isfinite(v.x) && std::isfinite(v.y); }
 bool finite(Color c) { return std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::isfinite(c.a); }
 bool unit(float v) { return std::isfinite(v) && v >= 0 && v <= 1; }
@@ -194,6 +200,7 @@ Status computeNormals(MeshData& m) {
 }
 
 struct Resources::Impl {
+    std::uint64_t revision = nextRevision();
     Limits limits;
     Store<MeshData> meshes;
     Store<TextureData> textures;
@@ -268,6 +275,7 @@ struct Resources::Impl {
 
 Resources::Resources(Limits limits) : impl_(std::make_unique<Impl>()) { impl_->limits = limits; }
 Resources::~Resources() = default;
+std::uint64_t Resources::revision() const noexcept { return impl_->revision; }
 const Limits& Resources::limits() const noexcept { return impl_->limits; }
 
 Resources::Transaction::Transaction(Resources& owner) : owner_(&owner), id_(++owner.impl_->transactions) {}
@@ -345,6 +353,7 @@ Status Resources::Transaction::replace(MeshHandle handle, MeshData data) {
 Status Resources::Transaction::commit() {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     for (auto [kind, slot] : created_) owner_->impl_->finish(kind, slot, true, id_);
+    if (!created_.empty()) owner_->impl_->revision = nextRevision();
     created_.clear();
     owner_ = nullptr;
     return {};
@@ -414,12 +423,14 @@ Status Resources::release(MeshHandle h) {
     auto& s = impl_->meshes.slots[h.slot];
     impl_->bytes -= s.bytes + s.nextBytes;
     impl_->meshes.drop(h.slot);
+    impl_->revision = nextRevision();
     return {};
 }
 Status Resources::release(MaterialHandle h) {
     if (auto error = check(h)) return error;
     impl_->bytes -= impl_->materials.slots[h.slot].bytes;
     impl_->materials.drop(h.slot);
+    impl_->revision = nextRevision();
     return {};
 }
 Status Resources::release(TextureHandle h) {
@@ -429,6 +440,7 @@ Status Resources::release(TextureHandle h) {
             return Error{ErrorCode::Conflict, "texture", "texture is used by material " + (s.name.empty() ? std::string("(unnamed)") : s.name)};
     impl_->bytes -= impl_->textures.slots[h.slot].bytes;
     impl_->textures.drop(h.slot);
+    impl_->revision = nextRevision();
     return {};
 }
 

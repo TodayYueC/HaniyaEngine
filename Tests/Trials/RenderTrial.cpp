@@ -324,7 +324,8 @@ struct Scene {
     }
 };
 
-void run(Backend &backend, int kind, const Path &path, const Path &output, int frames, Clock::time_point start, bool profile) {
+void run(Backend &backend, int kind, const Path &path, const Path &output, int frames, Clock::time_point start,
+         bool profile, bool fullExtraction) {
     auto &cache = backend.cache();
     std::ofstream csv;
     csv.exceptions(std::ios::badbit | std::ios::failbit);
@@ -340,6 +341,7 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
     }
     auto ready = Clock::now();
     Scene scene(kind, path);
+    r::FrameExtractor extractor;
     auto loaded = Clock::now();
     std::cout << "backend_ms=" << ms(ready - start) << " scene_ms=" << ms(loaded - ready) << std::endl;
     auto tour = loaded;
@@ -361,7 +363,9 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
             scene.reload();
         auto c = Clock::now();
         r::ExtractionStats extraction;
-        auto frame = take(r::extract(scene.world, scene.resources, std::uint64_t(i + 6), &extraction));
+        const auto number = std::uint64_t(i + 6);
+        auto frame = take(fullExtraction ? r::extract(scene.world, scene.resources, number, &extraction)
+                                         : extractor.extract(scene.world, scene.resources, number, &extraction));
         if (!frame->skipped.empty() || frame->items.empty())
             throw std::runtime_error("incomplete frame");
         auto d = Clock::now();
@@ -404,8 +408,9 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
 int main(int argc, char **argv) try {
     const bool stages = argc == 7 && std::string(argv[6]) == "--stages";
     const bool reference = argc == 7 && std::string(argv[6]) == "--reference";
-    if (argc != 6 && !((stages || reference) && std::string(argv[1]) != "GL"))
-        throw std::runtime_error("RenderTrial GL|adapter scene(1-4) BistroDir output.csv frames(0=60s) [--stages|--reference]");
+    const bool full = argc == 7 && std::string(argv[6]) == "--full-extraction";
+    if (argc != 6 && !full && !((stages || reference) && std::string(argv[1]) != "GL"))
+        throw std::runtime_error("RenderTrial GL|adapter scene(1-4) BistroDir output.csv frames(0=60s) [--stages|--reference|--full-extraction]");
     int kind = std::stoi(argv[2]), frames = std::stoi(argv[5]);
     if (kind < 1 || kind > 4 || frames < 0 || std::filesystem::exists(argv[4]))
         throw std::runtime_error("bad scene, frame count or existing output");
@@ -424,7 +429,7 @@ int main(int argc, char **argv) try {
         throw std::runtime_error("Vulkan backend not built; configure with HANIYA_RENDER_VULKAN=ON");
 #endif
     }
-    trial::run(*backend, kind, argv[3], argv[4], frames, start, stages);
+    trial::run(*backend, kind, argv[3], argv[4], frames, start, stages, full);
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

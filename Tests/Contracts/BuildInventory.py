@@ -9,7 +9,7 @@ import sys
 
 from Dependencies import modules
 
-BASE = "Base World Digest Schedule Systems Transport Render Frame Assets Dependencies BuildInventory"
+BASE = "Base World Digest Schedule Systems Transport Render Frame IncrementalFrame Assets Dependencies BuildInventory"
 COMMON = """GameAPI V1GameModule Scene Simulation Collision Hierarchy Objectives Animation Replay
 ScriptState Rotation AuthorWorkflow Journal Session Overrides Generation AuthorHierarchy Identity Schema"""
 VULKAN = "Text Gpu GpuUnavailable Rhi Renderer Stage3DemoVulkan"

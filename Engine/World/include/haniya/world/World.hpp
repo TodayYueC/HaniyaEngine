@@ -246,7 +246,10 @@ public:
     // Entities holding every listed type, driven by the smallest pool. fn must not change structure.
     [[nodiscard]] Status join(std::span<const std::uint32_t> types, const std::function<void(EntityHandle)>& fn);
 
-    bool alive(EntityHandle handle) const noexcept { return !check(handle); }
+    bool alive(EntityHandle h) const noexcept {
+        return h.valid() && h.world == id_ && h.slot < slots_.size() &&
+               slots_[h.slot].alive && slots_[h.slot].generation == h.generation;
+    }
     // Diagnoses null, foreign and stale handles without touching state.
     Status check(EntityHandle handle, std::string_view path = "entity") const;
 
@@ -287,6 +290,10 @@ public:
     // Entities without Transform contribute identity. Recomputes only dirty ancestors.
     [[nodiscard]] Result<Affine> worldTransform(EntityHandle handle);
     void updateTransforms();
+    // Borrow after updateTransforms. Never exposes a stale transform; invalidated by writes.
+    const Affine* cachedTransform(EntityHandle h) const noexcept {
+        return alive(h) && !slots_[h.slot].dirty ? &slots_[h.slot].world : nullptr;
+    }
 
 private:
     static constexpr std::uint32_t none = UINT32_MAX;
