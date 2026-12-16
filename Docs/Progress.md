@@ -6,6 +6,7 @@
 
 按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2 已完成，阶段 3 已完成。2026-12-16 起，按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G · 现代渲染基础](ImplementationPlan.md#pg)，G01、G02、G03 已完成，G04 测量完成，性能未达标，暂缓 G05。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
+- **阶段 G 下一项**：[G04-D1](StageG.md) 待执行，先建立构建依赖和测试覆盖基线，再拆离线解码、打包与宿主。新增预算为下一轮规划，尚未验收。
 - **G04 已完成测量，暂不切换默认后端。** [完整数据、误差和复测命令](Contracts/RenderBenchmark.md)。Windows S1–S4 共 36 组、21,846 个正式帧，另有 24 组 GPU 分阶段采样。S3 两块 GPU 都超出预算，UHD 770 的 S1、S4 也超标。保留 OpenGL 默认路径。网格版本缓存局部包围盒，GL 支持距离场文字和相邻画布合批。双后端回归 61/61，关闭 OpenGL 37/37。Linux 性能和无 GL 发行包未测。
 - **G03 已通过 Windows 本地验证** [渲染器](Contracts/Renderer.md)、[文字](Contracts/Text.md)：
   - **新模块。** `haniya_renderer` 用 `haniya_gpu` 绘制 `Frame`，包括：

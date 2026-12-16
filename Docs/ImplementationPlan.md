@@ -158,6 +158,8 @@
 <a id="pg"></a>
 ### 阶段 G · 现代渲染基础（插入于阶段 3 之后，优先于 C02）
 
+详细任务、构建矩阵、预算和回退见[阶段 G 执行计划](StageG.md)。G04 首测后先做 D1–D6 解耦，再做 P0–P6 复测。G05 的候选应用可在解耦后独立验证，仅 G05-F 切换默认。
+
 必读 [D-003](Decisions/D-003-ModernRendering.md) 与 [A11](Architecture.md#a11)。本阶段在继续阶段 4 之前完成，以免资产、场景编译和编辑器建立在将被替换的渲染与平台层上。
 
 - **不变的部分。** 游戏接口与 `render::Frame` 快照不变，Street 和 Transit 不改一行。现有 raylib/OpenGL 路径在 G05 之前保持可运行，作为对照基线。
@@ -169,7 +171,7 @@
 | G02 | G01 | （已完成，见 [GPU 设备](Contracts/Gpu.md#g02--rhi)）`haniya_gpu` RHI：缓冲区、纹理、采样器、无绑定资源表、管线与管线缓存、多队列命令录制、时间线同步、暂存环与传输队列上传、延迟释放、显存预算查询 | 契约测试覆盖越界、重复释放、在途资源释放、上传与绘制竞态、校验层零报错（提权会话中使用测试专用加载器，见 Gpu 契约）。用 GPU 时间戳查明 G01 对照中 Intel 核显“提交到完成”比 NVRHI 慢 0.2–0.3 ms 的原因并消除。4 个线程并行录制的结果与单线程一致。上传期间帧时间不出现尖峰 |
 | G03 | G02 | （已完成，见 [渲染器](Contracts/Renderer.md) 与 [文字](Contracts/Text.md)；点光与聚光阴影、内置色调映射与辉光、细粒度屏障列为后续）新渲染器：从 `Frame` 增量维护 GPU 场景，渲染图，计算剔除与间接绘制，PBR，分簇光照，级联阴影，后处理，2D 批处理与文字，ID 通道，Slang 自定义材质（沿用 `shader` 与 `params`）及编译失败保留旧版本 | 移植 R08 全部 FrameRender 用例，拾取与 CPU 一致。Street、Transit 与 Stage3Demo 在新后端上通过。负缩放、透明、双面、缺 UV、着色器错误均有用例 |
 | G04 | G03 | [测量完成，尚未达到切换条件](Contracts/RenderBenchmark.md)。基准场景 S1–S4 和测量工具：GPU 时间戳、帧时间分布、卡顿计数、Draw call、内存、显存、加载、FLIP 画质、包体。两块 GPU，OpenGL 基线对照 | 预算在测量前写下，每组 ≥3 轮并保留原始样本。按 D-003 的确认条件给出结论，未测项标“未测” |
-| G05 | G04 | 切换默认：Vulkan 为默认；OpenGL 退为显式开启的兼容渲染器（SDL3 GL 上下文 + glad，消费 `Frame`），默认构建去掉 raylib；编辑器 ImGui 改为 SDL3 + Vulkan；Player、导出与许可证清单更新 | 默认构建和“关闭 OpenGL”构建全部测试通过，包内无 OpenGL 代码与 raylib。显式开启 OpenGL 的构建能跑通兼容用例。包体变化与许可证清单入档 |
+| G05 | G04-D6，切换另需 G04-P6 与 G05-A–E | 切换默认：Vulkan 为默认；OpenGL 退为显式开启的兼容渲染器（SDL3 GL 上下文 + glad，消费 `Frame`），默认构建去掉 raylib；编辑器 ImGui 改为 SDL3 + Vulkan；Player、导出与许可证清单更新 | 默认构建和“关闭 OpenGL”构建全部测试通过，包内无 OpenGL 代码与 raylib。显式开启 OpenGL 的构建能跑通兼容用例。包体变化与许可证清单入档 |
 
 **退出演示**。S1 城市街区与 S3 大型 2D 在默认构建中以固定相机巡游运行，CPU 与 GPU 帧时间、P99、显存满足预先写下的预算。Agent 在无窗口模式下修改一个 Slang 材质：第一次故意引入编译错误，确认报告给出行号且画面保持旧版本；然后修正，热重载生效。
 

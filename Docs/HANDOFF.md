@@ -6,4 +6,4 @@ main。G03 文字与兼容性修复已交付。GitHub Native #49737916336 四项
 
 本机 build-doc-audit 下 niagara 是 Bistro 数据源，scene 是预处理结果，g04-full 与 g04-pack 是原始数据，g04-measurements.zip 为数值归档。g04-py 为 FLIP 库，复测设置 PYTHONPATH 指向它。bistro 是试验过的 AVIF 转换，几何偏移不匹配，勿用于正式测量。资产和生成文件不提交。Docs/Need.md 为接手时已有未跟踪需求，保留原状。C02 在 stash 中，含 Engine/Import 未跟踪文件，使用 git stash show -u 检查，G05 后恢复。
 
-下一步先解决 S3 提取和录制，再看核显 S1 片元开销和 S4 同步重载。回到 D-003 比较候选与同画质基线，保持原预算和 3 轮测法。未测原生 Linux 性能、Intel GL、动态 2D 光照和无 GL 发行包。G05 仍未获性能数据支持。
+下一步执行[阶段 G 计划](StageG.md) G04-D1。先拆产品与后端依赖，首个独立交付是两后端关闭仍可检查并打包资产。双后端 61 项与关 GL 37 项仅共有 36 项。D6 后再解决 S3、S1、S4。规划已更新，代码尚未实施。回到 D-003 比较候选与同画质基线，保持原预算和 3 轮测法。未测原生 Linux 性能、Intel GL、动态 2D 光照和无 GL 发行包。G05 仍未获性能数据支持。
