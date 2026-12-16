@@ -1,5 +1,6 @@
 #include "RenderTrial.hpp"
 #include <haniya/renderer/Renderer.hpp>
+#include <haniya/renderer/Baked.hpp>
 #include <haniya/gpu/Shaders.hpp>
 #include <iostream>
 #include <cstring>
@@ -12,8 +13,19 @@ namespace g = haniya::gpu;
 struct Vulkan final : Backend {
     std::unique_ptr<g::Instance> instance = take(g::Instance::create({}));
     std::unique_ptr<g::Device> device;
+#ifdef HANIYA_TOUR_REPLAY
+    std::unique_ptr<rr::Materials> shaders = take(rr::bakedMaterials());
+    r::Status windowShader(const std::string&) override {
+        if (!shaders->has("window")) throw std::runtime_error("missing baked window material");
+        return {};
+    }
+#else
     std::unique_ptr<g::ShaderCompiler> compiler = take(g::ShaderCompiler::create());
     std::unique_ptr<rr::Materials> shaders = take(rr::Materials::create(*compiler));
+    r::Status windowShader(const std::string& code) override {
+        return shaders->compile(rr::ShaderSource{"window", code, {}});
+    }
+#endif
     rr::GpuDevice objects;
     r::DeviceCache resources{objects};
     rr::Renderer renderer;

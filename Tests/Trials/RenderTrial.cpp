@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 #include "TrialInput.hpp"
+#include "Tour.hpp"
 
 namespace trial {
 namespace t = haniya::text;
@@ -49,6 +50,8 @@ struct Scene {
     r::World world;
     r::Resources resources;
     r::EntityHandle camera;
+    r::EntityHandle sunlight;
+    r::MaterialHandle windows;
     r::MeshHandle plane;
     std::unique_ptr<t::Library> fonts;
     std::unique_ptr<t::Labels> labels;
@@ -134,7 +137,8 @@ struct Scene {
         r::Light l;
         l.castShadows = shadow;
         l.intensity = 2;
-        check(world.add(entity({{}, yaw(.55f) * pitch(-.95f)}), l));
+        sunlight = entity({{}, yaw(.55f) * pitch(-.95f)});
+        check(world.add(sunlight, l));
     }
     void street() {
         // Street's painted avenues and box buildings, with tiled facades on both sides.
@@ -149,6 +153,7 @@ struct Scene {
         }
         auto cube = mesh(std::move(box));
         auto wall = material({.44f, .49f, .55f}), glass = material({.09f, .27f, .48f});
+        windows = glass;
         auto asphalt = material({.12f, .13f, .15f}), paint = material({1, .85f, .52f});
         place({{0, -.1f, 0}, {}, {230, .2f, 360}}, cube, asphalt);
         for (int lane = 0; lane < 5; ++lane) {
@@ -482,7 +487,7 @@ void evidence(Backend& backend, Scene& scene, const r::Frame& frame, const std::
 }
 
 void run(Backend &backend, int kind, const Path &path, const Path &output, int frames, Clock::time_point start,
-         bool profile, bool fullExtraction, Lighting lighting, int slowFrame) {
+         bool profile, bool fullExtraction, Lighting lighting, int slowFrame, TourMode tourMode) {
     auto &cache = backend.cache();
     std::ofstream csv;
     csv.exceptions(std::ios::badbit | std::ios::failbit);
@@ -499,6 +504,8 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
     }
     auto ready = Clock::now();
     Scene scene(kind, path, lighting);
+    Tour edit{backend, scene.world, scene.resources, scene.labels.get(), scene.sunlight, scene.windows};
+    if (tourMode == TourMode::Replay) edit.reopen(path);
     if (kind == 4) scene.startStreaming(backend);
     r::FrameExtractor extractor;
     auto loaded = Clock::now();
@@ -579,6 +586,12 @@ void run(Backend &backend, int kind, const Path &path, const Path &output, int f
         }
     }
     csv.close();
+#ifndef HANIYA_TOUR_REPLAY
+    if (tourMode == TourMode::Edit) {
+        scene.step(0);
+        edit.save(output.parent_path(), frames + 6);
+    }
+#endif
     if (scene.queue) {
         const auto stats = scene.queue->stats();
         std::cout << "peak_queue_bytes=" << stats.peakBytes << " retire_ms=" << stats.retirementMs << '\n';
@@ -602,6 +615,8 @@ int main(int argc, char **argv) try {
     const bool matchedFull = argc == 7 && std::string_view(argv[6]) == "--matched-full";
     const bool full = matchedFull || (argc == 7 && std::string_view(argv[6]) == "--full-extraction");
     const bool matchedEvidence = argc == 7 && std::string_view(argv[6]).starts_with("--matched-evidence=");
+    const auto tour = argc == 7 && std::string_view(argv[6]) == "--edit-tour" ? trial::TourMode::Edit :
+                      argc == 7 && std::string_view(argv[6]) == "--replay-tour" ? trial::TourMode::Replay : trial::TourMode::None;
     const bool verify = matchedEvidence || (argc == 7 && std::string_view(argv[6]).starts_with("--evidence="));
     auto lighting = trial::Lighting::Normal;
     if (argc == 7) {
@@ -612,14 +627,22 @@ int main(int argc, char **argv) try {
         if (arg == "--matched" || matchedFull || matchedEvidence) lighting = trial::Lighting::Matched;
     }
     const bool diagnostic = lighting != trial::Lighting::Normal;
-    if (argc != 6 && !full && !verify && lighting != trial::Lighting::Matched &&
+    if (argc != 6 && tour == trial::TourMode::None && !full && !verify && lighting != trial::Lighting::Matched &&
         !((stages || reference || diagnostic) && std::string(argv[1]) != "GL"))
-        throw std::runtime_error("RenderTrial GL|adapter scene(1-4) BistroDir output.csv frames(0=60s) [--stages|--reference|--full-extraction|--all-lights|--no-shadows|--unlit|--evidence=frame|--matched|--matched-full]");
+        throw std::runtime_error("RenderTrial GL|adapter scene(1-4) inputDir output.csv frames(0=60s) "
+                                 "[--stages|--reference|--full-extraction|--all-lights|--no-shadows|--unlit|"
+                                 "--evidence=frame|--matched|--matched-full|--matched-evidence=frame|--edit-tour|--replay-tour]");
     if (diagnostic) std::cout << "diagnostic only: " << argv[6] << '\n';
     int kind = std::stoi(argv[2]), frames = std::stoi(argv[5]);
     if (lighting == trial::Lighting::Matched && (kind == 4 || !frames))
         throw std::runtime_error("matched diagnostics require a fixed S1-S3 workload");
-    const int slowFrame = verify ? std::stoi(std::string(argv[6]).substr(matchedEvidence ? 19 : 11)) : -1;
+    if (tour != trial::TourMode::None && ((kind != 1 && kind != 3) || frames != 120 || std::string_view(argv[1]) == "GL"))
+        throw std::runtime_error("edit and replay require Vulkan and a 120-frame S1 or S3 tour");
+#ifdef HANIYA_TOUR_REPLAY
+    if (tour != trial::TourMode::Replay) throw std::runtime_error("this package only replays saved tours");
+#endif
+    const int slowFrame = verify ? std::stoi(std::string(argv[6]).substr(matchedEvidence ? 19 : 11)) :
+                          tour != trial::TourMode::None ? 0 : -1;
     if (verify && (slowFrame < 0 || slowFrame >= frames)) throw std::runtime_error("invalid evidence phase");
     if (kind < 1 || kind > 4 || frames < 0 || std::filesystem::exists(argv[4]))
         throw std::runtime_error("bad scene, frame count or existing output");
@@ -627,7 +650,7 @@ int main(int argc, char **argv) try {
     std::unique_ptr<trial::Backend> backend;
     if (std::string(argv[1]) == "GL") {
 #ifdef HANIYA_TRIAL_OPENGL
-        backend = trial::createOpenGL();
+        backend = trial::createOpenGL(lighting == trial::Lighting::Matched);
 #else
         throw std::runtime_error("OpenGL backend not built; configure with HANIYA_RENDER_OPENGL=ON");
 #endif
@@ -638,7 +661,7 @@ int main(int argc, char **argv) try {
         throw std::runtime_error("Vulkan backend not built; configure with HANIYA_RENDER_VULKAN=ON");
 #endif
     }
-    trial::run(*backend, kind, argv[3], argv[4], frames, start, stages, full, lighting, slowFrame);
+    trial::run(*backend, kind, argv[3], argv[4], frames, start, stages, full, lighting, slowFrame, tour);
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

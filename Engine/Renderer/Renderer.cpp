@@ -483,6 +483,10 @@ Status Materials::Impl::validate() const {
         return Error{ErrorCode::InvalidValue, "shader.standard", "missing standard material"};
     if (auto error = validateModule("shader.standard", standard->second.shader, detail::standardPoints))
         return error;
+    for (const auto& [name, material] : entries)
+        if (!name.empty())
+            if (auto error = validateModule("shader." + name, material.shader, detail::materialPoints))
+                return error;
     if (auto error = validateModule("shader.culling", cull, detail::cullPoints))
         return error;
     return validateModule("shader.clusters", clusters, detail::clusterPoints);

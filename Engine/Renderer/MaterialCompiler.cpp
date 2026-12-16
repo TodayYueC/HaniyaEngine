@@ -32,7 +32,7 @@ Status Materials::Impl::build(const std::string& name, std::string_view code, co
     for (const auto& p : params)
         text += "#undef " + p + "\n";
     text += effect ? detail::effectEntries : detail::entries;
-    std::vector<gpu::EntryPoint> points{{"vertexMain", gpu::Stage::Vertex}, {"fragmentMain", gpu::Stage::Fragment}};
+    auto points = detail::materialPoints;
     if (effect)
         points = {{"effectVertex", gpu::Stage::Vertex}, {"effectFragment", gpu::Stage::Fragment}};
     else if (name.empty())

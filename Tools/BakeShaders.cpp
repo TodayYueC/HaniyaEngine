@@ -1,6 +1,7 @@
 #include "Materials.hpp"
 
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 
@@ -31,10 +32,21 @@ void writeModule(std::ostream& out, const char* target, const gpu::CompiledShade
 }
 
 int main(int argc, char** argv) try {
-    if (argc != 2)
-        throw std::runtime_error("usage: BakeShaders <output.inc>");
+    if (argc < 2 || argc > 3)
+        throw std::runtime_error("usage: BakeShaders <output.inc> [material.slang]");
     auto compiler = value(gpu::ShaderCompiler::create());
     auto shaders = value(renderer::Materials::Impl::compileBuiltins(*compiler));
+    std::string name;
+    if (argc == 3) {
+        name = std::filesystem::path(argv[2]).stem().string();
+        if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos)
+            throw std::runtime_error("material filename must be an ASCII identifier");
+        std::ifstream in(argv[2], std::ios::binary);
+        if (!in) throw std::runtime_error("cannot read material");
+        const std::string source(std::istreambuf_iterator<char>{in}, {});
+        if (auto error = shaders->build(name, source, {}))
+            throw std::runtime_error(error->path + ": " + error->message);
+    }
     if (auto error = shaders->validate())
         throw std::runtime_error(error->path + ": " + error->message);
 
@@ -44,6 +56,11 @@ int main(int argc, char** argv) try {
     writeModule(out, "standard.shader", shaders->entries.at("").shader);
     writeModule(out, "impl->cull", shaders->cull);
     writeModule(out, "impl->clusters", shaders->clusters);
+    if (!name.empty()) {
+        out << "{ auto& custom = impl->entries[\"" << name << "\"]; custom.generation = ++impl->generation;\n";
+        writeModule(out, "custom.shader", shaders->entries.at(name).shader);
+        out << "}\n";
+    }
     out.close();
     return 0;
 } catch (const std::exception& e) {

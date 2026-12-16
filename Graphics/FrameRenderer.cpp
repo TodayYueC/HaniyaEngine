@@ -41,17 +41,15 @@ out vec3 fragPosition;
 out vec3 fragNormal;
 out vec4 fragColor;
 out vec2 fragTexCoord;
-out vec4 fragTint;
 out vec4 fragInstance;
 flat out vec4 fragId;
 void main() {
-    fragTint = instanceTint;
     fragInstance = instanceParams;
     fragId = instanceId;
     vec4 world = instanceTransform * vec4(vertexPosition, 1.0);
     fragPosition = world.xyz;
     fragNormal = transpose(inverse(mat3(instanceTransform))) * vertexNormal;
-    fragColor = vertexColor;
+    fragColor = vertexColor * instanceTint;
     fragTexCoord = vertexTexCoord;
     gl_Position = mvp * world;
 }
@@ -62,7 +60,6 @@ in vec3 fragPosition;
 in vec3 fragNormal;
 in vec4 fragColor;
 in vec2 fragTexCoord;
-in vec4 fragTint;
 in vec4 fragInstance;
 flat in vec4 fragId;
 uniform sampler2D texture0;
@@ -116,7 +113,7 @@ vec4 standard(Surface s) {
 constexpr const char* fragmentMain = R"(
 #line 100000
 void main() {
-    vec4 albedo = baseColor * fragTint * fragColor;
+    vec4 albedo = baseColor * fragColor;
     if (hasTexture == 1) {
         vec4 t = texture(texture0, fragTexCoord);
         if (srgbTexture == 1) t.rgb = pow(t.rgb, vec3(2.2));
@@ -494,16 +491,17 @@ struct Renderer::Impl {
         // Unknown names draw with the standard shader; the caller reports them once per frame.
         return it != shaders->impl_->materials.end() ? it->second : shaders->impl_->materials.at("");
     }
-    void viewport(const render::Lens& lens, int w, int h) {
+    void viewport(const render::Lens& lens, int w, int h, bool upperLeft) {
         const auto& v = lens.viewport;
         const int x = int(std::lround(v[0] * float(w))), width = int(std::lround(v[2] * float(w)));
-        const int height = int(std::lround(v[3] * float(h))), y = h - int(std::lround(v[1] * float(h))) - height;
+        const int height = int(std::lround(v[3] * float(h))), top = int(std::lround(v[1] * float(h)));
+        const int y = upperLeft ? top : h - top - height;
         rlDrawRenderBatchActive();
         rlViewport(x, y, width, height);
         rlEnableScissorTest();
         rlScissor(x, y, width, height);
     }
-    void camera(const render::ViewItem& view, int w, int h) {
+    void camera(const render::ViewItem& view, int w, int h, bool zeroToOne) {
         const float aspect = (view.lens.viewport[2] * float(w)) / (view.lens.viewport[3] * float(h));
         float p[16]{};
         const float n = view.lens.nearPlane, f = view.lens.farPlane;
@@ -511,16 +509,16 @@ struct Renderer::Impl {
             const float hh = view.lens.height * .5f, hw = hh * aspect;
             p[0] = 1 / hw;
             p[5] = 1 / hh;
-            p[10] = -2 / (f - n);
-            p[14] = -(f + n) / (f - n);
+            p[10] = zeroToOne ? 1 / (n - f) : -2 / (f - n);
+            p[14] = zeroToOne ? n / (n - f) : -(f + n) / (f - n);
             p[15] = 1;
         } else {
             const float t = 1 / std::tan(view.lens.fovY * .5f);
             p[0] = t / aspect;
             p[5] = t;
-            p[10] = (f + n) / (n - f);
+            p[10] = zeroToOne ? f / (n - f) : (f + n) / (n - f);
             p[11] = -1;
-            p[14] = 2 * f * n / (n - f);
+            p[14] = zeroToOne ? n * f / (n - f) : 2 * f * n / (n - f);
         }
         float m[16];
         column(m, view.world.inverse().value_or(Affine{}));
@@ -624,7 +622,7 @@ struct Renderer::Impl {
             rlSetBlendMode(RL_BLEND_CUSTOM_SEPARATE);
         }
         for (const auto& view : frame.views) {
-            viewport(view.lens, w, h);
+            viewport(view.lens, w, h, options.upperLeftZeroToOne);
             bool blending = canvas && !ids;
             if (!blending) rlDisableColorBlend();
             if (!canvas) {
@@ -632,7 +630,7 @@ struct Renderer::Impl {
                 rlClearColor(clear.r, clear.g, clear.b, clear.a);
                 rlClearScreenBuffers();
             }
-            camera(view, w, h);
+            camera(view, w, h, options.upperLeftZeroToOne);
             const std::uint32_t begin = canvas ? frame.canvasBegin : 0, end = canvas ? std::uint32_t(frame.items.size()) : frame.canvasBegin;
             canvas ? rlDisableDepthTest() : rlEnableDepthTest();
             std::vector<const DrawItem*> group;

@@ -53,9 +53,12 @@ struct Backend {
     virtual void capture(std::ostream &out) = 0;
     virtual std::vector<std::uint32_t> captureIds(const r::Frame& frame) = 0;
     virtual void writeStages(std::ostream &out, int frame) = 0;
+    virtual r::Status windowShader(const std::string&) {
+        throw std::runtime_error("tour edits require Vulkan");
+    }
 };
 
 enum class Lighting { Normal, AllLights, NoShadows, Unlit, Matched };
 std::unique_ptr<Backend> createVulkan(int adapter, bool stages, bool reference, Lighting lighting);
-std::unique_ptr<Backend> createOpenGL();
+std::unique_ptr<Backend> createOpenGL(bool matched);
 } // namespace trial

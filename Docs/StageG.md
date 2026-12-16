@@ -124,4 +124,17 @@ D6 后即可在非默认配置开发候选应用。单人优先完成性能复�
 
 **退出演示**：默认候选运行 S1 和 S3 固定巡游，现场改灯光、文字和自定义材质，执行错误→定位→恢复→保存→重开→独立包回放。检查性能、显存、画质、选择和来源。与旧默认隔离安装，回退时只撤装配及默认值、重建派生缓存，不改用户工程。每卡按[交接规则](ImplementationPlan.md#handoff)记录命令、日志、失败输入、回退点和下一卡。
 
+### 退出演示复现
+
+使用 Release 构建，build-vk 关闭 OpenGL，打开 Vulkan、Player、Editor、Tools 和 RenderTrial。build-doc-audit 保留原 OpenGL Player。两个目录先构建默认目标。按实际设备替换适配器号，输出目录须为新目录。
+
+```powershell
+cmake --build build-vk --config Release --target RenderTrial
+python Tools/StageGExit.py build-vk build-exit --adapter 0 --legacy build-doc-audit
+```
+
+脚本在开发进程的 120 帧巡游后按可见面积选择窗和站名，调整主光、注入 Slang 错误并验证旧画面，保存修复后的源码及编辑记录，再从新进程恢复。RenderReplay 单独烘焙保存的材质，不改普通 Player 的着色器清单。Tour.zip 仅含独立离屏回放程序、运行数据、字体和许可，解包后从包根目录运行 `./RenderReplay 0 1 . tour.csv 120 --replay-tour`，S3 用场景号 3 和不同输出名。程序生成逐帧 CSV、RGBA、ID 和来源。开发版与独立包在第 0/60/119 帧逐字节比较。回放包含读回，不能用于性能排名。
+
+指定 `--legacy` 时另导出 Valley 两个独立包，交替运行 GL、Vulkan、GL 三次胜利回放，校验样例目录内容不变。结果见 exit.json。Linux CI 不带此参数，只跑软件 Vulkan 功能验证。硬件性能与同画质复选仍按 [RenderBenchmark](Contracts/RenderBenchmark.md) 单独执行。
+
 **阶段边界**：G 结束后核对包含未跟踪文件的 C02 stash，按新边界逐项迁入。规范化导入、场景编译、完整变体裁剪、v2 发行分别归 C02、C05、O02、C08。局部光阴影、IBL、TAA、辉光、色调映射及更复杂 2D 光照保留在后续视觉任务，凡已对外承诺的功能不得借此撤销。未通过默认切换验收时，进度仍为阶段 G。

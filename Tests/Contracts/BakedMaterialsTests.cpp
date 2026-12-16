@@ -29,6 +29,9 @@ void variants() {
     missing("clusters", "clusterMain");
 
     auto data = rr::detail::bakedShaders();
+    data->entries["custom"] = {};
+    CHECK(failure(rr::Materials::Impl::load(std::move(data))).path == "shader.custom.vertexMain");
+    data = rr::detail::bakedShaders();
     data->clusters.entries.front().stage = Stage::Vertex;
     CHECK(failure(rr::Materials::Impl::load(std::move(data))).path == "shader.clusters.clusterMain");
     data = rr::detail::bakedShaders();

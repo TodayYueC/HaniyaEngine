@@ -26,6 +26,8 @@ struct Materials::Impl {
 };
 
 namespace detail {
+inline const std::vector<gpu::EntryPoint> materialPoints{
+    {"vertexMain", gpu::Stage::Vertex}, {"fragmentMain", gpu::Stage::Fragment}};
 // Shared by the development compiler, the baker and the runtime validator.
 inline const std::vector<gpu::EntryPoint> standardPoints{
     {"vertexMain", gpu::Stage::Vertex}, {"fragmentMain", gpu::Stage::Fragment},

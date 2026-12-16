@@ -73,6 +73,8 @@ struct Options {
     std::vector<std::string> effects;  // Post effects in order; applied to 3D before the canvas.
     render::Color clear = render::defaultClear;
     render::Vec3 ambient{.25f, .25f, .28f};
+    // The caller owns the GL clip convention and matching top-down target.
+    bool upperLeftZeroToOne = false;
 };
 
 struct Stats {

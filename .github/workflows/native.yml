@@ -52,6 +52,9 @@ jobs:
           git grep -E 'URL_HASH' -- CMakeLists.txt cmake
       - if: runner.os == 'Linux' && matrix.backend != 'offline'
         run: xvfb-run -a ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-junit results.xml
+      - name: Replay edited tours without the shader compiler (software Vulkan)
+        if: runner.os == 'Linux' && matrix.backend == 'vulkan'
+        run: python3 Tools/StageGExit.py build out/tours --adapter 0
       - if: runner.os == 'Windows' || matrix.backend == 'offline'
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-junit results.xml
       - if: matrix.backend == 'offline'
@@ -65,6 +68,7 @@ jobs:
           path: |
             build/inventory.json
             build/results.xml
+            out/tours/exit.json
       - name: Measure no-change build
         if: matrix.backend == 'dual'
         run: cmake -E time cmake --build build --config Release --parallel 4
