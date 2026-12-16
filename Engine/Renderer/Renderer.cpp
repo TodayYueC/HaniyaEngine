@@ -66,8 +66,8 @@ struct LightGpu {
 struct Constants {
     float view[4][4];
     float eye[4];
-    std::uint32_t frame, instances, visible, vertices, vertexBase, materials, material, encode;
-    std::uint32_t shadowMap;          // bindless slot of the cascade atlas, or noTexture
+    std::uint32_t frame, instances, visible, vertices, vertexBase, materials, hasShadowMap, encode;
+    std::uint32_t shadowMap;          // bindless slot of the cascade atlas when hasShadowMap is set
     std::uint32_t views, viewRecord;  // view records and this view's index; views = noTexture: no clusters
     std::uint32_t clusters;           // cluster light lists of every view
 };
@@ -1141,7 +1141,10 @@ struct Renderer::Impl {
             bool clockwise = false;
             const GpuDevice::Impl::Object* boundMesh = nullptr;
             constants.encode = encode;
-            constants.shadowMap = shadowMap;
+            // Keep the descriptor index in range even if the driver prefetches it before
+            // the shader's branch. Slot zero can also be a real atlas, so use a separate flag.
+            constants.hasShadowMap = shadowMap != noTexture;
+            constants.shadowMap = constants.hasShadowMap ? shadowMap : 0;
             for (const auto& w : works) {
                 if ((which == Which::Shadow) != w.shadow || (which == Which::ThreeD && w.canvas) || (which == Which::Canvas && !w.canvas))
                     continue;

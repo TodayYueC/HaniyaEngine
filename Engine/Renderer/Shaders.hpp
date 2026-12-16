@@ -45,9 +45,9 @@ struct Constants {
     uint vertices;       // mesh buffer
     uint vertexBase;     // byte offset of the vertices in the mesh buffer
     uint materials;      // material buffer
-    uint material;       // unused: each instance carries its material
+    uint hasShadowMap;   // 1 when this pass reads the cascade atlas
     uint encode;         // 1: gamma-encode the output for an 8-bit UNORM target
-    uint shadowMap;      // bindless slot of the cascade atlas, or 0xffffffff
+    uint shadowMap;      // bindless slot of the cascade atlas when hasShadowMap is set
     uint views;          // view records, or 0xffffffff when lights are not clustered
     uint view;           // this view's record
     uint clusters;       // cluster light lists
@@ -115,7 +115,7 @@ float3 lightRadiance(LightData l, float3 position, out float3 direction) {
 // Fraction of the shadow light reaching a point: 3 x 3 PCF in the first cascade that holds it,
 // sampled a texel along the normal to avoid acne. 1 outside every cascade.
 float shadowFactor(FrameHeader header, float3 position, float3 normal) {
-    if (pc.shadowMap == 0xffffffffu)
+    if (pc.hasShadowMap == 0)
         return 1.0;
     for (uint c = 0; c < header.cascades; ++c) {
         CascadeData cd = header.cascade[c];
