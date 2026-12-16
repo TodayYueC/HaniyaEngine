@@ -2,7 +2,7 @@
 
 ## 0.1 开发预览
 
-先用 `haniya describe` 查看当前二进制公布的格式，再用 `haniya assets Samples/Valley.json` 检查实际引用。扩展名来自 [Formats.hpp](../Engine/Formats.hpp)。文件通过检查，只能证明当前导入路径接受它。
+先用 `haniya describe` 查看当前二进制公布的格式，再用 `haniya assets Samples/Valley.json` 检查实际引用。扩展名来自 [Formats.hpp](../Engine/Formats.hpp)。文件通过检查，只能证明当前导入路径接受它。依赖关系由[资产依赖契约](Contracts/Assets.md)统一给出：`haniya assets` 的 `dependencies` 项与基础构建中的 `haniya_assets list` 无需图形设备即可列出全部引用、引用方字段和错误，模板复制与打包使用同一结果。引用路径须与磁盘拼写逐字一致，大小写不同也会报错。
 
 | 输入 | 已有实现及边界 | 核对位置 |
 | --- | --- | --- |

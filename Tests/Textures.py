@@ -78,7 +78,9 @@ with TemporaryDirectory() as folder:
     for bad in (png(8193, 1), png(4097, 4096)):
         path.write_bytes(bad)
         assert "dimensions" in call("assets", scene, ok=False)
+    # Keep a valid signature so the decoder's size limit, not the C01 probe, rejects it.
     with path.open("wb") as stream:
+        stream.write(png())
         stream.truncate(64*1024*1024+1)
     assert "file size" in call("assets", scene, ok=False)
     path.unlink()

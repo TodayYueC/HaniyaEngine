@@ -9,7 +9,7 @@ python Tools/Export.py build Samples/Valley.json out/Valley.zip --replay Samples
 python Tools/Export.py verify out/Valley.zip
 ```
 
-[Export.py](../Tools/Export.py) 通过 CMake 安装 Game 组件，收集单场景、原生播放器、引用文件与许可证，生成带 SHA-256 的清单。默认解包启动，传入回放还会检查通关。`--package-only` 跳过启动，`verify` 只检查归档。记录时分列“文件校验、启动、玩法验证”。当前 CMake 增量编译并不提供下述场景烘焙能力。
+[Export.py](../Tools/Export.py) 通过 CMake 安装 Game 组件，收集单场景、原生播放器、引用文件与许可证，生成带 SHA-256 的清单。文件列表取自共用的依赖结果，清单格式 2 同时记录引用表，`verify` 用独立实现复核，见[资产依赖契约](Contracts/Assets.md)。默认解包启动，传入回放还会检查通关。`--package-only` 跳过启动，`verify` 只检查归档。记录时分列“文件校验、启动、玩法验证”。当前 CMake 增量编译并不提供下述场景烘焙能力。
 
 ## 目标编译规则
 

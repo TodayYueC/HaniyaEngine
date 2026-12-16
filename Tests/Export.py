@@ -38,6 +38,29 @@ with tempfile.TemporaryDirectory(prefix="Export Test ") as folder:
         assert "Sounds/spark.wav" in original.namelist()
         assert "licenses/lua.txt" in original.namelist()
         assert not any("haniya.exe" in n or n.endswith(".py") for n in original.namelist())
+        # The manifest carries the native dependency result (C01) that chose the packaged files.
+        manifest = json.loads(original.read("manifest.json"))
+        assert manifest["format"] == 2
+        assert {"from":"scene.json","field":"audio/collect/path","to":"Sounds/spark.wav","kind":"sound"} \
+            in manifest["dependencies"]
+        for change, message in ((lambda m: m["dependencies"].pop(), "disagree"),
+                                (lambda m: m["dependencies"][0].update(source="x"), "invalid dependency"),
+                                (lambda m: m["dependencies"][0].update({"from":"other.json"}), "unlisted"),
+                                (lambda m: m.update(format=1), "format 1"),
+                                (lambda m: (m.update(format=1), m.pop("dependencies")), None)):
+            edited = copy.deepcopy(manifest)
+            change(edited)
+            rewritten = path / "manifest.zip"
+            with zipfile.ZipFile(rewritten,"w") as modified:
+                for item in original.infolist():
+                    data = original.read(item)
+                    if item.filename == "manifest.json":
+                        data = json.dumps(edited).encode()
+                    modified.writestr(copy.copy(item),data)
+            if message:
+                assert message in call("verify",rewritten,ok=False)
+            else:
+                assert call("verify",rewritten)["files"] == result["files"]
         for omitted in ("licenses/LICENSE","Sounds/clear.wav",None):
             corrupt = path / "invalid.zip"
             with zipfile.ZipFile(corrupt,"w") as modified:

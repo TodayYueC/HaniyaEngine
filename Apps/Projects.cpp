@@ -154,13 +154,15 @@ Project create(const Path& directory, const std::string& name,
     if (!empty) {
         source = fs::canonical(examples);
         auto file = localFile(source, utf8(scene));
-        auto assets = inspectAssets(load(file), file);
+        // Same dependency result as asset checks and packages, plus source metadata sidecars.
+        const auto dependencies = inspectAssets(load(file), file).at("dependencies");
         files.insert(scene);
-        for (auto group : {"textures","models","buffers","scripts","sounds"})
-            for (const auto& asset : assets.at(group)) {
-                auto path = localFile(source, asset.at("path").get<std::string>());
-                files.insert(path.lexically_relative(source));
-            }
+        for (const auto& asset : dependencies.at("files")) {
+            auto path = localFile(source, asset.at("path").get<std::string>());
+            files.insert(path.lexically_relative(source));
+        }
+        for (const auto& sidecar : dependencies.at("metadata"))
+            files.insert(localFile(source, sidecar.get<std::string>()).lexically_relative(source));
         auto replay = type + ".replay.json";
         if (fs::exists(source / replay)) {
             localFile(source, replay);

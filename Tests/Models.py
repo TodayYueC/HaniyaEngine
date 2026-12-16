@@ -22,7 +22,16 @@ with TemporaryDirectory() as folder:
     installed = destination / "scene.json"
     installed.write_bytes(sample.read_bytes())
     manifest = call("assets", installed)
-    assert manifest == call("assets", sample)
+    # Identical apart from the scene's own name, which the reference list records as written.
+    original = call("assets", sample)
+    for reference in original["dependencies"]["references"]:
+        assert reference.pop("from") == "Valley.json"
+    for reference in manifest["dependencies"]["references"]:
+        assert reference.pop("from") == "scene.json"
+    assert manifest == original
+    listed = {f["path"] for f in manifest["dependencies"]["files"]}
+    assert listed == {p.relative_to(destination).as_posix() for p in destination.rglob("*")
+                      if p.is_file() and p.name != "scene.json"}
     models = {m["path"]:m for m in manifest["models"]}
     assert len(models["Models/spruce.glb"]["entities"]) > 1
     assert all(m["triangles"] > 0 for m in models.values())

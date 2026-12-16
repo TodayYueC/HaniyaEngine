@@ -64,7 +64,8 @@ def baseline(args, report, work):
     tests = sorted(t["name"] for t in json.loads(run(*ctest,"--show-only=json-v1"))["tests"])
     report["tests"] = tests
     required = {"Scene","Hierarchy","Simulation","Collision","Objectives","Animation","Replay",
-                "ScriptState","Rotation","Proposals","Checks","Export","Textures","Models","Audio","Script"}
+                "ScriptState","Rotation","Proposals","Checks","Export","Textures","Models","Audio","Script",
+                "Assets","Projects"}
     if gpu:
         required.update(("Graphics","Panels","RotatedPicking","Culling","Feedback","FrameRender"))
     if required.difference(tests):

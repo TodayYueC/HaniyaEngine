@@ -8,6 +8,7 @@ world = root/"Engine/World"
 systems = root/"Engine/Systems"
 gameapi = root/"Engine/GameAPI"
 render = root/"Engine/Render"
+assets = root/"Engine/Assets"
 # target -> (module directory, public include directory, allowed link targets, readable public headers)
 modules = {
     "haniya_base": ("Base", base, base/"include", set(), [base/"include"]),
@@ -16,6 +17,7 @@ modules = {
                        [systems/"include", world/"include", base/"include"]),
     "haniya_render": ("Render", render, render/"include", {"haniya_world"},
                       [render/"include", world/"include", base/"include"]),
+    "haniya_assets": ("Assets", assets, assets/"include", {"haniya_base"}, [assets/"include", base/"include"]),
     "haniya_gameapi": ("GameAPI", gameapi, gameapi/"include", {"haniya_world", "haniya_render", "haniya_lua", "nlohmann_json::nlohmann_json"},
                        [gameapi/"include", render/"include", world/"include", base/"include"]),
 }
@@ -73,14 +75,14 @@ def rejects(fn, *args):
     try:
         fn(*args)
     except ValueError as error:
-        if " -> " in str(error) and str(error).split(" ")[0] in ("Base", "World", "Systems", "Render", "GameAPI"):
+        if " -> " in str(error) and str(error).split(" ")[0] in ("Base", "World", "Systems", "Render", "Assets", "GameAPI"):
             return
     raise RuntimeError("dependency guard accepted forbidden edge")
 
 
 if __name__ == "__main__":
     check_target((root/"CMakeLists.txt").read_text(encoding="utf8"))
-    for directory in (base, world, systems, render, gameapi):
+    for directory in (base, world, systems, render, assets, gameapi):
         for path in directory.rglob("*"):
             if path.suffix in (".h",".hpp",".cpp",".inl",".cc"):
                 check_headers(path,path.read_text(encoding="utf8"))
@@ -101,3 +103,9 @@ if __name__ == "__main__":
     rejects(check_headers,render/"Resources.cpp",'#include <raylib.h>')
     rejects(check_headers,gameapi/"include"/"haniya"/"gameapi"/"Modules.hpp",'#include <lua.h>')
     rejects(check_headers,gameapi/"Modules.cpp",'#include <haniya/systems/Physics.hpp>')
+    # Assets lists inputs without a window, device or JSON library.
+    rejects(check_target, "target_link_libraries(haniya_assets PRIVATE raylib)")
+    rejects(check_target, "target_link_libraries(haniya_assets PRIVATE nlohmann_json::nlohmann_json)")
+    rejects(check_target, "target_link_libraries(haniya_assets PUBLIC haniya_world)")
+    rejects(check_headers,assets/"Importers.cpp",'#include <nlohmann/json.hpp>')
+    rejects(check_headers,assets/"Dependencies.cpp",'#include "Engine/AssetPath.hpp"')

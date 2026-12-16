@@ -111,6 +111,11 @@ with TemporaryDirectory() as folder:
                 continue
             name = "tone."+fmt
             select(name)
+            # Drop "tone.ogg" first: a case-insensitive file system would keep its spelling and
+            # the scene would name a file that only exists with different case (path.case).
+            for old in root.glob("tone.*"):
+                if old.suffix.lower() == "." + fmt.lower():
+                    old.unlink()
             sf.write(root/name,np.column_stack((tone,-tone)),44100,format=fmt)
             clip = call("assets",installed)["sounds"][0]
             assert clip["sampleRate"] == 48000 and 4500 <= clip["frames"] <= 8000

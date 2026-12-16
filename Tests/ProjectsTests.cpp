@@ -1,6 +1,9 @@
 #include "Apps/Projects.hpp"
 #include "Engine/Document.hpp"
 #include "Engine/Scene.hpp"
+#include "Tools/AssetManifest.hpp"
+#include <fstream>
+#include <set>
 #include <cstdlib>
 #include <iostream>
 #include <random>
@@ -66,6 +69,30 @@ int main(int argc, char** argv) try {
         expect(!fs::exists(project.root / "Harbor.json"));
         expect(!fs::exists(project.root / "Switchback.loss.json"));
     }
+    // C01: a template copies exactly the shared dependency result plus source metadata.
+    const auto examples = temp / "examples";
+    fs::create_directories(examples / "Models");
+    for (auto name : {"Valley.json", "Valley.replay.json"}) fs::copy_file(samples / name, examples / name);
+    for (const auto& model : fs::directory_iterator(samples / "Models"))
+        fs::copy_file(model.path(), examples / "Models" / model.path().filename());
+    fs::copy_file(samples / "Models/spruce.glb", examples / "Models/unused.glb");
+    auto writeMeta = [&](const char* importer) {
+        std::ofstream(examples / "Models/spruce.glb.meta", std::ios::binary)
+            << "haniya-meta 1\nid 0123456789abcdef0123456789abcdef\nimporter " << importer << " 1\nset units 1\n";
+    };
+    writeMeta("glb");
+    const auto listed = haniya::inspectAssets(haniya::load(examples / "Valley.json"), examples / "Valley.json").at("dependencies");
+    std::set<fs::path> expected{"Valley.json", "Valley.replay.json", "project.haniya", "Models/spruce.glb.meta"};
+    for (const auto& file : listed.at("files")) expected.insert(file.at("path").get<std::string>());
+    expect(listed.at("metadata") == nlohmann::json::array({"Models/spruce.glb.meta"}));
+    auto valley = projects::create(temp / "metadata", "Valley", "Valley", examples);
+    std::set<fs::path> copied;
+    for (const auto& entry : fs::recursive_directory_iterator(valley.root))
+        if (entry.is_regular_file()) copied.insert(entry.path().lexically_relative(valley.root).generic_string());
+    expect(copied == expected && !fs::exists(valley.root / "Models/unused.glb"));
+    writeMeta("gltf");
+    rejects([&]{ projects::create(temp / "mismatch", "Valley", "Valley", examples); });
+    expect(!fs::exists(temp / "mismatch"));
     rejects([&]{ projects::create(temp / "failed", "Bad", "Glide", dir); });
     expect(!fs::exists(temp / "failed"));
     auto bad = haniya::readDocument(dir / "project.haniya");
