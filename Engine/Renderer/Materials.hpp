@@ -30,7 +30,8 @@ namespace detail {
 inline const std::vector<gpu::EntryPoint> standardPoints{
     {"vertexMain", gpu::Stage::Vertex}, {"fragmentMain", gpu::Stage::Fragment},
     {"idVertexMain", gpu::Stage::Vertex}, {"idMain", gpu::Stage::Fragment},
-    {"shadowVertexMain", gpu::Stage::Vertex}, {"shadowMain", gpu::Stage::Fragment}};
+    {"shadowVertexMain", gpu::Stage::Vertex}, {"shadowMain", gpu::Stage::Fragment},
+    {"unlitMain", gpu::Stage::Fragment}};
 inline const std::vector<gpu::EntryPoint> cullPoints{
     {"flagMain", gpu::Stage::Compute}, {"scanMain", gpu::Stage::Compute}, {"scatterMain", gpu::Stage::Compute}};
 inline const std::vector<gpu::EntryPoint> clusterPoints{{"clusterMain", gpu::Stage::Compute}};

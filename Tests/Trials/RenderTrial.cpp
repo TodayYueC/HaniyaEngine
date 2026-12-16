@@ -601,14 +601,15 @@ int main(int argc, char **argv) try {
     const bool reference = argc == 7 && std::string(argv[6]) == "--reference";
     const bool matchedFull = argc == 7 && std::string_view(argv[6]) == "--matched-full";
     const bool full = matchedFull || (argc == 7 && std::string_view(argv[6]) == "--full-extraction");
-    const bool verify = argc == 7 && std::string_view(argv[6]).starts_with("--evidence=");
+    const bool matchedEvidence = argc == 7 && std::string_view(argv[6]).starts_with("--matched-evidence=");
+    const bool verify = matchedEvidence || (argc == 7 && std::string_view(argv[6]).starts_with("--evidence="));
     auto lighting = trial::Lighting::Normal;
     if (argc == 7) {
         const std::string arg = argv[6];
         if (arg == "--all-lights") lighting = trial::Lighting::AllLights;
         if (arg == "--no-shadows") lighting = trial::Lighting::NoShadows;
         if (arg == "--unlit") lighting = trial::Lighting::Unlit;
-        if (arg == "--matched" || matchedFull) lighting = trial::Lighting::Matched;
+        if (arg == "--matched" || matchedFull || matchedEvidence) lighting = trial::Lighting::Matched;
     }
     const bool diagnostic = lighting != trial::Lighting::Normal;
     if (argc != 6 && !full && !verify && lighting != trial::Lighting::Matched &&
@@ -618,7 +619,7 @@ int main(int argc, char **argv) try {
     int kind = std::stoi(argv[2]), frames = std::stoi(argv[5]);
     if (lighting == trial::Lighting::Matched && (kind == 4 || !frames))
         throw std::runtime_error("matched diagnostics require a fixed S1-S3 workload");
-    const int slowFrame = verify ? std::stoi(std::string(argv[6]).substr(11)) : -1;
+    const int slowFrame = verify ? std::stoi(std::string(argv[6]).substr(matchedEvidence ? 19 : 11)) : -1;
     if (verify && (slowFrame < 0 || slowFrame >= frames)) throw std::runtime_error("invalid evidence phase");
     if (kind < 1 || kind > 4 || frames < 0 || std::filesystem::exists(argv[4]))
         throw std::runtime_error("bad scene, frame count or existing output");

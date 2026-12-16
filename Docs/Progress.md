@@ -4,11 +4,18 @@
 
 ## 重构起点与本地验证
 
+- **本轮 S2 优化收尾**：紧凑顶点、16/32 位索引、内置无光照变体和配对附件诊断已实现。[实测与复现命令](Contracts/RenderBenchmark.md)。优化前后 Vulkan 起点一致；跨后端颜色、ID 仍有差异，最新六轮 AMD GPU P50 中位数 Vulkan 9.83 ms、GL 8.40 ms。阶段 G 仍在进行，未切默认，未恢复 C02。
+
+- **P6 跨后端诊断**：`Tools/RenderPairs.py ... --adapter 0 --scenes 2 --attachments` 在正式计时外采集 GL/Vulkan 的颜色和 ID。`build-gp6-cross` 第 0/8/60/119 帧分别有 65/62/65/214 个 ID 不同，起点 8765 个 RGB 差异中仅 41 个同时存在 ID 差异。后续分别定位遮挡深度与同一物体的采样、混合，不将同后端全量/增量一致误报成跨后端等价。
+
+- **P6 S2 追加实验**：无顶点色时每顶点 48 → 32 字节，保留全部位置、法线和 UV 精度。`build-gp6-compact` 全功能交替测量，两设备起点图与优化前一致，本地堆各减少 27,812,192 字节。`build-gp6-compact-repeat` 用 `Tools/RenderPairs.py ... --adapter 0 --scenes 2 --repeats 6` 追加两组轮换。AMD 的 GL / Vulkan 增量 CPU 中位数 3.23 / 1.23 ms，GPU 8.40 / 9.91 ms。跨后端起点仍不完全相同，GPU 仍落后，不通过 G05-F。下一步分离顶点与片元成本并复查深度、纹理采样和混合差异。
+
 按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2、阶段 3 已完成。2026-12-16 起按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G](StageG.md)。G05 为非默认候选，暂不切换默认。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
 - **G05 候选进行中，默认切换未通过**。Windows Release，`build-ga-vk` Vulkan Player + 工具 70/70，`build-gc-vk` 另开 Vulkan 编辑器和模块命令 73/73，`build-gd6-dual` 旧桌面双后端 71/71。测试名不同，详见各目录 inventory.json 及 results.xml，不能按总数宣称功能相同。Vulkan 两组已启用 1.4.370 校验和同步校验。共享 v1 模拟、输入带、CPU 适配、独立游戏 HUD；Vulkan 离屏按 FrameKey 异步取颜色、ID、深度，过期拒绝。编辑器用 SDL3 + ImGui Vulkan，游戏拾取不含 UI；支持会话、试玩、截图和反馈。变换手柄、父子层级拖动和撤销复用原 Studio 测试。仍需同画质复选、完整交互及退出演练。
   - [模块观察与兼容构建](Contracts/Dependencies.md)。`ModuleCommand` 在同一进程定位 Street 信号和 Transit 车站/列车，错误 Slang 保留旧图，修复只影响目标像素，ID 和深度不变。`build-gd-sdlgl` 不用 Vulkan、raylib、GLFW，59/59，两个 SDL Player 共用输入、HUD、回放和音频。GL 兼容能力不含 Slang 转译、阴影或 PBR；不可据此替代同画质对照。`build-gd2-tools` 双关 51/51。回退点 `a5a78d7`。
   - `Tools/RenderPackages.py build-ga-vk build-ga-vk/metrics`：Vulkan Player 5,622,784 字节，空场景 ZIP 2,882,503，Valley ZIP 3,021,369；三个新进程烟测（含退出）分别 1326/762/745、1209/833/893 ms。Valley 独立 ZIP 烟测且第 293 步获胜，Orchard、Valley、Glide 三个 `Win*` 通过，旧 ZIP 仍能校验。发现 MSVC 的 SDL 断言路径后通过 SDL_ASSERT_FILE 去除，`Tests/NoOpenGL.py build-ga-vk build-ga-vk/clean-game` 通过。运行程序不链接 Slang，构建期烘焙并校验必需变体。回退点 `a90e0c2`。
+  - `3b1cb75` 发行复测，`build-gc-vk` 与 `build-gd6-dual` 的 `ship-metrics/sizes.json`：Vulkan / 旧 GL 的 Player 为 5,626,880 / 1,846,272 字节，空包 ZIP 2,884,656 / 845,577，Valley ZIP 3,023,524 / 984,424。`--startup` 从进入程序到首次呈现返回（不是显示器扫描输出），空场景三次 Vulkan 986/557/559 ms、GL 333/200/196 ms，Valley 分别 618/617/614 和 239/207/207 ms。候选包更大且启动更慢；不能用稳定帧性能代替这项对照。
 - **G04-P5/P6**：法线贴图、镜像 UV、线性光 mip 和缩小采样、跨帧目标、管线热替换、设备重建与取消测试已落地。`build-gp5-validation/SOURCES.txt` 记录本地隔离 loader 和校验层的来源摘要。早期双后端 Rhi 上传 P95 有一次 8.26 ms 超限，未改阈值，隔离复测连续三轮及后续完整回归通过。
   - [36 组、56,241 帧及 24 组 GPU 阶段测量](Contracts/RenderBenchmark.md)。Vulkan 24 轮总 P99 达标，AMD S1 一轮 CPU 和两设备 S4 各一轮卡顿超标。同画质、Linux、原 UHD 770、重载后全过程图像证据不全，仍不满足 G05-F。
   - [P6 定位回测](Contracts/RenderBenchmark.md)：共享未变化绘制数组，后台过滤 mip 并回收旧像素，按积压和剩余帧数调度上传。S1 六次 60 秒、S4 六次 120 帧各项预算通过。34 个采样点增量与全量精确匹配。配对诊断中 AMD 的 S2 GPU 仍比 GL 慢，跨后端起点图有差异。`Tools/ProbeSlangGL.py` 以 Slang 2026.24.1、`glsl_330` 请求编译 Street 的 glow 和渲染器包装，实际顶点/片元输出 460/450，依赖存储缓冲和非一致索引，不能在 GL 3.3 直接复用。

@@ -232,6 +232,18 @@ InstanceData instanceAt(uint instance) {
 }
 
 VertexData vertexAt(uint vertex, uint instance) {
+    // Low bits of the aligned vertex offset select the stream layout.
+    if ((pc.vertexBase & 2u) != 0) {
+        uint base = (pc.vertexBase & ~2u) + vertex * 32;
+        float4 a = asfloat(buffers[pc.vertices].Load4(base));
+        float4 b = asfloat(buffers[pc.vertices].Load4(base + 16));
+        VertexData compact;
+        compact.position = a.xyz;
+        compact.normal = float3(a.w, b.xy);
+        compact.uv = b.zw;
+        compact.color = float4(1,1,1,1);
+        return compact;
+    }
     if (pc.vertexBase != 1)
         return buffers[pc.vertices].Load<VertexData>(pc.vertexBase + vertex * 48);
     // A glyph batch shares the first six indices of a canonical quad. The
@@ -290,7 +302,7 @@ struct ShadowVertexOut {
 
 [shader("vertex")]
 ShadowVertexOut shadowVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID) {
-    VertexData v = buffers[pc.vertices].Load<VertexData>(pc.vertexBase + vertex * 48);
+    VertexData v = vertexAt(vertex, instance);
     InstanceData t = instanceAt(instance);
     float4 p = float4(v.position, 1.0);
     ShadowVertexOut o;
@@ -366,6 +378,18 @@ Surface surface(VertexOut i, bool front) {
 float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
     float4 c = shade(surface(i, front));
     float3 rgb = max(c.rgb, float3(0.0, 0.0, 0.0));
+    if (pc.encode != 0)
+        rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
+    return float4(rgb, c.a);
+}
+
+// Unlit surfaces share the shadow vertex interface: no world-space
+// normal, position or instance parameters need to cross the rasterizer.
+[shader("fragment")]
+float4 unlitMain(ShadowVertexOut i) : SV_Target {
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 80);
+    float4 c = albedoOf(m, i.uv, i.color);
+    float3 rgb = max(c.rgb + m.emissive.xyz, float3(0.0, 0.0, 0.0));
     if (pc.encode != 0)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, c.a);

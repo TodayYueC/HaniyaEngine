@@ -137,6 +137,7 @@ struct GpuDevice::Impl {
     struct Object {
         gpu::BufferHandle buffer;  // meshes: indices, then vertices at vertexBase
         std::uint32_t bufferSlot = 0, vertexBase = 0;
+        bool wideIndices = true;
         gpu::TextureHandle texture;
         std::uint32_t textureSlot = 0, samplerSlot = 0;
     };
@@ -177,19 +178,31 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
             return *error;
     if (mesh.positions.empty() || mesh.indices.empty())
         return Error{ErrorCode::InvalidValue, "device.mesh", "a mesh needs positions and indices"};
-    const std::uint64_t indexBytes = mesh.indices.size() * 4;
+    const bool wide = mesh.positions.size() > 65536 ||
+        std::any_of(mesh.indices.begin(), mesh.indices.end(), [](auto i) { return i > UINT16_MAX; });
+    const std::uint64_t indexBytes = mesh.indices.size() * (wide ? 4ull : 2ull);
     const std::uint64_t vertexBase = (indexBytes + indexAlignment - 1) / indexAlignment * indexAlignment;
-    if (vertexBase + mesh.positions.size() * sizeof(Vertex) > 0xffffffffull)
+    // The first 32 bytes retain all position, normal and UV bits. Do not
+    // upload a constant white float4 for meshes without vertex colours.
+    const auto stride = mesh.colors.empty() ? offsetof(Vertex, color) : sizeof(Vertex);
+    if (vertexBase + mesh.positions.size() * stride > 0xffffffffull)
         return Error{ErrorCode::OutOfRange, "device.mesh", "a mesh is limited to 4 GiB"};
-    std::vector<std::byte> data(vertexBase + mesh.positions.size() * sizeof(Vertex));
-    std::memcpy(data.data(), mesh.indices.data(), indexBytes);
+    std::vector<std::byte> data(vertexBase + mesh.positions.size() * stride);
+    if (wide) {
+        std::memcpy(data.data(), mesh.indices.data(), indexBytes);
+    } else {
+        for (std::size_t i = 0; i < mesh.indices.size(); ++i) {
+            const auto index = static_cast<std::uint16_t>(mesh.indices[i]);
+            std::memcpy(data.data() + i * sizeof index, &index, sizeof index);
+        }
+    }
     for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
         const auto& p = mesh.positions[i];
         const auto& n = mesh.normals[i];
         const render::Vec2 uv = mesh.uvs.empty() ? render::Vec2{} : mesh.uvs[i];
         const render::Color c = mesh.colors.empty() ? render::Color{} : mesh.colors[i];
         Vertex v{{p.x, p.y, p.z}, {n.x, n.y, n.z}, {uv.x, uv.y}, {c.r, c.g, c.b, c.a}};
-        std::memcpy(data.data() + vertexBase + i * sizeof(Vertex), &v, sizeof v);
+        std::memcpy(data.data() + vertexBase + i * stride, &v, stride);
     }
     auto& d = *impl_->device;
     HANIYA_TRY(buffer, d.createBuffer({data.size(), gpu::Index | gpu::Storage, gpu::Memory::Device, "mesh"}, data));
@@ -201,7 +214,8 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
     Impl::Object o;
     o.buffer = buffer;
     o.bufferSlot = std::get<std::uint32_t>(slot);
-    o.vertexBase = static_cast<std::uint32_t>(vertexBase);
+    o.wideIndices = wide;
+    o.vertexBase = static_cast<std::uint32_t>(vertexBase) | (mesh.colors.empty() ? 2u : 0u);
     const auto id = impl_->next++;
     impl_->objects.emplace(id, o);
     return id;
@@ -668,7 +682,7 @@ struct Renderer::Impl {
     render::DeviceCache* cache{};
     Materials::Impl* materials{};
     // (material name, generation, kind, double-sided, target format) -> pipeline
-    std::map<std::tuple<std::string, std::uint64_t, int, bool, int>, gpu::PipelineHandle> pipelines;
+    std::map<std::tuple<std::string, std::uint64_t, int, bool, int, bool>, gpu::PipelineHandle> pipelines;
     gpu::TextureHandle depth;
     std::uint32_t depthWidth = 0, depthHeight = 0;
     std::array<gpu::PipelineHandle, 3> cullers{};
@@ -922,9 +936,9 @@ struct Renderer::Impl {
         return std::span<const std::uint32_t>(orderedSlots);
     }
 
-    Result<gpu::PipelineHandle> pipeline(const std::string& name, Kind kind, bool doubleSided, gpu::Format format) {
+    Result<gpu::PipelineHandle> pipeline(const std::string& name, Kind kind, bool doubleSided, gpu::Format format, bool unlit) {
         const auto& entry = materials->entries.at(name);
-        const auto key = std::make_tuple(name, entry.generation, static_cast<int>(kind), doubleSided, static_cast<int>(format));
+        const auto key = std::make_tuple(name, entry.generation, static_cast<int>(kind), doubleSided, static_cast<int>(format), unlit);
         if (auto it = pipelines.find(key); it != pipelines.end())
             return it->second;
         // A recompiled material leaves its older pipelines behind; release them now.
@@ -938,8 +952,8 @@ struct Renderer::Impl {
         const bool ids = kind == Kind::Ids || kind == Kind::IdsCanvas;
         const bool canvas = kind == Kind::Canvas || kind == Kind::IdsCanvas;
         const bool shadow = kind == Kind::Shadow;
-        const auto* vertex = entry.shader.find(shadow ? "shadowVertexMain" : ids ? "idVertexMain" : "vertexMain");
-        const auto* fragment = entry.shader.find(shadow ? "shadowMain" : ids ? "idMain" : "fragmentMain");
+        const auto* vertex = entry.shader.find(shadow || unlit ? "shadowVertexMain" : ids ? "idVertexMain" : "vertexMain");
+        const auto* fragment = entry.shader.find(shadow ? "shadowMain" : ids ? "idMain" : unlit ? "unlitMain" : "fragmentMain");
         gpu::GraphicsPipelineDesc d;
         d.vertex = {vertex->spirv, vertex->name};
         d.fragment = {fragment->spirv, fragment->name};
@@ -1403,6 +1417,8 @@ struct Renderer::Impl {
         constants.materials = slotOf(materialBuffer);
         constants.instances = sceneSlot;
         constants.frame = slotOf(frameBuffer);
+        const bool unlit = !ids && !custom && std::all_of(frame.materials.begin(), frame.materials.end(),
+                                                        [](const auto& m) { return m.second.unlit; });
         enum class Which { All, ThreeD, Canvas, Shadow };
         // Records the chosen views into the open pass.
         auto drawWorks = [&](gpu::CommandList& l, Which which, gpu::Format format, bool encode, std::array<float, 4> clear,
@@ -1432,7 +1448,7 @@ struct Renderer::Impl {
                 for (std::size_t b = 0; b < w.batches.size(); ++b) {
                     const auto& item = frame.items[w.itemOf[b]];
                     const auto& material = frame.materials[item.materialIndex].second;
-                    HANIYA_TRY(handle, pipeline(shaderOf(frame, item, ids), w.kinds[b], material.doubleSided, format));
+                    HANIYA_TRY(handle, pipeline(shaderOf(frame, item, ids), w.kinds[b], material.doubleSided, format, unlit && !w.shadow));
                     if (handle.index != current.index || handle.generation != current.generation) {
                         l.setPipeline(handle);
                         current = handle;
@@ -1446,7 +1462,7 @@ struct Renderer::Impl {
                     }
                     const auto* mesh = meshes[item.meshIndex];
                     if (mesh != boundMesh) {
-                        l.setIndexBuffer(mesh->buffer, 0, true);
+                        l.setIndexBuffer(mesh->buffer, 0, mesh->wideIndices);
                         boundMesh = mesh;
                     }
                     const bool glyphs = w.records[4 * w.batches[b].first + 3] != 0;

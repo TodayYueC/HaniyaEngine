@@ -36,6 +36,14 @@
 - `build-gp6-final-images` 两设备四场景 34 个采样点，增量与全量颜色、ID 和可见成员来源零差异。`build-gp6-stream-images` 在截止调度调整后另测两设备 S4 各五点，含第 1、40 批生效画面。它们是同一后端的差分测试，不是跨后端相同结果的证明。
 - `build-gp6-linear-pairs` 在 AMD 上另将共同顶点色限制到 RGBA8 可表达值。S1/S2/S3 的 GL 与 Vulkan 起点分别有 27067/8765/16069 个 RGB 像素不同，FLIP 为 0.00164/0.00330/0.01404，未事后另定通过容差。三轮 P50 中位数，GL → Vulkan 增量 CPU 分别 11.17 → 0.72、2.81 → 1.21、34.80 → 6.98 ms；GPU 分别 1.85 → 1.42、8.10 → 13.33、10.18 → 2.03 ms。S2 GPU 明显落后，不能据其他场景的提升宣布胜出。
 
+### P6 S2 顶点与索引优化（2026-12-16）
+
+回退点 `3b1cb75`。没有顶点色时省去恒白的 float4，顶点由 48 缩至 32 字节，位置、法线和 UV 保持原精度。索引能完整表示时使用 16 位，大网格保留 32 位。仅当整帧都是内置无光照材质时使用精简着色器；ID、阴影和自定义材质仍走各自路径。新烘焙变体 `unlitMain` 缺失时拒绝加载。
+
+- `build-gp6-compact` 全功能交替对照：AMD 和 RTX 的设备本地堆各减少 27,812,192 字节，起点 RGBA 与改动前一致。`build-gp6-unlit` 与 `build-gp6-index` 是共同子集，索引优化令峰值从 322,272,788 降至 313,453,860 字节；六轮 Vulkan 增量起点 RGBA 分别与优化前一致。两种测量口径不可相加。
+- 配对复现：`python Tools/RenderPairs.py build-gd6-dual/Release/RenderTrial.exe build-gp0-scene build-pairs-new --adapter 0 --scenes 2 --repeats 6 --attachments`。轮数须为 3 的正整数倍；附件额外绘制，不计入耗时。`build-gp6-index` 六轮 GPU P50 中位数 GL 8.40 ms、Vulkan 增量 9.83 ms，未达到不劣于 GL 的要求。
+- `--attachments` 比较起点、中点、末帧。另用 `--matched-evidence=8` 抓取指定帧。`build-gp6-cross` 起点 8,765 个 RGB 差异中 41 个伴随 ID 差异，8,724 个 ID 相同（含背景）。不同 ID 的像素总数为 65。跨后端等价性未通过，默认不变。
+
 ### 四场景复现
 
 P4 起 S4 的 `read_ms` 在主线程取到批次时登记后台读取耗时，不计入 `cpu_ms`。每轮另存 `.csv.stream`：版本、请求帧、完成离屏绘制的帧、后台准备毫秒、端到端毫秒和内容指纹。每三帧请求 16 张，共 40 批。后台队列上限 3 批、含 mip 与退休像素共 66 MiB，主线程只保留一批待发布数据；普通帧最多提交 11 MiB（GL 无 mip 为 8 MiB），截止时可提交两倍并将等待计入实测。若 120 帧后仍有积压，追加带 `drain=1` 的排空帧并计入分位数，`visible_by_end` 失败，不将晚到结果当成达标。诊断用 `--all-lights`、`--no-shadows`、`--unlit` 不得混入正式采样。

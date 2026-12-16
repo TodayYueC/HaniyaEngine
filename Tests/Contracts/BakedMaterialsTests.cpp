@@ -22,7 +22,7 @@ void variants() {
         CHECK(error.path == "shader." + group + "." + name);
         CHECK(error.message.find("missing") != std::string::npos);
     };
-    for (auto name : {"vertexMain", "fragmentMain", "idVertexMain", "idMain", "shadowVertexMain", "shadowMain"})
+    for (auto name : {"vertexMain", "fragmentMain", "idVertexMain", "idMain", "shadowVertexMain", "shadowMain", "unlitMain"})
         missing("standard", name);
     for (auto name : {"flagMain", "scanMain", "scatterMain"})
         missing("culling", name);
