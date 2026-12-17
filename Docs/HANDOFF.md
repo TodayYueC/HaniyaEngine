@@ -4,17 +4,42 @@ main，阶段 4 从 `b00caf3` 开始。按本轮计划将无设备 C02 的前置
 
 4.1 `4f366ef` 复用 stash 中的统一输出和校验，拆出 Engine/Content 与 Engine/Import。复用固定版本 cgltf、stb_image、dr_wav。独立命令 [contentc](Assets.md) 在 build-c4/Release。双后端关闭，Windows Release 首轮 53/53，Native 49856972096 全部通过。旧 v1 路径暂未改动。
 
-4.2 P01 首批 `3a76f02` 见 [GameAPI](Contracts/GameAPI.md)。Graph 和 Registry 在 Engine/Content，Lua 注册及资源重绑在 Engine/GameAPI。Foundry 示例与 Tests/ModuleCommand.py 覆盖 Vulkan 实际选取与热改。原生动态求值已有 tick 输入，Lua 只开放 static/load。当前摘要仅供诊断，不作为发行校验。
+## 当前任务 · 完整交付 P01 和 P02
 
-P02 已接入 ribbon、combine、smooth。Street 使用 7 个生成节点，保留 road、signal、guide 名称。build-vk/street-before.json 与 street-after.json 的两帧颜色哈希一致，采样请求在 build-vk/street-check.json。最终 Windows Release 日志 build-c4/smooth-test.log 54/54、build-vk/smooth-test.log 76/76、build-doc-audit/p02-test.log 80/80。下一步补 P02 轮廓、三角化、拉伸、网格算子基准，再接 C03 构建键。
+功能代码已推至 main 的 `aa32452`。本轮在用户要求交接时停止研发。**两项都尚未完整验收**。下一位先读 [执行手册阶段 4](ImplementationPlan.md)、[D-004](Decisions/D-004-ProceduralAuthoring.md)、[GameAPI](Contracts/GameAPI.md) 和 [进度](Progress.md)。用户要求完整实现、实测、写报告、提交推送。先完成 P01/P02，不提前转入 C03。
+
+### P01
+
+- `3a76f02` 已有 Engine/Content 下的 Graph、Registry、原生算子、稳定 AssetId、recipe 与内容 digest、依赖增量求值、失败保留旧图。Engine/GameAPI/Modules.cpp 提供 Lua 声明，Generated.cpp 更新活实例。Foundry、Tests/Contracts/ContentGraphTests.cpp 和 Tests/ModuleCommand.py 覆盖选取、重载与还原。摘要用于诊断，不能用作发行校验。
+- 先逐项查缺。原生 dynamic 可按 tick 求值，Lua 仅开放 static/load。核对 P01 生命周期边界与 P05 运行时调度分工。补齐游戏侧算子注册、声明输入审计与源码行诊断，覆盖墙钟、未声明文件、运行时状态。验证重排和改参后的成员身份、人工材质覆盖与 core.Origin。跨平台核对固定种子的实际产物摘要。不要把禁用 Lua 标准库等同于完成全部输入审计。
+
+### P02
+
+- 已有 panel、box、checker、paint。`7c39980` 增加 ribbon、combine、smooth。Street 以 7 个节点代替手写顶点表。build-vk/street-check.json 可复测，第 31、91 步颜色哈希迁移前后一致。smooth 只跨同位置平均法线，尚未提供通用顶点焊接。
+- `aa32452` 增加 polygon、extrude。Engine/Content/Polygon.cpp 校验带孔轮廓，用 earcut.hpp 2.2.4 三角化并生成盖面和侧壁。Cutout 的 2D、3D 孔心拾取均为 0，自交输入被拒绝且原图保留。原生测试核对面积、体积、UV、法线与闭合性。
+- 建议先建立同输入、同输出的手写数组对照基准，区分首次求值、重算与缓存命中。再做轮廓布尔和偏移，补齐种子随机、噪声与场、样条与基本体、车削、扫掠、放样、阵列、位移、焊接、切线、UV、细分、倒角、实体 CSG 和简化。每项补规格与退化测试、Lua 定位、可查询签名和样例。核查非流形输入、闭合性及性能，不能用缓存命中代替原生计算成绩。
+
+只在本机忽略目录 build-c4 下载并解压了三个候选源码包。**未接入、未编译、未选定**，未改动仓库依赖。下一步审查上游 CMake、传递依赖和许可证，用实测决定是否采用，固定版本与哈希，保持公开头无第三方类型。下载地址为 codeload.github.com 下的相应仓库归档。
+
+| 仓库与标签 | 本机文件 | SHA-256 |
+| --- | --- | --- |
+| elalish/manifold v3.0.1 | manifold.tar.gz | 5E84FDAAB7933A00FB4279A9BBE2885E94DB3ADFC45A2EF56AE35ABFE5E6EA43 |
+| AngusJohnson/Clipper2 Clipper2_1.5.4 | clipper.tar.gz | 9D8A35A29D04CD1B7B45F542C0BA48015FEECE1210036EA9E4EFAAD3140AF4B0 |
+| zeux/meshoptimizer v0.23 | meshopt.tar.gz | AC574107DD7E532ECFBEA208FFF9CD18FBCD1687F1D540FF8A798624ADA453E0 |
+
+### 复测与交付
+
+Windows Release，build-c4 双关、build-vk 仅 Vulkan、build-doc-audit 双后端含 SDL GL。逐目录运行 `cmake --build <目录> --config Release --parallel 9` 和 `ctest --test-dir <目录> -C Release -j 4 --output-on-failure`。轮廓版本本机双关 54/54，Vulkan 首轮 Migration 临时目录 WinError 5，单测及整套复跑 76/76，日志 build-vk/poly-repeat.log。双后端 80/80 是上一版 `7c39980` 的结果。交接时 [aa32452 的 Native CI](https://github.com/TodayYueC/HaniyaEngine/actions/runs/49990647929) 仍在运行，接手先查最终结果。
+
+完成后在 Docs/Contracts 下写 P01/P02 专项报告，逐项列实现入口、实际执行结果、性能原始数据位置、已知限制与复现命令，更新 Progress 和本文件。遵循 AGENTS.md 的身份与推送要求。
+
+## 阶段 G · 独立跟进
 
 本机 Windows，Vulkan 0 为 RTX 4070 SUPER，1 为 Intel UHD 770。GL 实测 RTX，不能替代 Intel GL。Debian 是 WSL 1。双后端 Release 在 build-doc-audit，Bistro 用其 scene 目录，Python 设置 PYTHONPATH=build-doc-audit/g04-py。保留 g04-full、g04-pack、niagara、g04-measurements.zip。不要用 bistro 的 AVIF 试验数据。其他机器的 build-gp6 等只见于报告。
 
 最新数据在 build-g7-final、build-g7-evidence 和 build-g7-pairs。Windows Intel + RTX 共 130,734 帧，24 轮全功能预算通过。34 个增量与全量采样点一致。RTX 共同子集 12 个采样点跨 GL/Vulkan 颜色、ID 和来源零错配。保留 build-vk/Release/G7Before.exe 为拆分法线流前的对照。build-g6-check 是修复前失败记录。见 [RenderBenchmark](Contracts/RenderBenchmark.md)。
 
 build-g7b-exit/exit.json 记录灯光、文字、Slang 故障及恢复、保存重开、独立烘焙 ZIP 回放和 Valley 双向回退。命令见 [阶段 G](StageG.md)。Windows Release 双后端含 SDL GL 77/77，build-vk 仅 Vulkan 73/73，日志各自 g7b-ct.log。两者均开启图形测试及 Vulkan 校验。NoOpenGL 验证 detached 和 vulkan 目录通过。Native [49787922795](https://github.com/TodayYueC/HaniyaEngine/actions/runs/49787922795) 12/12，含 Ubuntu llvmpipe 独立回放。修复 TrialAllocations.cpp 的 POSIX 最小对齐后，上一轮 LLVM 内存分配错误未再出现。
-
-续接 `7c39980`，前一条所列轮廓、三角化和直线拉伸已实现。Engine/Content/Polygon.cpp 负责轮廓校验、朝向、盖面和侧壁。Cutout 的观察结果见 build-vk/cutout.json。下一步做 P02 算子基准、轮廓布尔与偏移，保留自交错误与孔洞拾取测试。尚未完成全部 P02 或进入 C03 磁盘构建缓存。
 
 G05-F 下一步核对硬件。Windows 为临时副本指定低功耗 GPU 仍返回 NVIDIA GL，已清除临时项。仓库自托管运行器数为 0，Native Ubuntu 用 Mesa 软件驱动。待补 Intel GL、AMD S2 同画质对照和原生 Linux 硬件。不能把 RTX 或 CI 软件驱动记作通过这些门槛。
 
