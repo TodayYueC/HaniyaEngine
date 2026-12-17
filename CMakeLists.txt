@@ -158,6 +158,7 @@ if(HANIYA_LANGUAGE_TRIAL)
   target_compile_features(LanguageTrialLua PRIVATE cxx_std_20)
   target_compile_features(LanguageTrialLuau PRIVATE cxx_std_20)
 endif()
+include(cmake/JsTrial.cmake)
 
 # Common CPU outputs for importers and native generation. No source decoders in the game API.
 FetchContent_Declare(earcut

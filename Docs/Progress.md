@@ -4,6 +4,8 @@
 
 ## 重构起点与本地验证
 
+- **`M1-A` · JS 运行时选型与 v2 项目契约（2026-12-17，[D-007](Decisions/D-007-JsRuntime.md)）**。新增默认关闭的 `cmake/JsTrial.cmake`（`HANIYA_JS_TRIAL=OFF`）与 `Tests/Trials/JsTrial.cpp`（264 行），锁定 `QuickJS-ng v0.18.0`（MIT，SHA-256 `28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd`，仅编 4 核心 C 文件，无 `quickjs-libc`），并登记 `ThirdParty.md`。Windows MSVC 2022 Release：体积增量 +1,047,040 B（1.00 MiB）、空 VM 97,424 B、冷启动 159.0 µs、1 万实体 TypedArray 批更新 1.07 ms（f64）/ 1.16 ms（f32）；WSL Debian 12 GCC 12.2.0 `-O2`：体积增量 +1,256,560 B（1.20 MiB）、空 VM 106,952 B、冷启动 88.3 µs、1 万实体批更新 0.70 ms（f64）/ 0.63 ms（f32），两端 `checksum=127808` 一致。实测覆盖 64 位 `EntityId`（$>2^{53}$）与 `Seed64` `bigint` 精确往返、裸 `number` 拒绝、语法错定位 `broken.js:3:11`、中断/内存/栈预算与旧 VM 保留。定稿 TS 开发/构建期转译链（`tsc --noEmit` + `esbuild`，发行包零编译器）、`@haniya/engine` `.d.ts` 单一来源策略、最小 v2 `project.haniya` 清单及 C++20 扩展 C ABI 草案。`HANIYA_JS_TRIAL=OFF` 回归 `build-c4` Release `54/54` 通过；未测原生 Ubuntu 24.04（交由 CI）。未触发 `A1–A7` 警报。
+
 - **全仓库文档重构与防跑偏机制落地（文档，2026-12-17）**。按用户确认的 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 与“Three.js 式 AI 创作 + 构建期几何/渲染双烘焙 + `.glb` 零割裂融合”北极星，完成文档全面重组：新建 [Docs/README.md](README.md)（权威层级）、[TechnicalDesign.md](TechnicalDesign.md)（六大核心方案深度分析）；删除 3 份过期/易致跑偏文档（`Need.md`、`StageG.md`、`Development.md`，保留于 Git 历史）；重写 [AGENTS.md](../AGENTS.md)（11 条硬红线（含禁止过度防御性编程）+ 四阶段自我纠偏协议 `A1`–`A7`）、[HaniyaEngine.md](HaniyaEngine.md)、[Roadmap.md](Roadmap.md)（`M0 → M6/v1.0 → Post-1.0`）、[ImplementationPlan.md](ImplementationPlan.md)、[HANDOFF.md](HANDOFF.md) 与 [README.md](../README.md)；为冻结与待升级契约补齐状态头。仅改文档，未改代码、未重跑构建。
 
 ### 当前诚实成熟度台账（`M0` 基线 `b893365`，按 [HaniyaEngine.md §06](HaniyaEngine.md) 评级）

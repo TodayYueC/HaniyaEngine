@@ -18,6 +18,12 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   MIT, Copyright (C) 1994-2025 Lua.org, PUC-Rio. The VM, auxiliary API and
   math module are linked statically. The original copyright and license are
   included at the end of `licenses/lua.txt` in each game installation.
+* [QuickJS-ng 0.18.0](https://github.com/quickjs-ng/quickjs/tree/v0.18.0):
+  MIT, Copyright (c) 2017-2026 Fabrice Bellard, Charlie Gordon, Ben Noordhuis,
+  and Saúl Ibarra Corretgé. Only the four core C files (`dtoa.c`, `libregexp.c`,
+  `libunicode.c`, `quickjs.c`; no `quickjs-libc.c`) are built, pinned by SHA-256
+  in `cmake/JsTrial.cmake` (enabled with `HANIYA_JS_TRIAL=ON` in `M1-A`; linked
+  into `haniya_script` from `M1-B` onward with `licenses/quickjs-ng.txt`).
 * [raylib 5.5](https://github.com/raysan5/raylib/tree/5.5):
   zlib/libpng, Ramon Santamaria and contributors. Desktop windowing, input,
   OpenGL, image loading and audio. Its bundled GLFW is zlib/libpng licensed.
