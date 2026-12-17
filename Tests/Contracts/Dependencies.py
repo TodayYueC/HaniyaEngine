@@ -41,8 +41,8 @@ modules = {
     # D-005: fonts, shaping and labels. FreeType and HarfBuzz stay out of its public headers.
     "haniya_text": ("Text", text, text/"include", {"haniya_render", "freetype", "harfbuzz"},
                     [text/"include", render/"include", world/"include", base/"include"]),
-    "haniya_gameapi": ("GameAPI", gameapi, gameapi/"include", {"haniya_world", "haniya_render", "haniya_lua", "nlohmann_json::nlohmann_json"},
-                       [gameapi/"include", render/"include", world/"include", base/"include"]),
+    "haniya_gameapi": ("GameAPI", gameapi, gameapi/"include", {"haniya_world", "haniya_render", "haniya_content", "haniya_lua", "nlohmann_json::nlohmann_json"},
+                       [gameapi/"include", content/"include", render/"include", world/"include", base/"include"]),
 }
 # Fetched third-party sources and include directories a module may compile in, by label.
 fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include")}

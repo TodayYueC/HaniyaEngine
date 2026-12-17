@@ -84,6 +84,9 @@ void hierarchy(const fs::path& dir) {
     c::Collector procedural;
     ok(procedural.model("scene.gltf", generated));
     CHECK(procedural.models == imported.models);
+    CHECK(c::digest(generated) == c::digest(model));
+    generated.meshes[0].data.positions[0].x = .25f;
+    CHECK(c::digest(generated) != c::digest(model));
 
     r::Resources resources;
     auto tx = resources.begin();

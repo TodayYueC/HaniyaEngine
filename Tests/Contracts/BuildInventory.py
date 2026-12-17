@@ -101,7 +101,7 @@ def snapshot(build, config):
     required = set("haniya_base haniya_assets haniya_assets_cli haniya_render haniya_world haniya_systems".split())
     if not base:
         expected.update(COMMON.split())
-        expected.update({"Glb", "Obj", "Content"})
+        expected.update({"Glb", "Obj", "Content", "ContentGraph"})
         required.update({"haniya_decode", "haniya_codecs", "haniya_import", "haniya_content"})
         required.update("haniya_core haniya_gameapi haniya_document haniya_v1next".split())
         if not gl:

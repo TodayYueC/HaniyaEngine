@@ -1,0 +1,167 @@
+#include <haniya/content/Graph.hpp>
+#include <haniya/gameapi/Modules.hpp>
+#include <haniya/render/Components.hpp>
+#include <algorithm>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+namespace c = haniya::content;
+namespace g = haniya::gameapi;
+namespace r = haniya::render;
+namespace w = haniya::world;
+#define CHECK(...) do { if (!(__VA_ARGS__)) throw std::runtime_error(#__VA_ARGS__ " at " + std::to_string(__LINE__)); } while(false)
+
+template<class T> T take(c::Result<T> result) {
+    if (auto* e = std::get_if<c::Error>(&result)) throw std::runtime_error(e->path + ": " + e->message);
+    return std::get<T>(std::move(result));
+}
+void ok(c::Status status) {
+    if (status) throw std::runtime_error(status->path + ": " + status->message);
+}
+
+void graph() {
+    auto registry = c::Registry::standard();
+    std::vector<c::Node> nodes{
+        {"sign","paint",{},{"board","pattern"},c::Lifetime::Load,0,"scene.lua:3"},
+        {"pattern","checker",{{"width",4},{"height",4},{"tile",1}},{},c::Lifetime::Load,42,"scene.lua:4"},
+        {"board","panel",{{"width",2}},{}},
+        {"crate","box",{{"height",4}},{}}
+    };
+    c::Graph plan("foundry");
+    ok(plan.update(registry,nodes,11));
+    CHECK(plan.evaluated() == 4);
+    auto old = plan.products();
+    const auto& shape = std::get<c::ModelAsset>(*old.at("crate").value);
+    CHECK(shape.facts.bounds.high.y == 2 && shape.meshes[0].data.positions.size() == 24);
+    auto mesh = shape.meshes[0].data;
+    ok(r::computeNormals(mesh));
+    CHECK(mesh.normals == shape.meshes[0].data.normals);
+    c::Collector collector;
+    ok(old.at("sign").publish("sign",collector));
+    CHECK(collector.models.at("sign").images.size() == 1);
+    std::reverse(nodes.begin(),nodes.end());
+    ok(plan.update(registry,nodes,11));
+    CHECK(!plan.evaluated() && plan.products().at("sign").value == old.at("sign").value);
+    nodes[1].params["width"] = 6;
+    ok(plan.update(registry,nodes,11));
+    CHECK(plan.evaluated() == 2 && plan.products().at("sign").id == old.at("sign").id);
+    CHECK(plan.products().at("crate").value == old.at("crate").value);
+    CHECK(std::get<c::ModelAsset>(*old.at("sign").value).facts.bounds.high.x == 1);
+    CHECK(std::get<c::ModelAsset>(*plan.products().at("sign").value).facts.bounds.high.x == 3);
+    ok(plan.update(registry,nodes,15));
+    CHECK(plan.evaluated() == 2);
+    c::Graph again("foundry");
+    ok(again.update(registry,nodes,15));
+    CHECK(again.products().at("sign").recipe == plan.products().at("sign").recipe);
+    CHECK(*again.products().at("sign").value == *plan.products().at("sign").value);
+
+    auto committed = plan.products().at("sign").value;
+    nodes[3].lifetime = c::Lifetime::Static;
+    CHECK(plan.update(registry,nodes)->code == c::ErrorCode::Undeclared);
+    nodes[3].lifetime = c::Lifetime::Load;
+    nodes[3].inputs[1] = "sign";
+    auto cycle = plan.update(registry,nodes);
+    CHECK(cycle && cycle->code == c::ErrorCode::Cycle && cycle->message.find("sign -> sign") != std::string::npos);
+    nodes[3].inputs[1] = "unknown";
+    CHECK(plan.update(registry,nodes)->code == c::ErrorCode::Undeclared);
+    nodes[3].inputs[1] = "pattern";
+    nodes[2].params["tile"] = 0;
+    auto invalid = plan.update(registry,nodes);
+    CHECK(invalid && invalid->path.find("scene.lua:4") != std::string::npos);
+    CHECK(plan.products().at("sign").value == committed);
+    nodes[2].params["tile"] = 1;
+    c::Graph small("small", 2);
+    CHECK(small.update(registry,nodes)->code == c::ErrorCode::OutOfRange && small.products().empty());
+
+    ok(registry.add("game.flash",{1,{},0,[](const c::Request& request) -> c::Result<c::Value> {
+        c::ImageAsset image;
+        image.texture.width = image.texture.height = 1;
+        image.texture.pixels = {std::uint8_t(request.tick->value),0,0,255};
+        return c::Value{image};
+    }}));
+    nodes.push_back({"light","game.flash",{},{},c::Lifetime::Dynamic});
+    ok(plan.update(registry,nodes,15,{17}));
+    CHECK(plan.evaluated() == 1);
+    ok(plan.update(registry,nodes,15,{17}));
+    CHECK(plan.evaluated() == 0);
+    ok(plan.update(registry,nodes,15,{18}));
+    CHECK(plan.evaluated() == 1 && std::get<c::ImageAsset>(*plan.products().at("light").value).texture.pixels[0] == 18);
+}
+
+void module(const char* path) {
+    std::ifstream file(path);
+    CHECK(file.good());
+    const std::string source(std::istreambuf_iterator<char>{file},{});
+    g::Source input{"foundry","Modules/foundry.lua",source};
+    w::World world;
+    w::Simulation simulation(world);
+    r::Resources resources;
+    ok(r::install(world));
+    ok(w::installOrigins(world));
+    auto modules = take(g::Modules::load(simulation,{input},{},{&resources,{}}));
+    const auto before = modules->describe();
+    CHECK(before.find("ctx:generated") != std::string::npos);
+    ok(simulation.seed(77));
+    ok(simulation.start());
+    auto step = take(simulation.step());
+    CHECK(step.spawned.size() == 4);
+    CHECK(w::originOf(world,step.spawned[0])->member == "crate");
+    CHECK(w::originOf(world,step.spawned[1])->member == "sign");
+    CHECK(world.has<r::Canvas>(step.spawned[1]));
+    auto* draw = world.find<r::MeshInstance>(step.spawned[1]);
+    CHECK(draw && resources.mesh(draw->mesh));
+    auto* mat = resources.material(draw->materials[0]);
+    CHECK(mat && resources.texture(mat->baseTexture));
+    const auto oldMesh = draw->mesh;
+    const auto oldTexture = mat->baseTexture;
+    const auto oldPixels = resources.share(oldTexture);
+    const auto oldCrate = world.find<r::MeshInstance>(step.spawned[0])->mesh;
+    const auto bytes = resources.stats().bytes;
+    draw->tint = {.25f,.5f,.75f,1};
+    const auto bindings = modules->bindings();
+    // Same fixture runs in the Windows and Linux matrices. These diagnostics
+    // freeze normalized content, not the machine's handles or source location.
+    auto bound = [&](const char* id, const char* digest) {
+        return std::find(bindings.begin(),bindings.end(),w::Binding{"generator",id,digest}) != bindings.end();
+    };
+    CHECK(bound("8a77ef1acc26924e0eb09352da4739eb","ce6d6870a8751ce4"));
+    CHECK(bound("6388aae2f4d52120637bd0c336d984f7","9f38f6b14903d29d"));
+    const auto position = input.text.find("tile=8");
+    CHECK(position != input.text.npos);
+    input.text.replace(position,6,"tile=0");
+    auto error = modules->reload({input});
+    CHECK(error && error->path.find("foundry.lua:6") != std::string::npos);
+    CHECK(modules->bindings() == bindings && !modules->reloads());
+    CHECK(world.find<r::MeshInstance>(step.spawned[1])->mesh == oldMesh);
+    input.text = source;
+    input.text.replace(position,6,"tile=os.time()");
+    CHECK(modules->reload({input}));
+    CHECK(modules->bindings() == bindings);
+    input.text = source;
+    input.text.replace(position,6,"tile=4");
+    ok(modules->reload({input}));
+    CHECK(modules->reloads() == 1 && modules->bindings() != bindings);
+    draw = world.find<r::MeshInstance>(step.spawned[1]);
+    CHECK(draw->mesh != oldMesh && !resources.mesh(oldMesh) && !resources.texture(oldTexture));
+    CHECK(draw->tint == r::Color{.25f,.5f,.75f,1});
+    CHECK(world.find<r::MeshInstance>(step.spawned[0])->mesh == oldCrate);
+    const auto newTexture = resources.material(draw->materials[0])->baseTexture;
+    CHECK(oldPixels->pixels != resources.texture(newTexture)->pixels);
+    CHECK(resources.stats().bytes == bytes && !resources.stats().pending);
+    const auto after = draw->mesh;
+    input.text.replace(input.text.find("key=\"sign\""),10,"key=\"other\"");
+    CHECK(modules->reload({input})->code == c::ErrorCode::Conflict);
+    CHECK(world.find<r::MeshInstance>(step.spawned[1])->mesh == after && !resources.stats().pending);
+    CHECK(take(simulation.step()).spawned.empty());
+}
+
+int main(int argc, char** argv) try {
+    CHECK(argc == 2);
+    graph();
+    module(argv[1]);
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

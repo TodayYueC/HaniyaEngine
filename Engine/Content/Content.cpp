@@ -178,11 +178,11 @@ void Collector::dependency(std::string path) {
     if (it == dependencies.end() || *it != path) dependencies.insert(it, std::move(path));
 }
 
-Result<Uploaded> upload(const ModelAsset& model, render::Resources::Transaction& tx) {
+Result<Uploaded> upload(const ModelAsset& model, render::Resources::Transaction& tx, const std::string& prefix) {
     if (auto error = validate(model)) return *error;
     Uploaded result;
     for (std::size_t i = 0; i < model.images.size(); ++i) {
-        auto handle = tx.texture(model.images[i].texture, "image/" + std::to_string(i));
+        auto handle = tx.texture(model.images[i].texture, prefix + "image/" + std::to_string(i));
         if (auto* error = std::get_if<Error>(&handle)) return *error;
         result.textures.push_back(std::get<render::TextureHandle>(handle));
     }
@@ -192,12 +192,12 @@ Result<Uploaded> upload(const ModelAsset& model, render::Resources::Transaction&
             if (slot.role == "baseColor") data.baseTexture = result.textures[slot.image];
             else if (slot.role == "normal") data.normalTexture = result.textures[slot.image];
         }
-        auto handle = tx.material(std::move(data), material.key);
+        auto handle = tx.material(std::move(data), prefix + material.key);
         if (auto* error = std::get_if<Error>(&handle)) return *error;
         result.materials.push_back(std::get<render::MaterialHandle>(handle));
     }
     for (const auto& mesh : model.meshes) {
-        auto handle = tx.mesh(mesh.data, mesh.key);
+        auto handle = tx.mesh(mesh.data, prefix + mesh.key);
         if (auto* error = std::get_if<Error>(&handle)) return *error;
         result.meshes.push_back(std::get<render::MeshHandle>(handle));
     }

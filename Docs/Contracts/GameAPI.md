@@ -1,5 +1,39 @@
 # R05 · 游戏模块
 
+## P01 · 声明式内容图
+
+示例 [Foundry](../../Samples/Games/Foundry/Modules/foundry.lua) 让同一个模块创建 3D 箱体和 2D 棋盘格标牌。运行以下命令，无窗口获取算子签名、生成器身份、摘要、帧、颜色和对象来源。
+
+```powershell
+build-vk/Release/haniya.exe module Samples/Games/Foundry Samples/Games/Foundry/observe.json
+```
+
+在模块的 register 内声明节点。key 在模块内唯一，inputs 按位置匹配，允许前向引用。参数必须是有限数值。ctx:generated 在系统中取得单一模型部件的 mesh、materials、low 和 high。多次读取复用资源，首次创建随固定步事务发布。
+
+```lua
+api.generator{key="body", op="box", params={width=2, height=1, depth=3}}
+api.generator{key="tiles", op="checker", params={width=64, height=64, tile=8}, seed=9}
+api.generator{key="painted", op="paint", inputs={"body","tiles"}}
+-- Inside the system, after declaring writes to core.Transform and core.MeshInstance
+local model = ctx:generated("painted")
+ctx:spawn({["core.Transform"]={}, ["core.MeshInstance"]={
+    mesh=model.mesh, materials=model.materials
+}}, "painted")
+```
+
+| 算子 | 输入与默认参数 | 结果 |
+| --- | --- | --- |
+| panel | width=1, height=1 | 中心在原点、正面朝 +Z 的矩形 |
+| box | width=1, height=1, depth=1 | 带各面法线和 UV 的 24 顶点箱体 |
+| checker | width=64, height=64, tile=8，整数范围 1–2048 | RGBA8 棋盘格，种子决定相位 |
+| paint | 模型、颜色图 | 保留原层级，替换基色纹理 |
+
+模块支持 static 和 load。前者只使用声明种子，后者混入会话种子。原生 [Graph](../../Engine/Content/include/haniya/content/Graph.hpp) 另支持 dynamic 和自注册算子。只有 dynamic 的 Request 能获取 tick。原生算子属于受信任代码，必须保持纯函数行为并在修改算法时递增版本。Lua 暂未开放每帧生成任务。
+
+描述与输出分开记录。模块名与成员键派生稳定 AssetId。recipe 汇总算子版本、参数、生命周期、种子和输入内容摘要。digest 只跟踪实际规范化产物，也由 contentc 输出。二者用于内存求值与诊断，不能当作发行包校验。每图最多 4096 个节点，依赖深度上限 128。参数越界、缺失输入、环和越级生命周期依赖都会中止候选求值，保留上次成功结果。
+
+模块命令的 `describe` 操作输出 operators 和 generators。用 `{"op":"reloadModule","name":"foundry","code":"完整 Lua 源码"}` 在当前会话尝试重载，不写回文件。相同图复用不可变内容，只重算受影响节点，输出变化时更新使用旧网格的实例，保留实例变换、颜色和手工替换的材质槽。删除仍被使用的生成器会报告冲突。失败后原模块继续运行。
+
 位于 `haniya_gameapi`，头文件为 `Modules.hpp`，链接 [World](World.md)、Lua 5.4 和 nlohmann/json，不依赖 Systems、图形或旧 Scene。约定来自 [A08](../Architecture.md#a08)。语言选择见 [D-001](../Decisions/D-001-GameLanguage.md)。
 
 **模块**。每个 `Source` 给出模块名、诊断用路径和 Lua 文本，文本返回表 `{name, version, requires, register(api), save(), restore(state, fromVersion)}`。`name` 必须与来源名一致，为小写标识符。`requires` 列出依赖模块，按依赖拓扑注册，循环返回 `graph.cycle` 并给出整条环，例如 `a -> b -> a`；未知依赖返回 `component.missing`。每个模块独占一个 VM，只开放 base（去掉 load、loadfile、dofile、collectgarbage、require）、string（去掉 dump）、table、math（去掉 random、randomseed）和 utf8，`print` 写入有上限的模块日志。

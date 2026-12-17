@@ -133,18 +133,18 @@ struct Session {
     std::unique_ptr<renderer::Materials> materials = require(renderer::Materials::create(*compiler));
     VulkanObservation observation{*device, *materials, resources, width, height};
     std::map<std::string, Shader> shaders;
+    std::vector<gameapi::Source> sources;
     ObservedFrame image;
     std::uint64_t sequence{};
 
     Json start(const fs::path& root, std::uint64_t seed) {
-        std::vector<gameapi::Source> sources;
         for (const auto& file : files(root / "Modules", ".lua"))
             sources.push_back({file.stem().string(), "Modules/" + file.filename().string(), readText(file)});
         if (sources.empty()) throw std::invalid_argument("expected Modules/*.lua");
         check(render::install(scene));
         check(world::installOrigins(scene));
-        modules = require(gameapi::Modules::load(simulation, std::move(sources), {}, {&resources, {}}));
         check(simulation.seed(seed));
+        modules = require(gameapi::Modules::load(simulation, sources, {}, {&resources, {}}));
         check(simulation.start());
         Json initial = Json::array();
         if (fs::exists(root / "Shaders")) {
@@ -195,15 +195,30 @@ struct Session {
                    {"shader", shader}, {"shaderVersion", entry == shaders.end() ? 0 : entry->second.version},
                    {"origin", nullptr}};
             // No stepping between extraction, readback and this lookup.
-            if (auto* origin = world::originOf(scene, item->entity))
+            if (auto* origin = world::originOf(scene, item->entity)) {
                 hit["origin"] = {{"module", origin->module}, {"system", origin->system},
                                  {"location", origin->location}, {"tick", origin->tick.value}};
+                if (!origin->member.empty()) hit["origin"]["member"] = origin->member;
+            }
         }
         return result;
     }
 
     Json run(const Json& op) {
         const auto kind = op.at("op").get<std::string>();
+        if (kind == "describe") return Json::parse(modules->describe());
+        if (kind == "reloadModule") {
+            auto candidate = sources;
+            const auto name = op.at("name").get<std::string>();
+            auto it = std::find_if(candidate.begin(), candidate.end(), [&](const auto& m) { return m.name == name; });
+            if (it == candidate.end()) throw std::invalid_argument("unknown module: " + name);
+            it->text = op.at("code").get<std::string>();
+            if (auto error = modules->reload(candidate))
+                return {{"ok",false},{"diagnostic",diagnostic(*error)}};
+            image = {};
+            sources = std::move(candidate);
+            return {{"ok",true},{"reloads",modules->reloads()}};
+        }
         if (kind == "action") {
             if (!op.at("value").is_number()) throw std::invalid_argument("expected numeric action value");
             check(simulation.actions().queue(simulation.tick(), op.at("name").get<std::string>(), op.at("value").get<float>()));

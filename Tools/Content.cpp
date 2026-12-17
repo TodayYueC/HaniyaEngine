@@ -1,5 +1,6 @@
 // Device-free inspection of normalized source assets, including sidecar settings.
 #include <haniya/import/Import.hpp>
+#include <haniya/base/Digest.hpp>
 #include <haniya/assets/Meta.hpp>
 #include <nlohmann/json.hpp>
 #include <charconv>
@@ -91,10 +92,17 @@ int main(int argc, char** argv) try {
     if (auto error = importers::importFile(root, path, settings(values), output)) throw *error;
     Json result{{"key",path},{"dependencies",output.dependencies},{"losses",Json::array()}};
     for (const auto& loss : output.losses) result["losses"].push_back({{"where",loss.where},{"what",loss.what}});
-    if (output.models.contains(path)) result["model"] = describe(output.models.at(path));
-    if (output.images.contains(path)) result["image"] = describe(output.images.at(path));
+    if (output.models.contains(path)) {
+        result["model"] = describe(output.models.at(path));
+        result["digest"] = base::hex(content::digest(output.models.at(path)));
+    }
+    if (output.images.contains(path)) {
+        result["image"] = describe(output.images.at(path));
+        result["digest"] = base::hex(content::digest(output.images.at(path)));
+    }
     if (output.sounds.contains(path)) {
         const auto& a = output.sounds.at(path);
+        result["digest"] = base::hex(content::digest(a));
         result["sound"] = {{"format",a.sourceFormat},{"channels",a.channels},{"sampleRate",a.sampleRate},
                            {"frames",a.frames},{"seconds",a.seconds}};
         if (a.loop) result["sound"]["loop"] = *a.loop;

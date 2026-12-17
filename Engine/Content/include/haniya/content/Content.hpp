@@ -111,6 +111,12 @@ Status validate(const ImageAsset&);
 Status validate(const ModelAsset&);
 Status validate(const SoundAsset&);
 
+// Stable diagnostic fingerprints of normalized fields, independent of source
+// paths and live resources. These are not collision-resistant package keys.
+std::uint64_t digest(const ImageAsset&);
+std::uint64_t digest(const ModelAsset&);
+std::uint64_t digest(const SoundAsset&);
+
 // The one way importers and generators hand content on. Each call carries a key unique in the
 // source (the subresource key, or the generator's own name).
 class Output {
@@ -152,6 +158,6 @@ struct Uploaded {
     std::vector<render::MaterialHandle> materials;
     std::vector<render::MeshHandle> meshes;
 };
-Result<Uploaded> upload(const ModelAsset&, render::Resources::Transaction&);
+Result<Uploaded> upload(const ModelAsset&, render::Resources::Transaction&, const std::string& prefix = {});
 
 }

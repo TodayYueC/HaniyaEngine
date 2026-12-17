@@ -84,9 +84,44 @@ def transit(exe, project):
     assert train["id"] != stop["id"] and background["id"] == 0 and background["hit"] is None
 
 
+def foundry(exe, project):
+    request = json.loads((project / "observe.json").read_bytes())
+    file = project / "Modules/foundry.lua"
+    source = file.read_text(encoding="utf8")
+    def edit(tile):
+        return {"op": "reloadModule", "name": "foundry", "code": source.replace("tile=8", f"tile={tile}")}
+    query_crate, query_sign = request["ops"][-2:]
+    results = run(exe, project, request["seed"], request["ops"] + [
+        edit(0), {"op": "step", "count": 1}, query_sign,
+        edit(4), {"op": "describe"}, query_sign, query_crate, edit(8), query_sign,
+    ])
+    description, _, crate, sign, failed, _, unchanged, repair, changed, image, same_crate, restore, restored = results
+    assert not failed["ok"] and "foundry.lua:6" in json.dumps(failed["diagnostic"])
+    assert unchanged["colorHash"] == sign["colorHash"] and unchanged["hit"] == sign["hit"]
+    assert repair["ok"] and restore["ok"] and restore["reloads"] == 2
+    assert same_crate["hit"] == crate["hit"] and same_crate["rgba"] == crate["rgba"]
+    assert image["frameKey"]["tick"] == unchanged["frameKey"]["tick"] == restored["frameKey"]["tick"]
+    assert restored["colorHash"] == sign["colorHash"]
+    assert description["operators"]["paint"]["inputs"] == 2
+    graph = {node["key"]:node for node in description["generators"]}
+    assert graph["sign"]["inputs"] == ["board", "tiles"]
+    for key, item in (("sign", sign), ("crate", crate)):
+        assert item["hit"]["origin"]["member"] == key
+        assert item["hit"]["mesh"] == f"foundry/{key}/mesh/body" and item["id"] > 0
+    assert crate["frameKey"] == sign["frameKey"] and crate["id"] != sign["id"]
+    assert file.read_text(encoding="utf8") == source
+    assert image["colorHash"] != sign["colorHash"] and image["id"] == sign["id"]
+    for node in changed["generators"]:
+        old = graph[node["key"]]
+        assert old["id"] == node["id"]
+        assert (old["recipe"] != node["recipe"]) == (node["key"] in {"tiles", "sign"})
+        assert (old["digest"] != node["digest"]) == (node["key"] in {"tiles", "sign"})
+
+
 if __name__ == "__main__":
     executable = Path(sys.argv[1]).resolve()
     games = Path(__file__).resolve().parents[1] / "Samples/Games"
     with tempfile.TemporaryDirectory() as temp:
         street(executable, shutil.copytree(games / "Street", Path(temp) / "one"))
         transit(executable, shutil.copytree(games / "Transit", Path(temp) / "two"))
+        foundry(executable, shutil.copytree(games / "Foundry", Path(temp) / "three"))
