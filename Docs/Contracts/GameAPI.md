@@ -1,4 +1,7 @@
-# R05 · 游戏模块
+# R05 · 游戏模块（Lua 过渡实现，已冻结）
+
+> [!WARNING]
+> **已冻结（2026-12-17，见 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)）**：本页仍准确描述当前仓库 `Engine/GameAPI/` 中的 Lua 5.4 代码（目前**仅接入 `Apps/ModuleCommand.cpp`**，未接入 `player` 或编辑器）。v2 主力语言已改为 **TypeScript + 轻量 JS 运行时 + C++ 原生扩展**；**禁止**继续向本模块追加新的 Lua 绑定或 P02 算子，待 M1 TS 运行时验收通过后替换。
 
 ## P01 · 声明式内容图
 

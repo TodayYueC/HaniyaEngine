@@ -1,48 +1,46 @@
-# HaniyaEngine 交接 · 2026-12-17
+# HaniyaEngine 交接 · 2026-12-17（D-006 方向修订后）
 
-main，阶段 4 从 `b00caf3` 开始。按本轮计划将无设备 C02 的前置改为 C01、G04-D6。G05-F 未切默认，异机验收独立保留。
+> **接手必读**：[D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 与 [执行手册第 1 节（M1–M4）](ImplementationPlan.md#rules)。
+> **立刻停止旧任务**：**不要**继续做 P02 内置几何算子，**不要**向 `Engine/GameAPI`（Lua）新增绑定，**不要**给旧 v1 加功能，**不要**继续跑 960×540 微基准刷榜。
 
-4.1 `4f366ef` 复用 stash 中的统一输出和校验，拆出 Engine/Content 与 Engine/Import。复用固定版本 cgltf、stb_image、dr_wav。独立命令 [contentc](Assets.md) 在 build-c4/Release。双后端关闭，Windows Release 首轮 53/53，Native 49856972096 全部通过。旧 v1 路径暂未改动。
+## 当前状态
 
-## 当前任务 · 完整交付 P01 和 P02
+- **分支与基线**：`main`，最近代码提交 `b893365`（P01 Milestone 1）。本轮完成了全仓库核心文档的方向纠偏重写（仅改文档，未改 C++/CMake 代码，未重跑构建）。
+- **唯一现行路线**：**M1 → M2 → M3 → M4**（垂直切片，详见 [ImplementationPlan.md](ImplementationPlan.md#m1)）。
+  - **M1（当前）**：v2 端到端最小可玩闭环（TypeScript + 轻量 JS 运行时 + v2 接入 `player`/观察 + 输入/音频/2D 原语 + 首个 C++ 原生扩展 + 第 1 个可独立打包运行的真实迷你游戏）。
+  - **M2**：打开 `Render/Renderer` 封闭契约（自定义顶点属性/局部更新、HDR/Float/Cubemap/RT、完整顶点+片元 Slang、自定义 uniform/纹理/SSBO、轻量 RenderPass + 深度采样 + Compute、IBL/HDR、最小核心几何原语）+ 轻量热重载预览器。
+  - **M3**：依赖图与增量缓存、`static` 生成器构建期求值与剥离（发行调用 = 0）、去重/实例化/LOD/meshlet（`meshoptimizer`）、二进制分块与独立发行、E01/E02 对照 Three.js 实测。
+  - **M4**：`Packages/` 可选扩展包（Jolt/Box2D 物理、骨骼动画、Recast 导航、Clipper2/manifold 等）+ 完整统一桌面编辑器 + 清理旧 v1/Lua/raylib。
 
-功能代码已推至 main 的 `aa32452`。本轮在用户要求交接时停止研发。**两项都尚未完整验收**。下一位先读 [执行手册阶段 4](ImplementationPlan.md)、[D-004](Decisions/D-004-ProceduralAuthoring.md)、[GameAPI](Contracts/GameAPI.md) 和 [进度](Progress.md)。用户要求完整实现、实测、写报告、提交推送。先完成 P01/P02，不提前转入 C03。
+## 防跑偏红线（写代码前逐条核对）
 
-### P01
+1. **垂直切片门禁**：M1 真实可玩迷你游戏未在干净目录独立打包跑通前，禁止启动 M2/M3 或横向加无关功能。
+2. **单一脚本语言**：v2 正式新项目只支持 **TypeScript**（+ **C++20 项目级原生扩展** + **Slang**）；禁止再往 Lua (`Engine/GameAPI`) 加代码，禁止引入第二套脚本语言或 6–7 语言绑定体系。
+3. **禁止封闭大字典**：M2 之前不重启 P02；复杂几何、物理、动画、UI 一律放项目代码或 `Packages/` 可选包。
+4. **禁止无目标刷榜**：不新增与当前里程碑验收无关的 `build-*` 跑分目录。
+5. **禁止 v1 倒灌**：旧 v1 与 5 个旧样例已冻结，不为它们加功能，也不为了兼容 v1 限制 v2 设计。
+6. **控制文件体量**：遵循 `AGENTS.md` 模块化要求，避免再写出 1,500+ 行单文件胶水（`Modules.cpp` 1,982 行与 `ContentBindings.cpp` 1,499 行是反面教材）。
 
-- `3a76f02` 已有 Engine/Content 下的 Graph、Registry、原生算子、稳定 AssetId、recipe 与内容 digest、依赖增量求值、失败保留旧图。Engine/GameAPI/Modules.cpp 提供 Lua 声明，Generated.cpp 更新活实例。Foundry、Tests/Contracts/ContentGraphTests.cpp 和 Tests/ModuleCommand.py 覆盖选取、重载与还原。摘要用于诊断，不能用作发行校验。
-- **Milestone 1 已完成**：补齐 `render::MeshData::tangents` 与校验；`Engine/Content/Graph` 新增 `ContourSet`、`FileReader` 声明文件审计、`Request` 时钟/运行态/tick 审计、按输入槽位与 recipe 缓存去重、`evaluatedByLifetime`、`deriveAssetId` 与原始 `mesh`/`image`/`profile` 算子；拆分 `Engine/GameAPI/Internal.hpp` 与 `ContentBindings.cpp`，补齐 C++ (`Services::registerOperators`/`readFile`) 与 Lua (`api.operator`) 同级算子注册、严格输入审计与 upvalue 快照、`api.gen` 不可变链式构造、`ctx:generatedData`、64 位种子及 `describe` 算子元数据；Lua `dynamic` 明确返回 `Unsupported` 并指向 P05。`ContentGraphTests` 覆盖完整审计、重排、多槽人工材质覆盖保留、`core.Origin` 与 `authoring::Collection`/`Overrides` 衔接。本机 `build-c4` 54/54、`build-vk` 76/76（`Migration` 单测复跑通过）。
+## 下一步直接任务：`M1-A`
 
-### P02
+按 [执行手册 M1](ImplementationPlan.md#m1) 从 **`M1-A`（JS 运行时选型与 v2 项目契约）** 开始：
 
-- 已有 panel、box、checker、paint。`7c39980` 增加 ribbon、combine、smooth。Street 以 7 个节点代替手写顶点表。build-vk/street-check.json 可复测，第 31、91 步颜色哈希迁移前后一致。smooth 只跨同位置平均法线，尚未提供通用顶点焊接。
-- `aa32452` 增加 polygon、extrude。Engine/Content/Polygon.cpp 校验带孔轮廓，用 earcut.hpp 2.2.4 三角化并生成盖面和侧壁。Cutout 的 2D、3D 孔心拾取均为 0，自交输入被拒绝且原图保留。原生测试核对面积、体积、UV、法线与闭合性。
-- 建议先建立同输入、同输出的手写数组对照基准，区分首次求值、重算与缓存命中。再做轮廓布尔和偏移，补齐种子随机、噪声与场、样条与基本体、车削、扫掠、放样、阵列、位移、焊接、切线、UV、细分、倒角、实体 CSG 和简化。每项补规格与退化测试、Lua 定位、可查询签名和样例。核查非流形输入、闭合性及性能，不能用缓存命中代替原生计算成绩。
+1. 在独立小试验目录实测轻量、MIT/宽松许可的嵌入式 JS 运行时（首选 `QuickJS-ng` / `QuickJS`；不默认引入重型 V8），记录二进制增量、冷启动、内存、1 万实体批更新耗时、Windows（MSVC）与 Ubuntu 编译情况、许可证与固定 SHA-256。
+2. 明确 TS 转译策略（开发/构建期将 `.ts` 转译为 JS，发行包不带 `tsc`）与 `@haniya/engine` `.d.ts` 单一来源生成方案。
+3. 定稿 64 位 `EntityHandle` 与 64 位种子的安全编码（**禁止**直接传给精度仅 2^53 − 1 的 JS `number`）及最小 `project.haniya` v2 清单。
+4. 产出 `Docs/Decisions/D-007-JsRuntime.md` 并附实测数据与复现命令，随后依次推进 `M1-B` → `M1-C` → `M1-D` → `M1-E`。
 
-只在本机忽略目录 build-c4 下载并解压了三个候选源码包。**未接入、未编译、未选定**，未改动仓库依赖。下一步审查上游 CMake、传递依赖和许可证，用实测决定是否采用，固定版本与哈希，保持公开头无第三方类型。下载地址为 codeload.github.com 下的相应仓库归档。
+## 仓库资产现状（基于 `b893365`）
 
-| 仓库与标签 | 本机文件 | SHA-256 |
-| --- | --- | --- |
-| elalish/manifold v3.0.1 | manifold.tar.gz | 5E84FDAAB7933A00FB4279A9BBE2885E94DB3ADFC45A2EF56AE35ABFE5E6EA43 |
-| AngusJohnson/Clipper2 Clipper2_1.5.4 | clipper.tar.gz | 9D8A35A29D04CD1B7B45F542C0BA48015FEECE1210036EA9E4EFAAD3140AF4B0 |
-| zeux/meshoptimizer v0.23 | meshopt.tar.gz | AC574107DD7E532ECFBEA208FFF9CD18FBCD1687F1D540FF8A798624ADA453E0 |
+- **保留底座（零 Lua 依赖）**：`Engine/{Base,Platform,Gpu,World,Text,Assets,Import,Content,Schema}`、`Authoring`。`contentc` 与 `earcut.hpp 2.2.4` 保留。
+- **保留内核、M2 打开契约**：`Engine/Render`、`Engine/Renderer`（当前 `MeshData` 写死 5 属性、`TextureData` 仅 `RGBA8/R8`、`MaterialData`/`MeshInstance` 仅 `float[4]`、`Renderer` 仅暴露 `shade(Surface)` 与 `effect(float2)` 且无自定义顶点/RT/深度/Compute）。
+- **冻结待替换**：`Engine/GameAPI`（Lua 5.4，3,914 行，**仅接入 `Apps/ModuleCommand.cpp`**，未接入 `player` 或编辑器）与 `Samples/Games/*.lua`（共 247 行）。
+- **冻结参考**：旧 v1 根目录文件、`Compatibility/V1`、raylib 旧路径、`Samples/{Harbor,Switchback,Glide,Orchard,Valley}.json` 与旧导出脚本。
+- **阶段 G（独立搁置）**：Vulkan 1.3 RHI 与渲染器已验证可用，v2 直接以 Vulkan 为主力。G05-F 异机硬件复测（Intel GL、AMD S2 同画质、原生 Linux 硬件）独立保留，不阻塞 M1–M3；OpenGL 兼容后端不拖累 M2 开放契约上限。详见 [StageG.md](StageG.md) 与 [RenderBenchmark.md](Contracts/RenderBenchmark.md)。
 
-### 复测与交付
+## 本地工作区与未提交项
 
-Windows Release，build-c4 双关、build-vk 仅 Vulkan、build-doc-audit 双后端含 SDL GL。逐目录运行 `cmake --build <目录> --config Release --parallel 9` 和 `ctest --test-dir <目录> -C Release -j 4 --output-on-failure`。轮廓版本本机双关 54/54，Vulkan 首轮 Migration 临时目录 WinError 5，单测及整套复跑 76/76，日志 build-vk/poly-repeat.log。双后端 80/80 是上一版 `7c39980` 的结果。交接时 [aa32452 的 Native CI](https://github.com/TodayYueC/HaniyaEngine/actions/runs/49990647929) 仍在运行，接手先查最终结果。
-
-完成后在 Docs/Contracts 下写 P01/P02 专项报告，逐项列实现入口、实际执行结果、性能原始数据位置、已知限制与复现命令，更新 Progress 和本文件。遵循 AGENTS.md 的身份与推送要求。
-
-## 阶段 G · 独立跟进
-
-本机 Windows，Vulkan 0 为 RTX 4070 SUPER，1 为 Intel UHD 770。GL 实测 RTX，不能替代 Intel GL。Debian 是 WSL 1。双后端 Release 在 build-doc-audit，Bistro 用其 scene 目录，Python 设置 PYTHONPATH=build-doc-audit/g04-py。保留 g04-full、g04-pack、niagara、g04-measurements.zip。不要用 bistro 的 AVIF 试验数据。其他机器的 build-gp6 等只见于报告。
-
-最新数据在 build-g7-final、build-g7-evidence 和 build-g7-pairs。Windows Intel + RTX 共 130,734 帧，24 轮全功能预算通过。34 个增量与全量采样点一致。RTX 共同子集 12 个采样点跨 GL/Vulkan 颜色、ID 和来源零错配。保留 build-vk/Release/G7Before.exe 为拆分法线流前的对照。build-g6-check 是修复前失败记录。见 [RenderBenchmark](Contracts/RenderBenchmark.md)。
-
-build-g7b-exit/exit.json 记录灯光、文字、Slang 故障及恢复、保存重开、独立烘焙 ZIP 回放和 Valley 双向回退。命令见 [阶段 G](StageG.md)。Windows Release 双后端含 SDL GL 77/77，build-vk 仅 Vulkan 73/73，日志各自 g7b-ct.log。两者均开启图形测试及 Vulkan 校验。NoOpenGL 验证 detached 和 vulkan 目录通过。Native [49787922795](https://github.com/TodayYueC/HaniyaEngine/actions/runs/49787922795) 12/12，含 Ubuntu llvmpipe 独立回放。修复 TrialAllocations.cpp 的 POSIX 最小对齐后，上一轮 LLVM 内存分配错误未再出现。
-
-G05-F 下一步核对硬件。Windows 为临时副本指定低功耗 GPU 仍返回 NVIDIA GL，已清除临时项。仓库自托管运行器数为 0，Native Ubuntu 用 Mesa 软件驱动。待补 Intel GL、AMD S2 同画质对照和原生 Linux 硬件。不能把 RTX 或 CI 软件驱动记作通过这些门槛。
-
-异机运行 Tools/StageGHardware.py 串行测量。先确认活动桌面 GL 与 Vulkan 适配器一致。每台保留 hardware.json 和原始目录。达标后按 G05-F 单独提交默认值与迁移说明。离线反例测试见 Tests/StageGHardwareTests.py 和 Tests/RenderPairEvidence.py。
-
-接手时 AGENTS.md 已修改，保留用户改动。stash@{0} 保留作 C02 历史对照，已选择性迁入，不再整体 apply。未采用其中的自写 PNG、glTF、WAV 解码器和私有 JSON 接口搬迁。
+- **常用构建目录**：`build-c4`（双关）、`build-vk`（仅 Vulkan）、`build-doc-audit`（双后端含 SDL GL）。`build-c4` 内曾预下载 `manifold v3.0.1`、`Clipper2 1.5.4`、`meshoptimizer v0.23` 源码归档（均未接入）：**M1/M2 不接入**，`meshoptimizer` 留待 M3-C 评估，另两者留待 M4-A 可选包。
+- **`AGENTS.md`**：存在用户的本地未提交修改（新增“代码要求”与“完成一定任务后直接提交推送”），**保持原样，切勿回滚或误覆写**。
+- **`stash@{0}`**：保留作 C02 早期历史对照，不再整体 apply。
+- **历史跑分目录**：根目录 `build-g6-*` / `build-g7-*` 为阶段 G 历史测量数据，暂留作证据（勿再新增同类目录）。

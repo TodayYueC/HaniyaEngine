@@ -17,9 +17,9 @@
 | 要决定的事 | 对照方法 |
 | --- | --- |
 | 世界组织和存储 | 用同一批对象比较组合、遍历、批量更新、层级、稳定引用、撤销和存档迁移。创作层和运行时允许不同布局 |
-| 游戏语言和绑定 | 同一玩法比较现有 Lua 扩展与替代方案，检查模块化、类型提示、AI 编写与纠错、热重载、跨语言开销和部署 |
+| 游戏语言和绑定 | 已按 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 选定 **TypeScript + 轻量嵌入式 JS 运行时 + C++ 项目级原生扩展 + Slang**，v2 弃用 Lua。M1-A 在保持 TS 与 `.d.ts` 不变的前提下，对轻量 JS 运行时（首选 `QuickJS-ng` / `QuickJS`）做冷启动、内存、包体、批处理与许可证实测 |
 | 图形后端 | 已按 [D-003](Decisions/D-003-ModernRendering.md) 改为自有 RHI + Vulkan 主力后端，OpenGL 仅作可剔除的兼容渲染器。阶段 G 以真实场景（城市街区、写实 glTF、大型 2D、流送压力）实测确认，对照 raylib / OpenGL 基线，比较材质、Shader、实例化、异步加载、ID 拾取、帧时间和驱动兼容性 |
-| 程序化算法库 | 按 [D-004](Decisions/D-004-ProceduralAuthoring.md) 的候选（Clipper2、earcut、manifold、meshoptimizer、xatlas、FastNoise2、Jolt、Recast）逐项比较语义覆盖、退化输入、速度、体积与许可证，类型不得进入公开接口 |
+| 程序化与领域算法库 | 按 [D-004](Decisions/D-004-ProceduralAuthoring.md) 与 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md)，除极简核心原语外，其余候选（Clipper2、manifold、xatlas、FastNoise2、Jolt、Recast）一律作为 `Packages/` 可选扩展包按需引入，不提前塞进内核；`meshoptimizer` 在 M3 构建优化评估。逐项比较语义覆盖、退化输入、速度、体积与许可证，类型不得进入公开接口 |
 | 导入和构建 | 比较成熟独立库、可独立提取的 Godot 模块和现有实现。测语义保留、错误诊断、增量成本、峰值内存与空包增量 |
 
 决策记录写清问题、样本、候选版本、相同条件下的结果、落选原因、许可证、依赖范围、迁移代价和回退条件。优先将格式转换、离线优化与诊断留在开发工具中。只把实际用到的运行能力交付给玩家。

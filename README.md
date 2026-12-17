@@ -1,14 +1,12 @@
 # HaniyaEngine
 
 HaniyaEngine 是面向人和 AI 协作的原生 2D / 3D 游戏引擎，项目源码采用 [MIT](LICENSE)。
-**当前为 0.1 开发预览，尚未达到商业发行标准。** 可以编辑单个场景、用受限 Lua 编写行为、
-通过回放和 GPU 对象 ID 检查实际画面，并导出原生播放器与场景资源。
+**当前为 0.1 开发预览，处于 v1 冻结 → v2 重构期，尚未达到商业发行标准。**
 
-目标是让代码生成的建筑、导入的角色和手工摆放的道具在同一世界中交互。
-Three.js 仅作编程体验参考。统一工作区、开放的游戏 API、场景编译和完整资产管线仍在设计中。
+- **当前实际可运行（v1，已冻结作参考）**：可编辑单个旧格式场景、用受限 Lua 编写行为、通过回放和 GPU 对象 ID 检查画面，并导出旧版独立播放器与场景包（见下文命令）。
+- **当前活跃主线（v2，依据 [D-006](Docs/Decisions/D-006-OpenCoreAndTypeScript.md)）**：**精简开放内核（C++20 / Vulkan 1.3 / SDL3 / Slang）+ TypeScript 主力创作语言 + C++ 项目级原生扩展 + 可选扩展包**。按 **M1（最小可玩闭环）→ M2（Three.js 级开放渲染）→ M3（构建期前移与零开销发行）→ M4（扩展包与统一编辑器）** 垂直切片推进。v2 尚未接入 `player` 与编辑器。
 
-**参与重构**请从[执行手册](Docs/ImplementationPlan.md)查找当前任务、前置条件和验收命令，
-再按编号阅读[引擎架构](Docs/Architecture.md)。旧版用法与新架构分开维护。
+**参与开发 / Agent 接手**请先读 [交接文档](Docs/HANDOFF.md) 与 [D-006](Docs/Decisions/D-006-OpenCoreAndTypeScript.md)，再看 [执行手册](Docs/ImplementationPlan.md)。
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |

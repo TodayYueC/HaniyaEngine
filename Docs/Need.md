@@ -1,4 +1,7 @@
-# HaniyaEngine 全面架构重构与产品质量升级
+# HaniyaEngine 全面架构重构与产品质量升级（历史需求全集）
+
+> [!NOTE]
+> **历史文档说明（2026-12-17）**：本文是早期全量愿景与需求说明，保留用于追溯原始初心。因其同时列出了大量未分优先级的长期目标，后续研发曾出现水平分层与范围膨胀。**自 2026-12-17 起，实际产品边界、优先级、语言栈（TypeScript + C++ 扩展 + Slang）与编辑器排期一律以 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md)、[HaniyaEngine.md](HaniyaEngine.md) 和 [ImplementationPlan.md](ImplementationPlan.md) 为准。**
 
 请重新阅读 HaniyaEngine 的全部设计文档，深入审查当前仓库的实际源码、技术架构、渲染系统、游戏开发范式、资源系统、AI 原生能力、编辑器及构建发行体系，并开展全面的架构修正与产品升级。
 

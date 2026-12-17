@@ -4,6 +4,15 @@
 
 ## 重构起点与本地验证
 
+- **方向纠偏（文档，2026-12-17，[D-006](Decisions/D-006-OpenCoreAndTypeScript.md)）**。基于 `b893365` 源码审计（`Engine/` 共 24,475 行；`Engine/GameAPI` Lua 绑定 3,914 行且仅接入 `Apps/ModuleCommand.cpp`，未接入 `player` 或编辑器；`Samples/Games/*.lua` 共 247 行；`Render`/`Renderer` 契约封闭；本地 26 个 `build-g6/g7*` 跑分目录但尚无 v2 可玩游戏），正式确认四项纠偏决定：
+  1. v2 唯一主力语言改为 **TypeScript**（构建期执行 + 轻量嵌入式 JS 运行时）+ **C++20 项目级原生扩展** + **Slang**，取代 [D-001](Decisions/D-001-GameLanguage.md) 并冻结 Lua；不维护多套正式脚本 API。
+  2. 架构收束为**精简开放内核 + `Packages/` 可选扩展包**，修订 [D-004](Decisions/D-004-ProceduralAuthoring.md)。
+  3. **暂停 P02 批量内置几何算子，冻结旧 v1**，执行手册重排为 **M1（最小可玩闭环）→ M2（Three.js 级开放渲染）→ M3（构建期前移与零开销发行）→ M4（扩展包与统一编辑器）**。
+  4. 完整人工桌面编辑器后置至 M4；M1–M3 聚焦 AI 无窗口闭环与轻量实时预览。
+  - **注意**：本条仅更新文档，TypeScript 运行时、开放渲染契约与 v2 播放器均尚未实现。
+
+- **4.2 · P01 Milestone 1（`b893365`，已沉淀内容图底座，Lua 绑定随后冻结）**。补齐 `render::MeshData::tangents`、`ContourSet`、`FileReader` 文件审计、`Request` 时钟/运行态/tick 审计、按槽位与 recipe 缓存去重、`deriveAssetId`、`Services::registerOperators`/`readFile`、Lua `api.operator`/`api.gen` 链式构造与 64 位种子（`ContentBindings.cpp` 新增 1,499 行）。`Engine/Content` 与 `Engine/Render` 改动保留；`Engine/GameAPI` 的 Lua 绑定自 D-006 起冻结，不再继续扩展或补充 Lua 版 P02。此前交接记录 `build-c4` 54/54、`build-vk` 76/76，本次文档修订未重跑构建。
+
 - **P02 · 带孔轮廓和直线拉伸**。采用固定哈希的 earcut.hpp 2.2.4，ISC 许可随 Tools、Editor 安装。原生验证凹面、孔洞、绕序、面积、体积、法线、UV 和几何边闭合。Cutout 的 Vulkan 拾取命中徽章和外壳，两个孔均为空；自交输入被拒绝，旧图和选取保持不变。用法及输入限制见 [GameAPI](Contracts/GameAPI.md)。
 
 - **4.2 · P02 首批**。Street 的手写顶点表改为 7 个生成节点。新增三次贝塞尔带状网格、双输入网格合并、按同位置面积加权平滑法线。Windows RTX 固定种子 2024，第 31、91 步迁移前后颜色哈希分别保持 `1babac3df2418a87`、`57d9b9983a0d6791`，信号、道路、导引线拾取 ID 为 5、1、16。Stage3Demo 120 步回放通过。Windows Release 双关 54/54、仅 Vulkan 76/76、双后端含 SDL GL 80/80。P02 的其它算子和性能对照仍在计划内。

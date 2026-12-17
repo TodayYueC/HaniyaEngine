@@ -1,72 +1,70 @@
 # 游戏编程与扩展边界
 
-## 现在可运行的路径
+> **2026-12-17 更新（[D-006](Decisions/D-006-OpenCoreAndTypeScript.md)）**：v2 新框架的唯一主力游戏与创作语言已定为 **TypeScript**（构建期执行 + 轻量嵌入式 JS 运行时），配合 **C++20 项目级原生扩展**与 **Slang** 着色器。原有 Lua 接口（v1 `Script.cpp` 与 R05 `Engine/GameAPI`）**已冻结，不再新增功能**。
 
-以 [Glide 场景](../Samples/Glide.json) 和 [Lua 脚本](../Samples/Scripts/Glide.lua) 为例。在仓库根目录运行，`haniya` 代表本机构建出的命令行程序。
+## 1. 当前仓库里实际可运行的路径（诚实口径）
 
-```sh
-haniya describe
-haniya assets Samples/Glide.json
-haniya simulate Samples/Glide.json Samples/Glide.replay.json --tick 61
-haniya observe Samples/Glide.json - Samples/Glide.replay.json --tick 61
-```
+TypeScript 运行时处于 **M1 待实现阶段**。当前仓库里实际能跑通的仅有两条历史/过渡路径：
 
-先查看支持的命令和格式，再检查脚本与资产。模拟结果中的 `metrics.speed` 可用于检查滑行，观察命令需要图形上下文，`-` 跳过 ID 图写盘。修改可信项目副本的加速度后，用相同输入比较第 61 步速度和最终游戏状态。
+1. **旧 v1 单场景脚本（已冻结）**：如 [Glide 场景](../Samples/Glide.json) 与 [Glide.lua](../Samples/Scripts/Glide.lua)，每场景限单文件 Lua 回调，可由旧 `haniya` 与 `player` 运行、回放与导出。
+2. **R05 Lua 模块过渡路径（已冻结，仅离线命令）**：位于 `Engine/GameAPI/`（见[历史契约](Contracts/GameAPI.md)），目前**仅接入了 `Apps/ModuleCommand.cpp`**，尚未接入 `player` 或编辑器，将在 M1 TS 运行时落地后淘汰。
 
-当前每场景只能绑定一个脚本，返回固定步回调。`position` 读位置，`velocity`、`tint` 暂存写入，`metric` 输出数值。可调用受限数学函数。`session` 是作者编辑入口，不能从 Lua 直接调用。具体配额、输入和返回值见 [README](../README.md) 与 [Script.cpp](../Engine/Script.cpp)。现有脚本无法任意创建几何、注册组件或编写渲染阶段。
+## 2. v2 目标编程栈（M1–M3 落地，当前尚未实现）
 
-## 目标接口与示例
+| 层次 | 语言 | 典型用途 |
+| --- | --- | --- |
+| 主力创作与玩法 | **TypeScript** | 场景与实体编排、组件与系统、静态/加载/动态生成器、游戏专属 UI、关卡与状态机 |
+| 高性能原生扩展 | **C++20**（`Extensions/<Name>/`） | 重几何算法、大规模模拟、第三方库封装（如物理/导航/特殊格式），不改 `Engine/` 源码 |
+| GPU 渲染与计算 | **Slang** | 顶点与片元着色器、材质函数、后处理、Compute Shader |
 
-以下是**语言无关的伪代码**，用于评估候选 API，当前 CLI 和 Lua 均不接受这些调用。
+### 典型项目结构（目标）
 
 ```text
-定义组件 信号灯(相位, 周期)
-构建 街区(种子, 路网, 路面材质)
-    路面 = 网格(顶点, 索引, UV, 法线)
-    输出("road", 路面, 路面材质)
-    对每个 路口
-        输出(路口.持久键, 资产("灯柱"), 路口.变换, 信号灯(0, 12))
-运行 每固定步(dt)
-    批量查询(信号灯, 材质实例)
-        更新相位并写入实例发光参数
-    收到交互时生成临时引导路径
+MyGame/
+├── project.haniya          # 工程清单（入口、依赖包、扩展、构建配置）
+├── tsconfig.json           # 指向引擎生成的 @haniya/engine 类型声明
+├── Assets/                 # glTF/GLB、纹理、音频等原始资产
+├── src/                    # TypeScript 源码（ES 模块，支持 import）
+│   ├── main.ts             # 组件、系统与入口注册
+│   └── world.ts            # static / load / dynamic 生成器
+├── Shaders/                # Slang 着色器（.slang）
+└── Extensions/             # 可选：项目级 C++ 原生扩展
+    └── FastSim/
 ```
 
-这里生成的路面可提前构建，灯柱复用同一模型，信号相位属于每个实例。
+### 概念示例（示意语义，具体签名以 M1 生成的 `.d.ts` 为准）
 
-### 程序化创作（目标接口，依据 [D-004](Decisions/D-004-ProceduralAuthoring.md)）
+```ts
+import { defineComponent, defineGenerator, defineSystem, mesh, vec3 } from "@haniya/engine";
 
-下例示意语义层级，确切名称在 P02–P05 中确定，当前尚未实现：
+const Signal = defineComponent("street.Signal", {
+  period: { type: "f32", default: 4, min: 0.5 },
+  phase: { type: "f32", default: 0 },
+});
 
-```lua
-local gen = require "haniya.gen"
+// 默认 lifetime = "static"：M3 起在构建期求值并剥离，发行包运行时调用数为 0
+export const road = defineGenerator("street.road", { length: 30, width: 6 }, (ctx, p) => {
+  return mesh.fromAttributes({
+    position: /* Float32Array */,
+    normal: /* Float32Array */,
+    uv: /* Float32Array */,
+    indices: /* Uint32Array */,
+  });
+});
 
-api.generator{
-    name = "city.block",            -- lifetime 默认为 "static"：构建期求值，发行包不含本函数
-    params = {seed = 7, floors = {8, 20}, width = 24},
-    build = function(b, p)
-        local rnd = b:random(p.seed)
-        local street = gen.curve.catmull{{-60, 0, 0}, {0, 0, 12}, {60, 0, 0}}
-        b:mesh("road", gen.sweep(street, gen.shape.rect(12, 0.2)), b:material("asphalt"))
-        b:instances("lamps", gen.scatter.along(street, {spacing = 15, offset = 7}), b:asset("Models/lamp.glb"))
-        local tower = gen.box(p.width, 3, p.width):array{count = rnd:int(p.floors[1], p.floors[2]), step = {0, 3, 0}}
-        b:mesh("tower", tower:bevel(0.1), b:material{base_color = gen.color.oklch(0.7, 0.05, 250), roughness = 0.6})
-        b:instances("windows", gen.facade.grid(tower, {cell = {1.5, 3}}), b:asset("Models/window.glb"))
-    end,
-}
+export const tickSignals = defineSystem({
+  name: "street.tickSignals",
+  phase: "pregame",
+  run(ctx) {
+    // 批量读写、自定义材质参数、键鼠输入、2D 绘制与文字测量
+  },
+});
 ```
 
-- 每个调用返回不可变的内容描述，由引擎本机批量求值并缓存。
-- 灯与窗是带成员键的实例集合，可以单独选中、覆盖或提取。
-- 同样的写法用于 2D：`gen.path`、`gen.shape`、矢量填充与描边、TileMap 与散布。
-- 需要运行时变化时声明 `lifetime = "dynamic"`，并提供局部更新函数，使用同一套算子。运行时允许添加、移除、重挂对象及组件。游戏自行定义规则，验收时不应添加专用的“信号灯”引擎枚举。2D 可用同一套组件驱动地块通行与精灵变化。
+## 3. 核心设计约束
 
-| 能力 | 最低设计要求 |
-| --- | --- |
-| 快速使用 | 常用任务用少量调用完成。可查询模块、类型、默认值、单位、示例、版本、可用阶段和错误修复建议 |
-| 深入扩展 | 支持自定义数据、模块、事件、资源生命周期、批量读写、顶点与纹理缓冲、材质、Shader、相机、灯光及后处理 |
-| 组合玩法 | 暴露动画、物理查询、输入、UI、粒子、音频、导航、存档与网络能力。约定更新顺序、坐标空间和失效句柄行为 |
-| 迭代 | 区分构建期、编辑预览和运行时权限。热重载验证状态版本，迁移失败继续使用旧模块并返回源码位置 |
-| 验证 | 固定输入和种子复现，支持追踪系统耗时、事件、对象来源及运行错误。拒绝越界数据、循环依赖及无效引用 |
-
-采用扩展 Lua 作为比较基线，另选至少一种候选实现同样的 2D 玩法和 3D 生成任务。记录代码改动范围、类型诊断、批量与逐对象调用成本、热重载、启动、内存、发行增量和维护复杂度。语言与底层渲染后端分别决策。详见[贡献与技术选型](Development.md)。
+- **单一正式脚本 API**：只维护 TypeScript 一套正式绑定，以 `.d.ts` 作为 AI 与 IDE 的唯一类型契约；不并存 Lua/TS 双套新 API。
+- **64 位句柄安全**：`EntityHandle` 与 64 位种子禁止以原始 JS `number`（精度仅 2^53 − 1）暴露，避免高代次或大种子失真。
+- **开放而不封闭**：既提供简洁的默认 PBR 与内容图原语，也允许在 M2 下沉到自定义顶点属性、缓冲局部更新、完整顶点+片元 Shader、离屏 RenderTarget、深度采样与 Compute Pass。
+- **性能原则**：TS 负责编排与声明；静态生成在构建期执行并剥离；高频重计算通过批量原生接口、项目级 C++ 扩展或 GPU Compute 执行，避免在 JS 里每帧逐元素处理十万级对象。
+- **安全与热重载**：热重载在候选宿主编译校验通过后于 tick 边界切换，失败保留旧模块并返回源码行列。纯数据检查不执行游戏代码；语言沙箱不能替代进程隔离。
