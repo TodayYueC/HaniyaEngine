@@ -1465,12 +1465,16 @@ struct Renderer::Impl {
                     const auto& item = frame.items[w.itemOf[b]];
                     Rect wantScissor = w.rect;
                     if (w.canvas && item.hasScissor) {
+                        const float nx0 = std::clamp(item.scissor[0], 0.0f, 1.0f);
+                        const float ny0 = std::clamp(item.scissor[1], 0.0f, 1.0f);
+                        const float nx1 = std::clamp(item.scissor[0] + item.scissor[2], nx0, 1.0f);
+                        const float ny1 = std::clamp(item.scissor[1] + item.scissor[3], ny0, 1.0f);
                         const long rx0 = w.rect.x, ry0 = w.rect.y;
                         const long rx1 = rx0 + static_cast<long>(w.rect.width), ry1 = ry0 + static_cast<long>(w.rect.height);
-                        const long sx0 = std::clamp(rx0 + std::lround(item.scissor[0] * static_cast<float>(w.rect.width)), rx0, rx1);
-                        const long sy0 = std::clamp(ry0 + std::lround(item.scissor[1] * static_cast<float>(w.rect.height)), ry0, ry1);
-                        const long sx1 = std::clamp(rx0 + std::lround((item.scissor[0] + item.scissor[2]) * static_cast<float>(w.rect.width)), sx0, rx1);
-                        const long sy1 = std::clamp(ry0 + std::lround((item.scissor[1] + item.scissor[3]) * static_cast<float>(w.rect.height)), sy0, ry1);
+                        const long sx0 = std::clamp(rx0 + std::lround(nx0 * static_cast<float>(w.rect.width)), rx0, rx1);
+                        const long sy0 = std::clamp(ry0 + std::lround(ny0 * static_cast<float>(w.rect.height)), ry0, ry1);
+                        const long sx1 = std::clamp(rx0 + std::lround(nx1 * static_cast<float>(w.rect.width)), sx0, rx1);
+                        const long sy1 = std::clamp(ry0 + std::lround(ny1 * static_cast<float>(w.rect.height)), sy0, ry1);
                         wantScissor = {static_cast<std::int32_t>(sx0), static_cast<std::int32_t>(sy0),
                                        static_cast<std::uint32_t>(sx1 - sx0), static_cast<std::uint32_t>(sy1 - sy0)};
                     }

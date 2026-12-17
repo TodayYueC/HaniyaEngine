@@ -46,10 +46,19 @@ bool isCleanRelativePath(std::string_view rel) {
 }
 
 bool isV2Project(const fs::path& path) {
-    if (path.extension() == ".haniya") return true;
     std::error_code ec;
-    if (fs::is_directory(path, ec) && fs::is_regular_file(path / "project.haniya", ec)) return true;
-    return false;
+    fs::path file = path;
+    if (fs::is_directory(file, ec)) file /= "project.haniya";
+    if (!fs::is_regular_file(file, ec)) return false;
+    auto text = readTextFile(file);
+    if (std::holds_alternative<Error>(text)) return false;
+    try {
+        auto doc = Json::parse(std::get<std::string>(text));
+        return doc.is_object() && doc.contains("format") && doc.at("format").is_number_integer() &&
+               doc.at("format").get<int>() == 2;
+    } catch (...) {
+        return false;
+    }
 }
 
 Result<ProjectManifest> loadProject(const fs::path& path) {
@@ -86,8 +95,11 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
     if (!doc.contains("name") || !doc.at("name").is_string() || doc.at("name").get<std::string>().empty())
         return Error{ErrorCode::InvalidValue, "name", "non-empty project name is required"};
     m.name = doc.at("name").get<std::string>();
-    if (doc.contains("version") && doc.at("version").is_string())
+    if (doc.contains("version")) {
+        if (!doc.at("version").is_string())
+            return Error{ErrorCode::InvalidValue, "version", "version must be a string"};
         m.version = doc.at("version").get<std::string>();
+    }
 
     auto entryRes = requireRelPath(doc, "entry", "", true);
     if (auto* err = std::get_if<Error>(&entryRes)) return *err;
@@ -116,21 +128,34 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
         m.tickHz = static_cast<std::uint32_t>(doc.at("tickHz").get<int>());
     }
     m.window.title = m.name;
-    if (doc.contains("window") && doc.at("window").is_object()) {
+    if (doc.contains("window")) {
+        if (!doc.at("window").is_object())
+            return Error{ErrorCode::InvalidValue, "window", "window must be a JSON object"};
         const auto& w = doc.at("window");
-        if (w.contains("title") && w.at("title").is_string()) m.window.title = w.at("title").get<std::string>();
-        if (w.contains("width") && w.at("width").is_number_integer()) {
+        if (w.contains("title")) {
+            if (!w.at("title").is_string())
+                return Error{ErrorCode::InvalidValue, "window.title", "title must be a string"};
+            m.window.title = w.at("title").get<std::string>();
+        }
+        if (w.contains("width")) {
+            if (!w.at("width").is_number_integer())
+                return Error{ErrorCode::InvalidValue, "window.width", "width must be an integer"};
             const int v = w.at("width").get<int>();
             if (v <= 0 || v > 16384) return Error{ErrorCode::OutOfRange, "window.width", "width must be 1..16384"};
             m.window.width = static_cast<std::uint32_t>(v);
         }
-        if (w.contains("height") && w.at("height").is_number_integer()) {
+        if (w.contains("height")) {
+            if (!w.at("height").is_number_integer())
+                return Error{ErrorCode::InvalidValue, "window.height", "height must be an integer"};
             const int v = w.at("height").get<int>();
             if (v <= 0 || v > 16384) return Error{ErrorCode::OutOfRange, "window.height", "height must be 1..16384"};
             m.window.height = static_cast<std::uint32_t>(v);
         }
-        if (w.contains("resizable") && w.at("resizable").is_boolean())
+        if (w.contains("resizable")) {
+            if (!w.at("resizable").is_boolean())
+                return Error{ErrorCode::InvalidValue, "window.resizable", "resizable must be a boolean"};
             m.window.resizable = w.at("resizable").get<bool>();
+        }
     }
     auto readMap = [&](const char* key, std::map<std::string, std::string>& dst) -> std::optional<Error> {
         if (!doc.contains(key)) return std::nullopt;
@@ -144,6 +169,20 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
     };
     if (auto err = readMap("fonts", m.fonts)) return *err;
     if (auto err = readMap("sounds", m.sounds)) return *err;
+
+    if (doc.contains("extensions")) {
+        if (!doc.at("extensions").is_array())
+            return Error{ErrorCode::InvalidValue, "extensions", "expected array of clean root-relative paths"};
+        for (std::size_t i = 0; i < doc.at("extensions").size(); ++i) {
+            const auto& item = doc.at("extensions").at(i);
+            if (!item.is_string())
+                return Error{ErrorCode::InvalidValue, "extensions[" + std::to_string(i) + "]", "expected string path"};
+            const std::string rel = item.get<std::string>();
+            if (!isCleanRelativePath(rel))
+                return Error{ErrorCode::OutsideRoot, "extensions[" + std::to_string(i) + "]", "extension path escapes project root"};
+            m.extensions.push_back(rel);
+        }
+    }
 
     if (!fs::is_regular_file(m.root / m.entry, ec))
         return Error{ErrorCode::MissingInput, m.entry, "entry JS module does not exist"};

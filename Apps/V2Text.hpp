@@ -52,11 +52,24 @@ public:
                     state->pendingUpdates[*h] = std::move(label);
                     return {};
                 }
+                ctx.commands().add<text::Label>(target, std::move(label));
+                return {};
             }
-            ctx.commands().add<text::Label>(target, std::move(label));
+            const auto& p = std::get<world::Pending>(target);
+            const PendingKey pk{p.group, p.index};
+            if (auto it = state->pendingNew.find(pk); it != state->pendingNew.end()) {
+                *it->second = std::move(label);
+                return {};
+            }
+            const auto typeOpt = ctx.view().typeNamed("core.Label");
+            if (!typeOpt) return base::Error{base::ErrorCode::MissingComponent, "core.Label", "core.Label not registered"};
+            auto shared = std::make_shared<text::Label>(std::move(label));
+            state->pendingNew[pk] = shared;
+            ctx.commands().addPayload(target, *typeOpt, std::make_shared<SharedLabelPayload>(std::move(shared)));
             return {};
         };
         cb.updateLabels = [state](world::World& world) -> world::Status {
+            state->pendingNew.clear();
             for (auto& [handle, label] : state->pendingUpdates) {
                 if (auto* existing = world.find<text::Label>(handle)) *existing = std::move(label);
             }
@@ -68,6 +81,16 @@ public:
     }
 
 private:
+    using PendingKey = std::pair<std::uint64_t, std::uint32_t>;
+
+    struct SharedLabelPayload final : world::detail::Payload {
+        std::shared_ptr<text::Label> label;
+        explicit SharedLabelPayload(std::shared_ptr<text::Label> l) : label(std::move(l)) {}
+        world::Status apply(world::World& world, world::EntityHandle handle) override {
+            return world.add<text::Label>(handle, *label);
+        }
+    };
+
     struct HandleLess {
         bool operator()(world::EntityHandle a, world::EntityHandle b) const noexcept {
             if (a.slot != b.slot) return a.slot < b.slot;
@@ -85,6 +108,7 @@ private:
         text::FontId font{};
         bool hasFont{false};
         std::map<world::EntityHandle, text::Label, HandleLess> pendingUpdates;
+        std::map<PendingKey, std::shared_ptr<text::Label>> pendingNew;
 
         State(std::filesystem::path defFont, std::filesystem::path fbFont, runtime::ProjectManifest m)
             : defaultFontPath(std::move(defFont)), fallbackScFont(std::move(fbFont)), manifest(std::move(m)) {}
@@ -98,10 +122,13 @@ private:
             std::error_code ec;
             if (auto it = manifest.fonts.find("default"); it != manifest.fonts.end()) {
                 const auto candidate = manifest.root / it->second;
-                if (std::filesystem::is_regular_file(candidate, ec)) fontFile = candidate;
-            }
-            if (fontFile.empty() && !defaultFontPath.empty() && std::filesystem::is_regular_file(defaultFontPath, ec))
+                if (!std::filesystem::is_regular_file(candidate, ec))
+                    return base::Error{base::ErrorCode::MissingInput, "fonts.default",
+                                       "configured default font not found: " + it->second};
+                fontFile = candidate;
+            } else if (!defaultFontPath.empty() && std::filesystem::is_regular_file(defaultFontPath, ec)) {
                 fontFile = defaultFontPath;
+            }
 
             if (!fontFile.empty()) {
                 auto fRes = library->loadFile(fontFile.string());

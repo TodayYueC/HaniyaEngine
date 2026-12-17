@@ -132,20 +132,22 @@ JSValue jsDefineSystem(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
         return throwError(ctx, Error{ErrorCode::InvalidValue, name, "system.run must be a function"});
     }
     world::Phase phase = world::Phase::PreGame;
-    JSValue pProp = JS_GetPropertyStr(ctx, argv[0], "phase");
-    if (JS_IsString(pProp)) {
-        const std::string ps = jsReadString(ctx, pProp);
+    std::string ps;
+    if (auto err = jsOptString(ctx, argv[0], "phase", ps, name + ".phase")) {
+        JS_FreeValue(ctx, runProp);
+        return throwError(ctx, *err);
+    }
+    if (!ps.empty()) {
         if (ps == "Begin") phase = world::Phase::Begin;
         else if (ps == "PreGame") phase = world::Phase::PreGame;
         else if (ps == "Physics") phase = world::Phase::Physics;
         else if (ps == "PostGame") phase = world::Phase::PostGame;
         else if (ps == "Publish") phase = world::Phase::Publish;
         else {
-            JS_FreeValue(ctx, pProp); JS_FreeValue(ctx, runProp);
+            JS_FreeValue(ctx, runProp);
             return throwError(ctx, Error{ErrorCode::InvalidValue, name, "unknown phase: " + ps});
         }
     }
-    JS_FreeValue(ctx, pProp);
     SystemEntry entry;
     entry.desc.name = name;
     entry.desc.module = inst->currentModule;
@@ -178,8 +180,10 @@ Result<FieldValue> jsToFieldValue(JSContext* ctx, JSValueConst val, FieldKind ki
     }
     case FieldKind::I32: {
         double d = 0;
-        if (!jsReadNumber(ctx, val, d) || std::floor(d) != d)
-            return Error{ErrorCode::InvalidValue, std::string(path), "expected i32 integer"};
+        if (!jsReadNumber(ctx, val, d) || std::floor(d) != d ||
+            d < static_cast<double>(std::numeric_limits<std::int32_t>::min()) ||
+            d > static_cast<double>(std::numeric_limits<std::int32_t>::max()))
+            return Error{ErrorCode::InvalidValue, std::string(path), "expected 32-bit signed integer"};
         return FieldValue{static_cast<std::int32_t>(d)};
     }
     case FieldKind::Bool:

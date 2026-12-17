@@ -8,6 +8,8 @@ namespace {
 std::vector<world::System> buildWorldSystems(Host::Impl& impl, Instance& inst) {
     std::vector<world::System> out;
     out.reserve(inst.systems.size());
+    auto alive = impl.alive;
+    Host::Impl* implPtr = &impl;
     for (std::size_t idx = 0; idx < inst.systems.size(); ++idx) {
         const auto& entry = inst.systems[idx];
         world::System sys;
@@ -17,10 +19,13 @@ std::vector<world::System> buildWorldSystems(Host::Impl& impl, Instance& inst) {
         sys.writes = entry.desc.writes;
         sys.after = entry.desc.after;
         sys.before = entry.desc.before;
-        sys.run = [&impl, idx](world::StepContext& stepCtx) -> Status {
-            auto& active = *impl.active;
+        sys.run = [alive, implPtr, idx](world::StepContext& stepCtx) -> Status {
+            if (!*alive || !implPtr->active)
+                return Error{ErrorCode::Locked, "script", "script host has been destroyed"};
+            auto& active = *implPtr->active;
             active.resetInterrupt();
             active.stepCtx = &stepCtx;
+            active.activePhase = active.systems[idx].desc.phase;
             active.activeSystem = active.systems[idx].desc.name;
             active.activeModule = active.systems[idx].desc.module;
             active.stepCommands = 0;
@@ -78,7 +83,12 @@ void Host::Impl::finishStepTx(bool committed) {
 }
 
 Host::Host() : impl_(std::make_unique<Impl>()) {}
-Host::~Host() = default;
+Host::~Host() {
+    if (impl_) {
+        *impl_->alive = false;
+        impl_->finishStepTx(false);
+    }
+}
 
 Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Source> sources,
                                          std::string entry, Budget budget, Services services) {
@@ -100,39 +110,33 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
     if (impl.services.resources) tx.emplace(impl.services.resources->begin());
     if (auto err = evaluateAndUploadContent(*candidate, tx ? &*tx : nullptr, nullptr)) return *err;
 
+    if (auto err = simulation.world().checkStructural("load")) return *err;
     std::set<std::string> candidateComps;
-    for (const auto& c : candidate->components) candidateComps.insert(c.name);
+    for (const auto& c : candidate->components) {
+        if (simulation.world().hasComponentName(c.name))
+            return Error{ErrorCode::DuplicateComponent, c.name, "component name already registered in world"};
+        candidateComps.insert(c.name);
+    }
     auto known = [&](std::string_view name) {
         return simulation.world().hasComponentName(name) || simulation.hasChannel(name) ||
                candidateComps.contains(std::string(name));
     };
     auto worldSystems = buildWorldSystems(impl, *candidate);
-    if (auto err = simulation.checkReplace({}, worldSystems, known)) return *err;
+    if (auto err = simulation.replaceSystems({}, std::move(worldSystems), known)) return *err;
 
-    // Commit pools, systems, and resource transaction atomically.
-    std::vector<std::uint32_t> addedTypes;
+    // Commit pools and resources (all fallible checks passed above).
     for (const auto& c : candidate->components) {
-        auto pool = std::make_unique<TypedPool>(c);
-        auto t = simulation.world().registerPool(std::move(pool));
-        if (auto* err = std::get_if<Error>(&t)) {
-            for (auto id : addedTypes) (void)simulation.world().unregisterPool(id);
-            return *err;
-        }
-        const auto typeId = std::get<std::uint32_t>(t);
-        addedTypes.push_back(typeId);
-        impl.componentTypes[c.name] = typeId;
+        auto t = simulation.world().registerPool(std::make_unique<TypedPool>(c));
+        if (auto* err = std::get_if<Error>(&t)) return *err;
+        impl.componentTypes[c.name] = std::get<std::uint32_t>(t);
     }
+    if (tx) (void)tx->commit();
     impl.active = std::move(candidate);
-    if (auto err = simulation.replaceSystems({}, std::move(worldSystems))) {
-        impl.active.reset();
-        for (auto id : addedTypes) (void)simulation.world().unregisterPool(id);
-        impl.componentTypes.clear();
-        return *err;
-    }
-    if (tx) {
-        if (auto err = tx->commit()) return *err;
-    }
-    simulation.observeCommits([&impl](bool ok) { impl.finishStepTx(ok); });
+    auto alive = impl.alive;
+    Host::Impl* implPtr = &impl;
+    simulation.observeCommits([alive, implPtr](bool ok) {
+        if (*alive) implPtr->finishStepTx(ok);
+    });
     impl.observerInstalled = true;
     return host;
 }
@@ -151,13 +155,18 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
     const auto* prevAssets = impl.active ? &impl.active->uploadedAssets : nullptr;
     if (auto err = evaluateAndUploadContent(*candidate, tx ? &*tx : nullptr, prevAssets)) return err;
 
+    if (auto err = sim.world().checkStructural("reload")) return err;
+
     std::vector<std::string> oldSystemNames;
     if (impl.active) {
         for (const auto& s : impl.active->systems) oldSystemNames.push_back(s.desc.name);
     }
-    std::set<std::string> candidateComps;
-    for (const auto& c : candidate->components) candidateComps.insert(c.name);
-    std::set<std::string> oldComps;
+    std::set<std::string> candidateComps, oldComps;
+    for (const auto& c : candidate->components) {
+        if (!impl.componentTypes.contains(c.name) && sim.world().hasComponentName(c.name))
+            return Error{ErrorCode::DuplicateComponent, c.name, "component collides with an existing non-script component"};
+        candidateComps.insert(c.name);
+    }
     if (impl.active) {
         for (const auto& c : impl.active->components) oldComps.insert(c.name);
     }
@@ -168,11 +177,14 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
         return sim.world().hasComponentName(name) || sim.hasChannel(name);
     };
 
-    auto worldSystems = buildWorldSystems(impl, *candidate);
-    if (auto err = sim.checkReplace(oldSystemNames, worldSystems, known)) return err;
-
-    // Apply pool additions/migrations/removals, then swap systems and commit resources.
+    // Pre-build migrated and newly added pools before mutating World or Simulation.
+    struct PendingPool {
+        std::string name;
+        std::optional<std::uint32_t> replaceOldId;
+        std::unique_ptr<TypedPool> pool;
+    };
     std::map<std::string, std::uint32_t> nextTypes;
+    std::vector<PendingPool> pendingPools;
     for (const auto& c : candidate->components) {
         auto it = impl.componentTypes.find(c.name);
         if (it != impl.componentTypes.end()) {
@@ -182,27 +194,35 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
             } else {
                 auto migrated = std::make_unique<TypedPool>(c);
                 if (existing) migrated->migrateFrom(*existing);
-                (void)sim.world().unregisterPool(it->second);
-                auto t = sim.world().registerPool(std::move(migrated));
-                if (auto* err = std::get_if<Error>(&t)) return *err;
-                nextTypes[c.name] = std::get<std::uint32_t>(t);
+                pendingPools.push_back({c.name, it->second, std::move(migrated)});
             }
         } else {
-            auto t = sim.world().registerPool(std::make_unique<TypedPool>(c));
-            if (auto* err = std::get_if<Error>(&t)) return *err;
-            nextTypes[c.name] = std::get<std::uint32_t>(t);
+            pendingPools.push_back({c.name, std::nullopt, std::make_unique<TypedPool>(c)});
         }
+    }
+
+    auto worldSystems = buildWorldSystems(impl, *candidate);
+    if (auto err = sim.replaceSystems(oldSystemNames, std::move(worldSystems), known)) return err;
+
+    // Non-failing commit point: swap pools, commit resource tx, switch active VM, release unused assets.
+    for (auto& pp : pendingPools) {
+        if (pp.replaceOldId) (void)sim.world().unregisterPool(*pp.replaceOldId);
+        auto t = sim.world().registerPool(std::move(pp.pool));
+        if (auto* err = std::get_if<Error>(&t)) return *err;
+        nextTypes[pp.name] = std::get<std::uint32_t>(t);
     }
     for (const auto& [name, typeId] : impl.componentTypes) {
         if (!nextTypes.contains(name)) (void)sim.world().unregisterPool(typeId);
     }
+    if (tx) (void)tx->commit();
+
+    auto oldActive = std::move(impl.active);
     impl.componentTypes = std::move(nextTypes);
     impl.active = std::move(candidate);
-    if (auto err = sim.replaceSystems(oldSystemNames, std::move(worldSystems))) return err;
-    if (tx) {
-        if (auto err = tx->commit()) return err;
-    }
     ++impl.reloads;
+    if (impl.services.resources && oldActive) {
+        releaseUnusedAssets(*impl.services.resources, oldActive->uploadedAssets, impl.active->uploadedAssets);
+    }
     return {};
 }
 

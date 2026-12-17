@@ -28,9 +28,18 @@ void testManifestValidation(const fs::path& tmp) {
     const auto dir = tmp / "manifest";
     writeFile(dir / "dist/main.js", "import { defineSystem } from '@haniya/engine'; defineSystem({ name: 't.noop', run() {} });");
 
-    // Bad format
+    // Bad format (isV2Project must inspect format == 2, not just extension)
     writeFile(dir / "bad_format.haniya", R"({"format":1,"id":"11111111111111111111111111111111","name":"X","entry":"dist/main.js"})");
+    check(!runtime::isV2Project(dir / "bad_format.haniya"), "isV2Project rejects format != 2");
     check(std::holds_alternative<base::Error>(runtime::loadProject(dir / "bad_format.haniya")), "rejects format != 2");
+
+    // Bad version / window field types
+    writeFile(dir / "bad_ver.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"X","version":123,"entry":"dist/main.js"})");
+    check(std::holds_alternative<base::Error>(runtime::loadProject(dir / "bad_ver.haniya")), "rejects non-string version");
+    writeFile(dir / "bad_win.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"X","window":{"width":"wide"},"entry":"dist/main.js"})");
+    check(std::holds_alternative<base::Error>(runtime::loadProject(dir / "bad_win.haniya")), "rejects non-int window.width");
+    writeFile(dir / "bad_ext.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"X","extensions":["../evil.dll"],"entry":"dist/main.js"})");
+    check(std::holds_alternative<base::Error>(runtime::loadProject(dir / "bad_ext.haniya")), "rejects escaping extension path");
 
     // Bad ID
     writeFile(dir / "bad_id.haniya", R"({"format":2,"id":"not-hex","name":"X","entry":"dist/main.js"})");
@@ -44,10 +53,12 @@ void testManifestValidation(const fs::path& tmp) {
     writeFile(dir / "missing.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"X","entry":"dist/nope.js"})");
     check(std::holds_alternative<base::Error>(runtime::loadProject(dir / "missing.haniya")), "rejects missing entry");
 
-    // Valid manifest
-    writeFile(dir / "project.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"Ok","entry":"dist/main.js","tickHz":60})");
+    // Valid manifest (with extensions array)
+    writeFile(dir / "project.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"Ok","entry":"dist/main.js","tickHz":60,"extensions":["Extensions/demo"]})");
+    check(runtime::isV2Project(dir), "isV2Project accepts format == 2");
     auto m = ok(runtime::loadProject(dir));
-    check(m.format == 2 && m.name == "Ok" && m.entry == "dist/main.js" && m.tickHz == 60, "valid manifest loaded");
+    check(m.format == 2 && m.name == "Ok" && m.entry == "dist/main.js" && m.tickHz == 60 &&
+          m.extensions.size() == 1 && m.extensions[0] == "Extensions/demo", "valid manifest loaded");
 }
 
 void testInputFocusLossNoStickyKeys() {
@@ -97,6 +108,41 @@ defineSystem({
     auto decoded = ok(world::decode(encoded));
     auto rep = ok(session->verifyReplay(decoded));
     check(rep.matches() && !rep.rebound() && rep.compared == 3, "headless replay matches");
+
+    // Keyboard & mouse InputState changes across ticks must replay identically.
+    const auto kdir = tmp / "input_replay";
+    writeFile(kdir / "project.haniya", R"({"format":2,"id":"33333333333333333333333333333333","name":"KeyReplay","entry":"dist/main.js"})");
+    writeFile(kdir / "dist/main.js", R"(
+import { defineComponent, defineSystem, f32 } from "@haniya/engine";
+const K = defineComponent("k.State", { x: f32(0), clicks: f32(0) });
+let init = false;
+defineSystem({
+  name: "k.step", reads: [K], writes: [K],
+  run(ctx) {
+    if (!init) { init = true; ctx.add(ctx.spawn(), K, { x: 0, clicks: 0 }); }
+    ctx.query([K], (q) => {
+      for (let i = 0; i < q.count; i++) {
+        if (ctx.input.keyDown(7)) q.State.x[i] += 10;
+        if (ctx.input.mousePressed(1)) q.State.clicks[i] += 1;
+      }
+    });
+  },
+});
+)");
+    auto ks = ok(runtime::Session::open(kdir, 17));
+    check(!ks->recordStart(1), "ks recordStart");
+    ok(ks->step());
+    script::InputState kin;
+    kin.keysDown[7] = 1; kin.keysPressed[7] = 1; kin.mouseDown[1] = 1; kin.mousePressed[1] = 1; kin.mouseX = 42.5f;
+    ks->setInput(kin);
+    ok(ks->step());
+    kin.beginStep();
+    ks->setInput(kin);
+    ok(ks->step());
+    auto krec = ok(ks->recordFinish());
+    auto kdec = ok(world::decode(world::encode(krec)));
+    auto krep = ok(ks->verifyReplay(kdec));
+    check(krep.matches() && !krep.rebound() && krep.compared == 3, "keyboard/mouse input replay matches");
 
     // Verify replay isolates callbacks and runs replayCb.updateLabels via afterStep without touching live callbacks.
     int liveUpdates = 0, replayUpdates = 0;

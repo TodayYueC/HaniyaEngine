@@ -1,7 +1,8 @@
-"""M1-C: End-to-end Vulkan v2 observation + Vulkan player smoke/resize/no-audio verification."""
+"""M1-C / Stage 1: End-to-end Vulkan v2 observation, input replay, player resize/no-audio & missing-WAV verification."""
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,12 +31,12 @@ def main():
             {"op": "action", "name": "ping", "value": 1.0},
             {"op": "step", "count": 1},
             {"op": "audio"},
-            {"op": "recordFinish", "path": str(replay)},
-            {"op": "replay", "path": str(replay)},
-            {"op": "input", "keysDown": [7]},       # hold 'D'
+            {"op": "input", "keysDown": [7], "mouse": [100, 50], "mouseDown": [1]},
             {"op": "step", "count": 2},             # hero moves +20 in X
             {"op": "input", "focus": False},        # focus lost clears held 'D' (no sticky input)
             {"op": "step", "count": 2},             # hero must NOT move further
+            {"op": "recordFinish", "path": str(replay)},
+            {"op": "replay", "path": str(replay)},
             {"op": "reload", "modules": [{"path": "dist/main.js", "code": "const x = (\n"}]},
             {"op": "query", "x": 100, "y": 90},     # hero at moved X (-80 + 20 = -60 -> pixel 100, 90)
         ]
@@ -48,8 +49,9 @@ def main():
         res = resp["result"]["results"]
         assert len(res) == len(ops)
 
-        desc, dts_r, _, step0, cap, hero_q, clip_in, clip_out, _, _, audio_r, _, rep_r, _, step_move, _, step_blur, bad_reload, moved_q = res
-        assert "declare module \"@haniya/engine\"" in dts_r["dts"]
+        (desc, dts_r, _, step0, cap, hero_q, clip_in, clip_out, _, _, audio_r,
+         _, step_move, _, step_blur, _, rep_r, bad_reload, moved_q) = res
+        assert 'declare module "@haniya/engine"' in dts_r["dts"]
         assert step0["metrics"]["textWidth"] > 0, step0
         assert shot.is_file() and shot.stat().st_size > 100
         assert cap["frameKey"] == hero_q["frameKey"] == clip_in["frameKey"] == clip_out["frameKey"]
@@ -60,7 +62,7 @@ def main():
         assert step_move["metrics"]["heroX"] == -60.0, step_move
         assert step_blur["metrics"]["heroX"] == -60.0, f"sticky key after focus loss: {step_blur}"
         assert len(audio_r["cues"]) == 1 and audio_r["cues"][0]["cue"] == "ping", audio_r
-        assert rep_r["matches"] is True and rep_r["rebound"] is False and rep_r["compared"] == 3, rep_r
+        assert rep_r["matches"] is True and rep_r["rebound"] is False and rep_r["compared"] == 7, rep_r
         assert bad_reload["ok"] is False and "dist/main.js:" in bad_reload["diagnostic"]["path"], bad_reload
         assert moved_q["id"] > 0 and moved_q["hit"]["origin"]["member"] == "hero", moved_q
 
@@ -68,9 +70,19 @@ def main():
             env = dict(os.environ, SDL_AUDIODRIVER="nonexistent")
             p1 = subprocess.run([str(player), "--smoke", str(project)], capture_output=True, text=True, env=env, timeout=60)
             assert p1.returncode == 0, f"player --smoke failed:\n{p1.stdout}\n{p1.stderr}"
-            p2 = subprocess.run([str(player), "--hidden", "--ticks", "3", "--resize", "640x360", str(project)],
+            # Resize to a DIFFERENT size (960x540 != initial 640x360) and verify logical size updated.
+            p2 = subprocess.run([str(player), "--hidden", "--ticks", "3", "--resize", "960x540", str(project)],
                                 capture_output=True, text=True, env=env, timeout=60)
             assert p2.returncode == 0, f"player --resize failed:\n{p2.stdout}\n{p2.stderr}"
+            size_info = json.loads(p2.stdout.strip().splitlines()[-1])
+            assert size_info["logical"] == [960, 540], f"resize did not take effect: {size_info}"
+            # Missing explicitly configured WAV must fail fast (not silently continue).
+            bad_proj = d / "bad_wav"
+            shutil.copytree(project.parent, bad_proj)
+            (bad_proj / "Sounds" / "ping.wav").unlink()
+            p3 = subprocess.run([str(player), "--smoke", str(bad_proj / "project.haniya")],
+                                capture_output=True, text=True, env=env, timeout=60)
+            assert p3.returncode != 0 and "ping" in (p3.stderr + p3.stdout), f"missing WAV should fail: {p3.stdout}\n{p3.stderr}"
     print("V2VulkanCommand: all passed")
     return 0
 

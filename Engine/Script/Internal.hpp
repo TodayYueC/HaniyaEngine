@@ -104,6 +104,7 @@ struct Instance {
 
     // Runtime state during a single system step.
     world::StepContext* stepCtx{};
+    world::Phase activePhase{world::Phase::PreGame};
     std::string activeSystem;
     std::string activeModule;
     std::size_t stepCommands{};
@@ -130,6 +131,7 @@ struct Host::Impl {
     std::vector<world::Binding> assetBindings;
     std::size_t reloads{};
     bool observerInstalled{};
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     render::Resources::Transaction* ensureStepTx();
     void finishStepTx(bool committed);
@@ -139,7 +141,14 @@ struct Host::Impl {
 bool jsReadNumber(JSContext* ctx, JSValueConst v, double& out);
 bool jsReadFloatArray(JSContext* ctx, JSValueConst v, float* dst, std::size_t count);
 std::string jsReadString(JSContext* ctx, JSValueConst v);
+std::string jsReadStringProp(JSContext* ctx, JSValueConst obj, const char* key);
 std::string jsCompName(JSContext* ctx, JSValueConst v);
+Status jsOptFloat(JSContext* ctx, JSValueConst obj, const char* key, float& dst, std::string_view path);
+Status jsOptInt32(JSContext* ctx, JSValueConst obj, const char* key, std::int32_t& dst, std::string_view path);
+Status jsOptUint32(JSContext* ctx, JSValueConst obj, const char* key, std::uint32_t& dst, std::string_view path);
+Status jsOptBool(JSContext* ctx, JSValueConst obj, const char* key, bool& dst, std::string_view path);
+Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::string& dst, std::string_view path);
+Status jsOptFloatArray(JSContext* ctx, JSValueConst obj, const char* key, float* dst, std::size_t count, std::string_view path);
 JSValue packEntity(JSContext* ctx, EntityHandle h);
 JSValue packPending(JSContext* ctx, std::int64_t tokenId);
 Result<EntityHandle> unpackEntity(JSContext* ctx, JSValueConst val, std::uint64_t worldId, std::string_view path);
@@ -174,13 +183,19 @@ void registerContentExports(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 void attachContentModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx,
                                 const std::map<std::string, UploadedAsset>* previous);
+void releaseUnusedAssets(render::Resources& res, const std::map<std::string, UploadedAsset>& oldAssets,
+                         const std::map<std::string, UploadedAsset>& newAssets);
 
-// Register.cpp & CoreComponents.cpp & Commands.cpp
+// Register.cpp & CoreComponents.cpp & Commands.cpp & HostCalls.cpp
 void registerCoreExports(JSContext* ctx, JSModuleDef* mod);
 void attachCoreModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
-Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v);
+Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v, const world::Transform& base = {});
 std::optional<Status> tryAddCoreComponent(JSContext* ctx, world::Commands& cmds, world::Target tgt,
                                           std::string_view name, JSValueConst data);
+std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, EntityHandle handle,
+                                          std::string_view name, JSValueConst data);
+bool tryRemoveCoreComponent(world::Commands& cmds, world::Target tgt, std::string_view name);
+void attachHostCalls(JSContext* ctx, JSValue obj);
 JSValue buildStepContext(JSContext* ctx, Instance& inst);
 Result<FieldValue> jsToFieldValue(JSContext* ctx, JSValueConst val, FieldKind kind, std::uint64_t worldId, std::string_view path);
 

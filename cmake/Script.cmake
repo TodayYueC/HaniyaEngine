@@ -43,6 +43,7 @@ add_library(haniya_script STATIC
   Engine/Script/Register.cpp
   Engine/Script/CoreComponents.cpp
   Engine/Script/Commands.cpp
+  Engine/Script/HostCalls.cpp
   Engine/Script/Resources.cpp
   Engine/Script/Content.cpp
   Engine/Script/Schema.cpp
@@ -57,7 +58,7 @@ else()
 endif()
 
 if(BUILD_TESTING)
-  add_executable(ScriptTests Tests/Contracts/ScriptTests.cpp)
+  add_executable(ScriptTests Tests/Contracts/ScriptTests.cpp Tests/Contracts/ScriptEdgeTests.cpp)
   target_link_libraries(ScriptTests PRIVATE haniya_script nlohmann_json::nlohmann_json)
   add_test(NAME ScriptHost COMMAND ScriptTests)
   add_test(NAME ScriptTypecheck COMMAND Python3::Interpreter

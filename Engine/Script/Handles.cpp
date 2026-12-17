@@ -10,6 +10,13 @@ bool jsReadNumber(JSContext* ctx, JSValueConst v, double& out) {
 
 bool jsReadFloatArray(JSContext* ctx, JSValueConst v, float* dst, std::size_t count) {
     if (!JS_IsObject(v)) return false;
+    if (JS_IsArray(v)) {
+        std::int64_t len = 0;
+        if (JS_GetLength(ctx, v, &len) != 0 || len != static_cast<std::int64_t>(count)) return false;
+    } else if (JS_GetTypedArrayType(v) >= 0) {
+        std::int64_t len = 0;
+        if (JS_GetLength(ctx, v, &len) != 0 || len != static_cast<std::int64_t>(count)) return false;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         JSValue e = JS_GetPropertyUint32(ctx, v, static_cast<std::uint32_t>(i));
         double d = 0;
@@ -29,14 +36,85 @@ std::string jsReadString(JSContext* ctx, JSValueConst v) {
     return out;
 }
 
+std::string jsReadStringProp(JSContext* ctx, JSValueConst obj, const char* key) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    std::string out = jsReadString(ctx, v);
+    JS_FreeValue(ctx, v);
+    return out;
+}
+
 std::string jsCompName(JSContext* ctx, JSValueConst v) {
     if (JS_IsString(v)) return jsReadString(ctx, v);
-    if (JS_IsObject(v)) {
-        JSValue p = JS_GetPropertyStr(ctx, v, "__component");
-        std::string s = jsReadString(ctx, p);
-        JS_FreeValue(ctx, p);
-        return s;
+    if (JS_IsObject(v)) return jsReadStringProp(ctx, v, "__component");
+    return {};
+}
+
+Status jsOptFloat(JSContext* ctx, JSValueConst obj, const char* key, float& dst, std::string_view path) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
+    double d = 0;
+    const bool ok = jsReadNumber(ctx, v, d);
+    JS_FreeValue(ctx, v);
+    if (!ok) return Error{ErrorCode::InvalidValue, std::string(path), "expected finite number"};
+    dst = static_cast<float>(d);
+    return {};
+}
+
+Status jsOptInt32(JSContext* ctx, JSValueConst obj, const char* key, std::int32_t& dst, std::string_view path) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
+    double d = 0;
+    const bool ok = jsReadNumber(ctx, v, d) && std::floor(d) == d &&
+                    d >= static_cast<double>(std::numeric_limits<std::int32_t>::min()) &&
+                    d <= static_cast<double>(std::numeric_limits<std::int32_t>::max());
+    JS_FreeValue(ctx, v);
+    if (!ok) return Error{ErrorCode::InvalidValue, std::string(path), "expected 32-bit signed integer"};
+    dst = static_cast<std::int32_t>(d);
+    return {};
+}
+
+Status jsOptUint32(JSContext* ctx, JSValueConst obj, const char* key, std::uint32_t& dst, std::string_view path) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
+    double d = 0;
+    const bool ok = jsReadNumber(ctx, v, d) && std::floor(d) == d &&
+                    d >= 0.0 && d <= static_cast<double>(std::numeric_limits<std::uint32_t>::max());
+    JS_FreeValue(ctx, v);
+    if (!ok) return Error{ErrorCode::InvalidValue, std::string(path), "expected 32-bit unsigned integer"};
+    dst = static_cast<std::uint32_t>(d);
+    return {};
+}
+
+Status jsOptBool(JSContext* ctx, JSValueConst obj, const char* key, bool& dst, std::string_view path) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
+    if (!JS_IsBool(v)) {
+        JS_FreeValue(ctx, v);
+        return Error{ErrorCode::InvalidValue, std::string(path), "expected boolean"};
     }
+    dst = JS_ToBool(ctx, v) != 0;
+    JS_FreeValue(ctx, v);
+    return {};
+}
+
+Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::string& dst, std::string_view path) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
+    if (!JS_IsString(v)) {
+        JS_FreeValue(ctx, v);
+        return Error{ErrorCode::InvalidValue, std::string(path), "expected string"};
+    }
+    dst = jsReadString(ctx, v);
+    JS_FreeValue(ctx, v);
+    return {};
+}
+
+Status jsOptFloatArray(JSContext* ctx, JSValueConst obj, const char* key, float* dst, std::size_t count, std::string_view path) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
+    const bool ok = jsReadFloatArray(ctx, v, dst, count);
+    JS_FreeValue(ctx, v);
+    if (!ok) return Error{ErrorCode::InvalidValue, std::string(path), "expected finite float array of length " + std::to_string(count)};
     return {};
 }
 
@@ -80,6 +158,8 @@ Result<world::Target> unpackTarget(JSContext* ctx, JSValueConst val, Instance& i
         return Error{ErrorCode::InvalidValue, std::string(path), "expected EntityId bigint, not number or other type"};
     std::int64_t signedVal = 0;
     if (JS_ToBigInt64(ctx, &signedVal, val) == 0 && signedVal < 0) {
+        if (signedVal == std::numeric_limits<std::int64_t>::min())
+            return Error{ErrorCode::StaleHandle, std::string(path), "invalid pending entity token"};
         JSValue roundtrip = JS_NewBigInt64(ctx, signedVal);
         const bool exact = JS_IsStrictEqual(ctx, val, roundtrip);
         JS_FreeValue(ctx, roundtrip);

@@ -368,6 +368,8 @@ defineSystem({ name: "g.place", writes: [Transform, MeshInstance], run(ctx) {
 }
 }  // namespace
 
+void runScriptEdgeTests();
+
 int main(int argc, char** argv) {
     try {
         if (argc == 3 && std::string_view(argv[1]) == "--dump-dts") {
@@ -384,6 +386,7 @@ int main(int argc, char** argv) {
         testUnauthorizedWriteAndNaN();
         testSyntaxReloadAndBudgets();
         testContentGraphAndSingleSourceDts();
+        runScriptEdgeTests();
         std::cout << "ScriptTests: all passed\n";
         return 0;
     } catch (const std::exception& e) {

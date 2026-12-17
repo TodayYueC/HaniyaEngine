@@ -3,29 +3,149 @@
 #include <cmath>
 
 namespace haniya::script {
+namespace {
 
-Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v) {
+Status patchCanvas(JSContext* ctx, render::Canvas& c, JSValueConst data) {
+    if (JS_IsUndefined(data)) return {};
+    if (!JS_IsObject(data)) return Error{ErrorCode::InvalidValue, "core.Canvas", "expected Canvas object"};
+    if (auto e = jsOptInt32(ctx, data, "layer", c.layer, "core.Canvas.layer")) return e;
+    if (auto e = jsOptInt32(ctx, data, "order", c.order, "core.Canvas.order")) return e;
+    JSValue sc = JS_GetPropertyStr(ctx, data, "scissor");
+    if (JS_IsNull(sc)) {
+        c.clip = false;
+        c.scissor = {0.0f, 0.0f, 1.0f, 1.0f};
+    } else if (!JS_IsUndefined(sc)) {
+        if (!jsReadFloatArray(ctx, sc, c.scissor.data(), 4) || c.scissor[2] < 0.0f || c.scissor[3] < 0.0f) {
+            JS_FreeValue(ctx, sc);
+            return Error{ErrorCode::InvalidValue, "core.Canvas.scissor", "expected [x, y, width >= 0, height >= 0] or null"};
+        }
+        c.clip = true;
+    }
+    JS_FreeValue(ctx, sc);
+    return {};
+}
+
+Status patchMeshInstance(JSContext* ctx, render::MeshInstance& mi, JSValueConst data, bool requireMesh) {
+    if (!JS_IsObject(data)) return Error{ErrorCode::InvalidValue, "core.MeshInstance", "expected MeshInstance object"};
+    JSValue mProp = JS_GetPropertyStr(ctx, data, "mesh");
+    if (!JS_IsUndefined(mProp)) {
+        auto mh = unpackHandle<render::MeshTag>(ctx, mProp, "core.MeshInstance.mesh");
+        JS_FreeValue(ctx, mProp);
+        if (auto* err = std::get_if<Error>(&mh)) return *err;
+        mi.mesh = std::get<render::MeshHandle>(mh);
+    } else {
+        JS_FreeValue(ctx, mProp);
+        if (requireMesh) return Error{ErrorCode::InvalidValue, "core.MeshInstance.mesh", "mesh handle is required"};
+    }
+    JSValue matProp = JS_GetPropertyStr(ctx, data, "material");
+    if (!JS_IsUndefined(matProp)) {
+        auto math = unpackHandle<render::MaterialTag>(ctx, matProp, "core.MeshInstance.material");
+        JS_FreeValue(ctx, matProp);
+        if (auto* err = std::get_if<Error>(&math)) return *err;
+        mi.materials[0] = std::get<render::MaterialHandle>(math);
+    } else JS_FreeValue(ctx, matProp);
+
+    JSValue matsProp = JS_GetPropertyStr(ctx, data, "materials");
+    if (!JS_IsUndefined(matsProp)) {
+        if (!JS_IsArray(matsProp)) {
+            JS_FreeValue(ctx, matsProp);
+            return Error{ErrorCode::InvalidValue, "core.MeshInstance.materials", "expected MaterialHandle array"};
+        }
+        std::int64_t len = 0;
+        JS_GetLength(ctx, matsProp, &len);
+        if (len > static_cast<std::int64_t>(render::maxSlots)) {
+            JS_FreeValue(ctx, matsProp);
+            return Error{ErrorCode::OutOfRange, "core.MeshInstance.materials",
+                         "materials length exceeds maxSlots (" + std::to_string(render::maxSlots) + ")"};
+        }
+        for (std::int64_t i = 0; i < len; ++i) {
+            JSValue e = JS_GetPropertyUint32(ctx, matsProp, static_cast<std::uint32_t>(i));
+            auto math = unpackHandle<render::MaterialTag>(ctx, e, "core.MeshInstance.materials");
+            JS_FreeValue(ctx, e);
+            if (auto* err = std::get_if<Error>(&math)) { JS_FreeValue(ctx, matsProp); return *err; }
+            mi.materials[static_cast<std::size_t>(i)] = std::get<render::MaterialHandle>(math);
+        }
+    }
+    JS_FreeValue(ctx, matsProp);
+
+    float tint[4]{mi.tint.r, mi.tint.g, mi.tint.b, mi.tint.a};
+    if (auto e = jsOptFloatArray(ctx, data, "tint", tint, 4, "core.MeshInstance.tint")) return e;
+    if (tint[3] < 0.0f || tint[3] > 1.0f)
+        return Error{ErrorCode::OutOfRange, "core.MeshInstance.tint", "alpha must be in [0, 1]"};
+    mi.tint = {tint[0], tint[1], tint[2], tint[3]};
+    if (auto e = jsOptBool(ctx, data, "pickable", mi.pickable, "core.MeshInstance.pickable")) return e;
+    if (auto e = jsOptBool(ctx, data, "castShadows", mi.castShadows, "core.MeshInstance.castShadows")) return e;
+    if (auto e = jsOptUint32(ctx, data, "layers", mi.layers, "core.MeshInstance.layers")) return e;
+    return {};
+}
+
+Status patchLens(JSContext* ctx, render::Lens& lens, JSValueConst data) {
+    if (JS_IsUndefined(data)) return render::validate(lens);
+    if (!JS_IsObject(data)) return Error{ErrorCode::InvalidValue, "core.Lens", "expected Lens object"};
+    if (auto e = jsOptBool(ctx, data, "orthographic", lens.orthographic, "core.Lens.orthographic")) return e;
+    if (auto e = jsOptFloat(ctx, data, "fovY", lens.fovY, "core.Lens.fovY")) return e;
+    if (auto e = jsOptFloat(ctx, data, "height", lens.height, "core.Lens.height")) return e;
+    if (auto e = jsOptFloat(ctx, data, "near", lens.nearPlane, "core.Lens.near")) return e;
+    if (auto e = jsOptFloat(ctx, data, "far", lens.farPlane, "core.Lens.far")) return e;
+    if (auto e = jsOptInt32(ctx, data, "order", lens.order, "core.Lens.order")) return e;
+    if (auto e = jsOptUint32(ctx, data, "layers", lens.layers, "core.Lens.layers")) return e;
+    if (auto e = jsOptFloatArray(ctx, data, "viewport", lens.viewport.data(), 4, "core.Lens.viewport")) return e;
+    return render::validate(lens);
+}
+
+Status patchLight(JSContext* ctx, render::Light& light, JSValueConst data) {
+    if (JS_IsUndefined(data)) return render::validate(light);
+    if (!JS_IsObject(data)) return Error{ErrorCode::InvalidValue, "core.Light", "expected Light object"};
+    JSValue kProp = JS_GetPropertyStr(ctx, data, "kind");
+    if (!JS_IsUndefined(kProp)) {
+        if (!JS_IsString(kProp)) {
+            JS_FreeValue(ctx, kProp);
+            return Error{ErrorCode::InvalidValue, "core.Light.kind", "expected 'directional', 'point', or 'spot'"};
+        }
+        const std::string ks = jsReadString(ctx, kProp);
+        JS_FreeValue(ctx, kProp);
+        if (ks == "directional") light.kind = render::LightKind::Directional;
+        else if (ks == "point") light.kind = render::LightKind::Point;
+        else if (ks == "spot") light.kind = render::LightKind::Spot;
+        else return Error{ErrorCode::InvalidValue, "core.Light.kind", "unknown light kind: " + ks};
+    } else JS_FreeValue(ctx, kProp);
+    float col[3]{light.color.x, light.color.y, light.color.z};
+    if (auto e = jsOptFloatArray(ctx, data, "color", col, 3, "core.Light.color")) return e;
+    light.color = {col[0], col[1], col[2]};
+    if (auto e = jsOptFloat(ctx, data, "intensity", light.intensity, "core.Light.intensity")) return e;
+    if (auto e = jsOptFloat(ctx, data, "range", light.range, "core.Light.range")) return e;
+    if (auto e = jsOptFloat(ctx, data, "inner", light.inner, "core.Light.inner")) return e;
+    if (auto e = jsOptFloat(ctx, data, "outer", light.outer, "core.Light.outer")) return e;
+    if (auto e = jsOptBool(ctx, data, "castShadows", light.castShadows, "core.Light.castShadows")) return e;
+    return render::validate(light);
+}
+
+template<class T, class PatchFn>
+Status setCoreImpl(world::StepContext& step, EntityHandle handle, std::string_view name, PatchFn&& patch) {
+    if (auto err = step.view().check(handle, name)) return err;
+    T* ptr = step.write<T>(handle);
+    if (step.violation()) return *step.violation();
+    if (!ptr) return Error{ErrorCode::MissingComponent, std::string(name), "entity does not have this component"};
+    T copy = *ptr;
+    if (auto err = patch(copy)) return err;
+    *ptr = std::move(copy);
+    return {};
+}
+
+}  // namespace
+
+Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v, const world::Transform& base) {
     if (!JS_IsObject(v)) return Error{ErrorCode::InvalidValue, "core.Transform", "expected transform object"};
-    world::Transform t{};
-    auto vec3 = [&](const char* k, base::Vec3& dst) -> bool {
-        JSValue p = JS_GetPropertyStr(ctx, v, k);
-        if (JS_IsUndefined(p)) { JS_FreeValue(ctx, p); return true; }
-        float a[3];
-        const bool ok = jsReadFloatArray(ctx, p, a, 3);
-        JS_FreeValue(ctx, p);
-        if (ok) dst = {a[0], a[1], a[2]};
-        return ok;
-    };
-    if (!vec3("position", t.position)) return Error{ErrorCode::InvalidValue, "core.Transform.position", "expected [x, y, z]"};
-    if (!vec3("scale", t.scale)) return Error{ErrorCode::InvalidValue, "core.Transform.scale", "expected [x, y, z]"};
-    JSValue r = JS_GetPropertyStr(ctx, v, "rotation");
-    if (!JS_IsUndefined(r)) {
-        float a[4];
-        const bool ok = jsReadFloatArray(ctx, r, a, 4);
-        JS_FreeValue(ctx, r);
-        if (!ok) return Error{ErrorCode::InvalidValue, "core.Transform.rotation", "expected [x, y, z, w]"};
-        t.rotation = {a[0], a[1], a[2], a[3]};
-    } else JS_FreeValue(ctx, r);
+    world::Transform t = base;
+    float pos[3]{t.position.x, t.position.y, t.position.z};
+    float scl[3]{t.scale.x, t.scale.y, t.scale.z};
+    float rot[4]{t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w};
+    if (auto e = jsOptFloatArray(ctx, v, "position", pos, 3, "core.Transform.position")) return *e;
+    if (auto e = jsOptFloatArray(ctx, v, "scale", scl, 3, "core.Transform.scale")) return *e;
+    if (auto e = jsOptFloatArray(ctx, v, "rotation", rot, 4, "core.Transform.rotation")) return *e;
+    t.position = {pos[0], pos[1], pos[2]};
+    t.scale = {scl[0], scl[1], scl[2]};
+    t.rotation = {rot[0], rot[1], rot[2], rot[3]};
     if (!t.valid()) return Error{ErrorCode::InvalidValue, "core.Transform", "non-finite transform or non-unit quaternion"};
     return t;
 }
@@ -33,140 +153,76 @@ Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v) {
 std::optional<Status> tryAddCoreComponent(JSContext* ctx, world::Commands& cmds, world::Target tgt,
                                           std::string_view name, JSValueConst data) {
     if (name == "core.Transform") {
-        auto tr = JS_IsObject(data) ? parseTransformJs(ctx, data) : Result<world::Transform>{world::Transform{}};
+        if (JS_IsUndefined(data)) { cmds.setTransform(tgt, world::Transform{}); return Status{}; }
+        auto tr = parseTransformJs(ctx, data);
         if (auto* err = std::get_if<Error>(&tr)) return Status{*err};
         cmds.setTransform(tgt, std::get<world::Transform>(tr));
         return Status{};
     }
     if (name == "core.Canvas") {
         render::Canvas c{};
-        if (JS_IsObject(data)) {
-            double d = 0;
-            JSValue l = JS_GetPropertyStr(ctx, data, "layer");
-            if (jsReadNumber(ctx, l, d)) c.layer = static_cast<std::int32_t>(d);
-            JS_FreeValue(ctx, l);
-            JSValue o = JS_GetPropertyStr(ctx, data, "order");
-            if (jsReadNumber(ctx, o, d)) c.order = static_cast<std::int32_t>(d);
-            JS_FreeValue(ctx, o);
-            JSValue sc = JS_GetPropertyStr(ctx, data, "scissor");
-            if (!JS_IsUndefined(sc) && !JS_IsNull(sc)) {
-                if (!jsReadFloatArray(ctx, sc, c.scissor.data(), 4) || c.scissor[2] < 0 || c.scissor[3] < 0) {
-                    JS_FreeValue(ctx, sc);
-                    return Status{Error{ErrorCode::InvalidValue, "core.Canvas.scissor", "expected [x, y, width >= 0, height >= 0]"}};
-                }
-                c.clip = true;
-            }
-            JS_FreeValue(ctx, sc);
-        }
+        if (auto err = patchCanvas(ctx, c, data)) return Status{*err};
         cmds.add<render::Canvas>(tgt, c);
         return Status{};
     }
     if (name == "core.MeshInstance") {
-        if (!JS_IsObject(data)) return Status{Error{ErrorCode::InvalidValue, std::string(name), "expected MeshInstance object"}};
         render::MeshInstance mi{};
-        JSValue mProp = JS_GetPropertyStr(ctx, data, "mesh");
-        auto mh = unpackHandle<render::MeshTag>(ctx, mProp, "core.MeshInstance.mesh");
-        JS_FreeValue(ctx, mProp);
-        if (auto* err = std::get_if<Error>(&mh)) return Status{*err};
-        mi.mesh = std::get<render::MeshHandle>(mh);
-        JSValue matProp = JS_GetPropertyStr(ctx, data, "material");
-        if (!JS_IsUndefined(matProp)) {
-            auto math = unpackHandle<render::MaterialTag>(ctx, matProp, "core.MeshInstance.material");
-            JS_FreeValue(ctx, matProp);
-            if (auto* err = std::get_if<Error>(&math)) return Status{*err};
-            mi.materials[0] = std::get<render::MaterialHandle>(math);
-        } else JS_FreeValue(ctx, matProp);
-        JSValue matsProp = JS_GetPropertyStr(ctx, data, "materials");
-        if (JS_IsArray(matsProp)) {
-            std::int64_t len = 0;
-            JS_GetLength(ctx, matsProp, &len);
-            for (std::int64_t i = 0; i < len && i < static_cast<std::int64_t>(render::maxSlots); ++i) {
-                JSValue e = JS_GetPropertyUint32(ctx, matsProp, static_cast<std::uint32_t>(i));
-                auto math = unpackHandle<render::MaterialTag>(ctx, e, "core.MeshInstance.materials");
-                JS_FreeValue(ctx, e);
-                if (auto* err = std::get_if<Error>(&math)) { JS_FreeValue(ctx, matsProp); return Status{*err}; }
-                mi.materials[static_cast<std::size_t>(i)] = std::get<render::MaterialHandle>(math);
-            }
-        }
-        JS_FreeValue(ctx, matsProp);
-        JSValue tint = JS_GetPropertyStr(ctx, data, "tint");
-        if (!JS_IsUndefined(tint)) {
-            float c[4];
-            const bool ok = jsReadFloatArray(ctx, tint, c, 4);
-            JS_FreeValue(ctx, tint);
-            if (!ok) return Status{Error{ErrorCode::InvalidValue, "core.MeshInstance.tint", "expected [r,g,b,a]"}};
-            mi.tint = {c[0], c[1], c[2], c[3]};
-        } else JS_FreeValue(ctx, tint);
-        JSValue pick = JS_GetPropertyStr(ctx, data, "pickable");
-        if (JS_IsBool(pick)) mi.pickable = JS_ToBool(ctx, pick) != 0;
-        JS_FreeValue(ctx, pick);
-        JSValue sh = JS_GetPropertyStr(ctx, data, "castShadows");
-        if (JS_IsBool(sh)) mi.castShadows = JS_ToBool(ctx, sh) != 0;
-        JS_FreeValue(ctx, sh);
-        JSValue layers = JS_GetPropertyStr(ctx, data, "layers");
-        double ld = 0;
-        if (jsReadNumber(ctx, layers, ld) && ld >= 0) mi.layers = static_cast<std::uint32_t>(ld);
-        JS_FreeValue(ctx, layers);
+        if (auto err = patchMeshInstance(ctx, mi, data, true)) return Status{*err};
         cmds.add<render::MeshInstance>(tgt, mi);
         return Status{};
     }
     if (name == "core.Lens") {
         render::Lens lens{};
-        if (JS_IsObject(data)) {
-            double d = 0;
-            JSValue o = JS_GetPropertyStr(ctx, data, "orthographic");
-            if (JS_IsBool(o)) lens.orthographic = JS_ToBool(ctx, o) != 0;
-            JS_FreeValue(ctx, o);
-            auto num = [&](const char* k, float& dst) {
-                JSValue p = JS_GetPropertyStr(ctx, data, k);
-                if (jsReadNumber(ctx, p, d)) dst = static_cast<float>(d);
-                JS_FreeValue(ctx, p);
-            };
-            num("fovY", lens.fovY); num("height", lens.height);
-            num("near", lens.nearPlane); num("far", lens.farPlane);
-            JSValue ord = JS_GetPropertyStr(ctx, data, "order");
-            if (jsReadNumber(ctx, ord, d)) lens.order = static_cast<std::int32_t>(d);
-            JS_FreeValue(ctx, ord);
-            JSValue vp = JS_GetPropertyStr(ctx, data, "viewport");
-            if (!JS_IsUndefined(vp) && !jsReadFloatArray(ctx, vp, lens.viewport.data(), 4)) {
-                JS_FreeValue(ctx, vp);
-                return Status{Error{ErrorCode::InvalidValue, "core.Lens.viewport", "expected [x,y,w,h]"}};
-            }
-            JS_FreeValue(ctx, vp);
-        }
-        if (auto err = render::validate(lens)) return Status{*err};
+        if (auto err = patchLens(ctx, lens, data)) return Status{*err};
         cmds.add<render::Lens>(tgt, lens);
         return Status{};
     }
     if (name == "core.Light") {
         render::Light light{};
-        if (JS_IsObject(data)) {
-            double d = 0;
-            JSValue k = JS_GetPropertyStr(ctx, data, "kind");
-            if (JS_IsString(k)) {
-                const std::string ks = jsReadString(ctx, k);
-                if (ks == "point") light.kind = render::LightKind::Point;
-                else if (ks == "spot") light.kind = render::LightKind::Spot;
-            }
-            JS_FreeValue(ctx, k);
-            JSValue col = JS_GetPropertyStr(ctx, data, "color");
-            if (!JS_IsUndefined(col)) {
-                float c[3];
-                if (jsReadFloatArray(ctx, col, c, 3)) light.color = {c[0], c[1], c[2]};
-            }
-            JS_FreeValue(ctx, col);
-            JSValue iProp = JS_GetPropertyStr(ctx, data, "intensity");
-            if (jsReadNumber(ctx, iProp, d)) light.intensity = static_cast<float>(d);
-            JS_FreeValue(ctx, iProp);
-            JSValue rProp = JS_GetPropertyStr(ctx, data, "range");
-            if (jsReadNumber(ctx, rProp, d)) light.range = static_cast<float>(d);
-            JS_FreeValue(ctx, rProp);
-        }
-        if (auto err = render::validate(light)) return Status{*err};
+        if (auto err = patchLight(ctx, light, data)) return Status{*err};
         cmds.add<render::Light>(tgt, light);
         return Status{};
     }
     return std::nullopt;
+}
+
+std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, EntityHandle handle,
+                                          std::string_view name, JSValueConst data) {
+    auto& step = *inst.stepCtx;
+    if (name == "core.Transform") {
+        if (auto err = step.view().check(handle, "core.Transform")) return Status{*err};
+        const auto* existing = step.view().find<world::Transform>(handle);
+        if (!existing) return Status{Error{ErrorCode::MissingComponent, "core.Transform", "entity does not have core.Transform"}};
+        auto tr = parseTransformJs(ctx, data, *existing);
+        if (auto* err = std::get_if<Error>(&tr)) return Status{*err};
+        return Status{step.setTransform(handle, std::get<world::Transform>(tr))};
+    }
+    if (name == "core.Canvas") {
+        if (!JS_IsObject(data)) return Status{Error{ErrorCode::InvalidValue, "core.Canvas", "expected Canvas object"}};
+        return setCoreImpl<render::Canvas>(step, handle, name, [&](render::Canvas& c) { return patchCanvas(ctx, c, data); });
+    }
+    if (name == "core.MeshInstance") {
+        return setCoreImpl<render::MeshInstance>(step, handle, name,
+                                                 [&](render::MeshInstance& m) { return patchMeshInstance(ctx, m, data, false); });
+    }
+    if (name == "core.Lens") {
+        if (!JS_IsObject(data)) return Status{Error{ErrorCode::InvalidValue, "core.Lens", "expected Lens object"}};
+        return setCoreImpl<render::Lens>(step, handle, name, [&](render::Lens& l) { return patchLens(ctx, l, data); });
+    }
+    if (name == "core.Light") {
+        if (!JS_IsObject(data)) return Status{Error{ErrorCode::InvalidValue, "core.Light", "expected Light object"}};
+        return setCoreImpl<render::Light>(step, handle, name, [&](render::Light& l) { return patchLight(ctx, l, data); });
+    }
+    return std::nullopt;
+}
+
+bool tryRemoveCoreComponent(world::Commands& cmds, world::Target tgt, std::string_view name) {
+    if (name == "core.Transform") { cmds.remove<world::Transform>(tgt); return true; }
+    if (name == "core.Canvas") { cmds.remove<render::Canvas>(tgt); return true; }
+    if (name == "core.MeshInstance") { cmds.remove<render::MeshInstance>(tgt); return true; }
+    if (name == "core.Lens") { cmds.remove<render::Lens>(tgt); return true; }
+    if (name == "core.Light") { cmds.remove<render::Light>(tgt); return true; }
+    return false;
 }
 
 }  // namespace haniya::script

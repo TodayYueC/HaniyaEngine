@@ -1,5 +1,8 @@
 #include <haniya/runtime/Session.hpp>
 #include <algorithm>
+#include <charconv>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -25,6 +28,138 @@ bool insideRoot(const fs::path& root, const fs::path& target) {
         if (ti == ct.end() || *ri != *ti) return false;
     }
     return true;
+}
+
+std::string hexFloat(float f) {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &f, sizeof(bits));
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%08x", bits);
+    return buf;
+}
+
+bool parseHexFloat(std::string_view s, float& out) {
+    std::uint32_t bits = 0;
+    const auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), bits, 16);
+    if (ec != std::errc{} || p != s.data() + s.size()) return false;
+    std::memcpy(&out, &bits, sizeof(bits));
+    return true;
+}
+
+std::string hexBytes(std::string_view s) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(s.size() * 2);
+    for (unsigned char c : s) {
+        out.push_back(kHex[c >> 4]);
+        out.push_back(kHex[c & 0xF]);
+    }
+    return out;
+}
+
+bool parseHexBytes(std::string_view s, std::string& out) {
+    if (s.size() % 2 != 0) return false;
+    out.clear();
+    out.reserve(s.size() / 2);
+    for (std::size_t i = 0; i < s.size(); i += 2) {
+        unsigned v = 0;
+        const auto [p, ec] = std::from_chars(s.data() + i, s.data() + i + 2, v, 16);
+        if (ec != std::errc{} || p != s.data() + i + 2) return false;
+        out.push_back(static_cast<char>(v));
+    }
+    return true;
+}
+
+template<std::size_t N>
+void appendBits(std::string& out, const char* key, const std::array<std::uint8_t, N>& arr) {
+    bool any = false;
+    for (std::size_t i = 0; i < N; ++i) {
+        if (!arr[i]) continue;
+        if (!any) { out += ';'; out += key; out += '='; any = true; }
+        else out += ',';
+        out += std::to_string(i);
+    }
+}
+
+template<std::size_t N>
+bool parseBits(std::string_view val, std::array<std::uint8_t, N>& arr) {
+    arr.fill(0);
+    if (val.empty()) return true;
+    std::size_t pos = 0;
+    while (pos <= val.size()) {
+        const auto comma = val.find(',', pos);
+        const auto tok = val.substr(pos, comma == std::string_view::npos ? val.size() - pos : comma - pos);
+        std::size_t idx = 0;
+        const auto [p, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), idx);
+        if (ec != std::errc{} || p != tok.data() + tok.size() || idx >= N) return false;
+        arr[idx] = 1;
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1;
+    }
+    return true;
+}
+
+std::string encodeInputState(const script::InputState& in) {
+    std::string out;
+    out.reserve(160);
+    out += "w=" + std::to_string(in.width) + ";h=" + std::to_string(in.height);
+    out += ";lw=" + std::to_string(in.logicalWidth) + ";lh=" + std::to_string(in.logicalHeight);
+    out += ";dpi=" + hexFloat(in.dpiScale) + ";f=" + (in.focused ? "1" : "0");
+    out += ";mx=" + hexFloat(in.mouseX) + ";my=" + hexFloat(in.mouseY);
+    out += ";mdx=" + hexFloat(in.mouseDx) + ";mdy=" + hexFloat(in.mouseDy);
+    out += ";wx=" + hexFloat(in.wheelX) + ";wy=" + hexFloat(in.wheelY);
+    appendBits(out, "kd", in.keysDown);
+    appendBits(out, "kp", in.keysPressed);
+    appendBits(out, "kr", in.keysReleased);
+    appendBits(out, "md", in.mouseDown);
+    appendBits(out, "mp", in.mousePressed);
+    appendBits(out, "mr", in.mouseReleased);
+    if (!in.text.empty()) out += ";txt=" + hexBytes(in.text);
+    return out;
+}
+
+Result<script::InputState> decodeInputState(std::string_view s) {
+    script::InputState in{};
+    std::size_t pos = 0;
+    auto parseU32 = [](std::string_view v, std::uint32_t& dst) {
+        const auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), dst);
+        return ec == std::errc{} && p == v.data() + v.size();
+    };
+    while (pos <= s.size()) {
+        const auto semi = s.find(';', pos);
+        const auto item = s.substr(pos, semi == std::string_view::npos ? s.size() - pos : semi - pos);
+        if (!item.empty()) {
+            const auto eq = item.find('=');
+            if (eq == std::string_view::npos)
+                return Error{ErrorCode::Corrupt, "replay.input", "malformed input token"};
+            const auto k = item.substr(0, eq), v = item.substr(eq + 1);
+            bool ok = true;
+            if (k == "w") ok = parseU32(v, in.width);
+            else if (k == "h") ok = parseU32(v, in.height);
+            else if (k == "lw") ok = parseU32(v, in.logicalWidth);
+            else if (k == "lh") ok = parseU32(v, in.logicalHeight);
+            else if (k == "dpi") ok = parseHexFloat(v, in.dpiScale);
+            else if (k == "f") { ok = (v == "0" || v == "1"); in.focused = (v == "1"); }
+            else if (k == "mx") ok = parseHexFloat(v, in.mouseX);
+            else if (k == "my") ok = parseHexFloat(v, in.mouseY);
+            else if (k == "mdx") ok = parseHexFloat(v, in.mouseDx);
+            else if (k == "mdy") ok = parseHexFloat(v, in.mouseDy);
+            else if (k == "wx") ok = parseHexFloat(v, in.wheelX);
+            else if (k == "wy") ok = parseHexFloat(v, in.wheelY);
+            else if (k == "kd") ok = parseBits(v, in.keysDown);
+            else if (k == "kp") ok = parseBits(v, in.keysPressed);
+            else if (k == "kr") ok = parseBits(v, in.keysReleased);
+            else if (k == "md") ok = parseBits(v, in.mouseDown);
+            else if (k == "mp") ok = parseBits(v, in.mousePressed);
+            else if (k == "mr") ok = parseBits(v, in.mouseReleased);
+            else if (k == "txt") ok = parseHexBytes(v, in.text);
+            else ok = false;
+            if (!ok) return Error{ErrorCode::Corrupt, "replay.input." + std::string(k), "invalid encoded input state"};
+        }
+        if (semi == std::string_view::npos) break;
+        pos = semi + 1;
+    }
+    return in;
 }
 }  // namespace
 
@@ -124,6 +259,13 @@ Status Session::syncLabels() {
 }
 
 Result<world::StepReport> Session::step() {
+    if (recorder_) {
+        std::string encoded = encodeInputState(host_->input());
+        if (!lastRecordedInput_ || *lastRecordedInput_ != encoded) {
+            recorder_->change(world::Binding{"input", "state", encoded});
+            lastRecordedInput_ = std::move(encoded);
+        }
+    }
     pendingSounds_.clear();
     auto rep = simulation_->step();
     if (auto* err = std::get_if<Error>(&rep)) return *err;
@@ -165,6 +307,7 @@ Status Session::recordStart(std::uint64_t every) {
     if (simulation_->tick().value != 0)
         return Error{ErrorCode::Locked, "record", "recording must start before the first tick"};
     recorder_ = std::make_unique<world::Recorder>(*simulation_, every);
+    lastRecordedInput_.reset();
     return {};
 }
 
@@ -172,6 +315,7 @@ Result<world::Recording> Session::recordFinish() {
     if (!recorder_) return Error{ErrorCode::InvalidValue, "record", "recording is not active"};
     auto rec = recorder_->finish(host_->bindings());
     recorder_.reset();
+    lastRecordedInput_.reset();
     return rec;
 }
 
@@ -179,7 +323,16 @@ Result<world::ReplayReport> Session::verifyReplay(const world::Recording& record
     auto fresh = Session::open(manifest_.manifestPath, recording.seed, std::move(callbacks), budget_);
     if (auto* err = std::get_if<Error>(&fresh)) return *err;
     auto& s = *std::get<std::unique_ptr<Session>>(fresh);
-    return world::replay(recording, s.simulation(), [&] { return s.host().bindings(); }, {},
+    auto applyChange = [&](const world::Change& c) -> Result<world::Binding> {
+        if (c.binding.kind == "input" && c.binding.name == "state") {
+            auto decoded = decodeInputState(c.binding.value);
+            if (auto* err = std::get_if<Error>(&decoded)) return *err;
+            s.setInput(std::get<script::InputState>(decoded));
+            return c.binding;
+        }
+        return Error{ErrorCode::Unsupported, "replay.change", "unsupported recorded change: " + c.binding.kind};
+    };
+    return world::replay(recording, s.simulation(), [&] { return s.host().bindings(); }, applyChange,
                          [&] { return s.syncLabels(); });
 }
 

@@ -32,7 +32,7 @@ template<class T> T get(base::Result<T> result) {
 fs::path exeDirectory() {
     const auto* path = SDL_GetBasePath();
     if (!path) return fs::current_path();
-    return fs::u8path(path);
+    return fs::path(reinterpret_cast<const char8_t*>(path));
 }
 
 bool parseWxH(std::string_view s, std::uint32_t& w, std::uint32_t& h) {
@@ -106,9 +106,9 @@ int runV2VulkanPlayer(int argc, char** argv) try {
 
     const fs::path exeDir = exeDirectory();
     V2TextBridge textBridge(exeDir / "fonts/NotoSans-Regular.ttf", exeDir / "fonts/NotoSansSC-Regular.otf");
-    V2SdlAudio audio(manifest.root, manifest.sounds);
+    auto audio = get(V2SdlAudio::create(manifest.root, manifest.sounds, manifest.tickHz));
     auto callbacks = textBridge.callbacks(manifest);
-    callbacks.onAudioCue = [&](const systems::AudioCue& cue) { audio.trigger(cue.cue, cue.gain, cue.pan); };
+    callbacks.onAudioCue = [&](const systems::AudioCue& cue) { audio->trigger(cue.cue, cue.gain, cue.pan); };
 
     auto session = get(runtime::Session::open(manifest.manifestPath, 1, std::move(callbacks)));
     auto fixedClock = get(world::FixedClock::make(manifest.tickHz, 8));
@@ -146,7 +146,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
 
         if (smoke || maxTicks > 0) {
             (void)get(session->step());
-            audio.tick();
+            audio->tick();
             input.beginStep();
         } else {
             const auto now = Clock::now();
@@ -155,7 +155,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
             for (std::uint32_t s = 0; s < adv.steps; ++s) {
                 session->setInput(input);
                 (void)get(session->step());
-                audio.tick();
+                audio->tick();
                 input.beginStep();
             }
         }
@@ -190,6 +190,12 @@ int runV2VulkanPlayer(int argc, char** argv) try {
         if (smoke || (maxTicks > 0 && session->simulation().tick().value >= maxTicks)) break;
     }
 
+    if (didResize && !startup) {
+        (void)window->poll();
+        syncWindowMetrics(input, *window);
+        std::printf("{\"logical\":[%u,%u],\"pixel\":[%u,%u]}\n",
+                    input.logicalWidth, input.logicalHeight, input.width, input.height);
+    }
     (void)device->waitIdle();
     retire();
     return 0;

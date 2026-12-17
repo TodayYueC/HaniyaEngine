@@ -7,6 +7,7 @@ namespace haniya::script {
 class Host {
 public:
     // Load ES2020+ JS modules (transpiled from TS) into a Simulation before Simulation::start().
+    // Host should outlive Simulation::step() calls; if destroyed earlier, registered systems return world.locked.
     static Result<std::unique_ptr<Host>> load(Simulation& simulation, std::vector<Source> sources,
                                               std::string entry = {}, Budget budget = {}, Services services = {});
     ~Host();

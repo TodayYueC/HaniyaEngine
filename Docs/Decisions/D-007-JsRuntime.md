@@ -43,7 +43,7 @@
 | 空 VM 内存（`emptyVmBytes`） | 97,424 B（95.1 KiB） | 106,952 B（104.4 KiB） | `JS_ComputeMemoryUsage.malloc_size` |
 | 加载模块后内存（`vmBytesLoaded`） | 101,424 B（99.0 KiB） | 111,192 B（108.6 KiB） | 10k 批更新后保持不变（零泄漏） |
 | 冷启动耗时（300 次均值） | **159.01 µs** | **88.34 µs** | 新建 Runtime + Context + ES 模块编译求值 |
-| **1 万实体 TypedArray 批更新（Float64，100 tick 均值）** | **1.066 ms** | **0.703 ms** | 优于原 Lua 5.4 表列方案（~2.1 ms） |
+| **1 万实体 TypedArray 批更新（Float64，100 tick 均值）** | **1.066 ms** | **0.703 ms** | 对照 [D-001](D-001-GameLanguage.md) 同口径 `LanguageTrial` Lua 5.4 的 `~0.83 ms/tick`（5 次 `0.814–0.857 ms`）略慢约 28%，结合 TS 生态与 C++ 扩展逃生舱选型结论不变 |
 | **1 万实体 TypedArray 批更新（Float32，100 tick 均值）** | **1.157 ms** | **0.628 ms** | 含 `JS_DetachArrayBuffer` 与有限值校验 |
 | 校验和（`checksum`） | `127808` | `127808` | 跨平台跨编译器完全一致 |
 | 许可证与传递依赖 | MIT，仅 C11 + Win32 | MIT，仅 C11 + `libm` + `pthread` | 不编译 `quickjs-libc.c` |

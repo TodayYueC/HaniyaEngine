@@ -68,5 +68,6 @@ private:
     std::vector<systems::AudioRequest> pendingSounds_;
     std::vector<systems::AudioCue> drainedAudio_;
     std::unique_ptr<world::Recorder> recorder_;
+    std::optional<std::string> lastRecordedInput_;
 };
 }

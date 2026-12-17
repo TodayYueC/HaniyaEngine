@@ -17,6 +17,33 @@ JSValue jsSpawn(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "spawn", "outside step"});
     if (!checkCmdBudget(ctx, *inst)) return JS_EXCEPTION;
+    std::string member;
+    if (argc > 0 && !JS_IsUndefined(argv[0])) {
+        if (!JS_IsObject(argv[0]))
+            return throwError(ctx, Error{ErrorCode::InvalidValue, "spawn", "expected options object"});
+        JSValue m = JS_GetPropertyStr(ctx, argv[0], "member");
+        if (JS_IsString(m)) {
+            member = jsReadString(ctx, m);
+        } else if (JS_IsArray(m)) {
+            std::int64_t len = 0;
+            JS_GetLength(ctx, m, &len);
+            for (std::int64_t i = 0; i < len; ++i) {
+                JSValue seg = JS_GetPropertyUint32(ctx, m, static_cast<std::uint32_t>(i));
+                if (!JS_IsString(seg)) {
+                    JS_FreeValue(ctx, seg);
+                    JS_FreeValue(ctx, m);
+                    return throwError(ctx, Error{ErrorCode::InvalidValue, "spawn.member", "expected string array"});
+                }
+                if (i) member += '/';
+                member += jsReadString(ctx, seg);
+                JS_FreeValue(ctx, seg);
+            }
+        } else if (!JS_IsUndefined(m)) {
+            JS_FreeValue(ctx, m);
+            return throwError(ctx, Error{ErrorCode::InvalidValue, "spawn.member", "expected string or string[]"});
+        }
+        JS_FreeValue(ctx, m);
+    }
     auto token = inst->stepCtx->commands().spawn();
     inst->pendingSpawns.push_back(token);
     const std::int64_t tokenId = inst->nextPendingToken++;
@@ -26,22 +53,7 @@ JSValue jsSpawn(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         origin.system = inst->activeSystem;
         origin.location = callerLocation(ctx);
         origin.tick = inst->stepCtx->tick();
-        if (argc > 0 && JS_IsObject(argv[0])) {
-            JSValue m = JS_GetPropertyStr(ctx, argv[0], "member");
-            if (JS_IsString(m)) {
-                origin.member = jsReadString(ctx, m);
-            } else if (JS_IsArray(m)) {
-                std::int64_t len = 0;
-                JS_GetLength(ctx, m, &len);
-                for (std::int64_t i = 0; i < len; ++i) {
-                    JSValue seg = JS_GetPropertyUint32(ctx, m, static_cast<std::uint32_t>(i));
-                    if (i) origin.member += '/';
-                    origin.member += jsReadString(ctx, seg);
-                    JS_FreeValue(ctx, seg);
-                }
-            }
-            JS_FreeValue(ctx, m);
-        }
+        origin.member = std::move(member);
         inst->stepCtx->commands().add<world::Origin>(token, std::move(origin));
     }
     return packPending(ctx, tokenId);
@@ -49,7 +61,8 @@ JSValue jsSpawn(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 JSValue jsDestroy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || argc < 1) return throwError(ctx, Error{ErrorCode::InvalidValue, "destroy", "expected EntityId"});
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "destroy", "outside step"});
+    if (argc < 1) return throwError(ctx, Error{ErrorCode::InvalidValue, "destroy", "expected EntityId"});
     if (!checkCmdBudget(ctx, *inst)) return JS_EXCEPTION;
     auto target = unpackTarget(ctx, argv[0], *inst, "destroy");
     if (auto* err = std::get_if<Error>(&target)) return throwError(ctx, *err);
@@ -59,7 +72,8 @@ JSValue jsDestroy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 JSValue jsSetTransform(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || argc < 2) return throwError(ctx, Error{ErrorCode::InvalidValue, "setTransform", "expected (entity, transform)"});
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "setTransform", "outside step"});
+    if (argc < 2) return throwError(ctx, Error{ErrorCode::InvalidValue, "setTransform", "expected (entity, transform)"});
     if (!checkCmdBudget(ctx, *inst)) return JS_EXCEPTION;
     auto target = unpackTarget(ctx, argv[0], *inst, "setTransform");
     if (auto* err = std::get_if<Error>(&target)) return throwError(ctx, *err);
@@ -71,7 +85,8 @@ JSValue jsSetTransform(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
 
 JSValue jsSetParent(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || argc < 2) return throwError(ctx, Error{ErrorCode::InvalidValue, "setParent", "expected (child, parent)"});
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "setParent", "outside step"});
+    if (argc < 2) return throwError(ctx, Error{ErrorCode::InvalidValue, "setParent", "expected (child, parent)"});
     if (!checkCmdBudget(ctx, *inst)) return JS_EXCEPTION;
     auto child = unpackTarget(ctx, argv[0], *inst, "setParent.child");
     if (auto* err = std::get_if<Error>(&child)) return throwError(ctx, *err);
@@ -87,7 +102,8 @@ JSValue jsSetParent(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
 
 JSValue jsAdd(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || argc < 2) return throwError(ctx, Error{ErrorCode::InvalidValue, "add", "expected (entity, component, data?)"});
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "add", "outside step"});
+    if (argc < 2) return throwError(ctx, Error{ErrorCode::InvalidValue, "add", "expected (entity, component, data?)"});
     if (!checkCmdBudget(ctx, *inst)) return JS_EXCEPTION;
     auto target = unpackTarget(ctx, argv[0], *inst, "add.entity");
     if (auto* err = std::get_if<Error>(&target)) return throwError(ctx, *err);
@@ -105,6 +121,8 @@ JSValue jsAdd(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto tit = inst->host->componentTypes.find(name);
     if (cit == inst->componentByName.end() || tit == inst->host->componentTypes.end())
         return throwError(ctx, Error{ErrorCode::MissingComponent, name, "unknown component"});
+    if (!JS_IsUndefined(data) && !JS_IsObject(data))
+        return throwError(ctx, Error{ErrorCode::InvalidValue, name, "expected component data object"});
     const auto& desc = inst->components[cit->second];
     std::vector<FieldValue> vals;
     vals.reserve(desc.fields.size());
@@ -125,23 +143,44 @@ JSValue jsAdd(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_UNDEFINED;
 }
 
+JSValue jsSet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "set", "outside step"});
+    if (argc < 3) return throwError(ctx, Error{ErrorCode::InvalidValue, "set", "expected (entity, component, data)"});
+    auto target = unpackTarget(ctx, argv[0], *inst, "set.entity");
+    if (auto* err = std::get_if<Error>(&target)) return throwError(ctx, *err);
+    const auto* handle = std::get_if<EntityHandle>(&std::get<world::Target>(target));
+    if (!handle)
+        return throwError(ctx, Error{ErrorCode::StaleHandle, "set.entity", "set requires a committed entity, not a pending spawn"});
+    const std::string name = jsCompName(ctx, argv[1]);
+    if (auto core = trySetCoreComponent(ctx, *inst, *handle, name, argv[2])) {
+        if (*core) return throwError(ctx, **core);
+        return JS_UNDEFINED;
+    }
+    return throwError(ctx, Error{ErrorCode::Unsupported, name, "set only supports core components (use query for custom components)"});
+}
+
 JSValue jsRemove(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || argc < 2) return throwError(ctx, Error{ErrorCode::InvalidValue, "remove", "expected (entity, component)"});
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "remove", "outside step"});
+    if (argc < 2) return throwError(ctx, Error{ErrorCode::InvalidValue, "remove", "expected (entity, component)"});
     if (!checkCmdBudget(ctx, *inst)) return JS_EXCEPTION;
     auto target = unpackTarget(ctx, argv[0], *inst, "remove.entity");
     if (auto* err = std::get_if<Error>(&target)) return throwError(ctx, *err);
     const std::string name = jsCompName(ctx, argv[1]);
+    const auto tgt = std::get<world::Target>(target);
+    if (tryRemoveCoreComponent(inst->stepCtx->commands(), tgt, name)) return JS_UNDEFINED;
     auto tit = inst->host->componentTypes.find(name);
     if (tit == inst->host->componentTypes.end())
         return throwError(ctx, Error{ErrorCode::MissingComponent, name, "unknown component"});
-    inst->stepCtx->commands().removePayload(std::get<world::Target>(target), tit->second, makeRemoveTypedPayload(tit->second));
+    inst->stepCtx->commands().removePayload(tgt, tit->second, makeRemoveTypedPayload(tit->second));
     return JS_UNDEFINED;
 }
 
 JSValue jsParent(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || argc < 1) return JS_NULL;
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "parent", "outside step"});
+    if (argc < 1) return throwError(ctx, Error{ErrorCode::InvalidValue, "parent", "expected EntityId"});
     auto h = unpackEntity(ctx, argv[0], inst->host->simulation->world().id(), "parent");
     if (auto* err = std::get_if<Error>(&h)) return throwError(ctx, *err);
     auto p = inst->stepCtx->parent(std::get<EntityHandle>(h));
@@ -151,7 +190,8 @@ JSValue jsParent(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 JSValue jsChildren(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || argc < 1) return JS_NewArray(ctx);
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "children", "outside step"});
+    if (argc < 1) return throwError(ctx, Error{ErrorCode::InvalidValue, "children", "expected EntityId"});
     auto h = unpackEntity(ctx, argv[0], inst->host->simulation->world().id(), "children");
     if (auto* err = std::get_if<Error>(&h)) return throwError(ctx, *err);
     auto list = inst->stepCtx->children(std::get<EntityHandle>(h));
@@ -164,7 +204,8 @@ JSValue jsChildren(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 JSValue jsAlive(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || argc < 1) return JS_FALSE;
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "alive", "outside step"});
+    if (argc < 1) return throwError(ctx, Error{ErrorCode::InvalidValue, "alive", "expected EntityId"});
     auto h = unpackEntity(ctx, argv[0], inst->host->simulation->world().id(), "alive");
     if (auto* err = std::get_if<Error>(&h)) return throwError(ctx, *err);
     return JS_NewBool(ctx, inst->stepCtx->alive(std::get<EntityHandle>(h)));
@@ -173,19 +214,26 @@ JSValue jsAlive(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 JSValue jsRandom(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "random", "outside step"});
-    const std::string stream = argc > 0 && JS_IsString(argv[0]) ? jsReadString(ctx, argv[0]) : "";
+    std::string stream;
+    if (argc > 0 && !JS_IsUndefined(argv[0])) {
+        if (!JS_IsString(argv[0])) return throwError(ctx, Error{ErrorCode::InvalidValue, "random", "expected stream name string"});
+        stream = jsReadString(ctx, argv[0]);
+    }
     return JS_NewFloat64(ctx, inst->stepCtx->random(stream).uniform());
 }
 
 JSValue jsAction(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || argc < 1) return JS_NewFloat64(ctx, 0.0);
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "action", "outside step"});
+    if (argc < 1 || !JS_IsString(argv[0])) return throwError(ctx, Error{ErrorCode::InvalidValue, "action", "expected action name string"});
     return JS_NewFloat64(ctx, inst->stepCtx->actions().value(jsReadString(ctx, argv[0])));
 }
 
 JSValue jsActionPressed(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || argc < 1) return JS_FALSE;
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "actionPressed", "outside step"});
+    if (argc < 1 || !JS_IsString(argv[0]))
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "actionPressed", "expected action name string"});
     return JS_NewBool(ctx, inst->stepCtx->actions().pressed(jsReadString(ctx, argv[0])));
 }
 
@@ -195,101 +243,6 @@ JSValue jsMetric(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     double v = 0;
     if (!jsReadNumber(ctx, argv[1], v)) return throwError(ctx, Error{ErrorCode::InvalidValue, "metric", "metric value must be finite"});
     inst->metrics[jsReadString(ctx, argv[0])] = v;
-    return JS_UNDEFINED;
-}
-
-JSValue jsMeasureText(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->host->services.measureText)
-        return throwError(ctx, Error{ErrorCode::Unsupported, "measureText", "text service is not enabled"});
-    if (argc < 1 || !JS_IsString(argv[0]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "measureText", "expected text string"});
-    TextStyle style{};
-    if (argc > 1 && JS_IsObject(argv[1])) {
-        double d = 0;
-        auto num = [&](const char* k, float& dst) {
-            JSValue p = JS_GetPropertyStr(ctx, argv[1], k);
-            if (jsReadNumber(ctx, p, d)) dst = static_cast<float>(d);
-            JS_FreeValue(ctx, p);
-        };
-        num("size", style.size); num("lineHeight", style.lineHeight); num("maxWidth", style.maxWidth);
-        JSValue a = JS_GetPropertyStr(ctx, argv[1], "align");
-        if (JS_IsString(a)) {
-            const std::string as = jsReadString(ctx, a);
-            if (as == "center") style.align = 1; else if (as == "right") style.align = 2;
-        }
-        JS_FreeValue(ctx, a);
-    }
-    auto res = inst->host->services.measureText(jsReadString(ctx, argv[0]), style);
-    if (auto* err = std::get_if<Error>(&res)) return throwError(ctx, *err);
-    const auto& m = std::get<TextMetrics>(res);
-    JSValue out = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, out, "width", JS_NewFloat64(ctx, m.width));
-    JS_SetPropertyStr(ctx, out, "height", JS_NewFloat64(ctx, m.height));
-    JS_SetPropertyStr(ctx, out, "lines", JS_NewUint32(ctx, m.lines));
-    JS_SetPropertyStr(ctx, out, "missing", JS_NewUint32(ctx, static_cast<std::uint32_t>(m.missing)));
-    return out;
-}
-
-JSValue jsSetLabel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx || !inst->host->services.setLabel)
-        return throwError(ctx, Error{ErrorCode::Unsupported, "setLabel", "text label service is not enabled"});
-    if (argc < 2 || !JS_IsObject(argv[1]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "setLabel", "expected (entity, labelDesc)"});
-    auto target = unpackTarget(ctx, argv[0], *inst, "setLabel.entity");
-    if (auto* err = std::get_if<Error>(&target)) return throwError(ctx, *err);
-    LabelDesc desc{};
-    JSValue t = JS_GetPropertyStr(ctx, argv[1], "text");
-    desc.text = jsReadString(ctx, t);
-    JS_FreeValue(ctx, t);
-    double d = 0;
-    auto num = [&](const char* k, float& dst) {
-        JSValue p = JS_GetPropertyStr(ctx, argv[1], k);
-        if (jsReadNumber(ctx, p, d)) dst = static_cast<float>(d);
-        JS_FreeValue(ctx, p);
-    };
-    num("size", desc.size); num("lineHeight", desc.lineHeight); num("maxWidth", desc.maxWidth);
-    JSValue a = JS_GetPropertyStr(ctx, argv[1], "align");
-    if (JS_IsString(a)) {
-        const std::string as = jsReadString(ctx, a);
-        if (as == "center") desc.align = 1; else if (as == "right") desc.align = 2;
-    }
-    JS_FreeValue(ctx, a);
-    JSValue c = JS_GetPropertyStr(ctx, argv[1], "color");
-    if (!JS_IsUndefined(c)) {
-        float rgba[4];
-        if (jsReadFloatArray(ctx, c, rgba, 4)) desc.color = {rgba[0], rgba[1], rgba[2], rgba[3]};
-    }
-    JS_FreeValue(ctx, c);
-    JSValue pick = JS_GetPropertyStr(ctx, argv[1], "pickable");
-    if (JS_IsBool(pick)) desc.pickable = JS_ToBool(ctx, pick) != 0;
-    JS_FreeValue(ctx, pick);
-    if (auto err = inst->host->services.setLabel(*inst->stepCtx, std::get<world::Target>(target), desc))
-        return throwError(ctx, *err);
-    return JS_UNDEFINED;
-}
-
-JSValue jsPlaySound(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->host->services.playSound)
-        return throwError(ctx, Error{ErrorCode::Unsupported, "playSound", "audio service is not enabled"});
-    if (argc < 1 || !JS_IsString(argv[0]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "playSound", "expected sound cue string"});
-    SoundPlay play{};
-    play.cue = jsReadString(ctx, argv[0]);
-    if (argc > 1 && JS_IsObject(argv[1])) {
-        double d = 0;
-        JSValue g = JS_GetPropertyStr(ctx, argv[1], "gain");
-        if (jsReadNumber(ctx, g, d)) play.gain = static_cast<float>(d);
-        JS_FreeValue(ctx, g);
-        JSValue p = JS_GetPropertyStr(ctx, argv[1], "pan");
-        if (jsReadNumber(ctx, p, d)) play.pan = static_cast<float>(d);
-        JS_FreeValue(ctx, p);
-    }
-    if (!std::isfinite(play.gain) || play.gain < 0.0f || play.gain > 1.0f || !std::isfinite(play.pan) || play.pan < -1.0f || play.pan > 1.0f)
-        return throwError(ctx, Error{ErrorCode::OutOfRange, "playSound", "gain must be in [0,1] and pan in [-1,1]"});
-    if (auto err = inst->host->services.playSound(play)) return throwError(ctx, *err);
     return JS_UNDEFINED;
 }
 
@@ -323,6 +276,7 @@ JSValue buildStepContext(JSContext* ctx, Instance& inst) {
     JS_SetPropertyStr(ctx, obj, "spawn", JS_NewCFunction(ctx, jsSpawn, "spawn", 1));
     JS_SetPropertyStr(ctx, obj, "destroy", JS_NewCFunction(ctx, jsDestroy, "destroy", 1));
     JS_SetPropertyStr(ctx, obj, "add", JS_NewCFunction(ctx, jsAdd, "add", 3));
+    JS_SetPropertyStr(ctx, obj, "set", JS_NewCFunction(ctx, jsSet, "set", 3));
     JS_SetPropertyStr(ctx, obj, "remove", JS_NewCFunction(ctx, jsRemove, "remove", 2));
     JS_SetPropertyStr(ctx, obj, "setTransform", JS_NewCFunction(ctx, jsSetTransform, "setTransform", 2));
     JS_SetPropertyStr(ctx, obj, "setParent", JS_NewCFunction(ctx, jsSetParent, "setParent", 2));
@@ -333,9 +287,6 @@ JSValue buildStepContext(JSContext* ctx, Instance& inst) {
     JS_SetPropertyStr(ctx, obj, "action", JS_NewCFunction(ctx, jsAction, "action", 1));
     JS_SetPropertyStr(ctx, obj, "actionPressed", JS_NewCFunction(ctx, jsActionPressed, "actionPressed", 1));
     JS_SetPropertyStr(ctx, obj, "metric", JS_NewCFunction(ctx, jsMetric, "metric", 2));
-    JS_SetPropertyStr(ctx, obj, "measureText", JS_NewCFunction(ctx, jsMeasureText, "measureText", 2));
-    JS_SetPropertyStr(ctx, obj, "setLabel", JS_NewCFunction(ctx, jsSetLabel, "setLabel", 2));
-    JS_SetPropertyStr(ctx, obj, "playSound", JS_NewCFunction(ctx, jsPlaySound, "playSound", 2));
 
     const auto& in = inst.host->input;
     JSValue inp = JS_NewObject(ctx);
@@ -360,6 +311,7 @@ JSValue buildStepContext(JSContext* ctx, Instance& inst) {
     JS_SetPropertyStr(ctx, inp, "mouseReleased", JS_NewCFunctionMagic(ctx, jsInputMouse, "mouseReleased", 1, JS_CFUNC_generic_magic, 2));
     JS_SetPropertyStr(ctx, obj, "input", inp);
 
+    attachHostCalls(ctx, obj);
     attachResourceMethods(ctx, obj, inst);
     return obj;
 }

@@ -8,39 +8,55 @@
 namespace haniya {
 namespace {
 constexpr int kSampleRate = 48000;
-constexpr int kFramesPerTick = kSampleRate / 60;
 }
 
-V2SdlAudio::V2SdlAudio(const std::filesystem::path& projectRoot, const std::map<std::string, std::string>& sounds) {
+V2SdlAudio::V2SdlAudio(std::uint32_t tickHz) {
+    const std::uint32_t hz = std::clamp(tickHz, 1u, 240u);
+    framesPerTick_ = std::max(1, static_cast<int>(std::lround(double(kSampleRate) / double(hz))));
+    mixBuffer_.resize(static_cast<std::size_t>(framesPerTick_) * 2);
+}
+
+base::Result<std::unique_ptr<V2SdlAudio>> V2SdlAudio::create(
+    const std::filesystem::path& projectRoot,
+    const std::map<std::string, std::string>& sounds,
+    std::uint32_t tickHz) {
+    auto audio = std::unique_ptr<V2SdlAudio>(new V2SdlAudio(tickHz));
     const SDL_AudioSpec target{SDL_AUDIO_S16, 2, kSampleRate};
+    std::error_code ec;
     for (const auto& [name, rel] : sounds) {
         const auto full = projectRoot / rel;
+        if (!std::filesystem::is_regular_file(full, ec))
+            return base::Error{base::ErrorCode::MissingInput, "sounds." + name, "sound file not found: " + rel};
         SDL_AudioSpec srcSpec{};
         Uint8* raw = nullptr;
         Uint32 rawLen = 0;
-        if (!SDL_LoadWAV(full.string().c_str(), &srcSpec, &raw, &rawLen)) {
-            std::fprintf(stderr, "Audio cue '%s' failed to load (%s): %s\n", name.c_str(), rel.c_str(), SDL_GetError());
-            continue;
-        }
+        if (!SDL_LoadWAV(full.string().c_str(), &srcSpec, &raw, &rawLen))
+            return base::Error{base::ErrorCode::Corrupt, "sounds." + name,
+                               "failed to decode WAV (" + rel + "): " + std::string(SDL_GetError())};
         Uint8* converted = nullptr;
         int convertedLen = 0;
-        if (SDL_ConvertAudioSamples(&srcSpec, raw, static_cast<int>(rawLen), &target, &converted, &convertedLen) &&
-            converted && convertedLen > 0) {
+        const bool ok = SDL_ConvertAudioSamples(&srcSpec, raw, static_cast<int>(rawLen), &target, &converted, &convertedLen) &&
+                        converted && convertedLen > 0;
+        if (ok) {
             std::vector<std::int16_t> samples(static_cast<std::size_t>(convertedLen) / sizeof(std::int16_t));
             std::memcpy(samples.data(), converted, samples.size() * sizeof(std::int16_t));
-            clips_[name] = std::move(samples);
+            audio->clips_[name] = std::move(samples);
         }
         SDL_free(converted);
         SDL_free(raw);
+        if (!ok)
+            return base::Error{base::ErrorCode::Corrupt, "sounds." + name,
+                               "failed to convert WAV (" + rel + "): " + std::string(SDL_GetError())};
     }
 
-    initialized_ = SDL_InitSubSystem(SDL_INIT_AUDIO);
-    if (!initialized_) {
-        unavailable();
-        return;
+    audio->initialized_ = SDL_InitSubSystem(SDL_INIT_AUDIO);
+    if (!audio->initialized_) {
+        audio->unavailable();
+        return audio;
     }
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &target, nullptr, nullptr);
-    if (!stream_ || !SDL_ResumeAudioStreamDevice(stream_)) unavailable();
+    audio->stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &target, nullptr, nullptr);
+    if (!audio->stream_ || !SDL_ResumeAudioStreamDevice(audio->stream_)) audio->unavailable();
+    return audio;
 }
 
 V2SdlAudio::~V2SdlAudio() { close(); }
@@ -73,13 +89,13 @@ void V2SdlAudio::trigger(std::string_view cue, float gain, float pan) {
 
 void V2SdlAudio::tick() {
     if (!stream_) return;
-    constexpr int kBytes = kFramesPerTick * 2 * static_cast<int>(sizeof(std::int16_t));
+    const int bytes = framesPerTick_ * 2 * static_cast<int>(sizeof(std::int16_t));
     const int queued = SDL_GetAudioStreamQueued(stream_);
     if (queued < 0) return unavailable();
-    if (queued > 3 * kBytes) return;
+    if (queued > 3 * bytes) return;
 
-    std::array<std::int16_t, kFramesPerTick * 2> block{};
-    for (int f = 0; f < kFramesPerTick; ++f) {
+    std::fill(mixBuffer_.begin(), mixBuffer_.end(), std::int16_t{0});
+    for (int f = 0; f < framesPerTick_; ++f) {
         float l = 0.0f, r = 0.0f;
         for (auto& v : voices_) {
             if (!v.clip || v.cursor + 1 >= v.clip->size()) {
@@ -90,10 +106,10 @@ void V2SdlAudio::tick() {
             r += static_cast<float>((*v.clip)[v.cursor + 1]) * v.right;
             v.cursor += 2;
         }
-        block[static_cast<std::size_t>(f * 2)] = static_cast<std::int16_t>(std::clamp(l, -32768.0f, 32767.0f));
-        block[static_cast<std::size_t>(f * 2 + 1)] = static_cast<std::int16_t>(std::clamp(r, -32768.0f, 32767.0f));
+        mixBuffer_[static_cast<std::size_t>(f * 2)] = static_cast<std::int16_t>(std::clamp(l, -32768.0f, 32767.0f));
+        mixBuffer_[static_cast<std::size_t>(f * 2 + 1)] = static_cast<std::int16_t>(std::clamp(r, -32768.0f, 32767.0f));
     }
-    if (!SDL_PutAudioStreamData(stream_, block.data(), kBytes)) unavailable();
+    if (!SDL_PutAudioStreamData(stream_, mixBuffer_.data(), bytes)) unavailable();
 }
 
 }  // namespace haniya

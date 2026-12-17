@@ -1,5 +1,6 @@
 #include "Internal.hpp"
 #include <nlohmann/json.hpp>
+#include <cctype>
 #include <sstream>
 
 namespace haniya::script {
@@ -35,18 +36,55 @@ std::string tsValueType(FieldKind kind) {
     return "unknown";
 }
 
+bool isJsIdent(std::string_view s) {
+    if (s.empty()) return false;
+    const unsigned char c0 = static_cast<unsigned char>(s[0]);
+    if (!(std::isalpha(c0) || c0 == '_' || c0 == '$')) return false;
+    for (std::size_t i = 1; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (!(std::isalnum(c) || c == '_' || c == '$')) return false;
+    }
+    return true;
+}
+
+std::string tsPropName(std::string_view s) {
+    if (isJsIdent(s)) return std::string(s);
+    return "\"" + std::string(s) + "\"";
+}
+
 void emitOperatorsDts(std::ostringstream& out, const content::Registry& registry) {
+    out << "  export interface NodeOptions extends AssetOptions { key?: string; }\n";
     out << "  export const gen: {\n";
     for (const auto& [name, op] : registry.operators()) {
-        out << "    " << name << "(...args: (ContentNode | Record<string, unknown>)[]): ContentNode;\n";
-        (void)op;
+        std::ostringstream params;
+        params << "NodeOptions";
+        const bool hasFields = !op.defaults.empty() || !op.stringDefaults.empty() ||
+                               !op.arrayDefaults.empty() || op.contours || op.optionalContours;
+        if (hasFields) {
+            params << " & { ";
+            for (const auto& [k, v] : op.defaults) { (void)v; params << tsPropName(k) << "?: number; "; }
+            for (const auto& [k, v] : op.stringDefaults) { (void)v; params << tsPropName(k) << "?: string; "; }
+            for (const auto& [k, v] : op.arrayDefaults) { (void)v; params << tsPropName(k) << "?: readonly number[]; "; }
+            if (op.contours || op.optionalContours) params << "rings?: readonly (readonly number[])[]; ";
+            params << "}";
+        }
+        out << "    " << tsPropName(name) << "(";
+        if (op.maxInputs && *op.maxInputs > op.inputs) {
+            out << "...args: (ContentNode | (" << params.str() << "))[]";
+        } else {
+            for (std::size_t i = 0; i < op.inputs; ++i) {
+                if (i) out << ", ";
+                out << "in" << i << ": ContentNode";
+            }
+            if (op.inputs) out << ", ";
+            out << "params?: " << params.str() << ", opts?: NodeOptions";
+        }
+        out << "): ContentNode;\n";
     }
     out << "  };\n";
 }
 
-}  // namespace
-
-std::string buildBuiltinDts(const content::Registry& registry) {
+std::string buildModuleDts(const content::Registry& registry, const Host::Impl* impl) {
     std::ostringstream out;
     out << "// Generated from single-source Engine/Script/Schema.cpp. Do not hand-edit.\n";
     out << "declare module \"@haniya/engine\" {\n";
@@ -73,28 +111,54 @@ std::string buildBuiltinDts(const content::Registry& registry) {
     out << "  export function str(fallback?: string): FieldToken<\"string\", string, string[]>;\n\n";
 
     out << "  export type ComponentSchema = Record<string, FieldToken<string, unknown, unknown>>;\n";
-    out << "  export interface ComponentRef<S extends ComponentSchema = ComponentSchema> {\n";
-    out << "    readonly name: string;\n";
+    out << "  export interface ComponentRef<N extends string = string, S extends ComponentSchema = ComponentSchema> {\n";
+    out << "    readonly name: N;\n";
+    out << "    readonly __kind: \"component\";\n";
     out << "    readonly __schema?: S;\n";
     out << "  }\n";
+    out << "  export interface CoreComponentRef<N extends string, Tag extends string> {\n";
+    out << "    readonly name: N;\n";
+    out << "    readonly __coreTag: Tag;\n";
+    out << "  }\n";
+    out << "  export type TransformRef = CoreComponentRef<\"core.Transform\", \"Transform\">;\n";
+    out << "  export type MeshInstanceRef = CoreComponentRef<\"core.MeshInstance\", \"MeshInstance\">;\n";
+    out << "  export type CanvasRef = CoreComponentRef<\"core.Canvas\", \"Canvas\">;\n";
+    out << "  export type LightRef = CoreComponentRef<\"core.Light\", \"Light\">;\n";
+    out << "  export type LensRef = CoreComponentRef<\"core.Lens\", \"Lens\">;\n";
+    out << "  export type AnyCoreRef = TransformRef | MeshInstanceRef | CanvasRef | LightRef | LensRef;\n";
+    out << "  export type AnyComponentRef = ComponentRef<string, ComponentSchema> | AnyCoreRef;\n";
+    out << "  export type QueryableRef = ComponentRef<string, ComponentSchema> | TransformRef;\n";
     out << "  export type ComponentInit<S extends ComponentSchema> = {\n";
     out << "    [K in keyof S]?: S[K] extends FieldToken<string, infer V, unknown> ? V : never;\n";
     out << "  };\n";
     out << "  export type ComponentColumns<S extends ComponentSchema> = {\n";
-    out << "    [K in keyof S]: S[K] extends FieldToken<string, unknown, infer C> ? C : never;\n";
+    out << "    readonly [K in keyof S]: S[K] extends FieldToken<string, unknown, infer C> ? C : never;\n";
     out << "  };\n";
-    out << "  export function defineComponent<S extends ComponentSchema>(name: string, schema: S): ComponentRef<S>;\n\n";
+    out << "  export type ShortName<N extends string> = N extends `${string}.${infer R}` ? ShortName<R> : N;\n";
+    out << "  export type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends ((k: infer I) => void) ? I : never;\n";
+    out << "  export interface TransformColumns { readonly position: Float32Array; readonly rotation: Float32Array; readonly scale: Float32Array; }\n";
+    out << "  type QueryEntry<R> = R extends TransformRef\n";
+    out << "    ? { readonly Transform: TransformColumns; readonly \"core.Transform\": TransformColumns }\n";
+    out << "    : R extends ComponentRef<infer N, infer S>\n";
+    out << "      ? (ShortName<N> extends N\n";
+    out << "          ? { readonly [K in N]: ComponentColumns<S> }\n";
+    out << "          : { readonly [K in ShortName<N>]: ComponentColumns<S> } & { readonly [K in N]: ComponentColumns<S> })\n";
+    out << "      : never;\n";
+    out << "  export type QueryBatch<T extends readonly QueryableRef[]> =\n";
+    out << "    { readonly count: number; readonly entities: BigUint64Array } & UnionToIntersection<QueryEntry<T[number]>>;\n";
+    out << "  export function defineComponent<const N extends string, const S extends ComponentSchema>(name: N, schema: S): ComponentRef<N, S>;\n\n";
 
     out << "  export interface TransformData { position?: [number, number, number]; rotation?: [number, number, number, number]; scale?: [number, number, number]; }\n";
     out << "  export interface MeshInstanceData { mesh: MeshHandle; material?: MaterialHandle; materials?: MaterialHandle[]; tint?: [number, number, number, number]; layers?: number; castShadows?: boolean; pickable?: boolean; }\n";
-    out << "  export interface CanvasData { layer?: number; order?: number; scissor?: [number, number, number, number]; }\n";
-    out << "  export interface LightData { kind?: \"directional\" | \"point\" | \"spot\"; color?: [number, number, number]; intensity?: number; range?: number; }\n";
-    out << "  export interface LensData { orthographic?: boolean; fovY?: number; height?: number; near?: number; far?: number; order?: number; viewport?: [number, number, number, number]; }\n";
-    out << "  export const Transform: ComponentRef<ComponentSchema>;\n";
-    out << "  export const MeshInstance: ComponentRef<ComponentSchema>;\n";
-    out << "  export const Canvas: ComponentRef<ComponentSchema>;\n";
-    out << "  export const Light: ComponentRef<ComponentSchema>;\n";
-    out << "  export const Lens: ComponentRef<ComponentSchema>;\n\n";
+    out << "  export type MeshInstancePatch = Partial<MeshInstanceData>;\n";
+    out << "  export interface CanvasData { layer?: number; order?: number; scissor?: [number, number, number, number] | null; }\n";
+    out << "  export interface LightData { kind?: \"directional\" | \"point\" | \"spot\"; color?: [number, number, number]; intensity?: number; range?: number; inner?: number; outer?: number; castShadows?: boolean; }\n";
+    out << "  export interface LensData { orthographic?: boolean; fovY?: number; height?: number; near?: number; far?: number; order?: number; layers?: number; viewport?: [number, number, number, number]; }\n";
+    out << "  export const Transform: TransformRef;\n";
+    out << "  export const MeshInstance: MeshInstanceRef;\n";
+    out << "  export const Canvas: CanvasRef;\n";
+    out << "  export const Light: LightRef;\n";
+    out << "  export const Lens: LensRef;\n\n";
 
     out << "  export interface InputView {\n";
     out << "    readonly width: number; readonly height: number;\n";
@@ -108,19 +172,27 @@ std::string buildBuiltinDts(const content::Registry& registry) {
     out << "  }\n";
     out << "  export interface TextStyle { size?: number; align?: \"left\" | \"center\" | \"right\"; lineHeight?: number; maxWidth?: number; }\n";
     out << "  export interface TextMetrics { width: number; height: number; lines: number; missing: number; }\n";
-    out << "  export interface LabelDesc extends TextStyle { text: string; color?: [number, number, number, number]; pickable?: boolean; }\n";
+    out << "  export interface LabelDesc extends TextStyle { text: string; color?: [number, number, number, number]; layers?: number; pickable?: boolean; }\n";
     out << "  export interface MeshDesc { name?: string; positions: Float32Array | number[]; indices: Uint32Array | Uint16Array | number[]; normals?: Float32Array | number[]; uvs?: Float32Array | number[]; colors?: Float32Array | number[]; }\n";
     out << "  export interface TextureDesc { name?: string; width: number; height: number; pixels: Uint8Array; format?: \"rgba8\" | \"r8\"; srgb?: boolean; }\n";
     out << "  export interface MaterialDesc { name?: string; baseColor?: [number, number, number, number]; baseTexture?: TextureHandle; metallic?: number; roughness?: number; unlit?: boolean; doubleSided?: boolean; alpha?: \"opaque\" | \"mask\" | \"blend\"; cutoff?: number; shader?: string; }\n";
-    out << "  export interface QueryBatch { readonly count: number; readonly entities: BigUint64Array; [component: string]: any; }\n";
     out << "  export interface StepContext {\n";
     out << "    readonly tick: bigint; readonly dt: number; readonly input: InputView;\n";
-    out << "    query(components: (ComponentRef | string)[], fn: (batch: QueryBatch) => void): void;\n";
+    out << "    query<const T extends readonly [QueryableRef, ...QueryableRef[]]>(components: T, fn: (batch: QueryBatch<T>) => void): void;\n";
     out << "    spawn(opts?: { member?: string | string[] }): EntityId;\n";
     out << "    destroy(entity: EntityId): void;\n";
-    out << "    add<S extends ComponentSchema>(entity: EntityId, component: ComponentRef<S>, data?: ComponentInit<S> | TransformData | MeshInstanceData | CanvasData | LightData | LensData): void;\n";
-    out << "    add(entity: EntityId, component: string, data?: Record<string, unknown>): void;\n";
-    out << "    remove(entity: EntityId, component: ComponentRef | string): void;\n";
+    out << "    add(entity: EntityId, component: TransformRef, data?: TransformData): void;\n";
+    out << "    add(entity: EntityId, component: MeshInstanceRef, data: MeshInstanceData): void;\n";
+    out << "    add(entity: EntityId, component: CanvasRef, data?: CanvasData): void;\n";
+    out << "    add(entity: EntityId, component: LightRef, data?: LightData): void;\n";
+    out << "    add(entity: EntityId, component: LensRef, data?: LensData): void;\n";
+    out << "    add<N extends string, S extends ComponentSchema>(entity: EntityId, component: ComponentRef<N, S>, data?: ComponentInit<S>): void;\n";
+    out << "    set(entity: EntityId, component: TransformRef, data: TransformData): void;\n";
+    out << "    set(entity: EntityId, component: MeshInstanceRef, data: MeshInstancePatch): void;\n";
+    out << "    set(entity: EntityId, component: CanvasRef, data: CanvasData): void;\n";
+    out << "    set(entity: EntityId, component: LightRef, data: LightData): void;\n";
+    out << "    set(entity: EntityId, component: LensRef, data: LensData): void;\n";
+    out << "    remove(entity: EntityId, component: AnyComponentRef): void;\n";
     out << "    setTransform(entity: EntityId, transform: TransformData): void;\n";
     out << "    setParent(child: EntityId, parent: EntityId | null): void;\n";
     out << "    parent(entity: EntityId): EntityId | null;\n";
@@ -139,8 +211,8 @@ std::string buildBuiltinDts(const content::Registry& registry) {
     out << "  }\n";
     out << "  export interface SystemDesc {\n";
     out << "    name: string; phase?: Phase;\n";
-    out << "    reads?: (ComponentRef | string)[]; writes?: (ComponentRef | string)[];\n";
-    out << "    after?: string[]; before?: string[];\n";
+    out << "    reads?: readonly (AnyComponentRef | string)[]; writes?: readonly (AnyComponentRef | string)[];\n";
+    out << "    after?: readonly string[]; before?: readonly string[];\n";
     out << "    run(ctx: StepContext): void;\n";
     out << "  }\n";
     out << "  export function defineSystem(desc: SystemDesc): void;\n\n";
@@ -152,15 +224,10 @@ std::string buildBuiltinDts(const content::Registry& registry) {
     out << "  export function group(path?: string | string[]): ContentGroup;\n";
     emitOperatorsDts(out, registry);
     out << "}\n";
-    return out.str();
-}
 
-std::string buildHostDts(const Host::Impl& impl) {
-    std::ostringstream out;
-    out << buildBuiltinDts(impl.registry);
-    if (impl.active && !impl.active->components.empty()) {
+    if (impl && impl->active && !impl->active->components.empty()) {
         out << "\n// Active project components\n";
-        for (const auto& c : impl.active->components) {
+        for (const auto& c : impl->active->components) {
             out << "// Component " << c.name << " {\n";
             for (const auto& f : c.fields)
                 out << "//   " << f.name << ": " << tsValueType(f.kind) << " (" << tsColumnType(f.kind) << ");\n";
@@ -169,6 +236,11 @@ std::string buildHostDts(const Host::Impl& impl) {
     }
     return out.str();
 }
+
+}  // namespace
+
+std::string buildBuiltinDts(const content::Registry& registry) { return buildModuleDts(registry, nullptr); }
+std::string buildHostDts(const Host::Impl& impl) { return buildModuleDts(impl.registry, &impl); }
 
 std::string buildDescribeJson(const Host::Impl& impl) {
     using Json = nlohmann::json;

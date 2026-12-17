@@ -203,50 +203,18 @@ Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackP
     if (msg) JS_FreeCString(ctx, msg);
 
     std::string path(fallbackPath);
-    JSValue file = JS_GetPropertyStr(ctx, ex, "fileName");
+    const std::string customCode = jsReadStringProp(ctx, ex, "__haniyaCode");
+    if (std::string customPath = jsReadStringProp(ctx, ex, "__haniyaPath"); !customPath.empty())
+        path = std::move(customPath);
+    const std::string loc = jsReadStringProp(ctx, ex, "fileName");
+    const std::string stackText = jsReadStringProp(ctx, ex, "stack");
     JSValue line = JS_GetPropertyStr(ctx, ex, "lineNumber");
     JSValue col = JS_GetPropertyStr(ctx, ex, "columnNumber");
-    JSValue stack = JS_GetPropertyStr(ctx, ex, "stack");
-    JSValue codeProp = JS_GetPropertyStr(ctx, ex, "__haniyaCode");
-    JSValue pathProp = JS_GetPropertyStr(ctx, ex, "__haniyaPath");
-
-    std::string customCode;
-    if (JS_IsString(codeProp)) {
-        if (const char* c = JS_ToCString(ctx, codeProp)) {
-            customCode = c;
-            JS_FreeCString(ctx, c);
-        }
-    }
-    if (JS_IsString(pathProp)) {
-        if (const char* p = JS_ToCString(ctx, pathProp)) {
-            path = p;
-            JS_FreeCString(ctx, p);
-        }
-    }
-
-    std::string loc;
-    if (JS_IsString(file)) {
-        if (const char* f = JS_ToCString(ctx, file)) {
-            loc = f;
-            JS_FreeCString(ctx, f);
-        }
-    }
     std::int32_t ln = -1, cn = -1;
     if (JS_IsNumber(line)) JS_ToInt32(ctx, &ln, line);
     if (JS_IsNumber(col)) JS_ToInt32(ctx, &cn, col);
-    std::string stackText;
-    if (JS_IsString(stack)) {
-        if (const char* s = JS_ToCString(ctx, stack)) {
-            stackText = s;
-            JS_FreeCString(ctx, s);
-        }
-    }
-    JS_FreeValue(ctx, file);
     JS_FreeValue(ctx, line);
     JS_FreeValue(ctx, col);
-    JS_FreeValue(ctx, stack);
-    JS_FreeValue(ctx, codeProp);
-    JS_FreeValue(ctx, pathProp);
     JS_FreeValue(ctx, ex);
 
     if (inst.loaderError) {
@@ -285,6 +253,9 @@ Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackP
         else if (customCode == "format.unsupported") code = ErrorCode::Unsupported;
         else if (customCode == "component.duplicate") code = ErrorCode::DuplicateComponent;
         else if (customCode == "component.missing") code = ErrorCode::MissingComponent;
+        else if (customCode == "world.locked") code = ErrorCode::Locked;
+        else if (customCode == "input.missing") code = ErrorCode::MissingInput;
+        else if (customCode == "schedule.conflict") code = ErrorCode::Conflict;
     }
     return Error{code, std::move(path), std::move(text)};
 }
@@ -347,11 +318,16 @@ Status evalEntryModule(Instance& inst) {
     if (JS_IsPromise(res)) {
         JSContext* pending{};
         while (JS_ExecutePendingJob(inst.rt, &pending) > 0) {}
-        if (JS_PromiseState(inst.ctx, res) == JS_PROMISE_REJECTED) {
+        const auto pState = JS_PromiseState(inst.ctx, res);
+        if (pState == JS_PROMISE_REJECTED) {
             JSValue reason = JS_PromiseResult(inst.ctx, res);
             JS_FreeValue(inst.ctx, res);
             JS_Throw(inst.ctx, reason);
             return formatException(inst.ctx, inst, inst.entry);
+        }
+        if (pState == JS_PROMISE_PENDING) {
+            JS_FreeValue(inst.ctx, res);
+            return Error{ErrorCode::Unsupported, inst.entry, "top-level unresolved await is not supported in script modules"};
         }
     }
     JS_FreeValue(inst.ctx, res);

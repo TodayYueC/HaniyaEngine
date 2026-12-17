@@ -9,11 +9,34 @@
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <unistd.h>
+#endif
 
 namespace haniya {
 namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
+
+fs::path executableDirectory(const char* argv0) {
+#ifdef _WIN32
+    wchar_t buf[MAX_PATH * 4];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+    if (n > 0 && n < std::size(buf)) return fs::path(buf).parent_path();
+#elif defined(__linux__)
+    char buf[4096];
+    const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n > 0) { buf[n] = '\0'; return fs::path(buf).parent_path(); }
+#endif
+    std::error_code ec;
+    const auto p = fs::absolute(fs::path(argv0 ? argv0 : ""), ec);
+    return ec ? fs::current_path() : p.parent_path();
+}
 
 template<class T> T require(base::Result<T> r) {
     if (auto* e = std::get_if<base::Error>(&r))
@@ -62,10 +85,11 @@ struct V2ObsHost {
     std::unique_ptr<VulkanObservation> observation;
     ObservedFrame image;
     std::uint64_t sequence{};
+    bool hasMouse{false};
 
-    void open(const fs::path& exePath, const fs::path& projectPath, std::uint64_t seed) {
+    void open(const char* argv0, const fs::path& projectPath, std::uint64_t seed) {
         const auto manifest = require(runtime::loadProject(projectPath));
-        const fs::path exeDir = exePath.parent_path();
+        const fs::path exeDir = executableDirectory(argv0);
         textBridge = std::make_unique<V2TextBridge>(exeDir / "fonts/NotoSans-Regular.ttf",
                                                     exeDir / "fonts/NotoSansSC-Regular.otf");
         session = require(runtime::Session::open(manifest.manifestPath, seed, textBridge->callbacks(manifest)));
@@ -81,7 +105,7 @@ struct V2ObsHost {
             for (const auto& entry : fs::directory_iterator(shDir, ec)) {
                 if (entry.is_regular_file(ec) && entry.path().extension() == ".slang") {
                     renderer::ShaderSource src{entry.path().stem().string(), readText(entry.path()), {}};
-                    (void)materials->compile(std::move(src));
+                    check(materials->compile(std::move(src)));
                 }
             }
         }
@@ -169,27 +193,48 @@ struct V2ObsHost {
             } else {
                 if (op.contains("focus")) in.focused = op.at("focus").get<bool>();
                 if (op.contains("keysDown")) {
-                    in.keysDown.fill(0);
+                    std::array<std::uint8_t, script::InputState::keyCount> next{};
                     for (const auto& k : op.at("keysDown")) {
-                        const auto code = k.get<std::size_t>();
-                        if (code < script::InputState::keyCount) in.keysDown[code] = 1;
+                        if (!k.is_number_integer()) throw std::invalid_argument("keysDown expects integer scancodes");
+                        const auto code = k.get<std::int64_t>();
+                        if (code < 0 || code >= static_cast<std::int64_t>(script::InputState::keyCount))
+                            throw std::invalid_argument("scancode out of range");
+                        next[static_cast<std::size_t>(code)] = 1;
                     }
+                    for (std::size_t i = 0; i < script::InputState::keyCount; ++i) {
+                        if (!in.keysDown[i] && next[i]) in.keysPressed[i] = 1;
+                        if (in.keysDown[i] && !next[i]) in.keysReleased[i] = 1;
+                    }
+                    in.keysDown = next;
                 }
                 if (op.contains("mouse")) {
-                    in.mouseX = op.at("mouse").at(0).get<float>();
-                    in.mouseY = op.at("mouse").at(1).get<float>();
+                    const float mx = op.at("mouse").at(0).get<float>();
+                    const float my = op.at("mouse").at(1).get<float>();
+                    if (hasMouse) { in.mouseDx += mx - in.mouseX; in.mouseDy += my - in.mouseY; }
+                    in.mouseX = mx;
+                    in.mouseY = my;
+                    hasMouse = true;
                 }
                 if (op.contains("mouseDown")) {
-                    in.mouseDown.fill(0);
+                    std::array<std::uint8_t, script::InputState::mouseButtonCount> next{};
                     for (const auto& b : op.at("mouseDown")) {
-                        const auto btn = b.get<std::size_t>();
-                        if (btn < script::InputState::mouseButtonCount) in.mouseDown[btn] = 1;
+                        if (!b.is_number_integer()) throw std::invalid_argument("mouseDown expects integer buttons");
+                        const auto btn = b.get<std::int64_t>();
+                        if (btn < 0 || btn >= static_cast<std::int64_t>(script::InputState::mouseButtonCount))
+                            throw std::invalid_argument("mouse button out of range");
+                        next[static_cast<std::size_t>(btn)] = 1;
                     }
+                    for (std::size_t i = 0; i < script::InputState::mouseButtonCount; ++i) {
+                        if (!in.mouseDown[i] && next[i]) in.mousePressed[i] = 1;
+                        if (in.mouseDown[i] && !next[i]) in.mouseReleased[i] = 1;
+                    }
+                    in.mouseDown = next;
                 }
                 if (op.contains("wheel")) {
-                    in.wheelX = op.at("wheel").at(0).get<float>();
-                    in.wheelY = op.at("wheel").at(1).get<float>();
+                    in.wheelX += op.at("wheel").at(0).get<float>();
+                    in.wheelY += op.at("wheel").at(1).get<float>();
                 }
+                if (op.contains("text")) in.text += op.at("text").get<std::string>();
             }
             session->setInput(in);
             return {{"focused", in.focused}};
@@ -281,8 +326,12 @@ Json v2Command(int argc, char** argv) {
     if (!ops.is_array()) throw std::invalid_argument("expected ops array");
     V2ObsHost host;
     if (request.contains("viewport")) {
-        host.width = request.at("viewport").at(0).get<std::uint32_t>();
-        host.height = request.at("viewport").at(1).get<std::uint32_t>();
+        const auto& vp = request.at("viewport");
+        if (!vp.is_array() || vp.size() != 2) throw std::invalid_argument("viewport must be [width, height]");
+        host.width = vp.at(0).get<std::uint32_t>();
+        host.height = vp.at(1).get<std::uint32_t>();
+        if (host.width == 0 || host.height == 0 || host.width > 4096 || host.height > 4096)
+            throw std::invalid_argument("viewport must be 1..4096");
     }
     host.open(argv[0], argv[2], request.value("seed", std::uint64_t{1}));
     Json result{{"backend", "vulkan"}, {"device", host.device->adapter().name},
