@@ -5,6 +5,17 @@
 namespace haniya::content {
 using Contour = std::vector<render::Vec2>;
 inline constexpr std::size_t maxContourPoints = 2048;
+inline constexpr std::size_t maxProfilePoints = 131072;
+
+struct ContourSet {
+    bool operator==(const ContourSet&) const = default;
+    std::vector<Contour> rings;
+    bool closed = true;
+};
+
+Status validate(const ContourSet&);
+std::uint64_t digest(const ContourSet&);
+
 // Outer ring followed by optional holes. A positive depth extrudes along +Z.
 [[nodiscard]] Result<render::MeshData> polygon(std::span<const Contour>, float depth = 0);
 

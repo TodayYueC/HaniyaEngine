@@ -13,6 +13,7 @@ std::uint64_t nextRevision() {
 }
 
 bool finite(Vec2 v) { return std::isfinite(v.x) && std::isfinite(v.y); }
+bool finite(Vec4 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w); }
 bool finite(Color c) { return std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::isfinite(c.a); }
 bool unit(float v) { return std::isfinite(v) && v >= 0 && v <= 1; }
 Error invalid(std::string path, std::string message) { return Error{ErrorCode::InvalidValue, std::move(path), std::move(message)}; }
@@ -102,8 +103,8 @@ std::size_t channels(PixelFormat format) noexcept { return format == PixelFormat
 
 std::size_t bytes(const MeshData& m) noexcept {
     return m.positions.size() * sizeof(Vec3) + m.normals.size() * sizeof(Vec3) + m.uvs.size() * sizeof(Vec2) +
-           m.colors.size() * sizeof(Color) + m.indices.size() * sizeof(std::uint32_t) + m.submeshes.size() * sizeof(Submesh) +
-           std::max<std::size_t>(1, m.submeshes.size()) * sizeof(Bounds);
+           m.colors.size() * sizeof(Color) + m.tangents.size() * sizeof(Vec4) + m.indices.size() * sizeof(std::uint32_t) +
+           m.submeshes.size() * sizeof(Submesh) + std::max<std::size_t>(1, m.submeshes.size()) * sizeof(Bounds);
 }
 
 Status validate(const MeshData& m) {
@@ -117,7 +118,7 @@ Status validate(const MeshData& m) {
         return {};
     };
     for (auto [count, field] : {std::pair{m.normals.size(), "normals"}, std::pair{m.uvs.size(), "uvs"},
-                                std::pair{m.colors.size(), "colors"}})
+                                std::pair{m.colors.size(), "colors"}, std::pair{m.tangents.size(), "tangents"}})
         if (auto error = sized(count, field)) return error;
     for (std::size_t i = 0; i < n; ++i)
         if (!finite(m.positions[i])) return invalid(at("positions", i), "position is not finite");
@@ -129,6 +130,11 @@ Status validate(const MeshData& m) {
         if (!finite(m.uvs[i])) return invalid(at("uvs", i), "uv is not finite");
     for (std::size_t i = 0; i < m.colors.size(); ++i)
         if (!finite(m.colors[i]) || m.colors[i].a < 0 || m.colors[i].a > 1) return invalid(at("colors", i), "color is not finite or alpha is outside 0..1");
+    for (std::size_t i = 0; i < m.tangents.size(); ++i) {
+        const auto& t = m.tangents[i];
+        if (!finite(t) || base::length(Vec3{t.x, t.y, t.z}) < 1e-6f || (t.w != 1.f && t.w != -1.f))
+            return invalid(at("tangents", i), "tangent must be finite with nonzero xyz and w in {-1, 1}");
+    }
     if (m.indices.empty()) return invalid("mesh.indices", "mesh has no triangles");
     if (m.indices.size() % 3)
         return invalid("mesh.indices", std::to_string(m.indices.size()) + " indices is not a multiple of 3");

@@ -1,6 +1,7 @@
 #pragma once
 // Game modules written in Lua 5.4. A module declares components, systems and saved state in its
 // register function; systems read and write whole batches of components as column arrays.
+#include <haniya/content/Graph.hpp>
 #include <haniya/render/Resources.hpp>
 #include <haniya/world/Replay.hpp>
 #include <haniya/world/Simulation.hpp>
@@ -36,6 +37,8 @@ struct Budget {
 struct Services {
     render::Resources* resources = nullptr;  // Must outlive the simulation.
     std::function<Result<render::ModelData>(std::string_view path)> importModel;
+    std::function<Status(content::Registry&)> registerOperators;
+    content::FileReader readFile;
 };
 
 enum class Kind { Number, Integer, Boolean, Vec3, Entity };

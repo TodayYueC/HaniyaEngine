@@ -1,4 +1,5 @@
 #include <haniya/content/Content.hpp>
+#include <haniya/content/Geometry.hpp>
 #include <haniya/base/Digest.hpp>
 #include <haniya/render/Components.hpp>
 
@@ -64,6 +65,10 @@ std::uint64_t digest(const ModelAsset& a) {
         for (auto uv : mesh.uvs) h.f32(uv.x).f32(uv.y);
         h.u64(mesh.colors.size());
         for (auto color : mesh.colors) hashValue(h,color);
+        if (!mesh.tangents.empty()) {
+            h.text("tangents/1").u64(mesh.tangents.size());
+            for (auto t : mesh.tangents) h.f32(t.x).f32(t.y).f32(t.z).f32(t.w);
+        }
         vector(h,mesh.indices);
         h.u64(mesh.submeshes.size());
         for (auto range : mesh.submeshes) h.u64(range.first).u64(range.count).u64(range.slot);
@@ -83,6 +88,16 @@ std::uint64_t digest(const ModelAsset& a) {
     }
     h.u64(a.images.size());
     for (const auto& i : a.images) image(h,i);
+    return h.value();
+}
+
+std::uint64_t digest(const ContourSet& a) {
+    base::Hasher h;
+    h.text("profile/1").boolean(a.closed).u64(a.rings.size());
+    for (const auto& ring : a.rings) {
+        h.u64(ring.size());
+        for (auto p : ring) h.f32(p.x).f32(p.y);
+    }
     return h.value();
 }
 }

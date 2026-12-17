@@ -11,7 +11,7 @@ main，阶段 4 从 `b00caf3` 开始。按本轮计划将无设备 C02 的前置
 ### P01
 
 - `3a76f02` 已有 Engine/Content 下的 Graph、Registry、原生算子、稳定 AssetId、recipe 与内容 digest、依赖增量求值、失败保留旧图。Engine/GameAPI/Modules.cpp 提供 Lua 声明，Generated.cpp 更新活实例。Foundry、Tests/Contracts/ContentGraphTests.cpp 和 Tests/ModuleCommand.py 覆盖选取、重载与还原。摘要用于诊断，不能用作发行校验。
-- 先逐项查缺。原生 dynamic 可按 tick 求值，Lua 仅开放 static/load。核对 P01 生命周期边界与 P05 运行时调度分工。补齐游戏侧算子注册、声明输入审计与源码行诊断，覆盖墙钟、未声明文件、运行时状态。验证重排和改参后的成员身份、人工材质覆盖与 core.Origin。跨平台核对固定种子的实际产物摘要。不要把禁用 Lua 标准库等同于完成全部输入审计。
+- **Milestone 1 已完成**：补齐 `render::MeshData::tangents` 与校验；`Engine/Content/Graph` 新增 `ContourSet`、`FileReader` 声明文件审计、`Request` 时钟/运行态/tick 审计、按输入槽位与 recipe 缓存去重、`evaluatedByLifetime`、`deriveAssetId` 与原始 `mesh`/`image`/`profile` 算子；拆分 `Engine/GameAPI/Internal.hpp` 与 `ContentBindings.cpp`，补齐 C++ (`Services::registerOperators`/`readFile`) 与 Lua (`api.operator`) 同级算子注册、严格输入审计与 upvalue 快照、`api.gen` 不可变链式构造、`ctx:generatedData`、64 位种子及 `describe` 算子元数据；Lua `dynamic` 明确返回 `Unsupported` 并指向 P05。`ContentGraphTests` 覆盖完整审计、重排、多槽人工材质覆盖保留、`core.Origin` 与 `authoring::Collection`/`Overrides` 衔接。本机 `build-c4` 54/54、`build-vk` 76/76（`Migration` 单测复跑通过）。
 
 ### P02
 

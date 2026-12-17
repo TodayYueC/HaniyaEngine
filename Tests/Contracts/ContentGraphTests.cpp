@@ -1,3 +1,4 @@
+#include <haniya/authoring/Overrides.hpp>
 #include <haniya/content/Graph.hpp>
 #include <haniya/content/Geometry.hpp>
 #include <haniya/gameapi/Modules.hpp>
@@ -6,6 +7,7 @@
 #include <array>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 
 namespace c = haniya::content;
@@ -225,7 +227,8 @@ void module(const char* path) {
     CHECK(world.find<r::MeshInstance>(step.spawned[1])->mesh == oldMesh);
     input.text = source;
     input.text.replace(position,6,"tile=os.time()");
-    CHECK(modules->reload({input}));
+    auto clockErr = modules->reload({input});
+    CHECK(clockErr && clockErr->code == c::ErrorCode::Undeclared && clockErr->message.find("foundry.lua:6") != std::string::npos);
     CHECK(modules->bindings() == bindings);
     input.text = source;
     input.text.replace(position,6,"tile=4");
@@ -245,12 +248,281 @@ void module(const char* path) {
     CHECK(take(simulation.step()).spawned.empty());
 }
 
+void p01AuditAndOperators() {
+    // 1. C++ Request audit, declared files, upstream rename cache hit, and evaluatedByLifetime.
+    auto reg = c::Registry::standard();
+    std::map<std::string, std::vector<std::uint8_t>, std::less<>> files{
+        {"Data/scale.bin", {2}},
+        {"Data/secret.bin", {99}},
+    };
+    c::FileReader reader = [&](std::string_view p) -> c::Result<std::vector<std::uint8_t>> {
+        auto it = files.find(p);
+        if (it == files.end()) return c::Error{c::ErrorCode::MissingInput, std::string(p), "not found"};
+        return it->second;
+    };
+    ok(reg.add("game.from_file", {1, {{"bias", 0}}, 0, [](const c::Request& r) -> c::Result<c::Value> {
+        auto data = r.readFile("Data/scale.bin");
+        if (auto* err = std::get_if<c::Error>(&data)) return *err;
+        const float w = float(std::get<std::vector<std::uint8_t>>(data)[0]) + float(r.params.at("bias"));
+        c::ModelAsset m;
+        haniya::render::MeshData md;
+        md.positions = {{0,0,0},{w,0,0},{w,1,0},{0,1,0}};
+        md.normals = {{0,0,1},{0,0,1},{0,0,1},{0,0,1}};
+        md.uvs = {{0,0},{1,0},{1,1},{0,1}};
+        md.indices = {0,1,2,0,2,3};
+        m.meshes.push_back({"mesh/body","body",std::move(md),{0}});
+        m.materials.push_back({"material/surface","surface",{},{}});
+        m.nodes.push_back({"node/body","body",-1,{},{0}});
+        ok(c::normalize(m));
+        return c::Value{std::move(m)};
+    }}));
+    ok(reg.add("game.bad_file", {1, {}, 0, [](const c::Request& r) -> c::Result<c::Value> {
+        auto data = r.readFile("Data/secret.bin");
+        if (auto* err = std::get_if<c::Error>(&data)) return *err;
+        return c::Error{c::ErrorCode::InvalidValue, "bad", "should have failed"};
+    }}));
+    ok(reg.add("game.bad_clock", {1, {}, 0, [](const c::Request& r) -> c::Result<c::Value> {
+        return r.readClock("wall clock");
+    }}));
+    ok(reg.add("game.bad_tick", {1, {}, 0, [](const c::Request& r) -> c::Result<c::Value> {
+        auto t = r.readTick();
+        if (auto* err = std::get_if<c::Error>(&t)) return *err;
+        return c::Error{c::ErrorCode::InvalidValue, "bad", "should have failed"};
+    }}));
+
+    c::Graph gr("audit");
+    c::Node fileNode{"a", "game.from_file", {}, {}, c::Lifetime::Static, 0, "test:1"};
+    fileNode.declaredFiles = {"Data/scale.bin"};
+    auto one = [](const c::Node& n) { return std::span<const c::Node>(&n, 1); };
+    ok(gr.update(reg, one(fileNode), 1, {}, reader));
+    CHECK(gr.evaluated() == 1 && gr.evaluatedByLifetime(c::Lifetime::Static) == 1);
+    const auto d1 = gr.products().at("a").fingerprint;
+    ok(gr.update(reg, one(fileNode), 99, {5}, reader));
+    CHECK(gr.evaluated() == 0 && gr.cached() == 1);
+    files["Data/scale.bin"] = {4};
+    ok(gr.update(reg, one(fileNode), 99, {5}, reader));
+    CHECK(gr.evaluated() == 1 && gr.products().at("a").fingerprint != d1);
+
+    // Upstream rename / rule rewrite with identical output -> downstream cache hit.
+    std::vector<c::Node> chain{
+        {"src_v1", "box", {{"width", 2}}, {}, c::Lifetime::Static, 0, "t:1"},
+        {"smoothed", "smooth", {}, {"src_v1"}, c::Lifetime::Static, 0, "t:2"},
+    };
+    ok(gr.update(reg, chain));
+    CHECK(gr.evaluated() == 2);
+    const auto oldSmoothed = gr.products().at("smoothed").value;
+    chain[0].key = "src_v2";
+    chain[1].inputs = {"src_v2"};
+    ok(gr.update(reg, chain));
+    CHECK(gr.evaluated() == 0 && gr.products().at("smoothed").value == oldSmoothed);
+
+    // Audit rejections in C++ Request.
+    c::Node badF{"bf", "game.bad_file", {}, {}, c::Lifetime::Static, 0, "t:10"};
+    CHECK(gr.update(reg, one(badF), 0, {}, reader)->code == c::ErrorCode::Undeclared);
+    c::Node badC{"bc", "game.bad_clock", {}, {}, c::Lifetime::Static, 0, "t:11"};
+    CHECK(gr.update(reg, one(badC), 0, {}, reader)->code == c::ErrorCode::Undeclared);
+    c::Node badT{"bt", "game.bad_tick", {}, {}, c::Lifetime::Load, 0, "t:12"};
+    CHECK(gr.update(reg, one(badT), 0, {}, reader)->code == c::ErrorCode::Undeclared);
+
+    // 2. Lua custom operators, fluent api.gen, full audit, multi-slot manual override, and Authoring bridge.
+    w::World world;
+    w::Simulation sim(world);
+    r::Resources res;
+    ok(r::install(world));
+    ok(w::installOrigins(world));
+    g::Services svc;
+    svc.resources = &res;
+    svc.readFile = reader;
+    svc.registerOperators = [](c::Registry& regOut) -> c::Status {
+        return regOut.add("host.unit", {1, {{"w", 1}}, 0, [](const c::Request& req) -> c::Result<c::Value> {
+            const float w = float(req.params.at("w"));
+            c::ModelAsset m;
+            r::MeshData md;
+            md.positions = {{0,0,0},{w,0,0},{w,w,0},{0,w,0}};
+            md.normals = {{0,0,1},{0,0,1},{0,0,1},{0,0,1}};
+            md.uvs = {{0,0},{1,0},{1,1},{0,1}};
+            md.indices = {0,1,2,0,2,3};
+            m.meshes.push_back({"mesh/body","body",std::move(md),{0}});
+            m.materials.push_back({"material/surface","surface",{},{}});
+            m.nodes.push_back({"node/body","body",-1,{},{0}});
+            ok(c::normalize(m));
+            return c::Value{std::move(m)};
+        }});
+    };
+
+    const std::string baseLua = R"(
+local CONST_BIAS = 0.5
+return {
+    name = "demo",
+    register = function(api)
+        api.operator{
+            name = "demo.wedge",
+            version = 1,
+            params = {scale = 1},
+            output = "model",
+            summary = "Deterministic Lua wedge.",
+            evaluate = function(req)
+                local bytes = req:file("Data/scale.bin")
+                local s = req.params.scale * (string.byte(bytes, 1) * 0.25) + CONST_BIAS
+                local sorted = {}
+                for k, v in pairs({b = 2, a = 1}) do sorted[#sorted + 1] = k .. v end
+                assert(sorted[1] == "a1" and sorted[2] == "b2")
+                local r = req:random() * 0.01
+                return req:mesh{
+                    positions = {0,0,0, s+r,0,0, 0,s,0},
+                    indices = {1,2,3},
+                    uvs = {0,0, 1,0, 0,1}
+                }
+            end
+        }
+        local a = api.gen["demo.wedge"]{scale = 1, files = {"Data/scale.bin"}}
+        local b = api.gen["host.unit"]{w = 2}
+        local both = a:combine(b)
+        api.generator("pair", both, {seed = 4294967300, member = {"B17", "east", "W03"}})
+        api.generator{key = "rawimg", op = "image", params = {width = 2, height = 1},
+                      arrays = {pixels = {255,0,0,255, 0,255,0,255}}}
+        api.system{
+            name = "demo.build", phase = "pregame",
+            writes = {"core.Transform", "core.MeshInstance"},
+            run = function(ctx)
+                if ctx.tick ~= 0 then return end
+                local m = ctx:generated("pair")
+                local info = ctx:generatedData("pair")
+                assert(info.kind == "model" and info.triangles == 3)
+                local img = ctx:generatedData("rawimg")
+                assert(img.kind == "image" and img.width == 2 and img.pixels[1] == 255)
+                ctx:spawn({
+                    ["core.Transform"] = {position = {1, 2, 3}},
+                    ["core.MeshInstance"] = {mesh = m.mesh, materials = m.materials, tint = {0.4, 0.5, 0.6, 1}}
+                }, "B17/east/W03")
+            end
+        }
+    end
+}
+)";
+    auto mods = take(g::Modules::load(sim, {{"demo", "Modules/demo.lua", baseLua}}, {}, svc));
+    const auto desc = mods->describe();
+    CHECK(desc.find("\"demo.wedge\"") != std::string::npos && desc.find("\"host.unit\"") != std::string::npos);
+    CHECK(desc.find("\"B17\"") != std::string::npos && desc.find("api.operator") != std::string::npos);
+    ok(sim.start());
+    auto st = take(sim.step());
+    CHECK(st.spawned.size() == 1);
+    const auto ent = st.spawned[0];
+    CHECK(w::originOf(world, ent)->member == "B17/east/W03");
+    auto* inst = world.find<r::MeshInstance>(ent);
+    CHECK(inst && inst->materials[0] && inst->materials[1]);
+
+    // Override slot 0 manually while leaving slot 1 on the generated material.
+    auto tx = res.begin();
+    const auto customMat = take(tx.material({{0.1f, 0.2f, 0.9f, 1.f}}, "manual_slot0"));
+    ok(tx.commit());
+    inst->materials[0] = customMat;
+    const auto oldSlot1 = inst->materials[1];
+    const auto oldMesh = inst->mesh;
+
+    // Reorder generators -> 0 semantic change, live handles stay identical.
+    auto reordered = baseLua;
+    const auto p1 = reordered.find("api.generator(\"pair\"");
+    const auto p2 = reordered.find("api.generator{key = \"rawimg\"");
+    const auto p3 = reordered.find("api.system{");
+    reordered = reordered.substr(0, p1) + reordered.substr(p2, p3 - p2) + reordered.substr(p1, p2 - p1) + reordered.substr(p3);
+    ok(mods->reload({{"demo", "Modules/demo.lua", reordered}}));
+    CHECK(world.find<r::MeshInstance>(ent)->mesh == oldMesh);
+    CHECK(world.find<r::MeshInstance>(ent)->materials[0] == customMat);
+
+    // Change parameter -> mesh & slot 1 update, manual slot 0 override & tint & transform & origin stay intact.
+    auto edited = baseLua;
+    edited.replace(edited.find("scale = 1,"), 10, "scale = 2,");
+    ok(mods->reload({{"demo", "Modules/demo.lua", edited}}));
+    inst = world.find<r::MeshInstance>(ent);
+    CHECK(inst->mesh != oldMesh && !res.mesh(oldMesh));
+    CHECK(inst->materials[0] == customMat);
+    CHECK(inst->materials[1] != oldSlot1 && !res.material(oldSlot1));
+    CHECK(inst->tint == r::Color{0.4f, 0.5f, 0.6f, 1.f});
+    CHECK(std::as_const(world).find<w::Transform>(ent)->position == r::Vec3{1, 2, 3});
+    CHECK(w::originOf(world, ent)->member == "B17/east/W03");
+
+    // Audit failures in Lua operators and register: every forbidden access must return Undeclared with file:line.
+    auto expectAudit = [&](const std::string& snippet, c::ErrorCode expected = c::ErrorCode::Undeclared) {
+        auto bad = baseLua;
+        bad.replace(bad.find("local r = req:random() * 0.01"), 29, snippet);
+        auto err = mods->reload({{"demo", "Modules/demo.lua", bad}});
+        CHECK(err && err->code == expected && err->message.find("demo.lua:") != std::string::npos);
+    };
+    expectAudit("local r = os.time()");
+    expectAudit("local r = io.open('x')");
+    expectAudit("local r = math.random()");
+    expectAudit("local r = req:file('Data/secret.bin')");
+    expectAudit("local r = req.tick");
+    expectAudit("local r = debug.getinfo(1)");
+    expectAudit("local r = tostring({})");
+    expectAudit("LEAK = 1; local r = 0");
+    expectAudit("local r = UNKNOWN_GLOBAL");
+    expectAudit("local r = next({})");
+
+    // Capturing mutable table upvalue or mutating primitive upvalue must fail with Undeclared.
+    {
+        auto bad = std::string("local STATE = {v = 1}\n") + baseLua;
+        bad.replace(bad.find("local r = req:random() * 0.01"), 29, "local r = STATE.v");
+        auto err = mods->reload({{"demo", "Modules/demo.lua", bad}});
+        CHECK(err && err->code == c::ErrorCode::Undeclared);
+    }
+    {
+        auto bad = baseLua;
+        bad.replace(bad.find("local r = req:random() * 0.01"), 29, "CONST_BIAS = CONST_BIAS + 1; local r = 0");
+        auto err = mods->reload({{"demo", "Modules/demo.lua", bad}});
+        CHECK(err && err->code == c::ErrorCode::Undeclared);
+    }
+    // Dynamic lifetime in Lua is explicitly rejected with Unsupported mentioning P05.
+    {
+        auto bad = baseLua;
+        bad.replace(bad.find("seed = 4294967300,"), 18, "lifetime = 'dynamic',");
+        auto err = mods->reload({{"demo", "Modules/demo.lua", bad}});
+        CHECK(err && err->code == c::ErrorCode::Unsupported && err->message.find("P05") != std::string::npos);
+    }
+    // Mutating an api.gen expression must fail.
+    {
+        auto bad = baseLua;
+        bad.replace(bad.find("local both = a:combine(b)"), 25, "a.op = 'box'; local both = a:combine(b)");
+        auto err = mods->reload({{"demo", "Modules/demo.lua", bad}});
+        CHECK(err && err->message.find("immutable") != std::string::npos);
+    }
+
+    // 3. Bridge between content::Graph derived AssetId and authoring::Collection / Overrides.
+    namespace au = haniya::authoring;
+    namespace sc = haniya::schema;
+    std::mt19937 rng{123};
+    const auto genObj = au::generateId<au::ObjectId>(rng);
+    const std::array<std::string_view, 3> keyA{"B17", "east", "W03"};
+    const std::array<std::string_view, 1> keyB{"B17"};
+    const auto idA = c::deriveAssetId(genObj, keyA);
+    const auto idB = c::deriveAssetId(genObj, keyB);
+    CHECK(idA != idB && idA == c::deriveAssetId(genObj, keyA));
+    au::Generator genMeta{genObj, "demo.wedge", 1, 42, {}, false};
+    au::Instance instA{{"B17", "east", "W03"}, idA, {}, {{"material", std::string("white")}}};
+    au::Instance instB{{"B17"}, idB, {}, {{"material", std::string("white")}}};
+    au::Collection col1(genMeta, {instA, instB});
+    au::Overrides ov;
+    const au::FieldRef ref{col1.member(0), "material"};
+    ov.set(col1, ref, std::string("blue"));
+    au::Collection colReordered(genMeta, {instB, instA});
+    CHECK(ov.reconcile(colReordered).empty());
+    CHECK(ov.effective(colReordered, ref.member).fields.at("material") == sc::Value(std::string("blue")));
+    instA.fields["material"] = std::string("yellow");
+    au::Collection colConflict(genMeta, {instA, instB});
+    CHECK(ov.reconcile(colConflict).size() == 1);
+    ov.keep(colConflict, ref);
+    CHECK(ov.reconcile(colConflict).empty());
+    CHECK(ov.effective(colConflict, ref.member).fields.at("material") == sc::Value(std::string("blue")));
+}
+
 int main(int argc, char** argv) try {
     CHECK(argc == 2);
     graph();
     contours();
     geometry();
     module(argv[1]);
+    p01AuditAndOperators();
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

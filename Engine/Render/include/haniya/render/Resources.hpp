@@ -21,6 +21,10 @@ struct Vec2 {
     float x{}, y{};
     bool operator==(const Vec2&) const = default;
 };
+struct Vec4 {
+    float x{}, y{}, z{}, w{};
+    bool operator==(const Vec4&) const = default;
+};
 // Linear color with straight alpha.
 struct Color {
     float r = 1, g = 1, b = 1, a = 1;
@@ -55,6 +59,7 @@ struct MeshData {
     std::vector<Vec3> positions, normals;
     std::vector<Vec2> uvs;
     std::vector<Color> colors;
+    std::vector<Vec4> tangents;  // Optional MikkTSpace tangents: unit xyz, w in {-1, +1}.
     std::vector<std::uint32_t> indices;
     std::vector<Submesh> submeshes;  // Empty means one submesh over all indices using slot 0.
 };

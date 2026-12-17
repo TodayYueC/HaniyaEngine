@@ -103,6 +103,8 @@ def foundry(exe, project):
     assert image["frameKey"]["tick"] == unchanged["frameKey"]["tick"] == restored["frameKey"]["tick"]
     assert restored["colorHash"] == sign["colorHash"]
     assert description["operators"]["paint"]["inputs"] == 2
+    assert description["operators"]["paint"]["owner"] == "builtin"
+    assert description["operators"]["box"]["output"] == "model"
     graph = {node["key"]:node for node in description["generators"]}
     assert graph["sign"]["inputs"] == ["board", "tiles"]
     for key, item in (("sign", sign), ("crate", crate)):

@@ -1,12 +1,6 @@
 #include <haniya/gameapi/Modules.hpp>
-#include "Generated.hpp"
-#include <haniya/render/Components.hpp>
-// Lua is compiled as C++ (see CMakeLists.txt): errors unwind with exceptions, so the bindings may
-// hold C++ objects across Lua calls. Only Failure is caught here; Lua's own exceptions pass through.
-#include <lauxlib.h>
-#include <lua.h>
-#include <lualib.h>
-#include <nlohmann/json.hpp>
+#include "Internal.hpp"
+#include "ContentBindings.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -23,10 +17,6 @@ using world::Target;
 using world::Transform;
 using world::Vec3;
 
-struct Failure : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
-
 lua_Integer encode(EntityHandle h) { return h.generation ? lua_Integer((std::uint64_t(h.generation) << 32) | h.slot) : 0; }
 EntityHandle decode(std::uint64_t world, lua_Integer id) {
     const auto bits = std::uint64_t(id);
@@ -36,11 +26,6 @@ EntityHandle decode(std::uint64_t world, lua_Integer id) {
 bool identifier(std::string_view text) {
     if (text.empty() || text.size() > 64 || !(text[0] >= 'a' && text[0] <= 'z')) return false;
     return std::all_of(text.begin(), text.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
-}
-// module.Name: lowercase module, then letters, digits and dots.
-bool qualified(std::string_view name, std::string_view module) {
-    if (name.size() <= module.size() + 1 || name.substr(0, module.size()) != module || name[module.size()] != '.') return false;
-    return std::all_of(name.begin(), name.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_'; });
 }
 
 Field vectorField(std::string name) {
@@ -76,150 +61,13 @@ return api
 )";
 }
 
-struct SystemDecl {
-    std::string name;
-    Phase phase = Phase::PreGame;
-    std::vector<std::string> reads, writes, after, before;
-    int ref = LUA_NOREF;
-};
+// module.Name: lowercase module, then letters, digits and dots.
+bool qualified(std::string_view name, std::string_view module) {
+    if (name.size() <= module.size() + 1 || name.substr(0, module.size()) != module || name[module.size()] != '.') return false;
+    return std::all_of(name.begin(), name.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_'; });
+}
 
-struct Module;
-
-// Resources created by systems become live only when the step's commands commit.
-struct Staging {
-    std::vector<render::Resources::Transaction> transactions;
-    ModelCache models, pendingModels;
-    void settle(bool committed) {
-        for (auto& t : transactions) {
-            if (committed) (void)t.commit();
-            else t.rollback();
-        }
-        transactions.clear();
-        if (committed) models.merge(pendingModels);
-        pendingModels.clear();
-    }
-};
-
-struct Call {
-    StepContext* ctx{};
-    Module* module{};
-    std::size_t commands{};
-    std::vector<Pending> tokens;
-    std::optional<render::Resources::Transaction> transaction;
-    ModelCache models;
-};
-
-struct Vm {
-    lua_State* L{};
-    std::size_t used{}, limit{};
-    std::uint32_t instructions{};
-    bool overrun{};
-    std::string log;
-    std::size_t logLimit{};
-    bool truncated{};
-    Modules::Impl* host{};
-    Module* module{};
-    Call* call{};
-    int api = LUA_NOREF, ctx = LUA_NOREF;
-
-    static void* allocate(void* user, void* ptr, std::size_t old, std::size_t size) {
-        auto& vm = *static_cast<Vm*>(user);
-        if (!ptr) old = 0;
-        if (!size) {
-            std::free(ptr);
-            vm.used -= old;
-            return nullptr;
-        }
-        if (size > old && size - old > vm.limit - std::min(vm.limit, vm.used)) return nullptr;
-        void* next = std::realloc(ptr, size);
-        if (next) vm.used = vm.used - old + size;
-        return next;
-    }
-    static void budget(lua_State* L, lua_Debug*) {
-        void* user{};
-        lua_getallocf(L, &user);
-        static_cast<Vm*>(user)->overrun = true;
-        luaL_error(L, "instruction budget exceeded");
-    }
-    void arm() {
-        overrun = false;
-        lua_sethook(L, budget, LUA_MASKCOUNT, int(instructions));
-    }
-    Vm(const Budget& b, Modules::Impl* owner, Module* m) : limit(b.memory), instructions(b.instructions),
-                                                            logLimit(b.log), host(owner), module(m) {
-        L = lua_newstate(allocate, this);
-        if (!L) throw std::bad_alloc();
-    }
-    ~Vm() {
-        if (L) lua_close(L);
-    }
-    Vm(const Vm&) = delete;
-    Vm& operator=(const Vm&) = delete;
-};
-
-struct Module {
-    Source source;
-    lua_Integer version = 1;
-    std::vector<std::string> dependencies;
-    std::unique_ptr<Vm> vm;
-    int table = LUA_NOREF;
-    bool save{}, restore{};
-    std::vector<Component> components;
-    std::vector<SystemDecl> systems;
-    bool registering{};
-    std::vector<content::Node> generators;
-    std::optional<content::Graph> graph;
-    std::uint64_t graphSeed{};
-};
-
-struct Modules::Impl {
-    Simulation* simulation{};
-    Budget budget;
-    std::vector<std::unique_ptr<Module>> modules;
-    std::map<std::string, Component, std::less<>> components;
-    std::map<std::string, std::uint32_t, std::less<>> types;
-    std::map<std::string, double> metrics;
-    std::size_t reloads{};
-    std::map<std::string, std::string, std::less<>> assets;  // Imported model path -> digest.
-    Services services;
-    content::Registry operators = content::Registry::standard();
-    std::shared_ptr<Staging> staging = std::make_shared<Staging>();
-
-    world::World& world() { return simulation->world(); }
-    Result<std::vector<std::unique_ptr<Module>>> build(std::vector<Source> sources);
-    Status install(std::vector<std::unique_ptr<Module>> candidate);
-    Status run(Module& module, const SystemDecl& system, StepContext& ctx);
-    const Component* find(std::string_view name) const {
-        auto it = components.find(name);
-        return it == components.end() ? nullptr : &it->second;
-    }
-};
-
-namespace {
 Vm& vmOf(lua_State* L) { return *static_cast<Vm*>(lua_touserdata(L, lua_upvalueindex(1))); }
-
-template<int (*F)(lua_State*, Vm&)>
-int guarded(lua_State* L) {
-    Vm& vm = vmOf(L);
-    try {
-        return F(L, vm);
-    } catch (const Failure& failure) {
-        lua_pushstring(L, failure.what());
-    } catch (const std::bad_alloc&) {
-        lua_pushstring(L, "out of memory");
-    }
-    luaL_where(L, 1);
-    lua_insert(L, -2);
-    lua_concat(L, 2);
-    return lua_error(L);
-}
-
-template<int (*F)(lua_State*, Vm&)>
-void bind(lua_State* L, Vm& vm, const char* name) {
-    lua_pushlightuserdata(L, &vm);
-    lua_pushcclosure(L, guarded<F>, 1);
-    lua_setfield(L, -2, name);
-}
 
 std::string stringAt(lua_State* L, int index, const char* what) {
     if (lua_type(L, index) != LUA_TSTRING) throw Failure(std::string(what) + " must be a string");
@@ -240,6 +88,16 @@ std::vector<std::string> stringsAt(lua_State* L, int index, const char* what) {
     }
     return result;
 }
+
+std::string luaLocation(lua_State* L, int level) {
+    luaL_where(L, level);
+    std::string loc = lua_tostring(L, -1);
+    lua_pop(L, 1);
+    while (!loc.empty() && (loc.back() == ':' || loc.back() == ' ')) loc.pop_back();
+    return loc;
+}
+
+namespace {
 
 std::optional<double> numberField(lua_State* L, int table, const char* key, const std::string& where) {
     lua_getfield(L, table, key);
@@ -496,11 +354,12 @@ int declareSystem(lua_State* L, Vm& vm) {
 }
 
 // ---------- ctx methods ---------------------------------------------------------------------
-
+}
 Call& callOf(Vm& vm) {
     if (!vm.call) throw Failure("ctx is only valid inside a system run");
     return *vm.call;
 }
+namespace {
 
 struct Column {
     std::string name;
@@ -748,10 +607,12 @@ Target targetAt(lua_State* L, int index, Call& call) {
     return entityAt(L, index, call);
 }
 
+}
 void count(Vm& vm, Call& call) {
     if (++call.commands > vm.host->budget.commands)
         throw Failure("command budget of " + std::to_string(vm.host->budget.commands) + " per system run exceeded");
 }
+namespace {
 
 // ---------- render resources and engine components -----------------------------------------
 
@@ -777,6 +638,7 @@ H resourceAt(lua_State* L, int index, ResourceKind kind, const std::string& wher
     return H{std::uint32_t(bits & 0xffffffffu), std::uint32_t((bits >> 32) & 0xffffffu)};
 }
 
+}
 render::Resources& resourcesOf(Vm& vm) {
     if (!vm.host->services.resources) throw Failure("rendering is not enabled for this game");
     return *vm.host->services.resources;
@@ -844,13 +706,6 @@ std::string textOpt(lua_State* L, int index, const char* key, std::string fallba
     return fallback;
 }
 
-std::uint32_t maskOpt(lua_State* L, int index, const char* key, std::uint32_t fallback, const std::string& where) {
-    const double v = numberOpt(L, index, key, fallback, where);
-    if (v < 0 || v > 4294967295.0 || v != std::floor(v)) throw Failure(where + "." + key + ": expected an integer mask");
-    return std::uint32_t(v);
-}
-
-// Flat array of numbers, for example positions = {x1, y1, z1, x2, ...}.
 std::vector<double> numbersOpt(lua_State* L, int index, const char* key, const std::string& where) {
     std::vector<double> out;
     lua_getfield(L, index, key);
@@ -868,6 +723,13 @@ std::vector<double> numbersOpt(lua_State* L, int index, const char* key, const s
     }
     lua_pop(L, 1);
     return out;
+}
+namespace {
+
+std::uint32_t maskOpt(lua_State* L, int index, const char* key, std::uint32_t fallback, const std::string& where) {
+    const double v = numberOpt(L, index, key, fallback, where);
+    if (v < 0 || v > 4294967295.0 || v != std::floor(v)) throw Failure(where + "." + key + ": expected an integer mask");
+    return std::uint32_t(v);
 }
 
 // {r, g, b[, a]} or {r = , g = , b = [, a = ]}.
@@ -950,7 +812,7 @@ int mesh(lua_State* L, Vm& vm) {
     auto& call = callOf(vm);
     count(vm, call);
     if (lua_type(L, 2) != LUA_TTABLE) throw Failure("ctx:mesh expects a table");
-    onlyKeys(L, 2, "mesh", {"name", "positions", "indices", "normals", "uvs", "colors", "submeshes"});
+    onlyKeys(L, 2, "mesh", {"name", "positions", "indices", "normals", "uvs", "colors", "tangents", "submeshes"});
     render::MeshData m;
     const auto positions = numbersOpt(L, 2, "positions", "mesh");
     if (positions.size() % 3) throw Failure("mesh.positions: " + std::to_string(positions.size()) + " numbers is not a multiple of 3");
@@ -964,11 +826,13 @@ int mesh(lua_State* L, Vm& vm) {
                           " vertices, expected " + std::to_string(n * width));
         return values;
     };
-    const auto normals = per("normals", 3), uvs = per("uvs", 2), colors = per("colors", 4);
+    const auto normals = per("normals", 3), uvs = per("uvs", 2), colors = per("colors", 4), tangents = per("tangents", 4);
     for (std::size_t i = 0; i < normals.size(); i += 3) m.normals.push_back({float(normals[i]), float(normals[i + 1]), float(normals[i + 2])});
     for (std::size_t i = 0; i < uvs.size(); i += 2) m.uvs.push_back({float(uvs[i]), float(uvs[i + 1])});
     for (std::size_t i = 0; i < colors.size(); i += 4)
         m.colors.push_back({float(colors[i]), float(colors[i + 1]), float(colors[i + 2]), float(colors[i + 3])});
+    for (std::size_t i = 0; i < tangents.size(); i += 4)
+        m.tangents.push_back({float(tangents[i]), float(tangents[i + 1]), float(tangents[i + 2]), float(tangents[i + 3])});
     const auto indices = numbersOpt(L, 2, "indices", "mesh");
     for (std::size_t i = 0; i < indices.size(); ++i) {
         const double v = indices[i];
@@ -1067,6 +931,7 @@ int material(lua_State* L, Vm& vm) {
     return 1;
 }
 
+}
 void pushImported(lua_State* L, const Imported& model) {
     lua_createtable(L, 0, 4);
     lua_pushinteger(L, encodeResource(model.mesh, MeshId));
@@ -1082,6 +947,7 @@ void pushImported(lua_State* L, const Imported& model) {
     pushVec3(L, model.bounds.high);
     lua_setfield(L, -2, "high");
 }
+namespace {
 
 // Imports once per path; later calls return the same resources.
 // Digest of imported model data, so a replay notices a changed asset file.
@@ -1103,91 +969,6 @@ std::uint64_t assetDigest(const render::ModelData& model) {
         render::hashFour(h, material.params);
     }
     return h.value();
-}
-
-int declareGenerator(lua_State* L, Vm& vm) {
-    if (!vm.module->registering) throw Failure("api.generator is only available inside register");
-    if (lua_type(L, 1) != LUA_TTABLE) throw Failure("api.generator expects a table");
-    onlyKeys(L, 1, "generator", {"key", "op", "params", "inputs", "seed", "lifetime", "rings"});
-    content::Node node;
-    node.key = textOpt(L, 1, "key", "", "generator");
-    node.op = textOpt(L, 1, "op", "", "generator");
-    node.seed = maskOpt(L, 1, "seed", 0, "generator");
-    const auto lifetime = textOpt(L, 1, "lifetime", "static", "generator");
-    if (lifetime == "load") node.lifetime = content::Lifetime::Load;
-    else if (lifetime != "static") throw Failure("api.generator expects lifetime static or load");
-    lua_getfield(L, 1, "inputs");
-    node.inputs = stringsAt(L, -1, "generator.inputs");
-    lua_pop(L, 1);
-    lua_getfield(L, 1, "rings");
-    if (!lua_isnil(L, -1)) {
-        if (!lua_istable(L,-1)) throw Failure("generator.rings must be an array of contours");
-        const auto count = lua_rawlen(L,-1);
-        if (!count || count > content::maxContourPoints/3) throw Failure("invalid contour count");
-        std::size_t remaining = content::maxContourPoints;
-        for (std::size_t k = 1; k <= count; ++k) {
-            lua_rawgeti(L,-1,lua_Integer(k));
-            const auto n = lua_rawlen(L,-1);
-            if (!lua_istable(L,-1) || n < 6 || n%2 || n/2 > remaining)
-                throw Failure("generator.rings[" + std::to_string(k) + "]: expected finite x,y pairs within point budget");
-            remaining -= n/2;
-            auto& ring = node.rings.emplace_back();
-            ring.reserve(n/2);
-            for (std::size_t i = 1; i <= n; i += 2) {
-                lua_rawgeti(L,-1,lua_Integer(i));
-                lua_rawgeti(L,-2,lua_Integer(i+1));
-                if (lua_type(L,-1) != LUA_TNUMBER || lua_type(L,-2) != LUA_TNUMBER)
-                    throw Failure("generator.rings: expected numeric coordinates");
-                ring.push_back({float(lua_tonumber(L,-2)),float(lua_tonumber(L,-1))});
-                lua_pop(L,2);
-            }
-            lua_pop(L,1);
-        }
-    }
-    lua_pop(L,1);
-    lua_getfield(L, 1, "params");
-    if (!lua_isnil(L, -1)) {
-        if (lua_type(L, -1) != LUA_TTABLE) throw Failure("generator.params must be a table");
-        lua_pushnil(L);
-        while (lua_next(L, -2)) {
-            const auto name = stringAt(L, -2, "generator parameter name");
-            if (lua_type(L, -1) != LUA_TNUMBER) throw Failure("generator.params." + name + " must be a number");
-            node.params.emplace(name, lua_tonumber(L, -1));
-            lua_pop(L, 1);
-        }
-    }
-    lua_pop(L, 1);
-    luaL_where(L, 1);
-    node.location = lua_tostring(L, -1);
-    while (!node.location.empty() && (node.location.back() == ':' || node.location.back() == ' ')) node.location.pop_back();
-    lua_pop(L, 1);
-    vm.module->generators.push_back(std::move(node));
-    return 0;
-}
-
-int generated(lua_State* L, Vm& vm) {
-    auto& call = callOf(vm);
-    const auto key = stringAt(L, 2, "generator key");
-    const auto& graph = vm.module->graph;
-    if (!graph || !graph->products().contains(key)) throw Failure("undeclared generator " + key);
-    const auto& product = graph->products().at(key);
-    const auto path = generatedKey(product);
-    auto& staging = *vm.host->staging;
-    auto& resources = resourcesOf(vm);
-    for (auto* cache : {&call.models, &staging.pendingModels, &staging.models}) {
-        auto it = cache->find(path);
-        if (it != cache->end() && resources.known(it->second.mesh)) {
-            pushImported(L, it->second);
-            return 1;
-        }
-    }
-    count(vm, call);
-    auto staged = stageProduct(product, key, transactionOf(vm, call));
-    if (auto* error = std::get_if<Error>(&staged)) throw Failure(luaPath(*error));
-    auto& entry = std::get<Imported>(staged);
-    call.models[path] = entry;
-    pushImported(L, entry);
-    return 1;
 }
 
 int model(lua_State* L, Vm& vm) {
@@ -1676,15 +1457,19 @@ void copyValue(lua_State* from, int index, lua_State* to, int depth, std::size_t
     }
 }
 
+}
 Error scriptError(Vm& vm, int status, const std::string& path) {
     std::string message = lua_type(vm.L, -1) == LUA_TSTRING ? lua_tostring(vm.L, -1) : "error object is not a string";
     lua_pop(vm.L, 1);
+    const auto code = vm.failureCode;
+    vm.failureCode = ErrorCode::Script;
     if (status == LUA_ERRMEM)
         return Error{ErrorCode::Exhausted, path, "memory budget of " + std::to_string(vm.limit) + " bytes exceeded"};
     if (vm.overrun)
         return Error{ErrorCode::Exhausted, path, "instruction budget of " + std::to_string(vm.instructions) + " exceeded: " + message};
-    return Error{ErrorCode::Script, path, message};
+    return Error{code, path, message};
 }
+namespace {
 
 // Opens the sandboxed libraries, the api table and the ctx object.
 void prepare(Vm& vm) {
@@ -1720,10 +1505,10 @@ void prepare(Vm& vm) {
     lua_pushlightuserdata(L, &vm);
     lua_pushcclosure(L, guarded<declareSystem>, 1);
     if (lua_pcall(L, 2, 1, 0) != LUA_OK) throw std::logic_error("api prelude");
-    bind<declareGenerator>(L, vm, "generator");
+    installContentApi(vm, -1);
     vm.api = luaL_ref(L, LUA_REGISTRYINDEX);
 
-    lua_createtable(L, 0, 16);
+    lua_createtable(L, 0, 18);
     bind<query>(L, vm, "query");
     bind<get>(L, vm, "get");
     bind<set>(L, vm, "set");
@@ -1741,7 +1526,7 @@ void prepare(Vm& vm) {
     bind<texture>(L, vm, "texture");
     bind<material>(L, vm, "material");
     bind<model>(L, vm, "model");
-    bind<generated>(L, vm, "generated");
+    installContentCtx(vm, -1);
     vm.ctx = luaL_ref(L, LUA_REGISTRYINDEX);
 }
 }
@@ -1757,7 +1542,7 @@ std::string_view kindName(Kind kind) noexcept {
     return "unknown";
 }
 
-Result<std::vector<std::unique_ptr<Module>>> Modules::Impl::build(std::vector<Source> sources) {
+Result<Built> Modules::Impl::build(std::vector<Source> sources) {
     std::vector<std::unique_ptr<Module>> loaded;
     std::map<std::string, Module*, std::less<>> byName;
     for (auto& source : sources) {
@@ -1843,6 +1628,7 @@ Result<std::vector<std::unique_ptr<Module>>> Modules::Impl::build(std::vector<So
     if (problem) return *problem;
 
     std::set<std::string> declared;
+    content::Registry candidateOps = baseOperators;
     for (auto& module : ordered) {
         auto& vm = *module->vm;
         lua_State* L = vm.L;
@@ -1851,28 +1637,40 @@ Result<std::vector<std::unique_ptr<Module>>> Modules::Impl::build(std::vector<So
         lua_rawgeti(L, LUA_REGISTRYINDEX, vm.api);
         vm.arm();
         module->registering = true;
-        const int status = lua_pcall(L, 1, 0, 0);
+        module->candidateOperators = &candidateOps;
+        int status = LUA_OK;
+        {
+            RegisterAuditGuard auditGuard(vm);
+            status = lua_pcall(L, 1, 0, 0);
+        }
         module->registering = false;
-        if (status != LUA_OK) return scriptError(vm, status, module->source.path);
+        if (status != LUA_OK) {
+            module->candidateOperators = nullptr;
+            return scriptError(vm, status, module->source.path);
+        }
         lua_pop(L, 1);
         if (!module->generators.empty()) {
             for (const auto& old : modules)
                 if (old->source.name == module->source.name) module->graph = old->graph;
             if (!module->graph) module->graph.emplace(module->source.name, budget.memory);
             module->graphSeed = simulation->seed();
-            if (auto error = module->graph->update(operators, module->generators, module->graphSeed)) return *error;
+            auto err = module->graph->update(candidateOps, module->generators, module->graphSeed, {}, services.readFile);
+            module->candidateOperators = nullptr;
+            if (err) return *err;
+        } else {
+            module->candidateOperators = nullptr;
         }
         for (const auto& c : module->components)
             if (!declared.insert(c.name).second)
                 return Error{ErrorCode::DuplicateComponent, module->source.path, "component " + c.name + " declared twice"};
     }
-    return ordered;
+    return Built{std::move(ordered), std::move(candidateOps)};
 }
 
 Status Modules::Impl::run(Module& module, const SystemDecl& system, StepContext& ctx) {
     // A host may set its session seed after loading modules, until the first tick.
     if (module.graph && module.graphSeed != simulation->seed()) {
-        if (auto error = module.graph->update(operators, module.generators, simulation->seed())) return error;
+        if (auto error = module.graph->update(operators, module.generators, simulation->seed(), {}, services.readFile)) return error;
         module.graphSeed = simulation->seed();
     }
     auto& vm = *module.vm;
@@ -1898,7 +1696,8 @@ Status Modules::Impl::run(Module& module, const SystemDecl& system, StepContext&
     return error;
 }
 
-Status Modules::Impl::install(std::vector<std::unique_ptr<Module>> candidate) {
+Status Modules::Impl::install(Built builtCandidate) {
+    auto& candidate = builtCandidate.modules;
     auto& world = this->world();
     // Plan record changes.
     std::map<std::string, const Component*, std::less<>> next;
@@ -2036,6 +1835,7 @@ Status Modules::Impl::install(std::vector<std::unique_ptr<Module>> candidate) {
     for (const auto& [name, c] : next) components.emplace(name, *c);
     // The live systems now point at candidate modules; old VMs close here.
     modules = std::move(candidate);
+    operators = std::move(builtCandidate.operators);
     for (auto& m : modules) m->vm->host = this;
     return {};
 }
@@ -2050,17 +1850,21 @@ Result<std::unique_ptr<Modules>> Modules::load(Simulation& simulation, std::vect
     modules->impl_->simulation = &simulation;
     modules->impl_->budget = budget;
     modules->impl_->services = std::move(services);
+    if (modules->impl_->services.registerOperators) {
+        if (auto err = modules->impl_->services.registerOperators(modules->impl_->baseOperators)) return *err;
+        modules->impl_->operators = modules->impl_->baseOperators;
+    }
     simulation.observeCommits([staging = modules->impl_->staging](bool committed) { staging->settle(committed); });
     auto built = modules->impl_->build(std::move(sources));
     if (auto* error = std::get_if<Error>(&built)) return *error;
-    if (auto error = modules->impl_->install(std::move(std::get<std::vector<std::unique_ptr<Module>>>(built)))) return *error;
+    if (auto error = modules->impl_->install(std::move(std::get<Built>(built)))) return *error;
     return modules;
 }
 
 Status Modules::reload(std::vector<Source> sources) {
     auto built = impl_->build(std::move(sources));
     if (auto* error = std::get_if<Error>(&built)) return *error;
-    if (auto error = impl_->install(std::move(std::get<std::vector<std::unique_ptr<Module>>>(built)))) return error;
+    if (auto error = impl_->install(std::move(std::get<Built>(built)))) return error;
     ++impl_->reloads;
     return {};
 }
@@ -2112,18 +1916,10 @@ std::string Modules::describe() const {
     using Json = nlohmann::json;
     Json modules = Json::array(), components = Json::array(), systems = Json::array(), generators = Json::array();
     Json operators = Json::object();
-    for (const auto& [name, op] : impl_->operators.operators())
-        operators[name] = {{"version",op.version},{"params",op.defaults},{"inputs",op.inputs},{"rings",op.contours}};
+    describeContent(*impl_, operators, generators);
     for (const auto& m : impl_->modules) {
         modules.push_back({{"name", m->source.name}, {"path", m->source.path}, {"version", m->version},
                            {"requires", m->dependencies}, {"save", m->save}, {"restore", m->restore}});
-        for (const auto& node : m->generators) {
-            const auto& p = m->graph->products().at(node.key);
-            generators.push_back({{"module",m->source.name},{"key",node.key},{"op",node.op},{"inputs",node.inputs},
-                                  {"id",p.id.text()},{"recipe",base::hex(p.recipe)},{"location",p.location},
-                                  {"params",node.params},{"seed",node.seed},{"digest",base::hex(p.fingerprint)},
-                                  {"lifetime",p.lifetime == content::Lifetime::Static ? "static" : "load"}});
-        }
         for (const auto& s : m->systems)
             systems.push_back({{"name", s.name}, {"module", m->source.name}, {"phase", phaseText(s.phase)},
                                {"reads", s.reads}, {"writes", s.writes}, {"after", s.after}, {"before", s.before}});
@@ -2145,7 +1941,9 @@ std::string Modules::describe() const {
     Json api = {
         {"module", "return {name = 'm', version = 1, requires = {}, register = function(api) end, save = function() end, restore = function(state, fromVersion) end}"},
         {"register", {"api.component(name, {field = api.number{default, min, max} | api.integer{...} | api.boolean{default} | api.vec3{default} | api.entity()})",
-                      "api.generator{key, op, params, inputs, rings = {{x1,y1,x2,y2,...}, ...}, seed, lifetime = 'static|load'}",
+                      "api.operator{name, version, params, options, arrays, inputs, maxInputs, inputKinds, output, rings, evaluate = function(req) end}",
+                      "api.gen.<op>{...}:<op2>(...) -> immutable content graph expression",
+                      "api.generator{key, op|node, params, options, arrays, inputs, rings, files, member, seed, lifetime = 'static|load'} or api.generator(key, expr[, opts])",
                       "api.system{name, phase = 'begin|pregame|physics|postgame|publish', reads, writes, after, before, run = function(ctx) end}"}},
         {"ctx", {"ctx.tick", "ctx.dt", "ctx:query({names}, function(batch) end) -> count",
                  "batch.n, batch.entity[i], batch.Name.field[i], vec3 fields as batch.Name.field.x[i]",
@@ -2155,11 +1953,12 @@ std::string Modules::describe() const {
                  "ctx:remove(entity|token, name)", "ctx:destroy(entity|token)", "ctx:alive(entity)",
                  "ctx:action(name)", "ctx:pressed(name)", "ctx:released(name)", "ctx:metric(name, value)",
                  "ctx:random() -> [0, 1); ctx:random(m) -> 1..m; ctx:random(m, n) -> m..n, from the system's seeded stream",
-                 "ctx:mesh{positions = {x, y, z, ...}, indices = {1-based}, normals, uvs, colors, submeshes = {{first, count, slot}}, name} -> mesh id",
+                 "ctx:mesh{positions = {x, y, z, ...}, indices = {1-based}, normals, uvs, colors, tangents, submeshes = {{first, count, slot}}, name} -> mesh id",
                  "ctx:texture{width, height, format = 'rgba8|r8', srgb, filter = 'linear|nearest', wrap = 'repeat|clamp', pixels, name} -> texture id",
                  "ctx:material{base_color = {r, g, b, a}, texture, metallic, roughness, emissive, normal_texture, alpha = 'opaque|mask|blend', cutoff, double_sided, shader, params = {x, y, z, w}, name} -> material id",
                  "ctx:model(path) -> {mesh, materials, low, high}",
                  "ctx:generated(key) -> {mesh, materials, low, high}",
+                 "ctx:generatedData(key) -> {kind, id, recipe, digest, lifetime, location, ...}",
                  "core.MeshInstance {mesh, materials = {per slot}, tint, layers, cast_shadows, pickable, params = {x, y, z, w}}",
                  "core.Canvas {layer, order}: draw the instance in the 2D pass, above 3D, by layer then order",
                  "core.Light {kind = 'directional|point|spot', color, intensity, range, inner, outer, cast_shadows}",

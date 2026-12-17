@@ -99,7 +99,8 @@ Result<ModelAsset> combine(const ModelAsset& left, const ModelAsset& right) {
         if (merged.materials.size()+part.materials.size() > render::maxSlots)
             return Error{ErrorCode::OutOfRange,"materials","combined mesh exceeds material slot limit"};
         if (!mesh.positions.empty() && (mesh.uvs.empty() != src.uvs.empty() ||
-            mesh.normals.empty() != src.normals.empty() || mesh.colors.empty() != src.colors.empty()))
+            mesh.normals.empty() != src.normals.empty() || mesh.colors.empty() != src.colors.empty() ||
+            mesh.tangents.empty() != src.tangents.empty()))
             return invalid("inputs","vertex attributes differ");
         if (src.positions.size() > UINT32_MAX - mesh.positions.size() ||
             src.indices.size() > UINT32_MAX - mesh.indices.size())
@@ -111,6 +112,7 @@ Result<ModelAsset> combine(const ModelAsset& left, const ModelAsset& right) {
         mesh.normals.insert(mesh.normals.end(), src.normals.begin(), src.normals.end());
         mesh.uvs.insert(mesh.uvs.end(), src.uvs.begin(), src.uvs.end());
         mesh.colors.insert(mesh.colors.end(), src.colors.begin(), src.colors.end());
+        mesh.tangents.insert(mesh.tangents.end(), src.tangents.begin(), src.tangents.end());
         for (auto index : src.indices) mesh.indices.push_back(vertex+index);
         if (src.submeshes.empty()) mesh.submeshes.push_back({first,std::uint32_t(src.indices.size()),slot});
         for (const auto& range : src.submeshes)
