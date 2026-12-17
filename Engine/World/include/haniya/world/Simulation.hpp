@@ -198,6 +198,16 @@ public:
         return simulation_.world_.worldTransform(handle);
     }
     // Runtime-defined components by type index, checked against the declared names.
+    const detail::PoolBase* readPool(std::uint32_t type) {
+        const auto* pool = simulation_.world_.pool(type);
+        if (!pool || check(pool->name(), false)) return nullptr;
+        return pool;
+    }
+    detail::PoolBase* writePool(std::uint32_t type) {
+        auto* pool = simulation_.world_.mutablePool(type);
+        if (!pool || check(pool->name(), true)) return nullptr;
+        return pool;
+    }
     const double* readRecord(std::uint32_t type, EntityHandle handle) {
         const auto* pool = simulation_.world_.recordPool(type);
         if (!pool || check(pool->name(), false)) return nullptr;

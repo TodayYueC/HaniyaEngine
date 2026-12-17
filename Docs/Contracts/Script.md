@@ -1,0 +1,29 @@
+# v2 TypeScript 宿主契约（`Engine/Script`）
+
+**状态**：已实现（`M1-B` · 2026-12-17）· 取代已冻结的 Lua `Engine/GameAPI`（见 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)、[D-007](../Decisions/D-007-JsRuntime.md)）。
+
+## 1. 模块边界与依赖
+
+- 目标：`haniya_script`（`cmake/Script.cmake`），公开头位于 `Engine/Script/include/haniya/script/{Types.hpp,Host.hpp}`。
+- 公开依赖：`haniya_world`、`haniya_render`、`haniya_content`。
+- 私有依赖：`haniya_quickjs`（`QuickJS-ng v0.18.0`，仅 4 核心 C 文件，无 `quickjs-libc.c`）、`nlohmann_json`。
+- **零泄漏守卫**：`Tests/Contracts/Dependencies.py` 强制禁止公开头包含 `quickjs.h`、`nlohmann/json.hpp`、`lua.h` 或链接 `raylib`、`haniya_lua`、`haniya_gpu`。
+
+## 2. `@haniya/engine` 单一来源契约
+
+- `Engine/Script/Schema.cpp` 从同一份元数据与 `content::Registry` 生成：
+  - `Host::builtinDts()` / `Host::generateDts()`：`declare module "@haniya/engine"` 类型声明；
+  - `Host::describe()`：机器可读 JSON（模块、组件、系统、生成器、算子、预算、重载计数）。
+- **64 位句柄与种子**：`EntityId` 为 branded `bigint`（`(generation << 32) | slot`，`0n` 为 `NULL_ENTITY`，负 `bigint` 为当步 `Pending` 临时令牌）；`Seed64` 为无符号 64 位 `bigint`。C++ 边界严格拒绝原始 JS `number` 与超界值。
+
+## 3. 组件与 TypedArray 批查询
+
+- 支持 9 种字段类型：`f32`（`Float32Array`）、`f64`（`Float64Array`）、`i32`（`Int32Array`）、`bool`（`Uint8Array` `0/1`）、`vec2/vec3/vec4`（打包 `Float32Array`）、`entity`（`BigUint64Array`）、`string`（`string[]`）。
+- 底层通过 `TypedPool`（SoA）注册到 `world::World::registerPool`，完整参与 `World::join`、`World::destroy` 与 `world::digest`。
+- `ctx.query([CompA, ...], (q) => { ... })` 返回后通过 RAII 立即调用 `JS_DetachArrayBuffer` 分离所有临时视图；对只读列的任何篡改立即报 `access.undeclared` 且不修改世界；对可写列的 `NaN`/`Inf` 报 `value.invalid`。
+
+## 4. 模块加载、热重载与预算
+
+- 支持 ES 模块相对 `import`（允许菱形依赖），加载器构建有向依赖图并在 `normalize` 阶段检测**循环 `import`**（返回 `graph.cycle` 与完整环路）。
+- `Host::reload` 在隔离候选 `QuickJS` 运行时内完成编译、内容图求值、调度检查与资源暂存；任何失败（语法错含 `file:line:col`、循环导入、运行异常、超出 `Budget::memory`/`interrupts`/`maxStack` 或调度冲突）均回滚并**保留旧版 VM 与世界数据不变**；成功后按字段 `(name, kind)` 迁移保留组件数据。
+- `ctx.spawn({ member })` 自动填充 `core.Origin`（含模块、系统、`file:line` 调用点、tick 与 `member`）。

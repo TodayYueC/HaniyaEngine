@@ -1,0 +1,10 @@
+{
+  "name": "haniya-ts-tools",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Development-time TypeScript typecheck and transpilation toolchain (never shipped in release player)",
+  "devDependencies": {
+    "esbuild": "0.25.0",
+    "typescript": "5.8.2"
+  }
+}

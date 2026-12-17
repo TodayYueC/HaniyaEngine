@@ -7,6 +7,7 @@ base = root/"Engine/Base"
 world = root/"Engine/World"
 systems = root/"Engine/Systems"
 gameapi = root/"Engine/GameAPI"
+script = root/"Engine/Script"
 render = root/"Engine/Render"
 assets = root/"Engine/Assets"
 content = root/"Engine/Content"
@@ -43,11 +44,14 @@ modules = {
                     [text/"include", render/"include", world/"include", base/"include"]),
     "haniya_gameapi": ("GameAPI", gameapi, gameapi/"include", {"haniya_world", "haniya_render", "haniya_content", "haniya_lua", "nlohmann_json::nlohmann_json"},
                        [gameapi/"include", content/"include", render/"include", world/"include", base/"include"]),
+    "haniya_script": ("Script", script, script/"include", {"haniya_world", "haniya_render", "haniya_content", "haniya_quickjs", "nlohmann_json::nlohmann_json"},
+                      [script/"include", content/"include", render/"include", world/"include", base/"include"]),
 }
 # Fetched third-party sources and include directories a module may compile in, by label.
 fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include"), "Content": ("${earcut_SOURCE_DIR}/include",)}
 # Third-party headers a module may include, by label. Public headers never include them.
 external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
+            "Script": {"quickjs.h", "nlohmann/json.hpp"},
             "Content": {"mapbox/earcut.hpp"},
             "Import": {"stb_image.h", "dr_wav.h", "cgltf.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
@@ -165,3 +169,9 @@ if __name__ == "__main__":
     rejects(check_headers,renderer/"include"/"Public.hpp",'#include "../Graph.hpp"')
     rejects(check_target, "target_link_libraries(haniya_renderer PRIVATE raylib)")
     rejects(check_target, "target_link_libraries(haniya_renderer PRIVATE haniya_shaders)")
+    rejects(check_headers, script/"include"/"haniya"/"script"/"Host.hpp", '#include <quickjs.h>')
+    rejects(check_headers, script/"include"/"haniya"/"script"/"Host.hpp", '#include <nlohmann/json.hpp>')
+    rejects(check_headers, script/"include"/"haniya"/"script"/"Types.hpp", '#include <lua.h>')
+    rejects(check_target, "target_link_libraries(haniya_script PRIVATE raylib)")
+    rejects(check_target, "target_link_libraries(haniya_script PRIVATE haniya_lua)")
+    rejects(check_target, "target_link_libraries(haniya_script PRIVATE haniya_gpu)")

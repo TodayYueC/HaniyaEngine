@@ -301,6 +301,30 @@ Status World::unregisterRecord(std::uint32_t type) {
     return {};
 }
 
+Result<std::uint32_t> World::registerPool(std::unique_ptr<detail::PoolBase> pool) {
+    if (auto error = structural("register")) return *error;
+    if (!pool || pool->name().empty()) return Error{ErrorCode::InvalidValue, "component", "component name is empty"};
+    if (hasComponentName(pool->name())) return Error{ErrorCode::DuplicateComponent, pool->name(), "component name already used"};
+    const auto type = detail::nextComponentType();
+    if (pools_.size() <= type) pools_.resize(std::size_t(type) + 1);
+    if (dynamicPools_.size() <= type) dynamicPools_.resize(std::size_t(type) + 1, 0);
+    pools_[type] = std::move(pool);
+    dynamicPools_[type] = 1;
+    ++structureVersion_;
+    return type;
+}
+
+Status World::unregisterPool(std::uint32_t type) {
+    const bool isDynamic = type < dynamicPools_.size() && dynamicPools_[type] != 0;
+    if (!isDynamic || type >= pools_.size() || !pools_[type])
+        return Error{ErrorCode::MissingComponent, "component", "not a runtime-defined component"};
+    if (auto error = structural("unregister")) return error;
+    pools_[type].reset();
+    dynamicPools_[type] = 0;
+    ++structureVersion_;
+    return {};
+}
+
 Status World::reshapeRecord(std::uint32_t type, std::size_t stride,
                             const std::function<void(const double*, double*)>& convert) {
     auto* p = const_cast<detail::RecordPool*>(recordPool(type));

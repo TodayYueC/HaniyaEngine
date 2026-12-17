@@ -22,8 +22,8 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   MIT, Copyright (c) 2017-2026 Fabrice Bellard, Charlie Gordon, Ben Noordhuis,
   and Saúl Ibarra Corretgé. Only the four core C files (`dtoa.c`, `libregexp.c`,
   `libunicode.c`, `quickjs.c`; no `quickjs-libc.c`) are built, pinned by SHA-256
-  in `cmake/JsTrial.cmake` (enabled with `HANIYA_JS_TRIAL=ON` in `M1-A`; linked
-  into `haniya_script` from `M1-B` onward with `licenses/quickjs-ng.txt`).
+  in `cmake/Script.cmake` and linked statically into `haniya_script`.
+  Installations include `licenses/quickjs-ng.txt`.
 * [raylib 5.5](https://github.com/raysan5/raylib/tree/5.5):
   zlib/libpng, Ramon Santamaria and contributors. Desktop windowing, input,
   OpenGL, image loading and audio. Its bundled GLFW is zlib/libpng licensed.

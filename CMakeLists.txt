@@ -158,7 +158,6 @@ if(HANIYA_LANGUAGE_TRIAL)
   target_compile_features(LanguageTrialLua PRIVATE cxx_std_20)
   target_compile_features(LanguageTrialLuau PRIVATE cxx_std_20)
 endif()
-include(cmake/JsTrial.cmake)
 
 # Common CPU outputs for importers and native generation. No source decoders in the game API.
 FetchContent_Declare(earcut
@@ -189,6 +188,9 @@ if(MSVC)
 else()
   target_compile_options(haniya_gameapi PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+include(cmake/Script.cmake)
+include(cmake/JsTrial.cmake)
 
 if(MSVC)
   add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/MP>")

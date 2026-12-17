@@ -13,3 +13,4 @@ __pycache__/
 # Local build folders
 build/
 build-*/
+node_modules/

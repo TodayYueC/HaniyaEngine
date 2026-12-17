@@ -1,0 +1,228 @@
+#pragma once
+#include <haniya/script/Host.hpp>
+#include <quickjs.h>
+#include <deque>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace haniya::script {
+
+// SoA typed component pool supporting all 9 v2 field kinds.
+class TypedPool final : public world::detail::PoolBase {
+public:
+    explicit TypedPool(ComponentDesc desc);
+
+    const ComponentDesc& desc() const noexcept { return desc_; }
+    bool hashable() const noexcept override { return true; }
+    void hashSlot(std::uint32_t slot, base::Hasher& h) const override;
+
+    std::optional<std::size_t> rowOf(std::uint32_t slot) const noexcept {
+        return contains(slot) ? std::optional<std::size_t>(indexOf(slot)) : std::nullopt;
+    }
+    void insertRow(EntityHandle handle, const std::vector<FieldValue>& values);
+    void insertDefault(EntityHandle handle);
+    std::vector<FieldValue> readRow(std::size_t row) const;
+    void writeRow(std::size_t row, const std::vector<FieldValue>& values);
+
+    // Column accessors indexed by field ordinal.
+    std::vector<float>& f32Col(std::size_t f);
+    std::vector<double>& f64Col(std::size_t f);
+    std::vector<std::int32_t>& i32Col(std::size_t f);
+    std::vector<std::uint8_t>& boolCol(std::size_t f);
+    std::vector<std::uint64_t>& entityCol(std::size_t f);
+    std::vector<std::string>& strCol(std::size_t f);
+    const std::vector<float>& f32Col(std::size_t f) const;
+    const std::vector<double>& f64Col(std::size_t f) const;
+    const std::vector<std::int32_t>& i32Col(std::size_t f) const;
+    const std::vector<std::uint8_t>& boolCol(std::size_t f) const;
+    const std::vector<std::uint64_t>& entityCol(std::size_t f) const;
+    const std::vector<std::string>& strCol(std::size_t f) const;
+
+    void migrateFrom(const TypedPool& old);
+
+private:
+    void moveData(std::size_t from, std::size_t to) override;
+    void popData() override;
+
+    struct Column {
+        FieldKind kind{};
+        std::vector<float> f32;
+        std::vector<double> f64;
+        std::vector<std::int32_t> i32;
+        std::vector<std::uint8_t> u8;
+        std::vector<std::uint64_t> u64;
+        std::vector<std::string> str;
+    };
+    ComponentDesc desc_;
+    std::vector<Column> cols_;
+};
+
+std::shared_ptr<world::detail::Payload> makeAddTypedPayload(std::uint32_t type, std::vector<FieldValue> values);
+std::shared_ptr<world::detail::Payload> makeRemoveTypedPayload(std::uint32_t type);
+
+struct UploadedAsset {
+    std::string key;
+    std::vector<render::TextureHandle> textures;
+    std::vector<render::MaterialHandle> materials;
+    std::vector<render::MeshHandle> meshes;
+};
+
+struct SystemEntry {
+    SystemDesc desc;
+    JSValue fn = JS_UNDEFINED;
+};
+
+struct Instance {
+    Host::Impl* host{};
+    JSRuntime* rt{};
+    JSContext* ctx{};
+    std::vector<Source> sources;
+    std::map<std::string, std::string> sourceMap;
+    std::string entry;
+    std::string currentModule;
+
+    // Loader cycle detection.
+    std::map<std::string, std::vector<std::string>> importEdges;
+    std::optional<Error> loaderError;
+
+    // Interrupt budget.
+    std::uint32_t interruptChecks{};
+    bool interruptHit{};
+
+    // Declarations collected during module evaluation.
+    bool registering{true};
+    std::vector<ComponentDesc> components;
+    std::map<std::string, std::size_t> componentByName;
+    std::vector<SystemEntry> systems;
+    std::vector<content::Node> contentNodes;
+    std::unique_ptr<content::Graph> contentGraph;
+    std::map<std::string, UploadedAsset> uploadedAssets;
+
+    // Runtime state during a single system step.
+    world::StepContext* stepCtx{};
+    std::string activeSystem;
+    std::string activeModule;
+    std::size_t stepCommands{};
+    std::int64_t nextPendingToken{1};
+    std::int64_t pendingBase{1};
+    std::vector<world::Pending> pendingSpawns;
+    std::map<std::string, double> metrics;
+    std::string log;
+
+    ~Instance();
+    void resetInterrupt() noexcept { interruptChecks = 0; interruptHit = false; }
+    void appendLog(std::string_view line, std::size_t cap);
+};
+
+struct Host::Impl {
+    Simulation* simulation{};
+    Budget budget;
+    Services services;
+    content::Registry registry;
+    InputState input;
+    std::unique_ptr<Instance> active;
+    std::map<std::string, std::uint32_t> componentTypes;  // component name -> World type index
+    std::optional<render::Resources::Transaction> stepTx;
+    std::vector<world::Binding> assetBindings;
+    std::size_t reloads{};
+    bool observerInstalled{};
+
+    render::Resources::Transaction* ensureStepTx();
+    void finishStepTx(bool committed);
+};
+
+// Handles.cpp + shared JS value helpers
+bool jsReadNumber(JSContext* ctx, JSValueConst v, double& out);
+bool jsReadFloatArray(JSContext* ctx, JSValueConst v, float* dst, std::size_t count);
+std::string jsReadString(JSContext* ctx, JSValueConst v);
+std::string jsCompName(JSContext* ctx, JSValueConst v);
+JSValue packEntity(JSContext* ctx, EntityHandle h);
+JSValue packPending(JSContext* ctx, std::int64_t tokenId);
+Result<EntityHandle> unpackEntity(JSContext* ctx, JSValueConst val, std::uint64_t worldId, std::string_view path);
+Result<world::Target> unpackTarget(JSContext* ctx, JSValueConst val, Instance& inst, std::string_view path);
+Result<std::uint64_t> unpackSeed64(JSContext* ctx, JSValueConst val, std::string_view path);
+template<class Tag>
+JSValue packHandle(JSContext* ctx, render::Handle<Tag> h) {
+    const std::uint64_t packed = h ? ((std::uint64_t(h.generation) << 32) | h.slot) : 0ull;
+    return JS_NewBigUint64(ctx, packed);
+}
+template<class Tag>
+Result<render::Handle<Tag>> unpackHandle(JSContext* ctx, JSValueConst val, std::string_view path) {
+    auto u = unpackSeed64(ctx, val, path);
+    if (auto* err = std::get_if<Error>(&u)) return *err;
+    const std::uint64_t v = std::get<std::uint64_t>(u);
+    if (v == 0) return render::Handle<Tag>{};
+    const auto gen = static_cast<std::uint32_t>(v >> 32);
+    const auto slot = static_cast<std::uint32_t>(v & 0xFFFFFFFFu);
+    if (gen == 0) return Error{ErrorCode::StaleHandle, std::string(path), "invalid resource handle (generation 0)"};
+    return render::Handle<Tag>{slot, gen};
+}
+
+// Runtime.cpp
+Status initRuntime(Instance& inst, const Budget& budget);
+Status evalEntryModule(Instance& inst);
+Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackPath);
+std::string callerLocation(JSContext* ctx);
+JSValue throwError(JSContext* ctx, const Error& err);
+
+// Content.cpp
+void registerContentExports(JSContext* ctx, JSModuleDef* mod, Instance& inst);
+void attachContentModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
+Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx,
+                                const std::map<std::string, UploadedAsset>* previous);
+
+// Register.cpp & CoreComponents.cpp & Commands.cpp
+void registerCoreExports(JSContext* ctx, JSModuleDef* mod);
+void attachCoreModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
+Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v);
+std::optional<Status> tryAddCoreComponent(JSContext* ctx, world::Commands& cmds, world::Target tgt,
+                                          std::string_view name, JSValueConst data);
+JSValue buildStepContext(JSContext* ctx, Instance& inst);
+Result<FieldValue> jsToFieldValue(JSContext* ctx, JSValueConst val, FieldKind kind, std::uint64_t worldId, std::string_view path);
+
+// Query.cpp & QueryCommit.cpp
+struct StagedField {
+    FieldKind kind{};
+    std::string name;
+    std::vector<float> f32, origF32;
+    std::vector<double> f64, origF64;
+    std::vector<std::int32_t> i32, origI32;
+    std::vector<std::uint8_t> u8, origU8;
+    std::vector<std::uint64_t> u64, origU64;
+    std::vector<std::string> str, origStr;
+    JSValue jsArray = JS_UNDEFINED;
+};
+
+struct StagedTransform {
+    std::vector<float> pos, origPos;
+    std::vector<float> rot, origRot;
+    std::vector<float> scl, origScl;
+};
+
+struct StagedComponent {
+    std::string name;
+    std::uint32_t type{};
+    bool writable{};
+    bool isTransform{};
+    TypedPool* pool{};
+    std::vector<StagedField> fields;
+    StagedTransform transform;
+};
+
+JSValue jsQuery(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+Status validateAndCommitQuery(JSContext* ctx, world::StepContext& step, const std::vector<EntityHandle>& entities,
+                              std::vector<StagedComponent>& staged);
+
+// Resources.cpp
+void attachResourceMethods(JSContext* ctx, JSValue obj, Instance& inst);
+
+// Schema.cpp
+std::string buildBuiltinDts(const content::Registry& registry);
+std::string buildHostDts(const Host::Impl& impl);
+std::string buildDescribeJson(const Host::Impl& impl);
+
+}  // namespace haniya::script

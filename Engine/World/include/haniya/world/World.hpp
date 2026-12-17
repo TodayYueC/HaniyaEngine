@@ -227,6 +227,14 @@ public:
     [[nodiscard]] Result<std::uint32_t> registerRecord(std::string name, std::size_t stride);
     // Drops a runtime-defined component from every entity. C++ component types cannot be removed.
     [[nodiscard]] Status unregisterRecord(std::uint32_t type);
+    // Generic runtime-defined component pools (e.g. typed SoA pools from Engine/Script).
+    [[nodiscard]] Result<std::uint32_t> registerPool(std::unique_ptr<detail::PoolBase> pool);
+    [[nodiscard]] Status unregisterPool(std::uint32_t type);
+    detail::PoolBase* mutablePool(std::uint32_t type) noexcept {
+        return type < pools_.size() ? pools_[type].get() : nullptr;
+    }
+    void bumpStructureVersion() noexcept { ++structureVersion_; }
+    Status checkStructural(std::string_view operation) const { return structural(operation); }
     [[nodiscard]] Status reshapeRecord(std::uint32_t type, std::size_t stride,
                                        const std::function<void(const double*, double*)>& convert);
     const detail::RecordPool* recordPool(std::uint32_t type) const noexcept {
@@ -325,6 +333,7 @@ private:
     std::vector<Slot> slots_;
     std::vector<std::uint32_t> free_;
     std::vector<std::unique_ptr<detail::PoolBase>> pools_;
+    std::vector<std::uint8_t> dynamicPools_;
     std::vector<std::uint32_t> scratch_;
     std::size_t alive_{};
     std::uint64_t structureVersion_{};

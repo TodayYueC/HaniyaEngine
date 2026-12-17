@@ -5,26 +5,27 @@
 
 ## 当前状态
 
-- **分支与基线**：`main`，已完成 **`M1-A`**（JS 运行时选型与 v2 项目契约）。
-- **当前里程碑**：**`M1` · v2 端到端最小可玩闭环**（`M1-A` 已验收，即将进入 `M1-B`）。
-- **`M1-A` 已验证结果**：
-  - 锁定 `QuickJS-ng v0.18.0`（MIT，SHA-256 `28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd`，仅编 4 个核心 C 文件，不编 `quickjs-libc.c`）；详见 [D-007](Decisions/D-007-JsRuntime.md)。
-  - Windows MSVC 2022 Release：体积增量 +1.00 MiB、空 VM 95.1 KiB、冷启动 159.0 µs、1 万实体 TypedArray 批更新 1.07 ms（f64）/ 1.16 ms（f32）、`checksum=127808`。
-  - WSL Debian 12 GCC 12.2.0 `-O2`：体积增量 +1.20 MiB、空 VM 104.4 KiB、冷启动 88.3 µs、1 万实体批更新 0.70 ms（f64）/ 0.63 ms（f32）、`checksum=127808`。
-  - 异常用例：64 位 `EntityId`（$>2^{53}$）与 `Seed64` `bigint` 精确往返、裸 `number` 拒绝、语法错定位 `broken.js:3:11`、中断/内存/栈限额触发且旧 VM 保留。
-  - 默认关闭 `HANIYA_JS_TRIAL=OFF` 回归：`build-c4` Release `54/54` 全通过。
-  - **未测项**：原生 Ubuntu 24.04 硬件（由 GitHub Actions `native.yml` 覆盖）。
+- **分支与基线**：`main`，已完成 **`M1-A`**（`937ff81`）与 **`M1-B`**（v2 TypeScript 宿主模块 `Engine/Script/`）。
+- **当前里程碑**：**`M1` · v2 端到端最小可玩闭环**（即将进入 `M1-C`）。
+- **`M1-B` 已验证结果**：
+  - `Engine/World/` 新增极简通用动态池挂接（`registerPool`/`unregisterPool`/`mutablePool`/`addPayload`/`removePayload`/`readPool`/`writePool`），未改冻结的 `Engine/GameAPI`（Lua）。
+  - 新增 `cmake/Script.cmake`（`haniya_quickjs` + `haniya_script`）与模块化拆分的 `Engine/Script/`（12 个 `.cpp` + 2 个公开头，单文件最大 `Commands.cpp` 367 行、`ScriptTests.cpp` 393 行，公开头零 JS/JSON 泄漏，已受 `Dependencies.py` 负向用例守卫）。
+  - 覆盖 9 种组件字段（`f32/f64/i32/bool/vec2/vec3/vec4/entity/string`）、TypedArray 1 万实体批查询与回调后 `JS_DetachArrayBuffer`、64 位 `EntityId`（$>2^{53}$）与 `Seed64`、单调 `Pending` 令牌防跨步混叠、ES 模块 `import` 与循环导入拦截（`graph.cycle`）、只读越权写拦截（`access.undeclared`）、语法错行列定位、热重载状态迁移与失败保留旧态（语法/中断/内存预算）、内容图捕获与单一来源 `.d.ts` + `describe()`。
+  - Windows MSVC 2022 Release `build-c4`：**56/56** 全通过（含 `ScriptHost` 与真实 `tsc --noEmit --strict` 的 `ScriptTypecheck`、`Dependencies`、`BuildInventory`、`NoOpenGL`）。
+  - WSL Debian 12 GCC 12.2.0：`HANIYA_BASE_ONLY=ON` **13/13**（零 `_deps`）且 `ScriptTests` `-Wall -Wextra -Wpedantic` 零警告通过。
+  - **未测项**：原生 Ubuntu 24.04（由 CI 覆盖）。
 
-## 下一位 Agent 的第一条具体动作：`M1-B`
+## 下一位 Agent 的第一条具体动作：`M1-C`
 
-按 [ImplementationPlan.md#m1](ImplementationPlan.md#m1) 执行 **`M1-B`（v2 TypeScript 宿主模块 `Engine/Script/`）**：
+按 [ImplementationPlan.md#m1](ImplementationPlan.md#m1) 执行 **`M1-C`（v2 接入 `player`、离屏观察与交互原语）**：
 
-1. 在 `Engine/World/` 增补极简动态池挂接（`registerPool`/`unregisterPool`/`mutablePool`/`addPayload`/`removePayload`），不触碰冻结的 `Engine/GameAPI`（Lua）。
-2. 新建 `cmake/Script.cmake` 与模块化拆分的 `Engine/Script/`（宿主、64 位句柄、TypedPool、Runtime、TypedArray 批查询、命令、资源、内容图、单一来源 `.d.ts` + `describe`）。
-3. 补齐 `Tests/Contracts/ScriptTests.cpp`（含 `tsc --noEmit` 类型拦截、循环 `import`、越权写、语法错行列、超预算保留旧态）与 `Docs/Contracts/Script.md`，更新 `Dependencies.py` 与 `BuildInventory.py`，验证提交推送后转入 `M1-C`。
+1. 在 `Engine/Render` + `Engine/Renderer` + `Engine/Script/CoreComponents.cpp` 补齐 2D 裁剪矩形（`Canvas.scissor`）并同步支持 GPU ID 拾取与 CPU 拾取；在 `Engine/Platform` 补齐 `logicalWidth`/`logicalHeight`/`displayScale`/`setSize`。
+2. 新建 `Engine/Runtime/`（`Project`、`Session`）、`Apps/V2Input.hpp`（失焦清空防粘滞）、`Apps/V2Text.hpp`（复用 `haniya_text`）、`Audio/V2SdlAudio.{hpp,cpp}`（无设备静音不崩溃）。
+3. 将 v2 接入 `Apps/VulkanPlayer.cpp`（`V2VulkanPlayer`）与无窗口 `haniya v2`（`V2Command`），补齐 `Tests/Fixtures/V2Smoke/`、`RuntimeTests` 与 `V2VulkanCommand.py`，完成 `build-c4` + `build-vk`（含 VVL 与 staged `NoOpenGL`）全回归并提交推送。
 
-## 仓库资产与工作区
+## 纠偏警报记录与工作区
 
-- **常用构建目录**：`build-c4`（双关）、`build-vk`（仅 Vulkan）。勿新增 `build-*` 跑分目录。
-- **冻结待 `M6-D` 清理**：`Engine/GameAPI`（Lua 5.4）、`Samples/Games/*.lua`、旧 v1 根目录文件、`Compatibility/V1`、raylib 旧路径、旧 5 样例。
-- **本轮纠偏警报**：无。
+- **`M1-B` 触发警报**：
+  - `A1（文件膨胀）` → 初版 `Engine/Script/Commands.cpp`（794 行）与 `Query.cpp`（440 行）超 400 行阈值 → 拆分为 `Register.cpp`（242 行）、`CoreComponents.cpp`（163 行）、`Commands.cpp`（367 行）、`Query.cpp`（220 行）、`QueryCommit.cpp`（156 行）。
+  - `A5（胶水蔓延）` → `Commands.cpp`/`Register.cpp`/`CoreComponents.cpp` 重复了 JS 数值/数组/字符串读取辅助 → 提取公共 `jsReadNumber`/`jsReadFloatArray`/`jsReadString`/`jsCompName` 至 `Handles.cpp`。
+- **常用构建目录**：`build-c4`、`build-vk`（勿新增 `build-*` 目录）；`Tools/ts/node_modules/` 已入 `.gitignore`。

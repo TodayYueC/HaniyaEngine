@@ -1,0 +1,39 @@
+#pragma once
+// v2 TypeScript runtime host (D-006 / D-007). Public header leaks zero JS runtime or JSON types.
+#include <haniya/script/Types.hpp>
+#include <memory>
+
+namespace haniya::script {
+class Host {
+public:
+    // Load ES2020+ JS modules (transpiled from TS) into a Simulation before Simulation::start().
+    static Result<std::unique_ptr<Host>> load(Simulation& simulation, std::vector<Source> sources,
+                                              std::string entry = {}, Budget budget = {}, Services services = {});
+    ~Host();
+    Host(const Host&) = delete;
+    Host& operator=(const Host&) = delete;
+
+    // Transactional hot reload between steps. Any error leaves the active runtime and world untouched.
+    [[nodiscard]] Status reload(std::vector<Source> sources, std::string entry = {});
+
+    void setInput(const InputState& input);
+    const InputState& input() const noexcept;
+
+    // Single-source-of-truth metadata: JSON capability description and @haniya/engine .d.ts.
+    std::string describe() const;
+    std::string generateDts() const;
+    static std::string builtinDts();
+
+    const ComponentDesc* component(std::string_view name) const;
+    std::map<std::string, double> metrics() const;
+    std::vector<world::Binding> bindings() const;
+    std::string log() const;
+    std::size_t reloads() const noexcept;
+
+    struct Impl;
+
+private:
+    Host();
+    std::unique_ptr<Impl> impl_;
+};
+}

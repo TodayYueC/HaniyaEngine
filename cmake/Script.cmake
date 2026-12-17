@@ -1,0 +1,66 @@
+# M1-B: v2 TypeScript runtime host (QuickJS-ng v0.18.0 + Engine/Script).
+# Compiled with only the 4 core C files (no quickjs-libc.c) so the VM has zero OS/FS access.
+include(CheckCCompilerFlag)
+FetchContent_Declare(quickjs
+  URL https://codeload.github.com/quickjs-ng/quickjs/tar.gz/refs/tags/v0.18.0
+  URL_HASH SHA256=28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd
+  SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(quickjs)
+
+set(qjs_core_sources
+  "${quickjs_SOURCE_DIR}/dtoa.c"
+  "${quickjs_SOURCE_DIR}/libregexp.c"
+  "${quickjs_SOURCE_DIR}/libunicode.c"
+  "${quickjs_SOURCE_DIR}/quickjs.c")
+add_library(haniya_quickjs STATIC ${qjs_core_sources})
+set_target_properties(haniya_quickjs PROPERTIES
+  C_STANDARD 11
+  C_STANDARD_REQUIRED ON
+  C_EXTENSIONS ON)
+target_include_directories(haniya_quickjs PUBLIC "${quickjs_SOURCE_DIR}")
+target_compile_definitions(haniya_quickjs PRIVATE QUICKJS_NG_BUILD _GNU_SOURCE)
+if(WIN32)
+  target_compile_definitions(haniya_quickjs PRIVATE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601)
+endif()
+if(MSVC)
+  target_compile_options(haniya_quickjs PRIVATE /W0)
+  check_c_compiler_flag(/experimental:c11atomics HANIYA_MSVC_C11_ATOMICS)
+  if(HANIYA_MSVC_C11_ATOMICS)
+    target_compile_options(haniya_quickjs PRIVATE /experimental:c11atomics)
+  endif()
+else()
+  target_compile_options(haniya_quickjs PRIVATE -w -funsigned-char)
+  find_package(Threads REQUIRED)
+  target_link_libraries(haniya_quickjs PRIVATE m Threads::Threads)
+endif()
+
+add_library(haniya_script STATIC
+  Engine/Script/Handles.cpp
+  Engine/Script/TypedPool.cpp
+  Engine/Script/Runtime.cpp
+  Engine/Script/Query.cpp
+  Engine/Script/QueryCommit.cpp
+  Engine/Script/Register.cpp
+  Engine/Script/CoreComponents.cpp
+  Engine/Script/Commands.cpp
+  Engine/Script/Resources.cpp
+  Engine/Script/Content.cpp
+  Engine/Script/Schema.cpp
+  Engine/Script/Host.cpp)
+target_include_directories(haniya_script PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/include")
+target_link_libraries(haniya_script PUBLIC haniya_world haniya_render haniya_content)
+target_link_libraries(haniya_script PRIVATE haniya_quickjs nlohmann_json::nlohmann_json)
+if(MSVC)
+  target_compile_options(haniya_script PRIVATE /W4 /permissive- /utf-8)
+else()
+  target_compile_options(haniya_script PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(BUILD_TESTING)
+  add_executable(ScriptTests Tests/Contracts/ScriptTests.cpp)
+  target_link_libraries(ScriptTests PRIVATE haniya_script nlohmann_json::nlohmann_json)
+  add_test(NAME ScriptHost COMMAND ScriptTests)
+  add_test(NAME ScriptTypecheck COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/Tests/ScriptTypecheck.py" $<TARGET_FILE:ScriptTests>)
+  set_tests_properties(ScriptTypecheck PROPERTIES SKIP_RETURN_CODE 77)
+endif()

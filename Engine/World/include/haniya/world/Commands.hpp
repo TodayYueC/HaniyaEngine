@@ -78,6 +78,12 @@ public:
     void removeRecord(Target target, std::uint32_t type) {
         list_.push_back({Kind::Remove, target, {}, type, std::make_shared<detail::RemoveRecordPayload>(type), {}});
     }
+    void addPayload(Target target, std::uint32_t type, std::shared_ptr<detail::Payload> payload) {
+        list_.push_back({Kind::Add, target, {}, type, std::move(payload), {}});
+    }
+    void removePayload(Target target, std::uint32_t type, std::shared_ptr<detail::Payload> payload) {
+        list_.push_back({Kind::Remove, target, {}, type, std::move(payload), {}});
+    }
     void setTransform(Target target, const Transform& local) {
         list_.push_back({Kind::SetTransform, target, {}, detail::componentType<Transform>(), nullptr, local});
     }
