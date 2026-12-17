@@ -23,6 +23,9 @@ struct MeshInstance {
 // then entity slot. Picking prefers the topmost canvas item. A pure 2D game uses only these.
 struct Canvas {
     std::int32_t layer = 0, order = 0;
+    // Optional normalized viewport scissor rectangle [x, y, width, height], top-left origin.
+    bool clip = false;
+    std::array<float, 4> scissor{0, 0, 1, 1};
 };
 
 enum class LightKind { Directional, Point, Spot };
@@ -60,7 +63,10 @@ inline void hashValue(base::Hasher& h, const MeshInstance& m) noexcept {
     h.u64(m.layers).boolean(m.castShadows).boolean(m.pickable);
     hashFour(h, m.params);
 }
-inline void hashValue(base::Hasher& h, const Canvas& c) noexcept { h.i64(c.layer).i64(c.order); }
+inline void hashValue(base::Hasher& h, const Canvas& c) noexcept {
+    h.i64(c.layer).i64(c.order).boolean(c.clip);
+    if (c.clip) hashFour(h, c.scissor);
+}
 inline void hashValue(base::Hasher& h, const Light& l) noexcept {
     h.u64(std::uint64_t(l.kind));
     hashValue(h, l.color);

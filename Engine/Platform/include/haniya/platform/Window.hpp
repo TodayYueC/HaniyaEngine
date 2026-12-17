@@ -67,6 +67,10 @@ public:
     void setNativeEventHook(NativeEventHook hook, void* user = nullptr);
     std::uint32_t pixelWidth() const;
     std::uint32_t pixelHeight() const;
+    std::uint32_t logicalWidth() const;
+    std::uint32_t logicalHeight() const;
+    float displayScale() const;
+    void setSize(std::uint32_t width, std::uint32_t height);
     bool minimized() const;
     std::optional<Error> setTextInput(bool enabled);
     void setTitle(const std::string& title);

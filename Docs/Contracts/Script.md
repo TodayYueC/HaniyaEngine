@@ -27,3 +27,9 @@
 - 支持 ES 模块相对 `import`（允许菱形依赖），加载器构建有向依赖图并在 `normalize` 阶段检测**循环 `import`**（返回 `graph.cycle` 与完整环路）。
 - `Host::reload` 在隔离候选 `QuickJS` 运行时内完成编译、内容图求值、调度检查与资源暂存；任何失败（语法错含 `file:line:col`、循环导入、运行异常、超出 `Budget::memory`/`interrupts`/`maxStack` 或调度冲突）均回滚并**保留旧版 VM 与世界数据不变**；成功后按字段 `(name, kind)` 迁移保留组件数据。
 - `ctx.spawn({ member })` 自动填充 `core.Origin`（含模块、系统、`file:line` 调用点、tick 与 `member`）。
+
+## 5. 交互原语与运行时接入（`M1-C`）
+
+- **2D 裁剪矩形**：`core.Canvas` 新增可选 `scissor?: [x, y, width, height]`（归一化视口坐标，左上原点）；Vulkan 渲染器在颜色与 GPU ID 拾取通道同步应用动态 `setScissor` 并打断不同裁剪矩形的合批，CPU `Frame::pickAll` 同步裁剪。
+- **输入、窗口与文字/音频原语**：`ctx.input` 暴露 `keyDown`/`keyPressed`/`keyReleased`、鼠标坐标/增量/按键/滚轮、`width`/`height`/`logicalWidth`/`logicalHeight`/`dpiScale` 与 `focused`；窗口失焦或最小化时 `clearOnFocusLost()` 清空所有按住与瞬态输入，防止粘滞键。`ctx.measureText`/`ctx.setLabel` 复用 `haniya_text`；`ctx.playSound` 经 `systems::AudioQueue` 触发短音效，无音频设备时 `V2SdlAudio` 静音降级不崩溃。
+- **运行时会话与观察**：无设备模块 `haniya_runtime`（`Engine/Runtime/`，`Project` + `Session`）负责校验 `project.haniya`（`format == 2`）、管理会话与隔离回调回放（`verifyReplay` 经 `world::replay` 的 `afterStep` 同步标签），分别接入 Vulkan `player`（`Apps/V2VulkanPlayer.cpp`）与无窗口 `haniya v2` 观察命令（`Apps/V2Command.cpp`）。

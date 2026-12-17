@@ -45,6 +45,8 @@ struct DrawItem {
     std::array<float, 4> params{};
     bool canvas = false;
     std::int32_t layer{}, order{};
+    bool hasScissor = false;
+    std::array<float, 4> scissor{0, 0, 1, 1};
     Bounds bounds;  // World space.
     std::uint32_t part{};  // Submesh ordinal; multiple ranges may share a material slot.
 };

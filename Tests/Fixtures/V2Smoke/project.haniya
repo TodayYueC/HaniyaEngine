@@ -1,0 +1,20 @@
+{
+  "format": 2,
+  "id": "11111111111111111111111111111111",
+  "name": "V2Smoke",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "tickHz": 60,
+  "window": {
+    "title": "V2Smoke",
+    "width": 640,
+    "height": 360,
+    "resizable": true
+  },
+  "modulesDir": "dist",
+  "shadersDir": "Shaders",
+  "sounds": {
+    "ping": "Sounds/ping.wav"
+  }
+}

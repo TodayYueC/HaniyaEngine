@@ -48,6 +48,15 @@ std::optional<Status> tryAddCoreComponent(JSContext* ctx, world::Commands& cmds,
             JSValue o = JS_GetPropertyStr(ctx, data, "order");
             if (jsReadNumber(ctx, o, d)) c.order = static_cast<std::int32_t>(d);
             JS_FreeValue(ctx, o);
+            JSValue sc = JS_GetPropertyStr(ctx, data, "scissor");
+            if (!JS_IsUndefined(sc) && !JS_IsNull(sc)) {
+                if (!jsReadFloatArray(ctx, sc, c.scissor.data(), 4) || c.scissor[2] < 0 || c.scissor[3] < 0) {
+                    JS_FreeValue(ctx, sc);
+                    return Status{Error{ErrorCode::InvalidValue, "core.Canvas.scissor", "expected [x, y, width >= 0, height >= 0]"}};
+                }
+                c.clip = true;
+            }
+            JS_FreeValue(ctx, sc);
         }
         cmds.add<render::Canvas>(tgt, c);
         return Status{};

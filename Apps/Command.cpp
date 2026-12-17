@@ -114,12 +114,18 @@ static Json run(int argc, char** argv, const DesktopCommands* desktop) {
     if (cmd == "describe" && argc <= 2) {
         auto capabilities = describe(desktop);
         capabilities["display"]["moduleObservation"] = bool(desktop && desktop->module);
+        capabilities["display"]["v2Observation"] = bool(desktop && desktop->v2);
         if (desktop && desktop->module) capabilities["commands"].push_back("module project request.json");
+        if (desktop && desktop->v2) capabilities["commands"].push_back("v2 project request.json");
         return capabilities;
     }
     if (cmd == "module") {
         if (!desktop || !desktop->module) throw std::invalid_argument("module: project observation unavailable in this build");
         return desktop->module(argc,argv);
+    }
+    if (cmd == "v2") {
+        if (!desktop || !desktop->v2) throw std::invalid_argument("v2: project observation unavailable in this build");
+        return desktop->v2(argc,argv);
     }
     const bool editor = cmd=="edit" || cmd=="editor-shot" || cmd=="studio" || cmd=="feedback" ||
                         cmd=="projects" || cmd=="projects-shot";

@@ -1,0 +1,152 @@
+#include <haniya/runtime/Project.hpp>
+#include <nlohmann/json.hpp>
+#include <fstream>
+#include <sstream>
+
+namespace haniya::runtime {
+namespace {
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+
+Result<std::string> readTextFile(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return Error{ErrorCode::MissingInput, file.string(), "cannot open file"};
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+Result<std::string> requireRelPath(const Json& obj, const char* key, const std::string& fallback, bool required) {
+    if (!obj.contains(key)) {
+        if (required) return Error{ErrorCode::MissingInput, key, std::string("missing required field: ") + key};
+        return fallback;
+    }
+    if (!obj.at(key).is_string()) return Error{ErrorCode::InvalidValue, key, "expected relative path string"};
+    const std::string val = obj.at(key).get<std::string>();
+    if (!isCleanRelativePath(val))
+        return Error{ErrorCode::OutsideRoot, key, "path must be a clean root-relative POSIX path"};
+    return val;
+}
+}  // namespace
+
+bool isCleanRelativePath(std::string_view rel) {
+    if (rel.empty() || rel.size() > 512) return false;
+    if (rel.front() == '/' || rel.back() == '/') return false;
+    if (rel.find('\0') != std::string_view::npos || rel.find('\\') != std::string_view::npos) return false;
+    if (rel.find(':') != std::string_view::npos) return false;
+    std::size_t pos = 0;
+    while (pos <= rel.size()) {
+        const auto slash = rel.find('/', pos);
+        const auto seg = rel.substr(pos, slash == std::string_view::npos ? rel.size() - pos : slash - pos);
+        if (seg.empty() || seg == "." || seg == "..") return false;
+        if (slash == std::string_view::npos) break;
+        pos = slash + 1;
+    }
+    return true;
+}
+
+bool isV2Project(const fs::path& path) {
+    if (path.extension() == ".haniya") return true;
+    std::error_code ec;
+    if (fs::is_directory(path, ec) && fs::is_regular_file(path / "project.haniya", ec)) return true;
+    return false;
+}
+
+Result<ProjectManifest> loadProject(const fs::path& path) {
+    std::error_code ec;
+    fs::path file = path;
+    if (fs::is_directory(file, ec)) file /= "project.haniya";
+    if (!fs::is_regular_file(file, ec))
+        return Error{ErrorCode::MissingInput, file.string(), "project.haniya not found"};
+
+    auto textRes = readTextFile(file);
+    if (auto* err = std::get_if<Error>(&textRes)) return *err;
+
+    Json doc;
+    try {
+        doc = Json::parse(std::get<std::string>(textRes));
+    } catch (const std::exception& e) {
+        return Error{ErrorCode::Corrupt, file.string(), std::string("invalid JSON: ") + e.what()};
+    }
+    if (!doc.is_object())
+        return Error{ErrorCode::InvalidValue, file.string(), "project manifest must be a JSON object"};
+    if (!doc.contains("format") || !doc.at("format").is_number_integer() || doc.at("format").get<int>() != 2)
+        return Error{ErrorCode::Unsupported, "format", "expected v2 project manifest with format == 2"};
+
+    if (!doc.contains("id") || !doc.at("id").is_string())
+        return Error{ErrorCode::InvalidId, "id", "project id string is required"};
+    auto idRes = base::parseId<ProjectId>(doc.at("id").get<std::string>(), "id");
+    if (auto* err = std::get_if<Error>(&idRes)) return *err;
+
+    ProjectManifest m{2, std::get<ProjectId>(idRes)};
+    m.root = fs::weakly_canonical(file.parent_path(), ec);
+    if (ec) m.root = fs::absolute(file.parent_path());
+    m.manifestPath = m.root / file.filename();
+
+    if (!doc.contains("name") || !doc.at("name").is_string() || doc.at("name").get<std::string>().empty())
+        return Error{ErrorCode::InvalidValue, "name", "non-empty project name is required"};
+    m.name = doc.at("name").get<std::string>();
+    if (doc.contains("version") && doc.at("version").is_string())
+        m.version = doc.at("version").get<std::string>();
+
+    auto entryRes = requireRelPath(doc, "entry", "", true);
+    if (auto* err = std::get_if<Error>(&entryRes)) return *err;
+    m.entry = std::get<std::string>(entryRes);
+
+    auto modDirRes = requireRelPath(doc, "modulesDir", "dist", false);
+    if (auto* err = std::get_if<Error>(&modDirRes)) return *err;
+    m.modulesDir = std::get<std::string>(modDirRes);
+
+    auto shDirRes = requireRelPath(doc, "shadersDir", "Shaders", false);
+    if (auto* err = std::get_if<Error>(&shDirRes)) return *err;
+    m.shadersDir = std::get<std::string>(shDirRes);
+
+    auto asDirRes = requireRelPath(doc, "assetsDir", "Assets", false);
+    if (auto* err = std::get_if<Error>(&asDirRes)) return *err;
+    m.assetsDir = std::get<std::string>(asDirRes);
+
+    if (doc.contains("source")) {
+        auto srcRes = requireRelPath(doc, "source", "", false);
+        if (auto* err = std::get_if<Error>(&srcRes)) return *err;
+        m.source = std::get<std::string>(srcRes);
+    }
+    if (doc.contains("tickHz")) {
+        if (!doc.at("tickHz").is_number_integer() || doc.at("tickHz").get<int>() <= 0 || doc.at("tickHz").get<int>() > 240)
+            return Error{ErrorCode::OutOfRange, "tickHz", "tickHz must be in 1..240"};
+        m.tickHz = static_cast<std::uint32_t>(doc.at("tickHz").get<int>());
+    }
+    m.window.title = m.name;
+    if (doc.contains("window") && doc.at("window").is_object()) {
+        const auto& w = doc.at("window");
+        if (w.contains("title") && w.at("title").is_string()) m.window.title = w.at("title").get<std::string>();
+        if (w.contains("width") && w.at("width").is_number_integer()) {
+            const int v = w.at("width").get<int>();
+            if (v <= 0 || v > 16384) return Error{ErrorCode::OutOfRange, "window.width", "width must be 1..16384"};
+            m.window.width = static_cast<std::uint32_t>(v);
+        }
+        if (w.contains("height") && w.at("height").is_number_integer()) {
+            const int v = w.at("height").get<int>();
+            if (v <= 0 || v > 16384) return Error{ErrorCode::OutOfRange, "window.height", "height must be 1..16384"};
+            m.window.height = static_cast<std::uint32_t>(v);
+        }
+        if (w.contains("resizable") && w.at("resizable").is_boolean())
+            m.window.resizable = w.at("resizable").get<bool>();
+    }
+    auto readMap = [&](const char* key, std::map<std::string, std::string>& dst) -> std::optional<Error> {
+        if (!doc.contains(key)) return std::nullopt;
+        if (!doc.at(key).is_object()) return Error{ErrorCode::InvalidValue, key, "expected object map"};
+        for (auto it = doc.at(key).begin(); it != doc.at(key).end(); ++it) {
+            if (!it.value().is_string() || !isCleanRelativePath(it.value().get<std::string>()))
+                return Error{ErrorCode::OutsideRoot, std::string(key) + "." + it.key(), "expected clean root-relative path"};
+            dst[it.key()] = it.value().get<std::string>();
+        }
+        return std::nullopt;
+    };
+    if (auto err = readMap("fonts", m.fonts)) return *err;
+    if (auto err = readMap("sounds", m.sounds)) return *err;
+
+    if (!fs::is_regular_file(m.root / m.entry, ec))
+        return Error{ErrorCode::MissingInput, m.entry, "entry JS module does not exist"};
+    return m;
+}
+}  // namespace haniya::runtime

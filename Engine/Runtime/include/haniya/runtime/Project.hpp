@@ -1,0 +1,46 @@
+#pragma once
+// v2 project manifest (project.haniya, format 2). Zero third-party types appear here.
+#include <haniya/base/Id.hpp>
+#include <haniya/base/Result.hpp>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace haniya::runtime {
+using base::Error;
+using base::ErrorCode;
+using base::ProjectId;
+template<class T> using Result = base::Result<T>;
+
+struct WindowConfig {
+    std::string title = "HaniyaEngine";
+    std::uint32_t width = 1280;
+    std::uint32_t height = 720;
+    bool resizable = true;
+};
+
+struct ProjectManifest {
+    std::uint32_t format = 2;
+    ProjectId id;
+    std::string name;
+    std::string version = "0.1.0";
+    std::string entry;
+    std::string source;
+    std::uint32_t tickHz = 60;
+    WindowConfig window;
+    std::string modulesDir = "dist";
+    std::string shadersDir = "Shaders";
+    std::string assetsDir = "Assets";
+    std::map<std::string, std::string> fonts;
+    std::map<std::string, std::string> sounds;
+    std::vector<std::string> extensions;
+    std::filesystem::path root;
+    std::filesystem::path manifestPath;
+};
+
+bool isV2Project(const std::filesystem::path& path);
+Result<ProjectManifest> loadProject(const std::filesystem::path& path);
+bool isCleanRelativePath(std::string_view rel);
+}

@@ -8,6 +8,7 @@ world = root/"Engine/World"
 systems = root/"Engine/Systems"
 gameapi = root/"Engine/GameAPI"
 script = root/"Engine/Script"
+runtime = root/"Engine/Runtime"
 render = root/"Engine/Render"
 assets = root/"Engine/Assets"
 content = root/"Engine/Content"
@@ -46,12 +47,15 @@ modules = {
                        [gameapi/"include", content/"include", render/"include", world/"include", base/"include"]),
     "haniya_script": ("Script", script, script/"include", {"haniya_world", "haniya_render", "haniya_content", "haniya_quickjs", "nlohmann_json::nlohmann_json"},
                       [script/"include", content/"include", render/"include", world/"include", base/"include"]),
+    "haniya_runtime": ("Runtime", runtime, runtime/"include", {"haniya_script", "haniya_systems", "nlohmann_json::nlohmann_json"},
+                       [runtime/"include", script/"include", systems/"include", content/"include", render/"include", world/"include", base/"include"]),
 }
 # Fetched third-party sources and include directories a module may compile in, by label.
 fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include"), "Content": ("${earcut_SOURCE_DIR}/include",)}
 # Third-party headers a module may include, by label. Public headers never include them.
 external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Script": {"quickjs.h", "nlohmann/json.hpp"},
+            "Runtime": {"nlohmann/json.hpp"},
             "Content": {"mapbox/earcut.hpp"},
             "Import": {"stb_image.h", "dr_wav.h", "cgltf.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
@@ -175,3 +179,9 @@ if __name__ == "__main__":
     rejects(check_target, "target_link_libraries(haniya_script PRIVATE raylib)")
     rejects(check_target, "target_link_libraries(haniya_script PRIVATE haniya_lua)")
     rejects(check_target, "target_link_libraries(haniya_script PRIVATE haniya_gpu)")
+    rejects(check_headers, runtime/"include"/"haniya"/"runtime"/"Project.hpp", '#include <nlohmann/json.hpp>')
+    rejects(check_headers, runtime/"include"/"haniya"/"runtime"/"Session.hpp", '#include <quickjs.h>')
+    rejects(check_headers, runtime/"include"/"haniya"/"runtime"/"Session.hpp", '#include <SDL3/SDL.h>')
+    rejects(check_target, "target_link_libraries(haniya_runtime PRIVATE haniya_gpu)")
+    rejects(check_target, "target_link_libraries(haniya_runtime PRIVATE haniya_platform)")
+    rejects(check_target, "target_link_libraries(haniya_runtime PRIVATE haniya_text)")

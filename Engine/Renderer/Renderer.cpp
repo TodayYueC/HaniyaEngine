@@ -786,6 +786,7 @@ struct Renderer::Impl {
     bool batchable(const Frame& frame, const DrawItem& a, const DrawItem& b, bool ids) const {
         return a.mesh == b.mesh && a.meshVersion == b.meshVersion && a.first == b.first && a.count == b.count &&
                (a.world.determinant() < 0) == (b.world.determinant() < 0) &&
+               a.hasScissor == b.hasScissor && (!a.hasScissor || a.scissor == b.scissor) &&
                frame.materials[a.materialIndex].second.doubleSided == frame.materials[b.materialIndex].second.doubleSided &&
                shaderOf(frame, a, ids) == shaderOf(frame, b, ids);
     }
@@ -1136,6 +1137,7 @@ struct Renderer::Impl {
                             if (!visible(candidate)) break;
                             if (glyphs) {
                                 if (item.material != candidate.material || !glyphRun(frame, candidate) ||
+                                    item.hasScissor != candidate.hasScissor || (item.hasScissor && item.scissor != candidate.scissor) ||
                                     (item.world.determinant() < 0) != (candidate.world.determinant() < 0)) break;
                             } else if (!batchable(frame, item, candidate, ids) || glyphRun(frame, candidate)) break;
                             append(next);
@@ -1449,7 +1451,8 @@ struct Renderer::Impl {
                     continue;
                 l.setViewport(static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
                               static_cast<float>(w.rect.height));
-                l.setScissor(w.rect.x, w.rect.y, w.rect.width, w.rect.height);
+                Rect currentScissor = w.rect;
+                l.setScissor(currentScissor.x, currentScissor.y, currentScissor.width, currentScissor.height);
                 if (!w.canvas && !w.shadow)
                     l.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
                 std::memcpy(constants.view, w.rows, sizeof w.rows);
@@ -1460,6 +1463,22 @@ struct Renderer::Impl {
                 constants.viewRecord = w.viewIndex;
                 for (std::size_t b = 0; b < w.batches.size(); ++b) {
                     const auto& item = frame.items[w.itemOf[b]];
+                    Rect wantScissor = w.rect;
+                    if (w.canvas && item.hasScissor) {
+                        const long rx0 = w.rect.x, ry0 = w.rect.y;
+                        const long rx1 = rx0 + static_cast<long>(w.rect.width), ry1 = ry0 + static_cast<long>(w.rect.height);
+                        const long sx0 = std::clamp(rx0 + std::lround(item.scissor[0] * static_cast<float>(w.rect.width)), rx0, rx1);
+                        const long sy0 = std::clamp(ry0 + std::lround(item.scissor[1] * static_cast<float>(w.rect.height)), ry0, ry1);
+                        const long sx1 = std::clamp(rx0 + std::lround((item.scissor[0] + item.scissor[2]) * static_cast<float>(w.rect.width)), sx0, rx1);
+                        const long sy1 = std::clamp(ry0 + std::lround((item.scissor[1] + item.scissor[3]) * static_cast<float>(w.rect.height)), sy0, ry1);
+                        wantScissor = {static_cast<std::int32_t>(sx0), static_cast<std::int32_t>(sy0),
+                                       static_cast<std::uint32_t>(sx1 - sx0), static_cast<std::uint32_t>(sy1 - sy0)};
+                    }
+                    if (wantScissor.x != currentScissor.x || wantScissor.y != currentScissor.y ||
+                        wantScissor.width != currentScissor.width || wantScissor.height != currentScissor.height) {
+                        l.setScissor(wantScissor.x, wantScissor.y, wantScissor.width, wantScissor.height);
+                        currentScissor = wantScissor;
+                    }
                     const auto& material = frame.materials[item.materialIndex].second;
                     HANIYA_TRY(handle, pipeline(shaderOf(frame, item, ids), w.kinds[b], material.doubleSided, format, unlit && !w.shadow));
                     if (handle.index != current.index || handle.generation != current.generation) {

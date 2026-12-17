@@ -5,27 +5,26 @@
 
 ## 当前状态
 
-- **分支与基线**：`main`，已完成 **`M1-A`**（`937ff81`）与 **`M1-B`**（v2 TypeScript 宿主模块 `Engine/Script/`）。
-- **当前里程碑**：**`M1` · v2 端到端最小可玩闭环**（即将进入 `M1-C`）。
-- **`M1-B` 已验证结果**：
-  - `Engine/World/` 新增极简通用动态池挂接（`registerPool`/`unregisterPool`/`mutablePool`/`addPayload`/`removePayload`/`readPool`/`writePool`），未改冻结的 `Engine/GameAPI`（Lua）。
-  - 新增 `cmake/Script.cmake`（`haniya_quickjs` + `haniya_script`）与模块化拆分的 `Engine/Script/`（12 个 `.cpp` + 2 个公开头，单文件最大 `Commands.cpp` 367 行、`ScriptTests.cpp` 393 行，公开头零 JS/JSON 泄漏，已受 `Dependencies.py` 负向用例守卫）。
-  - 覆盖 9 种组件字段（`f32/f64/i32/bool/vec2/vec3/vec4/entity/string`）、TypedArray 1 万实体批查询与回调后 `JS_DetachArrayBuffer`、64 位 `EntityId`（$>2^{53}$）与 `Seed64`、单调 `Pending` 令牌防跨步混叠、ES 模块 `import` 与循环导入拦截（`graph.cycle`）、只读越权写拦截（`access.undeclared`）、语法错行列定位、热重载状态迁移与失败保留旧态（语法/中断/内存预算）、内容图捕获与单一来源 `.d.ts` + `describe()`。
-  - Windows MSVC 2022 Release `build-c4`：**56/56** 全通过（含 `ScriptHost` 与真实 `tsc --noEmit --strict` 的 `ScriptTypecheck`、`Dependencies`、`BuildInventory`、`NoOpenGL`）。
-  - WSL Debian 12 GCC 12.2.0：`HANIYA_BASE_ONLY=ON` **13/13**（零 `_deps`）且 `ScriptTests` `-Wall -Wextra -Wpedantic` 零警告通过。
-  - **未测项**：原生 Ubuntu 24.04（由 CI 覆盖）。
+- **分支与基线**：`main`，已完成 **`M1-A`**（`937ff81`）、**`M1-B`**（`26dc7a4`）与 **`M1-C`**（v2 接入 Vulkan `player`、离屏观察与交互原语）。
+- **当前里程碑**：**`M1` · v2 端到端最小可玩闭环**（即将进入 `M1-D`）。
+- **`M1-C` 已验证结果**：
+  - 新增无设备 `haniya_runtime`（`cmake/Runtime.cmake`、`Engine/Runtime/{Project,Session}`，单文件最大 186 行，公开头零第三方类型泄漏，已入 `Dependencies.py` 负向守卫）；`world::replay` 新增可选 `afterStep` 回调并隔离 `V2TextBridge` 每会话状态。
+  - `Engine/Render` + `Engine/Renderer` + `Engine/Script/CoreComponents.cpp` 落地 2D `Canvas.scissor`（颜色/ID 拾取/CPU 拾取/增量更新同步）；`Engine/Platform/Window` 补齐 `logicalWidth`/`logicalHeight`/`displayScale`/`setSize`；`Apps/V2Input.hpp` 失焦/最小化清空防粘滞；`Audio/V2SdlAudio.{hpp,cpp}` 无音频设备静音不崩溃。
+  - 接入 Vulkan `player`（`Apps/V2VulkanPlayer.cpp`，201 行）与无窗口 `haniya v2`（`Apps/V2Command.cpp`，298 行；新文件最大 298 行），`cmake/VulkanHost.cmake` 与 `Tools/Export.py` 补齐 `licenses/quickjs-ng.txt`；顺手修复 `Engine/Script/Schema.cpp` `.d.ts` 中多余 `declare`（TS1038）。
+  - Windows MSVC 2022 Release `build-vk`（含 VVL）：**80/80** 全通过（含 `V2VulkanCommand`：`haniya v2` 截图/GPU ID 拾取/scissor 裁剪/`core.Origin`/文字测量/失焦无粘滞/音效/隔离回放 `compared=3`/坏重载保留旧态 + `player --smoke` 在 `SDL_AUDIODRIVER=nonexistent` 下通过 + `player --hidden --ticks 3 --resize 640x360` + `Export`）。
+  - Windows MSVC 2022 Release `build-c4`：**57/57** 全通过；staged `Player` 安装后 `Tests/NoOpenGL.py` 通过（1 binary, 65 maps，含 `quickjs-ng.txt` 与 `NotoSans-Regular.ttf`）；`Tests/Fixtures/V2Smoke/src/main.ts` 通过无 `--skipLibCheck` 的 `tsc --noEmit --strict`；WSL Debian 12 GCC 12.2.0 通过 `RuntimeTests`、`ScriptTests`、`ReplayTests`。
+  - **未测项**：原生 Ubuntu 24.04（由 CI 覆盖）；真实交互桌面窗口人工手测（已由无窗口 `haniya v2` 与隐藏窗口 `player --smoke`/`--resize` 自动化覆盖）。
 
-## 下一位 Agent 的第一条具体动作：`M1-C`
+## 下一位 Agent 的第一条具体动作：`M1-D`
 
-按 [ImplementationPlan.md#m1](ImplementationPlan.md#m1) 执行 **`M1-C`（v2 接入 `player`、离屏观察与交互原语）**：
+按 [ImplementationPlan.md#m1](ImplementationPlan.md#m1) 执行 **`M1-D`（项目级 C++ 原生扩展入口）**：
 
-1. 在 `Engine/Render` + `Engine/Renderer` + `Engine/Script/CoreComponents.cpp` 补齐 2D 裁剪矩形（`Canvas.scissor`）并同步支持 GPU ID 拾取与 CPU 拾取；在 `Engine/Platform` 补齐 `logicalWidth`/`logicalHeight`/`displayScale`/`setSize`。
-2. 新建 `Engine/Runtime/`（`Project`、`Session`）、`Apps/V2Input.hpp`（失焦清空防粘滞）、`Apps/V2Text.hpp`（复用 `haniya_text`）、`Audio/V2SdlAudio.{hpp,cpp}`（无设备静音不崩溃）。
-3. 将 v2 接入 `Apps/VulkanPlayer.cpp`（`V2VulkanPlayer`）与无窗口 `haniya v2`（`V2Command`），补齐 `Tests/Fixtures/V2Smoke/`、`RuntimeTests` 与 `V2VulkanCommand.py`，完成 `build-c4` + `build-vk`（含 VVL 与 staged `NoOpenGL`）全回归并提交推送。
+1. 定义版本化 C ABI 公开头 `Engine/Extensions/include/haniya/ext_abi.h`（按 [D-007](Decisions/D-007-JsRuntime.md) 草案，含 `HANIYA_EXT_ABI_VERSION`、注册内容图算子/ECS 系统/TS 批量函数表）与头文件-only C++20 包装 `haniya/ext.hpp`。
+2. 实现跨平台动态库加载/卸载器（Windows `LoadLibraryW` / POSIX `dlopen`），校验 ABI 版本与导出符号并在不匹配/缺失时返回清晰错误不崩溃；接入 `Engine/Runtime/Session`（按 `project.haniya` 的 `extensions` 列表加载）。
+3. 在 `Tests/Contracts/ExtensionTests.cpp` 中编译独立测试扩展（零修改 `Engine/` 源码），验证加载、TS 调用、内容图算子/系统注册、安全卸载，以及 ABI 不匹配/缺失符号/坏路径等异常用例。
 
 ## 纠偏警报记录与工作区
 
-- **`M1-B` 触发警报**：
-  - `A1（文件膨胀）` → 初版 `Engine/Script/Commands.cpp`（794 行）与 `Query.cpp`（440 行）超 400 行阈值 → 拆分为 `Register.cpp`（242 行）、`CoreComponents.cpp`（163 行）、`Commands.cpp`（367 行）、`Query.cpp`（220 行）、`QueryCommit.cpp`（156 行）。
-  - `A5（胶水蔓延）` → `Commands.cpp`/`Register.cpp`/`CoreComponents.cpp` 重复了 JS 数值/数组/字符串读取辅助 → 提取公共 `jsReadNumber`/`jsReadFloatArray`/`jsReadString`/`jsCompName` 至 `Handles.cpp`。
+- **`M1-C` 触发警报**：无（全部新增文件 ≤ 298 行；既有文件 `Engine/Renderer/Renderer.cpp` 原 1,584 行仅增量 +19 行用于 `Canvas.scissor`）。
+- **`M1-B` 触发警报**：`A1`（初版 `Commands.cpp` 794 行、`Query.cpp` 440 行 → 拆分为 5 文件，最大 367 行）、`A5`（提取公共 JS 读取辅助至 `Handles.cpp`）。
 - **常用构建目录**：`build-c4`、`build-vk`（勿新增 `build-*` 目录）；`Tools/ts/node_modules/` 已入 `.gitignore`。

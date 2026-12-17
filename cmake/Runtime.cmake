@@ -1,0 +1,18 @@
+# M1-C: v2 project manifest & runtime session (device-free, links haniya_script + haniya_systems).
+add_library(haniya_runtime STATIC
+  Engine/Runtime/Project.cpp
+  Engine/Runtime/Session.cpp)
+target_include_directories(haniya_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Runtime/include")
+target_link_libraries(haniya_runtime PUBLIC haniya_script haniya_systems)
+target_link_libraries(haniya_runtime PRIVATE nlohmann_json::nlohmann_json)
+if(MSVC)
+  target_compile_options(haniya_runtime PRIVATE /W4 /permissive- /utf-8)
+else()
+  target_compile_options(haniya_runtime PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(BUILD_TESTING)
+  add_executable(RuntimeTests Tests/Contracts/RuntimeTests.cpp)
+  target_link_libraries(RuntimeTests PRIVATE haniya_runtime)
+  add_test(NAME V2Runtime COMMAND RuntimeTests)
+endif()

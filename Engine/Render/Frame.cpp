@@ -145,9 +145,15 @@ std::vector<Hit> Frame::pickAll(std::size_t view, float x, float y, float aspect
     std::vector<Hit> hits;
     const auto ray = rayOf(*this, view, x, y, aspect);
     if (!ray) return hits;
+    const float u = (x + 1.f) * .5f, v = (1.f - y) * .5f;
     std::vector<Hit> top;
-    for (const auto& item : items)
+    for (const auto& item : items) {
+        if (item.canvas && item.hasScissor) {
+            const auto& s = item.scissor;
+            if (u < s[0] || u > s[0] + s[2] || v < s[1] || v > s[1] + s[3]) continue;
+        }
         if (auto hit = hitItem(*this, item, *ray)) (item.canvas ? top : hits).push_back(std::move(*hit));
+    }
     std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.distance < b.distance; });
     // Canvas items are drawn last; later in the canvas order is on top.
     std::reverse(top.begin(), top.end());
@@ -263,14 +269,19 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         if (prior.canvas != bool(canvas)) return false;
         const bool moved = *m != prior.world;
         const bool order = canvas && (canvas->layer != prior.layer || canvas->order != prior.order);
+        const bool clipChanged = canvas && (canvas->clip != prior.hasScissor || (canvas->clip && canvas->scissor != prior.scissor));
         const bool style = source->tint != prior.tint || source->params != prior.params;
-        if (!moved && !order && !style && !rebind && source->pickable == prior.pickable &&
+        if (!moved && !order && !clipChanged && !style && !rebind && source->pickable == prior.pickable &&
             source->layers == prior.layers && source->castShadows == prior.castShadows) continue;
         if (!edits) edits = &FrameWriter::items(frame);
         auto& item = (*edits)[i];
-        compatible &= source->pickable == prior.pickable && source->layers == prior.layers &&
+        compatible &= !clipChanged && source->pickable == prior.pickable && source->layers == prior.layers &&
                       source->castShadows == prior.castShadows &&
                       (m->determinant() < 0) == (prior.world.determinant() < 0);
+        if (clipChanged) {
+            item.hasScissor = canvas->clip;
+            item.scissor = canvas->scissor;
+        }
         if (style || rebind) {
             if (validate(*source, resources)) return false;
             materialsChanged |= rebind;
@@ -495,6 +506,8 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
                 item.canvas = true;
                 item.layer = c->layer;
                 item.order = c->order;
+                item.hasScissor = c->clip;
+                item.scissor = c->scissor;
             }
             item.bounds = transformBounds(bounds[part], *m);
             const bool blend = frame->materials[item.materialIndex].second.alpha == AlphaMode::Blend || instance.tint.a < 1;

@@ -63,13 +63,18 @@ if(vulkan_editor)
   endif()
 endif()
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
-  target_sources(haniya PRIVATE Apps/ModuleCommand.cpp)
-  target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi)
+  target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp)
+  target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_runtime haniya_text)
   haniya_slang_runtime(haniya)
+  add_custom_command(TARGET haniya POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:haniya>/fonts"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${HANIYA_FONT_SANS}" "$<TARGET_FILE_DIR:haniya>/fonts/NotoSans-Regular.ttf"
+    VERBATIM)
   if(vulkan_editor)
     set(dev_component Editor)
   else()
     set(dev_component Tools)
+    install(FILES "${HANIYA_FONT_SANS}" DESTINATION fonts COMPONENT Tools)
   endif()
   if(WIN32)
     install(FILES ${HANIYA_SLANG_RUNTIME} DESTINATION . COMPONENT ${dev_component})
@@ -79,6 +84,7 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
       FILES_MATCHING PATTERN "libslang-compiler.so*" PATTERN "libslang-glsl*.so*")
   endif()
   install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.txt COMPONENT ${dev_component})
+  install(FILES "${quickjs_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME quickjs-ng.txt COMPONENT ${dev_component})
   if(BUILD_TESTING AND HANIYA_GRAPHICS_TESTS)
     add_test(NAME ModuleCommand COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/ModuleCommand.py"
       $<TARGET_FILE:haniya>)
@@ -86,12 +92,22 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   endif()
 endif()
 if(NOT vulkan_player)
+  if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTING AND HANIYA_GRAPHICS_TESTS)
+    add_test(NAME V2VulkanCommand COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2VulkanCommand.py"
+      $<TARGET_FILE:haniya>)
+    set_tests_properties(V2VulkanCommand PROPERTIES RUN_SERIAL TRUE)
+  endif()
   return()
 endif()
 
-add_executable(player Apps/VulkanPlayer.cpp Apps/PlayerHud.cpp)
-target_link_libraries(player PRIVATE haniya_presentation haniya_baked_materials haniya_text
+add_executable(player Apps/VulkanPlayer.cpp Apps/V2VulkanPlayer.cpp Apps/PlayerHud.cpp)
+target_link_libraries(player PRIVATE haniya_presentation haniya_baked_materials haniya_text haniya_runtime
   haniya_sdl_audio haniya_platform SDL3::SDL3-static)
+if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTING AND HANIYA_GRAPHICS_TESTS)
+  add_test(NAME V2VulkanCommand COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2VulkanCommand.py"
+    $<TARGET_FILE:haniya> $<TARGET_FILE:player>)
+  set_tests_properties(V2VulkanCommand PROPERTIES RUN_SERIAL TRUE)
+endif()
 add_custom_command(TARGET player POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:player>/fonts"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${HANIYA_FONT_SANS}" "$<TARGET_FILE_DIR:player>/fonts/NotoSans-Regular.ttf"
@@ -107,6 +123,7 @@ foreach(component IN LISTS player_components)
   install(FILES LICENSE ThirdParty.md cmake/Noto-OFL.txt DESTINATION licenses COMPONENT ${component})
   install(FILES "${json_SOURCE_DIR}/LICENSE.MIT" DESTINATION licenses RENAME json.txt COMPONENT ${component})
   install(FILES "${lua_SOURCE_DIR}/src/lua.h" DESTINATION licenses RENAME lua.txt COMPONENT ${component})
+  install(FILES "${quickjs_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME quickjs-ng.txt COMPONENT ${component})
   vulkan_notices(${component})
   install(FILES "${freetype_SOURCE_DIR}/docs/FTL.TXT" DESTINATION licenses RENAME freetype.txt COMPONENT ${component})
   install(FILES "${harfbuzz_SOURCE_DIR}/COPYING" DESTINATION licenses RENAME harfbuzz.txt COMPONENT ${component})

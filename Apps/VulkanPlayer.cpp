@@ -1,4 +1,5 @@
 #include "SdlPlayer.hpp"
+#include "V2VulkanPlayer.hpp"
 #include <haniya/renderer/Baked.hpp>
 #include <deque>
 
@@ -69,5 +70,7 @@ public:
 }
 
 int main(int argc, char** argv) {
+    if (haniya::shouldRunV2Player(argc, argv))
+        return haniya::runV2VulkanPlayer(argc, argv);
     return haniya::runPlayer<VulkanDisplay, haniya::SdlPlayback>(argc, argv);
 }

@@ -143,9 +143,10 @@ using ApplyChange = std::function<Result<Binding>(const Change& change)>;
 // recorded inputs and steps to the recorded end, stopping at the first differing digest. bindings
 // is called after the run, when imported assets are known. Recorded changes go to apply before
 // their tick; a recording with changes needs it. A change applied with a different digest is a
-// mismatch of kind "change".
+// mismatch of kind "change". Optional afterStep runs after each successful step before digesting.
 Result<ReplayReport> replay(const Recording& recording, Simulation& simulation,
-                            const std::function<std::vector<Binding>()>& bindings = {}, const ApplyChange& apply = {});
+                            const std::function<std::vector<Binding>()>& bindings = {}, const ApplyChange& apply = {},
+                            const std::function<Status()>& afterStep = {});
 
 // ---------------------------------------------------------------- comparing two runs
 

@@ -1,5 +1,6 @@
 #include "Command.hpp"
 #include "ModuleCommand.hpp"
+#include "V2Command.hpp"
 #include "PixelCoverage.hpp"
 #include "Png.hpp"
 #include "VulkanObservation.hpp"
@@ -233,6 +234,6 @@ int main(int argc, char** argv) {
         for (auto id : image.ids)
             if (auto code = codes.at(id)) ++counts.at(code-1);
         return counts;
-    }, haniya::moduleCommand};
+    }, haniya::moduleCommand, haniya::v2Command};
     return haniya::commandMain(argc, argv, &commands);
 }

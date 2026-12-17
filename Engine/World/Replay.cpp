@@ -387,7 +387,7 @@ Recording Recorder::finish(std::vector<Binding> bindings) const {
 // ---------------------------------------------------------------- replay
 
 Result<ReplayReport> replay(const Recording& recording, Simulation& simulation, const std::function<std::vector<Binding>()>& bindings,
-                            const ApplyChange& apply) {
+                            const ApplyChange& apply, const std::function<Status()>& afterStep) {
     if (!simulation.started()) return Error{ErrorCode::Locked, "replay", "start the simulation before replaying"};
     if (simulation.tick().value != 0) return Error{ErrorCode::Locked, "replay", "replay needs a simulation that has not stepped"};
     if (!recording.changes.empty() && !apply)
@@ -422,6 +422,12 @@ Result<ReplayReport> replay(const Recording& recording, Simulation& simulation, 
         if (auto* error = std::get_if<Error>(&step)) {
             report.error = *error;
             break;
+        }
+        if (afterStep) {
+            if (auto error = afterStep()) {
+                report.error = *error;
+                break;
+            }
         }
         const auto done = simulation.tick().value - 1;
         if (next < recording.digests.size() && recording.digests[next].tick.value == done) {

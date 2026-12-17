@@ -215,6 +215,27 @@ std::uint32_t Window::pixelHeight() const {
     return static_cast<std::uint32_t>(std::max(h, 0));
 }
 
+std::uint32_t Window::logicalWidth() const {
+    int w = 0, h = 0;
+    SDL_GetWindowSize(impl_->window, &w, &h);
+    return static_cast<std::uint32_t>(std::max(w, 0));
+}
+
+std::uint32_t Window::logicalHeight() const {
+    int w = 0, h = 0;
+    SDL_GetWindowSize(impl_->window, &w, &h);
+    return static_cast<std::uint32_t>(std::max(h, 0));
+}
+
+float Window::displayScale() const {
+    const float s = SDL_GetWindowDisplayScale(impl_->window);
+    return s > 0.0f ? s : 1.0f;
+}
+
+void Window::setSize(std::uint32_t width, std::uint32_t height) {
+    SDL_SetWindowSize(impl_->window, static_cast<int>(width), static_cast<int>(height));
+}
+
 bool Window::minimized() const { return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_MINIMIZED) != 0; }
 
 std::optional<Error> Window::setTextInput(bool enabled) {

@@ -50,8 +50,8 @@ std::string buildBuiltinDts(const content::Registry& registry) {
     std::ostringstream out;
     out << "// Generated from single-source Engine/Script/Schema.cpp. Do not hand-edit.\n";
     out << "declare module \"@haniya/engine\" {\n";
-    out << "  declare const EntityBrand: unique symbol;\n";
-    out << "  declare const ResourceBrand: unique symbol;\n";
+    out << "  const EntityBrand: unique symbol;\n";
+    out << "  const ResourceBrand: unique symbol;\n";
     out << "  export type EntityId = bigint & { readonly [EntityBrand]: \"EntityId\" };\n";
     out << "  export type Seed64 = bigint;\n";
     out << "  export type MeshHandle = bigint & { readonly [ResourceBrand]: \"Mesh\" };\n";
