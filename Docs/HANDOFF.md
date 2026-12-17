@@ -7,10 +7,10 @@
 
 - **分支与基线**：`main`，最近代码提交 `b893365`（P01 Milestone 1）。本轮完成了全仓库核心文档的方向纠偏重写（仅改文档，未改 C++/CMake 代码，未重跑构建）。
 - **唯一现行路线**：**M1 → M2 → M3 → M4**（垂直切片，详见 [ImplementationPlan.md](ImplementationPlan.md#m1)）。
-  - **M1（当前）**：v2 端到端最小可玩闭环（TypeScript + 轻量 JS 运行时 + v2 接入 `player`/观察 + 输入/音频/2D 原语 + 首个 C++ 原生扩展 + 第 1 个可独立打包运行的真实迷你游戏）。
-  - **M2**：打开 `Render/Renderer` 封闭契约（自定义顶点属性/局部更新、HDR/Float/Cubemap/RT、完整顶点+片元 Slang、自定义 uniform/纹理/SSBO、轻量 RenderPass + 深度采样 + Compute、IBL/HDR、最小核心几何原语）+ 轻量热重载预览器。
-  - **M3**：依赖图与增量缓存、`static` 生成器构建期求值与剥离（发行调用 = 0）、去重/实例化/LOD/meshlet（`meshoptimizer`）、二进制分块与独立发行、E01/E02 对照 Three.js 实测。
-  - **M4**：`Packages/` 可选扩展包（Jolt/Box2D 物理、骨骼动画、Recast 导航、Clipper2/manifold 等）+ 完整统一桌面编辑器 + 清理旧 v1/Lua/raylib。
+  - **M1（当前）**：v2 端到端最小可玩闭环（TypeScript（直观零样板 API）+ 轻量 JS 运行时 + v2 接入 `player`/观察 + 输入/音频/2D 原语 + 首个 C++ 原生扩展 + 第 1 个可独立打包运行的真实迷你游戏）。
+  - **M2**：打开 `Render/Renderer` 封闭契约（自定义顶点属性/局部更新、HDR/Float/Cubemap/RT、**双层着色：自动继承实例化/阴影/剔除/IBL/拾取的 `vertex/surface/light/sky/fog` 风格化钩子 + 完整顶点+片元逃生舱**、程序纹理原语、轻量 RenderPass + 深度采样 + Compute、开箱高颜值默认氛围 HDR/ACES/AgX/Bloom/雾/IBL、最小核心几何原语）+ 轻量热重载预览器。
+  - **M3**：依赖图与增量缓存、`static` 生成器构建期求值与剥离（发行调用 = 0）、**几何与程序化渲染/光影双烘焙**（去重/实例化/LOD/meshlet、Shader-to-Texture 静态材质烘焙、程序天空 → IBL 烘焙、1D/3D LUT 烘焙、Shader 预编译、可选 `.glb` 导出）、二进制分块与独立发行、E01/E02 对照 Three.js 实测。
+  - **M4**：`Packages/` 可选扩展包（Jolt/Box2D 物理、骨骼动画、Recast 导航、Clipper2/manifold 等）+ 统一桌面编辑器（**程序化即普通模型**：与 `.glb` 同构融合、自由拖动修改并保留非破坏覆盖、一键解绑/导出 `.glb`）+ 清理旧 v1/Lua/raylib。
 
 ## 防跑偏红线（写代码前逐条核对）
 
@@ -20,6 +20,7 @@
 4. **禁止无目标刷榜**：不新增与当前里程碑验收无关的 `build-*` 跑分目录。
 5. **禁止 v1 倒灌**：旧 v1 与 5 个旧样例已冻结，不为它们加功能，也不为了兼容 v1 限制 v2 设计。
 6. **控制文件体量**：遵循 `AGENTS.md` 模块化要求，避免再写出 1,500+ 行单文件胶水（`Modules.cpp` 1,982 行与 `ContentBindings.cpp` 1,499 行是反面教材）。
+7. **风格化钩子不得破坏通用管线**：自定义 `vertex` / `surface` / `light` / `sky` / `fog` 钩子必须默认自动继承实例化、阴影、GPU 剔除、IBL 与 GPU ID 拾取，不逼迫 AI 为换画风重写整套管线。
 
 ## 下一步直接任务：`M1-A`
 
