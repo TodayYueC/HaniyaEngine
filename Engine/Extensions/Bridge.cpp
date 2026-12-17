@@ -114,7 +114,8 @@ struct StagingHost {
             return HANIYA_EXT_INVALID_VALUE;
         }
         const std::string name = desc->name;
-        if (self->existingRegistry->operators().contains(name)) {
+        if (self->existingRegistry->operators().contains(name) ||
+            std::find(self->opNames.begin(), self->opNames.end(), name) != self->opNames.end()) {
             setErrBuf(err, HANIYA_EXT_CONFLICT, "operator already registered: " + name);
             return HANIYA_EXT_CONFLICT;
         }
@@ -211,6 +212,11 @@ struct StagingHost {
         }
         world::System sys;
         sys.name = desc->name;
+        if (std::any_of(self->systems.begin(), self->systems.end(),
+                        [&](const world::System& s) { return s.name == sys.name; })) {
+            setErrBuf(err, HANIYA_EXT_CONFLICT, "system already registered: " + sys.name);
+            return HANIYA_EXT_CONFLICT;
+        }
         sys.phase = phase;
         auto copyList = [](const char* const* arr, uint32_t n, std::vector<std::string>& dst) {
             for (uint32_t i = 0; i < n; ++i) if (arr && arr[i]) dst.emplace_back(arr[i]);

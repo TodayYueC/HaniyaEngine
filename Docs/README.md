@@ -34,11 +34,13 @@
 - [D-004](Decisions/D-004-ProceduralAuthoring.md) · 程序化创作与构建优化（**现行，语言/标准库归属/双烘焙由 D-006 修订**）
 - [D-005](Decisions/D-005-Text.md) · FreeType + HarfBuzz SDF 文字（**现行**）
 - [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) · 精简开放内核、TypeScript 与 M1–M6 重排（**现行，最高 ADR**）
+- [D-007](Decisions/D-007-JsRuntime.md) · 嵌入式 JS 运行时选型（QuickJS-ng）、TS 转译链、64 位句柄与扩展 C ABI（**现行**）
 
 ### 实现契约（`Docs/Contracts/`）
 
 仅描述**当前仓库已实现代码**的接口与测试，不代表最终目标设计：
 - **保留底座（现行）**：`Base.md`、`Schema.md`、`Identity.md`、`Hierarchy.md`、`Generation.md`、`Overrides.md`、`Session.md`、`Journal.md`、`World.md`、`Schedule.md`、`Systems.md`、`Replay.md`、`Assets.md`、`Dependencies.md`、`Gpu.md`、`Frame.md`、`Text.md`、`RenderBenchmark.md`。
+- **v2 新增契约与门禁报告（现行）**：[Script.md](Contracts/Script.md)、[Extensions.md](Contracts/Extensions.md)、[M1Report.md](Contracts/M1Report.md)。
 - **将在 M2 打开契约**：`Render.md`、`Renderer.md`。
 - **已冻结（历史/待替换）**：`GameAPI.md`（R05 Lua）、`Pipeline.md`（R08 raylib）、`V1.md`（含旧 v1 快捷命令参考）、`V1Game.md`、`Baseline.md`、`Migration.md`。
 

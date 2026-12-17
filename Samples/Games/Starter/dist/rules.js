@@ -1,0 +1,56 @@
+const MODE_TITLE = 0;
+const MODE_PLAYING = 1;
+const MODE_WON = 2;
+const MODE_LOST = 3;
+const WIN_SCORE = 5;
+const MAX_HP = 3;
+const PLAYER_SPEED = 220;
+const DASH_SPEED = 360;
+const ARENA_HALF_W = 220;
+const ARENA_HALF_H = 115;
+const HAZARD_COUNT = 4;
+const PICKUP_RADIUS = 28;
+const HIT_RADIUS = 22;
+const INVULN_TICKS = 45;
+const FIRST_SHARD_POS = [68, 0];
+const KEY_A = 4;
+const KEY_D = 7;
+const KEY_R = 21;
+const KEY_S = 22;
+const KEY_W = 26;
+const KEY_ENTER = 40;
+const KEY_SPACE = 44;
+const KEY_RIGHT = 79;
+const KEY_LEFT = 80;
+const KEY_DOWN = 81;
+const KEY_UP = 82;
+const KEY_LSHIFT = 225;
+export {
+  ARENA_HALF_H,
+  ARENA_HALF_W,
+  DASH_SPEED,
+  FIRST_SHARD_POS,
+  HAZARD_COUNT,
+  HIT_RADIUS,
+  INVULN_TICKS,
+  KEY_A,
+  KEY_D,
+  KEY_DOWN,
+  KEY_ENTER,
+  KEY_LEFT,
+  KEY_LSHIFT,
+  KEY_R,
+  KEY_RIGHT,
+  KEY_S,
+  KEY_SPACE,
+  KEY_UP,
+  KEY_W,
+  MAX_HP,
+  MODE_LOST,
+  MODE_PLAYING,
+  MODE_TITLE,
+  MODE_WON,
+  PICKUP_RADIUS,
+  PLAYER_SPEED,
+  WIN_SCORE
+};

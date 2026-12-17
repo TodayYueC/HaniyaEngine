@@ -169,7 +169,9 @@ struct V2ObsHost {
         const auto kind = op.at("op").get<std::string>();
         if (kind == "describe") {
             auto doc = Json::parse(session->host().describe());
-            doc["metrics"] = session->host().metrics();
+            Json m = session->host().metrics();
+            for (const auto& [k, v] : session->extensions().metrics()) m[k] = v;
+            doc["metrics"] = std::move(m);
             return doc;
         }
         if (kind == "dts") return {{"dts", session->host().generateDts()}};
@@ -253,7 +255,9 @@ struct V2ObsHost {
                 in.beginStep();
                 session->setInput(in);
             }
-            return {{"tick", session->simulation().tick().value}, {"metrics", session->host().metrics()}};
+            Json m = session->host().metrics();
+            for (const auto& [k, v] : session->extensions().metrics()) m[k] = v;
+            return {{"tick", session->simulation().tick().value}, {"metrics", std::move(m)}};
         }
         if (kind == "capture") {
             ensureFrame();

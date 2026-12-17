@@ -35,3 +35,5 @@ if(BUILD_TESTING)
     $<TARGET_FILE:BadExtension3>
     $<TARGET_FILE:BadExtension4>)
 endif()
+
+add_subdirectory(Samples/Games/Starter/Extensions)

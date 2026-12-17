@@ -1,0 +1,29 @@
+export const MODE_TITLE = 0;
+export const MODE_PLAYING = 1;
+export const MODE_WON = 2;
+export const MODE_LOST = 3;
+
+export const WIN_SCORE = 5;
+export const MAX_HP = 3;
+export const PLAYER_SPEED = 220;
+export const DASH_SPEED = 360;
+export const ARENA_HALF_W = 220;
+export const ARENA_HALF_H = 115;
+export const HAZARD_COUNT = 4;
+export const PICKUP_RADIUS = 28;
+export const HIT_RADIUS = 22;
+export const INVULN_TICKS = 45;
+export const FIRST_SHARD_POS: readonly [number, number] = [68, 0];
+
+export const KEY_A = 4;
+export const KEY_D = 7;
+export const KEY_R = 21;
+export const KEY_S = 22;
+export const KEY_W = 26;
+export const KEY_ENTER = 40;
+export const KEY_SPACE = 44;
+export const KEY_RIGHT = 79;
+export const KEY_LEFT = 80;
+export const KEY_DOWN = 81;
+export const KEY_UP = 82;
+export const KEY_LSHIFT = 225;

@@ -1,0 +1,24 @@
+{
+  "format": 2,
+  "id": "a1b2c3d4e5f60718293a4b5c6d7e8f01",
+  "name": "Prism Drift",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "tickHz": 60,
+  "window": {
+    "title": "Prism Drift",
+    "width": 1280,
+    "height": 720,
+    "resizable": true
+  },
+  "modulesDir": "dist",
+  "sounds": {
+    "start": "Sounds/start.wav",
+    "pickup": "Sounds/pickup.wav",
+    "hit": "Sounds/hit.wav"
+  },
+  "extensions": [
+    "Extensions/starter_ext"
+  ]
+}

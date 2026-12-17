@@ -107,6 +107,9 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2VulkanCommand COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2VulkanCommand.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:player>)
   set_tests_properties(V2VulkanCommand PROPERTIES RUN_SERIAL TRUE)
+  add_test(NAME V2Starter COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Starter.py"
+    $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:starter_ext> "${PROJECT_BINARY_DIR}" "$<CONFIG>")
+  set_tests_properties(V2Starter PROPERTIES RUN_SERIAL TRUE)
 endif()
 add_custom_command(TARGET player POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:player>/fonts"
