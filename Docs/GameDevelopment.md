@@ -32,23 +32,41 @@ MyGame/
     └── FastSim/
 ```
 
-### 概念示例（示意语义，具体签名以 M1 生成的 `.d.ts` 为准）
+### 概念示例（Three.js 式直观手感，具体签名以 M1 生成的 `.d.ts` 为准）
 
 ```ts
-import { defineComponent, defineGenerator, defineSystem, mesh, vec3 } from "@haniya/engine";
+import {
+  CanvasTexture,
+  Mesh,
+  defineAsset,
+  defineComponent,
+  defineSystem,
+  geometry,
+  material,
+} from "@haniya/engine";
 
 const Signal = defineComponent("street.Signal", {
   period: { type: "f32", default: 4, min: 0.5 },
   phase: { type: "f32", default: 0 },
 });
 
-// 默认 lifetime = "static"：M3 起在构建期求值并剥离，发行包运行时调用数为 0
-export const road = defineGenerator("street.road", { length: 30, width: 6 }, (ctx, p) => {
-  return mesh.fromAttributes({
-    position: /* Float32Array */,
-    normal: /* Float32Array */,
-    uv: /* Float32Array */,
-    indices: /* Uint32Array */,
+// 默认 static：M3 起在构建期实体化为与 .glb 同构的静态资产，发行包调用数为 0
+// 在 M5 编辑器中可直接像普通 .glb 一样拖动、改色、保留覆盖或一键导出 .glb
+export const streetBlock = defineAsset("street.block", { length: 30, width: 6 }, (ctx, p) => {
+  const signTex = new CanvasTexture(256, 64);
+  signTex.fillRect(0, 0, 256, 64, "#1b263b").fillText("STATION", 24, 42, "#ffd166");
+
+  // 高层风格化钩子：自动继承实例化、阴影、GPU 剔除、IBL 与 GPU ID 拾取
+  const stylizedRoad = material.standard({
+    color: "#22262e",
+    roughness: 0.85,
+    hooks: { file: "Shaders/stylized.slang", light: "toonLight" },
+  });
+
+  ctx.add(new Mesh(geometry.box(p.width, 0.2, p.length), stylizedRoad), { key: "road" });
+  ctx.add(new Mesh(geometry.plane(2, 0.5), material.unlit({ map: signTex })), {
+    key: "sign",
+    position: [0, 3.2, -10],
   });
 });
 
@@ -56,7 +74,7 @@ export const tickSignals = defineSystem({
   name: "street.tickSignals",
   phase: "pregame",
   run(ctx) {
-    // 批量读写、自定义材质参数、键鼠输入、2D 绘制与文字测量
+    // TypedArray 批量读写、自定义材质参数、键鼠输入、2D 绘制与文字测量
   },
 });
 ```
@@ -65,6 +83,6 @@ export const tickSignals = defineSystem({
 
 - **单一正式脚本 API**：只维护 TypeScript 一套正式绑定，以 `.d.ts` 作为 AI 与 IDE 的唯一类型契约；不并存 Lua/TS 双套新 API。
 - **64 位句柄安全**：`EntityHandle` 与 64 位种子禁止以原始 JS `number`（精度仅 2^53 − 1）暴露，避免高代次或大种子失真。
-- **开放而不封闭**：既提供简洁的默认 PBR 与内容图原语，也允许在 M2 下沉到自定义顶点属性、缓冲局部更新、完整顶点+片元 Shader、离屏 RenderTarget、深度采样与 Compute Pass。
+- **开放而不封闭**：M2 起提供双层着色——高层风格化钩子（`vertex`/`surface`/`light`/`sky`/`fog`/`effect`，自动继承实例化、阴影、GPU 剔除、IBL、雾与 GPU ID 拾取），以及底层逃生舱（自定义顶点属性、缓冲局部更新、完整顶点+片元 Shader、离屏 RenderTarget、深度采样与 Compute Pass）。详见 [TechnicalDesign.md §4](TechnicalDesign.md)。
 - **性能原则**：TS 负责编排与声明；静态生成在构建期执行并剥离；高频重计算通过批量原生接口、项目级 C++ 扩展或 GPU Compute 执行，避免在 JS 里每帧逐元素处理十万级对象。
 - **安全与热重载**：热重载在候选宿主编译校验通过后于 tick 边界切换，失败保留旧模块并返回源码行列。纯数据检查不执行游戏代码；语言沙箱不能替代进程隔离。

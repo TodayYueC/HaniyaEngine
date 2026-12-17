@@ -2,7 +2,7 @@
 
 > **已被 [D-003](D-003-ModernRendering.md) 取代（2026-12-16）。** 本页只回答了“R08 的四项硬要求能否满足”，没有回答“能力上限是否足够”。现代显式 API 成为主力方向，OpenGL 退为可选兼容后端。下文的实测数据保留，作为阶段 G 的 OpenGL 基线。
 
-**结论**。R08 后端继续使用 raylib 5.5（OpenGL 3.3），封装在 `haniya_framerender` 中，公开接口不暴露 raylib 类型。暂不做第二后端的验证，原因是四项硬要求都已满足。依据是 [P1 阶段 3 的选择 2](../ImplementationPlan.md#p3)。日期 2026-12-16，R08。
+**结论**。R08 后端继续使用 raylib 5.5（OpenGL 3.3），封装在 `haniya_framerender` 中，公开接口不暴露 raylib 类型。暂不做第二后端的验证，原因是四项硬要求都已满足。依据是旧执行手册 [P1 阶段 3（见映射表）](../ImplementationPlan.md#mapping)。日期 2026-12-16，R08。
 
 ## 硬要求与结果
 

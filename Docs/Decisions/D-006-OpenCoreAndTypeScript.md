@@ -1,6 +1,6 @@
-# D-006 · 精简开放内核、TypeScript 主力语言与 M1–M4 止损重排
+# D-006 · 精简开放内核、TypeScript 主力语言与 M1–M6 止损重排
 
-**状态**：已批准生效 · 2026-12-17（取代 [D-001](D-001-GameLanguage.md)，修订 [D-004](D-004-ProceduralAuthoring.md)、[产品目标](../HaniyaEngine.md)、[架构](../Architecture.md) 与 [执行手册](../ImplementationPlan.md)）。
+**状态**：已批准生效 · 2026-12-17（最高优先级 ADR；取代 [D-001](D-001-GameLanguage.md)，修订 [D-003](D-003-ModernRendering.md)、[D-004](D-004-ProceduralAuthoring.md)、[产品目标](../HaniyaEngine.md)、[架构](../Architecture.md)、[路线图](../Roadmap.md) 与 [执行手册](../ImplementationPlan.md)；完整方案分析见 [TechnicalDesign.md](../TechnicalDesign.md)）。
 
 ## 1. 审计背景与代码事实
 
@@ -59,10 +59,10 @@
 - **可选扩展包（`Packages/`，不塞进核心、按需携带）**：3D/2D 刚体物理（如 Jolt Physics / Box2D）、骨骼蒙皮与动画混合、导航寻路（如 Recast）、高级 2D/3D 几何（Clipper2 / manifold / xatlas / FastNoise2）、通用 UI 控件库、粒子预设库、地形与植被系统。
 - **理性看待“AI 自己搓轮子”**：轻量 UI、特定玩法物理、定制 Shader、专属建筑/关卡生成应由 AI 基于开放原语自由编写并沉淀为包；**通用 3D 刚体堆叠/CCD/关节、复杂字体整形、纹理压缩、网格布尔与简化**应优先封装成熟开源库作为可选包，不让 AI 每个游戏从零重写。
 
-### A3 · 立即止损与路线重排（M1 → M4）
+### A3 · 立即止损与全周期路线重排（M1 → M6 + Post-1.0）
 
 - **立刻暂停 `P02` 大规模内置几何算子开发**，停止向 `Engine/GameAPI`（Lua）新增任何功能或绑定。`build-c4` 下预下载的 `manifold`、`Clipper2` 保持未接入；`meshoptimizer` 延后至 M3 构建优化再评估接入。
-- **冻结旧 v1**：`Engine/Scene.cpp`、`Engine/Script.cpp`、`Compatibility/V1`、raylib 旧路径与 5 个旧样例保持冻结、只作历史参考，**不再投入新功能开发**，也不强制 v2 迁就 v1 语义（v1 待 M3 稳定后统一清理）。
+- **冻结旧 v1**：`Engine/Scene.cpp`、`Engine/Script.cpp`、`Compatibility/V1`、raylib 旧路径与 5 个旧样例保持冻结、只作历史参考，**不再投入新功能开发**，也不强制 v2 迁就 v1 语义（v1 待 `M6` 统一清理）。
 - **明确技术边界（避免误判性能来源，同时覆盖“几何 + 渲染/光影”的构建期固化）**：
   - **静态生产前移（构建期实体化与烘焙）**：
     1. *几何与场景*：程序化建模、去重、自动实例化/静态合批、LOD/meshlet、碰撞预处理 → 转为与 `.glb` **完全同构**的原生二进制资产；
@@ -73,34 +73,37 @@
   1. **直观的代码手感**：TS API 面向 AI 保持简洁直觉（避免冗长的字符串键嵌套样板）；
   2. **双层风格化渲染自由**：既提供开箱即用的高颜值默认氛围（HDR + ACES/AgX + Bloom + 程序天空/IBL + 雾）和**可插拔风格化钩子**（几行 Slang 即可改写 `vertex` / `surface` / `light` / `sky` / `fog` / `effect`，并**自动继承**实例化、阴影、GPU 剔除、IBL、雾与 GPU ID 拾取，不像 Three.js `ShaderMaterial` 一写就全断），也保留完整的自定义顶点+片元、多 RT、深度采样、RenderPass 与 Compute 逃生舱；
   3. **程序化即普通模型（Procedural-as-Asset）**：所有生成器在构建与编辑器中都实体化为与导入 `.glb` **完全同构**的资产、节点与材质，共享同一套光照、IBL、阴影、雾与风格化着色，视觉自然融合；在编辑器中支持直接拖动、缩放、换材质、删除（记录为基于稳定 `MemberKey` 的非破坏覆盖，重跑代码不丢失），并支持**一键解绑/固化为普通静态资产（及导出 `.glb` 供外部精修）**。
-- **主线重排为 4 个垂直切片里程碑**（详见 [执行手册](../ImplementationPlan.md)）：
-  - **M1**：v2 端到端最小可玩闭环（TS 运行时 + `player` 接入 + 输入/音频/2D 原语 + 首个 C++ 扩展入口 + 第 1 个可独立打包运行的真实小游戏）。
-  - **M2**：Three.js 级底层自由度开放（打开 `Render/Renderer` 契约 + IBL/HDR + 少量核心几何原语 + 展示自定义顶点/片元 Shader、RT 离屏、深度描边与 Compute 的真实 3D 场景）。**到 M2 达成 Three.js 核心自由度。**
-  - **M3**：构建期前移与零开销发行（依赖图 + 静态生成器构建期求值与剥离 + 去重/实例化/LOD/meshlet + 二进制分块与独立发行 + E01/E02 对照 Three.js 实测）。**到 M3 兑现“自由度 + 远超性能”。**
-  - **M4**：可选扩展包生态与完整统一桌面编辑器。
+- **主线重排为 6 个垂直切片里程碑（从当前状态 `b893365` 直至 `v1.0` 完整引擎，详见 [Roadmap.md](../Roadmap.md) 与 [ImplementationPlan.md](../ImplementationPlan.md)）**：
+  - **M1 · 最小可玩闭环**：TS 运行时 + `player` 接入 + 输入/音频/2D 原语 + 首个 C++ 扩展入口 + 第 1 个可独立打包运行的真实迷你游戏。
+  - **M2 · Three.js 级底层自由度与风格化渲染**：双层开放渲染契约（风格化钩子 + 底层逃生舱）+ 高颜值默认氛围 + 程序纹理原语 + 最小核心几何原语 + 轻量热重载预览器。**到 M2 达成 Three.js 核心自由度。**
+  - **M3 · 构建期双烘焙与零开销发行**：依赖图 + `static` 生成器剥离 + 几何与程序化渲染/光影双烘焙（Shader-to-Texture / IBL / LUT / SPIR-V / `.glb` 导出）+ 二进制分块与独立发行 + E01/E02 对照 Three.js 实测。**到 M3 兑现“自由度 + 远超性能”。**
+  - **M4 · 可选扩展包生态（`Packages/`）**：物理（Jolt/Box2D）、骨骼动画、导航（Recast）、高级几何（Clipper2/manifold/xatlas/FastNoise2/地形/散布/2D 矢量）、UI 控件库、粒子、音频流送与存档助手。
+  - **M5 · 统一桌面编辑器与人机协作**：单一工作区、视口/Gizmo、层级/检查器、**程序化即普通模型**无缝拖动编辑（非破坏覆盖 + 按需提升 + 一键解绑/导出 `.glb`）、圈选审查与构建面板。
+  - **M6 · 生产打磨、跨平台发行与旧架构清理（v1.0）**：Windows/Linux 干净目标机验收、2D/3D 代表项目完结、Steam 发行流、性能与稳定性长测、正式移除旧 v1 / `Engine/GameAPI` Lua / raylib。
+  - **Post-1.0**：联机、FBX/USD、移动端、D3D12/Metal、WebGPU/WASM 导出、实时光追/高级 GI。
 
-### A4 · 完整人工编辑器后置至 M4
+### A4 · 完整人工编辑器后置至 M5
 
-- M1–M3 期间**优先保证 AI 无窗口闭环**（`describe`、运行、截帧、GPU ID 拾取、来源追踪、回放与校验）以及**轻量实时预览窗口/最小只读观察**。
-- 完整的统一桌面停靠编辑器（层级、检查器、Gizmo、资产浏览器、参数面板、圈选工作流）保留设计（见 [编辑器规范](../EditorDesign.md)），但**正式重制后置到 M4**，不阻塞 M1–M3。
+- `M1`–`M4` 期间**优先保证 AI 无窗口闭环**（`describe`、运行、截帧、GPU ID 拾取、来源追踪、回放与校验）以及**轻量实时预览窗口 / 最小只读观察**（M2-F 交付）。
+- 完整的统一桌面停靠编辑器（层级、检查器、Gizmo、资产浏览器、参数面板、圈选工作流）保留设计（见 [编辑器规范](../EditorDesign.md)），在 **`M5`** 正式重制，不阻塞 `M1`–`M4`。
 
 ## 4. 既有资产去留
 
 | 模块/资产 | 决定 | 说明 |
 | --- | --- | --- |
-| `Engine/Base`、`Platform`、`Gpu`、`World`、`Text`、`Assets`、`Import`、`Content`、`Schema` | **保留** | 零 Lua 依赖，约 1.8 万行，直接作为 v2 底座 |
+| `Engine/Base`、`Platform`、`Gpu`、`World`、`Text`、`Assets`、`Import`、`Content`、`Schema` | **保留** | 共 11,979 行零 Lua 依赖（含下方 `Render`/`Renderer`/`Systems` 共 17,686 行零 Lua 底座），直接复用 |
 | `Authoring` | **保留（按需演进）** | 身份、覆盖、事务与来源规则继续有效 |
 | `Engine/Render`、`Engine/Renderer` | **保留内核、打开契约** | M2 重点重构 `MeshData`/`TextureData`/`MaterialData`/`Renderer` 开放边界 |
 | `Engine/Systems` | **精简保留** | 仅保留基础原语，复杂领域能力逐步下沉为 `Packages/` |
 | `Engine/GameAPI`（Lua 5.4）与 `Samples/Games/*.lua` | **冻结/待替换** | 不再新增功能；M1 TS 运行时验收通过后迁出或清理 |
-| 旧 v1 根目录文件、`Compatibility/V1`、raylib 旧路径、旧 5 样例 | **冻结** | 不再同步双轨演进；M3 后在清理阶段移除 |
+| 旧 v1 根目录文件、`Compatibility/V1`、raylib 旧路径、旧 5 样例 | **冻结** | 不再同步双轨演进；`M6` 统一清理 |
 | 阶段 G（G05-F 异机硬件复测） | **独立搁置** | v2 直接以 Vulkan 1.3 为主力开发与验证目标；OpenGL 兼容后端不拖累 M2 开放契约 |
 
-## 5. 防跑偏红线（Hard Guardrails）
+## 5. 核心架构红线（完整 10 条执行红线与自我纠偏协议见 [AGENTS.md](../../AGENTS.md)）
 
-所有后续 Agent 在编写代码前必须核对以下 7 条；任一条被触发即停止并先修正范围：
+以下 7 条为本 ADR 锁定的架构红线（与 [AGENTS.md](../../AGENTS.md) 中的 10 条执行红线一致并受其强制执行）：
 
-1. **垂直切片门禁**：当前里程碑（M1/M2/M3）的**真实可玩/可运行退出样例**未通过端到端验收前，禁止提前启动下一里程碑或横向扩展与该样例无关的特性。
+1. **垂直切片门禁**：当前里程碑（M1–M6）的**真实可玩/可运行退出样例**未通过端到端验收前，禁止提前启动下一里程碑或横向扩展与该样例无关的特性。
 2. **单一脚本语言**：v2 正式新项目只支持 TypeScript；禁止向 `Engine/GameAPI`（Lua）追加新算子/新绑定，禁止引入第二套脚本语言或重型多语言 IDL 框架。
 3. **禁止封闭大字典**：禁止在 M2 之前重启 P02 的批量内置几何算子开发；M2 仅放最小必要核心原语，复杂建模/物理/动画/UI 必须作为项目代码或 `Packages/` 可选包实现。
 4. **禁止无目标刷榜**：禁止在未服务于当前里程碑验收的前提下新增 `build-*` 跑分目录或反复微调 960×540 离线微基准。

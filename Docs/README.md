@@ -1,0 +1,56 @@
+# HaniyaEngine 文档总索引
+
+> **单一真相源（Single Source of Truth）**：本仓库精简并锁定了文档结构。每份文档只负责单一职责；若任意两份文档表述冲突，**严格按下方权威层级由高到低裁决**。
+
+## 1. 权威层级与文档地图
+
+| 层级 | 文档 | 状态 | 唯一职责 |
+| :---: | --- | :---: | --- |
+| **1** | [AGENTS.md](../AGENTS.md) | 现行（强制） | AI Agent 启动协议、10 条不可逾越红线、自我纠偏机制、代码纪律与 Git 推送细则 |
+| **2** | [D-006 · 精简开放内核与 TypeScript](Decisions/D-006-OpenCoreAndTypeScript.md) | 现行（最高 ADR） | 2026-12-17 方向纠偏审计、四项正式决定、既有资产去留与防跑偏红线 |
+| **3** | [HaniyaEngine.md](HaniyaEngine.md) | 现行 | 产品定位、北极星、四层架构、冲突裁决优先级、内核/包/项目/延后边界与成熟度评级 |
+| **4** | [TechnicalDesign.md](TechnicalDesign.md) | 现行 | 六大核心工程方案的深度分析与取舍（语言/运行时、C++ 扩展与包、TS 直观 API、双层开放渲染、构建期双烘焙、程序化即普通模型） |
+| **5** | [Roadmap.md](Roadmap.md) | 现行 | 从当前基线（`M0`）到 `v1.0` 完整引擎（`M1`–`M6`）及 `Post-1.0` 的全周期演进路线与能力矩阵 |
+| **6** | [ImplementationPlan.md](ImplementationPlan.md) | 现行 | 可执行的 `M1`–`M6` 任务拆解、代码落点、验收标准、禁止事项、旧编号映射与证据模板 |
+| **7** | [Architecture.md](Architecture.md) | 现行（A2.0） | 长期模块依赖方向、身份/空间/事务/ECS/渲染/构建/观察不变量（`A01`–`A16`） |
+| **8** | [HANDOFF.md](HANDOFF.md) · [Progress.md](Progress.md) | 动态更新 | `HANDOFF.md` 是跨会话交接接力棒（下一步第一条动作）；`Progress.md` 是经实测核验的客观进度台账 |
+
+### 专题指南与规范（服从上表）
+
+| 文档 | 对应阶段 | 说明 |
+| --- | --- | --- |
+| [GameDevelopment.md](GameDevelopment.md) | M1–M2 目标 | TypeScript + C++20 扩展 + Slang 编程模型与项目结构（含当前实际可运行路径的诚实说明） |
+| [Assets.md](Assets.md) | 现行 + M3–M4 | C02 `contentc` 规范化导入现状，以及程序化与 `.glb` 同构资产流程 |
+| [Build.md](Build.md) | M3 目标 | 依赖图、增量缓存、几何与程序化渲染/光影双烘焙、二进制分块与发行验收 |
+| [EditorDesign.md](EditorDesign.md) | **M5 后置** | 统一桌面工作区与“程序化即普通模型”交互规范（M1–M4 不抢跑） |
+| [AgentFeedback.md](AgentFeedback.md) | 现行/M5 | AI 无窗口感知与协作闭环（旧 v1 `feedback`/`inbox` 已冻结） |
+| [ThirdParty.md](../ThirdParty.md) | 现行台账 | 当前仓库实际固定版本与 SHA-256 的第三方依赖与许可证 |
+
+### 架构决策记录（`Docs/Decisions/`，不可变历史 + 状态头）
+
+- [D-001](Decisions/D-001-GameLanguage.md) · Lua 5.4（**已取代**，见 D-006）
+- [D-002](Decisions/D-002-RenderBackend.md) · 保留 raylib（**已取代**，见 D-003）
+- [D-003](Decisions/D-003-ModernRendering.md) · Vulkan 1.3+ 主力 + SDL3 + Slang（**现行，开放契约部分由 D-006 修订**）
+- [D-004](Decisions/D-004-ProceduralAuthoring.md) · 程序化创作与构建优化（**现行，语言/标准库归属/双烘焙由 D-006 修订**）
+- [D-005](Decisions/D-005-Text.md) · FreeType + HarfBuzz SDF 文字（**现行**）
+- [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) · 精简开放内核、TypeScript 与 M1–M6 重排（**现行，最高 ADR**）
+
+### 实现契约（`Docs/Contracts/`）
+
+仅描述**当前仓库已实现代码**的接口与测试，不代表最终目标设计：
+- **保留底座（现行）**：`Base.md`、`Schema.md`、`Identity.md`、`Hierarchy.md`、`Generation.md`、`Overrides.md`、`Session.md`、`Journal.md`、`World.md`、`Schedule.md`、`Systems.md`、`Replay.md`、`Assets.md`、`Dependencies.md`、`Gpu.md`、`Frame.md`、`Text.md`、`RenderBenchmark.md`。
+- **将在 M2 打开契约**：`Render.md`、`Renderer.md`。
+- **已冻结（历史/待替换）**：`GameAPI.md`（R05 Lua）、`Pipeline.md`（R08 raylib）、`V1.md`（含旧 v1 快捷命令参考）、`V1Game.md`、`Baseline.md`、`Migration.md`。
+
+## 2. 按角色推荐阅读顺序
+
+- **AI Agent 接手开发**：只需先读 `AGENTS.md` → `HANDOFF.md` → `ImplementationPlan.md`（仅当前里程碑节）→ `D-006`，再直接看对应源码。
+- **人类开发者/贡献者**：`README.md` → `HaniyaEngine.md` → `TechnicalDesign.md` → `Roadmap.md` → `ThirdParty.md`。
+- **外部复用与授权**：核心源码始终为 MIT；任何新引入的第三方库或开源模块片段须在 [ThirdParty.md](../ThirdParty.md) 登记版本、SHA-256、许可证与分发范围，且类型不得泄漏进公开头。
+
+## 3. 已清理的过期文档（保留于 Git 历史）
+
+2026-12-17 清理了三份导致冲突或范围膨胀的文档（如需追溯可查提交 `b561146` 之前的 Git 历史）：
+- `Docs/Need.md`：早期未分优先级的全量愿景，已由 `HaniyaEngine.md` 与 `D-006` 替代。
+- `Docs/StageG.md`：旧 `506cf3b` 阶段 G 微计划，实测事实已保留在 `Contracts/RenderBenchmark.md` 与 `Progress.md`。
+- `Docs/Development.md`：与 `AGENTS.md`、`Docs/README.md`、`TechnicalDesign.md` 重复的短指南。

@@ -1,6 +1,6 @@
 # HaniyaEngine 引擎架构
 
-**设计基线 A1.1 · 2026-12-17 依据 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 修订 · 目标架构，尚未整体实现**
+**设计基线 A2.0 · 2026-12-17 依据 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 与 [TechnicalDesign.md](TechnicalDesign.md) 修订 · 长期架构不变量**
 
 [执行顺序与验收](ImplementationPlan.md) · [产品目标](HaniyaEngine.md) · [已交付能力](Progress.md) · [当前用法](../README.md)
 
@@ -74,8 +74,8 @@
 | `Content` | Schema | CPU 资源描述、运行清单、资源引用与校验。无源格式解析 |
 | `Authoring` | Schema、Content | 作者文档、层级、引用、覆盖、版本、迁移和编辑事务 |
 | `World` | Schema、Content | 句柄、组件存储、变换、查询、命令缓冲、事件和调度 |
-| `GameAPI` | World、Content | 游戏模块接口、批量数据写入与受控宿主能力 |
-| `Systems` | World、GameAPI | 可选物理、动画、导航、UI、网络和存档系统。各自单独启用 |
+| `Script`（取代旧 `GameAPI`） | World、Content、Render | v2 TypeScript 宿主、`.d.ts` 元数据、批量 TypedArray 读写与 C++ 扩展注册 ABI（旧 Lua `GameAPI` 已冻结） |
+| `Packages` / `Extensions` | 核心公开 C/C++ ABI | 可选领域扩展包（物理/动画/导航/高级几何/UI 等）与项目级 C++ 原生扩展，按需启用，构建期专用包不进玩家包 |
 | `Runtime` | World、Content、GameAPI | 场景装载、生命周期、时间步、资源驻留与输出快照 |
 | `Cook` | Authoring、Content、GameAPI | 导入、受控生成、依赖图、缓存、转换、发布及调试映射 |
 | `Presentation` | Content、Runtime | 渲染提取结果的消费、窗口、GPU、音频设备。设备类型不出模块私有头 |
@@ -83,7 +83,7 @@
 | `Operations` | Authoring、Cook、Runtime、Observation | 工程查询、修改、构建、验证与提案的共用服务 |
 
 - **宿主装配**。应用入口创建具体脚本 VM、服务与系统，通过显式参数注入。实现依赖接口，公共模块不反向包含实现。`Systems` 不能互相任意调用，跨系统经组件、命令或事件。`Cook` 只做构建期调用，生成器需要的写入器由宿主提供。
-- **播放器**只装配 Runtime、所需系统、选定语言和表现后端。v2 玩家包禁止链接 Authoring、Cook、编辑器、AI 客户端及原始模型导入器。v1 兼容启动器单列，过渡期记录实际链接范围。构建顺序依赖 `assetpack` 与链接进游戏要分开审计。
+- **播放器**只装配 Runtime、所需系统、选定 JS 运行时（如项目存在动态脚本）、项目引用的运行时 `Packages/` 与表现后端。v2 玩家包禁止链接 `Authoring`、`Cook`、编辑器、AI 客户端、Slang 编译器、TS 转译器、构建期专用包及原始模型导入器。v1 兼容启动器已冻结，将在 `M6` 清理。
 - **工具**。内容构建器不需要窗口。CLI 默认无窗口，在像素断言或截图时按需装配图形上下文。编辑器增加布局与交互。保留统一 `haniya` 命令入口，允许把桌面前端拆成可选可执行文件。无窗口、无图形依赖、无网络分别测试。
 - **头文件**。底层不得在公开类型里泄露 `nlohmann::json`、JS 运行时（或历史 Lua VM）、raylib、Vulkan、SDL 或 ImGui 句柄。JSON 编解码器、脚本适配器与平台实现放在边界。CMake 禁止底层通过仓库根目录悄悄引用上层私有头。旧依赖用逐项清单过渡，只允许减少。
 
@@ -351,12 +351,9 @@ fixedUpdate(world, dt):
 - RHI 按现代显式 API 设计：无绑定资源、多队列、时间线同步、子分配显存、多线程录制、传输队列异步上传。Vulkan 1.3 为基线，1.4 与 Roadmap 特性按能力检测启用。
 - OpenGL 只实现上层渲染器接口、消费同一个 `Frame`，由 `HANIYA_RENDER_OPENGL` 显式开启，默认构建不含它。现代管线的能力不以它为下限。
 - D3D12、原生 Metal 4 与 WebGPU 按 D-003 的触发条件另行评估。
-- **开放渲染契约（2026-12-17 依据 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 修订，M2 落地）**：着色器与计算统一用 Slang。保留默认 PBR 材质与 `shade(Surface)` 便捷入口，但**禁止**把渲染能力锁死在固定顶点属性、`float[4]` 参数或黑盒 RenderGraph 内。内核必须开放：
-  - 自定义顶点属性与网格/缓冲局部动态更新；
-  - 多像素格式纹理（`RGBA8/R8/RG8/RGBA16F/RGBA32F/R32F`）、Cubemap/2D Array 与 RenderTarget；
-  - 完整 PBR 贴图槽，以及自定义 **顶点 + 片元** Slang Shader、命名 uniform block、任意自定义纹理/采样器与 SSBO 绑定、混合/深度/剔除状态控制；
-  - 轻量声明式自定义 RenderPass（含深度/颜色读取）、多 RenderTarget 与 **Compute Pass**，由渲染图自动插入屏障；
-  - 默认管线补齐 HDR、基础色调映射与 IBL 环境光。
+- **双层开放渲染契约（2026-12-17 依据 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 与 [TechnicalDesign.md §4](TechnicalDesign.md) 修订，M2 落地）**：着色器与计算统一用 Slang。保留开箱即用的高颜值默认氛围（HDR、AgX/ACES 色调映射、可控 Bloom、雾与程序天空/IBL），提供两层着色入口：
+  1. **高层可插拔风格化钩子**：`vertex` / `surface` / `light` / `sky` / `fog` / `effect`，默认**自动继承**实例化、阴影、GPU 剔除（含 `vertex` 钩子的 `displacementBounds` 扩张）、IBL、雾与 GPU ID 拾取；
+  2. **底层完全逃生舱**：自定义 `VertexLayout` 顶点属性与局部动态更新；多像素格式纹理（`RGBA8/R8/RG8/RGBA16F/RGBA32F/R16F/R32F/D32F`）、Cubemap/2D Array、RenderTarget 与 StorageTexture；通用 `GpuBuffer`；完整 PBR 贴图槽与完整 **顶点 + 片元** Shader、命名 uniform block、任意自定义纹理/采样器与 SSBO 绑定、混合/深度/剔除状态控制；轻量声明式 `GraphicsPass` / `ComputePass`（含深度/颜色读取与可调分辨率），由渲染图自动插入屏障。
 - **游戏接口与后端关系**：现代开放契约以 Vulkan 1.3+ 为基准设计；OpenGL 兼容后端对不支持的高级特性明确报错，不以 GL 3.3 下限阉割 Vulkan 契约。
 
 **提取**。模拟结束只输出当前可见性需要的数据。每个视图拿到不可变的相机、投影、时间步、视口、层、对象边界、资源版本、绘制项与命中表。渲染器不回读可变 World。编辑器相机和游戏相机分开，画框内可切换到真实游戏视图。维护世界、逻辑画布、目标纹理和窗口 DPI 的可逆坐标映射。
@@ -440,9 +437,9 @@ fixedUpdate(world, dt):
 任务包默认留在本机，无须绑定具体模型或在线服务。权限按读取、执行可信代码、修改候选、保存、导出、外发分别控制。旧版 feedback / inbox 只作为 v1 适配保留，新的圈选与来源定位在 T02、T05 基于观察服务重做。圈选描述“看这里”，不得视为批准写入或发送工程。
 
 <a id="a15"></a>
-## A15 · 单一编辑器工作区（M4 后置）
+## A15 · 单一编辑器工作区（M5 后置）
 
-> 按 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md)，M1–M3 期间仅提供 AI 无窗口闭环与轻量实时预览/只读观察；下述完整停靠式桌面工作区延后至 **M4** 正式重制。
+> 按 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md)，`M1`–`M4` 期间仅提供 AI 无窗口闭环与轻量实时预览/只读观察；下述完整停靠式桌面工作区延后至 **`M5`** 正式重制，并实现与 `.glb` 同构的无缝拖动编辑。
 
 编辑器只持有布局、视图相机、选择、临时输入和工具状态。工程服务持有作者快照、未保存修改与历史。试玩世界和后台验证世界各自独立。服务把变化按 ID 和版本通知面板。关闭面板不能终止工程任务或清除历史。
 
@@ -477,4 +474,4 @@ fixedUpdate(world, dt):
 - [Luau 类型系统](https://luau.org/types/)提供渐进类型与诊断的对照。具体绑定、兼容性、内存与迭代成本以项目试验决定。
 - [meshoptimizer](https://meshoptimizer.org/) 的顶点缓存优化与网格简化可作为构建期对照。评估时检查材质缝、形变、拾取映射和误差。
 
-优先评估可独立复用的 Godot 模块和成熟库。按[开发指南](Development.md)核对源文件、嵌套依赖、版权、升级责任、修改和发行范围。实际引入后更新[第三方清单](../ThirdParty.md)、安装规则和验证。引擎自有代码保持 MIT。
+优先评估可独立复用的 Godot 模块和成熟库。按 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 与 [Docs/README.md](README.md) 核对源文件、嵌套依赖、版权、升级责任、修改和发行范围。实际引入后更新[第三方清单](../ThirdParty.md)、安装规则和验证。引擎自有代码保持 MIT。

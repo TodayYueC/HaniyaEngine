@@ -1,5 +1,7 @@
 # 资产支持范围与生产流程
 
+> **2026-12-17 说明（[D-006](Decisions/D-006-OpenCoreAndTypeScript.md)）**：C02 `contentc` 与 `Engine/Import`、`Engine/Content` 为保留底座；下方旧 v1（`0.1 开发预览`）表**已冻结**。按“**程序化即普通模型**”原则，v2 导入的 `.glb` 与 TS 生成器产物在 `M2`/`M3` 实体化为完全同构的资产，共享同一套光影与风格化着色，并支持在 `M3-D` 将静态生成资产导出为标准 `.glb`。
+
 ## 阶段 4 · 无设备规范化导入
 
 在开启 Tools 的非基础构建中执行以下命令。工具只读源目录，每次输出一个 JSON 文档，出错时返回非零退出码和结构化的 code、path、message。
@@ -29,7 +31,7 @@ build-c4/Release/contentc.exe Samples Sounds/spark.wav
 | OBJ | 静态几何，重新计算面法线。`mtllib` 和 `usemtl` 会报错。模型按盒体尺寸适配，不能保证原始比例 | [Obj.cpp](../Engine/Obj.cpp) · [测试](../Tests/ObjTests.cpp) |
 | PCM WAV、MP3、Ogg Vorbis、FLAC | 事件短音效。单声道或立体声，8–192 kHz，最多 10 秒、8 MiB，混音为 48 kHz 立体声。未提供音乐流送和空间音频 | [Mixer.cpp](../Audio/Mixer.cpp) · [测试](../Tests/Audio.py) |
 
-模型只能绑定到 `box`，原始尺寸可查 `sourceSize`。碰撞仍由简化形状决定。当前资产引用以场景目录为边界，使用正斜线相对路径。应用内缓存不能恢复被覆盖的源文件。文本 glTF 的嵌套外部缓冲区已做[一次 Windows 专项实验](ImplementationPlan.md#baseline)，仍需持久回归用例和跨平台复验。
+模型只能绑定到 `box`，原始尺寸可查 `sourceSize`。碰撞仍由简化形状决定。当前资产引用以场景目录为边界，使用正斜线相对路径。应用内缓存不能恢复被覆盖的源文件。文本 glTF 的嵌套外部缓冲区已做过一次 Windows 专项实验，详见历史回归记录。
 
 ## 目标流程
 

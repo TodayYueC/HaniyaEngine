@@ -1,4 +1,6 @@
-# R06 · 网格、材质、灯光与实例
+# R06 · 网格、材质、灯光与实例（`M2` 将扩展为开放契约）
+
+> **2026-12-17 说明**：本页描述当前 `M0` 代码中的封闭描述层（固定 5 顶点属性、`RGBA8/R8`、2 张贴图、`float[4]` 参数）。按 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md) 与 [TechnicalDesign.md §4](../TechnicalDesign.md)，`M2-A`/`M2-B` 将其扩展为灵活 `VertexLayout`、局部更新、多格式纹理/RT、通用 `GpuBuffer` 与完整 PBR/自定义着色契约。
 
 位于 `haniya_render`，头文件为 `Resources.hpp` 和 `Components.hpp`，只链接 [World](World.md)，属于基础构建，不含图形后端。生成网格、导入模型和脚本创建的资源都使用同一套描述和校验。约定来自 [A11](../Architecture.md#a11)。
 

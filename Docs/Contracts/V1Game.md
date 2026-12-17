@@ -1,4 +1,6 @@
-# R04 · v1 示例模块
+# R04 · v1 示例模块（已冻结）
+
+> **已冻结（2026-12-17，见 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)）**：本模块仅作历史兼容对照，不再新增功能，将在 `M6-D` 清理。
 
 `Compatibility/V1/Game.cpp` 编为 `haniya_v1game`，链接旧核心（只用于读取 v1 场景、展平层级和运行旧 Lua 脚本）和 `haniya_systems`。默认玩家、收集目标、胜负判定、固定 HUD 和触发音效全部以普通游戏系统的形式写在这里，引擎的 World、调度器和 Systems 不认识其中任何一个名字。旧 `Simulation`、`Objectives` 与播放器、编辑器仍是独立可跑的基线，切换默认实现留到阶段 7。
 

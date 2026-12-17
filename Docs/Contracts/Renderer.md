@@ -1,4 +1,6 @@
-# G03 · 渲染器
+# G03 · 渲染器（`M2` 将打开对外契约）
+
+> **2026-12-17 说明**：本页描述当前 `M0` 代码中的 G03 渲染器内核（保留 GPU 剔除、分簇光照、级联阴影与 ID 拾取）。按 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md) 与 [TechnicalDesign.md §4](../TechnicalDesign.md)，`M2-B`/`M2-C` 将打破当前仅暴露 `shade(Surface)` / `effect(float2)` 的封闭接口，开放双层着色（风格化钩子 + 底层逃生舱）、轻量 RenderPass/Compute 与高颜值默认氛围底座。
 
 依据 [D-003](../Decisions/D-003-ModernRendering.md)。`haniya_renderer` 用 `haniya_gpu` 绘制 `render::Frame`（[Frame 契约](Frame.md)），取代 R08 的 raylib `FrameRenderer`。[R08 契约](Pipeline.md)规定的内容都由它继承：
 

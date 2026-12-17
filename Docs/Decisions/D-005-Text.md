@@ -1,6 +1,6 @@
 # D-005 · 文字
 
-状态：已采纳（2026-12-16）。关联：[D-003](D-003-ModernRendering.md)、[执行手册 G03](../ImplementationPlan.md)、[渲染器](../Contracts/Renderer.md)。
+状态：已采纳（2026-12-16；2026-12-17 备注：下文未实现项由原 `P04` 归入 `M4` 可选包/扩展，见 [D-006](D-006-OpenCoreAndTypeScript.md)）。关联：[D-003](D-003-ModernRendering.md)、[渲染器](../Contracts/Renderer.md)。
 
 ## 背景
 

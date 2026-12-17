@@ -4,12 +4,26 @@
 
 ## 重构起点与本地验证
 
+- **全仓库文档重构与防跑偏机制落地（文档，2026-12-17）**。按用户确认的 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 与“Three.js 式 AI 创作 + 构建期几何/渲染双烘焙 + `.glb` 零割裂融合”北极星，完成文档全面重组：新建 [Docs/README.md](README.md)（权威层级）、[TechnicalDesign.md](TechnicalDesign.md)（六大核心方案深度分析）；删除 3 份过期/易致跑偏文档（`Need.md`、`StageG.md`、`Development.md`，保留于 Git 历史）；重写 [AGENTS.md](../AGENTS.md)（10 条硬红线 + 四阶段自我纠偏协议）、[HaniyaEngine.md](HaniyaEngine.md)、[Roadmap.md](Roadmap.md)（`M0 → M6/v1.0 → Post-1.0`）、[ImplementationPlan.md](ImplementationPlan.md)、[HANDOFF.md](HANDOFF.md) 与 [README.md](../README.md)；为冻结与待升级契约补齐状态头。仅改文档，未改代码、未重跑构建。
+
+### 当前诚实成熟度台账（`M0` 基线 `b893365`，按 [HaniyaEngine.md §06](HaniyaEngine.md) 评级）
+
+| 能力域 | 实际等级 | 真实证据与缺口 |
+| --- | :---: | --- |
+| `Engine/{Base,Schema,World,Platform,Gpu,Text,Assets,Import,Content}` | **基础实现** | 零 Lua 依赖底座（11,979 行），契约测试已通过；尚未端到端接进 v2 独立游戏 |
+| `Engine/{Render,Renderer}` | **基础实现（契约封闭）** | 4,954 行，具备 Vulkan GPU 剔除/分簇光照/级联阴影/ID 拾取内核；但对外写死顶点属性、`RGBA8/R8`、`float[4]` 参数与 `shade(Surface)`，待 `M2` 开放 |
+| v2 TypeScript 运行时与 `.d.ts` | **未开始** | 待 `M1-A`/`M1-B`；原 `Engine/GameAPI`（Lua，3,914 行）仅接 `ModuleCommand.cpp`，已冻结 |
+| 项目级 C++ 原生扩展与 `Packages/` | **未开始** | 扩展入口待 `M1-D`，包生态待 `M4` |
+| v2 `player` 运行、键鼠/音频/2D 原语 | **未开始** | `player` 当前仅跑旧 v1；待 `M1-C` |
+| 构建期双烘焙（几何 + Shader-to-Texture/IBL/LUT）与 v2 发行包 | **未开始** | 待 `M3` |
+| 统一桌面编辑器（含与 `.glb` 同构拖动） | **未开始（`M5` 后置）** | 旧 v1 编辑器已冻结 |
+| 旧 v1 单场景路径（5 样例 + `Export.py`） | **🔒 已冻结参考** | 仅作历史回归对照，**不得计入 v2 可用进度**，待 `M6-D` 清理 |
+
 - **方向纠偏（文档，2026-12-17，[D-006](Decisions/D-006-OpenCoreAndTypeScript.md)）**。基于 `b893365` 源码审计（`Engine/` 共 24,475 行；`Engine/GameAPI` Lua 绑定 3,914 行且仅接入 `Apps/ModuleCommand.cpp`，未接入 `player` 或编辑器；`Samples/Games/*.lua` 共 247 行；`Render`/`Renderer` 契约封闭；本地 26 个 `build-g6/g7*` 跑分目录但尚无 v2 可玩游戏），正式确认四项纠偏决定：
   1. v2 唯一主力语言改为 **TypeScript**（构建期执行 + 轻量嵌入式 JS 运行时）+ **C++20 项目级原生扩展** + **Slang**，取代 [D-001](Decisions/D-001-GameLanguage.md) 并冻结 Lua；不维护多套正式脚本 API。
   2. 架构收束为**精简开放内核 + `Packages/` 可选扩展包**，修订 [D-004](Decisions/D-004-ProceduralAuthoring.md)。
-  3. **暂停 P02 批量内置几何算子，冻结旧 v1**，执行手册重排为 **M1（最小可玩闭环）→ M2（Three.js 级开放渲染）→ M3（构建期前移与零开销发行）→ M4（扩展包与统一编辑器）**。
-  4. 完整人工桌面编辑器后置至 M4；M1–M3 聚焦 AI 无窗口闭环与轻量实时预览。
-  - **注意**：本条仅更新文档，TypeScript 运行时、开放渲染契约与 v2 播放器均尚未实现。
+  3. **暂停 P02 批量内置几何算子，冻结旧 v1**，执行手册重排为 **`M1`–`M6` + `Post-1.0`**。
+  4. 完整人工桌面编辑器后置至 **`M5`**；`M1`–`M4` 聚焦 AI 无窗口闭环与轻量实时预览。
 
 - **4.2 · P01 Milestone 1（`b893365`，已沉淀内容图底座，Lua 绑定随后冻结）**。补齐 `render::MeshData::tangents`、`ContourSet`、`FileReader` 文件审计、`Request` 时钟/运行态/tick 审计、按槽位与 recipe 缓存去重、`deriveAssetId`、`Services::registerOperators`/`readFile`、Lua `api.operator`/`api.gen` 链式构造与 64 位种子（`ContentBindings.cpp` 新增 1,499 行）。`Engine/Content` 与 `Engine/Render` 改动保留；`Engine/GameAPI` 的 Lua 绑定自 D-006 起冻结，不再继续扩展或补充 Lua 版 P02。此前交接记录 `build-c4` 54/54、`build-vk` 76/76，本次文档修订未重跑构建。
 
@@ -22,7 +36,7 @@
 - **阶段 4 · C02**。按计划独立推进无设备导入，保留 G05-F 异机验收。统一内容输出、PNG、静态层级 glTF/GLB、WAV 和 [contentc](Assets.md) 已落地。Windows Release 双关 build-c4 53/53，安装后 NoOpenGL 检查 3 个程序、44 个映射。测试覆盖 21 个仓库样例、外部依赖与错误定位、严格模式、共享网格与镜像层级、导入和程序化构造逐字段比较。
 
 - **阶段 G · 仍待异机验收**。截至 `11d003c`，Windows UHD 770 和 RTX 4070 SUPER 共 130,734 帧、24 轮全功能预算通过。分离法线流后 UHD 的 S2 全功能 GPU P50 从 18.34 降至 15.26 ms。RTX 共同画质 12 个采样点颜色、ID、来源零错配。见[最终测量和硬件复现](Contracts/RenderBenchmark.md)。
-- **退出与回退**。[固定巡游](StageG.md)完成改灯、站名修改、Slang 第 2 行错误定位、保留最后有效画面、修复、保存、重开与独立包回放。Windows 两套独立 Valley 包按 GL → Vulkan → GL 均在第 293 tick 获胜。Windows 77/77、73/73，[Native 12/12](https://github.com/TodayYueC/HaniyaEngine/actions/runs/49787922795)，其中 Ubuntu llvmpipe 已运行独立包。Intel GL、AMD S2 复选和原生 Linux 硬件仍未证实，保留现有默认值。
+- **退出与回退**。阶段 G 固定巡游（原 `StageG.md` 已归档至 Git 历史）完成改灯、站名修改、Slang 第 2 行错误定位、保留最后有效画面、修复、保存、重开与独立包回放。Windows 两套独立 Valley 包按 GL → Vulkan → GL 均在第 293 tick 获胜。Windows 77/77、73/73，[Native 12/12](https://github.com/TodayYueC/HaniyaEngine/actions/runs/49787922795)，其中 Ubuntu llvmpipe 已运行独立包。Intel GL、AMD S2 复选和原生 Linux 硬件仍未证实，保留现有默认值。
 
 - **P6 · Windows UHD 770**。按需读取阴影级联，缩小默认上传环，四场景 17,430 帧、12 轮全部通过预算。S1 GPU P99 从约 30.7 降到 11.6 ms，S2 设备本地峰值从 460.05 降到 444.05 MiB。修正 GL 的透明混合、不透明写入及背景量化，RTX 共同子集 S2 起点仍有 91 个拾取 ID 不同。详见[数据和复现](Contracts/RenderBenchmark.md)。Intel GL、AMD 的 S2 同画质复选、原生 Linux 硬件与完整退出演示仍缺证据，G05-F 暂不切换。
 
@@ -32,7 +46,7 @@
 
 - **P6 S2 追加实验**：无顶点色时每顶点 48 → 32 字节，保留全部位置、法线和 UV 精度。`build-gp6-compact` 全功能交替测量，两设备起点图与优化前一致，本地堆各减少 27,812,192 字节。`build-gp6-compact-repeat` 用 `Tools/RenderPairs.py ... --adapter 0 --scenes 2 --repeats 6` 追加两组轮换。AMD 的 GL / Vulkan 增量 CPU 中位数 3.23 / 1.23 ms，GPU 8.40 / 9.91 ms。跨后端起点仍不完全相同，GPU 仍落后，不通过 G05-F。下一步分离顶点与片元成本并复查深度、纹理采样和混合差异。
 
-按[架构 A1](Architecture.md)与[执行手册 P1](ImplementationPlan.md)推进。阶段 1、阶段 2、阶段 3 已完成。2026-12-16 起按 [D-003](Decisions/D-003-ModernRendering.md) 插入[阶段 G](StageG.md)。G05 为非默认候选，暂不切换默认。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
+按旧架构 A1 与执行手册 P1 推进的历史记录：阶段 1、阶段 2、阶段 3 已完成。2026-12-16 起按 [D-003](Decisions/D-003-ModernRendering.md) 插入阶段 G（原 `StageG.md` 已于 2026-12-17 归档至 Git 历史）。G05 为非默认候选，暂不切换默认。阶段 4 的 C01 已完成，C02 暂停，半成品存在 git stash 中，在 G05 之后恢复。
 
 - **G05 候选进行中，默认切换未通过**。Windows Release，`build-ga-vk` Vulkan Player + 工具 70/70，`build-gc-vk` 另开 Vulkan 编辑器和模块命令 73/73，`build-gd6-dual` 旧桌面双后端 71/71。测试名不同，详见各目录 inventory.json 及 results.xml，不能按总数宣称功能相同。Vulkan 两组已启用 1.4.370 校验和同步校验。共享 v1 模拟、输入带、CPU 适配、独立游戏 HUD；Vulkan 离屏按 FrameKey 异步取颜色、ID、深度，过期拒绝。编辑器用 SDL3 + ImGui Vulkan，游戏拾取不含 UI；支持会话、试玩、截图和反馈。变换手柄、父子层级拖动和撤销复用原 Studio 测试。仍需同画质复选、完整交互及退出演练。
   - [模块观察与兼容构建](Contracts/Dependencies.md)。`ModuleCommand` 在同一进程定位 Street 信号和 Transit 车站/列车，错误 Slang 保留旧图，修复只影响目标像素，ID 和深度不变。`build-gd-sdlgl` 不用 Vulkan、raylib、GLFW，59/59，两个 SDL Player 共用输入、HUD、回放和音频。GL 兼容能力不含 Slang 转译、阴影或 PBR；不可据此替代同画质对照。`build-gd2-tools` 双关 51/51。回退点 `a5a78d7`。
@@ -181,7 +195,7 @@
 
 - **F01 已通过 Windows 工作区验证** [基线脚本](../Tests/Baseline.py)与[复测契约](Contracts/Baseline.md)已交付。图形 ON 连跑两次，五个样例行为一致，两次完整 CTest 和 Valley 解包通关通过。将预期速度改为 221 时准确报告 Glide.speed61 实际为 220 并返回失败。报告位于本地 build-doc-audit/base1.json、base2.json。Linux 待复测。
 
-在 `8ca878c` 加本地编辑器等在制修改（后已放弃）的工作区，Windows x64 Release 开启图形测试后 CTest 27/27 通过。另用 Valley 副本验证嵌套外部缓冲区、画面与对象 ID、解包启动、通关回放和缺文件失败保护。详见[本地基线](ImplementationPlan.md#baseline)。本次没有复测 Linux、独立目标机或编辑器人工操作。测试集合与下方历史记录不同。
+在 `8ca878c` 加本地编辑器等在制修改（后已放弃）的工作区，Windows x64 Release 开启图形测试后 CTest 27/27 通过。另用 Valley 副本验证嵌套外部缓冲区、画面与对象 ID、解包启动、通关回放和缺文件失败保护。详见历史 P1 基线记录（保留于 Git 历史，编号映射见 [执行手册](ImplementationPlan.md#mapping)）。本次没有复测 Linux、独立目标机或编辑器人工操作。测试集合与下方历史记录不同。
 
 ## 完成度复核
 

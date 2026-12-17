@@ -1,6 +1,6 @@
-# R08 · 渲染后端与可编程管线
+# R08 · 渲染后端与可编程管线（已冻结）
 
-> **定位变更（2026-12-16）**：按 [D-003](../Decisions/D-003-ModernRendering.md)，本页描述的 raylib/OpenGL 实现将成为可选的兼容渲染器。主力渲染器在[阶段 G](../ImplementationPlan.md#pg) 中基于 Vulkan 重建。`render::Frame`、`Device` 接口和本页的行为约定（拾取一致、着色器失败保留旧版本、回退报告）是新渲染器同样要满足的契约。
+> **已冻结（2026-12-17，见 [D-003](../Decisions/D-003-ModernRendering.md) 与 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)）**：raylib/OpenGL 后端已冻结，将在 `M6-D` 清理；下文的 `params[4]` 封闭契约将在 `M2` 被双层开放渲染契约取代。
 
 位于 `haniya_framerender`（`Graphics/FrameRenderer.hpp/.cpp`），属于完整构建。它只链接 `haniya_render`，raylib 为私有依赖。公开头只前置声明 `Mesh`、`Texture`、`RenderTexture` 三个结构，不包含 raylib 头。输入是 [Frame](Frame.md) 的不可变帧，后端不再读取世界或资源。后端选型见 [D-002](../Decisions/D-002-RenderBackend.md)。
 
