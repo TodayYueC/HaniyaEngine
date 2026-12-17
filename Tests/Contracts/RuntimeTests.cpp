@@ -214,8 +214,24 @@ void testCanvasScissorCpuPickAndIncremental() {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc >= 3 && std::string_view(argv[1]) == "--dump-dts") {
+            auto dts = runtime::Session::dumpDts(argv[2]);
+            if (auto* e = std::get_if<base::Error>(&dts)) {
+                std::cerr << base::codeName(e->code) << " " << e->path << ": " << e->message << "\n";
+                return 1;
+            }
+            const auto& text = std::get<std::string>(dts);
+            if (argc >= 4) {
+                std::ofstream out(argv[3], std::ios::binary);
+                if (!out) { std::cerr << "cannot write " << argv[3] << "\n"; return 1; }
+                out << text;
+            } else {
+                std::cout << text;
+            }
+            return 0;
+        }
         const auto tmp = fs::temp_directory_path() / "haniya-runtime-tests";
         fs::remove_all(tmp);
         testManifestValidation(tmp);

@@ -1,10 +1,18 @@
 #include "Internal.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
 namespace haniya::extensions {
 namespace {
+
+bool hasForbiddenChar(std::string_view s, bool rejectSemi) {
+    for (char c : s) {
+        if (c == '\r' || c == '\n' || (rejectSemi && c == ';')) return true;
+    }
+    return false;
+}
 
 void setErrBuf(HaniyaExtError* err, int32_t code, std::string_view msg) {
     if (!err) return;
@@ -39,7 +47,8 @@ struct StagingHost {
 
     static int32_t regTsFn(void* host, const HaniyaTsFnDesc* desc, HaniyaExtError* err) {
         auto* self = static_cast<StagingHost*>(host);
-        if (!self || !desc || desc->struct_size < sizeof(HaniyaTsFnDesc) || !desc->name || !*desc->name || !desc->fn) {
+        if (!self || !desc || desc->struct_size < sizeof(HaniyaTsFnDesc) || !desc->name || !*desc->name || !desc->fn ||
+            hasForbiddenChar(desc->name, false) || (desc->dts_sig && hasForbiddenChar(desc->dts_sig, true))) {
             setErrBuf(err, HANIYA_EXT_INVALID_VALUE, "invalid HaniyaTsFnDesc");
             return HANIYA_EXT_INVALID_VALUE;
         }
@@ -83,6 +92,7 @@ struct StagingHost {
             HaniyaExtError extErr{0, errBuf, sizeof(errBuf)};
             const int32_t rc = fnPtr(user, cArgs.empty() ? nullptr : cArgs.data(),
                                      static_cast<uint32_t>(cArgs.size()), &out, &extErr);
+            errBuf[sizeof(errBuf) - 1] = '\0';
             if (rc != HANIYA_EXT_OK) return mapExtError(rc, "ext." + name, errBuf);
             script::NativeValue ret;
             switch (out.kind) {
@@ -109,7 +119,8 @@ struct StagingHost {
 
     static int32_t regOp(void* host, const HaniyaOperatorDesc* desc, HaniyaExtError* err) {
         auto* self = static_cast<StagingHost*>(host);
-        if (!self || !desc || desc->struct_size < sizeof(HaniyaOperatorDesc) || !desc->name || !*desc->name || !desc->evaluate_mesh) {
+        if (!self || !desc || desc->struct_size < sizeof(HaniyaOperatorDesc) || !desc->name || !*desc->name ||
+            !desc->evaluate_mesh || hasForbiddenChar(desc->name, false)) {
             setErrBuf(err, HANIYA_EXT_INVALID_VALUE, "invalid HaniyaOperatorDesc");
             return HANIYA_EXT_INVALID_VALUE;
         }
@@ -125,8 +136,8 @@ struct StagingHost {
         op.outputKind = "model";
         op.owner = self->extPath;
         for (uint32_t i = 0; i < desc->default_count; ++i) {
-            if (!desc->defaults || !desc->defaults[i].name) {
-                setErrBuf(err, HANIYA_EXT_INVALID_VALUE, "null default parameter name");
+            if (!desc->defaults || !desc->defaults[i].name || hasForbiddenChar(desc->defaults[i].name, false)) {
+                setErrBuf(err, HANIYA_EXT_INVALID_VALUE, "invalid default parameter name");
                 return HANIYA_EXT_INVALID_VALUE;
             }
             op.defaults[desc->defaults[i].name] = desc->defaults[i].default_value;
@@ -177,6 +188,7 @@ struct StagingHost {
             char errBuf[512]{};
             HaniyaExtError extErr{0, errBuf, sizeof(errBuf)};
             const int32_t rc = evalPtr(user, &cReq, &outSink, &extErr);
+            errBuf[sizeof(errBuf) - 1] = '\0';
             if (rc != HANIYA_EXT_OK) return mapExtError(rc, "gen." + name, errBuf);
             if (!sink.emitted) return Error{ErrorCode::InvalidValue, "gen." + name, "operator did not emit a mesh"};
             if (sink.mesh.normals.empty()) {
@@ -255,7 +267,8 @@ struct StagingHost {
                 }
                 auto col = script::Host::columnOf(*e->step, comp, field, write != 0);
                 if (auto* err2 = std::get_if<Error>(&col)) {
-                    const int32_t code = err2->code == ErrorCode::Undeclared ? HANIYA_EXT_UNDECLARED : HANIYA_EXT_MISSING;
+                    const int32_t code = err2->code == ErrorCode::Undeclared ? HANIYA_EXT_UNDECLARED
+                        : (err2->code == ErrorCode::Unsupported ? HANIYA_EXT_UNSUPPORTED : HANIYA_EXT_MISSING);
                     setErrBuf(eBuf, code, err2->message);
                     return code;
                 }
@@ -269,6 +282,7 @@ struct StagingHost {
             char errBuf[512]{};
             HaniyaExtError extErr{0, errBuf, sizeof(errBuf)};
             const int32_t rc = runPtr(user, &cCtx, &extErr);
+            errBuf[sizeof(errBuf) - 1] = '\0';
             if (rc != HANIYA_EXT_OK) return mapExtError(rc, sysName, errBuf);
             return {};
         };
@@ -303,6 +317,8 @@ std::map<std::string, double> ExtensionManager::metrics() const { return impl_->
 Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::string_view relPath,
                               world::Simulation& simulation, content::Registry& registry,
                               script::Services& services) {
+    if (simulation.started())
+        return Error{ErrorCode::Locked, std::string(relPath), "cannot load extensions after simulation has started"};
     auto libRes = DynamicLib::open(projectRoot, relPath);
     if (auto* err = std::get_if<Error>(&libRes)) return *err;
     DynamicLib lib = std::get<DynamicLib>(std::move(libRes));
@@ -327,8 +343,10 @@ Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::str
     HaniyaExtError extErr{0, errBuf, sizeof(errBuf)};
 
     const int32_t rc = regSym(&hostApi, &desc, &extErr);
+    errBuf[sizeof(errBuf) - 1] = '\0';
+    bool registered = false;
     auto cleanupOnFail = [&] {
-        if (unregSym && desc.state) unregSym(desc.state);
+        if (registered && unregSym) unregSym(desc.state);
         lib.close();
     };
     if (rc != HANIYA_EXT_OK) {
@@ -346,17 +364,18 @@ Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::str
         return Error{ErrorCode::InvalidValue, std::string(relPath),
                      "extension HaniyaExtensionDesc.struct_size too small"};
     }
+    registered = true;
     if (!desc.name || !*desc.name) {
         cleanupOnFail();
         return Error{ErrorCode::InvalidValue, std::string(relPath), "extension name is empty"};
     }
 
-    // Commit staged operators, systems, and TS functions atomically.
+    // Commit systems atomically first; regOp already verified all Registry::add preconditions.
+    if (!staging.systems.empty()) {
+        if (auto err = simulation.addSystems(std::move(staging.systems))) { cleanupOnFail(); return err; }
+    }
     for (auto& [opName, op] : staging.operators) {
         if (auto err = registry.add(opName, std::move(op))) { cleanupOnFail(); return err; }
-    }
-    for (auto& sys : staging.systems) {
-        if (auto err = simulation.addSystem(std::move(sys))) { cleanupOnFail(); return err; }
     }
     for (auto& fn : staging.functions) services.nativeFunctions.push_back(std::move(fn));
 

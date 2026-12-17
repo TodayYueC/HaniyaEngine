@@ -138,18 +138,26 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
             m.window.title = w.at("title").get<std::string>();
         }
         if (w.contains("width")) {
-            if (!w.at("width").is_number_integer())
+            const auto& val = w.at("width");
+            if (!val.is_number_integer())
                 return Error{ErrorCode::InvalidValue, "window.width", "width must be an integer"};
-            const int v = w.at("width").get<int>();
-            if (v <= 0 || v > 16384) return Error{ErrorCode::OutOfRange, "window.width", "width must be 1..16384"};
-            m.window.width = static_cast<std::uint32_t>(v);
+            const bool out = val.is_number_unsigned()
+                ? (val.get<std::uint64_t>() < 1 || val.get<std::uint64_t>() > 16384)
+                : (val.get<std::int64_t>() < 1 || val.get<std::int64_t>() > 16384);
+            if (out) return Error{ErrorCode::OutOfRange, "window.width", "width must be 1..16384"};
+            m.window.width = static_cast<std::uint32_t>(val.is_number_unsigned() ? val.get<std::uint64_t>()
+                                                                                 : static_cast<std::uint64_t>(val.get<std::int64_t>()));
         }
         if (w.contains("height")) {
-            if (!w.at("height").is_number_integer())
+            const auto& val = w.at("height");
+            if (!val.is_number_integer())
                 return Error{ErrorCode::InvalidValue, "window.height", "height must be an integer"};
-            const int v = w.at("height").get<int>();
-            if (v <= 0 || v > 16384) return Error{ErrorCode::OutOfRange, "window.height", "height must be 1..16384"};
-            m.window.height = static_cast<std::uint32_t>(v);
+            const bool out = val.is_number_unsigned()
+                ? (val.get<std::uint64_t>() < 1 || val.get<std::uint64_t>() > 16384)
+                : (val.get<std::int64_t>() < 1 || val.get<std::int64_t>() > 16384);
+            if (out) return Error{ErrorCode::OutOfRange, "window.height", "height must be 1..16384"};
+            m.window.height = static_cast<std::uint32_t>(val.is_number_unsigned() ? val.get<std::uint64_t>()
+                                                                                  : static_cast<std::uint64_t>(val.get<std::int64_t>()));
         }
         if (w.contains("resizable")) {
             if (!w.at("resizable").is_boolean())

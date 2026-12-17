@@ -99,7 +99,6 @@ defineSystem({
     ctx.add(sun, HudTag, { role: 5 });
     const state = ctx.spawn({ member: ["state"] });
     ctx.add(state, GameState, { mode: MODE_TITLE, score: 0, hp: MAX_HP, invuln: 0, hudRev: -1 });
-    const floorMat = ctx.createMaterial({ name: "floor_mat", baseColor: [0.16, 0.2, 0.27, 1], roughness: 0.85 });
     const playerMat = ctx.createMaterial({ name: "player_mat", baseColor: [0.2, 0.88, 0.82, 1], roughness: 0.35 });
     const shardMat = ctx.createMaterial({ name: "shard_mat", baseColor: [1, 0.82, 0.2, 1], roughness: 0.25, unlit: true });
     const hazardMat = ctx.createMaterial({ name: "hazard_mat", baseColor: [0.95, 0.28, 0.32, 1], roughness: 0.4 });
@@ -108,7 +107,13 @@ defineSystem({
     const bgBarMat = ctx.createMaterial({ name: "bar_bg_mat", baseColor: [0.1, 0.12, 0.16, 1], unlit: true });
     const floor = ctx.spawn({ member: ["arena", "floor"] });
     ctx.setTransform(floor, { position: [0, 0, -18] });
-    ctx.add(floor, MeshInstance, { mesh: ctx.mesh("arena_floor"), material: floorMat, castShadows: false, pickable: false });
+    ctx.add(floor, MeshInstance, {
+      mesh: ctx.mesh("arena_floor"),
+      material: ctx.material("arena_floor"),
+      tint: [0.24, 0.3, 0.4, 1],
+      castShadows: false,
+      pickable: false
+    });
     const player = ctx.spawn({ member: ["player"] });
     ctx.setTransform(player, { position: [0, 0, 0] });
     ctx.add(player, Player, { x: 0, y: 0 });
@@ -290,7 +295,7 @@ defineSystem({
       const tint = invuln > 0 ? [1, 0.35, 0.35, 1] : mode === MODE_WON ? [1, 0.92, 0.35, 1] : [1, 1, 1, 1];
       ctx.set(playerEnt, MeshInstance, { tint });
     }
-    const rev = mode * 1e3 + score * 32 + hp * 4 + (WIN_SCORE & 3);
+    const rev = mode + hp * 8 + score * 256 + WIN_SCORE * 65536;
     if (rev !== hudRev) {
       hudRev = rev;
       const hpFrac = Math.max(0.01, hp / MAX_HP);

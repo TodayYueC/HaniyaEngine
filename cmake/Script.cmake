@@ -63,6 +63,8 @@ if(BUILD_TESTING)
   target_link_libraries(ScriptTests PRIVATE haniya_script nlohmann_json::nlohmann_json)
   add_test(NAME ScriptHost COMMAND ScriptTests)
   add_test(NAME ScriptTypecheck COMMAND Python3::Interpreter
-    "${PROJECT_SOURCE_DIR}/Tests/ScriptTypecheck.py" $<TARGET_FILE:ScriptTests>)
+    "${PROJECT_SOURCE_DIR}/Tests/ScriptTypecheck.py"
+    $<TARGET_FILE:ScriptTests> $<TARGET_FILE:RuntimeTests> $<TARGET_FILE:SampleExtension>
+    "${PROJECT_BINARY_DIR}" "$<CONFIG>")
   set_tests_properties(ScriptTypecheck PROPERTIES SKIP_RETURN_CODE 77)
 endif()

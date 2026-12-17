@@ -34,6 +34,7 @@ bool isCleanRel(std::string_view rel) {
 bool insideRoot(const fs::path& root, const fs::path& target) {
     std::error_code ec;
     const auto cr = fs::weakly_canonical(root, ec);
+    if (ec) return false;
     const auto ct = fs::weakly_canonical(target, ec);
     if (ec) return false;
     auto ri = cr.begin(), ti = ct.begin();

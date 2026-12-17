@@ -133,11 +133,12 @@ JSValue jsDefineSystem(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     }
     world::Phase phase = world::Phase::PreGame;
     std::string ps;
-    if (auto err = jsOptString(ctx, argv[0], "phase", ps, name + ".phase")) {
+    bool hasPhase = false;
+    if (auto err = jsOptString(ctx, argv[0], "phase", ps, name + ".phase", &hasPhase)) {
         JS_FreeValue(ctx, runProp);
         return throwError(ctx, *err);
     }
-    if (!ps.empty()) {
+    if (hasPhase) {
         if (ps == "Begin") phase = world::Phase::Begin;
         else if (ps == "PreGame") phase = world::Phase::PreGame;
         else if (ps == "Physics") phase = world::Phase::Physics;

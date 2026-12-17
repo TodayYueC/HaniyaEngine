@@ -24,6 +24,7 @@ public:
     std::string describe() const;
     std::string generateDts() const;
     static std::string builtinDts();
+    static std::string generateDtsFor(const content::Registry& registry, const Services& services);
 
     // Direct typed column view for native C++ extension systems (enforces declared reads/writes).
     static Result<ColumnView> columnOf(world::StepContext& step, std::string_view component,

@@ -18,10 +18,10 @@ def main() -> int:
     starter = repo / "Samples" / "Games" / "Starter"
     v2smoke = repo / "Tests" / "Fixtures" / "V2Smoke"
 
-    # 1. Verify TypeScript --check when local tsc + esbuild are available.
-    suffix = ".cmd" if sys.platform == "win32" else ""
-    local_tsc = repo / "Tools" / "ts" / "node_modules" / ".bin" / f"tsc{suffix}"
-    if local_tsc.is_file() or shutil.which("tsc"):
+    # 1. Verify TypeScript --check when BOTH tsc and esbuild are available.
+    sys.path.insert(0, str(repo / "Tools"))
+    from V2Common import find_ts_tool
+    if find_ts_tool(repo, "tsc", "HANIYA_TSC", required=False) and find_ts_tool(repo, "esbuild", "HANIYA_ESBUILD", required=False):
         for proj in (v2smoke, starter):
             cmd = [
                 sys.executable, str(repo / "Tools" / "BuildTs.py"), str(proj),
@@ -30,6 +30,8 @@ def main() -> int:
             ]
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             assert r.returncode == 0, f"BuildTs --check failed for {proj.name}:\n{r.stdout}{r.stderr}"
+    else:
+        print("SKIP: BuildTs --check skipped (requires both tsc and esbuild)")
 
     with tempfile.TemporaryDirectory(prefix="haniya-v2-starter-") as td:
         d = Path(td)
@@ -54,7 +56,7 @@ def main() -> int:
         ext_entry = f"Extensions/{starter_ext.name}"
         for req in ("project.haniya", "dist/main.js", "dist/rules.js", ext_entry,
                     "Sounds/start.wav", "Sounds/pickup.wav", "Sounds/hit.wav",
-                    "licenses/quickjs-ng.txt", "manifest.json"):
+                    "licenses/quickjs-ng.txt", "licenses/earcut.txt", "manifest.json"):
             assert req in names, f"missing {req} in Starter.zip"
         for name in names:
             low = name.lower()
@@ -70,6 +72,8 @@ def main() -> int:
         rules_code = (pkg_dir / "dist" / "rules.js").read_text(encoding="utf8")
         patched_rules = rules_code.replace("WIN_SCORE = 5", "WIN_SCORE = 1")
         assert patched_rules != rules_code, "expected WIN_SCORE = 5 in dist/rules.js"
+        defeat_rules = rules_code.replace("MAX_HP = 3", "MAX_HP = 1").replace("HIT_RADIUS = 22", "HIT_RADIUS = 400")
+        assert defeat_rules != rules_code and "MAX_HP = 1" in defeat_rules and "HIT_RADIUS = 400" in defeat_rules
 
         ops = [
             {"op": "describe"},
@@ -94,6 +98,18 @@ def main() -> int:
                 {"path": "dist/rules.js", "code": patched_rules},
             ]},
             {"op": "step", "count": 1},
+            {"op": "input", "keysDown": [21]},
+            {"op": "step", "count": 1},
+            {"op": "input", "keysDown": []},
+            {"op": "step", "count": 1},
+            {"op": "reload", "modules": [
+                {"path": "dist/main.js", "code": main_code},
+                {"path": "dist/rules.js", "code": defeat_rules},
+            ]},
+            {"op": "input", "keysDown": [21]},
+            {"op": "step", "count": 1},
+            {"op": "input", "keysDown": []},
+            {"op": "audio"},
             {"op": "reload", "modules": [
                 {"path": "dist/main.js", "code": main_code},
                 {"path": "dist/rules.js", "code": "export const WIN_SCORE = (\n"},
@@ -109,7 +125,9 @@ def main() -> int:
         res = resp["result"]["results"]
         (desc, _, title_step, title_cap, _, start_step, _, start_audio,
          _, mouse_step, _, move_step, pickup_audio, play_cap, pick_q,
-         rec_fin, rep_r, good_reload, won_step, bad_reload, after_bad) = res
+         rec_fin, rep_r, good_reload, won_step,
+         _, _, _, restart_step, defeat_reload, _, defeat_step, _, hit_audio,
+         bad_reload, after_bad) = res
 
         assert any(f["name"] == "starter_step_hazards" for f in desc.get("nativeFunctions", [])), desc
         assert title_step["metrics"]["mode"] == 0 and title_step["metrics"]["titleW"] > 0, title_step
@@ -127,8 +145,12 @@ def main() -> int:
         assert rep_r["matches"] is True and rep_r["rebound"] is False and rep_r["compared"] == 21, rep_r
         assert good_reload["ok"] is True, good_reload
         assert won_step["metrics"]["winScore"] == 1 and won_step["metrics"]["mode"] == 2, won_step
+        assert restart_step["metrics"]["mode"] == 1 and restart_step["metrics"]["score"] == 0 and restart_step["metrics"]["hp"] == 3, restart_step
+        assert defeat_reload["ok"] is True, defeat_reload
+        assert defeat_step["metrics"]["mode"] == 3 and defeat_step["metrics"]["hp"] == 0, defeat_step
+        assert any(c["cue"] == "hit" for c in hit_audio["cues"]), hit_audio
         assert bad_reload["ok"] is False and "dist/rules.js:" in bad_reload["diagnostic"]["path"], bad_reload
-        assert after_bad["metrics"]["mode"] == 2 and after_bad["metrics"]["score"] >= 1, after_bad
+        assert after_bad["metrics"]["mode"] == 3 and after_bad["metrics"]["hp"] == 0, after_bad
 
     print("V2Starter: all passed")
     return 0

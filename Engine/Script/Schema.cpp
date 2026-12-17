@@ -49,7 +49,7 @@ bool isJsIdent(std::string_view s) {
 
 std::string tsPropName(std::string_view s) {
     if (isJsIdent(s)) return std::string(s);
-    return "\"" + std::string(s) + "\"";
+    return nlohmann::json(std::string(s)).dump();
 }
 
 void emitOperatorsDts(std::ostringstream& out, const content::Registry& registry) {
@@ -84,7 +84,9 @@ void emitOperatorsDts(std::ostringstream& out, const content::Registry& registry
     out << "  };\n";
 }
 
-std::string buildModuleDts(const content::Registry& registry, const Host::Impl* impl) {
+std::string buildModuleDts(const content::Registry& registry,
+                           const std::vector<NativeFunction>* nativeFns,
+                           const Instance* active) {
     std::ostringstream out;
     out << "// Generated from single-source Engine/Script/Schema.cpp. Do not hand-edit.\n";
     out << "declare module \"@haniya/engine\" {\n";
@@ -224,8 +226,8 @@ std::string buildModuleDts(const content::Registry& registry, const Host::Impl* 
     out << "  export function group(path?: string | string[]): ContentGroup;\n";
     emitOperatorsDts(out, registry);
     out << "  export const ext: {\n";
-    if (impl) {
-        for (const auto& fn : impl->services.nativeFunctions) {
+    if (nativeFns) {
+        for (const auto& fn : *nativeFns) {
             const std::string sig = fn.dtsSig.empty() ? "(...args: unknown[]) => unknown" : fn.dtsSig;
             out << "    readonly " << tsPropName(fn.name) << ": " << sig << ";\n";
         }
@@ -233,9 +235,9 @@ std::string buildModuleDts(const content::Registry& registry, const Host::Impl* 
     out << "  };\n";
     out << "}\n";
 
-    if (impl && impl->active && !impl->active->components.empty()) {
+    if (active && !active->components.empty()) {
         out << "\n// Active project components\n";
-        for (const auto& c : impl->active->components) {
+        for (const auto& c : active->components) {
             out << "// Component " << c.name << " {\n";
             for (const auto& f : c.fields)
                 out << "//   " << f.name << ": " << tsValueType(f.kind) << " (" << tsColumnType(f.kind) << ");\n";
@@ -247,8 +249,13 @@ std::string buildModuleDts(const content::Registry& registry, const Host::Impl* 
 
 }  // namespace
 
-std::string buildBuiltinDts(const content::Registry& registry) { return buildModuleDts(registry, nullptr); }
-std::string buildHostDts(const Host::Impl& impl) { return buildModuleDts(impl.registry, &impl); }
+std::string buildBuiltinDts(const content::Registry& registry) { return buildModuleDts(registry, nullptr, nullptr); }
+std::string buildDtsFor(const content::Registry& registry, const Services& services) {
+    return buildModuleDts(registry, &services.nativeFunctions, nullptr);
+}
+std::string buildHostDts(const Host::Impl& impl) {
+    return buildModuleDts(impl.registry, &impl.services.nativeFunctions, impl.active.get());
+}
 
 std::string buildDescribeJson(const Host::Impl& impl) {
     using Json = nlohmann::json;

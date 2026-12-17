@@ -10,6 +10,8 @@ import sys
 import tempfile
 import zipfile
 
+from V2Common import find_ext_binary, is_safe_rel
+
 FORBIDDEN_EXTS = {
     ".ts", ".tsx", ".mts", ".cts", ".map", ".pdb", ".lib", ".exp",
     ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".hh",
@@ -26,28 +28,12 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def find_ext_binary(project_root: Path, rel: str, ext_dirs: list[Path]) -> Path | None:
-    suffixes = (".dll",) if sys.platform == "win32" else (".so", ".dylib")
-    rel_path = Path(rel)
-    stem = rel_path.name
-    for d in ext_dirs:
-        if not d.is_dir():
-            continue
-        for sfx in suffixes:
-            for cand in (d / f"{stem}{sfx}", d / f"lib{stem}{sfx}", d / rel_path.with_suffix(sfx)):
-                if cand.is_file():
-                    return cand
-    for sfx in suffixes:
-        cand = project_root / rel_path.with_suffix(sfx)
-        if cand.is_file():
-            return cand
-    return None
-
-
 def copy_rel(src_root: Path, dst_root: Path, rel: str) -> None:
+    if not is_safe_rel(rel):
+        raise SystemExit(f"FAIL: unsafe declared project path: {rel}")
     src = src_root / rel
-    if not src.is_file():
-        raise SystemExit(f"FAIL: missing declared project file: {src}")
+    if not src.is_file() or not src.resolve().is_relative_to(src_root.resolve()):
+        raise SystemExit(f"FAIL: missing or escaping declared project file: {rel}")
     dst = dst_root / rel
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
@@ -55,7 +41,8 @@ def copy_rel(src_root: Path, dst_root: Path, rel: str) -> None:
 
 def validate_stage(stage: Path, manifest: dict, repo: Path, build_dir: Path) -> None:
     player_name = "player.exe" if sys.platform == "win32" else "player"
-    for req in (player_name, "project.haniya", manifest["entry"], "licenses/quickjs-ng.txt", "licenses/LICENSE"):
+    for req in (player_name, "project.haniya", manifest["entry"],
+                "licenses/quickjs-ng.txt", "licenses/earcut.txt", "licenses/LICENSE"):
         if not (stage / req).is_file():
             raise SystemExit(f"FAIL: packed stage missing required file: {req}")
 
@@ -108,6 +95,8 @@ def verify_package(repo: Path, build_dir: Path, zip_path: Path) -> dict:
             pl = ext_dir / "player"
             if pl.is_file():
                 pl.chmod(pl.stat().st_mode | 0o755)
+            for so in (ext_dir / "Extensions").rglob("*.so") if (ext_dir / "Extensions").is_dir() else ():
+                so.chmod(so.stat().st_mode | 0o755)
         no_gl = subprocess.run([sys.executable, str(repo / "Tests" / "NoOpenGL.py"), str(build_dir), str(ext_dir)],
                                capture_output=True, text=True, timeout=120)
         if no_gl.returncode != 0:
@@ -169,10 +158,13 @@ def main() -> int:
         raise SystemExit(f"FAIL: cmake --install Player failed:\n{inst.stdout}{inst.stderr}")
 
     shutil.copy2(manifest_path, out_dir / "project.haniya")
+    entry_rel = manifest.get("entry", "")
     modules_dir = manifest.get("modulesDir", "dist")
+    if not is_safe_rel(entry_rel) or not is_safe_rel(modules_dir):
+        raise SystemExit(f"FAIL: unsafe entry or modulesDir in manifest: {entry_rel!r}, {modules_dir!r}")
     src_mod = project_root / modules_dir
-    if not src_mod.is_dir():
-        raise SystemExit(f"FAIL: missing transpiled modulesDir: {src_mod}")
+    if not src_mod.is_dir() or not src_mod.resolve().is_relative_to(project_root.resolve()):
+        raise SystemExit(f"FAIL: missing or escaping transpiled modulesDir: {src_mod}")
     for js in sorted(src_mod.rglob("*.js")):
         rel = js.relative_to(project_root)
         dst = out_dir / rel
@@ -184,8 +176,10 @@ def main() -> int:
     for rel in (manifest.get("fonts") or {}).values():
         copy_rel(project_root, out_dir, rel)
     for opt_dir in (manifest.get("assetsDir", "Assets"), manifest.get("shadersDir", "Shaders")):
+        if not is_safe_rel(opt_dir):
+            raise SystemExit(f"FAIL: unsafe optional directory in manifest: {opt_dir}")
         src_opt = project_root / opt_dir
-        if src_opt.is_dir():
+        if src_opt.is_dir() and src_opt.resolve().is_relative_to(project_root.resolve()):
             shutil.copytree(src_opt, out_dir / opt_dir, dirs_exist_ok=True)
 
     ext_dirs = [Path(d).resolve() for d in args.ext_dir] + [
@@ -195,6 +189,8 @@ def main() -> int:
     ]
     ext_bytes = 0
     for rel in (manifest.get("extensions") or []):
+        if not is_safe_rel(rel):
+            raise SystemExit(f"FAIL: unsafe extension path in manifest: {rel}")
         bin_path = find_ext_binary(project_root, rel, ext_dirs)
         if not bin_path:
             raise SystemExit(f"FAIL: extension '{rel}' not found in {[str(d) for d in ext_dirs]}")

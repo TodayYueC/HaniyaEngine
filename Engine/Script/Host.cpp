@@ -231,6 +231,9 @@ const InputState& Host::input() const noexcept { return impl_->input; }
 std::string Host::describe() const { return buildDescribeJson(*impl_); }
 std::string Host::generateDts() const { return buildHostDts(*impl_); }
 std::string Host::builtinDts() { return buildBuiltinDts(content::Registry::standard()); }
+std::string Host::generateDtsFor(const content::Registry& registry, const Services& services) {
+    return buildDtsFor(registry, services);
+}
 
 const ComponentDesc* Host::component(std::string_view name) const {
     if (!impl_->active) return nullptr;

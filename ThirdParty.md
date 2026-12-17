@@ -5,7 +5,7 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
 
 * [earcut.hpp 2.2.4](https://github.com/mapbox/earcut.hpp/tree/v2.2.4):
   ISC, Mapbox. CPU triangulation of validated contours in the content graph.
-  Tools and Editor installations include `licenses/earcut.txt`.
+  Tools, Editor, Player and Game installations include `licenses/earcut.txt`.
 
 * [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0):
   MIT, Niels Lohmann and contributors. Scene and command serialization.

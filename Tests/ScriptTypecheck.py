@@ -86,29 +86,82 @@ def main():
         )
         assert ok_run.returncode == 0, f"valid TS failed:\n{ok_run.stdout}\n{ok_run.stderr}"
 
-        # 2. Negative cases: each must be caught by tsc before runtime.
+        # 2. Negative cases: each must be caught by tsc with expected error code and line.
         negatives = [
             ("raw number as EntityId",
              'import { defineSystem, type EntityId } from "@haniya/engine";\n'
-             'defineSystem({ name: "g.bad", run(ctx) {\n  const bad: EntityId = 12345;\n  ctx.destroy(bad);\n} });\n'),
+             'defineSystem({ name: "g.bad", run(ctx) {\n  const bad: EntityId = 12345;\n  ctx.destroy(bad);\n} });\n',
+             "TS2322", "(3,"),
             ("wrong property on Light",
              'import { defineSystem, Light } from "@haniya/engine";\n'
-             'defineSystem({ name: "g.bad", run(ctx) { ctx.add(ctx.spawn(), Light, { orthographic: true }); } });\n'),
+             'defineSystem({ name: "g.bad", run(ctx) { ctx.add(ctx.spawn(), Light, { orthographic: true }); } });\n',
+             "TS2769", "(2,"),
             ("wrong property on custom component",
              'import { defineComponent, defineSystem, f32 } from "@haniya/engine";\n'
              'const Hero = defineComponent("smoke.Hero", { x: f32(0) });\n'
-             'defineSystem({ name: "g.bad", run(ctx) { ctx.add(ctx.spawn(), Hero, { orthographic: true }); } });\n'),
+             'defineSystem({ name: "g.bad", run(ctx) { ctx.add(ctx.spawn(), Hero, { orthographic: true }); } });\n',
+             "TS2769", "(3,"),
             ("non-existent column in query batch",
              'import { defineComponent, defineSystem, f32 } from "@haniya/engine";\n'
              'const Hero = defineComponent("smoke.Hero", { x: f32(0) });\n'
-             'defineSystem({ name: "g.bad", run(ctx) { ctx.query([Hero], (q) => { q.Hero.nonExistent[0] = "oops"; }); } });\n'),
+             'defineSystem({ name: "g.bad", run(ctx) { ctx.query([Hero], (q) => { q.Hero.nonExistent[0] = "oops"; }); } });\n',
+             "TS2339", "(3,"),
             ("missing required mesh on MeshInstance.add",
              'import { defineSystem, MeshInstance } from "@haniya/engine";\n'
-             'defineSystem({ name: "g.bad", run(ctx) { ctx.add(ctx.spawn(), MeshInstance, {}); } });\n'),
+             'defineSystem({ name: "g.bad", run(ctx) { ctx.add(ctx.spawn(), MeshInstance, {}); } });\n',
+             "TS2769", "(2,"),
         ]
-        for label, code in negatives:
+        for label, code, err_code, line_tok in negatives:
             res = run_case(code)
-            assert res.returncode != 0, f"tsc failed to reject: {label}\n{res.stdout}\n{res.stderr}"
+            out = res.stdout + res.stderr
+            assert res.returncode != 0, f"tsc failed to reject: {label}\n{out}"
+            assert err_code in out and line_tok in out, f"expected {err_code} at {line_tok} for {label}, got:\n{out}"
+
+        # 3. Headless BuildTs.py test with SampleExtension (ECS system reading/writing TS component demo.Val) + stale cleanup.
+        if len(sys.argv) >= 6:
+            sys.path.insert(0, str(root / "Tools"))
+            from V2Common import find_ts_tool
+            if find_ts_tool(root, "esbuild", "HANIYA_ESBUILD", required=False):
+                sample_ext = Path(sys.argv[3]).resolve()
+                build_dir = Path(sys.argv[4]).resolve()
+                config = sys.argv[5]
+                ext_proj = d / "ext_proj"
+                (ext_proj / "src").mkdir(parents=True)
+                (ext_proj / "project.haniya").write_text(json.dumps({
+                    "format": 2,
+                    "id": "55555555555555555555555555555555",
+                    "name": "ExtBuildTs",
+                    "version": "0.1.0",
+                    "entry": "dist/main.js",
+                    "modulesDir": "dist",
+                    "extensions": [f"Extensions/{sample_ext.stem}"],
+                }), encoding="utf8")
+                (ext_proj / "src" / "main.ts").write_text(
+                    'import { defineComponent, defineSystem, defineAsset, f32, gen, ext } from "@haniya/engine";\n'
+                    'const Val = defineComponent("demo.Val", { x: f32(0) });\n'
+                    'defineAsset("quad", gen.ext_quad({ width: 2, height: 2 }));\n'
+                    'defineSystem({ name: "demo.run", reads: [Val], writes: [Val], run(ctx) {\n'
+                    '  const a = new Float32Array([1, 2]);\n'
+                    '  ctx.metric("s", ext.scaleAdd(a, 2, 1));\n'
+                    '} });\n',
+                    encoding="utf8",
+                )
+                base_cmd = [
+                    sys.executable, str(root / "Tools" / "BuildTs.py"), str(ext_proj),
+                    "--build-dir", str(build_dir), "--config", config,
+                    "--ext-dir", str(sample_ext.parent),
+                ]
+                r1 = subprocess.run(base_cmd, capture_output=True, text=True, timeout=60)
+                assert r1.returncode == 0, f"BuildTs with SampleExtension failed:\n{r1.stdout}{r1.stderr}"
+                assert (ext_proj / "dist" / "main.js").is_file()
+                r2 = subprocess.run([*base_cmd, "--check"], capture_output=True, text=True, timeout=60)
+                assert r2.returncode == 0, f"BuildTs --check with SampleExtension failed:\n{r2.stdout}{r2.stderr}"
+                stale = ext_proj / "dist" / "stale.js"
+                stale.write_text("export const stale = 1;\n", encoding="utf8")
+                r3 = subprocess.run(base_cmd, capture_output=True, text=True, timeout=60)
+                assert r3.returncode == 0 and not stale.exists(), f"BuildTs did not clean stale.js:\n{r3.stdout}{r3.stderr}"
+            else:
+                print("SKIP: BuildTs extension check skipped (esbuild not installed)")
         print(f"ScriptTypecheck: valid TS + {len(negatives)} negative cases passed (skipLibCheck=False)")
     return 0
 

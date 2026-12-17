@@ -147,7 +147,8 @@ Status jsOptFloat(JSContext* ctx, JSValueConst obj, const char* key, float& dst,
 Status jsOptInt32(JSContext* ctx, JSValueConst obj, const char* key, std::int32_t& dst, std::string_view path);
 Status jsOptUint32(JSContext* ctx, JSValueConst obj, const char* key, std::uint32_t& dst, std::string_view path);
 Status jsOptBool(JSContext* ctx, JSValueConst obj, const char* key, bool& dst, std::string_view path);
-Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::string& dst, std::string_view path);
+Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::string& dst, std::string_view path,
+                   bool* present = nullptr);
 Status jsOptFloatArray(JSContext* ctx, JSValueConst obj, const char* key, float* dst, std::size_t count, std::string_view path);
 JSValue packEntity(JSContext* ctx, EntityHandle h);
 JSValue packPending(JSContext* ctx, std::int64_t tokenId);
@@ -239,6 +240,7 @@ void attachExtModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 
 // Schema.cpp
 std::string buildBuiltinDts(const content::Registry& registry);
+std::string buildDtsFor(const content::Registry& registry, const Services& services);
 std::string buildHostDts(const Host::Impl& impl);
 std::string buildDescribeJson(const Host::Impl& impl);
 

@@ -53,7 +53,7 @@ bool shouldRunV2Player(int argc, char** argv) {
         if (a == "--v2") return true;
         if (!a.starts_with("--") && runtime::isV2Project(fs::path(a))) return true;
     }
-    if (argc == 1 && fs::is_regular_file(exeDirectory() / "project.haniya")) return true;
+    if (argc == 1 && runtime::isV2Project(exeDirectory() / "project.haniya")) return true;
     return false;
 }
 

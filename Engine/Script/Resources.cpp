@@ -161,10 +161,13 @@ JSValue jsCreateTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
     if (auto e = jsOptUint32(ctx, argv[0], "width", tex.width, "texture.width")) return throwError(ctx, *e);
     if (auto e = jsOptUint32(ctx, argv[0], "height", tex.height, "texture.height")) return throwError(ctx, *e);
     std::string fmt;
-    if (auto e = jsOptString(ctx, argv[0], "format", fmt, "texture.format")) return throwError(ctx, *e);
-    if (fmt == "r8") tex.format = render::PixelFormat::R8;
-    else if (!fmt.empty() && fmt != "rgba8")
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "texture.format", "expected 'rgba8' or 'r8'"});
+    bool hasFmt = false;
+    if (auto e = jsOptString(ctx, argv[0], "format", fmt, "texture.format", &hasFmt)) return throwError(ctx, *e);
+    if (hasFmt) {
+        if (fmt == "r8") tex.format = render::PixelFormat::R8;
+        else if (fmt != "rgba8")
+            return throwError(ctx, Error{ErrorCode::InvalidValue, "texture.format", "expected 'rgba8' or 'r8'"});
+    }
     if (auto e = jsOptBool(ctx, argv[0], "srgb", tex.srgb, "texture.srgb")) return throwError(ctx, *e);
     JSValue pix = JS_GetPropertyStr(ctx, argv[0], "pixels");
     std::size_t psize = 0;
@@ -207,11 +210,14 @@ JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
         if (auto e = jsOptBool(ctx, argv[0], "unlit", mat.unlit, "material.unlit")) return throwError(ctx, *e);
         if (auto e = jsOptBool(ctx, argv[0], "doubleSided", mat.doubleSided, "material.doubleSided")) return throwError(ctx, *e);
         std::string alpha;
-        if (auto e = jsOptString(ctx, argv[0], "alpha", alpha, "material.alpha")) return throwError(ctx, *e);
-        if (alpha == "mask") mat.alpha = render::AlphaMode::Mask;
-        else if (alpha == "blend") mat.alpha = render::AlphaMode::Blend;
-        else if (!alpha.empty() && alpha != "opaque")
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "material.alpha", "expected 'opaque', 'mask', or 'blend'"});
+        bool hasAlpha = false;
+        if (auto e = jsOptString(ctx, argv[0], "alpha", alpha, "material.alpha", &hasAlpha)) return throwError(ctx, *e);
+        if (hasAlpha) {
+            if (alpha == "mask") mat.alpha = render::AlphaMode::Mask;
+            else if (alpha == "blend") mat.alpha = render::AlphaMode::Blend;
+            else if (alpha != "opaque")
+                return throwError(ctx, Error{ErrorCode::InvalidValue, "material.alpha", "expected 'opaque', 'mask', or 'blend'"});
+        }
         if (auto e = jsOptString(ctx, argv[0], "shader", mat.shader, "material.shader")) return throwError(ctx, *e);
         if (auto e = jsOptString(ctx, argv[0], "name", name, "material.name")) return throwError(ctx, *e);
     }

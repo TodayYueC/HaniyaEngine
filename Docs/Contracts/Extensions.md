@@ -14,7 +14,7 @@
 
 1. **TS 批量原生函数（`register_ts_function`）**：支持 `f64`/`bool`/`string`/`u64` 与 `Float32Array`/`Float64Array`/`Int32Array`/`Uint32Array`/`Uint8Array`/`BigUint64Array` 原地缓冲切片（`HaniyaMutBufferView`），附 `dts_sig` 自动并入 `@haniya/engine` 的 `export const ext` 与 `Host::describe()`。
 2. **内容图原生算子（`register_operator`）**：通过强类型 `HaniyaOperatorDesc` 与主机回调 `HaniyaMeshOutput::emit_mesh` 生成规范化网格资产，接入 `content::Registry` 与 `gen.<name>`。
-3. **ECS 原生系统（`register_system`）**：声明 `phase`、`reads`/`writes`/`after`/`before`，在步进中可通过 `HaniyaSystemCtx::query_column` 按读写声明直接访问组件列缓冲或记录 `set_metric`。
+3. **ECS 原生系统（`register_system`）**：声明 `phase`、`reads`/`writes`/`after`/`before`，在步进中可通过 `HaniyaSystemCtx::query_column` 按读写声明直接访问脚本定义的 `TypedPool` 组件列缓冲或记录 `set_metric`（当前 `core.Transform` 等内置组件返回 `HANIYA_EXT_UNSUPPORTED` / `Unsupported`，规划在 `M2-E` 支持）。
 
 ## 3. 安全边界、原子性与生命周期
 

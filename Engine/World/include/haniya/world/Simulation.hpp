@@ -90,6 +90,7 @@ public:
         return base ? static_cast<const detail::Channel<E>*>(base)->peek() : std::span<const E>{};
     }
     [[nodiscard]] Status addSystem(System system);
+    [[nodiscard]] Status addSystems(std::vector<System> systems);
     // Validates names and access, orders every phase and reports the full cycle on failure.
     [[nodiscard]] Status start();
     // Whether a name refers to a component or event. Reloads pass one that anticipates their changes.

@@ -7,6 +7,7 @@ extern "C" HANIYA_EXT_EXPORT int32_t unrelated_symbol(void) { return 0; }
 #else
 namespace {
 int32_t dummyFn(void*, const HaniyaValue*, uint32_t, HaniyaValue*, HaniyaExtError*) { return HANIYA_EXT_OK; }
+int32_t dummyOp(void*, const HaniyaOpRequest*, const HaniyaMeshOutput*, HaniyaExtError*) { return HANIYA_EXT_OK; }
 }
 
 extern "C" HANIYA_EXT_EXPORT int32_t haniya_extension_register(
@@ -30,6 +31,18 @@ extern "C" HANIYA_EXT_EXPORT int32_t haniya_extension_register(
     haniya::ext::Host host(hostApi);
     (void)host.registerFunction("leakedFn", "() => void", dummyFn, nullptr, err);
     return haniya::ext::fail(err, HANIYA_EXT_ERROR, "intentional init failure");
+#elif BAD_MODE == 5
+    // Attempts invalid control/semicolon characters in dts_sig and names; all must be rejected.
+    haniya::ext::Host host(hostApi);
+    const int32_t r1 = host.registerFunction("ok_fn", "() => void; inject", dummyFn, nullptr, err);
+    const int32_t r2 = host.registerFunction("bad\nfn", "() => void", dummyFn, nullptr, err);
+    const int32_t r3 = host.registerOperator("bad\nop", 1, {}, dummyOp, nullptr, err);
+    if (r1 == HANIYA_EXT_INVALID_VALUE && r2 == HANIYA_EXT_INVALID_VALUE && r3 == HANIYA_EXT_INVALID_VALUE)
+        return haniya::ext::fail(err, HANIYA_EXT_INVALID_VALUE, "rejected bad dts_sig/name");
+    outDesc->abi_version = HANIYA_EXT_ABI_VERSION;
+    outDesc->struct_size = sizeof(HaniyaExtensionDesc);
+    outDesc->name = "bad_sig_accepted";
+    return HANIYA_EXT_OK;
 #endif
 }
 #endif

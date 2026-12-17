@@ -97,15 +97,21 @@ Status jsOptBool(JSContext* ctx, JSValueConst obj, const char* key, bool& dst, s
     return {};
 }
 
-Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::string& dst, std::string_view path) {
+Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::string& dst, std::string_view path,
+                   bool* present) {
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
-    if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
+    if (JS_IsUndefined(v)) {
+        JS_FreeValue(ctx, v);
+        if (present) *present = false;
+        return {};
+    }
     if (!JS_IsString(v)) {
         JS_FreeValue(ctx, v);
         return Error{ErrorCode::InvalidValue, std::string(path), "expected string"};
     }
     dst = jsReadString(ctx, v);
     JS_FreeValue(ctx, v);
+    if (present) *present = true;
     return {};
 }
 

@@ -84,6 +84,27 @@ Status Simulation::addSystem(System system) {
     return {};
 }
 
+Status Simulation::addSystems(std::vector<System> systems) {
+    if (started_) return Error{ErrorCode::Locked, "systems", "add systems before start; use replaceSystems between steps"};
+    std::set<std::string_view> seen;
+    for (const auto& system : systems) {
+        if (system.name.empty()) return Error{ErrorCode::InvalidValue, "systems", "system name is empty"};
+        if (!system.run) return Error{ErrorCode::InvalidValue, "systems." + system.name, "system has no run function"};
+        if (!seen.insert(system.name).second)
+            return Error{ErrorCode::Conflict, "systems." + system.name, "duplicate system name in batch"};
+        for (const auto& entry : systems_)
+            if (entry.system.name == system.name)
+                return Error{ErrorCode::Conflict, "systems." + system.name, "system name already registered"};
+    }
+    for (auto& system : systems) {
+        Entry entry{std::move(system), {}, {}};
+        entry.reads.insert(entry.system.reads.begin(), entry.system.reads.end());
+        entry.writes.insert(entry.system.writes.begin(), entry.system.writes.end());
+        systems_.push_back(std::move(entry));
+    }
+    return {};
+}
+
 Result<std::vector<std::size_t>> Simulation::schedule(const std::vector<Entry>& systems, const Known& known) const {
     const auto n = systems.size();
     std::map<std::string, std::size_t, std::less<>> index;

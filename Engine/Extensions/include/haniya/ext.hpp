@@ -5,6 +5,7 @@
 #include <cstring>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 namespace haniya::ext {
 
@@ -36,6 +37,7 @@ constexpr HaniyaDType dtypeOf() noexcept {
     else if constexpr (std::is_same_v<T, uint32_t>) return HANIYA_DTYPE_U32;
     else if constexpr (std::is_same_v<T, uint8_t>) return HANIYA_DTYPE_U8;
     else if constexpr (std::is_same_v<T, uint64_t>) return HANIYA_DTYPE_U64;
+    else { static_assert(!sizeof(T), "unsupported HaniyaDType"); }
 }
 
 template<class T>

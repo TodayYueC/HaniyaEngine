@@ -53,6 +53,7 @@ public:
     [[nodiscard]] Result<world::ReplayReport> verifyReplay(const world::Recording& recording, HostCallbacks callbacks = {}) const;
 
     static Result<std::vector<script::Source>> loadSources(const ProjectManifest& manifest);
+    static Result<std::string> dumpDts(const std::filesystem::path& projectPath);
 
 private:
     explicit Session(ProjectManifest manifest);

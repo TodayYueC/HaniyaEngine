@@ -99,10 +99,67 @@ void testSampleExtensionEndToEnd(const fs::path& tmp, const fs::path& sampleLib)
     // Session destroyed -> ExtensionManager::~ExtensionManager must have invoked haniya_extension_unregister.
     check(fs::is_regular_file(marker), "unregister callback wrote marker file on unload");
     check(readFile(marker).find("unregistered:3") != std::string::npos, "unregister received exact state");
+
+    // Headless Session::dumpDts works without dist/main.js or simulation.start().
+    const fs::path dtsDir = tmp / "dts_only";
+    fs::create_directories(dtsDir / "Extensions");
+    fs::copy_file(sampleLib, dtsDir / "Extensions" / sampleLib.filename(), fs::copy_options::overwrite_existing);
+    writeFile(dtsDir / "dist/main.js", "");
+    writeFile(dtsDir / "project.haniya",
+              "{\"format\":2,\"id\":\"44444444444444444444444444444444\",\"name\":\"DtsOnly\","
+              "\"entry\":\"dist/main.js\",\"extensions\":[\"Extensions/" + extStem + "\"]}");
+    const std::string dumped = ok(runtime::Session::dumpDts(dtsDir));
+    check(dumped.find("readonly scaleAdd: (buf: Float32Array, scale: number, bias: number) => number;") != std::string::npos,
+          "dumpDts includes ext.scaleAdd");
+    check(dumped.find("    ext_quad(") != std::string::npos, "dumpDts includes gen.ext_quad");
+}
+
+void testAtomicLoadRollback(const fs::path& tmp, const fs::path& sampleLib) {
+    const fs::path dir = tmp / "atomic_proj";
+    fs::create_directories(dir / "Extensions");
+    fs::copy_file(sampleLib, dir / "Extensions" / sampleLib.filename(), fs::copy_options::overwrite_existing);
+    const std::string extRel = "Extensions/" + sampleLib.stem().string();
+
+    // 1. System name conflict ("ext.tick") after operator + function were staged must roll back cleanly.
+    {
+        world::World w;
+        world::Simulation sim(w);
+        int dummyRan = 0;
+        world::System existing;
+        existing.name = "ext.tick";
+        existing.phase = world::Phase::PostGame;
+        existing.run = [&](world::StepContext&) -> world::Status { ++dummyRan; return {}; };
+        check(!sim.addSystem(std::move(existing)), "add colliding dummy system");
+        auto reg = content::Registry::standard();
+        script::Services svc;
+        extensions::ExtensionManager mgr;
+        auto err = mgr.load(dir, extRel, sim, reg, svc);
+        check(err.has_value() && err->code == base::ErrorCode::Conflict, "colliding system returns Conflict");
+        check(!reg.operators().contains("ext_quad"), "failed load left no residual operator in registry");
+        check(svc.nativeFunctions.empty() && mgr.loaded().empty(), "failed load left no residual functions or records");
+        check(!sim.start(), "simulation still starts cleanly after failed extension load");
+        ok(sim.step());
+        check(dummyRan == 1, "original system still runs safely after DLL unload");
+    }
+
+    // 2. Loading after simulation.start() must fail with Locked and leave zero residuals.
+    {
+        world::World w;
+        world::Simulation sim(w);
+        check(!sim.start(), "start empty simulation");
+        auto reg = content::Registry::standard();
+        script::Services svc;
+        extensions::ExtensionManager mgr;
+        auto err = mgr.load(dir, extRel, sim, reg, svc);
+        check(err.has_value() && err->code == base::ErrorCode::Locked, "started simulation rejects load with Locked");
+        check(!reg.operators().contains("ext_quad"), "locked load left no residual operator");
+        check(svc.nativeFunctions.empty() && mgr.loaded().empty(), "locked load left no residual functions");
+        ok(sim.step());
+    }
 }
 
 void testNegativeExtensionCases(const fs::path& tmp, const fs::path& badAbi, const fs::path& badSize,
-                                const fs::path& noSym, const fs::path& failInit) {
+                                const fs::path& noSym, const fs::path& failInit, const fs::path& badSig) {
     const fs::path dir = tmp / "neg_proj";
     fs::create_directories(dir / "Extensions");
     auto copyExt = [&](const fs::path& src, const char* name) {
@@ -114,6 +171,7 @@ void testNegativeExtensionCases(const fs::path& tmp, const fs::path& badAbi, con
     const std::string pSize = copyExt(badSize, "bad_size");
     const std::string pNoSym = copyExt(noSym, "no_sym");
     const std::string pFail = copyExt(failInit, "fail_init");
+    const std::string pBadSig = copyExt(badSig, "bad_sig");
 
     world::World w;
     world::Simulation sim(w);
@@ -138,6 +196,10 @@ void testNegativeExtensionCases(const fs::path& tmp, const fs::path& badAbi, con
 
     auto e6 = mgr.load(dir, pFail, sim, reg, svc);
     check(e6.has_value() && e6->message.find("intentional init failure") != std::string::npos, "non-zero register rejected");
+    auto e7 = mgr.load(dir, pBadSig, sim, reg, svc);
+    check(e7.has_value() && e7->code == base::ErrorCode::InvalidValue &&
+          e7->message.find("rejected bad dts_sig/name") != std::string::npos,
+          "control chars and semicolons in dts_sig/name rejected");
     check(svc.nativeFunctions.empty() && mgr.loaded().empty(), "failed extension leaked zero partial registrations");
 }
 
@@ -145,12 +207,13 @@ void testNegativeExtensionCases(const fs::path& tmp, const fs::path& badAbi, con
 
 int main(int argc, char** argv) {
     try {
-        if (argc < 6) throw std::runtime_error("usage: ExtensionTests <sample> <badAbi> <badSize> <noSym> <failInit>");
+        if (argc < 7) throw std::runtime_error("usage: ExtensionTests <sample> <badAbi> <badSize> <noSym> <failInit> <badSig>");
         const fs::path tmp = fs::temp_directory_path() / "haniya-ext-tests";
         std::error_code ec;
         fs::remove_all(tmp, ec);
         testSampleExtensionEndToEnd(tmp, argv[1]);
-        testNegativeExtensionCases(tmp, argv[2], argv[3], argv[4], argv[5]);
+        testAtomicLoadRollback(tmp, argv[1]);
+        testNegativeExtensionCases(tmp, argv[2], argv[3], argv[4], argv[5], argv[6]);
         fs::remove_all(tmp, ec);
         std::cout << "ExtensionTests: all passed\n";
         return 0;

@@ -19,7 +19,7 @@ if(BUILD_TESTING)
   target_link_libraries(SampleExtension PRIVATE haniya_ext_headers)
   set_target_properties(SampleExtension PROPERTIES PREFIX "")
 
-  foreach(bad_idx 1 2 3 4)
+  foreach(bad_idx 1 2 3 4 5)
     add_library(BadExtension${bad_idx} MODULE Tests/Contracts/BadExtension.cpp)
     target_link_libraries(BadExtension${bad_idx} PRIVATE haniya_ext_headers)
     target_compile_definitions(BadExtension${bad_idx} PRIVATE BAD_MODE=${bad_idx})
@@ -33,7 +33,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:BadExtension1>
     $<TARGET_FILE:BadExtension2>
     $<TARGET_FILE:BadExtension3>
-    $<TARGET_FILE:BadExtension4>)
+    $<TARGET_FILE:BadExtension4>
+    $<TARGET_FILE:BadExtension5>)
 endif()
 
 add_subdirectory(Samples/Games/Starter/Extensions)

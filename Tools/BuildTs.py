@@ -1,102 +1,66 @@
 """Typecheck and transpile a v2 TypeScript project (src/ -> dist/) using local tsc + esbuild."""
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 
-
-def find_tool(repo: Path, name: str, env_var: str) -> str:
-    override = os.environ.get(env_var)
-    if override and Path(override).is_file():
-        return override
-    suffix = ".cmd" if sys.platform == "win32" else ""
-    local = repo / "Tools" / "ts" / "node_modules" / ".bin" / f"{name}{suffix}"
-    if local.is_file():
-        return str(local)
-    found = shutil.which(name)
-    if found:
-        return found
-    raise SystemExit(f"FAIL: {name} not found (checked {local} and PATH)")
+from V2Common import find_ext_binary, find_ts_tool, is_safe_rel
 
 
-def find_exe(repo: Path, build_dir: Path, config: str, stem: str) -> Path | None:
+def find_exe(build_dir: Path, config: str, stem: str) -> Path | None:
     ext = ".exe" if sys.platform == "win32" else ""
-    candidates = [
-        build_dir / config / f"{stem}{ext}",
-        build_dir / f"{stem}{ext}",
-        repo / "build-vk" / config / f"{stem}{ext}",
-        repo / "build-c4" / config / f"{stem}{ext}",
-    ]
-    for p in candidates:
+    for p in (build_dir / config / f"{stem}{ext}", build_dir / f"{stem}{ext}"):
         if p.is_file():
             return p
     return None
 
 
-def find_ext_binary(project_root: Path, rel: str, ext_dirs: list[Path]) -> Path | None:
-    suffixes = (".dll",) if sys.platform == "win32" else (".so", ".dylib")
-    rel_path = Path(rel)
-    stem = rel_path.name
-    for d in ext_dirs:
-        if not d.is_dir():
-            continue
-        for sfx in suffixes:
-            for cand in (d / f"{stem}{sfx}", d / f"lib{stem}{sfx}", d / rel_path.with_suffix(sfx)):
-                if cand.is_file():
-                    return cand
-    for sfx in suffixes:
-        cand = project_root / rel_path.with_suffix(sfx)
-        if cand.is_file():
-            return cand
-    return None
-
-
-def generate_dts(repo: Path, project_root: Path, manifest: dict,
+def generate_dts(project_root: Path, manifest: dict,
                  build_dir: Path, config: str, ext_dirs: list[Path], tmp: Path) -> str:
     extensions = manifest.get("extensions") or []
+    out_dts = tmp / "dump.d.ts"
     if extensions:
-        haniya = find_exe(repo, build_dir, config, "haniya")
-        if not haniya:
-            raise SystemExit(f"FAIL: haniya executable required to generate .d.ts with extensions (build-dir={build_dir})")
+        runtime_tests = find_exe(build_dir, config, "RuntimeTests")
+        if not runtime_tests:
+            raise SystemExit(f"FAIL: RuntimeTests executable not found in {build_dir} (required for headless extension .d.ts)")
         stage = tmp / "dts_stage"
-        (stage / "dist").mkdir(parents=True)
-        (stage / "dist" / "main.js").write_text("", encoding="utf8")
+        stage.mkdir(parents=True)
         for rel in extensions:
+            if not is_safe_rel(rel):
+                raise SystemExit(f"FAIL: unsafe extension path in manifest: {rel}")
             src_bin = find_ext_binary(project_root, rel, ext_dirs)
             if not src_bin:
                 raise SystemExit(f"FAIL: compiled extension '{rel}' not found in {[str(d) for d in ext_dirs]}")
             dst = stage / Path(rel).with_suffix(src_bin.suffix)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_bin, dst)
+        entry_rel = manifest.get("entry", "dist/main.js")
+        if is_safe_rel(entry_rel):
+            stub_entry = stage / entry_rel
+            stub_entry.parent.mkdir(parents=True, exist_ok=True)
+            stub_entry.write_text("", encoding="utf8")
         stub_manifest = {
             "format": 2,
             "id": manifest.get("id", "00000000000000000000000000000000"),
             "name": manifest.get("name", "dts_probe"),
             "version": manifest.get("version", "0.1.0"),
-            "entry": "dist/main.js",
-            "modulesDir": "dist",
+            "entry": entry_rel,
+            "modulesDir": manifest.get("modulesDir", "dist"),
             "extensions": extensions,
         }
         (stage / "project.haniya").write_text(json.dumps(stub_manifest), encoding="utf8")
-        req = tmp / "dts_req.json"
-        req.write_text(json.dumps({"ops": [{"op": "dts"}]}), encoding="utf8")
-        proc = subprocess.run([str(haniya), "v2", str(stage / "project.haniya"), str(req)],
+        proc = subprocess.run([str(runtime_tests), "--dump-dts", str(stage / "project.haniya"), str(out_dts)],
                               capture_output=True, text=True, timeout=60)
         if proc.returncode != 0:
-            raise SystemExit(f"FAIL: haniya v2 dts failed:\n{proc.stdout}\n{proc.stderr}")
-        resp = json.loads(proc.stdout)
-        if not resp.get("ok"):
-            raise SystemExit(f"FAIL: haniya v2 dts error: {resp}")
-        return resp["result"]["results"][0]["dts"]
+            raise SystemExit(f"FAIL: RuntimeTests --dump-dts failed:\n{proc.stdout}{proc.stderr}")
+        return out_dts.read_text(encoding="utf8")
 
-    script_tests = find_exe(repo, build_dir, config, "ScriptTests")
+    script_tests = find_exe(build_dir, config, "ScriptTests")
     if not script_tests:
         raise SystemExit(f"FAIL: ScriptTests executable not found in {build_dir}")
-    out_dts = tmp / "dump.d.ts"
     proc = subprocess.run([str(script_tests), "--dump-dts", str(out_dts)], capture_output=True, text=True, timeout=60)
     if proc.returncode != 0:
         raise SystemExit(f"FAIL: ScriptTests --dump-dts failed:\n{proc.stderr}")
@@ -124,7 +88,10 @@ def main() -> int:
         raise SystemExit(f"FAIL: {manifest_path} is not format 2")
 
     src_dir = project_root / "src"
-    modules_dir = project_root / manifest.get("modulesDir", "dist")
+    mod_rel = manifest.get("modulesDir", "dist")
+    if not is_safe_rel(mod_rel):
+        raise SystemExit(f"FAIL: unsafe modulesDir: {mod_rel}")
+    modules_dir = project_root / mod_rel
     ts_files = sorted(p for p in src_dir.rglob("*.ts") if not p.name.endswith(".d.ts"))
     if not ts_files:
         raise SystemExit(f"FAIL: no .ts files under {src_dir}")
@@ -138,13 +105,13 @@ def main() -> int:
         project_root / "Extensions",
     ]
 
-    tsc = find_tool(repo, "tsc", "HANIYA_TSC")
-    esbuild = find_tool(repo, "esbuild", "HANIYA_ESBUILD")
+    tsc = find_ts_tool(repo, "tsc", "HANIYA_TSC", required=True)
+    esbuild = find_ts_tool(repo, "esbuild", "HANIYA_ESBUILD", required=True)
 
     with tempfile.TemporaryDirectory(prefix="haniya-buildts-") as td:
         tmp = Path(td)
         dts_text = Path(args.dts).read_text(encoding="utf8") if args.dts else generate_dts(
-            repo, project_root, manifest, build_dir, args.config, ext_dirs, tmp)
+            project_root, manifest, build_dir, args.config, ext_dirs, tmp)
         dts_file = tmp / "haniya.d.ts"
         dts_file.write_text(dts_text, encoding="utf8")
 
@@ -197,6 +164,9 @@ def main() -> int:
             print(f"BuildTs --check OK: {project_root.name} ({len(rel_map)} module(s))")
         else:
             modules_dir.mkdir(parents=True, exist_ok=True)
+            for old_js in sorted(modules_dir.rglob("*.js")):
+                if old_js.relative_to(modules_dir).as_posix() not in rel_map:
+                    old_js.unlink()
             for rel, content in rel_map.items():
                 dst = modules_dir / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)

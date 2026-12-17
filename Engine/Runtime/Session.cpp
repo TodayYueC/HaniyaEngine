@@ -268,6 +268,27 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     return session;
 }
 
+Result<std::string> Session::dumpDts(const std::filesystem::path& projectPath) {
+    auto manifestRes = loadProject(projectPath);
+    if (auto* err = std::get_if<Error>(&manifestRes)) return *err;
+    const auto manifest = std::get<ProjectManifest>(std::move(manifestRes));
+
+    extensions::ExtensionManager extMgr;
+    std::string dts;
+    {
+        world::World w;
+        world::Simulation sim(w, 1.0f / float(manifest.tickHz));
+        auto reg = content::Registry::standard();
+        script::Services svc;
+        for (const auto& extRel : manifest.extensions) {
+            if (auto err = extMgr.load(manifest.root, extRel, sim, reg, svc)) return *err;
+        }
+        dts = script::Host::generateDtsFor(reg, svc);
+    }
+    extMgr.unloadAll();
+    return dts;
+}
+
 void Session::setInput(const script::InputState& input) { host_->setInput(input); }
 const script::InputState& Session::input() const noexcept { return host_->input(); }
 
