@@ -3,6 +3,10 @@
 HaniyaEngine's own MIT license does not replace these upstream terms. The build
 fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
 
+* [earcut.hpp 2.2.4](https://github.com/mapbox/earcut.hpp/tree/v2.2.4):
+  ISC, Mapbox. CPU triangulation of validated contours in the content graph.
+  Tools and Editor installations include `licenses/earcut.txt`.
+
 * [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0):
   MIT, Niels Lohmann and contributors. Scene and command serialization.
 * [Dear ImGui 1.91.9b docking](https://github.com/ocornut/imgui/tree/v1.91.9b-docking):

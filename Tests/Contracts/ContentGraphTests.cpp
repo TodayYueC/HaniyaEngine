@@ -3,6 +3,7 @@
 #include <haniya/gameapi/Modules.hpp>
 #include <haniya/render/Components.hpp>
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -96,6 +97,47 @@ void graph() {
     CHECK(plan.evaluated() == 0);
     ok(plan.update(registry,nodes,15,{18}));
     CHECK(plan.evaluated() == 1 && std::get<c::ImageAsset>(*plan.products().at("light").value).texture.pixels[0] == 18);
+}
+
+void contours() {
+    using Rings = std::vector<c::Contour>;
+    using Point = std::array<float,3>;
+    auto verify = [](const Rings& rings, float area, float depth) {
+        auto m = take(c::polygon(rings,depth));
+        std::map<std::pair<Point,Point>,int> edges;
+        double top = 0, volume = 0;
+        for (std::size_t i = 0; i < m.indices.size(); i += 3) {
+            auto a = m.positions[m.indices[i]], b = m.positions[m.indices[i+1]], d = m.positions[m.indices[i+2]];
+            auto normal = cross(b-a,d-a);
+            if (normal.z > 0) top += normal.z/2;
+            volume += dot(a,cross(b,d))/6.;
+            for (int j = 0; j < 3; ++j) {
+                auto v = m.indices[i+j];
+                CHECK(dot(normal,m.normals[v]) > 0);
+                CHECK(m.uvs[v].x >= 0 && m.uvs[v].x <= 1 && m.uvs[v].y >= 0 && m.uvs[v].y <= 1);
+                auto p = m.positions[v], q = m.positions[m.indices[i+(j+1)%3]];
+                ++edges[{{p.x,p.y,p.z},{q.x,q.y,q.z}}];
+            }
+        }
+        CHECK(std::abs(top-area) < 1e-5 && std::abs(volume-area*depth) < 1e-5);
+        if (depth > 0)
+            for (const auto& [edge,count] : edges)
+                CHECK(count == 1 && edges.at({edge.second,edge.first}) == 1);
+    };
+    c::Contour outer{{0,0},{5,0},{5,4},{0,4}}, hole{{1,1},{3,1},{3,3},{1,3}};
+    verify({outer,hole},16,0);
+    verify({outer,hole},16,2);
+    std::reverse(outer.begin(),outer.end());
+    verify({outer,hole},16,2);
+    verify({{{0,0},{3,0},{3,1},{1,1},{1,3},{0,3}}},5,3);
+    auto reject = [](const Rings& rings) { CHECK(std::holds_alternative<c::Error>(c::polygon(rings))); };
+    reject({});
+    reject({{{0,0},{1,1},{0,1},{1,0}}});
+    reject({{{0,0},{1,0},{1,0},{0,1}}});
+    reject({outer,{{5,1},{4,1},{4,2}}});
+    reject({outer,{{6,1},{7,1},{7,2}}});
+    reject({outer,hole,{{1.5f,1.5f},{2,2},{1.5f,2}}});
+    reject({c::Contour(c::maxContourPoints+1)});
 }
 
 void geometry() {
@@ -206,6 +248,7 @@ void module(const char* path) {
 int main(int argc, char** argv) try {
     CHECK(argc == 2);
     graph();
+    contours();
     geometry();
     module(argv[1]);
     return 0;

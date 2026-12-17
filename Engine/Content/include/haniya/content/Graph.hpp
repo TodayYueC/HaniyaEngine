@@ -1,5 +1,5 @@
 #pragma once
-#include <haniya/content/Content.hpp>
+#include <haniya/content/Geometry.hpp>
 #include <haniya/base/Id.hpp>
 #include <functional>
 #include <memory>
@@ -17,6 +17,7 @@ struct Node {
     Lifetime lifetime = Lifetime::Static;
     std::uint64_t seed{};
     std::string location;
+    std::vector<Contour> rings;
 };
 
 struct Request {
@@ -24,6 +25,7 @@ struct Request {
     std::span<const Value* const> inputs;
     std::uint64_t seed;
     std::optional<base::Tick> tick; // Only dynamic nodes receive a clock.
+    std::span<const Contour> rings;
 };
 
 struct Operator {
@@ -31,6 +33,7 @@ struct Operator {
     Params defaults;
     std::size_t inputs{};
     std::function<Result<Value>(const Request&)> evaluate;
+    bool contours = false;
 };
 
 class Registry {

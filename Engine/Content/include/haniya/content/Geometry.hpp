@@ -1,7 +1,13 @@
 #pragma once
 #include <haniya/content/Content.hpp>
+#include <span>
 
 namespace haniya::content {
+using Contour = std::vector<render::Vec2>;
+inline constexpr std::size_t maxContourPoints = 2048;
+// Outer ring followed by optional holes. A positive depth extrudes along +Z.
+[[nodiscard]] Result<render::MeshData> polygon(std::span<const Contour>, float depth = 0);
+
 struct Cubic {
     base::Vec3 a,b,c,d;
     base::Vec3 point(float t) const;

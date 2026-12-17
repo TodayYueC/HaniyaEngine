@@ -1,0 +1,10 @@
+{
+  "seed": 1,
+  "ops": [
+    {"op":"step","count":1},
+    {"op":"query","mesh":"badge"},
+    {"op":"query","mesh":"housing"},
+    {"op":"query","x":100,"y":90},
+    {"op":"query","x":220,"y":90}
+  ]
+}

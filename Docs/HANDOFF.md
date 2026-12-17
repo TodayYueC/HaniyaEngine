@@ -14,6 +14,8 @@ P02 已接入 ribbon、combine、smooth。Street 使用 7 个生成节点，保�
 
 build-g7b-exit/exit.json 记录灯光、文字、Slang 故障及恢复、保存重开、独立烘焙 ZIP 回放和 Valley 双向回退。命令见 [阶段 G](StageG.md)。Windows Release 双后端含 SDL GL 77/77，build-vk 仅 Vulkan 73/73，日志各自 g7b-ct.log。两者均开启图形测试及 Vulkan 校验。NoOpenGL 验证 detached 和 vulkan 目录通过。Native [49787922795](https://github.com/TodayYueC/HaniyaEngine/actions/runs/49787922795) 12/12，含 Ubuntu llvmpipe 独立回放。修复 TrialAllocations.cpp 的 POSIX 最小对齐后，上一轮 LLVM 内存分配错误未再出现。
 
+续接 `7c39980`，前一条所列轮廓、三角化和直线拉伸已实现。Engine/Content/Polygon.cpp 负责轮廓校验、朝向、盖面和侧壁。Cutout 的观察结果见 build-vk/cutout.json。下一步做 P02 算子基准、轮廓布尔与偏移，保留自交错误与孔洞拾取测试。尚未完成全部 P02 或进入 C03 磁盘构建缓存。
+
 G05-F 下一步核对硬件。Windows 为临时副本指定低功耗 GPU 仍返回 NVIDIA GL，已清除临时项。仓库自托管运行器数为 0，Native Ubuntu 用 Mesa 软件驱动。待补 Intel GL、AMD S2 同画质对照和原生 Linux 硬件。不能把 RTX 或 CI 软件驱动记作通过这些门槛。
 
 异机运行 Tools/StageGHardware.py 串行测量。先确认活动桌面 GL 与 Vulkan 适配器一致。每台保留 hardware.json 和原始目录。达标后按 G05-F 单独提交默认值与迁移说明。离线反例测试见 Tests/StageGHardwareTests.py 和 Tests/RenderPairEvidence.py。

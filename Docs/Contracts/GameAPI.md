@@ -30,6 +30,8 @@ ctx:spawn({["core.Transform"]={}, ["core.MeshInstance"]={
 | ribbon | width=1、length=1、height=0、segments=16、control1=0、control2=0、endX=0 | 在 XZ 平面沿三次贝塞尔路径生成带状网格 |
 | combine | 两个单部件模型 | 保留材质槽与纹理引用，合并成单个网格 |
 | smooth | 模型 | 对完全重合的位置按面积平均法线，保留 UV、颜色及索引 |
+| polygon | rings，外轮廓后接可选孔洞 | XY 平面填充，正面朝 +Z |
+| extrude | rings，depth=1 | 沿 +Z 拉伸并封闭前后盖、外壁和孔壁 |
 
 ## P02 · 几何算子首批
 
@@ -44,6 +46,18 @@ api.generator{key="bend", op="ribbon", params={
 路径从 (0, height, 0) 出发，向 -Z 延伸。两个控制点位于长度的 1/3 和 2/3，control1、control2 和 endX 分别指定其横坐标和终点横坐标。宽度沿切线的水平垂线测量。V 根据采样弧长归一化。segments 必须为 1–65536 的整数。零切线、非水平路径和局部翻折的三角形返回错误。当前不检测远隔区段的交叉。
 
 C++ 使用 [Geometry.hpp](../../Engine/Content/include/haniya/content/Geometry.hpp)。combine 要求两个输入均为单位变换的单节点单网格，顶点属性一致，材质槽合计不超过 8 个。合并不焊接顶点。smooth 可用于平滑跨 UV 接缝的法线，硬边模型应保留原法线。
+
+### 带孔轮廓
+
+[Cutout](../../Samples/Games/Cutout/Modules/cutout.lua) 复用同一轮廓生成 2D 徽章与 3D 外壳。运行 `build-vk/Release/haniya.exe module Samples/Games/Cutout Samples/Games/Cutout/observe.json`，最后两次查询位于两个孔中心，应返回空命中。
+
+```lua
+local rings = {{-2,-2, 2,-2, 2,2, -2,2}, {-1,-1, 1,-1, 1,1, -1,1}}
+api.generator{key="badge", op="polygon", rings=rings}
+api.generator{key="housing", op="extrude", rings=rings, params={depth=0.7}}
+```
+
+每个环至少三个点，按 x、y 交替排列，不重复首点。自动统一绕序。单节点总计最多 2048 点，坐标绝对值不超过 1,000,000。拒绝连续共线、重复点、自交、轮廓相触、孔在外部或孔嵌套。拉伸深度须大于零。盖面 UV 按外轮廓包围盒归一化，侧面每条边独立展开。C++ 的 polygon 接口用深度 0 表示平面。
 
 ### 生命周期和热重载
 

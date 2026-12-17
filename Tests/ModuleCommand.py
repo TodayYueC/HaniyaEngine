@@ -118,6 +118,22 @@ def foundry(exe, project):
         assert (old["digest"] != node["digest"]) == (node["key"] in {"tiles", "sign"})
 
 
+def cutout(exe, project):
+    request = json.loads((project / "observe.json").read_bytes())
+    source = (project / "Modules/cutout.lua").read_text(encoding="utf8")
+    broken = source.replace("2,-2, 2,1", "2,1, 2,-2")
+    edits = [{"op":"reloadModule", "name":"cutout", "code":broken},
+             {"op":"step", "count":1}, {"op":"query", "mesh":"housing"}]
+    _, badge, housing, left, right, failure, _, after = run(exe, project, request["seed"], request["ops"] + edits)
+    assert not failure["ok"] and "self-intersection" in json.dumps(failure["diagnostic"])
+    assert after["colorHash"] == housing["colorHash"] and after["hit"] == housing["hit"]
+    assert badge["hit"]["origin"]["member"] == "badge"
+    assert housing["hit"]["origin"]["member"] == "housing"
+    assert badge["id"] != housing["id"]
+    for hole in (left, right):
+        assert hole["id"] == 0 and hole["hit"] is None
+
+
 if __name__ == "__main__":
     executable = Path(sys.argv[1]).resolve()
     games = Path(__file__).resolve().parents[1] / "Samples/Games"
@@ -125,3 +141,4 @@ if __name__ == "__main__":
         street(executable, shutil.copytree(games / "Street", Path(temp) / "one"))
         transit(executable, shutil.copytree(games / "Transit", Path(temp) / "two"))
         foundry(executable, shutil.copytree(games / "Foundry", Path(temp) / "three"))
+        cutout(executable, shutil.copytree(games / "Cutout", Path(temp) / "four"))

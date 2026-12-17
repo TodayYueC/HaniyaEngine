@@ -160,10 +160,22 @@ if(HANIYA_LANGUAGE_TRIAL)
 endif()
 
 # Common CPU outputs for importers and native generation. No source decoders in the game API.
+FetchContent_Declare(earcut
+  URL https://codeload.github.com/mapbox/earcut.hpp/tar.gz/refs/tags/v2.2.4
+  URL_HASH SHA256=fcfa6a47a52d4c94dc960bdb747f17e077609235517b0bb5ce8097d6b747695a
+  SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(earcut)
 add_library(haniya_content STATIC Engine/Content/Content.cpp Engine/Content/Digest.cpp
-  Engine/Content/Graph.cpp Engine/Content/Primitives.cpp Engine/Content/Geometry.cpp)
+  Engine/Content/Graph.cpp Engine/Content/Primitives.cpp Engine/Content/Geometry.cpp Engine/Content/Polygon.cpp)
+target_include_directories(haniya_content SYSTEM PRIVATE "${earcut_SOURCE_DIR}/include")
 target_include_directories(haniya_content PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Content/include")
 target_link_libraries(haniya_content PUBLIC haniya_render)
+if(HANIYA_BUILD_TOOLS)
+  install(FILES "${earcut_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME earcut.txt COMPONENT Tools)
+endif()
+if(HANIYA_BUILD_EDITOR)
+  install(FILES "${earcut_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME earcut.txt COMPONENT Editor)
+endif()
 
 # R05 game modules: Lua systems and components on the runtime world.
 add_library(haniya_gameapi STATIC Engine/GameAPI/Modules.cpp Engine/GameAPI/Generated.cpp)

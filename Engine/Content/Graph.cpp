@@ -59,6 +59,8 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         if (found == registry.operators().end())
             return Error{ErrorCode::InvalidValue, where, "unknown operator " + node.op};
         const auto& op = found->second;
+        if (op.contours != !node.rings.empty())
+            return Error{ErrorCode::InvalidValue, where, op.contours ? "expected rings" : "unexpected rings"};
         if (node.inputs.size() != op.inputs)
             return Error{ErrorCode::InvalidValue, where, node.op + " needs " + std::to_string(op.inputs) + " inputs"};
         auto params = op.defaults;
@@ -74,6 +76,10 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         hash.text(node.op).u64(op.version).u64(unsigned(node.lifetime)).u64(seed);
         if (dynamic) hash.u64(tick.value);
         for (const auto& [name, value] : params) hash.text(name).f64(value);
+        for (const auto& ring : node.rings) {
+            hash.u64(ring.size());
+            for (auto point : ring) hash.f32(point.x).f32(point.y);
+        }
         std::vector<const Value*> inputs;
         for (const auto& key : node.inputs) {
             auto input = declarations.find(key);
@@ -93,7 +99,7 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             value = old->second.value;
             fingerprint = old->second.fingerprint;
         } else {
-            auto result = op.evaluate({params, inputs, seed, dynamic ? std::optional{tick} : std::nullopt});
+            auto result = op.evaluate({params, inputs, seed, dynamic ? std::optional{tick} : std::nullopt, node.rings});
             if (auto* error = std::get_if<Error>(&result))
                 return Error{error->code, where + "/" + error->path, error->message};
             auto& asset = std::get<Value>(result);

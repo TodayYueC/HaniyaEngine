@@ -46,6 +46,16 @@ Result<Value> shape(const Request& r) {
     return Value{std::move(model)};
 }
 
+Result<Value> surface(Result<render::MeshData> result) {
+    if (auto* error = std::get_if<Error>(&result)) return *error;
+    ModelAsset model;
+    model.meshes.push_back({"mesh/body","body",std::get<render::MeshData>(std::move(result)),{0}});
+    model.materials.push_back({"material/surface","surface",{},{}});
+    model.nodes.push_back({"node/body","body",-1,{},{0}});
+    if (auto error = normalize(model)) return *error;
+    return Value{std::move(model)};
+}
+
 Result<Value> strip(const Request& request) {
     const auto& params = request.params;
     auto get = [&](const char* key) { return float(params.at(key)); };
@@ -54,14 +64,7 @@ Result<Value> strip(const Request& request) {
     const float length = get("length"), y = get("height");
     if (length <= 0) return invalid("length","expected positive length");
     const Cubic path{{0,y,0}, {get("control1"),y,-length/3}, {get("control2"),y,-2*length/3}, {get("endX"),y,-length}};
-    auto result = ribbon(path, get("width"), unsigned(n));
-    if (auto* error = std::get_if<Error>(&result)) return *error;
-    ModelAsset model;
-    model.meshes.push_back({"mesh/body","body",std::get<render::MeshData>(std::move(result)),{0}});
-    model.materials.push_back({"material/surface","surface",{},{}});
-    model.nodes.push_back({"node/body","body",-1,{},{0}});
-    if (auto error = normalize(model)) return *error;
-    return Value{std::move(model)};
+    return surface(ribbon(path, get("width"), unsigned(n)));
 }
 
 Result<Value> smooth(const Request& request) {
@@ -134,6 +137,12 @@ Registry Registry::standard() {
                        {"control1",0},{"control2",0},{"endX",0}}, 0, strip});
     add("combine", {1, {}, 2, merge});
     add("smooth", {1, {}, 1, smooth});
+    add("polygon", {1, {}, 0, [](const Request& r) { return surface(polygon(r.rings)); }, true});
+    add("extrude", {1, {{"depth",1}}, 0, [](const Request& r) -> Result<Value> {
+        const float depth = float(r.params.at("depth"));
+        if (!(depth > 0)) return invalid("depth","expected positive extrusion");
+        return surface(polygon(r.rings,depth));
+    }, true});
     return result;
 }
 }

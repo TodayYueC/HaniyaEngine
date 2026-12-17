@@ -1108,7 +1108,7 @@ std::uint64_t assetDigest(const render::ModelData& model) {
 int declareGenerator(lua_State* L, Vm& vm) {
     if (!vm.module->registering) throw Failure("api.generator is only available inside register");
     if (lua_type(L, 1) != LUA_TTABLE) throw Failure("api.generator expects a table");
-    onlyKeys(L, 1, "generator", {"key", "op", "params", "inputs", "seed", "lifetime"});
+    onlyKeys(L, 1, "generator", {"key", "op", "params", "inputs", "seed", "lifetime", "rings"});
     content::Node node;
     node.key = textOpt(L, 1, "key", "", "generator");
     node.op = textOpt(L, 1, "op", "", "generator");
@@ -1119,6 +1119,32 @@ int declareGenerator(lua_State* L, Vm& vm) {
     lua_getfield(L, 1, "inputs");
     node.inputs = stringsAt(L, -1, "generator.inputs");
     lua_pop(L, 1);
+    lua_getfield(L, 1, "rings");
+    if (!lua_isnil(L, -1)) {
+        if (!lua_istable(L,-1)) throw Failure("generator.rings must be an array of contours");
+        const auto count = lua_rawlen(L,-1);
+        if (!count || count > content::maxContourPoints/3) throw Failure("invalid contour count");
+        std::size_t remaining = content::maxContourPoints;
+        for (std::size_t k = 1; k <= count; ++k) {
+            lua_rawgeti(L,-1,lua_Integer(k));
+            const auto n = lua_rawlen(L,-1);
+            if (!lua_istable(L,-1) || n < 6 || n%2 || n/2 > remaining)
+                throw Failure("generator.rings[" + std::to_string(k) + "]: expected finite x,y pairs within point budget");
+            remaining -= n/2;
+            auto& ring = node.rings.emplace_back();
+            ring.reserve(n/2);
+            for (std::size_t i = 1; i <= n; i += 2) {
+                lua_rawgeti(L,-1,lua_Integer(i));
+                lua_rawgeti(L,-2,lua_Integer(i+1));
+                if (lua_type(L,-1) != LUA_TNUMBER || lua_type(L,-2) != LUA_TNUMBER)
+                    throw Failure("generator.rings: expected numeric coordinates");
+                ring.push_back({float(lua_tonumber(L,-2)),float(lua_tonumber(L,-1))});
+                lua_pop(L,2);
+            }
+            lua_pop(L,1);
+        }
+    }
+    lua_pop(L,1);
     lua_getfield(L, 1, "params");
     if (!lua_isnil(L, -1)) {
         if (lua_type(L, -1) != LUA_TTABLE) throw Failure("generator.params must be a table");
@@ -2087,7 +2113,7 @@ std::string Modules::describe() const {
     Json modules = Json::array(), components = Json::array(), systems = Json::array(), generators = Json::array();
     Json operators = Json::object();
     for (const auto& [name, op] : impl_->operators.operators())
-        operators[name] = {{"version",op.version},{"params",op.defaults},{"inputs",op.inputs}};
+        operators[name] = {{"version",op.version},{"params",op.defaults},{"inputs",op.inputs},{"rings",op.contours}};
     for (const auto& m : impl_->modules) {
         modules.push_back({{"name", m->source.name}, {"path", m->source.path}, {"version", m->version},
                            {"requires", m->dependencies}, {"save", m->save}, {"restore", m->restore}});
@@ -2119,7 +2145,7 @@ std::string Modules::describe() const {
     Json api = {
         {"module", "return {name = 'm', version = 1, requires = {}, register = function(api) end, save = function() end, restore = function(state, fromVersion) end}"},
         {"register", {"api.component(name, {field = api.number{default, min, max} | api.integer{...} | api.boolean{default} | api.vec3{default} | api.entity()})",
-                      "api.generator{key, op, params, inputs, seed, lifetime = 'static|load'}",
+                      "api.generator{key, op, params, inputs, rings = {{x1,y1,x2,y2,...}, ...}, seed, lifetime = 'static|load'}",
                       "api.system{name, phase = 'begin|pregame|physics|postgame|publish', reads, writes, after, before, run = function(ctx) end}"}},
         {"ctx", {"ctx.tick", "ctx.dt", "ctx:query({names}, function(batch) end) -> count",
                  "batch.n, batch.entity[i], batch.Name.field[i], vec3 fields as batch.Name.field.x[i]",
