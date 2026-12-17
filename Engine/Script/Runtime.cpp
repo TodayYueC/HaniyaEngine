@@ -144,6 +144,7 @@ int initEngineModule(JSContext* ctx, JSModuleDef* mod) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     attachCoreModule(ctx, mod, *inst);
     attachContentModule(ctx, mod, *inst);
+    attachExtModule(ctx, mod, *inst);
     return 0;
 }
 
@@ -193,6 +194,7 @@ Status initRuntime(Instance& inst, const Budget& budget) {
     if (!mod) return Error{ErrorCode::Script, "@haniya/engine", "failed to register @haniya/engine module"};
     registerCoreExports(inst.ctx, mod);
     registerContentExports(inst.ctx, mod, inst);
+    registerExtExports(inst.ctx, mod);
     return {};
 }
 

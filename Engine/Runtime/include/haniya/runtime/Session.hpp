@@ -1,5 +1,6 @@
 #pragma once
 // v2 runtime session: owns World, Simulation, Resources, Script Host, AudioQueue, and Recorder.
+#include <haniya/extensions/Loader.hpp>
 #include <haniya/render/Frame.hpp>
 #include <haniya/runtime/Project.hpp>
 #include <haniya/script/Host.hpp>
@@ -36,6 +37,7 @@ public:
     const render::Resources& resources() const noexcept { return resources_; }
     script::Host& host() noexcept { return *host_; }
     const script::Host& host() const noexcept { return *host_; }
+    const extensions::ExtensionManager& extensions() const noexcept { return *extensions_; }
 
     void setInput(const script::InputState& input);
     const script::InputState& input() const noexcept;
@@ -57,6 +59,8 @@ private:
     [[nodiscard]] Status syncLabels();
 
     ProjectManifest manifest_;
+    // extensions_ MUST be declared before simulation_ and host_ so DLLs unload last.
+    std::unique_ptr<extensions::ExtensionManager> extensions_;
     render::Resources resources_;
     world::World world_;
     std::unique_ptr<world::Simulation> simulation_;

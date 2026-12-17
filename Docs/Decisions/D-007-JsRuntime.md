@@ -112,33 +112,11 @@ WSL Debian 12 GCC 12.2.0 `-O2`（在 `/tmp/haniya-gcc-jstrial` 中编译，不�
 
 ---
 
-## 5. 项目级 C++20 扩展版本化 C ABI 草案（`M1-D` 落地）
+## 5. 项目级 C++20 扩展版本化 C ABI（`M1-D` 已落地）
 
-纯 C11 边界头 `haniya/ext_abi.h`（规避跨编译器/Debug-Release STL ABI 差异），辅以头文件-only C++20 包装 `haniya/ext.hpp`：
+已按纯 C11 边界头 `Engine/Extensions/include/haniya/ext_abi.h`（`HANIYA_EXT_ABI_VERSION = 1u`）与头文件-only C++20 包装 `Engine/Extensions/include/haniya/ext.hpp` 正式实现，支持三类强类型注册能力（详见 [Docs/Contracts/Extensions.md](../Contracts/Extensions.md)）：
 
-```c
-#define HANIYA_EXT_ABI_VERSION 1u
-
-typedef struct HaniyaHostApi {
-    uint32_t abi_version;
-    uint32_t struct_size;
-    int32_t (*register_ts_function)(void* host, const char* name, const char* dts_sig,
-                                    int32_t (*fn)(void* user, const double* args, uint32_t argc, double* out),
-                                    void* user);
-    int32_t (*register_operator)(void* host, const char* name, uint32_t version, void* desc);
-    void (*log)(void* host, int32_t level, const char* message);
-    void* host_ctx;
-} HaniyaHostApi;
-
-typedef struct HaniyaExtensionDesc {
-    uint32_t abi_version;
-    uint32_t struct_size;
-    const char* name;
-    const char* version;
-    const char* license;
-} HaniyaExtensionDesc;
-
-/* 扩展动态库必须导出的入口符号；返回 0 成功，非 0 失败并拒绝加载。 */
-typedef int32_t (*HaniyaExtensionRegisterFn)(const HaniyaHostApi* host, HaniyaExtensionDesc* out_desc);
-typedef void (*HaniyaExtensionUnregisterFn)(void);
-```
+- **TS 批量原生函数**（`HaniyaTsFnDesc`）：通过 `HaniyaValue` 支持标量、字符串、`u64` 与 `f32/f64/i32/u32/u8/u64` 缓冲切片（`HaniyaBufferView`/`HaniyaMutBufferView`），并附 `dts_sig` 自动生成 `ext.<name>` `.d.ts`；
+- **内容图原生算子**（`HaniyaOperatorDesc`）：强类型参数表 `HaniyaOpParamDesc` 与主机侧网格接收器 `HaniyaMeshOutput::emit_mesh`；
+- **ECS 原生系统**（`HaniyaSystemDesc`）：声明 `phase`/`reads`/`writes`/`after`/`before`，通过 `HaniyaSystemCtx::query_column` 按声明访问组件列；
+- **入口与卸载**：必需导出 `haniya_extension_register(host, out_desc, err)`，可选导出 `haniya_extension_unregister(void* state)`；所有结构体携带 `struct_size` 与主机分配的 `HaniyaExtError` 诊断缓冲。

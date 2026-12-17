@@ -223,6 +223,14 @@ std::string buildModuleDts(const content::Registry& registry, const Host::Impl* 
     out << "  export function defineAsset(key: string, nodeOrFn: ContentNode | (() => ContentNode), opts?: AssetOptions): ContentNode;\n";
     out << "  export function group(path?: string | string[]): ContentGroup;\n";
     emitOperatorsDts(out, registry);
+    out << "  export const ext: {\n";
+    if (impl) {
+        for (const auto& fn : impl->services.nativeFunctions) {
+            const std::string sig = fn.dtsSig.empty() ? "(...args: unknown[]) => unknown" : fn.dtsSig;
+            out << "    readonly " << tsPropName(fn.name) << ": " << sig << ";\n";
+        }
+    }
+    out << "  };\n";
     out << "}\n";
 
     if (impl && impl->active && !impl->active->components.empty()) {
@@ -293,6 +301,11 @@ std::string buildDescribeJson(const Host::Impl& impl) {
         ops[name] = {{"version", op.version}, {"inputs", op.inputs}, {"output", op.outputKind}, {"owner", op.owner}};
     }
     doc["operators"] = std::move(ops);
+    Json nativeFns = Json::array();
+    for (const auto& fn : impl.services.nativeFunctions) {
+        nativeFns.push_back({{"name", fn.name}, {"signature", fn.dtsSig}});
+    }
+    doc["nativeFunctions"] = std::move(nativeFns);
     return doc.dump();
 }
 

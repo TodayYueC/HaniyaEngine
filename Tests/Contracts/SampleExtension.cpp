@@ -1,0 +1,118 @@
+// M1-D standalone test extension (links ONLY haniya_ext_headers, zero Engine/ source changes).
+#include <haniya/ext.hpp>
+#include <cstdio>
+#include <string>
+
+namespace {
+
+struct SampleState {
+    std::string markerPath;
+    int ticksRun = 0;
+};
+
+int32_t fnScaleAdd(void*, const HaniyaValue* args, uint32_t argc, HaniyaValue* out, HaniyaExtError* err) {
+    if (argc < 3 || args[1].kind != HANIYA_ARG_F64 || args[2].kind != HANIYA_ARG_F64)
+        return haniya::ext::fail(err, HANIYA_EXT_INVALID_VALUE, "expected (Float32Array, scale, bias)");
+    std::span<float> buf;
+    if (!haniya::ext::asMutSpan<float>(args[0], buf))
+        return haniya::ext::fail(err, HANIYA_EXT_INVALID_VALUE, "arg 0 must be Float32Array");
+    const float scale = static_cast<float>(args[1].as.f64);
+    const float bias = static_cast<float>(args[2].as.f64);
+    double sum = 0.0;
+    for (float& v : buf) {
+        v = v * scale + bias;
+        sum += static_cast<double>(v);
+    }
+    *out = haniya::ext::makeF64(sum);
+    return HANIYA_EXT_OK;
+}
+
+int32_t fnSetMarker(void* user, const HaniyaValue* args, uint32_t argc, HaniyaValue* out, HaniyaExtError* err) {
+    auto* st = static_cast<SampleState*>(user);
+    if (!st || argc < 1 || args[0].kind != HANIYA_ARG_STRING || !args[0].as.str.ptr)
+        return haniya::ext::fail(err, HANIYA_EXT_INVALID_VALUE, "expected marker path string");
+    st->markerPath.assign(args[0].as.str.ptr, args[0].as.str.len);
+    *out = haniya::ext::makeBool(true);
+    return HANIYA_EXT_OK;
+}
+
+int32_t opExtQuad(void*, const HaniyaOpRequest* req, const HaniyaMeshOutput* out, HaniyaExtError* err) {
+    const float hw = static_cast<float>(haniya::ext::paramOf(req, "width", 2.0)) * 0.5f;
+    const float hh = static_cast<float>(haniya::ext::paramOf(req, "height", 2.0)) * 0.5f;
+    if (!(hw > 0.0f && hh > 0.0f))
+        return haniya::ext::fail(err, HANIYA_EXT_OUT_OF_RANGE, "width and height must be positive");
+    const float pos[12] = {-hw, -hh, 0, hw, -hh, 0, hw, hh, 0, -hw, hh, 0};
+    const float norm[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    const float uv[8] = {0, 0, 1, 0, 1, 1, 0, 1};
+    const uint32_t idx[6] = {0, 1, 2, 0, 2, 3};
+    return out->emit_mesh(out->out_ctx, pos, 4, norm, uv, idx, 6);
+}
+
+int32_t sysTick(void* user, const HaniyaSystemCtx* ctx, HaniyaExtError* err) {
+    auto* st = static_cast<SampleState*>(user);
+    if (!st || !ctx) return HANIYA_EXT_INVALID_VALUE;
+    ++st->ticksRun;
+    HaniyaMutBufferView col{};
+    const int32_t rc = ctx->query_column(ctx->ctx, "demo.Val", "x", 1, &col, err);
+    if (rc != HANIYA_EXT_OK) return rc;
+    if (col.dtype == HANIYA_DTYPE_F32 && col.data) {
+        auto* p = static_cast<float*>(col.data);
+        for (size_t i = 0; i < col.count; ++i) p[i] += 10.0f;
+    }
+    ctx->set_metric(ctx->ctx, "ext.ticks", static_cast<double>(st->ticksRun));
+    return HANIYA_EXT_OK;
+}
+
+}  // namespace
+
+extern "C" {
+
+HANIYA_EXT_EXPORT int32_t haniya_extension_register(
+    const HaniyaHostApi* hostApi, HaniyaExtensionDesc* outDesc, HaniyaExtError* err) {
+    haniya::ext::Host host(hostApi);
+    if (!host.valid() || !outDesc) return haniya::ext::fail(err, HANIYA_EXT_UNSUPPORTED, "incompatible host ABI");
+
+    auto* st = new SampleState{};
+    if (auto rc = host.registerFunction("scaleAdd", "(buf: Float32Array, scale: number, bias: number) => number",
+                                        fnScaleAdd, st, err); rc != HANIYA_EXT_OK) {
+        delete st;
+        return rc;
+    }
+    if (auto rc = host.registerFunction("setMarker", "(path: string) => boolean", fnSetMarker, st, err);
+        rc != HANIYA_EXT_OK) {
+        delete st;
+        return rc;
+    }
+    static constexpr HaniyaOpParamDesc kDefaults[] = {{"width", 2.0}, {"height", 2.0}};
+    if (auto rc = host.registerOperator("ext_quad", 1u, kDefaults, opExtQuad, st, err); rc != HANIYA_EXT_OK) {
+        delete st;
+        return rc;
+    }
+    static constexpr const char* kRW[] = {"demo.Val"};
+    if (auto rc = host.registerSystem("ext.tick", HANIYA_PHASE_POST_GAME, kRW, kRW, sysTick, st, {}, {}, err);
+        rc != HANIYA_EXT_OK) {
+        delete st;
+        return rc;
+    }
+    outDesc->abi_version = HANIYA_EXT_ABI_VERSION;
+    outDesc->struct_size = sizeof(HaniyaExtensionDesc);
+    outDesc->name = "sample_ext";
+    outDesc->version = "0.1.0";
+    outDesc->license = "MIT";
+    outDesc->state = st;
+    return HANIYA_EXT_OK;
+}
+
+HANIYA_EXT_EXPORT void haniya_extension_unregister(void* state) {
+    auto* st = static_cast<SampleState*>(state);
+    if (!st) return;
+    if (!st->markerPath.empty()) {
+        if (FILE* f = std::fopen(st->markerPath.c_str(), "wb")) {
+            std::fprintf(f, "unregistered:%d\n", st->ticksRun);
+            std::fclose(f);
+        }
+    }
+    delete st;
+}
+
+}  // extern "C"

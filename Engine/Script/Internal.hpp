@@ -232,8 +232,10 @@ JSValue jsQuery(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
 Status validateAndCommitQuery(JSContext* ctx, world::StepContext& step, const std::vector<EntityHandle>& entities,
                               std::vector<StagedComponent>& staged);
 
-// Resources.cpp
+// Resources.cpp & ExtBindings.cpp
 void attachResourceMethods(JSContext* ctx, JSValue obj, Instance& inst);
+void registerExtExports(JSContext* ctx, JSModuleDef* mod);
+void attachExtModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 
 // Schema.cpp
 std::string buildBuiltinDts(const content::Registry& registry);

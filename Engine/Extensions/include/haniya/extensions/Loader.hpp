@@ -1,0 +1,54 @@
+#pragma once
+// Native C++ extension dynamic library manager (M1-D). Zero OS or third-party headers appear here.
+#include <haniya/script/Types.hpp>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace haniya::extensions {
+using base::Error;
+using base::ErrorCode;
+using world::Status;
+template<class T> using Result = base::Result<T>;
+
+struct ExtensionInfo {
+    std::string name;
+    std::string version;
+    std::string license;
+    std::string path;
+    std::string digest;
+    std::vector<std::string> functions;
+    std::vector<std::string> operators;
+    std::vector<std::string> systems;
+};
+
+// Owns loaded project native extension libraries. Must outlive any Simulation/Host using its callbacks;
+// destructor invokes each extension's unregister(state) and unloads all dynamic libraries in reverse order.
+class ExtensionManager {
+public:
+    ExtensionManager();
+    ~ExtensionManager();
+    ExtensionManager(const ExtensionManager&) = delete;
+    ExtensionManager& operator=(const ExtensionManager&) = delete;
+
+    // Loads and validates one extension relative to projectRoot. Any error leaves manager & targets untouched.
+    [[nodiscard]] Status load(const std::filesystem::path& projectRoot, std::string_view relPath,
+                              world::Simulation& simulation, content::Registry& registry,
+                              script::Services& services);
+
+    // Explicitly unloads all extensions in reverse load order (safe to call multiple times).
+    void unloadAll();
+
+    const std::vector<ExtensionInfo>& loaded() const noexcept;
+    std::map<std::string, double> metrics() const;
+
+    struct Impl;
+
+private:
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace haniya::extensions

@@ -209,6 +209,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     if (auto* err = std::get_if<Error>(&srcRes)) return *err;
 
     auto session = std::unique_ptr<Session>(new Session(std::move(manifest)));
+    session->extensions_ = std::make_unique<extensions::ExtensionManager>();
     session->callbacks_ = std::move(callbacks);
     session->budget_ = budget;
     session->simulation_ = std::make_unique<world::Simulation>(session->world_, 1.0f / float(session->manifest_.tickHz));
@@ -240,6 +241,23 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
         if (!in) return Error{ErrorCode::MissingInput, std::string(rel), "file not found"};
         return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), {});
     };
+
+    if (!session->manifest_.extensions.empty()) {
+        auto extReg = content::Registry::standard();
+        for (const auto& extRel : session->manifest_.extensions) {
+            if (auto err = session->extensions_->load(session->manifest_.root, extRel,
+                                                      *session->simulation_, extReg, services))
+                return *err;
+        }
+        services.registerOperators = [extReg = std::move(extReg)](content::Registry& reg) -> Status {
+            for (const auto& [name, op] : extReg.operators()) {
+                if (!reg.operators().contains(name)) {
+                    if (auto err = reg.add(name, op)) return err;
+                }
+            }
+            return {};
+        };
+    }
 
     auto hostRes = script::Host::load(*session->simulation_, std::get<std::vector<script::Source>>(std::move(srcRes)),
                                       session->manifest_.entry, budget, std::move(services));

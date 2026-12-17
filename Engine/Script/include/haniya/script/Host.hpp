@@ -25,6 +25,10 @@ public:
     std::string generateDts() const;
     static std::string builtinDts();
 
+    // Direct typed column view for native C++ extension systems (enforces declared reads/writes).
+    static Result<ColumnView> columnOf(world::StepContext& step, std::string_view component,
+                                       std::string_view field, bool write);
+
     const ComponentDesc* component(std::string_view name) const;
     std::map<std::string, double> metrics() const;
     std::vector<world::Binding> bindings() const;

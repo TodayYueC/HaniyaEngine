@@ -10,7 +10,7 @@ import sys
 from Dependencies import modules
 
 BASE = "Base World Digest Schedule Systems Transport Render Frame IncrementalFrame TextureQueue Assets Dependencies BuildInventory"
-COMMON = """GameAPI ScriptHost V2Runtime V1GameModule Scene Simulation Collision Hierarchy Objectives Animation Replay
+COMMON = """GameAPI ScriptHost Extensions V2Runtime V1GameModule Scene Simulation Collision Hierarchy Objectives Animation Replay
 ScriptState Rotation AuthorWorkflow Journal Session Overrides Generation AuthorHierarchy Identity Schema"""
 VULKAN = "Text Gpu GpuUnavailable Rhi Renderer Stage3DemoVulkan InFlight BakedVariants BakedDraw Presentation Observation"
 LEGACY = {
@@ -103,7 +103,7 @@ def snapshot(build, config):
         expected.update(COMMON.split())
         expected.update({"Glb", "Obj", "Content", "ContentGraph"})
         required.update({"haniya_decode", "haniya_codecs", "haniya_import", "haniya_content"})
-        required.update("haniya_core haniya_gameapi haniya_script haniya_runtime haniya_document haniya_v1next".split())
+        required.update("haniya_core haniya_gameapi haniya_script haniya_extensions haniya_runtime haniya_document haniya_v1next".split())
         if not gl:
             expected.add("NoOpenGL")
     if tools or editor:

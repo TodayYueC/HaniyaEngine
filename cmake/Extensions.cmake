@@ -1,0 +1,37 @@
+# M1-D: Project-level C++20 native extension C11 ABI & dynamic library loader.
+add_library(haniya_ext_headers INTERFACE)
+target_include_directories(haniya_ext_headers INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Extensions/include")
+target_compile_features(haniya_ext_headers INTERFACE cxx_std_20)
+
+add_library(haniya_extensions STATIC
+  Engine/Extensions/Loader.cpp
+  Engine/Extensions/Bridge.cpp)
+target_include_directories(haniya_extensions PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Extensions/include")
+target_link_libraries(haniya_extensions PUBLIC haniya_script PRIVATE ${CMAKE_DL_LIBS})
+if(MSVC)
+  target_compile_options(haniya_extensions PRIVATE /W4 /permissive- /utf-8)
+else()
+  target_compile_options(haniya_extensions PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(BUILD_TESTING)
+  add_library(SampleExtension MODULE Tests/Contracts/SampleExtension.cpp)
+  target_link_libraries(SampleExtension PRIVATE haniya_ext_headers)
+  set_target_properties(SampleExtension PROPERTIES PREFIX "")
+
+  foreach(bad_idx 1 2 3 4)
+    add_library(BadExtension${bad_idx} MODULE Tests/Contracts/BadExtension.cpp)
+    target_link_libraries(BadExtension${bad_idx} PRIVATE haniya_ext_headers)
+    target_compile_definitions(BadExtension${bad_idx} PRIVATE BAD_MODE=${bad_idx})
+    set_target_properties(BadExtension${bad_idx} PROPERTIES PREFIX "")
+  endforeach()
+
+  add_executable(ExtensionTests Tests/Contracts/ExtensionTests.cpp)
+  target_link_libraries(ExtensionTests PRIVATE haniya_runtime)
+  add_test(NAME Extensions COMMAND ExtensionTests
+    $<TARGET_FILE:SampleExtension>
+    $<TARGET_FILE:BadExtension1>
+    $<TARGET_FILE:BadExtension2>
+    $<TARGET_FILE:BadExtension3>
+    $<TARGET_FILE:BadExtension4>)
+endif()

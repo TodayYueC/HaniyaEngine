@@ -162,6 +162,36 @@ struct SoundPlay {
     float pan = 0.0f;
 };
 
+enum class NativeDType : std::uint8_t { F32 = 0, F64 = 1, I32 = 2, U32 = 3, U8 = 4, U64 = 5 };
+
+struct NativeBuffer {
+    void* data{};
+    std::size_t count{};
+    NativeDType dtype{NativeDType::F32};
+    bool writable{false};
+};
+
+struct NativeValue {
+    enum class Kind : std::uint8_t { None = 0, F64 = 1, Bool = 2, String = 3, U64 = 4, Buffer = 5 } kind{Kind::None};
+    double f64{};
+    bool b{};
+    std::string str;
+    std::uint64_t u64{};
+    NativeBuffer buf{};
+};
+
+struct NativeFunction {
+    std::string name;
+    std::string dtsSig;
+    std::function<Result<NativeValue>(std::span<const NativeValue> args)> invoke;
+};
+
+struct ColumnView {
+    void* data{};
+    std::size_t count{};
+    NativeDType dtype{NativeDType::F32};
+};
+
 struct Services {
     render::Resources* resources = nullptr;
     std::function<Result<render::ModelData>(std::string_view path)> importModel;
@@ -170,5 +200,7 @@ struct Services {
     std::function<Result<TextMetrics>(std::string_view text, const TextStyle& style)> measureText;
     std::function<Status(world::StepContext& ctx, world::Target target, const LabelDesc& desc)> setLabel;
     std::function<Status(const SoundPlay& sound)> playSound;
+    std::vector<NativeFunction> nativeFunctions;
+    std::vector<world::Binding> extraBindings;
 };
 }

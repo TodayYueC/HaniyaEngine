@@ -3,7 +3,7 @@ add_library(haniya_runtime STATIC
   Engine/Runtime/Project.cpp
   Engine/Runtime/Session.cpp)
 target_include_directories(haniya_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Runtime/include")
-target_link_libraries(haniya_runtime PUBLIC haniya_script haniya_systems)
+target_link_libraries(haniya_runtime PUBLIC haniya_script haniya_extensions haniya_systems)
 target_link_libraries(haniya_runtime PRIVATE nlohmann_json::nlohmann_json)
 if(MSVC)
   target_compile_options(haniya_runtime PRIVATE /W4 /permissive- /utf-8)

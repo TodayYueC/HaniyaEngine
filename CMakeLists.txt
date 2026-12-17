@@ -190,6 +190,7 @@ else()
 endif()
 
 include(cmake/Script.cmake)
+include(cmake/Extensions.cmake)
 include(cmake/Runtime.cmake)
 include(cmake/JsTrial.cmake)
 

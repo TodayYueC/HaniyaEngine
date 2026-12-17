@@ -44,6 +44,7 @@ add_library(haniya_script STATIC
   Engine/Script/CoreComponents.cpp
   Engine/Script/Commands.cpp
   Engine/Script/HostCalls.cpp
+  Engine/Script/ExtBindings.cpp
   Engine/Script/Resources.cpp
   Engine/Script/Content.cpp
   Engine/Script/Schema.cpp

@@ -244,6 +244,7 @@ std::map<std::string, double> Host::metrics() const {
 
 std::vector<world::Binding> Host::bindings() const {
     std::vector<world::Binding> out = impl_->assetBindings;
+    out.insert(out.end(), impl_->services.extraBindings.begin(), impl_->services.extraBindings.end());
     if (impl_->active) {
         for (const auto& s : impl_->active->sources) {
             base::Hasher h;
@@ -253,6 +254,46 @@ std::vector<world::Binding> Host::bindings() const {
     }
     std::sort(out.begin(), out.end());
     return out;
+}
+
+Result<ColumnView> Host::columnOf(world::StepContext& step, std::string_view component,
+                                  std::string_view field, bool write) {
+    const auto typeOpt = step.view().typeNamed(component);
+    if (!typeOpt) return Error{ErrorCode::MissingComponent, std::string(component), "component not registered in world"};
+    auto* basePool = write ? step.writePool(*typeOpt) : const_cast<world::detail::PoolBase*>(step.readPool(*typeOpt));
+    if (step.violation()) return *step.violation();
+    auto* typed = dynamic_cast<TypedPool*>(basePool);
+    if (!typed) return Error{ErrorCode::Unsupported, std::string(component), "component is not a typed column pool"};
+    const auto& fields = typed->desc().fields;
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        if (fields[i].name != field) continue;
+        switch (fields[i].kind) {
+        case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4: {
+            auto& v = typed->f32Col(i);
+            return ColumnView{v.data(), v.size(), NativeDType::F32};
+        }
+        case FieldKind::F64: {
+            auto& v = typed->f64Col(i);
+            return ColumnView{v.data(), v.size(), NativeDType::F64};
+        }
+        case FieldKind::I32: {
+            auto& v = typed->i32Col(i);
+            return ColumnView{v.data(), v.size(), NativeDType::I32};
+        }
+        case FieldKind::Bool: {
+            auto& v = typed->boolCol(i);
+            return ColumnView{v.data(), v.size(), NativeDType::U8};
+        }
+        case FieldKind::Entity: {
+            auto& v = typed->entityCol(i);
+            return ColumnView{v.data(), v.size(), NativeDType::U64};
+        }
+        case FieldKind::String:
+            return Error{ErrorCode::Unsupported, std::string(component) + "." + std::string(field),
+                         "string columns are not exposed as raw native buffers"};
+        }
+    }
+    return Error{ErrorCode::MissingInput, std::string(component) + "." + std::string(field), "field not found"};
 }
 
 std::string Host::log() const { return impl_->active ? impl_->active->log : std::string{}; }
