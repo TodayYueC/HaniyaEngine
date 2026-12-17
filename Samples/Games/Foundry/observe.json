@@ -3,7 +3,7 @@
   "ops": [
     {"op": "describe"},
     {"op": "step", "count": 1},
-    {"op": "query", "mesh": "foundry/crate/mesh/body"},
-    {"op": "query", "mesh": "foundry/sign/mesh/body"}
+    {"op": "query", "mesh": "crate"},
+    {"op": "query", "mesh": "sign"}
   ]
 }

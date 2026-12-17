@@ -1,34 +1,19 @@
 -- A street made only by game code: a generated road with lane paint, traffic signals that cycle,
 -- a guide line that moves every tick, and a glow effect the "glow" action switches on.
 
--- Axis-aligned box centred on the origin. Counter-clockwise faces point outwards.
-local function box(name, hx, hy, hz)
-    return {
-        name = name,
-        positions = {-hx, -hy, -hz, hx, -hy, -hz, hx, hy, -hz, -hx, hy, -hz,
-                     -hx, -hy, hz, hx, -hy, hz, hx, hy, hz, -hx, hy, hz},
-        indices = {5, 6, 7, 5, 7, 8, 2, 1, 4, 2, 4, 3, 6, 2, 3, 6, 3, 7,
-                   1, 5, 8, 1, 8, 4, 8, 7, 3, 8, 3, 4, 1, 2, 6, 1, 6, 5},
-    }
-end
-
--- Asphalt from z = 0 to z = -length with a painted centre line as a second material slot.
-local function road(length, width)
-    local w, l, p = width / 2, length, 0.08
-    return {
-        name = "road",
-        positions = {-w, 0, 0, w, 0, 0, w, 0, -l, -w, 0, -l,
-                     -p, 0.01, 0, p, 0.01, 0, p, 0.01, -l, -p, 0.01, -l},
-        indices = {1, 2, 3, 1, 3, 4, 5, 6, 7, 5, 7, 8},
-        submeshes = {{first = 1, count = 6, slot = 1}, {first = 7, count = 6, slot = 2}},
-    }
-end
-
 local plain, glow  -- Signal materials, made once on the first tick.
 
 return {
     name = "street",
     register = function(api)
+        api.generator{key="surface", op="ribbon", params={length=30, width=6, segments=1}}
+        api.generator{key="stripe", op="ribbon", params={length=30, width=0.16, height=0.01, segments=1}}
+        api.generator{key="road", op="combine", inputs={"surface", "stripe"}}
+        api.generator{key="post", op="box", params={width=0.6, height=1.5, depth=0.6}}
+        api.generator{key="dash", op="box", params={width=0.5, height=0.04, depth=0.8}}
+        api.generator{key="signal", op="smooth", inputs={"post"}}
+        api.generator{key="guide", op="smooth", inputs={"dash"}}
+
         api.component("street.Signal", {
             period = api.number{default = 4, min = 0.5},
             phase = api.number{},
@@ -45,8 +30,8 @@ return {
                 local paint = ctx:material{name = "paint", base_color = {1, 0.85, 0.2}}
                 plain = ctx:material{name = "signal", base_color = {1, 1, 1}}
                 glow = ctx:material{name = "signal glow", base_color = {1, 1, 1}, shader = "glow", params = {0.8}}
-                ctx:spawn{["core.Transform"] = {}, ["core.MeshInstance"] = {mesh = ctx:mesh(road(30, 6)), materials = {asphalt, paint}}}
-                local post = ctx:mesh(box("signal", 0.3, 0.75, 0.3))
+                ctx:spawn{["core.Transform"] = {}, ["core.MeshInstance"] = {mesh = ctx:generated("road").mesh, materials = {asphalt, paint}}}
+                local post = ctx:generated("signal").mesh
                 for i, z in ipairs{-6, -14} do
                     for _, x in ipairs{-2.5, 2.5} do
                         local period = 3 + i
@@ -55,7 +40,7 @@ return {
                                   ["street.Signal"] = {period = period, phase = ctx:random() * period}}
                     end
                 end
-                local dash = ctx:mesh(box("guide", 0.25, 0.02, 0.4))
+                local dash = ctx:generated("guide").mesh
                 local arrow = ctx:material{name = "guide", base_color = {0.2, 0.7, 1}, emissive = {0.1, 0.3, 0.5}}
                 for i = 1, 12 do
                     ctx:spawn{["core.Transform"] = {position = {0, 0.03, -2 * i}},  -- guide

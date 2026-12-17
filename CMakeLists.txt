@@ -161,7 +161,7 @@ endif()
 
 # Common CPU outputs for importers and native generation. No source decoders in the game API.
 add_library(haniya_content STATIC Engine/Content/Content.cpp Engine/Content/Digest.cpp
-  Engine/Content/Graph.cpp Engine/Content/Primitives.cpp)
+  Engine/Content/Graph.cpp Engine/Content/Primitives.cpp Engine/Content/Geometry.cpp)
 target_include_directories(haniya_content PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Content/include")
 target_link_libraries(haniya_content PUBLIC haniya_render)
 

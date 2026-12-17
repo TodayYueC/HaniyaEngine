@@ -17,7 +17,7 @@ base::Result<Imported> stageProduct(const content::Product& product, const std::
     if (!model || model->meshes.size() != 1 || model->nodes.size() != 1 ||
         model->nodes[0].local != base::Affine{} || model->nodes[0].meshes != std::vector<std::uint32_t>{0})
         return base::Error{base::ErrorCode::InvalidValue, name, "expected a single untransformed model part"};
-    auto uploaded = content::upload(*model, transaction, name + "/");
+    auto uploaded = content::upload(*model, transaction, name);
     if (auto* error = std::get_if<base::Error>(&uploaded)) return *error;
     auto& handles = std::get<content::Uploaded>(uploaded);
     Imported entry;

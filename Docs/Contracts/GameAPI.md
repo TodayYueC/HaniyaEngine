@@ -27,6 +27,25 @@ ctx:spawn({["core.Transform"]={}, ["core.MeshInstance"]={
 | box | width=1, height=1, depth=1 | 带各面法线和 UV 的 24 顶点箱体 |
 | checker | width=64, height=64, tile=8，整数范围 1–2048 | RGBA8 棋盘格，种子决定相位 |
 | paint | 模型、颜色图 | 保留原层级，替换基色纹理 |
+| ribbon | width=1、length=1、height=0、segments=16、control1=0、control2=0、endX=0 | 在 XZ 平面沿三次贝塞尔路径生成带状网格 |
+| combine | 两个单部件模型 | 保留材质槽与纹理引用，合并成单个网格 |
+| smooth | 模型 | 对完全重合的位置按面积平均法线，保留 UV、颜色及索引 |
+
+## P02 · 几何算子首批
+
+[Street](../../Samples/Games/Street/Modules/street.lua) 通过 ribbon 生成路面和中心线，combine 为同一网格的两个材质槽，信号灯与导引线通过 box 和 smooth 生成。生成的单部件网格采用声明的 key 作为拾取名称。现有 ctx:mesh 可继续直接提供顶点和索引。
+
+```lua
+api.generator{key="bend", op="ribbon", params={
+    length=24, width=3, segments=48, control1=5, control2=-3, endX=2
+}}
+```
+
+路径从 (0, height, 0) 出发，向 -Z 延伸。两个控制点位于长度的 1/3 和 2/3，control1、control2 和 endX 分别指定其横坐标和终点横坐标。宽度沿切线的水平垂线测量。V 根据采样弧长归一化。segments 必须为 1–65536 的整数。零切线、非水平路径和局部翻折的三角形返回错误。当前不检测远隔区段的交叉。
+
+C++ 使用 [Geometry.hpp](../../Engine/Content/include/haniya/content/Geometry.hpp)。combine 要求两个输入均为单位变换的单节点单网格，顶点属性一致，材质槽合计不超过 8 个。合并不焊接顶点。smooth 可用于平滑跨 UV 接缝的法线，硬边模型应保留原法线。
+
+### 生命周期和热重载
 
 模块支持 static 和 load。前者只使用声明种子，后者混入会话种子。原生 [Graph](../../Engine/Content/include/haniya/content/Graph.hpp) 另支持 dynamic 和自注册算子。只有 dynamic 的 Request 能获取 tick。原生算子属于受信任代码，必须保持纯函数行为并在修改算法时递增版本。Lua 暂未开放每帧生成任务。
 

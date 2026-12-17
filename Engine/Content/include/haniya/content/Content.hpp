@@ -158,6 +158,6 @@ struct Uploaded {
     std::vector<render::MaterialHandle> materials;
     std::vector<render::MeshHandle> meshes;
 };
-Result<Uploaded> upload(const ModelAsset&, render::Resources::Transaction&, const std::string& prefix = {});
+Result<Uploaded> upload(const ModelAsset&, render::Resources::Transaction&, const std::string& name = {});
 
 }

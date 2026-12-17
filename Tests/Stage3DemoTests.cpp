@@ -314,7 +314,9 @@ void street(const fs::path& samples, Gpu* gpu) {
             if (i == 90) late = game.frame();
         }
         recording = recorder.finish(project.bindings(*game.modules));
-        CHECK(recording.bindings.size() == 2 && recording.ticks == 120);
+        CHECK(recording.bindings.size() == 9 && recording.ticks == 120);
+        CHECK(std::count_if(recording.bindings.begin(), recording.bindings.end(),
+                            [](const auto& b) { return b.kind == "generator"; }) == 7);
 
         // Generated road (two submeshes), four signals and twelve guide dashes.
         CHECK(early->items.size() == 18 && early->views.size() == 1 && early->lights.size() == 1 && early->skipped.empty());

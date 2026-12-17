@@ -4,7 +4,9 @@ main，阶段 4 从 `b00caf3` 开始。按本轮计划将无设备 C02 的前置
 
 4.1 `4f366ef` 复用 stash 中的统一输出和校验，拆出 Engine/Content 与 Engine/Import。复用固定版本 cgltf、stb_image、dr_wav。独立命令 [contentc](Assets.md) 在 build-c4/Release。双后端关闭，Windows Release 首轮 53/53，Native 49856972096 全部通过。旧 v1 路径暂未改动。
 
-4.2 P01 首批见 [GameAPI](Contracts/GameAPI.md)。Graph 和 Registry 在 Engine/Content，Lua 注册及资源重绑在 Engine/GameAPI。Foundry 示例与 Tests/ModuleCommand.py 覆盖 Vulkan 实际选取与热改。先完成 P02 的路径和网格算子，迁移 Street 的手写路面与箱体，再接 C03 构建键。原生动态求值已有 tick 输入，Lua 只开放 static/load。当前摘要仅供诊断，不作为发行校验。
+4.2 P01 首批 `3a76f02` 见 [GameAPI](Contracts/GameAPI.md)。Graph 和 Registry 在 Engine/Content，Lua 注册及资源重绑在 Engine/GameAPI。Foundry 示例与 Tests/ModuleCommand.py 覆盖 Vulkan 实际选取与热改。原生动态求值已有 tick 输入，Lua 只开放 static/load。当前摘要仅供诊断，不作为发行校验。
+
+P02 已接入 ribbon、combine、smooth。Street 使用 7 个生成节点，保留 road、signal、guide 名称。build-vk/street-before.json 与 street-after.json 的两帧颜色哈希一致，采样请求在 build-vk/street-check.json。最终 Windows Release 日志 build-c4/smooth-test.log 54/54、build-vk/smooth-test.log 76/76、build-doc-audit/p02-test.log 80/80。下一步补 P02 轮廓、三角化、拉伸、网格算子基准，再接 C03 构建键。
 
 本机 Windows，Vulkan 0 为 RTX 4070 SUPER，1 为 Intel UHD 770。GL 实测 RTX，不能替代 Intel GL。Debian 是 WSL 1。双后端 Release 在 build-doc-audit，Bistro 用其 scene 目录，Python 设置 PYTHONPATH=build-doc-audit/g04-py。保留 g04-full、g04-pack、niagara、g04-measurements.zip。不要用 bistro 的 AVIF 试验数据。其他机器的 build-gp6 等只见于报告。
 

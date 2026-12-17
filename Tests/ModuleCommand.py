@@ -107,7 +107,7 @@ def foundry(exe, project):
     assert graph["sign"]["inputs"] == ["board", "tiles"]
     for key, item in (("sign", sign), ("crate", crate)):
         assert item["hit"]["origin"]["member"] == key
-        assert item["hit"]["mesh"] == f"foundry/{key}/mesh/body" and item["id"] > 0
+        assert item["hit"]["mesh"] == key and item["id"] > 0
     assert crate["frameKey"] == sign["frameKey"] and crate["id"] != sign["id"]
     assert file.read_text(encoding="utf8") == source
     assert image["colorHash"] != sign["colorHash"] and image["id"] == sign["id"]

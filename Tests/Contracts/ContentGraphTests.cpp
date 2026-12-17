@@ -1,4 +1,5 @@
 #include <haniya/content/Graph.hpp>
+#include <haniya/content/Geometry.hpp>
 #include <haniya/gameapi/Modules.hpp>
 #include <haniya/render/Components.hpp>
 #include <algorithm>
@@ -37,6 +38,14 @@ void graph() {
     auto mesh = shape.meshes[0].data;
     ok(r::computeNormals(mesh));
     CHECK(mesh.normals == shape.meshes[0].data.normals);
+    ok(c::smoothNormals(mesh));
+    CHECK(mesh.uvs == shape.meshes[0].data.uvs && mesh.indices == shape.meshes[0].data.indices);
+    CHECK(mesh.normals != shape.meshes[0].data.normals);
+    for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
+        CHECK(std::abs(length(mesh.normals[i])-1) < 1e-5f);
+        for (std::size_t j = 0; j < i; ++j)
+            if (mesh.positions[i] == mesh.positions[j]) CHECK(mesh.normals[i] == mesh.normals[j]);
+    }
     c::Collector collector;
     ok(old.at("sign").publish("sign",collector));
     CHECK(collector.models.at("sign").images.size() == 1);
@@ -87,6 +96,44 @@ void graph() {
     CHECK(plan.evaluated() == 0);
     ok(plan.update(registry,nodes,15,{18}));
     CHECK(plan.evaluated() == 1 && std::get<c::ImageAsset>(*plan.products().at("light").value).texture.pixels[0] == 18);
+}
+
+void geometry() {
+    const c::Cubic curve{{0,1,0},{1,1,-2},{-1,1,-4},{0,1,-6}};
+    CHECK(curve.point(0) == curve.a && curve.point(1) == curve.d);
+    auto strip = take(c::ribbon(curve,.5f,32));
+    CHECK(strip.positions.size() == 66 && strip.indices.size() == 192);
+    CHECK(strip.uvs.front() == r::Vec2{0,0} && strip.uvs.back() == r::Vec2{1,1});
+    for (std::size_t i = 0; i < strip.positions.size(); i += 2) {
+        auto distance = haniya::base::length(strip.positions[i]-strip.positions[i+1]);
+        CHECK(std::abs(distance-.5f) < 1e-5f);
+        if (i) CHECK(strip.uvs[i].y > strip.uvs[i-2].y);
+    }
+    for (std::size_t i = 0; i < strip.indices.size(); i += 3) {
+        auto a = strip.positions[strip.indices[i]], b = strip.positions[strip.indices[i+1]];
+        CHECK(cross(b-a,strip.positions[strip.indices[i+2]]-a).y > 0);
+    }
+    CHECK(std::holds_alternative<c::Error>(c::ribbon({},1,8)));
+    CHECK(std::holds_alternative<c::Error>(c::ribbon(curve,0,8)));
+    CHECK(std::holds_alternative<c::Error>(c::ribbon(curve,1,0)));
+    CHECK(std::holds_alternative<c::Error>(c::ribbon(curve,40,32)));
+    c::Graph graph("geometry");
+    const auto registry = c::Registry::standard();
+    std::vector<c::Node> nodes{
+        {"strip","ribbon",{{"control1",1},{"control2",-1},{"length",6},{"width",.5}},{}},
+        {"pattern","checker",{},{}},
+        {"painted","paint",{},{"strip","pattern"}},
+        {"both","combine",{},{"painted","painted"}}
+    };
+    ok(graph.update(registry,nodes));
+    const auto& model = std::get<c::ModelAsset>(*graph.products().at("both").value);
+    const auto& mesh = model.meshes[0].data;
+    CHECK(mesh.submeshes == std::vector<r::Submesh>{{0,96,0},{96,96,1}});
+    CHECK(mesh.indices[96] == 34 && mesh.uvs.size() == mesh.positions.size());
+    CHECK(model.materials[0].textures[0].image == 0 && model.materials[1].textures[0].image == 1);
+    auto four = take(c::combine(model,model));
+    auto eight = take(c::combine(four,four));
+    CHECK(std::get<c::Error>(c::combine(eight,model)).code == c::ErrorCode::OutOfRange);
 }
 
 void module(const char* path) {
@@ -159,6 +206,7 @@ void module(const char* path) {
 int main(int argc, char** argv) try {
     CHECK(argc == 2);
     graph();
+    geometry();
     module(argv[1]);
     return 0;
 } catch (const std::exception& e) {

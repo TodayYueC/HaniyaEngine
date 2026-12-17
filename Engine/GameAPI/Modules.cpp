@@ -1156,7 +1156,7 @@ int generated(lua_State* L, Vm& vm) {
         }
     }
     count(vm, call);
-    auto staged = stageProduct(product, vm.module->source.name + "/" + key, transactionOf(vm, call));
+    auto staged = stageProduct(product, key, transactionOf(vm, call));
     if (auto* error = std::get_if<Error>(&staged)) throw Failure(luaPath(*error));
     auto& entry = std::get<Imported>(staged);
     call.models[path] = entry;
@@ -1973,7 +1973,7 @@ Status Modules::Impl::install(std::vector<std::unique_ptr<Module>> candidate) {
                     if (auto it = products.find(key); it != products.end()) replacement = &it->second;
                 }
                 if (!replacement || product.fingerprint != replacement->fingerprint)
-                    revisions.emplace(generatedKey(product), Revision{replacement, name + "/" + key});
+                    revisions.emplace(generatedKey(product), Revision{replacement, key});
             }
         }
         if (auto error = refreshGenerated(world, *services.resources, staging->models, revisions)) return error;

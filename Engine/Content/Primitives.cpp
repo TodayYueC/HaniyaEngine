@@ -1,4 +1,5 @@
 #include <haniya/content/Graph.hpp>
+#include <haniya/content/Geometry.hpp>
 #include <cmath>
 #include <stdexcept>
 
@@ -43,6 +44,42 @@ Result<Value> shape(const Request& r) {
     model.nodes.push_back({"node/body","body",-1,{},{0}});
     if (auto error = normalize(model)) return *error;
     return Value{std::move(model)};
+}
+
+Result<Value> strip(const Request& request) {
+    const auto& params = request.params;
+    auto get = [&](const char* key) { return float(params.at(key)); };
+    const auto n = params.at("segments");
+    if (n < 1 || n > 65536 || n != std::floor(n)) return invalid("segments","expected integer in [1,65536]");
+    const float length = get("length"), y = get("height");
+    if (length <= 0) return invalid("length","expected positive length");
+    const Cubic path{{0,y,0}, {get("control1"),y,-length/3}, {get("control2"),y,-2*length/3}, {get("endX"),y,-length}};
+    auto result = ribbon(path, get("width"), unsigned(n));
+    if (auto* error = std::get_if<Error>(&result)) return *error;
+    ModelAsset model;
+    model.meshes.push_back({"mesh/body","body",std::get<render::MeshData>(std::move(result)),{0}});
+    model.materials.push_back({"material/surface","surface",{},{}});
+    model.nodes.push_back({"node/body","body",-1,{},{0}});
+    if (auto error = normalize(model)) return *error;
+    return Value{std::move(model)};
+}
+
+Result<Value> smooth(const Request& request) {
+    const auto* source = std::get_if<ModelAsset>(request.inputs[0]);
+    if (!source) return invalid("inputs","expected a model");
+    auto model = *source;
+    for (auto& part : model.meshes)
+        if (auto error = smoothNormals(part.data)) return *error;
+    return Value{std::move(model)};
+}
+
+Result<Value> merge(const Request& request) {
+    auto* a = std::get_if<ModelAsset>(request.inputs[0]);
+    auto* b = std::get_if<ModelAsset>(request.inputs[1]);
+    if (!a || !b) return invalid("inputs","expected two models");
+    auto result = combine(*a,*b);
+    if (auto* error = std::get_if<Error>(&result)) return *error;
+    return Value{std::get<ModelAsset>(std::move(result))};
 }
 
 Result<Value> checker(const Request& request) {
@@ -93,6 +130,10 @@ Registry Registry::standard() {
     add("box", {1, {{"width",1},{"height",1},{"depth",1}}, 0, shape});
     add("checker", {1, {{"width",64},{"height",64},{"tile",8}}, 0, checker});
     add("paint", {1, {}, 2, paint});
+    add("ribbon", {1, {{"width",1},{"length",1},{"height",0},{"segments",16},
+                       {"control1",0},{"control2",0},{"endX",0}}, 0, strip});
+    add("combine", {1, {}, 2, merge});
+    add("smooth", {1, {}, 1, smooth});
     return result;
 }
 }

@@ -178,8 +178,9 @@ void Collector::dependency(std::string path) {
     if (it == dependencies.end() || *it != path) dependencies.insert(it, std::move(path));
 }
 
-Result<Uploaded> upload(const ModelAsset& model, render::Resources::Transaction& tx, const std::string& prefix) {
+Result<Uploaded> upload(const ModelAsset& model, render::Resources::Transaction& tx, const std::string& name) {
     if (auto error = validate(model)) return *error;
+    const auto prefix = name.empty() ? name : name + "/";
     Uploaded result;
     for (std::size_t i = 0; i < model.images.size(); ++i) {
         auto handle = tx.texture(model.images[i].texture, prefix + "image/" + std::to_string(i));
@@ -197,7 +198,7 @@ Result<Uploaded> upload(const ModelAsset& model, render::Resources::Transaction&
         result.materials.push_back(std::get<render::MaterialHandle>(handle));
     }
     for (const auto& mesh : model.meshes) {
-        auto handle = tx.mesh(mesh.data, prefix + mesh.key);
+        auto handle = tx.mesh(mesh.data, !name.empty() && model.meshes.size() == 1 ? name : prefix + mesh.key);
         if (auto* error = std::get_if<Error>(&handle)) return *error;
         result.meshes.push_back(std::get<render::MeshHandle>(handle));
     }
