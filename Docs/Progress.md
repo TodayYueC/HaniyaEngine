@@ -4,7 +4,7 @@
 
 ## 重构起点与本地验证
 
-- **全仓库文档重构与防跑偏机制落地（文档，2026-12-17）**。按用户确认的 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 与“Three.js 式 AI 创作 + 构建期几何/渲染双烘焙 + `.glb` 零割裂融合”北极星，完成文档全面重组：新建 [Docs/README.md](README.md)（权威层级）、[TechnicalDesign.md](TechnicalDesign.md)（六大核心方案深度分析）；删除 3 份过期/易致跑偏文档（`Need.md`、`StageG.md`、`Development.md`，保留于 Git 历史）；重写 [AGENTS.md](../AGENTS.md)（10 条硬红线 + 四阶段自我纠偏协议）、[HaniyaEngine.md](HaniyaEngine.md)、[Roadmap.md](Roadmap.md)（`M0 → M6/v1.0 → Post-1.0`）、[ImplementationPlan.md](ImplementationPlan.md)、[HANDOFF.md](HANDOFF.md) 与 [README.md](../README.md)；为冻结与待升级契约补齐状态头。仅改文档，未改代码、未重跑构建。
+- **全仓库文档重构与防跑偏机制落地（文档，2026-12-17）**。按用户确认的 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 与“Three.js 式 AI 创作 + 构建期几何/渲染双烘焙 + `.glb` 零割裂融合”北极星，完成文档全面重组：新建 [Docs/README.md](README.md)（权威层级）、[TechnicalDesign.md](TechnicalDesign.md)（六大核心方案深度分析）；删除 3 份过期/易致跑偏文档（`Need.md`、`StageG.md`、`Development.md`，保留于 Git 历史）；重写 [AGENTS.md](../AGENTS.md)（11 条硬红线（含禁止过度防御性编程）+ 四阶段自我纠偏协议 `A1`–`A7`）、[HaniyaEngine.md](HaniyaEngine.md)、[Roadmap.md](Roadmap.md)（`M0 → M6/v1.0 → Post-1.0`）、[ImplementationPlan.md](ImplementationPlan.md)、[HANDOFF.md](HANDOFF.md) 与 [README.md](../README.md)；为冻结与待升级契约补齐状态头。仅改文档，未改代码、未重跑构建。
 
 ### 当前诚实成熟度台账（`M0` 基线 `b893365`，按 [HaniyaEngine.md §06](HaniyaEngine.md) 评级）
 

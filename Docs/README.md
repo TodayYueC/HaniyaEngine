@@ -6,7 +6,7 @@
 
 | 层级 | 文档 | 状态 | 唯一职责 |
 | :---: | --- | :---: | --- |
-| **1** | [AGENTS.md](../AGENTS.md) | 现行（强制） | AI Agent 启动协议、10 条不可逾越红线、自我纠偏机制、代码纪律与 Git 推送细则 |
+| **1** | [AGENTS.md](../AGENTS.md) | 现行（强制） | AI Agent 启动协议、11 条不可逾越红线、自我纠偏机制、代码纪律与 Git 推送细则 |
 | **2** | [D-006 · 精简开放内核与 TypeScript](Decisions/D-006-OpenCoreAndTypeScript.md) | 现行（最高 ADR） | 2026-12-17 方向纠偏审计、四项正式决定、既有资产去留与防跑偏红线 |
 | **3** | [HaniyaEngine.md](HaniyaEngine.md) | 现行 | 产品定位、北极星、四层架构、冲突裁决优先级、内核/包/项目/延后边界与成熟度评级 |
 | **4** | [TechnicalDesign.md](TechnicalDesign.md) | 现行 | 六大核心工程方案的深度分析与取舍（语言/运行时、C++ 扩展与包、TS 直观 API、双层开放渲染、构建期双烘焙、程序化即普通模型） |
