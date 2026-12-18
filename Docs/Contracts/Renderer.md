@@ -1,6 +1,6 @@
-# G03 / M2-A·B · Vulkan 渲染器与双层着色契约
+# G03 / M2-A·B·C · Vulkan 渲染器、双层着色、声明式 Pass 与默认氛围契约
 
-> **2026-12-18 说明**：`M2-A`（`da94689`）与 `M2-B` 已在 `haniya_renderer` / `haniya_material_compiler` 打开灵活 `VertexLayout` 拉取与局部区段上传、多格式/维度纹理、通用 `BufferHandle`、128 字节完整 PBR `MaterialGpu`、完整管线状态及双层 Slang 着色（风格化钩子 + `vsMain`/`fsMain` 底层逃生舱）。`M2-C`（HDR `RGBA16F` + AgX/Bloom/IBL 预过滤与轻量声明式 `GraphicsPass`/`ComputePass`）尚未启动。
+> **2026-12-18 说明**：`M2-A`（`da94689`）、`M2-B`（`f7ec752`..`038bdc3`）与 `M2-C` 已在 `haniya_renderer` / `haniya_material_compiler` 落地开放几何/纹理/缓冲、128 字节完整 PBR、双层 Slang 着色、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/命名离屏 RT 与默认 HDR `RGBA16F` + `AgX` + Bloom + IBL + 雾 + 1D/3D LUT 氛围底座。`M2-D..F`（程序纹理/TS 数学几何/glTF 完整材质/预览器）尚未启动。
 
 依据 [D-003](../Decisions/D-003-ModernRendering.md)。`haniya_renderer` 用 `haniya_gpu` 绘制 `render::Frame`（[Frame 契约](Frame.md)），取代 R08 的 raylib `FrameRenderer`。[R08 契约](Pipeline.md)规定的内容都由它继承：
 
@@ -236,12 +236,27 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
     - `Options::{skyShader,fogShader,time}` 接入场景级天空（支持纯天穹无物体 3D 视图）与雾；场景级 `fogShader` 自动跳过 2D `canvas`、非标准 `Legacy` 与 `Raw` 材质并要求 `extraBytes == 0`，材质自身启用 `ShaderHook::Fog` 时覆盖场景雾且支持自定义绑定；
   - `ShaderMode::Raw`：完整自定义 `vsMain` + `fsMain` 逃生舱，支持任意命名 `uniforms`（无 `float[4]` 上限，`Mat3`/`Mat4` 按行主序打包）、命名 `textures`（`sample_<name>`/`sampleLevel_<name>` + 独立采样器覆盖）、只读 SSBO `buffers`（`buffer_<name>`）与自定义顶点属性（`attr_<name>`）；ID/阴影通道走标准路径提供稳定拾取输出（需位移拾取/阴影时请使用 `ShaderHook::Vertex`）；
   - **诊断与回滚**：编译失败保留上一版已编译管线并在 `shader.<name>` 报错中给出精确 `line <N>:<C>:` 定位；缺失/类型不匹配的 uniform、非 `Sampled` 纹理或非 `Storage` 缓冲在 `packMaterials` 阶段 fail-fast；`player` 仍仅链接 `haniya_baked_materials`（零 Slang 编译器依赖）；`GlCompat` 对新增字段明确返回 `ErrorCode::Unsupported`。
-  - **验收测试**：`OpenRenderer`（`M2-A`）与 `DualLayerShader`（`DualLayerShaderTests.cpp` + `MaterialContractTests.cpp`，`M2-B`）在 RTX 4070 SUPER 与 Intel UHD 770 双适配器上通过真实 VVL + 同步校验（0 错误、0 警告）。
+  - **验收测试**：`OpenRenderer`（`M2-A`）与 `DualLayerShader`（`DualLayerShaderTests.cpp` + `MaterialContractTests.cpp` + `ShaderDataTests.cpp`，`M2-B`）在 RTX 4070 SUPER 与 Intel UHD 770 双适配器上通过真实 VVL + 同步校验（0 错误、0 警告）。
 
-## 尚未完成（`M2-C` 起）
+## M2-C 声明式 Pass、RenderGraph 与默认氛围底座
 
-- HDR `RGBA16F` + AgX/Bloom/IBL 预过滤金字塔与声明式 `GraphicsPass`/`ComputePass`（`M2-C`）。
-- 按资源用途生成更细的屏障；点光与聚光的阴影。
+- **主深度可采样与 `PassGraph`（`Engine/Renderer/PassGraph.{hpp,cpp}`）**：
+  - 主深度纹理补充 `gpu::Sampled`（`DepthTarget | Sampled | CopySource`），供深度描边与自定义 Pass 直接采样（`linearizeDepth(sceneDepth(uv))`），不破坏 `Options::depthReadback`；
+  - `PassGraph` 同时跟踪纹理与缓冲读写依赖（支持导入持久化 `TextureHandle`/`BufferHandle` 与命名瞬时 RT），按主视口固定尺寸或比例 `scale`（钳位 ≥ 1）解析目标尺寸；执行显式依赖环检测（返回含环路名的 `ErrorCode::Cycle`）、同 Pass 读写冲突检测（拒绝图形 Pass 对同一 RT 同时读写，允许计算 Pass 显式声明 `BufferReadWrite` / `StorageReadWrite`）、确定性 Kahn 拓扑排序、死 Pass 裁剪（保留写入持久化缓冲/纹理或带外部副作用的 Pass）、非重叠瞬时 RT 的 `TexturePool` 别名复用，以及自动布局转换与 `list.barrier()`。
+- **声明式 `GraphicsPass` / `ComputePass` 与命名 RT（`Pipeline.hpp` / `PassCompiler.{hpp,cpp}` / `PassBinding.cpp` / `CustomPasses.{hpp,cpp}`）**：
+  - `Options::pipeline`（`RenderPipelineDesc`）开放命名瞬时 `targets` 与多插槽 `passes`（`Offscreen`/`BeforeShadow`/`BeforeOpaque`/`AfterOpaque`/`AfterTransparent`/`BeforePost`/`AfterPost`）；
+  - `ShaderMode::Compute`（`[shader("compute")] csMain`、`RWByteAddressBuffer` + `binding 3` `RWTexture2D<float4>`）与 `ShaderMode::Pass`（全屏三角形 + `float4 effect(float2 uv)` + `ByteAddressBuffer` 只读缓冲 + `sceneColor`/`sceneDepth`/`linearizeDepth`）经 `PassCompiler` 编译并复用 `#line` 诊断与回滚；
+  - `GraphicsPass` 支持默认全屏 `draw(3)`、实例化 `draw(vertices, instances)`（如 10 万级 GPGPU 粒子直接消费 `ComputePass` 的 `Storage` 缓冲）、可选 `drawIndirect`、`Offscreen` 场景离屏渲染（`renderScene` + `viewIndex` 或自定义 `PassCamera` 到持久化 `RenderTarget | Sampled` 纹理供 3D 监视器采样）及基础混合/剔除/深度状态；`binding 0` 同时提供 `TextureCube cubeTextures[]` 与 `Texture2DArray arrayTextures[]` 别名声明。
+- **高颜值默认氛围底座（`Atmosphere.{hpp,cpp}` / `Ibl.{hpp,cpp}` / `AtmosphereShaders.hpp` / `IblShaders.hpp`）**：
+  - `Options::atmosphere` 为 `std::optional<Atmosphere>`（默认 `std::nullopt`，保持与既有渲染路径及 85 项基线测试 100% 兼容）；启用后走线性 `RGBA16F` HDR → 可选默认程序天空（`Gradient`/`RayleighMie`）或自定义 `skyShader` → 主场景（IBL + 距离/高度雾）→ `AfterTransparent`/`BeforePost` 自定义 Pass → 半分辨率起步降/升采样 Bloom 金字塔（关闭或 `intensity <= 0` 时零 Pass 开销）→ 色调映射（`AgX`/`ACESFilmic`/`Neutral`/`None`）+ 曝光 + 可选 1D（`N×1`）/3D 横向 strip（`N²×N`，如 `1024×32`）线性 LUT（非法尺寸或 sRGB 格式 fail-fast 报错）+ sRGB/gamma 编码 → `AfterPost` → `canvas`（UI 始终在色调映射后渲染，不受雾与 Bloom 影响）；
+  - IBL（Cubemap → 漫反射 Irradiance → 多级粗糙度 Prefilter GGX + 首次缓存 `128×128` BRDF LUT）支持默认程序天空与自定义 `ShaderHook::Sky`，按完整脏键缓存（仅当天空模式/自定义 sky 代次/参数/分辨率或 `ibl.version` 变化时重算，由 `Stats::iblRebuilds` 报告），自动接入 `standardLighting` 与 `sampleEnvironment` / `_haniyaHookLighting`；
+  - 全部 `M2-C` 内置着色器（`ibl` 4 入口、`atmosphere` 5 入口）经 `Tools/BakeShaders.cpp` 烘焙进 `BakedShaders.inc`，`player` 保持零 Slang 编译器依赖。
+  - **验收测试**：`RenderGraph`（单测 + 深度描边 + 离屏监视器 + 10 万 GPGPU 粒子 + 负例）、`Atmosphere`（基线/HDR 色调映射/Bloom/距离高度雾+画布/IBL 缓存/1D&3D LUT）与 `BakedDraw`（无 Slang 启用 `Atmosphere{}`）均在 RTX 4070 SUPER 与 Intel UHD 770 双适配器上通过真实 VVL + 同步校验（0 错误、0 警告）。
+
+## 尚未完成（`M2-D` 起）
+
+- `DataTexture` / `CanvasTexture` / `Shader-to-Texture`、TS 数学与几何原语（`M2-D`）、glTF 完整材质与 C++ 扩展渲染算子（`M2-E`）、轻量实时预览器与 `StylizedBay` 退出样例（`M2-F`）。
+- 点光与聚光的阴影。
 
 ## 已知限制
 

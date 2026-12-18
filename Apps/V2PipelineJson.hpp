@@ -1,0 +1,184 @@
+#pragma once
+// JSON parsers for `haniya v2` CLI `atmosphere` and `pipeline` observation operations.
+#include "V2Pipeline.hpp"
+#include <nlohmann/json.hpp>
+
+#include <cmath>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace haniya::v2pipeline {
+
+inline float reqFinite(const nlohmann::json& j, const char* key, float fallback) {
+    if (!j.contains(key)) return fallback;
+    const float v = j.at(key).get<float>();
+    if (!std::isfinite(v)) throw std::invalid_argument(std::string(key) + " must be finite");
+    return v;
+}
+
+inline render::Vec3 reqVec3(const nlohmann::json& j, const char* key, render::Vec3 fallback) {
+    if (!j.contains(key)) return fallback;
+    const auto& a = j.at(key);
+    if (!a.is_array() || a.size() != 3) throw std::invalid_argument(std::string(key) + " must be [x, y, z]");
+    render::Vec3 v{a[0].get<float>(), a[1].get<float>(), a[2].get<float>()};
+    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+        throw std::invalid_argument(std::string(key) + " must be finite");
+    return v;
+}
+
+template<class Tag>
+inline render::Handle<Tag> parseJsonHandle(const nlohmann::json& v) {
+    if (v.is_null()) return {};
+    std::uint64_t packed = 0;
+    if (v.is_number_unsigned()) packed = v.get<std::uint64_t>();
+    else if (v.is_string()) packed = std::stoull(v.get<std::string>());
+    else throw std::invalid_argument("handle must be uint64 or decimal string");
+    if (packed == 0) return {};
+    const auto gen = static_cast<std::uint32_t>(packed >> 32);
+    const auto slot = static_cast<std::uint32_t>(packed & 0xFFFFFFFFu);
+    if (gen == 0) throw std::invalid_argument("invalid handle (generation 0)");
+    return render::Handle<Tag>{slot, gen};
+}
+
+inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
+    if (!j.is_object()) throw std::invalid_argument("atmosphere must be an object");
+    renderer::Atmosphere a;
+    if (j.contains("hdr")) a.hdr = j.at("hdr").get<bool>();
+    if (j.contains("toneMap")) {
+        const auto s = j.at("toneMap").get<std::string>();
+        if (s == "agx") a.toneMap = renderer::ToneMap::AgX;
+        else if (s == "acesFilmic") a.toneMap = renderer::ToneMap::ACESFilmic;
+        else if (s == "neutral") a.toneMap = renderer::ToneMap::Neutral;
+        else if (s == "none") a.toneMap = renderer::ToneMap::None;
+        else throw std::invalid_argument("unknown toneMap '" + s + "'");
+    }
+    a.exposure = reqFinite(j, "exposure", a.exposure);
+    if (j.contains("bloom")) {
+        const auto& b = j.at("bloom");
+        if (b.contains("enabled")) a.bloom.enabled = b.at("enabled").get<bool>();
+        a.bloom.threshold = reqFinite(b, "threshold", a.bloom.threshold);
+        a.bloom.softKnee = reqFinite(b, "softKnee", a.bloom.softKnee);
+        a.bloom.intensity = reqFinite(b, "intensity", a.bloom.intensity);
+        if (b.contains("iterations")) a.bloom.iterations = b.at("iterations").get<std::uint32_t>();
+    }
+    if (j.contains("fog")) {
+        const auto& f = j.at("fog");
+        if (f.contains("enabled")) a.fog.enabled = f.at("enabled").get<bool>();
+        a.fog.density = reqFinite(f, "density", a.fog.density);
+        a.fog.start = reqFinite(f, "start", a.fog.start);
+        a.fog.end = reqFinite(f, "end", a.fog.end);
+        a.fog.height = reqFinite(f, "height", a.fog.height);
+        a.fog.heightFalloff = reqFinite(f, "heightFalloff", a.fog.heightFalloff);
+        a.fog.color = reqVec3(f, "color", a.fog.color);
+        a.fog.sunScatter = reqFinite(f, "sunScatter", a.fog.sunScatter);
+        a.fog.sunColor = reqVec3(f, "sunColor", a.fog.sunColor);
+    }
+    if (j.contains("sky")) {
+        const auto& s = j.at("sky");
+        if (s.contains("mode")) {
+            const auto m = s.at("mode").get<std::string>();
+            if (m == "gradient") a.sky.mode = renderer::SkyMode::Gradient;
+            else if (m == "rayleighMie") a.sky.mode = renderer::SkyMode::RayleighMie;
+            else if (m == "none") a.sky.mode = renderer::SkyMode::None;
+            else throw std::invalid_argument("unknown sky.mode '" + m + "'");
+        }
+        a.sky.zenith = reqVec3(s, "zenith", a.sky.zenith);
+        a.sky.horizon = reqVec3(s, "horizon", a.sky.horizon);
+        a.sky.ground = reqVec3(s, "ground", a.sky.ground);
+        if (s.contains("sunDirection") && !s.at("sunDirection").is_null())
+            a.sky.sunDirection = reqVec3(s, "sunDirection", {0, 1, 0});
+        if (s.contains("sunColor") && !s.at("sunColor").is_null())
+            a.sky.sunColor = reqVec3(s, "sunColor", {1, 1, 1});
+        a.sky.sunIntensity = reqFinite(s, "sunIntensity", a.sky.sunIntensity);
+        a.sky.exposure = reqFinite(s, "exposure", a.sky.exposure);
+    }
+    if (j.contains("ibl")) {
+        const auto& i = j.at("ibl");
+        if (i.contains("enabled")) a.ibl.enabled = i.at("enabled").get<bool>();
+        a.ibl.intensity = reqFinite(i, "intensity", a.ibl.intensity);
+        if (i.contains("envSize")) a.ibl.envSize = i.at("envSize").get<std::uint32_t>();
+        if (i.contains("irradianceSize")) a.ibl.irradianceSize = i.at("irradianceSize").get<std::uint32_t>();
+        if (i.contains("prefilterSize")) a.ibl.prefilterSize = i.at("prefilterSize").get<std::uint32_t>();
+        if (i.contains("version")) a.ibl.version = i.at("version").get<std::uint32_t>();
+    }
+    if (j.contains("lut")) {
+        const auto& l = j.at("lut");
+        if (l.contains("texture")) a.lut.texture = parseJsonHandle<render::TextureTag>(l.at("texture"));
+        a.lut.intensity = reqFinite(l, "intensity", a.lut.intensity);
+    }
+    return a;
+}
+
+inline renderer::RenderPipelineDesc jsonToPipeline(const nlohmann::json& j) {
+    if (!j.is_object()) throw std::invalid_argument("pipeline must be an object");
+    renderer::RenderPipelineDesc p;
+    if (j.contains("targets")) {
+        for (const auto& t : j.at("targets")) {
+            renderer::RenderTargetDesc td;
+            td.name = t.at("name").get<std::string>();
+            if (t.contains("width")) td.width = t.at("width").get<std::uint32_t>();
+            if (t.contains("height")) td.height = t.at("height").get<std::uint32_t>();
+            td.scale = reqFinite(t, "scale", td.scale);
+            if (t.contains("format")) {
+                const auto f = t.at("format").get<std::string>();
+                if (f == "rgba8") td.format = render::PixelFormat::RGBA8;
+                else if (f == "r8") td.format = render::PixelFormat::R8;
+                else if (f == "rg8") td.format = render::PixelFormat::RG8;
+                else if (f == "rgba16f") td.format = render::PixelFormat::RGBA16F;
+                else if (f == "rgba32f") td.format = render::PixelFormat::RGBA32F;
+                else if (f == "r16f") td.format = render::PixelFormat::R16F;
+                else if (f == "r32f") td.format = render::PixelFormat::R32F;
+                else if (f == "d32f") td.format = render::PixelFormat::D32F;
+                else throw std::invalid_argument("unknown target format '" + f + "'");
+            }
+            p.targets.push_back(std::move(td));
+        }
+    }
+    if (j.contains("passes")) {
+        for (const auto& jp : j.at("passes")) {
+            renderer::RenderPassDesc rp;
+            rp.name = jp.at("name").get<std::string>();
+            if (jp.contains("kind")) {
+                const auto k = jp.at("kind").get<std::string>();
+                if (k == "graphics") rp.kind = renderer::PassKind::Graphics;
+                else if (k == "compute") rp.kind = renderer::PassKind::Compute;
+                else throw std::invalid_argument("unknown pass kind '" + k + "'");
+            }
+            if (jp.contains("slot")) {
+                const auto s = jp.at("slot").get<std::string>();
+                if (s == "offscreen") rp.slot = renderer::PassSlot::Offscreen;
+                else if (s == "beforeShadow") rp.slot = renderer::PassSlot::BeforeShadow;
+                else if (s == "beforeOpaque") rp.slot = renderer::PassSlot::BeforeOpaque;
+                else if (s == "afterOpaque") rp.slot = renderer::PassSlot::AfterOpaque;
+                else if (s == "afterTransparent") rp.slot = renderer::PassSlot::AfterTransparent;
+                else if (s == "beforePost") rp.slot = renderer::PassSlot::BeforePost;
+                else if (s == "afterPost") rp.slot = renderer::PassSlot::AfterPost;
+                else throw std::invalid_argument("unknown pass slot '" + s + "'");
+            }
+            if (jp.contains("shader")) rp.shader = jp.at("shader").get<std::string>();
+            if (jp.contains("after")) rp.after = jp.at("after").get<std::vector<std::string>>();
+            if (jp.contains("before")) rp.before = jp.at("before").get<std::vector<std::string>>();
+            if (jp.contains("dispatch")) rp.dispatch = jp.at("dispatch").get<std::array<std::uint32_t, 3>>();
+            if (jp.contains("outputTarget")) rp.outputTarget = jp.at("outputTarget").get<std::string>();
+            if (jp.contains("outputTexture")) rp.outputTexture = parseJsonHandle<render::TextureTag>(jp.at("outputTexture"));
+            if (jp.contains("renderScene")) rp.renderScene = jp.at("renderScene").get<bool>();
+            if (jp.contains("renderSky")) rp.renderSky = jp.at("renderSky").get<bool>();
+            if (jp.contains("textures")) {
+                for (const auto& [k, v] : jp.at("textures").items()) {
+                    renderer::PassTexture pt;
+                    if (v.is_string()) pt.target = v.get<std::string>();
+                    else if (v.is_object()) {
+                        if (v.contains("target")) pt.target = v.at("target").get<std::string>();
+                        if (v.contains("texture")) pt.texture = parseJsonHandle<render::TextureTag>(v.at("texture"));
+                    }
+                    rp.textures.emplace(k, std::move(pt));
+                }
+            }
+            p.passes.push_back(std::move(rp));
+        }
+    }
+    return p;
+}
+
+}  // namespace haniya::v2pipeline

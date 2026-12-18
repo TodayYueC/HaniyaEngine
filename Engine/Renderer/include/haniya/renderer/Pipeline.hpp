@@ -69,7 +69,7 @@ struct PassDraw {
 };
 
 struct PassCamera {
-    render::Affine world;
+    base::Affine world;
     render::Lens lens;
 };
 

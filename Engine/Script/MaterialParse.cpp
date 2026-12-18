@@ -1,6 +1,24 @@
 #include "Internal.hpp"
 
 namespace haniya::script {
+
+bool parseBlendMode(std::string_view s, render::BlendMode& out) noexcept {
+    if (s == "opaque") { out = render::BlendMode::Opaque; return true; }
+    if (s == "mask") { out = render::BlendMode::Mask; return true; }
+    if (s == "alpha") { out = render::BlendMode::AlphaBlend; return true; }
+    if (s == "additive") { out = render::BlendMode::Additive; return true; }
+    if (s == "multiply") { out = render::BlendMode::Multiply; return true; }
+    if (s == "premultiplied") { out = render::BlendMode::Premultiplied; return true; }
+    return false;
+}
+
+bool parseCullMode(std::string_view s, render::CullMode& out) noexcept {
+    if (s == "back") { out = render::CullMode::Back; return true; }
+    if (s == "front") { out = render::CullMode::Front; return true; }
+    if (s == "none") { out = render::CullMode::None; return true; }
+    return false;
+}
+
 namespace {
 
 Status parseOptionalTex(JSContext* ctx, JSValueConst obj, const char* key, render::TextureHandle& dst,
@@ -53,13 +71,10 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
     bool hasBlend = false;
     if (auto e = jsOptString(ctx, obj, "blend", blendStr, "material.blend", &hasBlend)) return e;
     if (hasBlend) {
-        if (blendStr == "opaque") mat.blend = render::BlendMode::Opaque;
-        else if (blendStr == "mask") mat.blend = render::BlendMode::Mask;
-        else if (blendStr == "alpha") mat.blend = render::BlendMode::AlphaBlend;
-        else if (blendStr == "additive") mat.blend = render::BlendMode::Additive;
-        else if (blendStr == "multiply") mat.blend = render::BlendMode::Multiply;
-        else if (blendStr == "premultiplied") mat.blend = render::BlendMode::Premultiplied;
-        else return Error{ErrorCode::InvalidValue, "material.blend", "unknown blend mode '" + blendStr + "'"};
+        render::BlendMode bm{};
+        if (!parseBlendMode(blendStr, bm))
+            return Error{ErrorCode::InvalidValue, "material.blend", "unknown blend mode '" + blendStr + "'"};
+        mat.blend = bm;
     }
     if (auto e = jsOptBool(ctx, obj, "depthTest", mat.depthTest, "material.depthTest")) return e;
     {
@@ -77,10 +92,10 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
     bool hasCull = false;
     if (auto e = jsOptString(ctx, obj, "cull", cullStr, "material.cull", &hasCull)) return e;
     if (hasCull) {
-        if (cullStr == "back") mat.cull = render::CullMode::Back;
-        else if (cullStr == "front") mat.cull = render::CullMode::Front;
-        else if (cullStr == "none") mat.cull = render::CullMode::None;
-        else return Error{ErrorCode::InvalidValue, "material.cull", "expected 'back', 'front', or 'none'"};
+        render::CullMode cm{};
+        if (!parseCullMode(cullStr, cm))
+            return Error{ErrorCode::InvalidValue, "material.cull", "expected 'back', 'front', or 'none'"};
+        mat.cull = cm;
     }
     {
         JSValue po = JS_GetPropertyStr(ctx, obj, "polygonOffset");

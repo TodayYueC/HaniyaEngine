@@ -1,10 +1,10 @@
 # v2 TypeScript 宿主契约（`Engine/Script`）
 
-**状态**：已实现 `M1` 并扩展至 `M2-A/B` 开放渲染资源与双层着色绑定（2026-12-18）· 取代已冻结的 Lua `Engine/GameAPI`（见 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)、[D-007](../Decisions/D-007-JsRuntime.md)）。
+**状态**：已实现 `M1` 并扩展至 `M2-A/B/C` 开放渲染资源、双层着色、声明式 Pass 与默认氛围绑定（2026-12-18）· 取代已冻结的 Lua `Engine/GameAPI`（见 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)、[D-007](../Decisions/D-007-JsRuntime.md)）。
 
 ## 1. 模块边界与依赖
 
-- 目标：`haniya_script`（`cmake/Script.cmake`），公开头位于 `Engine/Script/include/haniya/script/{Types.hpp,Host.hpp}`。
+- 目标：`haniya_script`（`cmake/Script.cmake`），公开头位于 `Engine/Script/include/haniya/script/{Types.hpp,PipelineTypes.hpp,Host.hpp}`。
 - 公开依赖：`haniya_world`、`haniya_render`、`haniya_content`。
 - 私有依赖：`haniya_quickjs`（`QuickJS-ng v0.18.0`，仅 4 核心 C 文件，无 `quickjs-libc.c`）、`nlohmann_json`。
 - **零泄漏守卫**：`Tests/Contracts/Dependencies.py` 强制禁止公开头包含 `quickjs.h`、`nlohmann/json.hpp`、`lua.h` 或链接 `raylib`、`haniya_lua`、`haniya_gpu`。
@@ -40,4 +40,5 @@
 
 - **TypedArray 几何、纹理与缓冲（`ResourceMeshes.cpp` / `ResourceBuffers.cpp`）**：`StepContext` 暴露 `createMesh`（支持显式 `VertexLayout` + 多字节流或快捷 `attributes`）、`updateMesh`（顶点/索引局部脏区间更新）、`createTexture` / `replaceTexture`（8 种 `PixelFormat`、`2d`/`cube`/`2dArray`、`usage` 位掩码与 `ArrayBufferView`）、`createBuffer` / `updateBuffer`（branded `BufferHandle` `bigint`，C++ 边界严格拒绝裸 `number`）。
 - **开放材质与双层着色编译（`MaterialParse.cpp` / `ShaderParse.cpp`）**：`createMaterial` 与 `replaceMaterial` 支持全部 PBR 贴图槽、`blend`/`depthTest`/`depthWrite`/`cull`/`polygonOffset`、`displacementBounds`、命名 `uniforms`（13 种类型与标量/数组简写）、命名 `textures`（支持采样过滤/寻址覆盖）与 `buffers`（branded `BufferHandle`）；`compileShader(desc)` 经无后端依赖的 `Services::compileShader` / `HostCallbacks::compileShader`（`ShaderCompileRequest`）转发至宿主编译器，`Phase::Publish` 禁止调用。
-- **`haniya v2` 着色器与 VVL 观察（`Apps/V2Command.cpp` / `Apps/V2Shaders.hpp`）**：支持 `--validation` / `--require-validation` 退出前校验 VVL 零错误；启动时按序加载 `shadersDir` 内 `.slang` 及可选 `<stem>.shader.json` 伴生元数据；新增 `op: "shader"`（内联 `code` 或根内相对 `path`，编译失败返回含 `line <N>:<C>:` 的诊断并保留旧管线）与 `op: "env"`（`skyShader`/`fogShader`/`time`）。`@haniya/engine` `.d.ts` 继续保持单一来源且零 `any`。
+- **`haniya v2` 着色器与 VVL 观察（`Apps/V2Command.cpp` / `Apps/V2Shaders.hpp` / `Apps/V2Pipeline*.hpp`）**：支持 `--validation` / `--require-validation` 退出前校验 VVL 零错误；启动时按序加载 `shadersDir` 内 `.slang` 及可选 `<stem>.shader.json` 伴生元数据；新增 `op: "shader"`（内联 `code` 或根内相对 `path`，支持 `mode: "compute"|"pass"` 与 `storageTextures`，编译失败返回含 `line <N>:<C>:` 的诊断并保留旧管线）、`op: "env"`（`skyShader`/`fogShader`/`time`）、`op: "atmosphere"` 与 `op: "pipeline"`。
+- **声明式 RenderPipeline 与默认氛围（`M2-C`：`PipelineTypes.hpp` / `AtmosphereParse.cpp` / `PipelineParse.cpp` / `PipelineDts.cpp`）**：`StepContext` 新增 `setAtmosphere(desc | null)` 与 `setRenderPipeline(desc | null)`，并扩展 `compileShader` 支持 `mode: "compute" | "pass"` 与 `storageTextures`；经无后端依赖 DTO 与 `Services` / `HostCallbacks` 转发至 `VulkanObservation`、`V2Command` 与 `V2VulkanPlayer`（`player` 零 JSON/Slang 依赖）。`Phase::Publish` 禁止修改，全部 `TextureHandle`/`BufferHandle` 字段严格要求 branded `bigint`（拒绝裸 JS `number`），`@haniya/engine` `.d.ts` 由 `ScriptTypecheck.py` 强制校验零 `\bany\b`。

@@ -12,7 +12,7 @@ from Dependencies import modules
 BASE = "Base World Digest Schedule Systems Transport Render Frame IncrementalFrame OpenRender TextureQueue Assets Dependencies BuildInventory"
 COMMON = """GameAPI ScriptHost Extensions V2Runtime V1GameModule Scene Simulation Collision Hierarchy Objectives Animation Replay
 ScriptState Rotation AuthorWorkflow Journal Session Overrides Generation AuthorHierarchy Identity Schema"""
-VULKAN = "Text Gpu GpuUnavailable Rhi Renderer Stage3DemoVulkan InFlight OpenRenderer DualLayerShader BakedVariants BakedDraw Presentation Observation"
+VULKAN = "Text Gpu GpuUnavailable Rhi Renderer Stage3DemoVulkan InFlight OpenRenderer DualLayerShader RenderGraph Atmosphere BakedVariants BakedDraw Presentation Observation"
 LEGACY = {
     "assets": "Audio Glb Models Obj Textures Export",
     "operations": "Agent Checks Dispatch Feedback Inbox Migration Projects Proposals Script",

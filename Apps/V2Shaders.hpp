@@ -57,6 +57,8 @@ inline renderer::ShaderMode parseShaderMode(std::string_view s) {
     if (s == "legacy") return renderer::ShaderMode::Legacy;
     if (s == "hooks") return renderer::ShaderMode::Hooks;
     if (s == "raw") return renderer::ShaderMode::Raw;
+    if (s == "compute") return renderer::ShaderMode::Compute;
+    if (s == "pass") return renderer::ShaderMode::Pass;
     throw std::invalid_argument("unknown shader mode '" + std::string(s) + "'");
 }
 
@@ -82,12 +84,15 @@ inline renderer::ShaderSource requestToShaderSource(const script::ShaderCompileR
     src.params = req.params;
     src.mode = req.mode == 1 ? renderer::ShaderMode::Hooks
              : req.mode == 2 ? renderer::ShaderMode::Raw
+             : req.mode == 3 ? renderer::ShaderMode::Compute
+             : req.mode == 4 ? renderer::ShaderMode::Pass
                              : renderer::ShaderMode::Legacy;
     src.hooks = static_cast<renderer::ShaderHook>(req.hooks);
     for (const auto& u : req.uniforms) src.uniforms.push_back({u.name, u.type});
     src.textures = req.textures;
     src.buffers = req.buffers;
     src.attributes = req.attributes;
+    src.storageTextures = req.storageTextures;
     return src;
 }
 
@@ -108,6 +113,7 @@ inline void applyShaderMeta(const nlohmann::json& meta, renderer::ShaderSource& 
     if (meta.contains("textures")) src.textures = meta.at("textures").get<std::vector<std::string>>();
     if (meta.contains("buffers")) src.buffers = meta.at("buffers").get<std::vector<std::string>>();
     if (meta.contains("attributes")) src.attributes = meta.at("attributes").get<std::vector<std::string>>();
+    if (meta.contains("storageTextures")) src.storageTextures = meta.at("storageTextures").get<std::vector<std::string>>();
 }
 
 inline renderer::ShaderSource jsonToShaderSource(const nlohmann::json& op, const std::filesystem::path& root) {

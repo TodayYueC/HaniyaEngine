@@ -2,6 +2,7 @@
 // v2 TypeScript host public value types. Zero JS runtime, JSON, SDL, or Vulkan types appear here.
 #include <haniya/content/Graph.hpp>
 #include <haniya/render/Resources.hpp>
+#include <haniya/script/PipelineTypes.hpp>
 #include <haniya/world/Replay.hpp>
 #include <haniya/world/Simulation.hpp>
 #include <array>
@@ -202,12 +203,13 @@ struct ShaderCompileRequest {
     std::string name;
     std::string code;
     std::vector<std::string> params;
-    std::uint8_t mode = 0;    // 0 Legacy, 1 Hooks, 2 Raw
+    std::uint8_t mode = 0;    // 0 Legacy, 1 Hooks, 2 Raw, 3 Compute, 4 Pass
     std::uint32_t hooks = 0;  // bitmask: 1 vertex, 2 surface, 4 light, 8 sky, 16 fog
     std::vector<ShaderUniformDesc> uniforms;
     std::vector<std::string> textures;
     std::vector<std::string> buffers;
     std::vector<std::string> attributes;
+    std::vector<std::string> storageTextures;
 };
 
 struct Services {
@@ -219,6 +221,8 @@ struct Services {
     std::function<Status(world::StepContext& ctx, world::Target target, const LabelDesc& desc)> setLabel;
     std::function<Status(const SoundPlay& sound)> playSound;
     std::function<Status(const ShaderCompileRequest& req)> compileShader;
+    std::function<Status(const std::optional<AtmosphereDesc>& desc)> setAtmosphere;
+    std::function<Status(const RenderPipelineDesc& desc)> setRenderPipeline;
     std::vector<NativeFunction> nativeFunctions;
     std::vector<world::Binding> extraBindings;
 };

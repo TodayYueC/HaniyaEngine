@@ -49,6 +49,10 @@ def main():
             {"op": "shader", "name": "v2_fog", "mode": "hooks", "hooks": ["fog"],
              "code": "\nfloat3 fog(float3 c, float d, float3 p, EnvContext env) { return nope_symbol; }\n"},
             {"op": "query", "x": 100, "y": 90},
+            {"op": "atmosphere", "atmosphere": {"toneMap": "agx", "ibl": {"envSize": 32, "irradianceSize": 16, "prefilterSize": 32}}},
+            {"op": "query", "x": 100, "y": 90},
+            {"op": "atmosphere", "atmosphere": None},
+            {"op": "query", "x": 100, "y": 90},
         ]
         req.write_text(json.dumps({"seed": 7, "viewport": [320, 180], "ops": ops}), encoding="utf8")
 
@@ -61,7 +65,7 @@ def main():
 
         (desc, dts_r, _, step0, cap, hero_q, clip_in, clip_out, _, _, audio_r,
          _, step_move, _, step_blur, _, rep_r, bad_reload, moved_q,
-         sh_ok, env_ok, fog_q1, sh_bad, fog_q2) = res
+         sh_ok, env_ok, fog_q1, sh_bad, fog_q2, atm_on, atm_q1, atm_off, atm_q2) = res
         assert 'declare module "@haniya/engine"' in dts_r["dts"]
         assert step0["metrics"]["textWidth"] > 0, step0
         assert shot.is_file() and shot.stat().st_size > 100
@@ -81,6 +85,10 @@ def main():
         assert sh_bad["ok"] is False and sh_bad["diagnostic"]["path"] == "shader.v2_fog", sh_bad
         assert re.search(r"line 2:\d+:", sh_bad["diagnostic"]["message"]), sh_bad
         assert fog_q2["colorHash"] == fog_q1["colorHash"], f"shader rollback changed output: {fog_q1} vs {fog_q2}"
+        assert atm_on["ok"] is True and atm_on["enabled"] is True, atm_on
+        assert atm_q1["iblRebuilds"] == 1, atm_q1
+        assert atm_off["ok"] is True and atm_off["enabled"] is False, atm_off
+        assert atm_q2["iblRebuilds"] == 0, atm_q2
 
         # Shader path traversal must fail fast.
         bad_req = d / "bad_shader_path.json"

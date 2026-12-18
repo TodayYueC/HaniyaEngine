@@ -380,7 +380,6 @@ const VertexAttribute* positionAttribute(const VertexLayout& layout) noexcept;
 Vec3 vertexPosition(const MeshData& mesh, std::uint32_t index) noexcept;
 
 std::size_t channels(PixelFormat format) noexcept;
-std::size_t bytesPerTexel(PixelFormat format) noexcept;
 bool isFloatOrDepth(PixelFormat format) noexcept;
 std::size_t uniformSize(UniformType type) noexcept;
 std::size_t uniformAlign(UniformType type) noexcept;

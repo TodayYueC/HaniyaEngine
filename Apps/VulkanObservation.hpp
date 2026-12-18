@@ -18,6 +18,8 @@ public:
     VulkanObservation(gpu::Device&, renderer::Materials&, render::Resources&, std::uint32_t width, std::uint32_t height);
     ~VulkanObservation();
     void setEnvironment(std::string skyShader, std::string fogShader, float time);
+    void setAtmosphere(std::optional<renderer::Atmosphere> atmosphere);
+    void setRenderPipeline(renderer::RenderPipelineDesc pipeline);
     render::Status enqueue(std::shared_ptr<const render::Frame>, bool frustumCulling = true);
     render::Result<ObservedFrame> read(render::FrameKey);
 private:

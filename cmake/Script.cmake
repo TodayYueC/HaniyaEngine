@@ -48,6 +48,9 @@ add_library(haniya_script STATIC
   Engine/Script/Resources.cpp
   Engine/Script/MaterialParse.cpp
   Engine/Script/ShaderParse.cpp
+  Engine/Script/AtmosphereParse.cpp
+  Engine/Script/PipelineParse.cpp
+  Engine/Script/PipelineDts.cpp
   Engine/Script/ResourceMeshes.cpp
   Engine/Script/ResourceBuffers.cpp
   Engine/Script/Content.cpp
@@ -63,7 +66,7 @@ else()
 endif()
 
 if(BUILD_TESTING)
-  add_executable(ScriptTests Tests/Contracts/ScriptTests.cpp Tests/Contracts/ScriptEdgeTests.cpp Tests/Contracts/ScriptM2Tests.cpp)
+  add_executable(ScriptTests Tests/Contracts/ScriptTests.cpp Tests/Contracts/ScriptEdgeTests.cpp Tests/Contracts/ScriptM2Tests.cpp Tests/Contracts/ScriptM2CTests.cpp)
   target_link_libraries(ScriptTests PRIVATE haniya_script nlohmann_json::nlohmann_json)
   add_test(NAME ScriptHost COMMAND ScriptTests)
   add_test(NAME ScriptTypecheck COMMAND Python3::Interpreter

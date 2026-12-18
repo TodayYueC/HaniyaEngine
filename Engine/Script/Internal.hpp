@@ -2,6 +2,7 @@
 #include <haniya/script/Host.hpp>
 #include <quickjs.h>
 #include <deque>
+#include <iosfwd>
 #include <map>
 #include <memory>
 #include <optional>
@@ -234,8 +235,16 @@ JSValue jsQuery(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
 Status validateAndCommitQuery(JSContext* ctx, world::StepContext& step, const std::vector<EntityHandle>& entities,
                               std::vector<StagedComponent>& staged);
 
-// Resources.cpp, ResourceMeshes.cpp, ResourceBuffers.cpp, MaterialParse.cpp, ShaderParse.cpp & ExtBindings.cpp
+// Resources.cpp, ResourceMeshes.cpp, ResourceBuffers.cpp, MaterialParse.cpp, ShaderParse.cpp, PipelineParse.cpp & ExtBindings.cpp
 render::Resources::Transaction* requireResourceTx(JSContext* ctx, Instance* inst, std::string_view op);
+bool parsePixelFormat(std::string_view s, render::PixelFormat& out) noexcept;
+bool parseTextureUsageFlag(std::string_view s, render::TextureUsage& flag) noexcept;
+bool parseBlendMode(std::string_view s, render::BlendMode& out) noexcept;
+bool parseCullMode(std::string_view s, render::CullMode& out) noexcept;
+bool parseFilter(std::string_view s, render::Filter& out) noexcept;
+bool parseWrap(std::string_view s, render::Wrap& out) noexcept;
+Status parseStringArray(JSContext* ctx, JSValueConst obj, const char* key, std::vector<std::string>& out,
+                        std::string_view path);
 Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& tex, std::string& name);
 Status forEachJsOwnProp(JSContext* ctx, JSValueConst obj, std::string_view path,
                         const std::function<Status(const std::string&, JSValueConst)>& fn);
@@ -248,11 +257,14 @@ JSValue jsReplaceTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
 JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReplaceMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsSetAtmosphere(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsSetRenderPipeline(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 void attachResourceMethods(JSContext* ctx, JSValue obj, Instance& inst);
 void registerExtExports(JSContext* ctx, JSModuleDef* mod);
 void attachExtModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 
-// Schema.cpp
+// Schema.cpp & PipelineDts.cpp
+void emitPipelineDts(std::ostream& out);
 std::string buildBuiltinDts(const content::Registry& registry);
 std::string buildDtsFor(const content::Registry& registry, const Services& services);
 std::string buildHostDts(const Host::Impl& impl);

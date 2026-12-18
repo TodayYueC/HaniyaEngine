@@ -16,7 +16,11 @@ void variants() {
     CHECK(value(rr::bakedMaterials())->compilations() == 0);
     auto missing = [](const std::string& group, const std::string& name) {
         auto data = rr::detail::bakedShaders();
-        auto& module = group == "standard" ? data->entries.at("").shader : group == "culling" ? data->cull : data->clusters;
+        auto& module = group == "standard"   ? data->entries.at("").shader
+                     : group == "culling"    ? data->cull
+                     : group == "clusters"   ? data->clusters
+                     : group == "ibl"        ? data->ibl
+                                             : data->atmosphere;
         CHECK(std::erase_if(module.entries, [&](const auto& e) { return e.name == name; }) == 1);
         auto error = failure(rr::Materials::Impl::load(std::move(data)));
         CHECK(error.path == "shader." + group + "." + name);
@@ -27,6 +31,10 @@ void variants() {
     for (auto name : {"flagMain", "scanMain", "scatterMain"})
         missing("culling", name);
     missing("clusters", "clusterMain");
+    for (auto name : {"envSkyMain", "irradianceMain", "prefilterMain", "brdfLutMain"})
+        missing("ibl", name);
+    for (auto name : {"fsVert", "defaultSkyFrag", "bloomDownFrag", "bloomUpFrag", "tonemapFrag"})
+        missing("atmosphere", name);
 
     auto data = rr::detail::bakedShaders();
     data->entries["custom"] = {};
@@ -89,6 +97,29 @@ void draw(Device& device) {
     std::uint32_t id{};
     std::memcpy(&id, bytes.data() + (32 * size + 32) * 4, sizeof(id));
     CHECK(id && id == frame->items.at(0).pick);
+    // Verify baked Atmosphere{} (default sky + IBL + Bloom + AgX + fog) runs with zero Slang compilations and caches IBL.
+    rr::Options atmOpt;
+    atmOpt.resources = &resources;
+    atmOpt.atmosphere = rr::Atmosphere{};
+    atmOpt.atmosphere->ibl.envSize = 32;
+    atmOpt.atmosphere->ibl.irradianceSize = 16;
+    atmOpt.atmosphere->ibl.prefilterSize = 32;
+    {
+        auto l1 = device.commands();
+        auto s1 = value(renderer.draw(*frame, l1, color, atmOpt));
+        CHECK(s1.fallbacks.empty() && s1.iblRebuilds == 1);
+        ok(device.submit(std::move(l1)));
+        ok(device.waitIdle());
+        const auto skyPx = pixel(value(device.read(color)), size, 2, 2);
+        CHECK(skyPx[0] > 0 || skyPx[1] > 0 || skyPx[2] > 0);
+    }
+    {
+        auto l2 = device.commands();
+        auto s2 = value(renderer.draw(*frame, l2, color, atmOpt));
+        CHECK(s2.fallbacks.empty() && s2.iblRebuilds == 0);
+        ok(device.submit(std::move(l2)));
+        ok(device.waitIdle());
+    }
     CHECK(materials->compilations() == 0);
     cache.complete(1, resources);
     device.destroy(ids);

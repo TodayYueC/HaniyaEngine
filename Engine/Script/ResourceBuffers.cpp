@@ -3,7 +3,6 @@
 #include <cstring>
 
 namespace haniya::script {
-namespace {
 
 bool parsePixelFormat(std::string_view s, render::PixelFormat& out) noexcept {
     using F = render::PixelFormat;
@@ -27,6 +26,20 @@ bool parseTextureUsageFlag(std::string_view s, render::TextureUsage& flag) noexc
     if (s == "transferDst") { flag = U::TransferDst; return true; }
     return false;
 }
+
+bool parseFilter(std::string_view s, render::Filter& out) noexcept {
+    if (s == "linear") { out = render::Filter::Linear; return true; }
+    if (s == "nearest") { out = render::Filter::Nearest; return true; }
+    return false;
+}
+
+bool parseWrap(std::string_view s, render::Wrap& out) noexcept {
+    if (s == "repeat") { out = render::Wrap::Repeat; return true; }
+    if (s == "clamp") { out = render::Wrap::Clamp; return true; }
+    return false;
+}
+
+namespace {
 
 bool parseBufferUsageFlag(std::string_view s, render::BufferUsage& flag) noexcept {
     using U = render::BufferUsage;
@@ -76,20 +89,14 @@ Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& t
     std::string filter;
     bool hasFilter = false;
     if (auto e = jsOptString(ctx, obj, "filter", filter, "texture.filter", &hasFilter)) return e;
-    if (hasFilter) {
-        if (filter == "linear") tex.filter = render::Filter::Linear;
-        else if (filter == "nearest") tex.filter = render::Filter::Nearest;
-        else return Error{ErrorCode::InvalidValue, "texture.filter", "expected 'linear' or 'nearest'"};
-    }
+    if (hasFilter && !parseFilter(filter, tex.filter))
+        return Error{ErrorCode::InvalidValue, "texture.filter", "expected 'linear' or 'nearest'"};
 
     std::string wrap;
     bool hasWrap = false;
     if (auto e = jsOptString(ctx, obj, "wrap", wrap, "texture.wrap", &hasWrap)) return e;
-    if (hasWrap) {
-        if (wrap == "repeat") tex.wrap = render::Wrap::Repeat;
-        else if (wrap == "clamp") tex.wrap = render::Wrap::Clamp;
-        else return Error{ErrorCode::InvalidValue, "texture.wrap", "expected 'repeat' or 'clamp'"};
-    }
+    if (hasWrap && !parseWrap(wrap, tex.wrap))
+        return Error{ErrorCode::InvalidValue, "texture.wrap", "expected 'repeat' or 'clamp'"};
 
     JSValue usageVal = JS_GetPropertyStr(ctx, obj, "usage");
     if (!JS_IsUndefined(usageVal)) {

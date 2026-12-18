@@ -370,6 +370,7 @@ defineSystem({ name: "g.place", writes: [Transform, MeshInstance], run(ctx) {
 
 void runScriptEdgeTests();
 void runScriptM2Tests();
+void runScriptM2CTests();
 
 int main(int argc, char** argv) {
     try {
@@ -389,6 +390,7 @@ int main(int argc, char** argv) {
         testContentGraphAndSingleSourceDts();
         runScriptEdgeTests();
         runScriptM2Tests();
+        runScriptM2CTests();
         std::cout << "ScriptTests: all passed\n";
         return 0;
     } catch (const std::exception& e) {

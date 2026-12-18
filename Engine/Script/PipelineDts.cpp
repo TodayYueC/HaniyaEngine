@@ -1,0 +1,43 @@
+// Emits TypeScript declarations for M2-C Atmosphere and declarative RenderPipeline APIs.
+#include "Internal.hpp"
+#include <ostream>
+
+namespace haniya::script {
+
+void emitPipelineDts(std::ostream& out) {
+    out << "  export type ToneMapName = \"agx\" | \"acesFilmic\" | \"neutral\" | \"none\";\n";
+    out << "  export type SkyModeName = \"gradient\" | \"rayleighMie\" | \"none\";\n";
+    out << "  export interface BloomDesc { enabled?: boolean; threshold?: number; softKnee?: number; intensity?: number; iterations?: number; }\n";
+    out << "  export interface FogDesc { enabled?: boolean; density?: number; start?: number; end?: number; height?: number; heightFalloff?: number; color?: [number, number, number]; sunScatter?: number; sunColor?: [number, number, number]; }\n";
+    out << "  export interface SkyDesc { mode?: SkyModeName; zenith?: [number, number, number]; horizon?: [number, number, number]; ground?: [number, number, number]; sunDirection?: [number, number, number] | null; sunColor?: [number, number, number] | null; sunIntensity?: number; exposure?: number; }\n";
+    out << "  export interface IblDesc { enabled?: boolean; intensity?: number; envSize?: number; irradianceSize?: number; prefilterSize?: number; version?: number; }\n";
+    out << "  export interface LutDesc { texture?: TextureHandle | null; intensity?: number; }\n";
+    out << "  export interface AtmosphereDesc { hdr?: boolean; toneMap?: ToneMapName; exposure?: number; bloom?: BloomDesc; fog?: FogDesc; sky?: SkyDesc; ibl?: IblDesc; lut?: LutDesc; }\n";
+    out << "  export type PassSlotName = \"offscreen\" | \"beforeShadow\" | \"beforeOpaque\" | \"afterOpaque\" | \"afterTransparent\" | \"beforePost\" | \"afterPost\";\n";
+    out << "  export type PassKindName = \"graphics\" | \"compute\";\n";
+    out << "  export type BufferAccessName = \"read\" | \"write\" | \"readWrite\";\n";
+    out << "  export type StorageAccessName = \"read\" | \"write\" | \"readWrite\";\n";
+    out << "  export interface RenderTargetDesc { name: string; width?: number; height?: number; scale?: number; format?: PixelFormat; usage?: readonly TextureUsageFlag[]; }\n";
+    out << "  export type PassTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; filter?: \"linear\" | \"nearest\"; wrap?: \"repeat\" | \"clamp\"; };\n";
+    out << "  export type PassStorageTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; mip?: number; layer?: number; access?: StorageAccessName; };\n";
+    out << "  export type PassBufferInput = BufferHandle | { buffer: BufferHandle; access?: BufferAccessName; };\n";
+    out << "  export interface PassDrawDesc { vertices?: number; instances?: number; firstVertex?: number; firstInstance?: number; indirectBuffer?: BufferHandle; indirectOffset?: number; indirectCount?: number; indirectStride?: number; }\n";
+    out << "  export interface PassCameraDesc { transform?: TransformData; lens?: LensData; }\n";
+    out << "  export interface RenderPassDesc {\n";
+    out << "    name: string; kind?: PassKindName; slot?: PassSlotName; shader?: string;\n";
+    out << "    after?: readonly string[]; before?: readonly string[];\n";
+    out << "    dispatch?: readonly [number, number, number];\n";
+    out << "    outputTarget?: string; outputTexture?: TextureHandle | null;\n";
+    out << "    clearColor?: [number, number, number, number] | null;\n";
+    out << "    renderScene?: boolean; viewIndex?: number | null; camera?: PassCameraDesc; renderSky?: boolean;\n";
+    out << "    draw?: PassDrawDesc; blend?: BlendMode; cull?: CullMode;\n";
+    out << "    depthTest?: boolean; depthWrite?: boolean; attachSceneDepth?: boolean;\n";
+    out << "    uniforms?: Record<string, UniformValueInput>;\n";
+    out << "    textures?: Record<string, PassTextureInput>;\n";
+    out << "    storageTextures?: Record<string, PassStorageTextureInput>;\n";
+    out << "    buffers?: Record<string, PassBufferInput>;\n";
+    out << "  }\n";
+    out << "  export interface RenderPipelineDesc { targets?: readonly RenderTargetDesc[]; passes?: readonly RenderPassDesc[]; }\n";
+}
+
+}  // namespace haniya::script

@@ -58,6 +58,8 @@ void attachResourceMethods(JSContext* ctx, JSValue obj, Instance&) {
     JS_SetPropertyStr(ctx, obj, "createMaterial", JS_NewCFunction(ctx, jsCreateMaterial, "createMaterial", 1));
     JS_SetPropertyStr(ctx, obj, "replaceMaterial", JS_NewCFunction(ctx, jsReplaceMaterial, "replaceMaterial", 2));
     JS_SetPropertyStr(ctx, obj, "compileShader", JS_NewCFunction(ctx, jsCompileShader, "compileShader", 1));
+    JS_SetPropertyStr(ctx, obj, "setAtmosphere", JS_NewCFunction(ctx, jsSetAtmosphere, "setAtmosphere", 1));
+    JS_SetPropertyStr(ctx, obj, "setRenderPipeline", JS_NewCFunction(ctx, jsSetRenderPipeline, "setRenderPipeline", 1));
     JS_SetPropertyStr(ctx, obj, "mesh", JS_NewCFunctionMagic(ctx, jsAssetHandle, "mesh", 1, JS_CFUNC_generic_magic, 0));
     JS_SetPropertyStr(ctx, obj, "material", JS_NewCFunctionMagic(ctx, jsAssetHandle, "material", 1, JS_CFUNC_generic_magic, 1));
     JS_SetPropertyStr(ctx, obj, "texture", JS_NewCFunctionMagic(ctx, jsAssetHandle, "texture", 1, JS_CFUNC_generic_magic, 2));

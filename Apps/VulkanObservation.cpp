@@ -21,6 +21,8 @@ struct VulkanObservation::Impl {
     std::uint32_t width, height;
     std::string skyShader, fogShader;
     float time = 0.0f;
+    std::optional<renderer::Atmosphere> atmosphere;
+    renderer::RenderPipelineDesc pipeline;
     gpu::TextureHandle color, ids;
     struct Slot {
         std::array<gpu::BufferHandle, 3> buffers{};
@@ -60,6 +62,9 @@ struct VulkanObservation::Impl {
         options.skyShader = skyShader;
         options.fogShader = fogShader;
         options.time = time;
+        options.atmosphere = atmosphere;
+        options.pipeline = pipeline;
+        options.resources = &resources;
         auto draw = renderer.draw(frame, list, color, options);
         if (auto* error = std::get_if<base::Error>(&draw)) return *error;
         slot.stats = std::get<renderer::Stats>(std::move(draw));
@@ -68,6 +73,8 @@ struct VulkanObservation::Impl {
         options.traceBatches = false;
         options.skyShader.clear();
         options.fogShader.clear();
+        options.atmosphere.reset();
+        options.pipeline = {};
         auto pick = renderer.drawIds(frame, list, ids, options);
         if (auto* error = std::get_if<base::Error>(&pick)) return *error;
         list.copyTextureToBuffer(ids, slot.buffers[1]);
@@ -92,6 +99,14 @@ void VulkanObservation::setEnvironment(std::string skyShader, std::string fogSha
     impl_->skyShader = std::move(skyShader);
     impl_->fogShader = std::move(fogShader);
     impl_->time = time;
+}
+
+void VulkanObservation::setAtmosphere(std::optional<renderer::Atmosphere> atmosphere) {
+    impl_->atmosphere = std::move(atmosphere);
+}
+
+void VulkanObservation::setRenderPipeline(renderer::RenderPipelineDesc pipeline) {
+    impl_->pipeline = std::move(pipeline);
 }
 
 render::Status VulkanObservation::enqueue(std::shared_ptr<const render::Frame> frame, bool frustumCulling) {

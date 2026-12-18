@@ -51,6 +51,9 @@ Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, Pipel
     HANIYA_TRY(namedTargets, registerPipelineTargets(graph, opt.pipeline, width, height));
 
     // Check pass names & dispatch limits up front.
+    auto isLegacyEffect = [&](const RenderPassDesc& p) {
+        return !impl.materials->entries.contains(p.shader) && impl.materials->effects.contains(p.shader);
+    };
     const auto dLimits = impl.device->dispatchLimits();
     std::set<std::string> passNames;
     bool hasAfterOpaque = false, hasAfterPost = false, needIntermediate = useAtm || !ctx.effects.empty();
@@ -66,7 +69,7 @@ Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, Pipel
         }
         if (p.slot == PassSlot::AfterOpaque) hasAfterOpaque = true;
         if (p.slot == PassSlot::AfterPost) hasAfterPost = true;
-        if (readsSceneColor(p) || readsSceneDepth(p)) needIntermediate = true;
+        if (readsSceneColor(p) || readsSceneDepth(p) || isLegacyEffect(p)) needIntermediate = true;
     }
 
     const gpu::Format sceneFmt = useHdr ? gpu::Format::RGBA16Float
@@ -152,7 +155,7 @@ Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, Pipel
             } else {
                 // Custom GraphicsPass (Pass / Raw / Effect).
                 const bool toScene = targetsSceneColor(p);
-                const bool pingPong = toScene && readsSceneColor(p);
+                const bool pingPong = toScene && (readsSceneColor(p) || isLegacyEffect(p));
                 GraphTexture inColor = currentColor;
                 GraphTexture outTex{};
                 gpu::Format outFmt = currentColorFmt;
@@ -346,7 +349,7 @@ Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, Pipel
 
     if (useAtm) {
         const bool postNeedsSample = hasAfterPost && std::any_of(opt.pipeline.passes.begin(), opt.pipeline.passes.end(),
-            [](const RenderPassDesc& p) { return p.slot == PassSlot::AfterPost && readsSceneColor(p); });
+            [&](const RenderPassDesc& p) { return p.slot == PassSlot::AfterPost && (readsSceneColor(p) || isLegacyEffect(p)); });
         const GraphTexture tmDst = postNeedsSample
             ? graph.createTexture("postColor", {width, height, gpu::Format::RGBA8Unorm, gpu::RenderTarget | gpu::Sampled, "post color"})
             : finalImage;

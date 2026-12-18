@@ -129,6 +129,8 @@ Result<render::UniformValue> parseTypedUniform(JSContext* ctx, render::UniformTy
     return bad("unknown uniform type");
 }
 
+}  // namespace
+
 Status parseStringArray(JSContext* ctx, JSValueConst obj, const char* key, std::vector<std::string>& out,
                         std::string_view path) {
     JSValue arr = JS_GetPropertyStr(ctx, obj, key);
@@ -153,8 +155,6 @@ Status parseStringArray(JSContext* ctx, JSValueConst obj, const char* key, std::
     JS_FreeValue(ctx, arr);
     return {};
 }
-
-}  // namespace
 
 Status forEachJsOwnProp(JSContext* ctx, JSValueConst obj, std::string_view path,
                         const std::function<Status(const std::string&, JSValueConst)>& fn) {
@@ -231,7 +231,10 @@ JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
         if (modeStr == "legacy") req.mode = 0;
         else if (modeStr == "hooks") req.mode = 1;
         else if (modeStr == "raw") req.mode = 2;
-        else return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.mode", "expected 'legacy', 'hooks', or 'raw'"});
+        else if (modeStr == "compute") req.mode = 3;
+        else if (modeStr == "pass") req.mode = 4;
+        else return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.mode",
+                                          "expected 'legacy', 'hooks', 'raw', 'compute', or 'pass'"});
     }
     std::vector<std::string> hookNames;
     if (auto e = parseStringArray(ctx, argv[0], "hooks", hookNames, "shader.hooks")) return throwError(ctx, *e);
@@ -264,6 +267,7 @@ JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
     if (auto e = parseStringArray(ctx, argv[0], "textures", req.textures, "shader.textures")) return throwError(ctx, *e);
     if (auto e = parseStringArray(ctx, argv[0], "buffers", req.buffers, "shader.buffers")) return throwError(ctx, *e);
     if (auto e = parseStringArray(ctx, argv[0], "attributes", req.attributes, "shader.attributes")) return throwError(ctx, *e);
+    if (auto e = parseStringArray(ctx, argv[0], "storageTextures", req.storageTextures, "shader.storageTextures")) return throwError(ctx, *e);
     if (auto e = inst->host->services.compileShader(req)) return throwError(ctx, *e);
     return JS_UNDEFINED;
 }

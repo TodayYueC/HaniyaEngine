@@ -16,7 +16,6 @@ constexpr const char* passPreludeCommon = R"(
 [[vk::binding(0, 0)]] TextureCube cubeTextures[];
 [[vk::binding(0, 0)]] Texture2DArray arrayTextures[];
 [[vk::binding(1, 0)]] SamplerState samplers[];
-[[vk::binding(2, 0)]] RWByteAddressBuffer buffers[];
 [[vk::binding(3, 0)]] RWTexture2D<float4> storageTextures[];
 
 struct PassConstants {
@@ -142,7 +141,10 @@ Result<Materials::Impl::Entry> compilePassOrCompute(gpu::ShaderCompiler& compile
                                                     std::uint64_t& generation, const ShaderSource& source) {
     const std::string file = source.name + ".slang";
     const LayoutPlan plan = planLayout(source);
-    std::string text = std::string(passPreludeCommon) + emitPassBindings(source, plan);
+    const char* bufDecl = source.mode == ShaderMode::Compute
+                              ? "[[vk::binding(2, 0)]] RWByteAddressBuffer buffers[];\n"
+                              : "[[vk::binding(2, 0)]] ByteAddressBuffer buffers[];\n";
+    std::string text = std::string(bufDecl) + passPreludeCommon + emitPassBindings(source, plan);
     text += "#line 1 \"" + file + "\"\n";
     text += source.code;
 

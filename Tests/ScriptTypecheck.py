@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,7 @@ def main():
         assert 'declare module "@haniya/engine"' in dts_text
         assert "[component: string]: any" not in dts_text
         assert ": any" not in dts_text and "<any>" not in dts_text
+        assert not re.search(r"\bany\b", dts_text), "found forbidden 'any' token in .d.ts"
 
         tsconfig = {
             "compilerOptions": {
@@ -80,6 +82,12 @@ def main():
             '  const bh: BufferHandle = ctx.createBuffer({ usage: ["storage", "transferDst"], data: new Float32Array(4) });\n'
             '  ctx.updateBuffer(bh, 0, new Float32Array(2));\n'
             '  ctx.compileShader({ name: "toon", mode: "hooks", hooks: ["vertex", "light"], uniforms: { cutoff: "float", m: "mat4" }, textures: ["ramp"], buffers: ["pal"], attributes: ["aPhase"], code: "" });\n'
+            '  ctx.compileShader({ name: "sim", mode: "compute", storageTextures: ["outImg"], buffers: ["pal"], code: "" });\n'
+            '  ctx.compileShader({ name: "edge", mode: "pass", textures: ["inTex"], code: "" });\n'
+            '  ctx.setAtmosphere({ toneMap: "agx", exposure: 1.0, bloom: { enabled: true, intensity: 0.2 }, sky: { mode: "rayleighMie" }, ibl: { enabled: true, envSize: 64 }, lut: { texture: ft, intensity: 0.5 } });\n'
+            '  ctx.setAtmosphere(null);\n'
+            '  ctx.setRenderPipeline({ targets: [{ name: "half", scale: 0.5, format: "rgba16f", usage: ["renderTarget", "sampled", "storage"] }], passes: [{ name: "p0", kind: "compute", slot: "beforeOpaque", shader: "sim", dispatch: [4, 1, 1], storageTextures: { outImg: { target: "half", access: "write" } }, buffers: { pal: { buffer: bh, access: "readWrite" } } }, { name: "p1", kind: "graphics", slot: "beforePost", shader: "edge", after: ["p0"], textures: { inTex: "half" } }] });\n'
+            '  ctx.setRenderPipeline(null);\n'
             '  const mh = ctx.createMaterial({ normalTexture: ft, normalScale: 0.5, metallicRoughnessTexture: ft, occlusionTexture: ft, occlusionStrength: 0.8, emissiveTexture: ft, emissive: [0.2, 0.1, 0], blend: "additive", depthTest: false, depthWrite: false, cull: "front", polygonOffset: { factor: 1, units: 1 }, displacementBounds: [1, 1, 1], shader: "toon", uniforms: { cutoff: 0.5, tint: [1, 0, 0], flag: true, m: { type: "mat4", value: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1] } }, textures: { ramp: { texture: ft, filter: "nearest", wrap: "clamp" } }, buffers: { pal: bh } });\n'
             '  ctx.replaceMaterial(mh, { blend: "multiply", cull: "none" });\n'
             '  if (sm === cm) ctx.metric("m", 1);\n'
@@ -129,6 +137,18 @@ def main():
             ("raw number in material.buffers",
              'import { defineSystem } from "@haniya/engine";\n'
              'defineSystem({ name: "g.bad", run(ctx) {\n  ctx.createMaterial({ buffers: { pal: 99 } });\n} });\n',
+             "TS2322", "(3,"),
+            ("raw number as atmosphere.lut.texture",
+             'import { defineSystem } from "@haniya/engine";\n'
+             'defineSystem({ name: "g.bad", run(ctx) {\n  ctx.setAtmosphere({ lut: { texture: 42 } });\n} });\n',
+             "TS2322", "(3,"),
+            ("raw number as pipeline.passes.outputTexture",
+             'import { defineSystem } from "@haniya/engine";\n'
+             'defineSystem({ name: "g.bad", run(ctx) {\n  ctx.setRenderPipeline({ passes: [{ name: "a", outputTexture: 42 }] });\n} });\n',
+             "TS2322", "(3,"),
+            ("invalid toneMap literal",
+             'import { defineSystem } from "@haniya/engine";\n'
+             'defineSystem({ name: "g.bad", run(ctx) {\n  ctx.setAtmosphere({ toneMap: "filmic" });\n} });\n',
              "TS2322", "(3,"),
         ]
         for label, code, err_code, line_tok in negatives:

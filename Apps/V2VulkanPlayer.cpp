@@ -1,5 +1,6 @@
 #include "V2VulkanPlayer.hpp"
 #include "V2Input.hpp"
+#include "V2Pipeline.hpp"
 #include "V2Text.hpp"
 #include "Audio/V2SdlAudio.hpp"
 #include <haniya/gpu/Gpu.hpp>
@@ -109,6 +110,16 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     auto audio = get(V2SdlAudio::create(manifest.root, manifest.sounds, manifest.tickHz));
     auto callbacks = textBridge.callbacks(manifest);
     callbacks.onAudioCue = [&](const systems::AudioCue& cue) { audio->trigger(cue.cue, cue.gain, cue.pan); };
+    std::optional<renderer::Atmosphere> atmosphere;
+    renderer::RenderPipelineDesc pipeline;
+    callbacks.setAtmosphere = [&](const std::optional<script::AtmosphereDesc>& desc) -> world::Status {
+        atmosphere = desc ? std::optional<renderer::Atmosphere>(v2pipeline::toRendererAtmosphere(*desc)) : std::nullopt;
+        return {};
+    };
+    callbacks.setRenderPipeline = [&](const script::RenderPipelineDesc& desc) -> world::Status {
+        pipeline = v2pipeline::toRendererPipeline(desc);
+        return {};
+    };
 
     auto session = get(runtime::Session::open(manifest.manifestPath, 1, std::move(callbacks)));
     auto fixedClock = get(world::FixedClock::make(manifest.tickHz, 8));
@@ -170,7 +181,13 @@ int runV2VulkanPlayer(int argc, char** argv) try {
         auto frame = get(session->extract(++frameNum));
         check(cache.prepare(*frame));
         auto commands = device->commands();
-        auto stats = get(renderer.draw(*frame, commands, target));
+        renderer::Options drawOpt;
+        drawOpt.resources = &session->resources();
+        drawOpt.atmosphere = atmosphere;
+        drawOpt.pipeline = pipeline;
+        drawOpt.time = static_cast<float>(session->simulation().tick().value) /
+                       static_cast<float>(std::max<std::uint32_t>(manifest.tickHz, 1u));
+        auto stats = get(renderer.draw(*frame, commands, target, drawOpt));
         if (!stats.fallbacks.empty())
             throw std::runtime_error("missing player shader: " + stats.fallbacks.front());
         gpu::Ticket ticket;

@@ -19,6 +19,8 @@ struct HostCallbacks {
     std::function<Status(world::World&)> updateLabels;
     std::function<void(const systems::AudioCue&)> onAudioCue;
     std::function<Status(const script::ShaderCompileRequest&)> compileShader;
+    std::function<Status(const std::optional<script::AtmosphereDesc>&)> setAtmosphere;
+    std::function<Status(const script::RenderPipelineDesc&)> setRenderPipeline;
 };
 
 class Session {

@@ -69,7 +69,7 @@ SDL3 关闭了 OpenGL、OpenGL ES、SDL 渲染器、SDL GPU、摄像头和音频
 - **资源跟踪。**
   - 列表记录引用过的每个句柄（缓冲区、纹理、管线、采样器）。提交时逐一核对：录制期间被销毁的对象让提交返回 `handle.stale`。
   - 每个对象记下各队列最后一次使用它的时间线值，以及最后一次上传它的批次。提交时据此等待其他队列：跨队列的读后写、写后读都自动处理。
-- **经无绑定索引访问的资源。** 列表调用 `use(handle)` 声明（须在通道外）。声明后同样被跟踪、保活、等待上传；`Sampled` 纹理会被转换为着色器只读布局。
+- **经无绑定索引访问的资源。** 列表调用 `use(handle)` 声明（须在通道外）。声明后同样被跟踪、保活、等待上传；`Sampled` 纹理会被转换为着色器只读布局（`VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`）。对带 `StorageImage` 用途的纹理，列表提供显式 `useStorage(TextureHandle)` 将其转换为 `VK_IMAGE_LAYOUT_GENERAL`，避免与 `Sampled` 绑定布局冲突；同列表内 `Compute ↔ Graphics` 与 `Storage ↔ Sampled` 切换均自动插入屏障。
 - **延迟释放。**
   - `destroy` 立即使句柄失效，对象进入待释放队列。
   - 释放条件有两个：引用过它的所有提交都已完成；销毁之前打开的列表都已提交或丢弃。
@@ -87,12 +87,13 @@ SDL3 关闭了 OpenGL、OpenGL ES、SDL 渲染器、SDL GPU、摄像头和音频
   - 新增 `R8Unorm` 格式和 `bytesPerPixel`。
 - **采样器。** 支持过滤、mip 过滤、寻址方式和各向异性。各向异性截断到适配器上限，小于 1 或非有限值被拒绝。
 - **无绑定资源表。**
-  - 所有管线共用一个描述符集 0，采用 update-after-bind 与 partially bound。三个绑定：
-    - 绑定 0：所有 `Sampled` 纹理；
+  - 所有管线共用一个描述符集 0，采用 update-after-bind 与 partially bound。四个绑定（`binding 0/1/2` 索引保持向后兼容）：
+    - 绑定 0：所有 `Sampled` 纹理（支持 2D / `Cube` / `Tex2DArray` 别名声明）；
     - 绑定 1：所有采样器；
-    - 绑定 2：所有 `Storage` 缓冲区。单个描述符覆盖整个缓冲区，超过设备 `maxStorageBufferRange` 时创建返回 `out-of-range`，避免着色器读取到截断的长度。
+    - 绑定 2：所有 `Storage` 缓冲区。单个描述符覆盖整个缓冲区，超过设备 `maxStorageBufferRange` 时创建返回 `out-of-range`，避免着色器读取到截断的长度；
+    - 绑定 3（`M2-C`）：所有 `StorageImage` 视图（`VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`，容量由 `BindlessLimits::storageImages` 报告）。通过 `Device::storageBindless(TextureHandle, mip = 0, layer = 0)` 按需创建并缓存单 mip/单层 `VK_IMAGE_VIEW_TYPE_2D` 子资源存储视图（`levelCount = 1, layerCount = 1`，供 Compute 写 `Cube` 6 面与粗糙度 mip 链，随纹理延迟释放自动回收）；`Cube` / `Tex2DArray` 与 `mips > 1` 纹理允许同时携带 `Sampled | StorageImage`。
   - 对象创建时取得稳定槽位，`Device::bindless(handle)` 返回该槽位。
-  - 容量为驱动上限与 65536 纹理、2048 采样器（并且不超过采样器分配上限的一半）、65536 缓冲区三者的较小值。表满时返回 `out-of-range`。
+  - 容量为驱动上限与 65536 纹理、2048 采样器（并且不超过采样器分配上限的一半）、65536 缓冲区、16384 存储图像四者的较小值。表满时返回 `out-of-range`。
   - Slang 写法是 `[[vk::binding(0, 0)]] Texture2D textures[]`，配合 `NonUniformResourceIndex`。
   - `VK_EXT_descriptor_heap` 后端尚未实现。公开接口只暴露槽位，换后端不影响调用方。
 - **管线。**

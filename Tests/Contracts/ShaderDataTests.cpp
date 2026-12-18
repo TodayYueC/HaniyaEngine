@@ -57,7 +57,7 @@ Out vsMain(uint vid : SV_VertexID, uint iid : SV_VulkanInstanceID) {
     float4 h = attr_aHalf(vid);
     uint4 u16 = attrUint_aU16(vid);
     uint4 u32 = attrUint_aU32(vid);
-    bool aOk = abs(h.x - 0.5) < 1e-3 && abs(h.y + 0.25) < 1e-3 &&
+    bool aOk = abs(h.x - 0.5) < 1e-3 && abs(h.y + 0.25) < 1e-3 && abs(h.z - (1.0 / 32768.0)) < 1e-6 &&
                u16.x == 17u && u16.y == 513u && u32.x == 0x123456u;
     float4 p = float4(v.position, 1.0);
     Out o;
@@ -79,17 +79,17 @@ float4 fsMain(Out i) : SV_Target {
     ok(materials.compile(s));
 
     r::MeshData cm;
-    cm.layout.streams = {{20}, {4}};
+    cm.layout.streams = {{24}, {4}};
     cm.layout.attributes = {
         {"position", r::AttributeFormat::F32, 3, 0, 0},
-        {"aHalf", r::AttributeFormat::F16, 2, 12, 0},
-        {"aU16", r::AttributeFormat::U16, 2, 16, 0},
+        {"aHalf", r::AttributeFormat::F16, 3, 12, 0},
+        {"aU16", r::AttributeFormat::U16, 2, 18, 0},
         {"aU32", r::AttributeFormat::U32, 1, 0, 1},
     };
-    struct S0 { float x, y, z; std::uint16_t h0, h1, u0, u1; };
-    const std::uint16_t hPos = toF16(0.5f), hNeg = toF16(-0.25f);
-    S0 s0[4] = {{-1.5f, -1.5f, 0, hPos, hNeg, 17, 513}, {1.5f, -1.5f, 0, hPos, hNeg, 17, 513},
-                { 1.5f,  1.5f, 0, hPos, hNeg, 17, 513}, {-1.5f, 1.5f, 0, hPos, hNeg, 17, 513}};
+    struct S0 { float x, y, z; std::uint16_t h0, h1, h2, u0, u1, pad; };
+    const std::uint16_t hPos = toF16(0.5f), hNeg = toF16(-0.25f), hDenorm = 0x0200u;
+    S0 s0[4] = {{-1.5f, -1.5f, 0, hPos, hNeg, hDenorm, 17, 513, 0}, {1.5f, -1.5f, 0, hPos, hNeg, hDenorm, 17, 513, 0},
+                { 1.5f,  1.5f, 0, hPos, hNeg, hDenorm, 17, 513, 0}, {-1.5f, 1.5f, 0, hPos, hNeg, hDenorm, 17, 513, 0}};
     std::uint32_t s1[4] = {0x123456u, 0x123456u, 0x123456u, 0x123456u};
     cm.vertexStreams.resize(2);
     cm.vertexStreams[0].resize(sizeof(s0)); std::memcpy(cm.vertexStreams[0].data(), s0, sizeof(s0));

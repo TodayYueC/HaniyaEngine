@@ -200,10 +200,11 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "    | { type: \"bool\"; value: boolean }\n";
     out << "    | { type: \"vec2\" | \"vec3\" | \"vec4\" | \"ivec2\" | \"ivec4\" | \"uvec2\" | \"uvec4\" | \"mat3\" | \"mat4\"; value: readonly number[] };\n";
     out << "  export type TextureBindingInput = TextureHandle | { texture: TextureHandle; filter?: \"linear\" | \"nearest\"; wrap?: \"repeat\" | \"clamp\"; };\n";
-    out << "  export type ShaderModeName = \"legacy\" | \"hooks\" | \"raw\";\n";
+    out << "  export type ShaderModeName = \"legacy\" | \"hooks\" | \"raw\" | \"compute\" | \"pass\";\n";
     out << "  export type ShaderHookName = \"vertex\" | \"surface\" | \"light\" | \"sky\" | \"fog\";\n";
-    out << "  export interface ShaderDesc { name: string; code: string; params?: readonly string[]; mode?: ShaderModeName; hooks?: readonly ShaderHookName[]; uniforms?: Record<string, UniformTypeName>; textures?: readonly string[]; buffers?: readonly string[]; attributes?: readonly string[]; }\n";
+    out << "  export interface ShaderDesc { name: string; code: string; params?: readonly string[]; mode?: ShaderModeName; hooks?: readonly ShaderHookName[]; uniforms?: Record<string, UniformTypeName>; textures?: readonly string[]; buffers?: readonly string[]; attributes?: readonly string[]; storageTextures?: readonly string[]; }\n";
     out << "  export interface MaterialDesc { name?: string; baseColor?: [number, number, number, number]; baseTexture?: TextureHandle; normalTexture?: TextureHandle; normalScale?: number; metallicRoughnessTexture?: TextureHandle; occlusionTexture?: TextureHandle; occlusionStrength?: number; emissiveTexture?: TextureHandle; emissive?: [number, number, number]; metallic?: number; roughness?: number; unlit?: boolean; doubleSided?: boolean; alpha?: \"opaque\" | \"mask\" | \"blend\"; blend?: BlendMode; depthTest?: boolean; depthWrite?: boolean; cull?: CullMode; polygonOffset?: PolygonOffsetDesc; displacementBounds?: [number, number, number]; cutoff?: number; params?: [number, number, number, number]; shader?: string; uniforms?: Record<string, UniformValueInput>; textures?: Record<string, TextureBindingInput>; buffers?: Record<string, BufferHandle>; }\n";
+    emitPipelineDts(out);
     out << "  export interface StepContext {\n";
     out << "    readonly tick: bigint; readonly dt: number; readonly input: InputView;\n";
     out << "    query<const T extends readonly [QueryableRef, ...QueryableRef[]]>(components: T, fn: (batch: QueryBatch<T>) => void): void;\n";
@@ -241,6 +242,8 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "    createMaterial(desc: MaterialDesc): MaterialHandle;\n";
     out << "    replaceMaterial(handle: MaterialHandle, desc: MaterialDesc): void;\n";
     out << "    compileShader(desc: ShaderDesc): void;\n";
+    out << "    setAtmosphere(desc: AtmosphereDesc | null): void;\n";
+    out << "    setRenderPipeline(desc: RenderPipelineDesc | null): void;\n";
     out << "    mesh(key: string): MeshHandle; material(key: string): MaterialHandle; texture(key: string): TextureHandle;\n";
     out << "  }\n";
     out << "  export interface SystemDesc {\n";

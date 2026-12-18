@@ -1,5 +1,6 @@
 #include "V2Command.hpp"
 #include "Png.hpp"
+#include "V2PipelineJson.hpp"
 #include "V2Shaders.hpp"
 #include "V2Text.hpp"
 #include "VulkanObservation.hpp"
@@ -72,6 +73,7 @@ Json frameMeta(const ObservedFrame& img) {
         {"frameKey", {{"world", key.world}, {"frame", key.frame}, {"tick", key.tick}}},
         {"colorHash", base::hex(h.value())},
         {"viewport", {img.width, img.height}},
+        {"iblRebuilds", img.stats.iblRebuilds},
         {"fallbacks", img.stats.fallbacks},
         {"skipped", std::move(skipped)},
     };
@@ -107,6 +109,8 @@ struct V2ObsHost {
     bool hasMouse{false};
     std::string skyShader_, fogShader_;
     float envTime_{0.0f};
+    std::optional<renderer::Atmosphere> atmosphere_;
+    renderer::RenderPipelineDesc pipeline_;
 
     explicit V2ObsHost(const gpu::InstanceOptions& opts)
         : instance(require(gpu::Instance::create(opts))),
@@ -124,6 +128,16 @@ struct V2ObsHost {
         callbacks.compileShader = [this](const script::ShaderCompileRequest& req) -> world::Status {
             return materials->compile(v2shaders::requestToShaderSource(req));
         };
+        callbacks.setAtmosphere = [this](const std::optional<script::AtmosphereDesc>& desc) -> world::Status {
+            atmosphere_ = desc ? std::optional<renderer::Atmosphere>(v2pipeline::toRendererAtmosphere(*desc)) : std::nullopt;
+            if (observation) observation->setAtmosphere(atmosphere_);
+            return {};
+        };
+        callbacks.setRenderPipeline = [this](const script::RenderPipelineDesc& desc) -> world::Status {
+            pipeline_ = v2pipeline::toRendererPipeline(desc);
+            if (observation) observation->setRenderPipeline(pipeline_);
+            return {};
+        };
         session = require(runtime::Session::open(manifest.manifestPath, seed, std::move(callbacks)));
         script::InputState in = session->input();
         in.width = in.logicalWidth = width;
@@ -131,6 +145,8 @@ struct V2ObsHost {
         session->setInput(in);
         observation = std::make_unique<VulkanObservation>(*device, *materials, session->resources(), width, height);
         observation->setEnvironment(skyShader_, fogShader_, envTime_);
+        observation->setAtmosphere(atmosphere_);
+        observation->setRenderPipeline(pipeline_);
     }
 
     void ensureFrame() {
@@ -329,6 +345,28 @@ struct V2ObsHost {
             observation->setEnvironment(skyShader_, fogShader_, envTime_);
             image = {};
             return {{"skyShader", skyShader_}, {"fogShader", fogShader_}, {"time", envTime_}};
+        }
+        if (kind == "atmosphere") {
+            if (op.value("reset", false) || (op.contains("atmosphere") && op.at("atmosphere").is_null())) {
+                atmosphere_.reset();
+            } else {
+                const auto& body = op.contains("atmosphere") ? op.at("atmosphere") : op;
+                atmosphere_ = v2pipeline::jsonToAtmosphere(body);
+            }
+            observation->setAtmosphere(atmosphere_);
+            image = {};
+            return {{"ok", true}, {"enabled", atmosphere_.has_value()}};
+        }
+        if (kind == "pipeline") {
+            if (op.value("reset", false) || (op.contains("pipeline") && op.at("pipeline").is_null())) {
+                pipeline_ = {};
+            } else {
+                const auto& body = op.contains("pipeline") ? op.at("pipeline") : op;
+                pipeline_ = v2pipeline::jsonToPipeline(body);
+            }
+            observation->setRenderPipeline(pipeline_);
+            image = {};
+            return {{"ok", true}, {"targets", pipeline_.targets.size()}, {"passes", pipeline_.passes.size()}};
         }
         if (kind == "recordStart") {
             check(session->recordStart(op.value("every", std::uint64_t{1})));
