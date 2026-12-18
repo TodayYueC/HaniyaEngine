@@ -1,0 +1,373 @@
+// Pipeline caching, resource resolution, and binding packing for declarative GraphicsPass / ComputePass.
+#include "CustomPasses.hpp"
+
+#include <algorithm>
+#include <cstring>
+
+namespace haniya::renderer::detail {
+
+CustomPassState::~CustomPassState() {
+    if (!device) return;
+    for (auto& [k, p] : computePipes) device->destroy(p);
+    for (auto& [k, p] : graphicsPipes) device->destroy(p);
+}
+
+Result<gpu::PipelineHandle> CustomPassState::computePipeline(const Materials::Impl& materials, const std::string& name) {
+    const auto it = materials.entries.find(name);
+    if (it == materials.entries.end() || it->second.mode != ShaderMode::Compute)
+        return Error{ErrorCode::MissingInput, "pipeline.shader." + name, "compute shader '" + name + "' is not compiled"};
+    const auto key = std::pair{name, it->second.generation};
+    if (auto found = computePipes.find(key); found != computePipes.end())
+        return found->second;
+    for (auto pit = computePipes.begin(); pit != computePipes.end();) {
+        if (pit->first.first == name && pit->first.second != it->second.generation) {
+            device->destroy(pit->second);
+            pit = computePipes.erase(pit);
+        } else {
+            ++pit;
+        }
+    }
+    const auto* entry = it->second.shader.find("csMain");
+    if (!entry)
+        return Error{ErrorCode::MissingInput, "pipeline.shader." + name, "missing csMain entry point"};
+    HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{entry->spirv, entry->name}, sizeof(PassConstants), "compute " + name}));
+    computePipes.emplace(key, p);
+    return p;
+}
+
+Result<gpu::PipelineHandle> CustomPassState::graphicsPipeline(const Materials::Impl& materials, const RenderPassDesc& pass,
+                                                              gpu::Format colorFormat, bool hasDepth,
+                                                              bool& outIsRaw, bool& outIsEffect) {
+    outIsRaw = false;
+    outIsEffect = false;
+    const Materials::Impl::Entry* entry = nullptr;
+    if (auto it = materials.entries.find(pass.shader); it != materials.entries.end() &&
+        (it->second.mode == ShaderMode::Raw || it->second.mode == ShaderMode::Pass)) {
+        entry = &it->second;
+        outIsRaw = (it->second.mode == ShaderMode::Raw);
+    } else if (auto eit = materials.effects.find(pass.shader); eit != materials.effects.end()) {
+        entry = &eit->second;
+        outIsEffect = true;
+    } else {
+        return Error{ErrorCode::MissingInput, "pipeline.shader." + pass.shader,
+                     "graphics pass shader '" + pass.shader + "' is not compiled (expected Raw, Pass, or Effect)"};
+    }
+
+    const GfxKey key{pass.shader, entry->generation, static_cast<int>(colorFormat), hasDepth,
+                     static_cast<int>(pass.blend), static_cast<int>(pass.cull), pass.depthTest, pass.depthWrite, outIsEffect};
+    if (auto found = graphicsPipes.find(key); found != graphicsPipes.end())
+        return found->second;
+    for (auto pit = graphicsPipes.begin(); pit != graphicsPipes.end();) {
+        if (std::get<0>(pit->first) == pass.shader && std::get<1>(pit->first) != entry->generation &&
+            std::get<8>(pit->first) == outIsEffect) {
+            device->destroy(pit->second);
+            pit = graphicsPipes.erase(pit);
+        } else {
+            ++pit;
+        }
+    }
+
+    const char* vsName = outIsRaw ? "vsMain" : outIsEffect ? "effectVertex" : "passVert";
+    const char* fsName = outIsRaw ? "fsMain" : outIsEffect ? "effectFragment" : "passFrag";
+    const auto* vs = entry->shader.find(vsName);
+    const auto* fs = entry->shader.find(fsName);
+    if (!vs || !fs)
+        return Error{ErrorCode::MissingInput, "pipeline.shader." + pass.shader, "missing vertex or fragment entry"};
+
+    gpu::GraphicsPipelineDesc d;
+    d.vertex = {vs->spirv, vs->name};
+    d.fragment = {fs->spirv, fs->name};
+    d.colors = {colorFormat};
+    if (hasDepth) d.depth = gpu::Format::D32Float;
+    d.cull = mapCull(pass.cull);
+    d.blend = mapBlend(pass.blend);
+    d.depthWrite = hasDepth && pass.depthWrite;
+    d.depthCompare = (hasDepth && pass.depthTest) ? gpu::CompareOp::LessEqual : gpu::CompareOp::Always;
+    d.pushConstantBytes = outIsRaw ? sizeof(Constants) : outIsEffect ? sizeof(EffectConstants) : sizeof(PassConstants);
+    d.label = "pass " + pass.name;
+    HANIYA_TRY(p, device->createPipeline(d));
+    graphicsPipes.emplace(key, p);
+    return p;
+}
+
+gpu::Format mapPixelFormat(render::PixelFormat f) noexcept {
+    switch (f) {
+    case render::PixelFormat::RGBA8: return gpu::Format::RGBA8Unorm;
+    case render::PixelFormat::R8: return gpu::Format::R8Unorm;
+    case render::PixelFormat::RG8: return gpu::Format::RG8Unorm;
+    case render::PixelFormat::RGBA16F: return gpu::Format::RGBA16Float;
+    case render::PixelFormat::RGBA32F: return gpu::Format::RGBA32Float;
+    case render::PixelFormat::R16F: return gpu::Format::R16Float;
+    case render::PixelFormat::R32F: return gpu::Format::R32Float;
+    case render::PixelFormat::D32F: return gpu::Format::D32Float;
+    }
+    return gpu::Format::RGBA16Float;
+}
+
+std::uint32_t mapTargetUsage(render::TextureUsage u, render::PixelFormat f) noexcept {
+    using U = render::TextureUsage;
+    std::uint32_t out = 0;
+    if (render::hasUsage(u, U::Sampled)) out |= gpu::Sampled;
+    if (render::hasUsage(u, U::RenderTarget))
+        out |= (f == render::PixelFormat::D32F ? gpu::DepthTarget : gpu::RenderTarget);
+    if (render::hasUsage(u, U::Storage)) out |= gpu::StorageImage;
+    if (render::hasUsage(u, U::TransferSrc)) out |= gpu::CopySource;
+    if (render::hasUsage(u, U::TransferDst)) out |= gpu::CopyDestination;
+    return out;
+}
+
+Result<const GpuDevice::Impl::Object*> resolveResourceTex(Renderer::Impl& impl, const render::Frame& frame,
+                                                          const Options& options, render::TextureHandle h,
+                                                          std::string_view path) {
+    if (!h) return Error{ErrorCode::InvalidValue, std::string(path), "null texture handle"};
+    if (options.resources) {
+        if (auto e = impl.cache->ensureTexture(*options.resources, h, frame.key.frame))
+            return *e;
+    }
+    std::uint64_t id = 0;
+    for (std::size_t i = 0; i < frame.textures.size(); ++i)
+        if (frame.textures[i].first == h) {
+            id = impl.cache->object(h, i < frame.textureVersions.size() ? frame.textureVersions[i] : 1u);
+            break;
+        }
+    if (!id) id = impl.cache->object(h);
+    const auto* obj = impl.objects->find(id);
+    if (!obj || !obj->texture)
+        return Error{ErrorCode::StaleHandle, std::string(path), "texture handle is not uploaded"};
+    return obj;
+}
+
+Result<const GpuDevice::Impl::Object*> resolveResourceBuf(Renderer::Impl& impl, const render::Frame& frame,
+                                                          const Options& options, render::BufferHandle h,
+                                                          std::string_view path) {
+    if (!h) return Error{ErrorCode::InvalidValue, std::string(path), "null buffer handle"};
+    if (options.resources) {
+        if (auto e = impl.cache->ensureBuffer(*options.resources, h, frame.key.frame))
+            return *e;
+    }
+    std::uint64_t id = 0;
+    for (const auto& b : frame.buffers)
+        if (b.handle == h) { id = impl.cache->object(h, b.version); break; }
+    if (!id) id = impl.cache->object(h);
+    const auto* obj = impl.objects->find(id);
+    if (!obj || !obj->buffer)
+        return Error{ErrorCode::StaleHandle, std::string(path), "buffer handle is not uploaded"};
+    return obj;
+}
+
+Result<std::pair<std::uint32_t, std::uint32_t>> offscreenPassExtent(
+    Renderer::Impl& impl, const render::Frame& frame, const Options& options,
+    const RenderPassDesc& pass, std::uint32_t mainW, std::uint32_t mainH) {
+    const std::string path = "pipeline.pass." + pass.name;
+    if (pass.outputTexture) {
+        HANIYA_TRY(obj, resolveResourceTex(impl, frame, options, pass.outputTexture, path + ".outputTexture"));
+        HANIYA_TRY(td, impl.device->describe(obj->texture));
+        return std::pair{td.width, td.height};
+    }
+    if (!pass.outputTarget.empty() && pass.outputTarget != "sceneColor") {
+        for (const auto& t : options.pipeline.targets)
+            if (t.name == pass.outputTarget)
+                return resolveTargetExtent(mainW, mainH, t.width, t.height, t.scale, "pipeline.target." + t.name);
+        return Error{ErrorCode::MissingInput, path + ".outputTarget", "unknown render target '" + pass.outputTarget + "'"};
+    }
+    return std::pair{mainW, mainH};
+}
+
+Result<PackedPass> packPassBindings(
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, gpu::CommandList& list,
+    const Options& options, const RenderPassDesc& pass, const Materials::Impl::Entry* entry,
+    const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor,
+    GraphTexture depthImage, bool isRaw, bool isEffect) {
+    PackedPass out;
+    const std::string ppath = "pipeline.pass." + pass.name;
+    if (pass.kind == PassKind::Graphics && pass.draw.indirectBuffer) {
+        HANIYA_TRY(bObj, resolveResourceBuf(impl, frame, options, pass.draw.indirectBuffer, ppath + ".indirectBuffer"));
+        out.indirectBuf = bObj->buffer;
+        out.bufAccesses.push_back({graph.importBuffer(bObj->buffer, ppath + ".indirect"), GraphAccess::BufferRead});
+    }
+    if (isEffect || !entry) return out;
+
+    // Pack uniforms, named textures, named buffers, named storageTextures.
+    std::vector<std::byte> extra(entry->extraBytes, std::byte{0});
+    for (const auto& u : entry->uniforms) {
+        const auto it = pass.uniforms.find(u.name);
+        if (it == pass.uniforms.end())
+            return Error{ErrorCode::MissingInput, ppath + ".uniforms." + u.name, "missing required uniform '" + u.name + "'"};
+        if (it->second.type != u.type)
+            return Error{ErrorCode::InvalidValue, ppath + ".uniforms." + u.name, "uniform type mismatch for '" + u.name + "'"};
+        writeUniform(extra.data() + u.offset, it->second);
+    }
+
+    // Track named textures to resolve bindless slots at execution time (for transient RTs) or now (for persistent).
+    // Note: transient RTs don't have gpu::TextureHandle until PassGraph::execute acquires them, so we write
+    // persistent handles now; Wait: for transient RTs we need bindless slots during pass.run — instead,
+    // pass-local transient binding slots are filled right inside run() or we resolve via a small patch table!
+    // Actually, PassGraph::execute runs on CPU before submission; creating the tiny transient extraBuf inside
+    // run() is cleaner and lets transient RTs resolve their exact pooled bindless slot!
+    // Here we validate all bindings and register graph dependencies; actual buffer upload happens in run().
+    for (const auto& tName : entry->textures) {
+        const auto it = pass.textures.find(tName);
+        if (it == pass.textures.end())
+            return Error{ErrorCode::MissingInput, ppath + ".textures." + tName, "missing required texture '" + tName + "'"};
+        const auto& ref = it->second;
+        if (!ref.target.empty() && ref.texture)
+            return Error{ErrorCode::InvalidValue, ppath + ".textures." + tName, "specify either target or texture handle, not both"};
+        if (ref.target == "sceneColor") {
+            out.texAccesses.push_back({curSceneColor, GraphAccess::Sampled});
+        } else if (ref.target == "sceneDepth") {
+            out.texAccesses.push_back({depthImage, GraphAccess::DepthRead});
+        } else if (!ref.target.empty()) {
+            const auto tit = namedTargets.find(ref.target);
+            if (tit == namedTargets.end())
+                return Error{ErrorCode::MissingInput, ppath + ".textures." + tName, "unknown target '" + ref.target + "'"};
+            out.texAccesses.push_back({tit->second, GraphAccess::Sampled});
+        } else {
+            HANIYA_TRY(obj, resolveResourceTex(impl, frame, options, ref.texture, ppath + ".textures." + tName));
+            if (obj->textureSlot == noTexture)
+                return Error{ErrorCode::InvalidValue, ppath + ".textures." + tName, "texture lacks Sampled usage"};
+            out.texAccesses.push_back({graph.importTexture(obj->texture, tName), GraphAccess::Sampled});
+        }
+    }
+    for (const auto& bName : entry->buffers) {
+        const auto it = pass.buffers.find(bName);
+        if (it == pass.buffers.end())
+            return Error{ErrorCode::MissingInput, ppath + ".buffers." + bName, "missing required buffer '" + bName + "'"};
+        HANIYA_TRY(obj, resolveResourceBuf(impl, frame, options, it->second.buffer, ppath + ".buffers." + bName));
+        if (obj->bufferSlot == noTexture)
+            return Error{ErrorCode::InvalidValue, ppath + ".buffers." + bName, "buffer lacks Storage usage"};
+        const GraphAccess acc = it->second.access == BufferAccess::Write     ? GraphAccess::BufferWrite
+                              : it->second.access == BufferAccess::ReadWrite ? GraphAccess::BufferReadWrite
+                                                                             : GraphAccess::BufferRead;
+        out.bufAccesses.push_back({graph.importBuffer(obj->buffer, bName), acc});
+    }
+    for (const auto& stName : entry->storageTextures) {
+        const auto it = pass.storageTextures.find(stName);
+        if (it == pass.storageTextures.end())
+            return Error{ErrorCode::MissingInput, ppath + ".storageTextures." + stName, "missing required storageTexture '" + stName + "'"};
+        const auto& ref = it->second;
+        if (!ref.target.empty() && ref.texture)
+            return Error{ErrorCode::InvalidValue, ppath + ".storageTextures." + stName, "specify either target or texture handle, not both"};
+        const GraphAccess acc = ref.access == StorageAccess::Read  ? GraphAccess::StorageRead
+                              : ref.access == StorageAccess::Write ? GraphAccess::StorageWrite
+                                                                   : GraphAccess::StorageReadWrite;
+        if (!ref.target.empty()) {
+            const auto tit = namedTargets.find(ref.target);
+            if (tit == namedTargets.end())
+                return Error{ErrorCode::MissingInput, ppath + ".storageTextures." + stName, "unknown target '" + ref.target + "'"};
+            if (!(graph.textureDesc(tit->second).usage & gpu::StorageImage))
+                return Error{ErrorCode::InvalidValue, ppath + ".storageTextures." + stName, "target lacks StorageImage usage"};
+            out.texAccesses.push_back({tit->second, acc});
+        } else {
+            HANIYA_TRY(obj, resolveResourceTex(impl, frame, options, ref.texture, ppath + ".storageTextures." + stName));
+            HANIYA_TRY(td, impl.device->describe(obj->texture));
+            if (!(td.usage & gpu::StorageImage))
+                return Error{ErrorCode::InvalidValue, ppath + ".storageTextures." + stName, "texture lacks StorageImage usage"};
+            out.texAccesses.push_back({graph.importTexture(obj->texture, stName), acc});
+        }
+    }
+    // Also register any extra undeclared pass.textures / pass.buffers (e.g. ShaderMode::Pass reading sceneColor/sceneDepth via built-ins).
+    for (const auto& [k, ref] : pass.textures) {
+        if (std::find(entry->textures.begin(), entry->textures.end(), k) != entry->textures.end()) continue;
+        if (ref.target == "sceneColor") out.texAccesses.push_back({curSceneColor, GraphAccess::Sampled});
+        else if (ref.target == "sceneDepth") out.texAccesses.push_back({depthImage, GraphAccess::DepthRead});
+    }
+    (void)list;
+    (void)isRaw;
+    return out;
+}
+
+Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, gpu::CommandList& list,
+    const Options& options, const RenderPassDesc& pass, const Materials::Impl::Entry& entry,
+    const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor,
+    GraphTexture depthImage, bool isRaw) {
+    if (entry.extraBytes == 0 && !isRaw)
+        return std::pair{noTexture, noTexture};
+    std::vector<std::byte> extra(std::max<std::uint32_t>(entry.extraBytes, 4), std::byte{0});
+    const std::string ppath = "pipeline.pass." + pass.name;
+    for (const auto& u : entry.uniforms)
+        writeUniform(extra.data() + u.offset, pass.uniforms.at(u.name));
+    for (std::size_t i = 0; i < entry.textures.size(); ++i) {
+        const auto& ref = pass.textures.at(entry.textures[i]);
+        gpu::TextureHandle th{};
+        render::Filter defFilter = render::Filter::Linear;
+        render::Wrap defWrap = render::Wrap::Clamp;
+        if (ref.target == "sceneColor") {
+            th = graph.texture(curSceneColor);
+        } else if (ref.target == "sceneDepth") {
+            th = graph.texture(depthImage);
+            defFilter = render::Filter::Nearest;
+        } else if (!ref.target.empty()) {
+            th = graph.texture(namedTargets.at(ref.target));
+            if (graph.textureDesc(namedTargets.at(ref.target)).format == gpu::Format::D32Float)
+                defFilter = render::Filter::Nearest;
+        } else {
+            HANIYA_TRY(obj, resolveResourceTex(impl, frame, options, ref.texture, ppath));
+            th = obj->texture;
+            defFilter = obj->filter;
+            defWrap = obj->wrap;
+            HANIYA_TRY(td, impl.device->describe(th));
+            if (td.format == gpu::Format::D32Float) defFilter = render::Filter::Nearest;
+        }
+        HANIYA_TRY(tSlot, impl.device->bindless(th));
+        HANIYA_TRY(sSlot, impl.objects->samplerFor(ref.filter.value_or(defFilter), ref.wrap.value_or(defWrap)));
+        const std::uint32_t pair[2]{tSlot, sSlot};
+        std::memcpy(extra.data() + entry.texturesOffset + i * 8, pair, 8);
+    }
+    for (std::size_t i = 0; i < entry.buffers.size(); ++i) {
+        const auto& ref = pass.buffers.at(entry.buffers[i]);
+        HANIYA_TRY(obj, resolveResourceBuf(impl, frame, options, ref.buffer, ppath));
+        std::memcpy(extra.data() + entry.buffersOffset + i * 4, &obj->bufferSlot, 4);
+    }
+    for (std::size_t i = 0; i < entry.storageTextures.size(); ++i) {
+        const auto& ref = pass.storageTextures.at(entry.storageTextures[i]);
+        gpu::TextureHandle th{};
+        if (!ref.target.empty()) th = graph.texture(namedTargets.at(ref.target));
+        else {
+            HANIYA_TRY(obj, resolveResourceTex(impl, frame, options, ref.texture, ppath));
+            th = obj->texture;
+        }
+        HANIYA_TRY(sSlot, impl.device->storageBindless(th, ref.mip, ref.layer));
+        std::memcpy(extra.data() + entry.storageOffset + i * 4, &sSlot, 4);
+    }
+    HANIYA_TRY(extraBuf, impl.device->createBuffer({extra.size(), gpu::Storage, gpu::Memory::Device, "pass bindings"}, extra));
+    list.use(extraBuf);
+    list.release(extraBuf);
+    HANIYA_TRY(extraSlot, impl.device->bindless(extraBuf));
+    std::uint32_t rawMatSlot = noTexture;
+    if (isRaw) {
+        MaterialGpu dummy{};
+        dummy.extraBuffer = extraSlot;
+        dummy.extraOffset = 0;
+        HANIYA_TRY(mBuf, impl.device->createBuffer({sizeof(MaterialGpu), gpu::Storage, gpu::Memory::Device, "pass raw mat"},
+                                                   std::as_bytes(std::span(&dummy, 1))));
+        list.use(mBuf);
+        list.release(mBuf);
+        HANIYA_TRY(ms, impl.device->bindless(mBuf));
+        rawMatSlot = ms;
+    }
+    return std::pair{extraSlot, rawMatSlot};
+}
+
+Result<std::map<std::string, GraphTexture>> registerPipelineTargets(
+    PassGraph& graph, const RenderPipelineDesc& pipeline, std::uint32_t width, std::uint32_t height) {
+    std::map<std::string, GraphTexture> namedTargets;
+    for (const auto& td : pipeline.targets) {
+        const std::string tpath = "pipeline.target." + td.name;
+        if (td.name.empty() || td.name == "sceneColor" || td.name == "sceneDepth")
+            return Error{ErrorCode::InvalidValue, tpath, "target name must be non-empty and not reserved ('sceneColor'/'sceneDepth')"};
+        if (namedTargets.contains(td.name))
+            return Error{ErrorCode::Conflict, tpath, "duplicate render target name '" + td.name + "'"};
+        if (td.format == render::PixelFormat::D32F && render::hasUsage(td.usage, render::TextureUsage::Storage))
+            return Error{ErrorCode::InvalidValue, tpath, "depth target cannot have Storage usage"};
+        const std::uint32_t usage = mapTargetUsage(td.usage, td.format);
+        if (usage == 0)
+            return Error{ErrorCode::InvalidValue, tpath, "target has no usage flags"};
+        HANIYA_TRY(ext, resolveTargetExtent(width, height, td.width, td.height, td.scale, tpath));
+        gpu::TextureDesc gd{ext.first, ext.second, mapPixelFormat(td.format), usage, "rt " + td.name};
+        namedTargets.emplace(td.name, graph.createTexture(td.name, gd));
+    }
+    return namedTargets;
+}
+
+}  // namespace haniya::renderer::detail

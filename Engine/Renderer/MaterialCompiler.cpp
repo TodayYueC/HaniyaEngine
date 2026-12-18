@@ -1,5 +1,6 @@
 #include "DeviceObjects.hpp"
 #include "Materials.hpp"
+#include "PassCompiler.hpp"
 #include "ShaderCommon.hpp"
 #include "ShaderHookEntries.hpp"
 #include "ShaderHooks.hpp"
@@ -24,6 +25,9 @@ bool printableName(std::string_view name) {
            std::none_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 32 || c == '"' || c == '\\'; });
 }
 
+}  // namespace
+
+namespace detail {
 const char* slangType(render::UniformType t) noexcept {
     using U = render::UniformType;
     switch (t) {
@@ -73,7 +77,7 @@ std::string loadUniformExpr(render::UniformType t, std::uint32_t off) {
 }
 
 Error formatCompileError(const Error& error, const std::string& file, const std::string& name,
-                         const std::string& altFile = {}) {
+                         const std::string& altFile) {
     std::string where = error.path, line, col;
     if (auto last = where.rfind(':'); last != std::string::npos && last > 0) {
         if (auto colon = where.rfind(':', last - 1); colon != std::string::npos) {
@@ -90,13 +94,6 @@ Error formatCompileError(const Error& error, const std::string& file, const std:
     return Error{ErrorCode::Script, path, "engine wrapper failed: " + error.message};
 }
 
-struct LayoutPlan {
-    std::vector<Materials::Impl::UniformLayout> uniforms;
-    std::uint32_t texturesOffset = 0;
-    std::uint32_t buffersOffset = 0;
-    std::uint32_t extraBytes = 0;
-};
-
 LayoutPlan planLayout(const ShaderSource& src) {
     LayoutPlan p;
     std::uint32_t cursor = 0;
@@ -112,9 +109,19 @@ LayoutPlan planLayout(const ShaderSource& src) {
     cursor += static_cast<std::uint32_t>(src.textures.size()) * 8u;
     p.buffersOffset = cursor;
     cursor += static_cast<std::uint32_t>(src.buffers.size()) * 4u;
+    p.storageOffset = cursor;
+    cursor += static_cast<std::uint32_t>(src.storageTextures.size()) * 4u;
     p.extraBytes = cursor ? ((cursor + 15u) / 16u * 16u) : 0u;
     return p;
 }
+}  // namespace detail
+
+namespace {
+using detail::formatCompileError;
+using detail::LayoutPlan;
+using detail::loadUniformExpr;
+using detail::planLayout;
+using detail::slangType;
 
 std::string emitBindingCode(const ShaderSource& src, const LayoutPlan& plan) {
     std::ostringstream out;
@@ -196,9 +203,13 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
                              hasHook(s.hooks, ShaderHook::Light) || hasHook(s.hooks, ShaderHook::Fog);
         if (hasSky && hasGeom)
             return Error{ErrorCode::InvalidValue, path, "sky hook cannot be combined with geometry hooks"};
-        if (hasSky && (!s.uniforms.empty() || !s.textures.empty() || !s.buffers.empty() || !s.attributes.empty()))
-            return Error{ErrorCode::InvalidValue, path, "sky hook does not support uniforms, textures, buffers, or attributes"};
+        if (hasSky && (!s.uniforms.empty() || !s.textures.empty() || !s.buffers.empty() || !s.attributes.empty() || !s.storageTextures.empty()))
+            return Error{ErrorCode::InvalidValue, path, "sky hook does not support uniforms, textures, buffers, storageTextures, or attributes"};
     }
+    if (s.mode != ShaderMode::Compute && !s.storageTextures.empty())
+        return Error{ErrorCode::InvalidValue, path, "storageTextures are only supported in compute shaders"};
+    if ((s.mode == ShaderMode::Compute || s.mode == ShaderMode::Pass) && !s.attributes.empty())
+        return Error{ErrorCode::InvalidValue, path, "compute and pass shaders do not support vertex attributes"};
     std::set<std::string> names;
     auto checkUnique = [&](const std::string& n, const char* kind) -> Status {
         if (!identifier(n)) return Error{ErrorCode::InvalidValue, path, std::string(kind) + " '" + n + "' is not an identifier"};
@@ -212,6 +223,7 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
     }
     for (const auto& t : s.textures) if (auto e = checkUnique(t, "texture")) return e;
     for (const auto& b : s.buffers) if (auto e = checkUnique(b, "buffer")) return e;
+    for (const auto& st : s.storageTextures) if (auto e = checkUnique(st, "storageTexture")) return e;
     std::set<std::string> attrNames;
     for (const auto& a : s.attributes) {
         if (!identifier(a)) return Error{ErrorCode::InvalidValue, path, "attribute '" + a + "' is not an identifier"};
@@ -339,6 +351,13 @@ Status Materials::Impl::buildSource(const ShaderSource& source) {
         return Error{ErrorCode::InvalidValue, "shader." + source.name, "baked materials cannot compile source"};
     if (source.mode == ShaderMode::Legacy)
         return build(source.name, source.code, source.params, false);
+    if (source.mode == ShaderMode::Compute || source.mode == ShaderMode::Pass) {
+        auto compiled = detail::compilePassOrCompute(*compiler, compilations, generation, source);
+        if (auto* err = std::get_if<Error>(&compiled))
+            return *err;
+        entries[source.name] = std::get<Entry>(std::move(compiled));
+        return {};
+    }
     auto compiled = compileDualLayer(*compiler, compilations, generation, source, {}, {});
     if (auto* err = std::get_if<Error>(&compiled))
         return *err;
@@ -359,6 +378,8 @@ Result<std::unique_ptr<Materials::Impl>> Materials::Impl::compileBuiltins(gpu::S
     if (auto* error = std::get_if<Error>(&clusters))
         return Error{ErrorCode::Script, "shader.clusters", "engine shader failed: " + error->path + ": " + error->message};
     impl->clusters = std::get<gpu::CompiledShader>(std::move(clusters));
+    if (auto error = detail::compileAtmosphereBuiltins(*impl))
+        return *error;
 
     Materials::Impl* self = impl.get();
     impl->fogCompiler = [self](const std::string& matName, const std::string& fogName) -> Result<const Entry*> {

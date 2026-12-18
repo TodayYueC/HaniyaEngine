@@ -50,8 +50,13 @@ struct LightContext {
 uint materialOf(uint instance) { return buffers[pc.visible].Load(instance * 16 + 8); }
 uint pickOf(uint instance) { return buffers[pc.visible].Load(instance * 16 + 4); }
 
-// Reserved for M2-C prefiltered IBL cubemap lookup.
+// Prefiltered IBL cubemap lookup when enabled, falling back to uniform ambient.
 float3 sampleEnvironment(float3 dir, float roughness, EnvContext ctx) {
+    EnvGpu e = _haniyaLoadEnv();
+    if (e.iblSlots.y != 0xffffffffu)
+        return cubeTextures[NonUniformResourceIndex(e.iblSlots.y)].SampleLevel(
+            samplers[NonUniformResourceIndex(e.iblSlots.w)], normalize(dir),
+            saturate(roughness) * e.iblFog0.y).rgb * e.iblFog0.x;
     return ctx.ambient;
 }
 

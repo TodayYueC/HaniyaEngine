@@ -1,3 +1,4 @@
+#include "CustomPasses.hpp"
 #include "RendererInternal.hpp"
 
 #include <haniya/render/ViewOrder.hpp>
@@ -96,7 +97,11 @@ Status Materials::Impl::validate() const {
                 return error;
     if (auto error = validateModule("shader.culling", cull, detail::cullPoints))
         return error;
-    return validateModule("shader.clusters", clusters, detail::clusterPoints);
+    if (auto error = validateModule("shader.clusters", clusters, detail::clusterPoints))
+        return error;
+    if (auto error = validateModule("shader.ibl", ibl, detail::iblPoints))
+        return error;
+    return validateModule("shader.atmosphere", atmosphere, detail::atmospherePoints);
 }
 
 Result<std::unique_ptr<Materials>> Materials::Impl::load(std::unique_ptr<Impl> impl) {
@@ -280,6 +285,8 @@ bool colourTarget(gpu::Format f) {
            f == Format::RGBA16Float || f == Format::RGBA32Float;
 }
 }
+
+Renderer::Impl::Impl(gpu::Device& d) : device(&d), poolStorage(std::make_unique<detail::TexturePool>(d)) {}
 
 Renderer::Impl::~Impl() {
     for (auto& [key, p] : pipelines)
@@ -496,6 +503,11 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
                 pushFallback("shader." + options.fogShader);
         }
 
+        const bool useM2C = !ids && (options.atmosphere.has_value() || !options.pipeline.empty());
+        const bool hasDefaultSky = !ids && activeSky.empty() && options.atmosphere.has_value() &&
+                                   options.atmosphere->sky.mode != SkyMode::None;
+        const bool useBuiltinFog = !ids && options.atmosphere.has_value() && options.atmosphere->fog.enabled;
+
         // Device objects of every item that may be drawn; a missing one means the frame was not prepared.
         std::vector<const GpuDevice::Impl::Object*> meshes(frame.meshes.size());
         for (std::size_t i = 0; i < meshes.size(); ++i) {
@@ -528,13 +540,14 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
         // frustum test happens on the GPU.
         auto& works = plans[ids ? 1 : 0];
         std::size_t workCount = 0;
-        const bool custom = !activeSky.empty() || !activeFog.empty() ||
+        const bool custom = !activeSky.empty() || !activeFog.empty() || useM2C ||
                             std::any_of(frame.materials.begin(), frame.materials.end(),
                                         [](const auto& m) { return !m.second.shader.empty(); });
-        auto acquire = [&](bool canvas, bool shadow, std::uint32_t layers, bool allowReuse) -> Work& {
+        auto acquire = [&](bool canvas, bool shadow, std::uint32_t layers, bool allowReuse,
+                           bool offscreen = false, std::size_t offscreenIdx = 0) -> Work& {
             if (works.size() == workCount) works.emplace_back();
             auto& w = works[workCount++];
-            const bool reuse = allowReuse && !custom && w.layout && w.layout == frame.batchLayout &&
+            const bool reuse = allowReuse && !custom && !offscreen && !w.offscreen && w.layout && w.layout == frame.batchLayout &&
                                w.slots == slotLayout && w.canvas == canvas && w.shadow == shadow && w.layers == layers;
             if (!reuse) {
                 w = Work{};
@@ -543,82 +556,120 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
                 w.layers = layers;
                 w.canvas = canvas;
                 w.shadow = shadow;
+                w.offscreen = offscreen;
+                w.offscreenIndex = offscreenIdx;
             }
             return w;
         };
-        auto plan = [&](bool canvas) {
+        std::vector<bool> claimedView(frame.views.size(), false);
+        if (useM2C)
+            for (const auto& p : options.pipeline.passes)
+                if (p.kind == PassKind::Graphics && p.renderScene && p.viewIndex) {
+                    if (*p.viewIndex >= frame.views.size())
+                        return Error{ErrorCode::OutOfRange, "pipeline.pass." + p.name + ".viewIndex", "viewIndex exceeds frame views"};
+                    claimedView[*p.viewIndex] = true;
+                }
+        auto emitViewWork = [&](Work& w, const render::ViewItem& view, bool canvas) {
             const std::uint32_t from = canvas ? frame.canvasBegin : 0;
             const std::uint32_t to = canvas ? static_cast<std::uint32_t>(frame.items.size()) : frame.canvasBegin;
-            for (const auto& view : frame.views) {
+            w.view = &view;
+            w.aspect = static_cast<float>(w.rect.width) / static_cast<float>(w.rect.height);
+            viewRows(view, w.aspect, w.rows);
+            w.eye = view.world.origin;
+            if (!w.batches.empty()) return;
+            w.records.reserve(std::size_t(to - from) * 4);
+            auto visible = [&](const DrawItem& item) { return (item.layers & view.lens.layers) && (!ids || item.pick); };
+            auto emit = [&](std::uint32_t i, std::uint32_t end, Kind kind, auto indexOf) {
+                while (i < end) {
+                    const auto source = indexOf(i++);
+                    const auto& item = frame.items[source];
+                    if (!visible(item)) continue;
+                    const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
+                    const bool glyphs = glyphRun(frame, item);
+                    auto append = [&](std::uint32_t k) {
+                        const auto& current = frame.items[k];
+                        if (!glyphs) {
+                            w.records.insert(w.records.end(), {itemSlots[k], current.pick, current.materialIndex, 0});
+                            return;
+                        }
+                        const auto& m = *current.data;
+                        for (std::size_t v = 0; v < m.positions.size(); v += 4) {
+                            const auto a = m.positions[v], b = m.positions[v + 2];
+                            const auto u = m.uvs[v], t = m.uvs[v + 2];
+                            w.glyphs.push_back({{a.x, a.y, b.x, b.y}, {u.x, u.y, t.x, t.y}});
+                            w.records.insert(w.records.end(), {itemSlots[k], current.pick, current.materialIndex,
+                                                              std::uint32_t(w.glyphs.size())});
+                        }
+                    };
+                    append(source);
+                    while (i < end) {
+                        const auto next = indexOf(i);
+                        const auto& candidate = frame.items[next];
+                        if (!visible(candidate)) break;
+                        if (glyphs) {
+                            if (item.material != candidate.material || !glyphRun(frame, candidate) ||
+                                item.hasScissor != candidate.hasScissor || (item.hasScissor && item.scissor != candidate.scissor) ||
+                                (item.world.determinant() < 0) != (candidate.world.determinant() < 0)) break;
+                        } else if (!batchable(frame, item, candidate, ids) || glyphRun(frame, candidate)) break;
+                        append(next);
+                        ++i;
+                    }
+                    w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), glyphs ? 6u : item.count, item.first});
+                    w.itemOf.push_back(source);
+                    w.kinds.push_back(kind);
+                }
+            };
+            const auto direct = [](std::uint32_t i) { return i; };
+            if (canvas) {
+                emit(from, to, ids ? Kind::IdsCanvas : Kind::Canvas, direct);
+            } else {
+                emit(from, frame.blendedBegin, ids ? Kind::Ids : Kind::Opaque, direct);
+                const auto kind = ids ? Kind::Ids : Kind::Blended;
+                if (render::needsBlendOrder(frame, view)) {
+                    const auto order = render::blendOrderForView(frame, view);
+                    emit(0, static_cast<std::uint32_t>(order.size()), kind, [&](auto i) { return order[i].index; });
+                } else {
+                    emit(frame.blendedBegin, to, kind, direct);
+                }
+            }
+        };
+        auto plan = [&](bool canvas) {
+            for (std::size_t vi = 0; vi < frame.views.size(); ++vi) {
+                if (!canvas && claimedView[vi]) continue;
+                const auto& view = frame.views[vi];
                 const auto rect = pixels(view.lens, width, height);
                 if (rect.width == 0 || rect.height == 0) continue;
                 auto& w = acquire(canvas, false, view.lens.layers, canvas || !render::needsBlendOrder(frame, view));
                 w.rect = rect;
-                w.view = &view;
-                w.aspect = static_cast<float>(w.rect.width) / static_cast<float>(w.rect.height);
-                viewRows(view, w.aspect, w.rows);
-                w.eye = view.world.origin;
-                if (!w.batches.empty()) continue;
-                w.records.reserve(std::size_t(to - from) * 4);
-                auto visible = [&](const DrawItem& item) { return (item.layers & view.lens.layers) && (!ids || item.pick); };
-                // Batch consecutive compatible instances within each region, in view order.
-                auto emit = [&](std::uint32_t i, std::uint32_t end, Kind kind, auto indexOf) {
-                    while (i < end) {
-                        const auto source = indexOf(i++);
-                        const auto& item = frame.items[source];
-                        if (!visible(item)) continue;
-                        const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
-                        const bool glyphs = glyphRun(frame, item);
-                        auto append = [&](std::uint32_t k) {
-                            const auto& current = frame.items[k];
-                            if (!glyphs) {
-                                w.records.insert(w.records.end(), {itemSlots[k], current.pick, current.materialIndex, 0});
-                                return;
-                            }
-                            const auto& m = *current.data;
-                            for (std::size_t v = 0; v < m.positions.size(); v += 4) {
-                                const auto a = m.positions[v], b = m.positions[v + 2];
-                                const auto u = m.uvs[v], t = m.uvs[v + 2];
-                                w.glyphs.push_back({{a.x, a.y, b.x, b.y}, {u.x, u.y, t.x, t.y}});
-                                w.records.insert(w.records.end(), {itemSlots[k], current.pick, current.materialIndex,
-                                                                  std::uint32_t(w.glyphs.size())});
-                            }
-                        };
-                        append(source);
-                        while (i < end) {
-                            const auto next = indexOf(i);
-                            const auto& candidate = frame.items[next];
-                            if (!visible(candidate)) break;
-                            if (glyphs) {
-                                if (item.material != candidate.material || !glyphRun(frame, candidate) ||
-                                    item.hasScissor != candidate.hasScissor || (item.hasScissor && item.scissor != candidate.scissor) ||
-                                    (item.world.determinant() < 0) != (candidate.world.determinant() < 0)) break;
-                            } else if (!batchable(frame, item, candidate, ids) || glyphRun(frame, candidate)) break;
-                            append(next);
-                            ++i;
-                        }
-                        w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), glyphs ? 6u : item.count, item.first});
-                        w.itemOf.push_back(source);
-                        w.kinds.push_back(kind);
-                    }
-                };
-                const auto direct = [](std::uint32_t i) { return i; };
-                if (canvas) {
-                    emit(from, to, ids ? Kind::IdsCanvas : Kind::Canvas, direct);
-                } else {
-                    emit(from, frame.blendedBegin, ids ? Kind::Ids : Kind::Opaque, direct);
-                    const auto kind = ids ? Kind::Ids : Kind::Blended;
-                    if (render::needsBlendOrder(frame, view)) {
-                        const auto order = render::blendOrderForView(frame, view);
-                        emit(0, static_cast<std::uint32_t>(order.size()), kind, [&](auto i) { return order[i].index; });
-                    } else {
-                        emit(frame.blendedBegin, to, kind, direct);
-                    }
-                }
+                emitViewWork(w, view, canvas);
             }
         };
-        if (options.threeD && (frame.canvasBegin || !activeSky.empty()))
+        if (options.threeD && (frame.canvasBegin || !activeSky.empty() || hasDefaultSky || !options.pipeline.empty()))
             plan(false);
+        std::vector<render::ViewItem> offscreenViews;
+        if (useM2C) {
+            offscreenViews.reserve(options.pipeline.passes.size());
+            for (std::size_t pi = 0; pi < options.pipeline.passes.size(); ++pi) {
+                const auto& p = options.pipeline.passes[pi];
+                if (p.kind != PassKind::Graphics || !p.renderScene) continue;
+                HANIYA_TRY(ext, offscreenPassExtent(*this, frame, options, p, width, height));
+                const render::ViewItem* vptr = nullptr;
+                if (p.camera) {
+                    if (auto e = render::validate(p.camera->lens)) return *e;
+                    offscreenViews.push_back({{}, p.camera->world, p.camera->lens});
+                    vptr = &offscreenViews.back();
+                } else if (p.viewIndex) {
+                    vptr = &frame.views[*p.viewIndex];
+                } else if (!frame.views.empty()) {
+                    vptr = &frame.views[0];
+                } else {
+                    return Error{ErrorCode::MissingInput, "pipeline.pass." + p.name, "renderScene pass requires a camera or frame view"};
+                }
+                auto& w = acquire(false, false, vptr->lens.layers, false, true, pi);
+                w.rect = {0, 0, ext.first, ext.second};
+                emitViewWork(w, *vptr, false);
+            }
+        }
         if (options.canvas && frame.canvasBegin < frame.items.size())
             plan(true);
 
@@ -629,7 +680,7 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
         std::array<CascadeGpu, cascadeCount> cascades{};
         const Work* mainView = nullptr;
         for (const auto& w : std::span(works).first(workCount))
-            if (!w.canvas) {
+            if (!w.canvas && !w.offscreen) {
                 mainView = &w;
                 break;
             }
@@ -718,6 +769,40 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
         header.cascades = cascadeCount;
         header.shadowSize = options.shadowSize;
         std::copy(cascades.begin(), cascades.end(), header.cascade);
+        if (mainView && mainView->view) {
+            header.env.fogSunDir[3] = mainView->view->lens.nearPlane;
+            header.env.fogSunColor[3] = mainView->view->lens.farPlane;
+            header.env.cameraExtra[0] = mainView->view->lens.orthographic ? 1.0f : 0.0f;
+        }
+        SkyParamsGpu skyParams{};
+        gpu::BufferHandle skyParamsBuf{};
+        if (useM2C && options.atmosphere) {
+            skyParams = AtmosphereState::resolveSkyParams(*options.atmosphere, frame);
+            const auto& f = options.atmosphere->fog;
+            header.env.iblFog0[2] = f.enabled ? 1.0f : 0.0f;
+            header.env.iblFog0[3] = f.density;
+            header.env.fog1[0] = f.start; header.env.fog1[1] = f.end;
+            header.env.fog1[2] = f.height; header.env.fog1[3] = f.heightFalloff;
+            header.env.fogColor[0] = f.color.x; header.env.fogColor[1] = f.color.y;
+            header.env.fogColor[2] = f.color.z; header.env.fogColor[3] = f.sunScatter;
+            header.env.fogSunDir[0] = skyParams.sunDir[0]; header.env.fogSunDir[1] = skyParams.sunDir[1]; header.env.fogSunDir[2] = skyParams.sunDir[2];
+            header.env.fogSunColor[0] = f.sunColor.x; header.env.fogSunColor[1] = f.sunColor.y; header.env.fogSunColor[2] = f.sunColor.z;
+        }
+        auto transient = [&](std::span<const std::byte> data, std::uint64_t size, std::uint32_t usage, const char* label) -> Result<gpu::BufferHandle> {
+            HANIYA_TRY(b, device->createBuffer({std::max<std::uint64_t>(size, 4), usage, gpu::Memory::Device, label}, data));
+            list.use(b);
+            list.release(b);
+            return b;
+        };
+        auto slotOf = [&](gpu::BufferHandle b) { return std::get<std::uint32_t>(device->bindless(b)); };
+        if (useM2C && options.atmosphere) {
+            HANIYA_TRY(spb, transient(std::as_bytes(std::span(&skyParams, 1)), sizeof(skyParams), gpu::Storage, "sky params"));
+            skyParamsBuf = spb;
+        }
+        PassGraph m2cGraph;
+        std::vector<GraphTexture> iblReads;
+        if (useM2C && options.atmosphere && options.atmosphere->ibl.enabled && !ibl)
+            ibl = std::make_unique<IblState>(*device);
         std::memcpy(frameData.data(), &header, sizeof header);
         for (std::size_t i = 0; i < lightOrder.size(); ++i) {
             const auto& l = frame.lights[lightOrder[i]];
@@ -732,20 +817,24 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
         }
 
         // Per-frame buffers belong to the list, which destroys them once it has run.
-        auto transient = [&](std::span<const std::byte> data, std::uint64_t size, std::uint32_t usage, const char* label) -> Result<gpu::BufferHandle> {
-            HANIYA_TRY(b, device->createBuffer({std::max<std::uint64_t>(size, 4), usage, gpu::Memory::Device, label}, data));
-            list.use(b);
-            list.release(b);
-            return b;
-        };
-        auto slotOf = [&](gpu::BufferHandle b) { return std::get<std::uint32_t>(device->bindless(b)); };
         if (!packed.extraBytes.empty()) {
             HANIYA_TRY(extraBuf, transient(packed.extraBytes, packed.extraBytes.size(), gpu::Storage, "frame material uniforms"));
             const auto extraSlot = slotOf(extraBuf);
             for (auto& g : materialData) g.extraBuffer = extraSlot;
         }
         HANIYA_TRY(materialBuffer, transient(bytesOf(materialData), materialData.size() * sizeof(MaterialGpu), gpu::Storage, "frame materials"));
-        HANIYA_TRY(frameBuffer, transient(frameData, frameData.size(), gpu::Storage, "frame lights"));
+        HANIYA_TRY(frameBuffer, device->createBuffer({std::max<std::uint64_t>(frameData.size(), 4), gpu::Storage | gpu::TransferDestination, gpu::Memory::Device, "frame lights"}));
+        list.use(frameBuffer);
+        list.release(frameBuffer);
+        const std::uint32_t frameBufSlot = slotOf(frameBuffer);
+        if (useM2C && options.atmosphere && options.atmosphere->ibl.enabled) {
+            HANIYA_TRY(reads, ibl->prepare(m2cGraph, list, *materials, *options.atmosphere, skyParams, skyParamsBuf,
+                                           activeSky, options.ambient, frameBufSlot, header.env, stats));
+            iblReads = std::move(reads);
+            std::memcpy(frameData.data(), &header, sizeof header);
+        }
+        if (auto up = device->upload(frameBuffer, frameData); std::holds_alternative<Error>(up))
+            return std::get<Error>(up);
         for (const auto* mesh : meshes)
             list.use(mesh->buffer);
         for (const auto* t : textures)
@@ -905,30 +994,37 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
         constants.materials = slotOf(materialBuffer);
         constants.instances = sceneSlot;
         constants.frame = slotOf(frameBuffer);
-        const bool unlit = !ids && !custom && std::all_of(frame.materials.begin(), frame.materials.end(),
+        const bool unlit = !ids && !custom && !useBuiltinFog && std::all_of(frame.materials.begin(), frame.materials.end(),
                                                         [](const auto& m) { return m.second.unlit; });
-        enum class Which { All, ThreeD, Canvas, Shadow };
+        enum class Which { All, ThreeD, OpaqueOnly, TransparentOnly, Canvas, Shadow, Offscreen };
         // Records the chosen views into the open pass.
         auto drawWorks = [&](gpu::CommandList& l, Which which, gpu::Format format, bool encode, std::array<float, 4> clear,
-                             std::uint32_t shadowMap) -> Status {
+                             std::uint32_t shadowMap, std::size_t offscreenIdx = SIZE_MAX) -> Status {
             gpu::PipelineHandle current{};
             bool clockwise = false;
             const GpuDevice::Impl::Object* boundMesh = nullptr;
-            constants.encode = encode;
             // Keep the descriptor index in range even if the driver prefetches it before
             // the shader's branch. Slot zero can also be a real atlas, so use a separate flag.
             constants.hasShadowMap = shadowMap != noTexture;
             constants.shadowMap = constants.hasShadowMap ? shadowMap : 0;
             for (const auto& w : works) {
-                if ((which == Which::Shadow) != w.shadow || (which == Which::ThreeD && w.canvas) || (which == Which::Canvas && !w.canvas))
-                    continue;
+                if (which == Which::Offscreen) {
+                    if (!w.offscreen || w.offscreenIndex != offscreenIdx) continue;
+                } else {
+                    if (w.offscreen) continue;
+                    if ((which == Which::Shadow) != w.shadow) continue;
+                    if ((which == Which::ThreeD || which == Which::OpaqueOnly || which == Which::TransparentOnly) && w.canvas) continue;
+                    if (which == Which::Canvas && !w.canvas) continue;
+                }
+                constants.encode = (encode ? 1u : 0u) | (w.canvas ? 2u : 0u);
                 l.setViewport(static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
                               static_cast<float>(w.rect.height));
                 Rect currentScissor = w.rect;
                 l.setScissor(currentScissor.x, currentScissor.y, currentScissor.width, currentScissor.height);
-                if (!w.canvas && !w.shadow) {
+                if (!w.canvas && !w.shadow && which != Which::TransparentOnly) {
                     l.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
-                    if (!ids && !activeSky.empty() && w.view) {
+                    const bool drawOffSky = !w.offscreen || options.pipeline.passes[w.offscreenIndex].renderSky;
+                    if (!ids && drawOffSky && !activeSky.empty() && w.view) {
                         HANIYA_TRY(skyPipe, skyPipeline(activeSky, format));
                         l.setPipeline(skyPipe);
                         current = skyPipe;
@@ -950,6 +1046,12 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
                         l.draw(3);
                         ++stats.drawCalls;
                         ++stats.inputTriangles;
+                    } else if (!ids && drawOffSky && hasDefaultSky && w.view && skyParamsBuf) {
+                        if (!atm) atm = std::make_unique<AtmosphereState>(*device);
+                        if (auto e = atm->drawDefaultSky(l, *materials, format, *w.view, w.aspect, slotOf(skyParamsBuf), encode, stats))
+                            return e;
+                        current = {};
+                        clockwise = false;
                     }
                 }
                 std::memcpy(constants.view, w.rows, sizeof w.rows);
@@ -959,6 +1061,8 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
                 constants.visible = w.visible;
                 constants.viewRecord = w.viewIndex;
                 for (std::size_t b = 0; b < w.batches.size(); ++b) {
+                    if (which == Which::OpaqueOnly && w.kinds[b] != Kind::Opaque) continue;
+                    if (which == Which::TransparentOnly && w.kinds[b] != Kind::Blended) continue;
                     const auto& item = frame.items[w.itemOf[b]];
                     Rect wantScissor = w.rect;
                     if (w.canvas && item.hasScissor) {
@@ -1012,68 +1116,114 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
             return {};
         };
 
-        // Passes: the frame (or the 3D scene into a float target, then each effect, then the canvas
-        // on the final target).
-        detail::Graph graph;
-        const auto finalImage = graph.import(target);
-        const auto depthImage = graph.import(depth);
-        const gpu::TextureDesc hdr{width, height, gpu::Format::RGBA16Float, gpu::RenderTarget | gpu::Sampled, "scene colour"};
-        const auto sceneImage = post ? graph.create(hdr) : finalImage;
-        std::vector<detail::GraphTexture> sceneReads;
-        detail::GraphTexture shadowImage;
-        if (shadowLight != UINT32_MAX) {
-            shadowImage = graph.create({cascadeCount * options.shadowSize, options.shadowSize, gpu::Format::D32Float,
-                                        gpu::DepthTarget | gpu::Sampled, "shadow cascades"});
-            sceneReads.push_back(shadowImage);
-            graph.pass("shadows", {}, {shadowImage}, [&](gpu::CommandList& l) -> Status {
-                l.beginPass({{}, gpu::DepthAttachment{graph[shadowImage], 1.0f}});
-                auto drawn = drawWorks(l, Which::Shadow, desc.format, false, {}, noTexture);
-                l.endPass();
-                return drawn;
-            });
-        }
-        graph.pass(ids ? "ids" : post ? "scene" : "frame", sceneReads, {sceneImage, depthImage}, [&](gpu::CommandList& l) -> Status {
-            std::uint32_t shadowMap = noTexture;
-            if (shadowImage) {
-                HANIYA_TRY(slot, device->bindless(graph[shadowImage]));
-                shadowMap = slot;
-            }
-            const auto clear = clearOf(post);
-            l.beginPass({{{graph[sceneImage], clear}}, gpu::DepthAttachment{depth, 1.0f}});
-            auto drawn = drawWorks(l, post ? Which::ThreeD : Which::All, post ? hdr.format : desc.format, !post && unorm, clear, shadowMap);
-            l.endPass();
-            return drawn;
-        });
-        if (post) {
-            auto source = sceneImage;
-            for (std::size_t k = 0; k < effects.size(); ++k) {
-                const bool last = k + 1 == effects.size();
-                const auto destination = last ? finalImage : graph.create(hdr);
-                graph.pass("effect " + effects[k], {source}, {destination}, [&, k, last, source, destination](gpu::CommandList& l) -> Status {
-                    HANIYA_TRY(handle, effectPipeline(effects[k], last ? desc.format : hdr.format));
-                    HANIYA_TRY(sampler, linearSampler());
-                    HANIYA_TRY(image, device->bindless(graph[source]));
-                    l.beginPass({{{graph[destination], std::nullopt}}, std::nullopt});
-                    l.setPipeline(handle);
-                    const EffectConstants c{image, sampler, last && unorm, 0, {1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)}, {}};
-                    l.pushConstants(std::as_bytes(std::span(&c, 1)));
-                    l.draw(3);
-                    ++stats.inputTriangles;
+        // Passes: M2-C unified PassGraph when atmosphere or custom pipeline is active; otherwise
+        // the exact legacy Graph path for 100% backward compatibility.
+        Result<std::vector<std::string>> ran;
+        if (useM2C) {
+            HANIYA_TRY(linSmp, linearSampler());
+            const bool hasCanvasWork = std::any_of(works.begin(), works.end(), [](const Work& w) { return w.canvas; });
+            PipelineRunContext pctx{
+                frame, list, target, desc, options, stats, packed, effects, shadowLight, frameBufSlot,
+                skyParamsBuf, skyParams, activeSky, linSmp, mainView, hasCanvasWork,
+                !iblReads.empty(), std::move(iblReads), &m2cGraph,
+                [&](gpu::CommandList& l, gpu::TextureHandle shTex) -> Status {
+                    l.beginPass({{}, gpu::DepthAttachment{shTex, 1.0f}});
+                    auto d = drawWorks(l, Which::Shadow, desc.format, false, {}, noTexture);
                     l.endPass();
-                    ++stats.drawCalls;
-                    return {};
-                });
-                source = destination;
-            }
-            if (std::any_of(works.begin(), works.end(), [](const Work& w) { return w.canvas; }))
-                graph.pass("canvas", {}, {finalImage, depthImage}, [&](gpu::CommandList& l) -> Status {
-                    l.beginPass({{{target, std::nullopt}}, gpu::DepthAttachment{depth, std::nullopt}});
-                    auto drawn = drawWorks(l, Which::Canvas, desc.format, unorm, clearOf(false), noTexture);
+                    return d;
+                },
+                [&](gpu::CommandList& l, gpu::TextureHandle colTex, gpu::TextureHandle depTex,
+                    gpu::Format fmt, bool enc, bool doOpaque, bool doTransparent, std::uint32_t sm) -> Status {
+                    const bool clearPass = doOpaque;
+                    const auto clr = clearOf(!enc);
+                    l.beginPass({{{colTex, clearPass ? std::optional<std::array<float, 4>>(clr) : std::nullopt}},
+                                 gpu::DepthAttachment{depTex, clearPass ? std::optional<float>(1.0f) : std::nullopt}});
+                    const Which w = (doOpaque && doTransparent) ? (hasCanvasWork && colTex.index == target.index && colTex.generation == target.generation ? Which::All : Which::ThreeD)
+                                  : doOpaque ? Which::OpaqueOnly : Which::TransparentOnly;
+                    auto d = drawWorks(l, w, fmt, enc, clr, sm);
+                    l.endPass();
+                    return d;
+                },
+                [&](gpu::CommandList& l, std::size_t pi, gpu::TextureHandle colTex, gpu::TextureHandle depTex,
+                    gpu::Format fmt, bool enc, std::uint32_t sm) -> Status {
+                    const auto& p = options.pipeline.passes[pi];
+                    const auto clr = p.clearColor ? std::array<float, 4>{p.clearColor->r, p.clearColor->g, p.clearColor->b, p.clearColor->a}
+                                                  : clearOf(!enc);
+                    l.beginPass({{{colTex, clr}}, gpu::DepthAttachment{depTex, 1.0f}});
+                    auto d = drawWorks(l, Which::Offscreen, fmt, enc, clr, sm, pi);
+                    l.endPass();
+                    return d;
+                },
+                [&](gpu::CommandList& l, gpu::TextureHandle colTex, gpu::TextureHandle depTex) -> Status {
+                    l.beginPass({{{colTex, std::nullopt}}, gpu::DepthAttachment{depTex, std::nullopt}});
+                    auto d = drawWorks(l, Which::Canvas, desc.format, unorm, clearOf(false), noTexture);
+                    l.endPass();
+                    return d;
+                },
+            };
+            ran = recordPipelineGraph(*this, pctx);
+        } else {
+            detail::Graph graph;
+            const auto finalImage = graph.import(target);
+            const auto depthImage = graph.import(depth);
+            const gpu::TextureDesc hdr{width, height, gpu::Format::RGBA16Float, gpu::RenderTarget | gpu::Sampled, "scene colour"};
+            const auto sceneImage = post ? graph.create(hdr) : finalImage;
+            std::vector<detail::GraphTexture> sceneReads;
+            detail::GraphTexture shadowImage;
+            if (shadowLight != UINT32_MAX) {
+                shadowImage = graph.create({cascadeCount * options.shadowSize, options.shadowSize, gpu::Format::D32Float,
+                                            gpu::DepthTarget | gpu::Sampled, "shadow cascades"});
+                sceneReads.push_back(shadowImage);
+                graph.pass("shadows", {}, {shadowImage}, [&](gpu::CommandList& l) -> Status {
+                    l.beginPass({{}, gpu::DepthAttachment{graph[shadowImage], 1.0f}});
+                    auto drawn = drawWorks(l, Which::Shadow, desc.format, false, {}, noTexture);
                     l.endPass();
                     return drawn;
                 });
+            }
+            graph.pass(ids ? "ids" : post ? "scene" : "frame", sceneReads, {sceneImage, depthImage}, [&](gpu::CommandList& l) -> Status {
+                std::uint32_t shadowMap = noTexture;
+                if (shadowImage) {
+                    HANIYA_TRY(slot, device->bindless(graph[shadowImage]));
+                    shadowMap = slot;
+                }
+                const auto clear = clearOf(post);
+                l.beginPass({{{graph[sceneImage], clear}}, gpu::DepthAttachment{depth, 1.0f}});
+                auto drawn = drawWorks(l, post ? Which::ThreeD : Which::All, post ? hdr.format : desc.format, !post && unorm, clear, shadowMap);
+                l.endPass();
+                return drawn;
+            });
+            if (post) {
+                auto source = sceneImage;
+                for (std::size_t k = 0; k < effects.size(); ++k) {
+                    const bool last = k + 1 == effects.size();
+                    const auto destination = last ? finalImage : graph.create(hdr);
+                    graph.pass("effect " + effects[k], {source}, {destination}, [&, k, last, source, destination](gpu::CommandList& l) -> Status {
+                        HANIYA_TRY(handle, effectPipeline(effects[k], last ? desc.format : hdr.format));
+                        HANIYA_TRY(sampler, linearSampler());
+                        HANIYA_TRY(image, device->bindless(graph[source]));
+                        l.beginPass({{{graph[destination], std::nullopt}}, std::nullopt});
+                        l.setPipeline(handle);
+                        const EffectConstants c{image, sampler, last && unorm, 0, {1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)}, {}};
+                        l.pushConstants(std::as_bytes(std::span(&c, 1)));
+                        l.draw(3);
+                        ++stats.inputTriangles;
+                        l.endPass();
+                        ++stats.drawCalls;
+                        return {};
+                    });
+                    source = destination;
+                }
+                if (std::any_of(works.begin(), works.end(), [](const Work& w) { return w.canvas; }))
+                    graph.pass("canvas", {}, {finalImage, depthImage}, [&](gpu::CommandList& l) -> Status {
+                        l.beginPass({{{target, std::nullopt}}, gpu::DepthAttachment{depth, std::nullopt}});
+                        auto drawn = drawWorks(l, Which::Canvas, desc.format, unorm, clearOf(false), noTexture);
+                        l.endPass();
+                        return drawn;
+                    });
+            }
+            ran = graph.execute(list, pool);
         }
-        auto ran = graph.execute(list, pool);
         pool.endFrame();
         if (auto* error = std::get_if<Error>(&ran))
             return *error;

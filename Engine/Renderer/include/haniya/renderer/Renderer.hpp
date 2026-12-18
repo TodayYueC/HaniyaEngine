@@ -7,6 +7,7 @@
 #include <haniya/gpu/Gpu.hpp>
 #include <haniya/gpu/Shaders.hpp>
 #include <haniya/render/Device.hpp>
+#include <haniya/renderer/Pipeline.hpp>
 
 #include <memory>
 #include <string>
@@ -49,7 +50,7 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-enum class ShaderMode : std::uint8_t { Legacy, Hooks, Raw };
+enum class ShaderMode : std::uint8_t { Legacy, Hooks, Raw, Compute, Pass };
 
 enum class ShaderHook : std::uint32_t {
     None = 0,
@@ -87,6 +88,7 @@ struct ShaderSource {
     std::vector<std::string> textures;
     std::vector<std::string> buffers;
     std::vector<std::string> attributes;
+    std::vector<std::string> storageTextures;
 };
 
 // A post effect: Slang that defines `float4 effect(float2 uv)`. `source(uv)` samples the image so
@@ -146,6 +148,11 @@ struct Options {
     std::string skyShader;
     std::string fogShader;
     float time = 0.0f;
+    // Optional M2-C default HDR/AgX/Bloom/fog/sky/IBL/LUT atmosphere (nullopt preserves legacy output).
+    std::optional<Atmosphere> atmosphere;
+    RenderPipelineDesc pipeline;
+    // Optional resource store used to upload standalone LUT/pass textures & buffers not referenced by scene materials.
+    const render::Resources* resources = nullptr;
 };
 
 struct Stats {
@@ -165,6 +172,7 @@ struct Stats {
     double commandsMs{};  // cull/cluster dispatch recording, pipeline setup and render graph
     std::size_t rebuiltInstances{};  // CPU instance records built, including unchanged ones
     std::vector<std::uint32_t> batchItems; // first item per non-shadow indirect draw, if requested
+    std::size_t iblRebuilds{};  // 1 when IBL cubemaps were recomputed this draw, 0 when cached/disabled
 };
 
 class Renderer {

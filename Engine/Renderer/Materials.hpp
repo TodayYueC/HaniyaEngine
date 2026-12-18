@@ -18,6 +18,13 @@ inline const std::vector<gpu::EntryPoint> standardPoints{
 inline const std::vector<gpu::EntryPoint> cullPoints{
     {"flagMain", gpu::Stage::Compute}, {"scanMain", gpu::Stage::Compute}, {"scatterMain", gpu::Stage::Compute}};
 inline const std::vector<gpu::EntryPoint> clusterPoints{{"clusterMain", gpu::Stage::Compute}};
+inline const std::vector<gpu::EntryPoint> iblPoints{
+    {"envSkyMain", gpu::Stage::Compute}, {"irradianceMain", gpu::Stage::Compute},
+    {"prefilterMain", gpu::Stage::Compute}, {"brdfLutMain", gpu::Stage::Compute}};
+inline const std::vector<gpu::EntryPoint> atmospherePoints{
+    {"fsVert", gpu::Stage::Vertex}, {"defaultSkyFrag", gpu::Stage::Fragment},
+    {"bloomDownFrag", gpu::Stage::Fragment}, {"bloomUpFrag", gpu::Stage::Fragment},
+    {"tonemapFrag", gpu::Stage::Fragment}};
 }
 
 struct Materials::Impl {
@@ -36,8 +43,10 @@ struct Materials::Impl {
         std::vector<std::string> textures;
         std::vector<std::string> buffers;
         std::vector<std::string> attributes;
+        std::vector<std::string> storageTextures;
         std::uint32_t texturesOffset = 0;
         std::uint32_t buffersOffset = 0;
+        std::uint32_t storageOffset = 0;
         std::uint32_t extraBytes = 0;
         std::string sourceCode;
         std::vector<std::string> legacyParams;
@@ -50,6 +59,10 @@ struct Materials::Impl {
     std::function<Result<const Entry*>(const std::string&, const std::string&)> fogCompiler;
     gpu::CompiledShader cull;
     gpu::CompiledShader clusters;
+    gpu::CompiledShader ibl;
+    gpu::CompiledShader atmosphere;
+    std::map<std::string, std::pair<std::uint64_t, gpu::CompiledShader>> skyCubeVariants;
+    std::function<Result<const gpu::CompiledShader*>(const std::string&)> skyCubeCompiler;
     std::uint64_t generation = 0;
     std::size_t compilations = 0;
 

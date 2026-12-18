@@ -107,7 +107,12 @@ float3 _haniyaHookLighting(Surface s, EnvContext env) {
     float metallic = saturate(s.metallic);
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), s.albedo.rgb, metallic);
     float3 diffuseColor = s.albedo.rgb * (1.0 - metallic);
-    float3 sum = sampleEnvironment(n, s.roughness, env) * (diffuseColor + f0) * s.occlusion;
+    EnvGpu envGpu = _haniyaLoadEnv();
+    float3 sum;
+    if (envGpu.iblSlots.x != 0xffffffffu && envGpu.iblSlots.y != 0xffffffffu && envGpu.iblSlots.z != 0xffffffffu)
+        sum = _haniyaIbl(n, v, f0, diffuseColor, s.roughness, s.occlusion);
+    else
+        sum = sampleEnvironment(n, s.roughness, env) * (diffuseColor + f0) * s.occlusion;
     LightContext lctx;
     lctx.viewDir = v;
     lctx.eye = pc.eye.xyz;
@@ -197,9 +202,12 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
     }
 #ifdef _HANIYA_HAS_FOG
     rgb = fog(rgb, length(pc.eye.xyz - s.position), s.position, env);
+#else
+    if ((pc.encode & 2u) == 0u)
+        rgb = _haniyaApplyBuiltinFog(rgb, length(pc.eye.xyz - s.position), s.position);
 #endif
     rgb = max(rgb, float3(0.0, 0.0, 0.0));
-    if (pc.encode != 0)
+    if ((pc.encode & 1u) != 0u)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, s.albedo.a);
 }

@@ -1,6 +1,6 @@
 # Included after haniya_slang_runtime in Vulkan.cmake. Only development clients and the
 # build-time baker link the compiler; the generated data is the sole bridge to the player.
-add_library(haniya_material_compiler STATIC Engine/Renderer/MaterialCompiler.cpp)
+add_library(haniya_material_compiler STATIC Engine/Renderer/MaterialCompiler.cpp Engine/Renderer/PassCompiler.cpp)
 target_link_libraries(haniya_material_compiler PUBLIC haniya_renderer haniya_shaders)
 
 add_executable(BakeShaders Tools/BakeShaders.cpp)
@@ -15,7 +15,7 @@ add_custom_command(OUTPUT "${baked_data}"
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${baked_dir}"
   COMMAND BakeShaders "${baked_data}.tmp"
   COMMAND "${CMAKE_COMMAND}" -E rename "${baked_data}.tmp" "${baked_data}"
-  DEPENDS BakeShaders Engine/Renderer/Shaders.hpp Engine/Renderer/ShaderLayout.hpp Engine/Renderer/ShaderCommon.hpp Engine/Renderer/ShaderHooks.hpp Engine/Renderer/ShaderHookEntries.hpp Engine/Renderer/Materials.hpp
+  DEPENDS BakeShaders Engine/Renderer/Shaders.hpp Engine/Renderer/ShaderLayout.hpp Engine/Renderer/ShaderCommon.hpp Engine/Renderer/ShaderHooks.hpp Engine/Renderer/ShaderHookEntries.hpp Engine/Renderer/IblShaders.hpp Engine/Renderer/AtmosphereShaders.hpp Engine/Renderer/PassCompiler.hpp Engine/Renderer/Materials.hpp
   COMMENT "Baking built-in SPIR-V for the player" VERBATIM)
 add_custom_target(haniya_bake_shaders DEPENDS "${baked_data}")
 

@@ -12,7 +12,8 @@ struct LightData {
     float4 spot;    // xyz direction; w = cos(outer)
     float4 extra;   // x = cos(inner)
 };
-static const uint lightsOffset = 288;
+static const uint envOffset = 288;
+static const uint lightsOffset = 400;
 struct ViewData {
     float4 row0, row1, row2;  // world to view
     float4 lens;              // perspective: tan(fov/2) * aspect, tan(fov/2); orthographic: half extents
@@ -32,6 +33,8 @@ uint sliceOf(ViewData v, float distance) {
 
 constexpr const char* prelude = R"(
 [[vk::binding(0, 0)]] Texture2D textures[];
+[[vk::binding(0, 0)]] TextureCube cubeTextures[];
+[[vk::binding(0, 0)]] Texture2DArray arrayTextures[];
 [[vk::binding(1, 0)]] SamplerState samplers[];
 [[vk::binding(2, 0)]] ByteAddressBuffer buffers[];
 
@@ -82,8 +85,64 @@ struct FrameHeader {
     float4 ambient;
     uint lightCount, shadowLight, cascades, shadowSize;
     uint directionalCount, pad0, pad1, pad2;  // directional lights come first
-    // Three 80-byte cascade records follow this 48-byte header.
+    // Three 80-byte cascade records follow this 48-byte header, then 112-byte EnvGpu at offset 288.
 };
+struct EnvGpu {
+    uint4 iblSlots;     // irradiance, prefilter, brdfLut, sampler
+    float4 iblFog0;     // iblIntensity, prefilterMaxMip, fogEnabled, fogDensity
+    float4 fog1;        // fogStart, fogEnd, fogHeight, fogHeightFalloff
+    float4 fogColor;    // rgb, sunScatter
+    float4 fogSunDir;   // xyz toward sun, w = nearPlane
+    float4 fogSunColor; // rgb, w = farPlane
+    float4 cameraExtra; // x = isOrtho
+};
+
+EnvGpu _haniyaLoadEnv() {
+    return buffers[pc.frame].Load<EnvGpu>(envOffset);
+}
+
+float linearizeDepth(float d) {
+    EnvGpu e = _haniyaLoadEnv();
+    float n = e.fogSunDir.w;
+    float f = e.fogSunColor.w;
+    if (e.cameraExtra.x > 0.5)
+        return n + d * (f - n);
+    return (n * f) / max(f - d * (f - n), 1e-6);
+}
+
+float3 _haniyaIbl(float3 n, float3 v, float3 f0, float3 diffuseColor, float roughness, float occlusion) {
+    EnvGpu e = _haniyaLoadEnv();
+    float ndv = max(dot(n, v), 1e-4);
+    float3 r = reflect(-v, n);
+    float3 fRough = f0 + (max(float3(1.0 - roughness, 1.0 - roughness, 1.0 - roughness), f0) - f0) * pow(1.0 - ndv, 5.0);
+    float3 kd = (1.0 - fRough);
+    float3 irr = cubeTextures[NonUniformResourceIndex(e.iblSlots.x)].SampleLevel(
+        samplers[NonUniformResourceIndex(e.iblSlots.w)], n, 0.0).rgb;
+    float3 pref = cubeTextures[NonUniformResourceIndex(e.iblSlots.y)].SampleLevel(
+        samplers[NonUniformResourceIndex(e.iblSlots.w)], r, saturate(roughness) * e.iblFog0.y).rgb;
+    float2 brdf = textures[NonUniformResourceIndex(e.iblSlots.z)].SampleLevel(
+        samplers[NonUniformResourceIndex(e.iblSlots.w)], float2(ndv, saturate(roughness)), 0.0).rg;
+    float3 spec = pref * (f0 * brdf.x + brdf.y);
+    return (kd * diffuseColor * irr + spec) * e.iblFog0.x * occlusion;
+}
+
+float3 _haniyaApplyBuiltinFog(float3 color, float dist, float3 worldPos) {
+    EnvGpu e = _haniyaLoadEnv();
+    if (e.iblFog0.z < 0.5)
+        return color;
+    float startD = e.fog1.x;
+    if (dist <= startD)
+        return color;
+    float d = dist - startD;
+    float dens = e.iblFog0.w;
+    float distF = dens > 0.0 ? saturate(1.0 - exp(-d * dens)) : saturate(d / max(e.fog1.y - startD, 1e-4));
+    float heightF = exp(-max(0.0, worldPos.y - e.fog1.z) * max(e.fog1.w, 0.0));
+    float f = saturate(distF * heightF);
+    float3 viewDir = normalize(worldPos - pc.eye.xyz);
+    float sunAmt = pow(saturate(dot(viewDir, normalize(e.fogSunDir.xyz))), 8.0) * e.fogColor.w;
+    float3 fc = lerp(e.fogColor.rgb, e.fogSunColor.rgb, saturate(sunAmt));
+    return lerp(color, fc, f);
+}
 
 // What a material shades. albedo already holds base colour * tint * vertex colour * texture.
 struct Surface {
@@ -155,8 +214,13 @@ float3 standardLighting(Surface s) {
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), s.albedo.rgb, metallic);
     float3 diffuseColor = s.albedo.rgb * (1.0 - metallic);
     float nv = max(dot(n, v), 1e-4);
-    // Ambient light from a uniform surrounding: diffuse plus reflection at normal incidence.
-    float3 sum = header.ambient.rgb * (diffuseColor + f0) * s.occlusion;
+    // Ambient light from IBL cubemaps when enabled, or uniform surrounding ambient.
+    EnvGpu envGpu = _haniyaLoadEnv();
+    float3 sum;
+    if (envGpu.iblSlots.x != 0xffffffffu && envGpu.iblSlots.y != 0xffffffffu && envGpu.iblSlots.z != 0xffffffffu)
+        sum = _haniyaIbl(n, v, f0, diffuseColor, s.roughness, s.occlusion);
+    else
+        sum = header.ambient.rgb * (diffuseColor + f0) * s.occlusion;
     // Directional lights, then the point and spot lights of this pixel's cluster (or all of them).
     uint localFirst = header.directionalCount, localCount = header.lightCount - header.directionalCount;
     uint listAt = 0xffffffffu;
@@ -294,9 +358,13 @@ Surface surface(VertexOut i, bool front) {
 
 [shader("fragment")]
 float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
-    float4 c = shade(surface(i, front));
-    float3 rgb = max(c.rgb, float3(0.0, 0.0, 0.0));
-    if (pc.encode != 0)
+    Surface s = surface(i, front);
+    float4 c = shade(s);
+    float3 rgb = c.rgb;
+    if ((pc.encode & 2u) == 0u)
+        rgb = _haniyaApplyBuiltinFog(rgb, length(pc.eye.xyz - s.position), s.position);
+    rgb = max(rgb, float3(0.0, 0.0, 0.0));
+    if ((pc.encode & 1u) != 0u)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, c.a);
 }
@@ -311,7 +379,7 @@ float4 unlitMain(ShadowVertexOut i) : SV_Target {
     if (m.emissiveTexture != 0xffffffffu)
         em *= textures[NonUniformResourceIndex(m.emissiveTexture)].Sample(samplers[NonUniformResourceIndex(m.emissiveSampler)], i.uv).rgb;
     float3 rgb = max(c.rgb + em, float3(0.0, 0.0, 0.0));
-    if (pc.encode != 0)
+    if ((pc.encode & 1u) != 0u)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, c.a);
 }

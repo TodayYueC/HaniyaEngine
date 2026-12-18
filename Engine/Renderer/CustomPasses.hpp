@@ -1,0 +1,100 @@
+#pragma once
+// Declarative GraphicsPass / ComputePass / named RT execution and unified M2-C PassGraph builder.
+#include "Atmosphere.hpp"
+#include "Ibl.hpp"
+#include "PassGraph.hpp"
+#include "RendererInternal.hpp"
+
+#include <functional>
+#include <map>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace haniya::renderer::detail {
+
+struct CustomPassState {
+    gpu::Device* device = nullptr;
+    std::map<std::pair<std::string, std::uint64_t>, gpu::PipelineHandle> computePipes;
+    // Key: (name, generation, format, hasDepth, blend, cull, depthTest, depthWrite, isEffect)
+    using GfxKey = std::tuple<std::string, std::uint64_t, int, bool, int, int, bool, bool, bool>;
+    std::map<GfxKey, gpu::PipelineHandle> graphicsPipes;
+
+    explicit CustomPassState(gpu::Device& d) : device(&d) {}
+    ~CustomPassState();
+
+    Result<gpu::PipelineHandle> computePipeline(const Materials::Impl& materials, const std::string& name);
+    Result<gpu::PipelineHandle> graphicsPipeline(const Materials::Impl& materials, const RenderPassDesc& pass,
+                                                 gpu::Format colorFormat, bool hasDepth, bool& outIsRaw, bool& outIsEffect);
+};
+
+struct PackedPass {
+    gpu::BufferHandle extraBuf;
+    std::uint32_t extraSlot = noTexture;
+    gpu::BufferHandle rawMatBuf;
+    std::uint32_t rawMatSlot = noTexture;
+    std::uint32_t sceneColorSlot = noTexture;
+    std::uint32_t sceneDepthSlot = noTexture;
+    gpu::BufferHandle indirectBuf;
+    std::vector<std::pair<GraphTexture, GraphAccess>> texAccesses;
+    std::vector<std::pair<GraphBuffer, GraphAccess>> bufAccesses;
+    std::vector<gpu::SamplerHandle> samplersUsed;
+};
+
+struct PipelineRunContext {
+    const render::Frame& frame;
+    gpu::CommandList& list;
+    gpu::TextureHandle target;
+    gpu::TextureDesc targetDesc;
+    const Options& options;
+    Stats& stats;
+    const PackedMaterials& packed;
+    const std::vector<std::string>& effects;
+    std::uint32_t shadowLight = UINT32_MAX;
+    std::uint32_t frameBufSlot = noTexture;
+    gpu::BufferHandle skyParamsBuf;
+    const SkyParamsGpu& skyParams;
+    const std::string& activeSky;
+    std::uint32_t linearSamplerSlot = 0;
+    const Renderer::Impl::Work* mainView = nullptr;
+    bool hasCanvas = false;
+    bool hasIbl = false;
+    std::vector<GraphTexture> iblReads;
+    PassGraph* graph = nullptr;  // populated before IBL prepare so IBL and passes share one graph
+
+    std::function<Status(gpu::CommandList&, gpu::TextureHandle)> drawShadows;
+    std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle, gpu::Format, bool, bool, bool, std::uint32_t)> drawScene;
+    std::function<Status(gpu::CommandList&, std::size_t, gpu::TextureHandle, gpu::TextureHandle, gpu::Format, bool, std::uint32_t)> drawOffscreen;
+    std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle)> drawCanvas;
+};
+
+gpu::Format mapPixelFormat(render::PixelFormat f) noexcept;
+std::uint32_t mapTargetUsage(render::TextureUsage u, render::PixelFormat f) noexcept;
+Result<const GpuDevice::Impl::Object*> resolveResourceTex(Renderer::Impl& impl, const render::Frame& frame,
+                                                          const Options& options, render::TextureHandle h,
+                                                          std::string_view path);
+Result<const GpuDevice::Impl::Object*> resolveResourceBuf(Renderer::Impl& impl, const render::Frame& frame,
+                                                          const Options& options, render::BufferHandle h,
+                                                          std::string_view path);
+Result<std::pair<std::uint32_t, std::uint32_t>> offscreenPassExtent(
+    Renderer::Impl& impl, const render::Frame& frame, const Options& options,
+    const RenderPassDesc& pass, std::uint32_t mainW, std::uint32_t mainH);
+
+Result<PackedPass> packPassBindings(
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, gpu::CommandList& list,
+    const Options& options, const RenderPassDesc& pass, const Materials::Impl::Entry* entry,
+    const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor,
+    GraphTexture depthImage, bool isRaw, bool isEffect);
+
+Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, gpu::CommandList& list,
+    const Options& options, const RenderPassDesc& pass, const Materials::Impl::Entry& entry,
+    const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor,
+    GraphTexture depthImage, bool isRaw);
+
+Result<std::map<std::string, GraphTexture>> registerPipelineTargets(
+    PassGraph& graph, const RenderPipelineDesc& pipeline, std::uint32_t width, std::uint32_t height);
+
+Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, PipelineRunContext& ctx);
+
+}  // namespace haniya::renderer::detail

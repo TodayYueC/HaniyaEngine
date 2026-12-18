@@ -48,11 +48,34 @@ struct CascadeGpu {
     float rows[4][4];
     float info[4];
 };
+struct EnvGpu {
+    std::uint32_t iblSlots[4]{noTexture, noTexture, noTexture, 0};  // irradiance, prefilter, brdfLut, sampler
+    float iblFog0[4]{0, 0, 0, 0};     // iblIntensity, prefilterMaxMip, fogEnabled, fogDensity
+    float fog1[4]{25, 250, 0, 0.1f};  // fogStart, fogEnd, fogHeight, fogHeightFalloff
+    float fogColor[4]{0, 0, 0, 0};    // rgb, sunScatter
+    float fogSunDir[4]{0, 1, 0, 0.1f};    // xyz toward sun, w = nearPlane
+    float fogSunColor[4]{1, 1, 1, 1000};  // rgb, w = farPlane
+    float cameraExtra[4]{0, 0, 0, 0};     // x = isOrtho
+};
 struct Header {
     float ambient[4];  // xyz = ambient, w = time
     std::uint32_t lightCount, shadowLight, cascades, shadowSize;
     std::uint32_t directionalCount, pad[3];  // pad[0]=tick, pad[1]=width, pad[2]=height
     CascadeGpu cascade[cascadeCount];
+    EnvGpu env;
+};
+struct SkyParamsGpu {
+    float zenith[4];   // rgb, w = sunIntensity
+    float horizon[4];  // rgb, w = exposure
+    float ground[4];   // rgb, w = mode (0 Gradient, 1 RayleighMie)
+    float sunDir[4];   // xyz toward sun
+    float sunColor[4]; // rgb
+};
+struct PassConstants {
+    std::uint32_t extraBuffer, extraOffset, sceneColor, sceneDepth;
+    std::uint32_t sampler, width, height, frame;
+    float texelX, texelY, time, pad0;
+    std::uint32_t encode, pad1, pad2, pad3;
 };
 constexpr std::uint32_t clusterX = 16, clusterY = 9, clusterZ = 24, clusterLights = 32;
 constexpr std::uint32_t clustersPerView = clusterX * clusterY * clusterZ;
@@ -93,9 +116,17 @@ struct CullConstants {
 };
 constexpr std::uint32_t cullGroup = 256;
 static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128);
-static_assert(offsetof(Header, cascade) == 48 && sizeof(CascadeGpu) == 80);
-static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 288 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
-static_assert(sizeof(SkyConstants) == 96);
+static_assert(offsetof(Header, cascade) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112);
+static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 400 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
+static_assert(sizeof(SkyConstants) == 96 && sizeof(SkyParamsGpu) == 80 && sizeof(PassConstants) == 64);
+
+void writeUniform(std::byte* dst, const render::UniformValue& v) noexcept;
+gpu::Cull mapCull(render::CullMode c) noexcept;
+gpu::Blend mapBlend(render::BlendMode b) noexcept;
+
+struct IblState;
+struct AtmosphereState;
+struct CustomPassState;
 
 struct Rect {
     std::int32_t x = 0, y = 0;
@@ -147,6 +178,9 @@ struct Renderer::Impl {
     std::uint32_t samplerSlot = 0;
     std::unique_ptr<detail::TexturePool> poolStorage;
     detail::TexturePool& pool = *poolStorage;
+    std::unique_ptr<detail::IblState> ibl;
+    std::unique_ptr<detail::AtmosphereState> atm;
+    std::unique_ptr<detail::CustomPassState> customPasses;
 
     gpu::BufferHandle scene;
     std::uint32_t sceneSlot = 0, sceneCapacity = 0;
@@ -169,7 +203,8 @@ struct Renderer::Impl {
         }
     };
     struct Work {
-        bool canvas = false, shadow = false;
+        bool canvas = false, shadow = false, offscreen = false;
+        std::size_t offscreenIndex = 0;
         const render::ViewItem* view = nullptr;
         float aspect = 1;
         detail::Rect rect;
@@ -186,7 +221,7 @@ struct Renderer::Impl {
     };
     std::array<std::vector<Work>, 2> plans;
 
-    explicit Impl(gpu::Device& d) : device(&d), poolStorage(std::make_unique<detail::TexturePool>(d)) {}
+    explicit Impl(gpu::Device& d);
     ~Impl();
 
     Result<std::uint32_t> linearSampler();

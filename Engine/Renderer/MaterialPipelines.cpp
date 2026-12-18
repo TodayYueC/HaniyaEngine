@@ -7,7 +7,7 @@
 #include <unordered_map>
 
 namespace haniya::renderer {
-namespace {
+namespace detail {
 gpu::Cull mapCull(render::CullMode c) noexcept {
     switch (c) {
     case render::CullMode::Back: return gpu::Cull::Back;
@@ -29,10 +29,6 @@ gpu::Blend mapBlend(render::BlendMode b) noexcept {
     return gpu::Blend::Opaque;
 }
 
-std::uint64_t handleKey(std::uint32_t slot, std::uint32_t gen) noexcept {
-    return (std::uint64_t(gen) << 32) | slot;
-}
-
 void writeUniform(std::byte* dst, const render::UniformValue& v) noexcept {
     using U = render::UniformType;
     if (v.type == U::Mat3) {
@@ -42,6 +38,12 @@ void writeUniform(std::byte* dst, const render::UniformValue& v) noexcept {
         return;
     }
     std::memcpy(dst, v.words.data(), render::uniformSize(v.type));
+}
+}  // namespace detail
+
+namespace {
+std::uint64_t handleKey(std::uint32_t slot, std::uint32_t gen) noexcept {
+    return (std::uint64_t(gen) << 32) | slot;
 }
 }  // namespace
 
@@ -99,10 +101,10 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
         fogGen = materials->entries.at(activeFog).generation;
     }
 
-    const gpu::Cull cull = shadow ? (mat.cull ? mapCull(*mat.cull) : gpu::Cull::None) : mapCull(mat.effectiveCull());
+    const gpu::Cull cull = shadow ? (mat.cull ? detail::mapCull(*mat.cull) : gpu::Cull::None) : detail::mapCull(mat.effectiveCull());
     const gpu::Blend blend = (ids || shadow) ? gpu::Blend::Opaque
                            : (kind == detail::Kind::Blended || kind == detail::Kind::Canvas)
-                                 ? (mat.isBlended() ? mapBlend(mat.effectiveBlend()) : gpu::Blend::Alpha)
+                                 ? (mat.isBlended() ? detail::mapBlend(mat.effectiveBlend()) : gpu::Blend::Alpha)
                                  : gpu::Blend::Opaque;
     const bool depthTest = !canvas && (ids || shadow ? true : mat.depthTest);
     const bool depthWrite = !canvas && (shadow || ids ? true : mat.effectiveDepthWrite());
@@ -282,7 +284,7 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
                 if (uIt->second.type != u.type)
                     return Error{ErrorCode::InvalidValue, matPath + ".uniforms." + u.name,
                                  "uniform '" + u.name + "' type does not match shader '" + m.shader + "'"};
-                writeUniform(out.extraBytes.data() + baseOff + u.offset, uIt->second);
+                detail::writeUniform(out.extraBytes.data() + baseOff + u.offset, uIt->second);
             }
             for (std::size_t k = 0; k < entry.textures.size(); ++k) {
                 const auto& tName = entry.textures[k];

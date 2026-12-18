@@ -56,6 +56,8 @@ int main(int argc, char** argv) try {
     writeModule(out, "standard.shader", shaders->entries.at("").shader);
     writeModule(out, "impl->cull", shaders->cull);
     writeModule(out, "impl->clusters", shaders->clusters);
+    writeModule(out, "impl->ibl", shaders->ibl);
+    writeModule(out, "impl->atmosphere", shaders->atmosphere);
     if (!name.empty()) {
         out << "{ auto& custom = impl->entries[\"" << name << "\"]; custom.generation = ++impl->generation;\n";
         writeModule(out, "custom.shader", shaders->entries.at(name).shader);

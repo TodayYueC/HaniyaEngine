@@ -1,0 +1,54 @@
+#pragma once
+// Default procedural sky, bloom pyramid, tone mapping (AgX/ACESFilmic/Neutral/None), and 1D/3D LUT grading.
+#include "PassGraph.hpp"
+#include "RendererInternal.hpp"
+
+#include <cstdint>
+#include <map>
+#include <utility>
+
+namespace haniya::renderer::detail {
+
+struct ResolvedLut {
+    gpu::TextureHandle texture;
+    std::uint32_t slot = noTexture;
+    std::uint32_t size = 0;   // 0 = 1D, >= 2 = 3D strip N
+    std::uint32_t width = 0;
+};
+
+struct AtmosphereState {
+    gpu::Device* device = nullptr;
+    std::map<int, gpu::PipelineHandle> skyPipes;
+    std::map<int, gpu::PipelineHandle> bloomDownPipes;
+    std::map<int, gpu::PipelineHandle> bloomUpPipes;
+    std::map<int, gpu::PipelineHandle> tonemapPipes;
+
+    explicit AtmosphereState(gpu::Device& d) : device(&d) {}
+    ~AtmosphereState();
+
+    static Status validate(const Atmosphere& atm);
+    static SkyParamsGpu resolveSkyParams(const Atmosphere& atm, const render::Frame& frame);
+    static Result<ResolvedLut> resolveLut(gpu::Device& dev, GpuDevice::Impl& objects, render::DeviceCache& cache,
+                                          const render::Frame& frame, const Options& options);
+
+    Result<gpu::PipelineHandle> getPipe(std::map<int, gpu::PipelineHandle>& table, Materials::Impl& materials,
+                                        const char* fragName, gpu::Format format, bool withDepth);
+    Status drawDefaultSky(gpu::CommandList& list, Materials::Impl& materials, gpu::Format format,
+                          const render::ViewItem& view, float aspect, std::uint32_t skyParamsSlot,
+                          bool encode, Stats& stats);
+    // Adds bloom pyramid (when enabled & intensity > 0) and tonemap pass writing `dstImage`.
+    Result<std::string> addPostPasses(PassGraph& graph, Materials::Impl& materials,
+                                      std::uint32_t width, std::uint32_t height,
+                                      GraphTexture srcColor, GraphTexture dstImage, gpu::Format dstFormat,
+                                      bool encodeDst, std::uint32_t linearSamplerSlot,
+                                      const Atmosphere& atm, const ResolvedLut& lut,
+                                      const std::vector<std::string>& afterPasses, Stats& stats);
+    // Simple blit pass (ToneMap::None, exposure 1, no bloom/lut) when an AfterPost pass needs to copy to finalImage.
+    Status addBlitPass(PassGraph& graph, Materials::Impl& materials,
+                       std::uint32_t width, std::uint32_t height,
+                       GraphTexture srcColor, GraphTexture dstImage, gpu::Format dstFormat,
+                       bool encodeDst, std::uint32_t linearSamplerSlot,
+                       const std::vector<std::string>& afterPasses, Stats& stats);
+};
+
+}  // namespace haniya::renderer::detail

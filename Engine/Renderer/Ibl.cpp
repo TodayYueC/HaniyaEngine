@@ -1,0 +1,279 @@
+#include "Ibl.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+
+namespace haniya::renderer::detail {
+namespace {
+
+struct IblPush {
+    std::uint32_t dst[6]{};
+    std::uint32_t src = 0, sampler = 0, size = 0;
+    float roughness = 0.0f;
+    std::uint32_t pad0 = 0, pad1 = 0;
+};
+struct SkyCubePush {
+    float eye[4]{0, 0, 0, 0};
+    std::uint32_t dst[6]{};
+    std::uint32_t size = 0, frame = 0;
+};
+static_assert(sizeof(IblPush) == 48 && sizeof(SkyCubePush) == 48);
+
+std::uint32_t canonBits(float f) noexcept {
+    if (f == 0.0f) f = 0.0f;
+    return std::bit_cast<std::uint32_t>(f);
+}
+
+bool isPow2InRange(std::uint32_t v, std::uint32_t lo, std::uint32_t hi) noexcept {
+    return v >= lo && v <= hi && std::has_single_bit(v);
+}
+
+}  // namespace
+
+IblState::~IblState() {
+    if (!device) return;
+    for (auto t : {envCube, irradianceCube, prefilterCube, brdfLut})
+        if (t) device->destroy(t);
+    if (iblSampler) device->destroy(iblSampler);
+    for (auto p : {envSkyPipe, irrPipe, prefPipe, brdfPipe})
+        if (p) device->destroy(p);
+    for (auto& [k, p] : customSkyPipes)
+        device->destroy(p);
+}
+
+Result<std::vector<GraphTexture>> IblState::prepare(
+    PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials,
+    const Atmosphere& atm, const SkyParamsGpu& skyParams, gpu::BufferHandle skyParamsBuf,
+    const std::string& activeSky, const render::Vec3& ambient, std::uint32_t frameBufSlot,
+    EnvGpu& envOut, Stats& stats) {
+    if (!atm.ibl.enabled || !(atm.ibl.intensity > 0.0f))
+        return std::vector<GraphTexture>{};
+    if (!std::isfinite(atm.ibl.intensity))
+        return Error{ErrorCode::InvalidValue, "atmosphere.ibl.intensity", "IBL intensity must be finite"};
+    if (!isPow2InRange(atm.ibl.envSize, 16, 1024))
+        return Error{ErrorCode::OutOfRange, "atmosphere.ibl.envSize", "envSize must be a power of 2 in 16..1024"};
+    if (!isPow2InRange(atm.ibl.irradianceSize, 8, 256))
+        return Error{ErrorCode::OutOfRange, "atmosphere.ibl.irradianceSize", "irradianceSize must be a power of 2 in 8..256"};
+    if (!isPow2InRange(atm.ibl.prefilterSize, 16, 1024))
+        return Error{ErrorCode::OutOfRange, "atmosphere.ibl.prefilterSize", "prefilterSize must be a power of 2 in 16..1024"};
+
+    const bool useCustomSky = !activeSky.empty() && materials.skyCubeCompiler != nullptr;
+    if (!useCustomSky && atm.sky.mode == SkyMode::None)
+        return std::vector<GraphTexture>{};
+
+    if (!iblSampler) {
+        HANIYA_TRY(s, device->createSampler({gpu::Filter::Linear, gpu::Filter::Linear, gpu::AddressMode::Clamp, 1.0f, "ibl sampler"}));
+        iblSampler = s;
+        HANIYA_TRY(slot, device->bindless(iblSampler));
+        iblSamplerSlot = slot;
+    }
+    list.use(iblSampler);
+
+    auto ensurePipe = [&](gpu::PipelineHandle& dst, const char* entryName, std::uint32_t pcBytes) -> Status {
+        if (dst) return {};
+        const auto* e = materials.ibl.find(entryName);
+        if (!e) return Error{ErrorCode::MissingInput, std::string("shader.ibl.") + entryName, "missing IBL shader entry"};
+        HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{e->spirv, e->name}, pcBytes, std::string("ibl ") + entryName}));
+        dst = p;
+        return {};
+    };
+    if (auto e = ensurePipe(envSkyPipe, "envSkyMain", sizeof(IblPush))) return *e;
+    if (auto e = ensurePipe(irrPipe, "irradianceMain", sizeof(IblPush))) return *e;
+    if (auto e = ensurePipe(prefPipe, "prefilterMain", sizeof(IblPush))) return *e;
+    if (auto e = ensurePipe(brdfPipe, "brdfLutMain", sizeof(IblPush))) return *e;
+
+    gpu::PipelineHandle customSkyPipe{};
+    std::uint64_t skyGen = 0;
+    if (useCustomSky) {
+        skyGen = materials.entries.at(activeSky).generation;
+        const auto pkey = std::pair{activeSky, skyGen};
+        if (auto it = customSkyPipes.find(pkey); it != customSkyPipes.end()) {
+            customSkyPipe = it->second;
+        } else {
+            for (auto pit = customSkyPipes.begin(); pit != customSkyPipes.end();) {
+                if (pit->first.first == activeSky && pit->first.second != skyGen) {
+                    device->destroy(pit->second);
+                    pit = customSkyPipes.erase(pit);
+                } else {
+                    ++pit;
+                }
+            }
+            HANIYA_TRY(compiled, materials.skyCubeCompiler(activeSky));
+            const auto* entry = compiled->find("envCustomSkyMain");
+            if (!entry) return Error{ErrorCode::MissingInput, "shader." + activeSky, "missing envCustomSkyMain"};
+            HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{entry->spirv, entry->name}, sizeof(SkyCubePush), "ibl sky " + activeSky}));
+            customSkyPipes.emplace(pkey, p);
+            customSkyPipe = p;
+        }
+    }
+
+    if (pendingBuild) {
+        const auto state = pendingBuild->load(std::memory_order_acquire);
+        if (state == gpu::SubmissionState::Submitted) {
+            pendingBuild.reset();
+        } else if (state == gpu::SubmissionState::Abandoned || pendingBuild != list.submissionState()) {
+            hasKey = false;
+            brdfReady = false;
+            pendingBuild.reset();
+        }
+    }
+
+    IblKey nextKey;
+    nextKey.customSky = useCustomSky;
+    nextKey.skyShaderName = useCustomSky ? activeSky : std::string{};
+    nextKey.skyShaderGen = skyGen;
+    nextKey.mode = atm.sky.mode;
+    for (int i = 0; i < 3; ++i) {
+        nextKey.zenith[i] = canonBits(skyParams.zenith[i]);
+        nextKey.horizon[i] = canonBits(skyParams.horizon[i]);
+        nextKey.ground[i] = canonBits(skyParams.ground[i]);
+        nextKey.sunDir[i] = canonBits(skyParams.sunDir[i]);
+        nextKey.sunColor[i] = canonBits(skyParams.sunColor[i]);
+        nextKey.ambient[i] = useCustomSky ? canonBits((&ambient.x)[i]) : 0u;
+    }
+    nextKey.sunIntensity = canonBits(skyParams.zenith[3]);
+    nextKey.skyExposure = canonBits(skyParams.horizon[3]);
+    nextKey.envSize = atm.ibl.envSize;
+    nextKey.irradianceSize = atm.ibl.irradianceSize;
+    nextKey.prefilterSize = atm.ibl.prefilterSize;
+    nextKey.version = atm.ibl.version;
+
+    if (!brdfLut) {
+        HANIYA_TRY(t, device->createTexture({128, 128, gpu::Format::RGBA16Float, gpu::Sampled | gpu::StorageImage, "ibl brdf lut"}));
+        brdfLut = t;
+        brdfReady = false;
+    }
+    const std::uint32_t wantMips = std::min(5u, static_cast<std::uint32_t>(std::bit_width(atm.ibl.prefilterSize)));
+    auto recreateCube = [&](gpu::TextureHandle& h, std::uint32_t& curSize, std::uint32_t wantSize, std::uint32_t mips, const char* label) -> Status {
+        if (h && curSize == wantSize) return {};
+        if (h) device->destroy(h);
+        h = {};
+        gpu::TextureDesc d{wantSize, wantSize, gpu::Format::RGBA16Float, gpu::Sampled | gpu::StorageImage, label, mips, gpu::TextureDimension::Cube, 6};
+        HANIYA_TRY(created, device->createTexture(d));
+        h = created;
+        curSize = wantSize;
+        hasKey = false;
+        return {};
+    };
+    if (auto e = recreateCube(envCube, envSize, atm.ibl.envSize, 1, "ibl env")) return *e;
+    if (auto e = recreateCube(irradianceCube, irrSize, atm.ibl.irradianceSize, 1, "ibl irradiance")) return *e;
+    if (auto e = recreateCube(prefilterCube, prefSize, atm.ibl.prefilterSize, wantMips, "ibl prefilter")) return *e;
+    prefMips = wantMips;
+
+    HANIYA_TRY(irrSlot, device->bindless(irradianceCube));
+    HANIYA_TRY(prefSlot, device->bindless(prefilterCube));
+    HANIYA_TRY(brdfSlot, device->bindless(brdfLut));
+    HANIYA_TRY(envSlot, device->bindless(envCube));
+    envOut.iblSlots[0] = irrSlot;
+    envOut.iblSlots[1] = prefSlot;
+    envOut.iblSlots[2] = brdfSlot;
+    envOut.iblSlots[3] = iblSamplerSlot;
+    envOut.iblFog0[0] = atm.ibl.intensity;
+    envOut.iblFog0[1] = prefMips > 1 ? static_cast<float>(prefMips - 1) : 0.0f;
+
+    const GraphTexture gIrr = graph.importTexture(irradianceCube, "ibl.irradiance");
+    const GraphTexture gPref = graph.importTexture(prefilterCube, "ibl.prefilter");
+    const GraphTexture gBrdf = graph.importTexture(brdfLut, "ibl.brdfLut");
+    const std::vector<GraphTexture> sceneReads{gIrr, gPref, gBrdf};
+
+    const bool needRebuild = !hasKey || key != nextKey || !brdfReady;
+    if (!needRebuild)
+        return sceneReads;
+
+    // Pre-allocate all storage bindless slots before recording.
+    std::array<std::uint32_t, 6> envStorage{}, irrStorage{};
+    std::vector<std::array<std::uint32_t, 6>> prefStorage(prefMips);
+    for (std::uint32_t f = 0; f < 6; ++f) {
+        HANIYA_TRY(es, device->storageBindless(envCube, 0, f));
+        HANIYA_TRY(is, device->storageBindless(irradianceCube, 0, f));
+        envStorage[f] = es;
+        irrStorage[f] = is;
+        for (std::uint32_t m = 0; m < prefMips; ++m) {
+            HANIYA_TRY(ps, device->storageBindless(prefilterCube, m, f));
+            prefStorage[m][f] = ps;
+        }
+    }
+    HANIYA_TRY(brdfStorage, device->storageBindless(brdfLut, 0, 0));
+    std::uint32_t skyParamsSlot = 0;
+    if (!useCustomSky) {
+        HANIYA_TRY(sp, device->bindless(skyParamsBuf));
+        skyParamsSlot = sp;
+    }
+
+    const bool doBrdf = !brdfReady;
+    stats.iblRebuilds = 1;
+    key = nextKey;
+    hasKey = true;
+    brdfReady = true;
+    pendingBuild = list.submissionState();
+
+    PassNode node;
+    node.name = "ibl";
+    node.isGraphics = false;
+    node.hasSideEffects = true;
+    node.textures = {{gIrr, GraphAccess::StorageWrite}, {gPref, GraphAccess::StorageWrite}};
+    if (doBrdf) node.textures.push_back({gBrdf, GraphAccess::StorageWrite});
+    node.run = [this, doBrdf, useCustomSky, customSkyPipe, envSlot, skyParamsSlot, frameBufSlot,
+                envStorage, irrStorage, prefStorage = std::move(prefStorage), brdfStorage, &stats](gpu::CommandList& l) -> Status {
+        if (doBrdf) {
+            l.setPipeline(brdfPipe);
+            IblPush pc{};
+            pc.dst[0] = brdfStorage;
+            pc.size = 128;
+            l.pushConstants(std::as_bytes(std::span(&pc, 1)));
+            l.dispatch(16, 16, 1);
+            ++stats.dispatches;
+        }
+        l.useStorage(envCube);
+        if (useCustomSky) {
+            l.setPipeline(customSkyPipe);
+            SkyCubePush pc{};
+            for (int f = 0; f < 6; ++f) pc.dst[f] = envStorage[f];
+            pc.size = envSize;
+            pc.frame = frameBufSlot;
+            l.pushConstants(std::as_bytes(std::span(&pc, 1)));
+        } else {
+            l.setPipeline(envSkyPipe);
+            IblPush pc{};
+            for (int f = 0; f < 6; ++f) pc.dst[f] = envStorage[f];
+            pc.src = skyParamsSlot;
+            pc.size = envSize;
+            l.pushConstants(std::as_bytes(std::span(&pc, 1)));
+        }
+        l.dispatch((envSize + 7) / 8, (envSize + 7) / 8, 6);
+        ++stats.dispatches;
+        l.use(envCube);  // GENERAL -> SHADER_READ_ONLY_OPTIMAL
+
+        l.setPipeline(irrPipe);
+        {
+            IblPush pc{};
+            for (int f = 0; f < 6; ++f) pc.dst[f] = irrStorage[f];
+            pc.src = envSlot;
+            pc.sampler = iblSamplerSlot;
+            pc.size = irrSize;
+            l.pushConstants(std::as_bytes(std::span(&pc, 1)));
+            l.dispatch((irrSize + 7) / 8, (irrSize + 7) / 8, 6);
+            ++stats.dispatches;
+        }
+        l.setPipeline(prefPipe);
+        for (std::uint32_t m = 0; m < prefMips; ++m) {
+            const std::uint32_t mSize = std::max(1u, prefSize >> m);
+            IblPush pc{};
+            for (int f = 0; f < 6; ++f) pc.dst[f] = prefStorage[m][f];
+            pc.src = envSlot;
+            pc.sampler = iblSamplerSlot;
+            pc.size = mSize;
+            pc.roughness = prefMips > 1 ? static_cast<float>(m) / static_cast<float>(prefMips - 1) : 0.0f;
+            l.pushConstants(std::as_bytes(std::span(&pc, 1)));
+            l.dispatch((mSize + 7) / 8, (mSize + 7) / 8, 6);
+            ++stats.dispatches;
+        }
+        return {};
+    };
+    graph.addPass(std::move(node));
+    return sceneReads;
+}
+
+}  // namespace haniya::renderer::detail
