@@ -1,5 +1,6 @@
 #include "DeviceObjects.hpp"
 #include "Materials.hpp"
+#include "ShaderCommon.hpp"
 #include "ShaderHookEntries.hpp"
 #include "ShaderHooks.hpp"
 #include "ShaderLayout.hpp"
@@ -195,6 +196,8 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
                              hasHook(s.hooks, ShaderHook::Light) || hasHook(s.hooks, ShaderHook::Fog);
         if (hasSky && hasGeom)
             return Error{ErrorCode::InvalidValue, path, "sky hook cannot be combined with geometry hooks"};
+        if (hasSky && (!s.uniforms.empty() || !s.textures.empty() || !s.buffers.empty() || !s.attributes.empty()))
+            return Error{ErrorCode::InvalidValue, path, "sky hook does not support uniforms, textures, buffers, or attributes"};
     }
     std::set<std::string> names;
     auto checkUnique = [&](const std::string& n, const char* kind) -> Status {
@@ -227,14 +230,15 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
     std::string text;
     std::vector<gpu::EntryPoint> points;
     if (isSky) {
-        text = std::string(detail::lightTypes) + detail::skyPrelude;
+        text = std::string(detail::lightTypes) + detail::skyPrelude + detail::envContextHelpers;
         text += "#line 1 \"" + file + "\"\n";
         text += source.code;
         text += "\n#line 1 \"sky-entries\"\n";
         text += detail::skyEntries;
         points = {{"skyVertex", gpu::Stage::Vertex}, {"skyFragment", gpu::Stage::Fragment}};
     } else {
-        text = std::string(detail::lightTypes) + detail::prelude + detail::shaderLayout + detail::hookPrelude;
+        text = std::string(detail::lightTypes) + detail::prelude + detail::shaderLayout +
+               detail::vertexPullHelpers + detail::envContextHelpers + detail::hookPrelude;
         text += emitBindingCode(source, plan);
         text += "#line 1 \"" + file + "\"\n";
         text += source.code;
@@ -252,6 +256,7 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
             if (hasHook(source.hooks, ShaderHook::Surface)) text += "#define _HANIYA_HAS_SURFACE 1\n";
             if (hasHook(source.hooks, ShaderHook::Light)) text += "#define _HANIYA_HAS_LIGHT 1\n";
             if (hasHook(source.hooks, ShaderHook::Fog) || !extraFogCode.empty()) text += "#define _HANIYA_HAS_FOG 1\n";
+            text += detail::sharedEntryHelpers;
             text += detail::hookEntries;
             if (hasHook(source.hooks, ShaderHook::Vertex)) {
                 points = {
@@ -294,7 +299,7 @@ Status Materials::Impl::build(const std::string& name, std::string_view code, co
     if (!compiler)
         return Error{ErrorCode::InvalidValue, "shader." + name, "baked materials cannot compile source"};
     std::string text = effect ? std::string(detail::effectPrelude)
-                              : std::string(detail::lightTypes) + detail::prelude + detail::shaderLayout;
+                              : std::string(detail::lightTypes) + detail::prelude + detail::shaderLayout + detail::vertexPullHelpers;
     static constexpr char lanes[] = "xyzw";
     for (std::size_t i = 0; i < params.size(); ++i)
         text += "#define " + params[i] + " s.material." + lanes[i] + "\n";
@@ -304,7 +309,12 @@ Status Materials::Impl::build(const std::string& name, std::string_view code, co
     text += effect ? "\n#line 1 \"effect-entries\"\n" : "\n#line 1 \"material-entries\"\n";
     for (const auto& p : params)
         text += "#undef " + p + "\n";
-    text += effect ? detail::effectEntries : detail::entries;
+    if (effect)
+        text += detail::effectEntries;
+    else {
+        text += detail::sharedEntryHelpers;
+        text += detail::entries;
+    }
     auto points = detail::materialPoints;
     if (effect)
         points = {{"effectVertex", gpu::Stage::Vertex}, {"effectFragment", gpu::Stage::Fragment}};

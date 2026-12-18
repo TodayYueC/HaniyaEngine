@@ -15,7 +15,7 @@ add_custom_command(OUTPUT "${baked_data}"
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${baked_dir}"
   COMMAND BakeShaders "${baked_data}.tmp"
   COMMAND "${CMAKE_COMMAND}" -E rename "${baked_data}.tmp" "${baked_data}"
-  DEPENDS BakeShaders Engine/Renderer/Shaders.hpp Engine/Renderer/ShaderLayout.hpp Engine/Renderer/ShaderHooks.hpp Engine/Renderer/ShaderHookEntries.hpp Engine/Renderer/Materials.hpp
+  DEPENDS BakeShaders Engine/Renderer/Shaders.hpp Engine/Renderer/ShaderLayout.hpp Engine/Renderer/ShaderCommon.hpp Engine/Renderer/ShaderHooks.hpp Engine/Renderer/ShaderHookEntries.hpp Engine/Renderer/Materials.hpp
   COMMENT "Baking built-in SPIR-V for the player" VERBATIM)
 add_custom_target(haniya_bake_shaders DEPENDS "${baked_data}")
 

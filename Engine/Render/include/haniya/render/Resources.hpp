@@ -174,7 +174,12 @@ struct TextureData {
     TextureDimension dimension = TextureDimension::Tex2D;
     std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, 1..2048 for Tex2DArray.
     TextureUsage usage = TextureUsage::Sampled;
-    std::size_t bytes() const { return pixels.size() + mipPixels.size(); }
+    std::size_t bytes() const noexcept {
+        const std::size_t base = pixels.empty()
+            ? static_cast<std::size_t>(std::uint64_t(width) * height * layers * bytesPerTexel(format))
+            : pixels.size();
+        return base + mipPixels.size();
+    }
 };
 std::size_t mipBytes(std::uint32_t width, std::uint32_t height);
 

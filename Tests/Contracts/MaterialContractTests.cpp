@@ -122,6 +122,15 @@ void runMaterialRejectionTests(Device& dev, rr::Materials& materials) {
         mixSky.hooks = rr::ShaderHook::Sky | rr::ShaderHook::Surface;
         mixSky.code = "";
         CHECK(materials.compile(mixSky).has_value());
+
+        rr::ShaderSource skyBind;
+        skyBind.name = "m2b_sky_bind";
+        skyBind.mode = rr::ShaderMode::Hooks;
+        skyBind.hooks = rr::ShaderHook::Sky;
+        skyBind.uniforms = {{"tint", r::UniformType::Vec3}};
+        skyBind.code = "float3 sky(float3 d, EnvContext e) { return float3(0, 0, 0); }\n";
+        auto esb = materials.compile(skyBind);
+        CHECK(esb && esb->code == ErrorCode::InvalidValue);
     }
 
     // 4. Renderer packMaterials fail-fast: missing uniform, type mismatch, missing texture/buffer, non-Storage buffer.

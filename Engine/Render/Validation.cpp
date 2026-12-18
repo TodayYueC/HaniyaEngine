@@ -121,7 +121,7 @@ std::size_t uniformSize(UniformType type) noexcept {
     case UniformType::Vec4:
     case UniformType::IVec4:
     case UniformType::UVec4: return 16;
-    case UniformType::Mat3: return 48;  // 3 padded vec4 columns (std430)
+    case UniformType::Mat3: return 48;  // 3 padded vec4 rows (row-major, std430)
     case UniformType::Mat4: return 64;
     }
     return 0;

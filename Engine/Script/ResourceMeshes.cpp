@@ -347,50 +347,38 @@ JSValue jsUpdateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     if (auto* err = std::get_if<Error>(&mh)) return throwError(ctx, *err);
     const auto handle = std::get<render::MeshHandle>(mh);
 
-    JSValue vProp = JS_GetPropertyStr(ctx, argv[1], "vertices");
-    if (!JS_IsUndefined(vProp)) {
-        if (!JS_IsObject(vProp)) {
-            JS_FreeValue(ctx, vProp);
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "updateMesh.vertices", "expected { offset, data, stream? }"});
+    auto parsePatch = [&](const char* key, bool allowStream, bool& present, std::uint32_t& offset,
+                          std::uint32_t& stream, std::vector<std::uint8_t>& bytes) -> Status {
+        const std::string base = std::string("updateMesh.") + key;
+        JSValue prop = JS_GetPropertyStr(ctx, argv[1], key);
+        if (JS_IsUndefined(prop)) { JS_FreeValue(ctx, prop); return {}; }
+        if (!JS_IsObject(prop)) {
+            JS_FreeValue(ctx, prop);
+            return Error{ErrorCode::InvalidValue, base,
+                         allowStream ? "expected { offset, data, stream? }" : "expected { offset, data }"};
         }
-        std::uint32_t offset = 0, stream = 0;
-        if (auto e = jsOptUint32(ctx, vProp, "offset", offset, "updateMesh.vertices.offset")) {
-            JS_FreeValue(ctx, vProp); return throwError(ctx, *e);
-        }
-        if (auto e = jsOptUint32(ctx, vProp, "stream", stream, "updateMesh.vertices.stream")) {
-            JS_FreeValue(ctx, vProp); return throwError(ctx, *e);
-        }
-        JSValue dataProp = JS_GetPropertyStr(ctx, vProp, "data");
-        std::vector<std::uint8_t> bytes;
-        const bool ok = jsReadByteView(ctx, dataProp, bytes);
+        Status e = jsOptUint32(ctx, prop, "offset", offset, base + ".offset");
+        if (!e && allowStream) e = jsOptUint32(ctx, prop, "stream", stream, base + ".stream");
+        JSValue dataProp = JS_GetPropertyStr(ctx, prop, "data");
+        if (!e && !jsReadByteView(ctx, dataProp, bytes))
+            e = Error{ErrorCode::InvalidValue, base + ".data", "expected TypedArray/ArrayBufferView"};
         JS_FreeValue(ctx, dataProp);
-        JS_FreeValue(ctx, vProp);
-        if (!ok) return throwError(ctx, Error{ErrorCode::InvalidValue, "updateMesh.vertices.data", "expected TypedArray/ArrayBufferView"});
-        if (auto err = tx->updateVertices(handle, offset, std::as_bytes(std::span(bytes)), stream)) return throwError(ctx, *err);
-    } else {
-        JS_FreeValue(ctx, vProp);
-    }
-
-    JSValue iProp = JS_GetPropertyStr(ctx, argv[1], "indices");
-    if (!JS_IsUndefined(iProp)) {
-        if (!JS_IsObject(iProp)) {
-            JS_FreeValue(ctx, iProp);
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "updateMesh.indices", "expected { offset, data }"});
-        }
-        std::uint32_t offset = 0;
-        if (auto e = jsOptUint32(ctx, iProp, "offset", offset, "updateMesh.indices.offset")) {
-            JS_FreeValue(ctx, iProp); return throwError(ctx, *e);
-        }
-        JSValue dataProp = JS_GetPropertyStr(ctx, iProp, "data");
-        std::vector<std::uint8_t> bytes;
-        const bool ok = jsReadByteView(ctx, dataProp, bytes);
-        JS_FreeValue(ctx, dataProp);
-        JS_FreeValue(ctx, iProp);
-        if (!ok) return throwError(ctx, Error{ErrorCode::InvalidValue, "updateMesh.indices.data", "expected Uint32Array/ArrayBufferView"});
-        if (auto err = tx->updateIndices(handle, offset, std::as_bytes(std::span(bytes)))) return throwError(ctx, *err);
-    } else {
-        JS_FreeValue(ctx, iProp);
-    }
+        JS_FreeValue(ctx, prop);
+        if (e) return e;
+        present = true;
+        return {};
+    };
+    bool hasVerts = false, hasIdx = false;
+    std::uint32_t vOff = 0, vStream = 0, iOff = 0, unusedStream = 0;
+    std::vector<std::uint8_t> vBytes, iBytes;
+    if (auto e = parsePatch("vertices", true, hasVerts, vOff, vStream, vBytes)) return throwError(ctx, *e);
+    if (auto e = parsePatch("indices", false, hasIdx, iOff, unusedStream, iBytes)) return throwError(ctx, *e);
+    if (hasVerts)
+        if (auto err = tx->updateVertices(handle, vOff, std::as_bytes(std::span(vBytes)), vStream))
+            return throwError(ctx, *err);
+    if (hasIdx)
+        if (auto err = tx->updateIndices(handle, iOff, std::as_bytes(std::span(iBytes))))
+            return throwError(ctx, *err);
     return JS_UNDEFINED;
 }
 

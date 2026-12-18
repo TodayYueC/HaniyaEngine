@@ -18,6 +18,7 @@ using namespace gputest;
 
 void testRawEscapeHatchAndRollback(Device& dev, rr::Materials& materials);
 void runMaterialRejectionTests(Device& dev, rr::Materials& materials);
+void runShaderDataDecodeTest(Device& dev, rr::Materials& materials);
 
 namespace m2btest {
 r::MeshData makeQuad(float half, float z = 0.0f) {
@@ -377,6 +378,7 @@ int main(int argc, char** argv) try {
             testHooksPbrSkyFog(*dev, *materials);
             testRawEscapeHatchAndRollback(*dev, *materials);
             runMaterialRejectionTests(*dev, *materials);
+            runShaderDataDecodeTest(*dev, *materials);
             ok(dev->waitIdle());
         }
         ++tested;

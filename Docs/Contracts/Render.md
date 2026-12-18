@@ -15,7 +15,7 @@
 
 `Resources::rangeBounds(handle)` 为每个已提交网格版本缓存按索引范围计算的局部包围盒，顺序与子网格一致。没有子网格时只返回一个。未被索引引用的顶点不参与。缓存计入网格字节预算，提交替换前仍读取旧版本。替换或释放后原视图失效，旧 Frame 内的世界包围盒不变。
 
-**纹理**。`TextureData` 支持 8 种 `PixelFormat`（`RGBA8`、`R8`、`RG8`、`RGBA16F`、`RGBA32F`、`R16F`、`R32F`、`D32F`）、3 种 `TextureDimension`（`Tex2D`、`Cube` 须 6 层正方形、`Tex2DArray` 1..2048 层）及 `TextureUsage` 位掩码（`Sampled`、`RenderTarget`、`Storage`、`TransferSrc`、`TransferDst`），可设 `srgb`、过滤与环绕方式。宽高为 1–16384；浮点与深度格式拒绝 `srgb = true`；仅作 `RenderTarget`/`Storage`/`D32F` 时允许 `pixels` 为空按 GPU 分配（`D32F` 禁止传入 CPU 像素且禁止 `Storage`）。
+**纹理**。`TextureData` 支持 8 种 `PixelFormat`（`RGBA8`、`R8`、`RG8`、`RGBA16F`、`RGBA32F`、`R16F`、`R32F`、`D32F`）、3 种 `TextureDimension`（`Tex2D`、`Cube` 须 6 层正方形、`Tex2DArray` 1..2048 层）及 `TextureUsage` 位掩码（`Sampled`、`RenderTarget`、`Storage`、`TransferSrc`、`TransferDst`），可设 `srgb`、过滤与环绕方式。宽高为 1–16384；`supportsSrgb` / `expandsR8` 统一约束仅允许不含 `Storage` 的 `RGBA8` 与 2D 非空纯采样 `R8` 开启 `srgb = true`（`RG8`、浮点/深度、非展开 `R8` 与 `RGBA8 + Storage` 均拒绝 `srgb = true`，TS 侧未显式传 `srgb` 时默认设为 `false`）；仅作 `RenderTarget`/`Storage`/`D32F` 时允许 `pixels` 为空按 GPU 分配（`D32F` 禁止传入 CPU 像素且禁止 `Storage`），空 `pixels` 时 `TextureData::bytes()` 按逻辑 GPU 大小 `width × height × layers × bytesPerTexel(format) + mipPixels.size()` 计入预算。
 
 **通用 GPU 缓冲**。`BufferData` 携带 `size`（`> 0`）、`BufferUsage` 位掩码（`Uniform`/`Storage`/`Indirect`/`Vertex`/`Index`/`TransferSrc`/`TransferDst`）与可选初始 `data`（非空时须等于 `size`），由 `BufferHandle` 管理生命周期。
 

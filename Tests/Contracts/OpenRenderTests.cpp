@@ -286,6 +286,23 @@ void testTexturesBuffersAndInPlaceReplace() {
     TextureData rt; rt.width = 8; rt.height = 8; rt.format = PixelFormat::RGBA16F; rt.srgb = false;
     rt.usage = TextureUsage::RenderTarget | TextureUsage::Sampled;
     ok(validate(rt));  // empty pixels allowed
+    CHECK(rt.bytes() == 8u * 8u * 8u);
+
+    // sRGB support rules: RG8, non-expanded R8 (Cube/2DArray/Storage/RT), and RGBA8+Storage must reject srgb=true.
+    TextureData rg; rg.width = 2; rg.height = 2; rg.format = PixelFormat::RG8; rg.pixels.assign(8, 0);
+    CHECK(validate(rg)->code == ErrorCode::InvalidValue);  // default srgb=true rejected
+    rg.srgb = false; ok(validate(rg));
+    TextureData r8c; r8c.width = 2; r8c.height = 2; r8c.format = PixelFormat::R8;
+    r8c.dimension = TextureDimension::Cube; r8c.layers = 6; r8c.pixels.assign(24, 0);
+    CHECK(validate(r8c)->code == ErrorCode::InvalidValue);
+    r8c.srgb = false; ok(validate(r8c));
+    TextureData r8s; r8s.width = 2; r8s.height = 2; r8s.format = PixelFormat::R8; r8s.usage = TextureUsage::Storage;
+    CHECK(validate(r8s)->code == ErrorCode::InvalidValue);
+    r8s.srgb = false; ok(validate(r8s));
+    TextureData rgbaS; rgbaS.width = 2; rgbaS.height = 2; rgbaS.format = PixelFormat::RGBA8; rgbaS.usage = TextureUsage::Storage;
+    CHECK(validate(rgbaS)->code == ErrorCode::InvalidValue);
+    rgbaS.srgb = false; ok(validate(rgbaS));
+    CHECK(rgbaS.bytes() == 16u);
 
     TextureData depth; depth.width = 8; depth.height = 8; depth.format = PixelFormat::D32F; depth.srgb = false;
     depth.usage = TextureUsage::RenderTarget;

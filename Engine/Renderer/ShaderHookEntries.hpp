@@ -4,29 +4,6 @@
 namespace haniya::renderer::detail {
 
 constexpr const char* hookEntries = R"(
-struct VertexOut {
-    float4 position : SV_Position;
-    float3 world : WORLD;
-    float3 normal : NORMAL;
-    float2 uv : UV;
-    float4 color : COLOR;
-    float4 instance : INSTANCE;
-    nointerpolation uint material : MATERIAL;
-};
-struct IdVertexOut {
-    float4 position : SV_Position;
-    float2 uv : UV;
-    float4 color : COLOR;
-    nointerpolation uint pick : PICK;
-    nointerpolation uint material : MATERIAL;
-};
-struct ShadowVertexOut {
-    float4 position : SV_Position;
-    float2 uv : UV;
-    float4 color : COLOR;
-    nointerpolation uint material : MATERIAL;
-};
-
 DrawContext _haniyaMakeDrawContext(InstanceData t, uint mat, uint instance) {
     FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
     DrawContext ctx;
@@ -76,38 +53,6 @@ VertexOut vertexMain(uint vertId : SV_VertexID, uint instId : SV_VulkanInstanceI
     return o;
 }
 
-float4 _haniyaAlbedoNoMask(MaterialData m, float2 uv, float4 color) {
-    float4 albedo = m.baseColor * color;
-    if (m.texture != 0xffffffffu) {
-        float4 texel = textures[NonUniformResourceIndex(m.texture)].Sample(samplers[NonUniformResourceIndex(m.sampler)], uv);
-        if ((m.flags & 2u) != 0u) {
-            float width = max(fwidth(texel.r), 1e-5);
-            albedo.a *= saturate((texel.r - 0.5) / width + 0.5);
-        } else {
-            albedo *= texel;
-        }
-    }
-    return albedo;
-}
-
-float3 _haniyaMappedNormal(MaterialData m, VertexOut i, float3 n) {
-    float2 dx = ddx(i.uv), dy = ddy(i.uv);
-    float3 px = ddx(i.world), py = ddy(i.world);
-    float det = dx.x * dy.y - dx.y * dy.x;
-    if (det * det <= 1e-10 * dot(dx, dx) * dot(dy, dy)) return n;
-    float3 du = (px * dy.y - py * dx.y) * sign(det);
-    float3 dv = (py * dx.x - px * dy.x) * sign(det);
-    float3 t = du - n * dot(n, du);
-    float3 b = cross(n, t);
-    float handedness = dot(b, dv);
-    if (handedness * handedness <= 1e-10 * dot(du, du) * dot(dv, dv)) return n;
-    float3 v = textures[NonUniformResourceIndex(m.normalTexture)].SampleGrad(
-        samplers[NonUniformResourceIndex(m.normalSampler)], i.uv, dx, dy).xyz * 2.0 - 1.0;
-    v.xy *= m.normalScale;
-    if (dot(v, v) < 1e-4) return n;
-    return normalize(normalize(t) * v.x + normalize(b) * (sign(handedness) * v.y) + n * v.z);
-}
-
 #ifdef _HANIYA_HAS_VERTEX
 [shader("vertex")]
 IdVertexOut idVertexMain(uint vertId : SV_VertexID, uint instId : SV_VulkanInstanceID) {
@@ -127,7 +72,7 @@ IdVertexOut idVertexMain(uint vertId : SV_VertexID, uint instId : SV_VulkanInsta
 [shader("fragment")]
 uint idMain(IdVertexOut i) : SV_Target {
     MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
-    float4 a = _haniyaAlbedoNoMask(m, i.uv, i.color);
+    float4 a = albedoOfNoMask(m, i.uv, i.color);
     if (m.alphaMode == 1 && a.a < m.cutoff) discard;
     return i.pick;
 }
@@ -149,7 +94,7 @@ ShadowVertexOut shadowVertexMain(uint vertId : SV_VertexID, uint instId : SV_Vul
 [shader("fragment")]
 void shadowMain(ShadowVertexOut i) {
     MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
-    float4 a = _haniyaAlbedoNoMask(m, i.uv, i.color);
+    float4 a = albedoOfNoMask(m, i.uv, i.color);
     if (m.alphaMode == 1 && a.a < m.cutoff) discard;
 }
 #endif
@@ -202,12 +147,12 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
     _haniyaBindMaterial(i.material);
     MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
     float3 n = normalize(i.normal);
-    if (m.normalTexture != 0xffffffffu) n = _haniyaMappedNormal(m, i, n);
+    if (m.normalTexture != 0xffffffffu) n = mappedNormal(m, i, n);
     Surface s;
     s.position = i.world;
     s.normal = front ? n : -n;
     s.uv = i.uv;
-    s.albedo = _haniyaAlbedoNoMask(m, i.uv, i.color);
+    s.albedo = albedoOfNoMask(m, i.uv, i.color);
     s.emissive = m.emissive.xyz;
     if (m.emissiveTexture != 0xffffffffu)
         s.emissive *= textures[NonUniformResourceIndex(m.emissiveTexture)].Sample(samplers[NonUniformResourceIndex(m.emissiveSampler)], i.uv).rgb;

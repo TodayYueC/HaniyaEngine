@@ -278,6 +278,24 @@ defineSystem({
       mustThrow(() => ctx.createMaterial({ textures: { ramp: 456 } }));
       mustThrow(() => ctx.createMaterial({ blend: "bogus" }));
       mustThrow(() => ctx.createMaterial({ cull: "bogus" }));
+      // Review fixes: RG8 & RGBA8+Storage default srgb=false; explicit srgb:true throws; components:259 rejected; atomic updateMesh.
+      const tRg = ctx.createTexture({ width: 2, height: 2, format: "rg8", pixels: new Uint8Array(8) });
+      const tSt = ctx.createTexture({ width: 2, height: 2, format: "rgba8", usage: ["storage", "sampled"] });
+      ctx.metric("rg_slot", Number(tRg & 0xffffffffn)); ctx.metric("rg_gen", Number(tRg >> 32n));
+      ctx.metric("st_slot", Number(tSt & 0xffffffffn)); ctx.metric("st_gen", Number(tSt >> 32n));
+      mustThrow(() => ctx.createTexture({ width: 2, height: 2, format: "rg8", srgb: true, pixels: new Uint8Array(8) }));
+      mustThrow(() => ctx.createTexture({ width: 2, height: 2, format: "rgba8", usage: ["storage"], srgb: true }));
+      mustThrow(() => ctx.createMesh({
+        layout: { streams: [{ stride: 12 }], attributes: [{ name: "position", format: "f32", components: 259, offset: 0 }] },
+        streams: [new Float32Array(9)], vertexCount: 3, indices: [0, 1, 2],
+      }));
+      mustThrow(() => ctx.createMesh({
+        positions: new Float32Array([0,0,0, 1,0,0, 0,1,0]), indices: [0, 1, 2],
+        attributes: { aBad: { data: new Float32Array(9), components: 259 } },
+      }));
+      const am = ctx.createMesh({ positions: new Float32Array([1,2,3, 4,5,6, 7,8,9]), indices: [0, 1, 2] });
+      ctx.metric("am_slot", Number(am & 0xffffffffn)); ctx.metric("am_gen", Number(am >> 32n));
+      mustThrow(() => ctx.updateMesh(am, { vertices: { offset: 0, data: new Float32Array([9,9,9]) }, indices: { offset: 0, data: 123 } }));
       ctx.metric("rej_ok", 1);
     } else if (ctx.tick === 1n) {
       ctx.replaceMaterial(matH, { blend: "multiply", displacementBounds: [2, 2, 2] });
@@ -316,6 +334,14 @@ defineSystem({
     check(md->textures.at("ramp").filter == render::Filter::Nearest && md->textures.at("ramp").wrap == render::Wrap::Clamp,
           "texture binding sampler override");
     check(host->metrics().at("rej_ok") == 1.0 && host->metrics().at("pub_ok") == 1.0, "rejections + Publish guard");
+    const render::TextureHandle rgH{static_cast<std::uint32_t>(host->metrics().at("rg_slot")),
+                                    static_cast<std::uint32_t>(host->metrics().at("rg_gen"))};
+    const render::TextureHandle stH{static_cast<std::uint32_t>(host->metrics().at("st_slot")),
+                                    static_cast<std::uint32_t>(host->metrics().at("st_gen"))};
+    const render::MeshHandle amH{static_cast<std::uint32_t>(host->metrics().at("am_slot")),
+                                 static_cast<std::uint32_t>(host->metrics().at("am_gen"))};
+    check(!res.texture(rgH)->srgb && !res.texture(stH)->srgb, "rg8 and rgba8+storage default srgb=false");
+    check(res.mesh(amH)->positions[0].x == 1.0f, "atomic updateMesh leaves vertices intact on bad indices");
 
     ok(sim.step());
     check(host->metrics().at("rep_ok") == 1.0 && res.version(mh) == 2 &&

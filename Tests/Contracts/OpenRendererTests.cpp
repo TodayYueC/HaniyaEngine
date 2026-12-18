@@ -262,11 +262,73 @@ void testFloatTexturesDimensionsAndInPlaceReplace(Device& dev, rr::Materials& ma
     r::TextureData st; st.width = 8; st.height = 8; st.format = r::PixelFormat::RGBA8; st.srgb = false;
     st.usage = r::TextureUsage::Storage | r::TextureUsage::Sampled;
     const auto stObj = value(objects.upload(st));
+    // Linear RGBA8 + Storage with initial pixels must upload cleanly with VVL (mips == 1).
+    r::TextureData stPix; stPix.width = 4; stPix.height = 4; stPix.format = r::PixelFormat::RGBA8;
+    stPix.srgb = false; stPix.filter = r::Filter::Linear;
+    stPix.usage = r::TextureUsage::Storage | r::TextureUsage::Sampled;
+    stPix.pixels.assign(4 * 4 * 4, 128);
+    const auto stPixObj = value(objects.upload(stPix));
     r::TextureData dp; dp.width = 8; dp.height = 8; dp.format = r::PixelFormat::D32F; dp.srgb = false;
     dp.usage = r::TextureUsage::RenderTarget;
     const auto dpObj = value(objects.upload(dp));
+
+    // Cube / Tex2DArray textures must be rejected when bound to 2D material texture slots.
+    for (const auto& non2d : {cube, arr}) {
+        auto tb = res.begin();
+        const auto hNon2d = value(tb.texture(non2d, "non2d"));
+        r::MaterialData badMat; badMat.unlit = true; badMat.baseTexture = hNon2d;
+        const auto badMh = value(tb.material(badMat, "bad_non2d"));
+        ok(tb.commit());
+        r::World bw; ok(r::install(bw));
+        auto bc = value(bw.create()); ok(bw.setTransform(bc, {{0, 0, 5}, {}, {1, 1, 1}})); ok(bw.add(bc, lens));
+        auto be = value(bw.create()); r::MeshInstance bmi; bmi.mesh = mh; bmi.materials[0] = badMh; ok(bw.add(be, bmi));
+        auto bf = value(ext.extract(bw, res, 10));
+        ok(cache.prepare(*bf));
+        auto blist = dev.commands();
+        auto bres = renderer.draw(*bf, blist, color);
+        CHECK(std::holds_alternative<Error>(bres) && std::get<Error>(bres).code == ErrorCode::InvalidValue);
+        cache.complete(bf->key.frame, res);
+        ok(res.release(badMh));
+        ok(res.release(hNon2d));
+    }
+
+    // Colored legacy SoA mesh with omitted normals: updateVertices must fall back to full upload and preserve smooth normal (+X).
+    ok(materials.compile(rr::ShaderSource{"check_nrm_x",
+        "float4 shade(Surface s) { return float4((s.normal.x > 0.99 && abs(s.normal.z) < 0.05) ? 1.0 : 0.0, s.normal.z > 0.2 ? 1.0 : 0.0, 0.0, 1.0); }\n", {}}));
+    r::MeshData yz;
+    yz.positions = {{0, -2, -2}, {0, 2, -2}, {0, 0, 2}};  // CCW from +X -> normal = (+1, 0, 0)
+    yz.colors = {{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}};
+    yz.indices = {0, 1, 2};
+    auto tN = res.begin();
+    const auto yzH = value(tN.mesh(yz, "yz_nrm"));
+    r::MaterialData nMat; nMat.shader = "check_nrm_x";
+    const auto nMatH = value(tN.material(nMat, "nrm_mat"));
+    ok(tN.commit());
+    r::World nw; ok(r::install(nw));
+    auto nc = value(nw.create());
+    const float qy = std::sin(3.14159265f * 0.25f);
+    ok(nw.setTransform(nc, {{5, 0, 0}, {0, qy, 0, qy}, {1, 1, 1}}));  // +90 deg around Y -> looks along -X
+    ok(nw.add(nc, lens));
+    auto ne = value(nw.create()); r::MeshInstance nmi; nmi.mesh = yzH; nmi.materials[0] = nMatH; ok(nw.add(ne, nmi));
+    auto nf1 = value(ext.extract(nw, res, 20));
+    std::vector<std::uint8_t> nc1, nid1;
+    drawAndRead(dev, renderer, cache, res, *nf1, color, ids, nc1, nid1);
+    CHECK(near(pixel(nc1, 32, 16, 16), {255, 0, 0, 255}));
+    const auto partialsBefore = objects.partialUploads();
+    {
+        auto tu = res.begin();
+        const float p0[3] = {0.0f, -2.0f, -1.99f};
+        ok(tu.updateVertices(yzH, 0, std::as_bytes(std::span(p0)), 0));
+        ok(tu.commit());
+    }
+    auto nf2 = value(ext.extract(nw, res, 21));
+    std::vector<std::uint8_t> nc2, nid2;
+    drawAndRead(dev, renderer, cache, res, *nf2, color, ids, nc2, nid2);
+    CHECK(near(pixel(nc2, 32, 16, 16), {255, 0, 0, 255}));
+    CHECK(objects.partialUploads() == partialsBefore);
+
     ok(dev.waitIdle());
-    for (auto o : {cubeObj, arrObj, rtObj, stObj, dpObj}) objects.destroy(o);
+    for (auto o : {cubeObj, arrObj, rtObj, stObj, stPixObj, dpObj}) objects.destroy(o);
     ok(dev.destroy(color));
     ok(dev.destroy(ids));
 }

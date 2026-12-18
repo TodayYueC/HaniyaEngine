@@ -46,77 +46,9 @@ struct LightContext {
     float2 viewport;
     float3 ambient;
 };
-struct EnvContext {
-    float time;
-    uint tick;
-    float3 eye;
-    float2 viewport;
-    float3 ambient;
-    float3 sunDir;
-    float3 sunColor;
-};
 
 uint materialOf(uint instance) { return buffers[pc.visible].Load(instance * 16 + 8); }
 uint pickOf(uint instance) { return buffers[pc.visible].Load(instance * 16 + 4); }
-
-float4 project(float3 world) {
-    float4 w = float4(world, 1.0);
-    return float4(dot(pc.viewRow0, w), dot(pc.viewRow1, w), dot(pc.viewRow2, w), dot(pc.viewRow3, w));
-}
-
-InstanceData instanceAt(uint instance) {
-    uint slot = buffers[pc.visible].Load(instance * 16);
-    return buffers[pc.instances].Load<InstanceData>(slot * 176);
-}
-
-VertexData vertexAt(uint vertex, uint instance) {
-    if ((pc.vertexBase & 4u) != 0)
-        return readCustomVertex(vertex);
-    if ((pc.vertexBase & 2u) != 0) {
-        uint start = pc.vertexBase & ~2u;
-        uint bytes;
-        buffers[pc.vertices].GetDimensions(bytes);
-        uint normals = start + ((bytes - start) / 32) * 20;
-        VertexData compact;
-        compact.position = asfloat(buffers[pc.vertices].Load3(start + vertex * 20));
-        compact.normal = asfloat(buffers[pc.vertices].Load3(normals + vertex * 12));
-        compact.uv = asfloat(buffers[pc.vertices].Load2(start + vertex * 20 + 12));
-        compact.color = float4(1, 1, 1, 1);
-        return compact;
-    }
-    if (pc.vertexBase != 1)
-        return buffers[pc.vertices].Load<VertexData>(pc.vertexBase + vertex * 48);
-    uint offset = (buffers[pc.visible].Load(instance * 16 + 12) - 1) * 32;
-    float4 rect = asfloat(buffers[pc.vertices].Load4(offset));
-    float4 uv = asfloat(buffers[pc.vertices].Load4(offset + 16));
-    bool right = vertex == 1 || vertex == 2;
-    bool top = vertex >= 2;
-    VertexData v;
-    v.position = float3(right ? rect.z : rect.x, top ? rect.w : rect.y, 0);
-    v.normal = float3(0, 0, 1);
-    v.uv = float2(right ? uv.z : uv.x, top ? uv.w : uv.y);
-    v.color = float4(1, 1, 1, 1);
-    return v;
-}
-
-EnvContext makeEnvContext() {
-    FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
-    EnvContext ctx;
-    ctx.time = header.ambient.w;
-    ctx.tick = header.pad0;
-    ctx.eye = pc.eye.xyz;
-    ctx.viewport = float2(float(header.pad1), float(header.pad2));
-    ctx.ambient = header.ambient.rgb;
-    if (header.directionalCount > 0) {
-        LightData sun = buffers[pc.frame].Load<LightData>(lightsOffset);
-        ctx.sunDir = -normalize(sun.vector.xyz);
-        ctx.sunColor = sun.color.rgb;
-    } else {
-        ctx.sunDir = float3(0.0, 1.0, 0.0);
-        ctx.sunColor = float3(0.0, 0.0, 0.0);
-    }
-    return ctx;
-}
 
 // Reserved for M2-C prefiltered IBL cubemap lookup.
 float3 sampleEnvironment(float3 dir, float roughness, EnvContext ctx) {
@@ -175,33 +107,6 @@ struct FrameHeader {
     uint lightCount, shadowLight, cascades, shadowSize;
     uint directionalCount, pad0, pad1, pad2;
 };
-struct EnvContext {
-    float time;
-    uint tick;
-    float3 eye;
-    float2 viewport;
-    float3 ambient;
-    float3 sunDir;
-    float3 sunColor;
-};
-EnvContext makeEnvContext() {
-    FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
-    EnvContext ctx;
-    ctx.time = header.ambient.w;
-    ctx.tick = header.pad0;
-    ctx.eye = pc.eye.xyz;
-    ctx.viewport = float2(float(header.pad1), float(header.pad2));
-    ctx.ambient = header.ambient.rgb;
-    if (header.directionalCount > 0) {
-        LightData sun = buffers[pc.frame].Load<LightData>(lightsOffset);
-        ctx.sunDir = -normalize(sun.vector.xyz);
-        ctx.sunColor = sun.color.rgb;
-    } else {
-        ctx.sunDir = float3(0.0, 1.0, 0.0);
-        ctx.sunColor = float3(0.0, 0.0, 0.0);
-    }
-    return ctx;
-}
 )";
 
 constexpr const char* skyEntries = R"(

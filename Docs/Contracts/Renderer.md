@@ -226,11 +226,11 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 ## M2-A / M2-B 开放契约扩展
 
 - **开放几何与局部上传（`DeviceUpload.cpp` / `ShaderLayout.hpp`）**：支持任意 `VertexLayout` 自定义命名属性（经 GPU 布局头 + FNV-1a 哈希按需顶点拉取，`attr_<name>(vid)` / `attrUint_<name>(vid)`，纯 uint 解码 F16 避免可选 Float16 SPIR-V 能力）；`updateMesh` / `updateBuffer` 仅经上传环上传改动脏区间，`GpuDevice::{uploadedBytes,partialUploads}` 暴露可验证统计。
-- **多格式纹理与通用缓冲（`TextureUpload.cpp` / `DeviceUpload.cpp`）**：支持 `RGBA8`/`R8`/`RG8`/`RGBA16F`/`RGBA32F`/`R16F`/`R32F`/`D32F`、`Tex2D`/`Cube`/`Tex2DArray` 及空 GPU 分配 `RenderTarget`/`Storage`/`D32F`；`BufferHandle` 声明 `BufferUsage::Storage` 时分配无绑定槽供只读 SSBO 采样。
+- **多格式纹理与通用缓冲（`TextureUpload.cpp` / `DeviceUpload.cpp`）**：支持 `RGBA8`/`R8`/`RG8`/`RGBA16F`/`RGBA32F`/`R16F`/`R32F`/`D32F`、`Tex2D`/`Cube`/`Tex2DArray` 及空 GPU 分配 `RenderTarget`/`Storage`/`D32F`；含 `Storage`/`RenderTarget` 用途的纹理跳过自动 mipmap 生成（`prepareMipmaps` 与 `wantMips`）；在 `M2-C` 开放 `TextureCube`/`Texture2DArray` 着色器绑定前，将 `Cube`/`Tex2DArray` 绑定到当前 2D 材质纹理槽返回 `ErrorCode::InvalidValue`；`BufferHandle` 声明 `BufferUsage::Storage` 时分配无绑定槽供只读 SSBO 采样。
 - **128 字节完整 PBR 材质与管线状态（`MaterialPipelines.cpp`）**：`MaterialGpu` 扩展至 128 字节，接入 `normalTexture` + `normalScale`、`metallicRoughnessTexture`、`occlusionTexture` + `occlusionStrength`、`emissiveTexture` + `emissive` 及额外绑定缓冲槽/偏移；管线键覆盖 `BlendMode`（含 `Multiply`）、`CullMode`、`depthTest`、`depthWrite` 与 `polygonOffset`。
-- **双层 Slang 着色（`MaterialCompiler.cpp` / `ShaderHooks.hpp` / `ShaderHookEntries.hpp`）**：
+- **双层 Slang 着色（`MaterialCompiler.cpp` / `ShaderCommon.hpp` / `ShaderHooks.hpp` / `ShaderHookEntries.hpp`）**：
   - `ShaderMode::Legacy`：兼容既有 `float4 shade(Surface s)` 与至多 4 个 `params`；
-  - `ShaderMode::Hooks`：通过 `ShaderHook` 位掩码显式启用 `vertex`、`surface`、`light`、`sky`、`fog` 中任意组合（`sky` 不可与几何钩子混用）；
+  - `ShaderMode::Hooks`：通过 `ShaderHook` 位掩码显式启用 `vertex`、`surface`、`light`、`sky`、`fog` 中任意组合（`sky` 不可与几何钩子混用，且禁止声明 `uniforms`/`textures`/`buffers`/`attributes`）；
     - `vertex(inout VertexInput v, DrawContext ctx)` 自动复用于主颜色、级联阴影与 GPU ID 拾取通道，配合 `displacementBounds` 扩张 AABB 防止误剔除且无阴影/拾取漂移；
     - `surface(inout Surface s, SurfaceContext ctx)` 与 `light(Surface s, LightSample l, LightContext ctx)` 自动继承完整 PBR 槽、级联阴影、分簇光照（`light` 不提前跳过 `nl <= 0`，便于暖冷包裹着色）并预留 `sampleEnvironment`（`M2-C` 接入预过滤 IBL）；
     - `Options::{skyShader,fogShader,time}` 接入场景级天空（支持纯天穹无物体 3D 视图）与雾；场景级 `fogShader` 自动跳过 2D `canvas`、非标准 `Legacy` 与 `Raw` 材质并要求 `extraBytes == 0`，材质自身启用 `ShaderHook::Fog` 时覆盖场景雾且支持自定义绑定；

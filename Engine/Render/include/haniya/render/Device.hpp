@@ -67,7 +67,7 @@ private:
     struct Entry {
         std::uint64_t object{}, lastUsed{};
     };
-    // Kind (0 mesh, 1 texture), slot, generation, version (textures never change: 1).
+    // Kind (0 mesh, 1 texture, 2 buffer), slot, generation, version.
     using Key = std::tuple<int, std::uint32_t, std::uint32_t, std::uint64_t>;
     Device* device_{};
     std::map<Key, Entry> entries_;

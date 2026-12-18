@@ -78,7 +78,11 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
         else if (attr.name == "normal" || attr.name == "aNormal") header.nrm = slot;
         else if (attr.name == "uv" || attr.name == "aUv" || attr.name == "texcoord") header.uv = slot;
         else if (attr.name == "color" || attr.name == "aColor") header.col = slot;
-        named.push_back({detail::fnv1a32(attr.name), slot});
+        const auto h = detail::fnv1a32(attr.name);
+        if (std::any_of(named.begin(), named.end(), [&](const auto& e) { return e.hash == h; }))
+            return Error{ErrorCode::Conflict, "mesh.layout.attributes",
+                         "attribute '" + attr.name + "' collides with another attribute's 32-bit hash"};
+        named.push_back({h, slot});
     }
     std::memcpy(data.data() + headerBase, &header, sizeof header);
     if (!named.empty())
