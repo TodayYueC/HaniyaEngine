@@ -68,6 +68,7 @@ struct GpuDevice::Impl {
         std::vector<std::uint64_t> streamSizes;
         gpu::TextureHandle texture;
         std::uint32_t textureSlot = detail::noTexture, samplerSlot = 0;
+        render::TextureDimension dimension = render::TextureDimension::Tex2D;
         render::Filter filter = render::Filter::Linear;
         render::Wrap wrap = render::Wrap::Repeat;
     };

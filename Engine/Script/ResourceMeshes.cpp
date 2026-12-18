@@ -145,6 +145,8 @@ Status parseCustomLayoutMesh(JSContext* ctx, JSValueConst obj, render::MeshData&
         if (!e && !parseAttrFormat(fmtStr, attr.format))
             e = Error{ErrorCode::InvalidValue, "mesh.layout.attr.format", "expected f32, f16, u8norm, u16, or u32"};
         if (!e) e = jsOptUint32(ctx, item, "components", comps, "mesh.layout.attr.components");
+        if (!e && (comps < 1 || comps > 4))
+            e = Error{ErrorCode::InvalidValue, "mesh.layout.attr.components", "expected 1..4"};
         if (!e) e = jsOptUint32(ctx, item, "offset", attr.offset, "mesh.layout.attr.offset");
         if (!e) e = jsOptUint32(ctx, item, "stream", streamIdx, "mesh.layout.attr.stream");
         JS_FreeValue(ctx, item);
@@ -219,6 +221,8 @@ Status packAttributesShorthand(JSContext* ctx, JSValueConst attrsObj, render::Me
         }
         std::uint32_t comps = 0;
         status = jsOptUint32(ctx, desc, "components", comps, "mesh.attributes." + attrName + ".components");
+        if (!status && (comps < 1 || comps > 4))
+            status = Error{ErrorCode::InvalidValue, "mesh.attributes." + attrName + ".components", "expected 1..4"};
         std::string fmtStr;
         bool hasFmt = false;
         if (!status) status = jsOptString(ctx, desc, "format", fmtStr, "mesh.attributes." + attrName + ".format", &hasFmt);

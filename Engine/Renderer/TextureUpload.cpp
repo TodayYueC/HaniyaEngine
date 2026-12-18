@@ -119,7 +119,9 @@ std::uint32_t mapTextureUsage(const render::TextureData& t) noexcept {
 Status prepareMipmaps(render::TextureData& texture) {
     if (auto error = render::validate(texture)) return error;
     if (texture.format != render::PixelFormat::RGBA8 || texture.dimension != render::TextureDimension::Tex2D ||
-        texture.filter != render::Filter::Linear || texture.pixels.empty())
+        texture.filter != render::Filter::Linear || texture.pixels.empty() ||
+        render::hasUsage(texture.usage, render::TextureUsage::Storage) ||
+        render::hasUsage(texture.usage, render::TextureUsage::RenderTarget))
         return {};
     auto width = texture.width, height = texture.height;
     texture.mipPixels.resize(render::mipBytes(width, height));
@@ -157,10 +159,7 @@ Result<std::uint32_t> GpuDevice::Impl::samplerFor(render::Filter filter, render:
 Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     if (auto error = render::validate(texture)) return *error;
     auto& d = *impl_->device;
-    const bool expandR8 = texture.format == render::PixelFormat::R8 &&
-        texture.dimension == render::TextureDimension::Tex2D && !texture.pixels.empty() &&
-        !render::hasUsage(texture.usage, render::TextureUsage::Storage) &&
-        !render::hasUsage(texture.usage, render::TextureUsage::RenderTarget);
+    const bool expandR8 = render::expandsR8(texture);
     const std::uint32_t layers = texture.dimension == render::TextureDimension::Cube ? 6u : texture.layers;
     gpu::TextureDesc desc;
     desc.width = texture.width;
@@ -173,7 +172,7 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     const bool wantMips = texture.format == render::PixelFormat::RGBA8 &&
         texture.dimension == render::TextureDimension::Tex2D && texture.filter == render::Filter::Linear &&
         !texture.append.previous && !texture.pixels.empty() &&
-        !(desc.usage & (gpu::RenderTarget | gpu::DepthTarget));
+        !(desc.usage & (gpu::RenderTarget | gpu::DepthTarget | gpu::StorageImage));
     if (wantMips)
         desc.mips = std::bit_width(std::max(texture.width, texture.height));
 
@@ -229,6 +228,7 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
 
     Impl::Object o;
     o.texture = handle;
+    o.dimension = texture.dimension;
     o.filter = texture.filter;
     o.wrap = texture.wrap;
     if (desc.usage & gpu::Sampled) {

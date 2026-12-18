@@ -62,11 +62,6 @@ Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& t
         return Error{ErrorCode::InvalidValue, "texture.format",
                      "expected rgba8, r8, rg8, rgba16f, rgba32f, r16f, r32f, or d32f"};
 
-    // Default srgb to false for float and depth formats so callers don't have to pass srgb: false.
-    if (render::isFloatOrDepth(tex.format))
-        tex.srgb = false;
-    if (auto e = jsOptBool(ctx, obj, "srgb", tex.srgb, "texture.srgb")) return e;
-
     std::string dim;
     bool hasDimStr = false;
     if (auto e = jsOptString(ctx, obj, "dimension", dim, "texture.dimension", &hasDimStr)) return e;
@@ -128,6 +123,10 @@ Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& t
         }
     }
     JS_FreeValue(ctx, pix);
+
+    if (!render::supportsSrgb(tex))
+        tex.srgb = false;
+    if (auto e = jsOptBool(ctx, obj, "srgb", tex.srgb, "texture.srgb")) return e;
 
     if (auto e = jsOptString(ctx, obj, "name", name, "texture.name")) return e;
     return {};

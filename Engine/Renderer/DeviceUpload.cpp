@@ -250,7 +250,8 @@ Result<bool> GpuDevice::updateMesh(std::uint64_t object, const render::MeshData&
     }
 
     const bool compact = (o->vertexBase & 2u) != 0;
-    if (mesh.positions.size() != o->legacyVertexCount || mesh.colors.empty() != compact)
+    if (mesh.positions.size() != o->legacyVertexCount || mesh.colors.empty() != compact ||
+        (!compact && mesh.normals.empty()))
         return false;
     const std::uint64_t vertexBase = o->vertexBase & ~2u;
     for (const auto& p : vertices) {

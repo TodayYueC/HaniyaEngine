@@ -152,6 +152,7 @@ constexpr TextureUsage& operator|=(TextureUsage& a, TextureUsage b) noexcept { r
 constexpr bool hasUsage(TextureUsage flags, TextureUsage bit) noexcept {
     return (static_cast<std::uint32_t>(flags) & static_cast<std::uint32_t>(bit)) != 0;
 }
+std::size_t bytesPerTexel(PixelFormat format) noexcept;
 
 struct TextureData {
     bool operator==(const TextureData&) const = default;
@@ -176,6 +177,18 @@ struct TextureData {
     std::size_t bytes() const { return pixels.size() + mipPixels.size(); }
 };
 std::size_t mipBytes(std::uint32_t width, std::uint32_t height);
+
+inline bool expandsR8(const TextureData& t) noexcept {
+    return t.format == PixelFormat::R8 &&
+           t.dimension == TextureDimension::Tex2D && !t.pixels.empty() &&
+           !hasUsage(t.usage, TextureUsage::Storage) &&
+           !hasUsage(t.usage, TextureUsage::RenderTarget);
+}
+inline bool supportsSrgb(const TextureData& t) noexcept {
+    if (t.format == PixelFormat::RGBA8)
+        return !hasUsage(t.usage, TextureUsage::Storage);
+    return expandsR8(t);
+}
 
 enum class BufferUsage : std::uint32_t {
     None = 0,

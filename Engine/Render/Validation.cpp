@@ -265,8 +265,6 @@ Status validate(const TextureData& t) {
         return Error{ErrorCode::OutOfRange, "texture.size", "width and height must be 1..16384"};
     const auto bpp = bytesPerTexel(t.format);
     if (!bpp) return invalid("texture.format", "unknown pixel format");
-    if (t.srgb && isFloatOrDepth(t.format))
-        return invalid("texture.srgb", "floating-point and depth formats cannot be sRGB");
     if (t.usage == TextureUsage::None)
         return invalid("texture.usage", "texture must declare at least one usage");
     if (t.format == PixelFormat::D32F && hasUsage(t.usage, TextureUsage::Storage))
@@ -295,6 +293,8 @@ Status validate(const TextureData& t) {
         if (t.pixels.size() != expected)
             return invalid("texture.pixels", "has " + std::to_string(t.pixels.size()) + " bytes, expected " + std::to_string(expected));
     }
+    if (t.srgb && !supportsSrgb(t))
+        return invalid("texture.srgb", "sRGB is only supported for RGBA8 (without Storage) and 2D sampled R8 textures with pixel data");
     if (!t.mipPixels.empty() && (t.format != PixelFormat::RGBA8 || t.dimension != TextureDimension::Tex2D ||
                                  t.filter != Filter::Linear || t.pixels.empty() ||
                                  t.mipPixels.size() != mipBytes(t.width, t.height)))
