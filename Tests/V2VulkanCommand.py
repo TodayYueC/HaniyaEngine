@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +42,13 @@ def main():
             {"op": "replay", "path": str(replay)},
             {"op": "reload", "modules": [{"path": "dist/main.js", "code": "const x = (\n"}]},
             {"op": "query", "x": 100, "y": 90},     # hero at moved X (-80 + 20 = -60 -> pixel 100, 90)
+            {"op": "shader", "name": "v2_fog", "mode": "hooks", "hooks": ["fog"],
+             "code": "float3 fog(float3 c, float d, float3 p, EnvContext env) { return lerp(c, float3(0.1, 0.2, 0.3), 0.25); }\n"},
+            {"op": "env", "fogShader": "v2_fog", "time": 1.5},
+            {"op": "query", "x": 100, "y": 90},
+            {"op": "shader", "name": "v2_fog", "mode": "hooks", "hooks": ["fog"],
+             "code": "\nfloat3 fog(float3 c, float d, float3 p, EnvContext env) { return nope_symbol; }\n"},
+            {"op": "query", "x": 100, "y": 90},
         ]
         req.write_text(json.dumps({"seed": 7, "viewport": [320, 180], "ops": ops}), encoding="utf8")
 
@@ -52,7 +60,8 @@ def main():
         assert len(res) == len(ops)
 
         (desc, dts_r, _, step0, cap, hero_q, clip_in, clip_out, _, _, audio_r,
-         _, step_move, _, step_blur, _, rep_r, bad_reload, moved_q) = res
+         _, step_move, _, step_blur, _, rep_r, bad_reload, moved_q,
+         sh_ok, env_ok, fog_q1, sh_bad, fog_q2) = res
         assert 'declare module "@haniya/engine"' in dts_r["dts"]
         assert step0["metrics"]["textWidth"] > 0, step0
         assert shot.is_file() and shot.stat().st_size > 100
@@ -67,6 +76,17 @@ def main():
         assert rep_r["matches"] is True and rep_r["rebound"] is False and rep_r["compared"] == 7, rep_r
         assert bad_reload["ok"] is False and "dist/main.js:" in bad_reload["diagnostic"]["path"], bad_reload
         assert moved_q["id"] > 0 and moved_q["hit"]["origin"]["member"] == "hero", moved_q
+        assert sh_ok["ok"] is True and sh_ok["name"] == "v2_fog", sh_ok
+        assert env_ok["fogShader"] == "v2_fog" and env_ok["time"] == 1.5, env_ok
+        assert sh_bad["ok"] is False and sh_bad["diagnostic"]["path"] == "shader.v2_fog", sh_bad
+        assert re.search(r"line 2:\d+:", sh_bad["diagnostic"]["message"]), sh_bad
+        assert fog_q2["colorHash"] == fog_q1["colorHash"], f"shader rollback changed output: {fog_q1} vs {fog_q2}"
+
+        # Shader path traversal must fail fast.
+        bad_req = d / "bad_shader_path.json"
+        bad_req.write_text(json.dumps({"ops": [{"op": "shader", "name": "esc", "path": "../escape.slang"}]}), encoding="utf8")
+        esc = subprocess.run([str(haniya), "v2", *val_flags, str(project), str(bad_req)], capture_output=True, text=True, timeout=60)
+        assert esc.returncode != 0 and "escapes" in (esc.stdout + esc.stderr), f"path traversal should fail: {esc.stdout}\n{esc.stderr}"
 
         if player and player.is_file():
             env = dict(os.environ, SDL_AUDIODRIVER="nonexistent")

@@ -1,0 +1,207 @@
+#pragma once
+// Private GPU structures and Renderer::Impl shared by Renderer.cpp and MaterialPipelines.cpp.
+#include "DeviceObjects.hpp"
+#include "Graph.hpp"
+#include "Materials.hpp"
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace haniya::renderer {
+namespace detail {
+enum class Kind { Opaque, Blended, Canvas, Ids, IdsCanvas, Shadow };
+
+struct Glyph {
+    float rect[4], uv[4];
+};
+struct Instance {
+    float rows[3][4];
+    float normals[3][4];
+    float tint[4];
+    float params[4];
+    std::uint32_t pad[4];
+    float low[4], high[4];  // world bounds, for culling
+};
+struct MaterialGpu {
+    float baseColor[4];
+    float emissive[4];  // w = metallic
+    float params[4];
+    float roughness, cutoff;
+    std::uint32_t alphaMode, texture, sampler, normalTexture, flags, normalSampler;
+    float normalScale, occlusionStrength;
+    std::uint32_t mrTexture, mrSampler;
+    std::uint32_t occTexture, occSampler;
+    std::uint32_t emissiveTexture, emissiveSampler;
+    std::uint32_t extraBuffer, extraOffset;
+    std::uint32_t pad0, pad1;
+};
+constexpr std::uint32_t cascadeCount = 3;
+struct CascadeGpu {
+    float rows[4][4];
+    float info[4];
+};
+struct Header {
+    float ambient[4];  // xyz = ambient, w = time
+    std::uint32_t lightCount, shadowLight, cascades, shadowSize;
+    std::uint32_t directionalCount, pad[3];  // pad[0]=tick, pad[1]=width, pad[2]=height
+    CascadeGpu cascade[cascadeCount];
+};
+constexpr std::uint32_t clusterX = 16, clusterY = 9, clusterZ = 24, clusterLights = 32;
+constexpr std::uint32_t clustersPerView = clusterX * clusterY * clusterZ;
+struct ViewGpu {
+    float rows[3][4];
+    float lens[4];
+    float depth[4];
+    float viewport[4];
+    std::uint32_t base, pad[3];
+};
+struct ClusterConstants {
+    std::uint32_t frame, views, clusters, view, lightCount, directionalCount, pad0, pad1;
+};
+struct LightGpu {
+    float vector[4], color[4], spot[4], extra[4];
+};
+struct Constants {
+    float view[4][4];
+    float eye[4];
+    std::uint32_t frame, instances, visible, vertices, vertexBase, materials, hasShadowMap, encode;
+    std::uint32_t shadowMap;
+    std::uint32_t views, viewRecord;
+    std::uint32_t clusters;
+};
+struct EffectConstants {
+    std::uint32_t image, sampler, encode, pad;
+    float texel[2], pad2[2];
+};
+struct SkyConstants {
+    float right[4], up[4], forward[4], eye[4], lens[4];
+    std::uint32_t frame, encode, pad0, pad1;
+};
+struct BatchGpu {
+    std::uint32_t first, end, indexCount, firstIndex;
+};
+struct CullConstants {
+    std::uint32_t cull, view, records, instances, scratch, visible, args, batches, count, batchCount, pad0, pad1;
+};
+constexpr std::uint32_t cullGroup = 256;
+static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128);
+static_assert(offsetof(Header, cascade) == 48 && sizeof(CascadeGpu) == 80);
+static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 288 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
+static_assert(sizeof(SkyConstants) == 96);
+
+struct Rect {
+    std::int32_t x = 0, y = 0;
+    std::uint32_t width = 0, height = 0;
+};
+
+template<class T> std::span<const std::byte> bytesOf(const std::vector<T>& v) {
+    return std::as_bytes(std::span(v));
+}
+
+struct PipelineKey {
+    std::string name;
+    std::uint64_t generation{};
+    int kind{};
+    int blend{};
+    int cull{};
+    bool depthTest = true;
+    bool depthWrite = true;
+    std::uint32_t biasFactorBits{};
+    std::uint32_t biasUnitsBits{};
+    int format{};
+    bool unlit{};
+    std::string fogName;
+    std::uint64_t fogGeneration{};
+    auto operator<=>(const PipelineKey&) const = default;
+};
+
+struct PackedMaterials {
+    std::vector<MaterialGpu> materials;
+    std::vector<std::byte> extraBytes;
+    std::vector<const GpuDevice::Impl::Object*> textures;
+    std::vector<const GpuDevice::Impl::Object*> buffers;
+};
+}  // namespace detail
+
+struct Renderer::Impl {
+    gpu::Device* device{};
+    GpuDevice::Impl* objects{};
+    render::DeviceCache* cache{};
+    Materials::Impl* materials{};
+    std::map<detail::PipelineKey, gpu::PipelineHandle> pipelines;
+    gpu::TextureHandle depth;
+    std::uint32_t depthWidth = 0, depthHeight = 0;
+    std::array<gpu::PipelineHandle, 3> cullers{};
+    gpu::PipelineHandle clusterer{};
+    std::map<std::tuple<std::string, std::uint64_t, int>, gpu::PipelineHandle> effectPipelines;
+    std::map<std::tuple<std::string, std::uint64_t, int>, gpu::PipelineHandle> skyPipelines;
+    gpu::SamplerHandle sampler;
+    std::uint32_t samplerSlot = 0;
+    std::unique_ptr<detail::TexturePool> poolStorage;
+    detail::TexturePool& pool = *poolStorage;
+
+    gpu::BufferHandle scene;
+    std::uint32_t sceneSlot = 0, sceneCapacity = 0;
+    std::vector<detail::Instance> onGpu, next;
+    using SlotKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
+    std::vector<SlotKey> layout;
+    std::vector<std::uint32_t> orderedSlots, changedSlots;
+    std::uint64_t residentSnapshot{};
+    std::shared_ptr<const std::atomic<gpu::SubmissionState>> pendingScene;
+    std::uint64_t slotLayout{};
+    std::vector<std::uint32_t> freeSlots;
+    std::uint32_t slotCount = 0;
+
+    struct Buffers {
+        gpu::Device* device{};
+        gpu::BufferHandle records, batches, scratch, visible, args, glyphs;
+        ~Buffers() {
+            for (auto b : {records, batches, scratch, visible, args, glyphs})
+                if (b) device->destroy(b);
+        }
+    };
+    struct Work {
+        bool canvas = false, shadow = false;
+        const render::ViewItem* view = nullptr;
+        float aspect = 1;
+        detail::Rect rect;
+        float rows[4][4]{};
+        render::Vec3 eye{};
+        std::vector<std::uint32_t> records;
+        std::vector<detail::BatchGpu> batches;
+        std::vector<std::uint32_t> itemOf;
+        std::vector<detail::Kind> kinds;
+        std::vector<detail::Glyph> glyphs;
+        std::uint32_t visible{}, viewIndex{}, layers{};
+        std::uint64_t layout{}, slots{};
+        std::unique_ptr<Buffers> buffers;
+    };
+    std::array<std::vector<Work>, 2> plans;
+
+    explicit Impl(gpu::Device& d) : device(&d), poolStorage(std::make_unique<detail::TexturePool>(d)) {}
+    ~Impl();
+
+    Result<std::uint32_t> linearSampler();
+    const std::string& shaderOf(const render::Frame& frame, const render::DrawItem& item, detail::Kind kind) const;
+    bool batchable(const render::Frame& frame, const render::DrawItem& a, const render::DrawItem& b, bool ids) const;
+    Result<gpu::PipelineHandle> pipeline(const std::string& name, detail::Kind kind, const render::MaterialData& mat,
+                                         gpu::Format format, bool unlit, const std::string& activeFog);
+    Result<gpu::PipelineHandle> skyPipeline(const std::string& name, gpu::Format format);
+    Result<gpu::PipelineHandle> effectPipeline(const std::string& name, gpu::Format format);
+    Result<gpu::PipelineHandle> clusterPipeline();
+    Result<std::array<gpu::PipelineHandle, 3>> cullPipelines();
+    Result<detail::PackedMaterials> packMaterials(const render::Frame& frame, std::uint32_t extraBufferSlot);
+    void reconcileSlots(const render::Frame& frame);
+    Result<std::span<const std::uint32_t>> updateScene(const render::Frame& frame, gpu::CommandList& list, Stats& stats);
+    Result<Stats> record(const render::Frame& frame, gpu::CommandList& list, gpu::TextureHandle target,
+                         const Options& options, bool ids);
+};
+}

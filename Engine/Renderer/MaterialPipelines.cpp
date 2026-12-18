@@ -1,0 +1,318 @@
+// Pipeline caching, dual-layer shader selection, sky/effect pipelines, and 128-byte MaterialGpu packing.
+#include "RendererInternal.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <unordered_map>
+
+namespace haniya::renderer {
+namespace {
+gpu::Cull mapCull(render::CullMode c) noexcept {
+    switch (c) {
+    case render::CullMode::Back: return gpu::Cull::Back;
+    case render::CullMode::Front: return gpu::Cull::Front;
+    case render::CullMode::None: return gpu::Cull::None;
+    }
+    return gpu::Cull::Back;
+}
+
+gpu::Blend mapBlend(render::BlendMode b) noexcept {
+    switch (b) {
+    case render::BlendMode::Opaque:
+    case render::BlendMode::Mask: return gpu::Blend::Opaque;
+    case render::BlendMode::AlphaBlend: return gpu::Blend::Alpha;
+    case render::BlendMode::Additive: return gpu::Blend::Additive;
+    case render::BlendMode::Multiply: return gpu::Blend::Multiply;
+    case render::BlendMode::Premultiplied: return gpu::Blend::Premultiplied;
+    }
+    return gpu::Blend::Opaque;
+}
+
+std::uint64_t handleKey(std::uint32_t slot, std::uint32_t gen) noexcept {
+    return (std::uint64_t(gen) << 32) | slot;
+}
+
+void writeUniform(std::byte* dst, const render::UniformValue& v) noexcept {
+    using U = render::UniformType;
+    if (v.type == U::Mat3) {
+        // Pack 3 rows (row-major, matching Slang float3x3/float4x4 constructors) into 3 std430 vec4s (48 bytes).
+        for (int r = 0; r < 3; ++r)
+            std::memcpy(dst + r * 16, &v.words[r * 3], 12);
+        return;
+    }
+    std::memcpy(dst, v.words.data(), render::uniformSize(v.type));
+}
+}  // namespace
+
+const std::string& Renderer::Impl::shaderOf(const render::Frame& frame, const render::DrawItem& item, detail::Kind kind) const {
+    static const std::string standard;
+    const auto& shader = frame.materials[item.materialIndex].second.shader;
+    if (shader.empty()) return standard;
+    const auto it = materials->entries.find(shader);
+    if (it == materials->entries.end()) return standard;
+    const auto& entry = it->second;
+    if (entry.mode == ShaderMode::Hooks && hasHook(entry.hooks, ShaderHook::Sky))
+        return standard;
+    const bool idsOrShadow = kind == detail::Kind::Ids || kind == detail::Kind::IdsCanvas || kind == detail::Kind::Shadow;
+    if (idsOrShadow) {
+        if (entry.mode == ShaderMode::Hooks && hasHook(entry.hooks, ShaderHook::Vertex))
+            return shader;
+        return standard;
+    }
+    return shader;
+}
+
+bool Renderer::Impl::batchable(const render::Frame& frame, const render::DrawItem& a, const render::DrawItem& b, bool ids) const {
+    const auto& ma = frame.materials[a.materialIndex].second;
+    const auto& mb = frame.materials[b.materialIndex].second;
+    const auto kind = ids ? detail::Kind::Ids : detail::Kind::Opaque;
+    return a.mesh == b.mesh && a.meshVersion == b.meshVersion && a.first == b.first && a.count == b.count &&
+           (a.world.determinant() < 0) == (b.world.determinant() < 0) &&
+           a.hasScissor == b.hasScissor && (!a.hasScissor || a.scissor == b.scissor) &&
+           ma.effectiveCull() == mb.effectiveCull() &&
+           ma.effectiveBlend() == mb.effectiveBlend() &&
+           ma.depthTest == mb.depthTest &&
+           ma.effectiveDepthWrite() == mb.effectiveDepthWrite() &&
+           ma.polygonOffset == mb.polygonOffset &&
+           shaderOf(frame, a, kind) == shaderOf(frame, b, kind);
+}
+
+Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, detail::Kind kind,
+                                                     const render::MaterialData& mat, gpu::Format format,
+                                                     bool unlit, const std::string& activeFog) {
+    const auto& baseEntry = materials->entries.at(name);
+    const bool ids = kind == detail::Kind::Ids || kind == detail::Kind::IdsCanvas;
+    const bool canvas = kind == detail::Kind::Canvas || kind == detail::Kind::IdsCanvas;
+    const bool shadow = kind == detail::Kind::Shadow;
+    const bool useFog = !ids && !shadow && !canvas && !activeFog.empty() &&
+                        (name.empty() || baseEntry.mode == ShaderMode::Hooks) &&
+                        !(baseEntry.mode == ShaderMode::Hooks && hasHook(baseEntry.hooks, ShaderHook::Fog)) &&
+                        materials->fogCompiler != nullptr;
+    const Materials::Impl::Entry* entry = &baseEntry;
+    std::uint64_t fogGen = 0;
+    std::string fogKeyName;
+    if (useFog) {
+        HANIYA_TRY(fogged, materials->fogCompiler(name, activeFog));
+        entry = fogged;
+        fogKeyName = activeFog;
+        fogGen = materials->entries.at(activeFog).generation;
+    }
+
+    const gpu::Cull cull = shadow ? (mat.cull ? mapCull(*mat.cull) : gpu::Cull::None) : mapCull(mat.effectiveCull());
+    const gpu::Blend blend = (ids || shadow) ? gpu::Blend::Opaque
+                           : (kind == detail::Kind::Blended || kind == detail::Kind::Canvas)
+                                 ? (mat.isBlended() ? mapBlend(mat.effectiveBlend()) : gpu::Blend::Alpha)
+                                 : gpu::Blend::Opaque;
+    const bool depthTest = !canvas && (ids || shadow ? true : mat.depthTest);
+    const bool depthWrite = !canvas && (shadow || ids ? true : mat.effectiveDepthWrite());
+    const float biasSlope = (shadow ? 1.5f : 0.0f) + mat.polygonOffset.factor;
+    const float biasConst = (shadow ? 1.0f : 0.0f) + mat.polygonOffset.units;
+
+    const detail::PipelineKey key{
+        name, entry->generation, static_cast<int>(kind), static_cast<int>(blend), static_cast<int>(cull),
+        depthTest, depthWrite, std::bit_cast<std::uint32_t>(biasSlope), std::bit_cast<std::uint32_t>(biasConst),
+        static_cast<int>(format), unlit && !useFog, fogKeyName, fogGen,
+    };
+    if (auto it = pipelines.find(key); it != pipelines.end())
+        return it->second;
+    for (auto it = pipelines.begin(); it != pipelines.end();) {
+        const bool staleMat = it->first.name == name && it->first.fogName == fogKeyName && it->first.generation != entry->generation;
+        const bool staleFog = !fogKeyName.empty() && it->first.fogName == fogKeyName && it->first.fogGeneration != fogGen;
+        if (staleMat || staleFog) {
+            device->destroy(it->second);
+            it = pipelines.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    const bool isRaw = entry->mode == ShaderMode::Raw && !ids && !shadow;
+    const char* vsName = isRaw ? "vsMain" : ((shadow || (unlit && !useFog)) ? "shadowVertexMain" : ids ? "idVertexMain" : "vertexMain");
+    const char* fsName = isRaw ? "fsMain" : (shadow ? "shadowMain" : ids ? "idMain" : (unlit && !useFog) ? "unlitMain" : "fragmentMain");
+    const auto* vertex = entry->shader.find(vsName);
+    const auto* fragment = entry->shader.find(fsName);
+    gpu::GraphicsPipelineDesc d;
+    d.vertex = {vertex->spirv, vertex->name};
+    d.fragment = {fragment->spirv, fragment->name};
+    if (!shadow)
+        d.colors = {format};
+    d.depth = gpu::Format::D32Float;
+    d.cull = cull;
+    d.depthBias = biasConst;
+    d.depthBiasSlope = biasSlope;
+    d.blend = blend;
+    d.depthWrite = depthWrite;
+    d.depthCompare = depthTest ? gpu::CompareOp::LessEqual : gpu::CompareOp::Always;
+    d.pushConstantBytes = sizeof(detail::Constants);
+    d.label = "material " + (name.empty() ? std::string("standard") : name);
+    HANIYA_TRY(handle, device->createPipeline(d));
+    pipelines.emplace(key, handle);
+    return handle;
+}
+
+Result<gpu::PipelineHandle> Renderer::Impl::skyPipeline(const std::string& name, gpu::Format format) {
+    const auto& entry = materials->entries.at(name);
+    const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format));
+    if (auto it = skyPipelines.find(key); it != skyPipelines.end())
+        return it->second;
+    for (auto it = skyPipelines.begin(); it != skyPipelines.end();) {
+        if (std::get<0>(it->first) == name && std::get<1>(it->first) != entry.generation) {
+            device->destroy(it->second);
+            it = skyPipelines.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    const auto* vertex = entry.shader.find("skyVertex");
+    const auto* fragment = entry.shader.find("skyFragment");
+    gpu::GraphicsPipelineDesc d;
+    d.vertex = {vertex->spirv, vertex->name};
+    d.fragment = {fragment->spirv, fragment->name};
+    d.colors = {format};
+    d.depth = gpu::Format::D32Float;
+    d.cull = gpu::Cull::None;
+    d.blend = gpu::Blend::Opaque;
+    d.depthWrite = false;
+    d.depthCompare = gpu::CompareOp::Always;
+    d.pushConstantBytes = sizeof(detail::SkyConstants);
+    d.label = "sky " + name;
+    HANIYA_TRY(handle, device->createPipeline(d));
+    skyPipelines.emplace(key, handle);
+    return handle;
+}
+
+Result<gpu::PipelineHandle> Renderer::Impl::effectPipeline(const std::string& name, gpu::Format format) {
+    const auto& entry = materials->effects.at(name);
+    const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format));
+    if (auto it = effectPipelines.find(key); it != effectPipelines.end())
+        return it->second;
+    for (auto it = effectPipelines.begin(); it != effectPipelines.end();) {
+        if (std::get<0>(it->first) == name && std::get<1>(it->first) != entry.generation) {
+            device->destroy(it->second);
+            it = effectPipelines.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    gpu::GraphicsPipelineDesc d;
+    d.vertex = {entry.shader.entries[0].spirv, entry.shader.entries[0].name};
+    d.fragment = {entry.shader.entries[1].spirv, entry.shader.entries[1].name};
+    d.colors = {format};
+    d.cull = gpu::Cull::None;
+    d.pushConstantBytes = sizeof(detail::EffectConstants);
+    d.label = "effect " + name;
+    HANIYA_TRY(handle, device->createPipeline(d));
+    effectPipelines.emplace(key, handle);
+    return handle;
+}
+
+Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Frame& frame, std::uint32_t) {
+    detail::PackedMaterials out;
+    out.materials.resize(std::max<std::size_t>(frame.materials.size(), 1));
+    std::unordered_map<std::uint64_t, std::uint64_t> texVersion;
+    for (std::size_t i = 0; i < frame.textures.size(); ++i)
+        texVersion[handleKey(frame.textures[i].first.slot, frame.textures[i].first.generation)] =
+            i < frame.textureVersions.size() ? frame.textureVersions[i] : 1u;
+    std::unordered_map<std::uint64_t, std::uint64_t> bufVersion;
+    for (const auto& b : frame.buffers)
+        bufVersion[handleKey(b.handle.slot, b.handle.generation)] = b.version;
+
+    auto resolveTex = [&](render::TextureHandle h, std::optional<render::Filter> filterOpt,
+                          std::optional<render::Wrap> wrapOpt, std::uint32_t& slot, std::uint32_t& samplerIndex) -> Status {
+        slot = detail::noTexture;
+        samplerIndex = 0;
+        if (!h) return {};
+        const auto it = texVersion.find(handleKey(h.slot, h.generation));
+        const std::uint64_t ver = it != texVersion.end() ? it->second : 1u;
+        const auto* t = objects->find(cache->object(h, ver));
+        if (!t || !t->texture || t->textureSlot == detail::noTexture) return {};
+        slot = t->textureSlot;
+        if (filterOpt || wrapOpt) {
+            auto s = objects->samplerFor(filterOpt.value_or(t->filter), wrapOpt.value_or(t->wrap));
+            if (auto* err = std::get_if<Error>(&s)) return *err;
+            samplerIndex = std::get<std::uint32_t>(s);
+        } else {
+            samplerIndex = t->samplerSlot;
+        }
+        out.textures.push_back(t);
+        return {};
+    };
+
+    for (std::size_t i = 0; i < frame.materials.size(); ++i) {
+        const auto& m = frame.materials[i].second;
+        auto& g = out.materials[i];
+        g.baseColor[0] = m.baseColor.r; g.baseColor[1] = m.baseColor.g;
+        g.baseColor[2] = m.baseColor.b; g.baseColor[3] = m.baseColor.a;
+        g.emissive[0] = m.emissive.x; g.emissive[1] = m.emissive.y;
+        g.emissive[2] = m.emissive.z; g.emissive[3] = m.metallic;
+        std::copy(m.params.begin(), m.params.end(), g.params);
+        g.roughness = m.roughness;
+        g.cutoff = m.cutoff;
+        g.alphaMode = m.effectiveAlphaMode();
+        g.flags = (m.unlit ? 1u : 0u) | (m.distanceField ? 2u : 0u);
+        g.normalScale = m.normalScale;
+        g.occlusionStrength = m.occlusionStrength;
+        g.extraBuffer = detail::noTexture;
+        g.extraOffset = 0;
+
+        if (auto e = resolveTex(m.baseTexture, {}, {}, g.texture, g.sampler)) return *e;
+        if (m.unlit && m.shader.empty()) g.normalTexture = detail::noTexture;
+        else if (auto e = resolveTex(m.normalTexture, {}, {}, g.normalTexture, g.normalSampler)) return *e;
+        if (auto e = resolveTex(m.metallicRoughnessTexture, {}, {}, g.mrTexture, g.mrSampler)) return *e;
+        if (auto e = resolveTex(m.occlusionTexture, {}, {}, g.occTexture, g.occSampler)) return *e;
+        if (auto e = resolveTex(m.emissiveTexture, {}, {}, g.emissiveTexture, g.emissiveSampler)) return *e;
+
+        const auto entryIt = m.shader.empty() ? materials->entries.end() : materials->entries.find(m.shader);
+        if (entryIt != materials->entries.end() && entryIt->second.extraBytes > 0) {
+            const auto& entry = entryIt->second;
+            const std::size_t baseOff = out.extraBytes.size();
+            out.extraBytes.resize(baseOff + entry.extraBytes, std::byte{0});
+            const std::string matPath = "material." + (i < frame.materialNames.size() && !frame.materialNames[i].empty()
+                                                           ? frame.materialNames[i] : std::to_string(i));
+            for (const auto& u : entry.uniforms) {
+                const auto uIt = m.uniforms.find(u.name);
+                if (uIt == m.uniforms.end())
+                    return Error{ErrorCode::MissingInput, matPath + ".uniforms." + u.name,
+                                 "missing required uniform '" + u.name + "' for shader '" + m.shader + "'"};
+                if (uIt->second.type != u.type)
+                    return Error{ErrorCode::InvalidValue, matPath + ".uniforms." + u.name,
+                                 "uniform '" + u.name + "' type does not match shader '" + m.shader + "'"};
+                writeUniform(out.extraBytes.data() + baseOff + u.offset, uIt->second);
+            }
+            for (std::size_t k = 0; k < entry.textures.size(); ++k) {
+                const auto& tName = entry.textures[k];
+                const auto tIt = m.textures.find(tName);
+                if (tIt == m.textures.end() || !tIt->second.texture)
+                    return Error{ErrorCode::MissingInput, matPath + ".textures." + tName,
+                                 "missing required texture '" + tName + "' for shader '" + m.shader + "'"};
+                std::uint32_t ts[2]{detail::noTexture, 0};
+                if (auto e = resolveTex(tIt->second.texture, tIt->second.filter, tIt->second.wrap, ts[0], ts[1]))
+                    return *e;
+                if (ts[0] == detail::noTexture)
+                    return Error{ErrorCode::InvalidValue, matPath + ".textures." + tName,
+                                 "texture '" + tName + "' is not Sampled or not uploaded"};
+                std::memcpy(out.extraBytes.data() + baseOff + entry.texturesOffset + k * 8, ts, 8);
+            }
+            for (std::size_t k = 0; k < entry.buffers.size(); ++k) {
+                const auto& bName = entry.buffers[k];
+                const auto bIt = m.buffers.find(bName);
+                if (bIt == m.buffers.end() || !bIt->second)
+                    return Error{ErrorCode::MissingInput, matPath + ".buffers." + bName,
+                                 "missing required buffer '" + bName + "' for shader '" + m.shader + "'"};
+                const auto h = bIt->second;
+                const auto bvIt = bufVersion.find(handleKey(h.slot, h.generation));
+                const std::uint64_t ver = bvIt != bufVersion.end() ? bvIt->second : 1u;
+                const auto* bObj = objects->find(cache->object(h, ver));
+                if (!bObj || !bObj->buffer || bObj->bufferSlot == detail::noTexture)
+                    return Error{ErrorCode::InvalidValue, matPath + ".buffers." + bName,
+                                 "buffer '" + bName + "' must have BufferUsage::Storage and be uploaded"};
+                out.buffers.push_back(bObj);
+                std::memcpy(out.extraBytes.data() + baseOff + entry.buffersOffset + k * 4, &bObj->bufferSlot, 4);
+            }
+            g.extraOffset = static_cast<std::uint32_t>(baseOff);
+        }
+    }
+    return out;
+}
+}

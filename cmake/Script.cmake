@@ -46,6 +46,8 @@ add_library(haniya_script STATIC
   Engine/Script/HostCalls.cpp
   Engine/Script/ExtBindings.cpp
   Engine/Script/Resources.cpp
+  Engine/Script/MaterialParse.cpp
+  Engine/Script/ShaderParse.cpp
   Engine/Script/ResourceMeshes.cpp
   Engine/Script/ResourceBuffers.cpp
   Engine/Script/Content.cpp

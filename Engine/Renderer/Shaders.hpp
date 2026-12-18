@@ -70,6 +70,12 @@ struct MaterialData {
     float roughness, cutoff;
     uint alphaMode, texture;
     uint sampler, normalTexture, flags, normalSampler;  // flags: 1 unlit, 2 distance field
+    float normalScale, occlusionStrength;
+    uint mrTexture, mrSampler;
+    uint occTexture, occSampler;
+    uint emissiveTexture, emissiveSampler;
+    uint extraBuffer, extraOffset;
+    uint pad0, pad1;
 };
 struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // info.x: texel size in world units
 struct FrameHeader {
@@ -92,6 +98,7 @@ struct Surface {
     float roughness;
     float2 pixel;     // render target position, for screen-space lookups
     bool unlit;       // the material asks for albedo plus emissive, without lighting
+    float occlusion;  // 0..1 ambient occlusion factor
 };
 
 static const float PI = 3.14159265;
@@ -149,7 +156,7 @@ float3 standardLighting(Surface s) {
     float3 diffuseColor = s.albedo.rgb * (1.0 - metallic);
     float nv = max(dot(n, v), 1e-4);
     // Ambient light from a uniform surrounding: diffuse plus reflection at normal incidence.
-    float3 sum = header.ambient.rgb * (diffuseColor + f0);
+    float3 sum = header.ambient.rgb * (diffuseColor + f0) * s.occlusion;
     // Directional lights, then the point and spot lights of this pixel's cluster (or all of them).
     uint localFirst = header.directionalCount, localCount = header.lightCount - header.directionalCount;
     uint listAt = 0xffffffffu;
@@ -317,7 +324,7 @@ ShadowVertexOut shadowVertexMain(uint vertex : SV_VertexID, uint instance : SV_V
     return o;
 }
 
-float4 albedoOf(MaterialData m, float2 uv, float4 color) {
+float4 albedoOfNoMask(MaterialData m, float2 uv, float4 color) {
     float4 albedo = m.baseColor * color;
     if (m.texture != 0xffffffffu) {
         float4 texel = textures[NonUniformResourceIndex(m.texture)].Sample(samplers[NonUniformResourceIndex(m.sampler)], uv);
@@ -329,6 +336,11 @@ float4 albedoOf(MaterialData m, float2 uv, float4 color) {
             albedo *= texel;
         }
     }
+    return albedo;
+}
+
+float4 albedoOf(MaterialData m, float2 uv, float4 color) {
+    float4 albedo = albedoOfNoMask(m, uv, color);
     if (m.alphaMode == 1 && albedo.a < m.cutoff)
         discard;
     return albedo;
@@ -351,6 +363,7 @@ float3 mappedNormal(MaterialData m, VertexOut i, float3 n) {
         return n;
     float3 v = textures[NonUniformResourceIndex(m.normalTexture)].SampleGrad(
         samplers[NonUniformResourceIndex(m.normalSampler)], i.uv, dx, dy).xyz * 2.0 - 1.0;
+    v.xy *= m.normalScale;
     // Opposing normals may cancel during minification (including UNORM rounding).
     if (dot(v, v) < 1e-4)
         return n;
@@ -358,7 +371,7 @@ float3 mappedNormal(MaterialData m, VertexOut i, float3 n) {
 }
 
 Surface surface(VertexOut i, bool front) {
-    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 80);
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
     float3 n = normalize(i.normal);
     if (m.normalTexture != 0xffffffffu)
         n = mappedNormal(m, i, n);
@@ -369,10 +382,22 @@ Surface surface(VertexOut i, bool front) {
     s.uv = i.uv;
     s.albedo = albedo;
     s.emissive = m.emissive.xyz;
+    if (m.emissiveTexture != 0xffffffffu)
+        s.emissive *= textures[NonUniformResourceIndex(m.emissiveTexture)].Sample(samplers[NonUniformResourceIndex(m.emissiveSampler)], i.uv).rgb;
     s.material = m.params;
     s.instance = i.instance;
     s.metallic = m.emissive.w;
     s.roughness = m.roughness;
+    if (m.mrTexture != 0xffffffffu) {
+        float4 mr = textures[NonUniformResourceIndex(m.mrTexture)].Sample(samplers[NonUniformResourceIndex(m.mrSampler)], i.uv);
+        s.roughness *= mr.g;
+        s.metallic *= mr.b;
+    }
+    s.occlusion = 1.0;
+    if (m.occTexture != 0xffffffffu) {
+        float occ = textures[NonUniformResourceIndex(m.occTexture)].Sample(samplers[NonUniformResourceIndex(m.occSampler)], i.uv).r;
+        s.occlusion = lerp(1.0, occ, m.occlusionStrength);
+    }
     s.pixel = i.position.xy;
     s.unlit = (m.flags & 1u) != 0u;
     return s;
@@ -391,9 +416,12 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
 // normal, position or instance parameters need to cross the rasterizer.
 [shader("fragment")]
 float4 unlitMain(ShadowVertexOut i) : SV_Target {
-    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 80);
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
     float4 c = albedoOf(m, i.uv, i.color);
-    float3 rgb = max(c.rgb + m.emissive.xyz, float3(0.0, 0.0, 0.0));
+    float3 em = m.emissive.xyz;
+    if (m.emissiveTexture != 0xffffffffu)
+        em *= textures[NonUniformResourceIndex(m.emissiveTexture)].Sample(samplers[NonUniformResourceIndex(m.emissiveSampler)], i.uv).rgb;
+    float3 rgb = max(c.rgb + em, float3(0.0, 0.0, 0.0));
     if (pc.encode != 0)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, c.a);
@@ -402,12 +430,12 @@ float4 unlitMain(ShadowVertexOut i) : SV_Target {
 // Shadow casters write depth only; alpha-masked texels below the cutoff cast no shadow.
 [shader("fragment")]
 void shadowMain(ShadowVertexOut i) {
-    albedoOf(buffers[pc.materials].Load<MaterialData>(i.material * 80), i.uv, i.color);
+    albedoOf(buffers[pc.materials].Load<MaterialData>(i.material * 128), i.uv, i.color);
 }
 
 [shader("fragment")]
 uint idMain(IdVertexOut i) : SV_Target {
-    albedoOf(buffers[pc.materials].Load<MaterialData>(i.material * 80), i.uv, i.color);
+    albedoOf(buffers[pc.materials].Load<MaterialData>(i.material * 128), i.uv, i.color);
     return i.pick;
 }
 )";

@@ -4,9 +4,12 @@
 // nothing is left behind, unless the transaction commits.
 #include <haniya/world/World.hpp>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -204,7 +207,83 @@ struct BufferData {
 };
 
 enum class AlphaMode { Opaque, Mask, Blend };
-// Metallic-roughness PBR parameters. Instances hold only differences (tint, slot overrides).
+enum class BlendMode : std::uint8_t { Opaque, Mask, AlphaBlend, Additive, Multiply, Premultiplied };
+enum class CullMode : std::uint8_t { Back, Front, None };
+
+struct PolygonOffset {
+    float factor = 0.0f;
+    float units = 0.0f;
+    bool operator==(const PolygonOffset&) const = default;
+};
+
+enum class UniformType : std::uint8_t {
+    Float, Vec2, Vec3, Vec4,
+    Int, IVec2, IVec4,
+    Uint, UVec2, UVec4,
+    Bool, Mat3, Mat4,
+};
+
+struct UniformValue {
+    UniformType type = UniformType::Float;
+    std::array<std::uint32_t, 16> words{};
+    bool operator==(const UniformValue&) const = default;
+
+    static constexpr UniformValue fromFloat(float v) noexcept {
+        return {UniformType::Float, {std::bit_cast<std::uint32_t>(v)}};
+    }
+    static constexpr UniformValue fromVec2(float x, float y) noexcept {
+        return {UniformType::Vec2, {std::bit_cast<std::uint32_t>(x), std::bit_cast<std::uint32_t>(y)}};
+    }
+    static constexpr UniformValue fromVec3(float x, float y, float z) noexcept {
+        return {UniformType::Vec3, {std::bit_cast<std::uint32_t>(x), std::bit_cast<std::uint32_t>(y),
+                                    std::bit_cast<std::uint32_t>(z)}};
+    }
+    static constexpr UniformValue fromVec4(float x, float y, float z, float w) noexcept {
+        return {UniformType::Vec4, {std::bit_cast<std::uint32_t>(x), std::bit_cast<std::uint32_t>(y),
+                                    std::bit_cast<std::uint32_t>(z), std::bit_cast<std::uint32_t>(w)}};
+    }
+    static constexpr UniformValue fromInt(std::int32_t v) noexcept {
+        return {UniformType::Int, {static_cast<std::uint32_t>(v)}};
+    }
+    static constexpr UniformValue fromIVec2(std::int32_t x, std::int32_t y) noexcept {
+        return {UniformType::IVec2, {static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y)}};
+    }
+    static constexpr UniformValue fromIVec4(std::int32_t x, std::int32_t y, std::int32_t z, std::int32_t w) noexcept {
+        return {UniformType::IVec4, {static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y),
+                                     static_cast<std::uint32_t>(z), static_cast<std::uint32_t>(w)}};
+    }
+    static constexpr UniformValue fromUint(std::uint32_t v) noexcept {
+        return {UniformType::Uint, {v}};
+    }
+    static constexpr UniformValue fromUVec2(std::uint32_t x, std::uint32_t y) noexcept {
+        return {UniformType::UVec2, {x, y}};
+    }
+    static constexpr UniformValue fromUVec4(std::uint32_t x, std::uint32_t y, std::uint32_t z, std::uint32_t w) noexcept {
+        return {UniformType::UVec4, {x, y, z, w}};
+    }
+    static constexpr UniformValue fromBool(bool v) noexcept {
+        return {UniformType::Bool, {v ? 1u : 0u}};
+    }
+    static constexpr UniformValue fromMat3(const std::array<float, 9>& m) noexcept {
+        UniformValue u{UniformType::Mat3, {}};
+        for (std::size_t i = 0; i < 9; ++i) u.words[i] = std::bit_cast<std::uint32_t>(m[i]);
+        return u;
+    }
+    static constexpr UniformValue fromMat4(const std::array<float, 16>& m) noexcept {
+        UniformValue u{UniformType::Mat4, {}};
+        for (std::size_t i = 0; i < 16; ++i) u.words[i] = std::bit_cast<std::uint32_t>(m[i]);
+        return u;
+    }
+};
+
+struct TextureBinding {
+    TextureHandle texture;
+    std::optional<Filter> filter;
+    std::optional<Wrap> wrap;
+    bool operator==(const TextureBinding&) const = default;
+};
+
+// Metallic-roughness PBR parameters and open dual-layer shading bindings.
 struct MaterialData {
     bool operator==(const MaterialData&) const = default;
     Color baseColor;
@@ -225,6 +304,45 @@ struct MaterialData {
     // as the vec4 uniform materialParams.
     std::string shader;
     std::array<float, 4> params{};
+
+    // M2-B open PBR slots, pipeline state, conservative vertex displacement bounds, and named bindings.
+    float normalScale = 1.0f;
+    TextureHandle metallicRoughnessTexture;
+    TextureHandle occlusionTexture;
+    float occlusionStrength = 1.0f;
+    TextureHandle emissiveTexture;
+    std::optional<BlendMode> blend;
+    bool depthTest = true;
+    std::optional<bool> depthWrite;
+    std::optional<CullMode> cull;
+    PolygonOffset polygonOffset{};
+    Vec3 displacementBounds{};  // Conservative local-space AABB half-expansion; must be finite and >= 0.
+    std::map<std::string, UniformValue, std::less<>> uniforms;
+    std::map<std::string, TextureBinding, std::less<>> textures;
+    std::map<std::string, BufferHandle, std::less<>> buffers;
+
+    constexpr BlendMode effectiveBlend() const noexcept {
+        if (blend) return *blend;
+        return alpha == AlphaMode::Mask ? BlendMode::Mask
+             : alpha == AlphaMode::Blend ? BlendMode::AlphaBlend
+                                         : BlendMode::Opaque;
+    }
+    constexpr CullMode effectiveCull() const noexcept {
+        if (cull) return *cull;
+        return doubleSided ? CullMode::None : CullMode::Back;
+    }
+    constexpr bool isBlended() const noexcept {
+        const auto b = effectiveBlend();
+        return b == BlendMode::AlphaBlend || b == BlendMode::Additive ||
+               b == BlendMode::Multiply || b == BlendMode::Premultiplied;
+    }
+    constexpr bool effectiveDepthWrite() const noexcept {
+        return depthWrite ? *depthWrite : !isBlended();
+    }
+    constexpr std::uint32_t effectiveAlphaMode() const noexcept {
+        const auto b = effectiveBlend();
+        return b == BlendMode::Mask ? 1u : (isBlended() ? 2u : 0u);
+    }
 };
 
 // What an importer produces; generators may use it too.
@@ -246,6 +364,8 @@ Vec3 vertexPosition(const MeshData& mesh, std::uint32_t index) noexcept;
 std::size_t channels(PixelFormat format) noexcept;
 std::size_t bytesPerTexel(PixelFormat format) noexcept;
 bool isFloatOrDepth(PixelFormat format) noexcept;
+std::size_t uniformSize(UniformType type) noexcept;
+std::size_t uniformAlign(UniformType type) noexcept;
 std::size_t bytes(const MeshData& mesh) noexcept;
 std::size_t bytes(const MaterialData& material) noexcept;
 

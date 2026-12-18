@@ -1,35 +1,29 @@
-# HaniyaEngine 交接 · 2026-12-17
+# HaniyaEngine 交接 · 2026-12-18
 
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M1` 全部完成并完成门禁收敛修复，等待复审
+## 当前状态：`M2` 第 1 波（前置 VVL + `M2-A` + `M2-B`）已完成，停在 `M2-C` 前等待审查
 
 - **分支与提交链（`main`）**：
-  - `937ff81` · `M1-A`（QuickJS-ng v0.18.0 选型与 [D-007](Decisions/D-007-JsRuntime.md)）
-  - `26dc7a4` · `M1-B`（`Engine/Script/` v2 TypeScript 宿主与 [Script.md](Contracts/Script.md)）
-  - `3ee12d8` · `M1-C`（`Engine/Runtime/`、Vulkan `player`、`haniya v2` 离屏观察与交互原语）
-  - `06e7c7c` · 阶段 1 审查修复（零 `any` `.d.ts`、热重载零泄漏/原子回滚、边界 fail-fast、键鼠回放与核心组件 `set`/`remove`）
-  - `f4de296` · `M1-D`（纯 C11 版本化扩展 ABI、C++20 薄包装、动态库加载/卸载与 [Extensions.md](Contracts/Extensions.md)）
-  - `b04df56` · `M1-E`（`Tools/BuildTs.py`、`Samples/Games/Starter/` + `starter_ext`、`Tools/PackV2.py`、`Tests/V2Starter.py` 与初版 `M1Report.md`）
-  - `08e92b3` · `M1` 门禁收敛修复（B1 原子扩展提交、B2 `Player`/`Game` 补 `licenses/earcut.txt`、B3 无头无 Vulkan `Session::dumpDts` + `BuildTs.py`、Ubuntu CI `esbuild` 检测及 7 项警告/建议）
+  - `08e92b3` · `M1` 门禁收敛修复（`M1` 门禁已正式通过，见 [M1Report.md](Contracts/M1Report.md)）
+  - `ca8fc1e` · `M2` 前置 VVL 守卫（`haniya v2 --validation/--require-validation`、`V2VulkanCommand`/`V2Starter` 挂 VVL + 3 条 `08e92b3` 小建议）
+  - `da94689` · `M2-A` 开放几何/纹理/缓冲契约（灵活 `VertexLayout` + 局部更新、8 种 `PixelFormat`/`Cube`/`2DArray`/RT/Storage、通用 `GpuBuffer`、原地 `replace(Texture/Material)`、TypedArray 绑定与严格 `.d.ts`）
+  - 本提交 · `M2-B` 双层着色契约（完整 PBR 贴图槽、命名 Uniform Block 无 `float[4]` 上限、自定义纹理与只读 SSBO、完整管线状态、`displacementBounds`、`vertex`/`surface`/`light`/`sky`/`fog` 钩子 + `vsMain`/`fsMain` 逃生舱、`line N:C:` 诊断与回滚、`haniya v2` `shader`/`env` op 与文档同步）
 - **最新已验证结果**：
-  - `Tools/BuildTs.py --check` 在 `build-vk`（`V2Smoke`/`Starter`）与无头 `build-c4`（`Starter` 及 `SampleExtension` 读写 `demo.Val`）全通过。
-  - Windows MSVC 2022 Release（RTX 4070 SUPER）：`build-c4` **58/58**（9.45 s）；`build-vk` 9 项必测回归（`Dependencies`/`BuildInventory`/`ScriptHost`/`ScriptTypecheck`/`Extensions`/`V2Runtime`/`V2VulkanCommand`/`V2Starter`/`Export`）**9/9**（38.27 s）；底层 8 项 Vulkan 测试启用 VVL 零错误，`V2VulkanCommand`/`V2Starter`/`haniya v2`/`player` 默认 `validation=false` 未挂 VVL（待 `M2-A` 前补齐）。
-  - `Tools/PackV2.py --verify` 打包 `Starter.zip`（**3,805,100 B**，`player.exe` 7,364,096 B，`starter_ext.dll` 130,560 B，**28 文件**，含 `licenses/earcut.txt`），干净解压目录通过 `NoOpenGL.py`、`--smoke`、`--hidden` 与 `--startup`（`firstPresentMs = 637.60 ms`，无音频设备静音降级）。
-  - WSL Debian 12 GCC 12.2.0：`ext_abi.h` 严格 C11 零警告；`HANIYA_BASE_ONLY=ON` **13/13**（零 `_deps`）；headless `Extensions`/`V2Runtime`/`ScriptHost`/`Dependencies` **4/4** 通过。
-- **未测项**：原生 Ubuntu 24.04 硬件（交由 CI）、人工可见桌面窗口长时手玩、逐帧 `P50/P95/P99`/CPU-GPU 分项/Draw Call/峰值内存显存（`M1` 未加装逐帧采样）、macOS。
+  - Windows MSVC 2022 Release：`build-c4` **59/59**（8.38 s）；`build-vk` **85/85**（119.77 s，0 失败、0 跳过），其中 `Gpu`/`Rhi`/`Renderer`/`InFlight`/`OpenRenderer`/`DualLayerShader`/`Window`/`Observation`/`V2VulkanCommand`/`V2Starter` 全部启用真实 VVL + 同步校验且 **0 错误 0 警告**（`DualLayerShader` 通过 RTX 4070 SUPER 与 Intel UHD 770 双适配器）。
+  - `Tools/BuildTs.py --check` 4/4 通过（`Tests/Fixtures/V2Smoke` 与 `Samples/Games/Starter` × `build-c4`/`build-vk`）。
+  - `Tools/PackV2.py --verify` 打包 `Starter.zip`（3,903,478 B，`player.exe` 7,604,736 B，28 文件，`firstPresentMs = 799.85 ms`，包内零 `*slang*` 文件，`player` 保持零 Slang 编译器依赖）。
+  - WSL Debian 12 GCC 12.2.0：`HANIYA_BASE_ONLY=ON` **14/14**（0.98 s，零 `_deps`）；headless 核心 5 项（`OpenRender`/`Dependencies`/`ScriptHost`/`Extensions`/`V2Runtime`）**5/5**（0.34 s）。
+- **未测项**：`GlCompat`（无本机构建目录，仅静态核查、交由 CI 验证）、原生 Ubuntu 24.04 硬件（交由 CI）、人工可见桌面窗口长时手测。
 
 ## 下一位 Agent 的第一条具体动作
 
-> **门禁停点**：`M1` 全部完成并已更新 [M1Report.md](Contracts/M1Report.md)，**当前停在 `M2-A` 之前等待审核员复审门禁**。
+> **审查停点**：`M2` 第 1 波（前置 VVL + `M2-A` + `M2-B`）已完成并推送，**当前严格停在 `M2-C` 之前等待审查**。
 
-审核员确认 `M1` 门禁通过后，按 [ImplementationPlan.md#m2](ImplementationPlan.md#m2) 启动 **`M2-A`**：
-1. 先为 `haniya v2` 增加 `--validation` 并为 `V2Starter`/`V2VulkanCommand` 挂载 `validation_env`；
-2. 扩展 `Engine/Render` `MeshData`（灵活 `VertexLayout` + 局部更新）、`TextureData`（浮点/Cube/RT/Storage）与通用 `GpuBuffer`；
-3. 补齐 `Engine/Renderer` Vulkan 支持与 `Engine/Script` TypedArray 绑定及契约测试（VVL 零错误），保持 `V2Starter` 回归全绿。
+审核员确认第 1 波通过后，按 [ImplementationPlan.md](ImplementationPlan.md) 第 3 节启动 **`M2-C`**（轻量声明式 `GraphicsPass`/`ComputePass`/离屏命名 RT + HDR `RGBA16F` + AgX/Bloom + IBL 预过滤金字塔，严禁提前抢跑 `M2-D..F` 之外的特性）。
 
 ## 纠偏警报记录与工作区
 
-- **`M1` 累计警报**：`M1-B`（`A1`/`A5`）、阶段 1（`A1`/`A5`）、门禁收敛修复（`A5` → 抽取 `Tools/V2Common.py` 55 行）；`M1-A`/`M1-C`/`M1-D`/`M1-E` 均无警报。
-- **常用构建目录**：`build-c4`、`build-vk`（勿新增 `build-*` 目录）；`Tools/ts/node_modules/` 已入 `.gitignore`。
+- **`M2` 第 1 波触发警报**：`A1`（文件膨胀）→ 拆分 `Engine/Renderer/Renderer.cpp`（1,607 → 1,102 行）至 `DeviceObjects.hpp`/`DeviceUpload.cpp`/`TextureUpload.cpp`/`MaterialPipelines.cpp`/`RendererInternal.hpp`，并将新文件按职责拆分为 `Validation.cpp`/`ShaderHooks.hpp`/`ShaderHookEntries.hpp`/`MaterialParse.cpp`/`ShaderParse.cpp`/`DualLayerShaderTests.cpp`/`MaterialContractTests.cpp`（全部新文件均 ≤ 400 行）。未触发 `A2`–`A7`。
+- **常用构建目录**：`build-c4`、`build-vk`（勿新增 `build-*` 目录；Windows 上严禁并发跑两个 MSBuild `--parallel`，须顺序执行）；`Tools/ts/node_modules/` 已入 `.gitignore`。

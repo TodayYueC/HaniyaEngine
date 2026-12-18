@@ -1,48 +1,45 @@
-# R06 · 网格、材质、灯光与实例（`M2` 将扩展为开放契约）
+# R06 · 网格、材质、纹理、缓冲与组件（`M2-A/B` 开放契约）
 
-> **2026-12-17 说明**：本页描述当前 `M0` 代码中的封闭描述层（固定 5 顶点属性、`RGBA8/R8`、2 张贴图、`float[4]` 参数）。按 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md) 与 [TechnicalDesign.md §4](../TechnicalDesign.md)，`M2-A`/`M2-B` 将其扩展为灵活 `VertexLayout`、局部更新、多格式纹理/RT、通用 `GpuBuffer` 与完整 PBR/自定义着色契约。
+> **2026-12-18 说明**：`M2-A`（`da94689`）与 `M2-B` 已在 `haniya_render` 打开灵活 `VertexLayout` + 局部动态更新、多格式/维度/用途纹理、通用 `GpuBuffer`、原地 `replace(TextureHandle/MaterialHandle)`、完整 PBR 贴图槽、管线状态、`displacementBounds` 与命名 `uniforms`/`textures`/`buffers` 绑定，保持 `HANIYA_BASE_ONLY=ON` 零第三方与零后端头依赖。
 
 位于 `haniya_render`，头文件为 `Resources.hpp` 和 `Components.hpp`，只链接 [World](World.md)，属于基础构建，不含图形后端。生成网格、导入模型和脚本创建的资源都使用同一套描述和校验。约定来自 [A11](../Architecture.md#a11)。
 
 ## 描述
 
-**网格**。`MeshData` 是带索引的三角形：
-- 位置必填；法线、UV 和线性颜色可选，给出时数量必须与位置相同。
-- 索引为 32 位，数量是 3 的倍数。
-- 子网格是一段索引范围加材质槽，槽号小于 8；不给子网格时，全部索引使用槽 0。
-- 约定 +Y 向上、-Z 向前，逆时针为正面。
+**网格**。`MeshData` 是带索引的三角形，支持两条同构路径：
+- 默认紧凑 SoA 路径：位置必填；法线、UV、线性颜色与切线可选，给出时数量必须与位置相同；
+- 开放 `VertexLayout` 路径：通过 `layout.streams`（stride）与 `layout.attributes`（命名属性如 `position`/`normal`/`uv`/`color`/`aPhase`/`aCustom0..3`、`AttributeFormat::{F32,F16,U8Norm,U16,U32}`、1–4 分量、offset/stream）配原始字节流 `vertexStreams`；`validate` 对空布局、越界、对齐与长度不匹配快速失败，`bounds()` 与 CPU/GPU 拾取准确复用；
+- 索引为 32 位，数量是 3 的倍数；子网格是一段索引范围加材质槽（槽号 `< 8`），不给子网格时全部索引使用槽 0；约定 +Y 向上、-Z 向前，逆时针为正面。
 
-`validate` 的错误路径指向具体元素，例如 `mesh.indices[7]: index 9 is outside 4 vertices`、`mesh.uvs: has 3 entries for 4 positions`。另有两个工具函数：`computeNormals` 按面积加权生成平滑法线，退化顶点取 +Y；`bounds` 计算包围盒。
+`validate` 的错误路径指向具体元素，例如 `mesh.indices[7]: index 9 is outside 4 vertices`、`mesh.uvs: has 3 entries for 4 positions`。另有两个工具函数：`computeNormals`（仅支持默认 SoA 网格）按面积加权生成平滑法线，退化顶点取 +Y；`bounds` 计算包围盒。
 
 `Resources::rangeBounds(handle)` 为每个已提交网格版本缓存按索引范围计算的局部包围盒，顺序与子网格一致。没有子网格时只返回一个。未被索引引用的顶点不参与。缓存计入网格字节预算，提交替换前仍读取旧版本。替换或释放后原视图失效，旧 Frame 内的世界包围盒不变。
 
-**纹理**。`TextureData` 支持 RGBA8 和 R8，可设 sRGB 标记、过滤和环绕方式。宽高为 1–16384，像素字节数必须等于宽 × 高 × 通道数。
+**纹理**。`TextureData` 支持 8 种 `PixelFormat`（`RGBA8`、`R8`、`RG8`、`RGBA16F`、`RGBA32F`、`R16F`、`R32F`、`D32F`）、3 种 `TextureDimension`（`Tex2D`、`Cube` 须 6 层正方形、`Tex2DArray` 1..2048 层）及 `TextureUsage` 位掩码（`Sampled`、`RenderTarget`、`Storage`、`TransferSrc`、`TransferDst`），可设 `srgb`、过滤与环绕方式。宽高为 1–16384；浮点与深度格式拒绝 `srgb = true`；仅作 `RenderTarget`/`Storage`/`D32F` 时允许 `pixels` 为空按 GPU 分配（`D32F` 禁止传入 CPU 像素且禁止 `Storage`）。
 
-**材质**。`MaterialData` 为金属度–粗糙度 PBR：
-- 基础色（线性，带直通 alpha）和基础纹理；
-- 金属度、粗糙度；
-- 自发光、法线纹理；
-- 不透明、遮罩或混合模式，以及裁剪阈值、双面开关；
-- `unlit`：颜色取基础色乘纹理和顶点色，再加自发光，不参与光照，用于界面、精灵和文字；
-- `distanceField`：基础纹理的第一个通道是有符号距离场（0.5 为轮廓，与文字字形图集一致）。距离场按约一个像素的过渡换算成覆盖率乘到 alpha 上，纹理不贡献颜色。打开此项必须给基础纹理，否则以 `material.distance_field` 拒绝；
-- 自定义着色器名和 4 个着色器参数（R08，见 [Pipeline](Pipeline.md)）。
+**通用 GPU 缓冲**。`BufferData` 携带 `size`（`> 0`）、`BufferUsage` 位掩码（`Uniform`/`Storage`/`Indirect`/`Vertex`/`Index`/`TransferSrc`/`TransferDst`）与可选初始 `data`（非空时须等于 `size`），由 `BufferHandle` 管理生命周期。
 
-数值超出 0–1 或非有限值都会被拒绝。两个新标志只有 Vulkan 渲染器（G03）实现；旧的 OpenGL 后端忽略它们。
+**材质**。`MaterialData` 为开放金属度–粗糙度 PBR + 双层着色绑定：
+- 完整 PBR 贴图槽：`baseColor`/`baseTexture`、`normalTexture` + `normalScale`、`metallic`/`roughness`/`metallicRoughnessTexture`、`occlusionTexture` + `occlusionStrength`（0..1）、`emissive`/`emissiveTexture`；
+- 管线状态：兼容既有 `alpha`/`doubleSided`，并开放可选 `blend`（`Opaque`/`Mask`/`AlphaBlend`/`Additive`/`Multiply`/`Premultiplied`）、`depthTest`、可选 `depthWrite`、可选 `cull`（`Back`/`Front`/`None`）、`polygonOffset`（`factor`, `units`）以及 `cutoff`/`unlit`/`distanceField`；
+- 保守位移包围盒扩张：`displacementBounds`（`Vec3`，有限且非负），提取帧与增量刷新时按局部 `±displacementBounds` 扩张 AABB，供视锥剔除与阴影拟合；
+- 命名绑定：兼容既有 `shader`/`params`（`float[4]`），并开放 `uniforms`（任意数量命名 `UniformValue`，支持 `Float`/`Vec2`/`Vec3`/`Vec4`/`Int`/`IVec2`/`IVec4`/`Uint`/`UVec2`/`UVec4`/`Bool`/`Mat3`/`Mat4`，矩阵按行主序打包）、`textures`（命名 `TextureBinding`，支持独立 `filter`/`wrap` 覆盖）与 `buffers`（命名只读 SSBO `BufferHandle`）。
+
+数值越界、非有限值、非法枚举或非 ASCII 标识符均在 `validate` 阶段快速失败。OpenGL 兼容后端（`Graphics/GlCompat.cpp`）对不支持的新格式与新字段明确返回 `ErrorCode::Unsupported`。
 
 ## 资源
 
-`Resources` 用槽位代次句柄（`MeshHandle`、`TextureHandle`、`MaterialHandle`）管理资源。
+`Resources` 用槽位代次句柄（`MeshHandle`、`TextureHandle`、`MaterialHandle`、`BufferHandle`）管理资源。
 
-**事务**。资源只能通过 `begin()` 得到的事务创建：
-- 事务内创建的资源可在同一事务内引用，例如材质引用刚建的纹理。
-- 提交前，其他地方查询这些资源会返回“not committed yet”。
-- `commit()` 后全部生效。
-- `rollback()` 或事务析构时，按逆序释放全部资源和字节预算，槽位代次加一，回滚过的句柄永远不会再命中新资源。
-- 单个创建失败不影响事务中已建的资源，由调用方决定提交还是放弃。
+**事务与局部更新**。资源只能通过 `begin()` 得到的事务创建或修改：
+- 事务内创建的资源可在同一事务内引用，例如材质引用刚建的纹理或缓冲；
+- 提交前，其他地方查询这些资源会返回“not committed yet”；`commit()` 后全部生效；`rollback()` 或事务析构按逆序撤销全部新增、替换与脏区间；
+- 支持原地替换：`replace(MeshHandle, ...)`、`replace(TextureHandle, ...)`、`replace(MaterialHandle, ...)` 保持句柄稳定并递增 `version`；
+- 支持局部动态更新：`updateVertices(MeshHandle, byteOffset, bytes, stream)`、`updateIndices(MeshHandle, byteOffset, bytes)` 与 `updateBuffer(BufferHandle, byteOffset, bytes)` 记录脏区间（`offset`, `size`），越界、未提交或已释放立即报错，回滚时完全撤销。
 
 **限额**。`Limits` 限制总字节数、单个网格的顶点数和每类资源数量，超出返回 `counter.exhausted`。
 
-**释放**。`release` 释放单个资源。纹理仍被存活材质使用时返回 `schedule.conflict`，并给出材质名。网格的 `version` 供设备缓存判断数据是否变化，替换网格和渲染快照见 [Frame](Frame.md)。
+**释放**。`release` 释放单个资源。纹理或缓冲仍被存活/暂存材质（含全部 PBR 槽与 `textures`/`buffers` 映射）使用时返回 `schedule.conflict`，并给出材质名。网格/缓冲的 `version` 与脏区间队列供设备缓存按需做增量上传，渲染快照见 [Frame](Frame.md)。
 
 ## 组件
 

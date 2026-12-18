@@ -277,10 +277,15 @@ base::Result<CompiledShader> ShaderCompiler::compile(std::string_view source, st
             collect(d);
             impl_->diagnostics = parseDiagnostics(all);
             std::string detail;
+            std::string loc = file;
             for (auto& diagnostic : impl_->diagnostics)
-                if (diagnostic.error && detail.empty())
+                if (diagnostic.error && detail.empty()) {
                     detail = diagnostic.message;
-            return Error{ErrorCode::ShaderCompile, file,
+                    if (diagnostic.line > 0)
+                        loc = (diagnostic.file.empty() ? file : diagnostic.file) + ":" +
+                              std::to_string(diagnostic.line) + ":" + std::to_string(diagnostic.column);
+                }
+            return Error{ErrorCode::ShaderCompile, std::move(loc),
                          "entry point '" + entries[i].name + "' was not found or has the wrong signature" +
                              (detail.empty() ? std::string() : " (" + detail + ")")};
         }

@@ -192,6 +192,24 @@ struct ColumnView {
     NativeDType dtype{NativeDType::F32};
 };
 
+struct ShaderUniformDesc {
+    std::string name;
+    render::UniformType type = render::UniformType::Float;
+    bool operator==(const ShaderUniformDesc&) const = default;
+};
+
+struct ShaderCompileRequest {
+    std::string name;
+    std::string code;
+    std::vector<std::string> params;
+    std::uint8_t mode = 0;    // 0 Legacy, 1 Hooks, 2 Raw
+    std::uint32_t hooks = 0;  // bitmask: 1 vertex, 2 surface, 4 light, 8 sky, 16 fog
+    std::vector<ShaderUniformDesc> uniforms;
+    std::vector<std::string> textures;
+    std::vector<std::string> buffers;
+    std::vector<std::string> attributes;
+};
+
 struct Services {
     render::Resources* resources = nullptr;
     std::function<Result<render::ModelData>(std::string_view path)> importModel;
@@ -200,6 +218,7 @@ struct Services {
     std::function<Result<TextMetrics>(std::string_view text, const TextStyle& style)> measureText;
     std::function<Status(world::StepContext& ctx, world::Target target, const LabelDesc& desc)> setLabel;
     std::function<Status(const SoundPlay& sound)> playSound;
+    std::function<Status(const ShaderCompileRequest& req)> compileShader;
     std::vector<NativeFunction> nativeFunctions;
     std::vector<world::Binding> extraBindings;
 };

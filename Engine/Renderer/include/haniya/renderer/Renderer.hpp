@@ -49,13 +49,44 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// A custom material: Slang that defines `float4 shade(Surface s)`. Up to four named parameters
-// map onto s.material.xyzw and are available under their names. Surface holds position, normal,
-// uv, albedo, emissive, material (params) and instance (instance params); standard(s) is the
-// standard lighting.
+enum class ShaderMode : std::uint8_t { Legacy, Hooks, Raw };
+
+enum class ShaderHook : std::uint32_t {
+    None = 0,
+    Vertex = 1u << 0,
+    Surface = 1u << 1,
+    Light = 1u << 2,
+    Sky = 1u << 3,
+    Fog = 1u << 4,
+};
+constexpr ShaderHook operator|(ShaderHook a, ShaderHook b) noexcept {
+    return static_cast<ShaderHook>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
+}
+constexpr ShaderHook operator&(ShaderHook a, ShaderHook b) noexcept {
+    return static_cast<ShaderHook>(static_cast<std::uint32_t>(a) & static_cast<std::uint32_t>(b));
+}
+constexpr ShaderHook& operator|=(ShaderHook& a, ShaderHook b) noexcept { return a = a | b; }
+constexpr bool hasHook(ShaderHook flags, ShaderHook bit) noexcept {
+    return (static_cast<std::uint32_t>(flags) & static_cast<std::uint32_t>(bit)) != 0;
+}
+
+struct ShaderUniform {
+    std::string name;
+    render::UniformType type = render::UniformType::Float;
+    bool operator==(const ShaderUniform&) const = default;
+};
+
+// A custom material: Legacy (`float4 shade(Surface s)`), Hooks (pluggable vertex/surface/light/sky/fog),
+// or Raw (full vsMain + fsMain escape hatch). Keep name/code/params first for braced-init compat.
 struct ShaderSource {
     std::string name, code;
     std::vector<std::string> params;
+    ShaderMode mode = ShaderMode::Legacy;
+    ShaderHook hooks = ShaderHook::None;
+    std::vector<ShaderUniform> uniforms;
+    std::vector<std::string> textures;
+    std::vector<std::string> buffers;
+    std::vector<std::string> attributes;
 };
 
 // A post effect: Slang that defines `float4 effect(float2 uv)`. `source(uv)` samples the image so
@@ -111,6 +142,10 @@ struct Options {
     gpu::BufferHandle depthReadback{};
     bool frustumCulling = true;
     bool traceBatches = false;
+    // Optional M2-B scene-level sky and fog hook shaders, plus elapsed time in seconds.
+    std::string skyShader;
+    std::string fogShader;
+    float time = 0.0f;
 };
 
 struct Stats {

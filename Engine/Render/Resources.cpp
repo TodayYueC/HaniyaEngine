@@ -154,7 +154,22 @@ Status checkHandle(const Store<T>& store, H h, const char* kind) {
 }
 
 bool materialUsesTexture(const MaterialData& m, TextureHandle h) {
-    return m.baseTexture == h || m.normalTexture == h;
+    if (m.baseTexture == h || m.normalTexture == h || m.metallicRoughnessTexture == h ||
+        m.occlusionTexture == h || m.emissiveTexture == h)
+        return true;
+    for (const auto& [k, tb] : m.textures) {
+        (void)k;
+        if (tb.texture == h) return true;
+    }
+    return false;
+}
+
+bool materialUsesBuffer(const MaterialData& m, BufferHandle h) {
+    for (const auto& [k, bh] : m.buffers) {
+        (void)k;
+        if (bh == h) return true;
+    }
+    return false;
 }
 }  // namespace
 
@@ -181,6 +196,18 @@ struct Resources::Impl {
         const auto* s = buffers.find(h);
         if (!s || (s->state == State::Pending && s->transaction != transaction))
             return Error{ErrorCode::StaleHandle, path, "buffer was released or is not committed"};
+        return {};
+    }
+    Status checkMaterialRefs(const MaterialData& data, std::uint64_t transaction) const {
+        if (auto e = usable(data.baseTexture, transaction, "material.base_texture")) return e;
+        if (auto e = usable(data.normalTexture, transaction, "material.normal_texture")) return e;
+        if (auto e = usable(data.metallicRoughnessTexture, transaction, "material.metallic_roughness_texture")) return e;
+        if (auto e = usable(data.occlusionTexture, transaction, "material.occlusion_texture")) return e;
+        if (auto e = usable(data.emissiveTexture, transaction, "material.emissive_texture")) return e;
+        for (const auto& [k, tb] : data.textures)
+            if (auto e = usable(tb.texture, transaction, ("material.textures." + k).c_str())) return e;
+        for (const auto& [k, bh] : data.buffers)
+            if (auto e = usable(bh, transaction, ("material.buffers." + k).c_str())) return e;
         return {};
     }
     template<class T>
@@ -338,8 +365,7 @@ Result<MaterialHandle> Resources::Transaction::material(MaterialData data, std::
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
     if (auto error = validate(data)) return *error;
-    if (auto error = impl.usable(data.baseTexture, id_, "material.base_texture")) return *error;
-    if (auto error = impl.usable(data.normalTexture, id_, "material.normal_texture")) return *error;
+    if (auto error = impl.checkMaterialRefs(data, id_)) return *error;
     const auto size = bytes(data);
     if (auto error = impl.room(impl.materials, size, "material")) return *error;
     const auto slot = impl.add(impl.materials, std::move(data), std::move(name), size, id_, false);
@@ -405,8 +431,7 @@ Status Resources::Transaction::replace(MaterialHandle handle, MaterialData data)
     auto& s = impl.materials.slots[handle.slot];
     if (s.next) return Error{ErrorCode::Conflict, "material", "material " + s.name + " already has a staged replacement"};
     if (auto error = validate(data)) return error;
-    if (auto error = impl.usable(data.baseTexture, id_, "material.base_texture")) return error;
-    if (auto error = impl.usable(data.normalTexture, id_, "material.normal_texture")) return error;
+    if (auto error = impl.checkMaterialRefs(data, id_)) return error;
     const auto size = bytes(data);
     if (size > impl.limits.bytes - std::min(impl.limits.bytes, impl.bytes))
         return Error{ErrorCode::Exhausted, "material", "resource budget of " + std::to_string(impl.limits.bytes) + " bytes exceeded"};
@@ -687,6 +712,12 @@ Status Resources::release(TextureHandle h) {
 }
 Status Resources::release(BufferHandle h) {
     if (auto error = check(h)) return error;
+    for (const auto& s : impl_->materials.slots) {
+        if (s.state == State::Free) continue;
+        if ((s.data && materialUsesBuffer(*s.data, h)) || (s.next && materialUsesBuffer(*s.next, h)))
+            return Error{ErrorCode::Conflict, "buffer",
+                         "buffer is used by material " + (s.name.empty() ? std::string("(unnamed)") : s.name)};
+    }
     auto& bs = impl_->buffers.slots[h.slot];
     impl_->bytes -= bs.bytes + bs.nextBytes;
     impl_->buffers.drop(h.slot);

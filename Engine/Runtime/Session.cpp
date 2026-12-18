@@ -226,6 +226,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.resources = &session->resources_;
     services.measureText = session->callbacks_.measureText;
     services.setLabel = session->callbacks_.setLabel;
+    services.compileShader = session->callbacks_.compileShader;
     Session* raw = session.get();
     services.playSound = [raw](const script::SoundPlay& s) -> Status {
         raw->pendingSounds_.push_back({s.cue, s.source, s.gain, s.pan});

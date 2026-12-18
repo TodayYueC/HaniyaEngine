@@ -210,10 +210,123 @@ defineSystem({ name: "s", run(ctx) { ctx.metric("th", Number(ctx.texture("tex") 
     const render::TextureHandle th{static_cast<std::uint32_t>(slot1), static_cast<std::uint32_t>(gen1)};
     check(res.version(th) == 2 && res.texture(th)->width == 8, "texture replaced in place");
 }
+
+void testM2BMaterialAndShaderBindings() {
+    world::World w;
+    check(!render::install(w), "render::install");
+    world::Simulation sim(w);
+    render::Resources res;
+    std::vector<ShaderCompileRequest> compiled;
+    Services svc;
+    svc.resources = &res;
+    svc.compileShader = [&](const ShaderCompileRequest& req) -> Status {
+        compiled.push_back(req);
+        return {};
+    };
+    const std::string code = R"(
+import { defineSystem } from "@haniya/engine";
+let matH = 0n;
+defineSystem({
+  name: "m2b",
+  phase: "PreGame",
+  run(ctx) {
+    if (ctx.tick === 0n) {
+      ctx.compileShader({
+        name: "toon",
+        mode: "hooks",
+        hooks: ["vertex", "light"],
+        uniforms: { threshold: "float", tint: "vec3", mat: "mat4", pair: "ivec2", flag: "bool" },
+        textures: ["ramp"],
+        buffers: ["palette"],
+        attributes: ["aPhase"],
+        code: "void vertex(inout VertexInput v, DrawContext ctx) {}"
+      });
+      const t = ctx.createTexture({ width: 2, height: 2, pixels: new Uint8Array(16) });
+      const b = ctx.createBuffer({ usage: ["storage", "transferDst"], data: new Float32Array(4) });
+      matH = ctx.createMaterial({
+        name: "m2b_mat",
+        baseTexture: t,
+        normalTexture: t,
+        normalScale: 0.75,
+        metallicRoughnessTexture: t,
+        occlusionTexture: t,
+        occlusionStrength: 0.5,
+        emissiveTexture: t,
+        emissive: [0.1, 0.2, 0.3],
+        blend: "additive",
+        depthTest: false,
+        depthWrite: false,
+        cull: "front",
+        polygonOffset: { factor: 1.5, units: 2.0 },
+        displacementBounds: [0.5, 1.0, 0.25],
+        shader: "toon",
+        uniforms: {
+          threshold: 0.4,
+          tint: [1, 0.5, 0.25],
+          flag: true,
+          pair: { type: "ivec2", value: [-3, 7] },
+          mat: { type: "mat4", value: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+        },
+        textures: { ramp: { texture: t, filter: "nearest", wrap: "clamp" } },
+        buffers: { palette: b },
+      });
+      ctx.metric("mat_slot", Number(matH & 0xffffffffn));
+      ctx.metric("mat_gen", Number(matH >> 32n));
+
+      const mustThrow = (fn) => { let ok = false; try { fn(); } catch { ok = true; } if (!ok) throw new Error("expected throw"); };
+      mustThrow(() => ctx.createMaterial({ buffers: { palette: 123 } }));
+      mustThrow(() => ctx.createMaterial({ textures: { ramp: 456 } }));
+      mustThrow(() => ctx.createMaterial({ blend: "bogus" }));
+      mustThrow(() => ctx.createMaterial({ cull: "bogus" }));
+      ctx.metric("rej_ok", 1);
+    } else if (ctx.tick === 1n) {
+      ctx.replaceMaterial(matH, { blend: "multiply", displacementBounds: [2, 2, 2] });
+      ctx.metric("rep_ok", 1);
+    }
+  }
+});
+defineSystem({
+  name: "m2b_pub",
+  phase: "Publish",
+  run(ctx) {
+    let threw = false;
+    try { ctx.compileShader({ name: "bad", code: "" }); } catch { threw = true; }
+    if (!threw) throw new Error("compileShader in Publish should throw");
+    ctx.metric("pub_ok", 1);
+  }
+});
+)";
+    auto host = ok(Host::load(sim, {{"main.js", code}}, "main.js", {}, svc));
+    check(!sim.start(), "start");
+    ok(sim.step());
+    check(compiled.size() == 1 && compiled[0].name == "toon" && compiled[0].mode == 1 && compiled[0].hooks == 5u,
+          "compileShader forwarded");
+    check(compiled[0].uniforms.size() == 5 && compiled[0].textures.size() == 1 &&
+              compiled[0].buffers.size() == 1 && compiled[0].attributes.size() == 1,
+          "compileShader bindings forwarded");
+    const render::MaterialHandle mh{static_cast<std::uint32_t>(host->metrics().at("mat_slot")),
+                                    static_cast<std::uint32_t>(host->metrics().at("mat_gen"))};
+    const auto* md = res.material(mh);
+    check(md != nullptr, "material exists");
+    check(md->normalScale == 0.75f && md->occlusionStrength == 0.5f && md->emissive.z == 0.3f, "PBR slots");
+    check(md->blend == render::BlendMode::Additive && !md->depthTest && md->depthWrite == false &&
+              md->cull == render::CullMode::Front && md->polygonOffset.factor == 1.5f && md->displacementBounds.y == 1.0f,
+          "pipeline state and displacementBounds");
+    check(md->uniforms.size() == 5 && md->textures.size() == 1 && md->buffers.size() == 1, "named bindings");
+    check(md->textures.at("ramp").filter == render::Filter::Nearest && md->textures.at("ramp").wrap == render::Wrap::Clamp,
+          "texture binding sampler override");
+    check(host->metrics().at("rej_ok") == 1.0 && host->metrics().at("pub_ok") == 1.0, "rejections + Publish guard");
+
+    ok(sim.step());
+    check(host->metrics().at("rep_ok") == 1.0 && res.version(mh) == 2 &&
+              res.material(mh)->blend == render::BlendMode::Multiply && res.material(mh)->displacementBounds.x == 2.0f,
+          "replaceMaterial in place");
+}
 }  // namespace
 
 void runScriptM2Tests() {
     testTypedArrayResourcesAndUpdates();
     testRejectionsAndPublishGuard();
     testInPlaceHotReloadHandleStability();
+    testM2BMaterialAndShaderBindings();
 }

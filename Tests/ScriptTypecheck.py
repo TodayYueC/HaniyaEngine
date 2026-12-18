@@ -79,6 +79,9 @@ def main():
             '  ctx.replaceTexture(ft, { width: 2, height: 2, format: "r32f", pixels: new Float32Array(4) });\n'
             '  const bh: BufferHandle = ctx.createBuffer({ usage: ["storage", "transferDst"], data: new Float32Array(4) });\n'
             '  ctx.updateBuffer(bh, 0, new Float32Array(2));\n'
+            '  ctx.compileShader({ name: "toon", mode: "hooks", hooks: ["vertex", "light"], uniforms: { cutoff: "float", m: "mat4" }, textures: ["ramp"], buffers: ["pal"], attributes: ["aPhase"], code: "" });\n'
+            '  const mh = ctx.createMaterial({ normalTexture: ft, normalScale: 0.5, metallicRoughnessTexture: ft, occlusionTexture: ft, occlusionStrength: 0.8, emissiveTexture: ft, emissive: [0.2, 0.1, 0], blend: "additive", depthTest: false, depthWrite: false, cull: "front", polygonOffset: { factor: 1, units: 1 }, displacementBounds: [1, 1, 1], shader: "toon", uniforms: { cutoff: 0.5, tint: [1, 0, 0], flag: true, m: { type: "mat4", value: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1] } }, textures: { ramp: { texture: ft, filter: "nearest", wrap: "clamp" } }, buffers: { pal: bh } });\n'
+            '  ctx.replaceMaterial(mh, { blend: "multiply", cull: "none" });\n'
             '  if (sm === cm) ctx.metric("m", 1);\n'
             '  ctx.set(e, MeshInstance, { tint: [1, 0.5, 0.25, 1] });\n'
             '  ctx.set(e, Canvas, { scissor: null });\n'
@@ -122,6 +125,10 @@ def main():
             ("raw number as BufferHandle",
              'import { defineSystem, type BufferHandle } from "@haniya/engine";\n'
              'defineSystem({ name: "g.bad", run(ctx) {\n  const bad: BufferHandle = 99;\n  ctx.updateBuffer(bad, 0, new Uint8Array(4));\n} });\n',
+             "TS2322", "(3,"),
+            ("raw number in material.buffers",
+             'import { defineSystem } from "@haniya/engine";\n'
+             'defineSystem({ name: "g.bad", run(ctx) {\n  ctx.createMaterial({ buffers: { pal: 99 } });\n} });\n',
              "TS2322", "(3,"),
         ]
         for label, code, err_code, line_tok in negatives:

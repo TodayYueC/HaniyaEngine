@@ -199,8 +199,8 @@ std::uint32_t addMaterial(Frame& frame, ResourceIndices& indices, MaterialHandle
         frame.materials.emplace_back(material, data);
         frame.materialNames.push_back(resources.name(material));
         frame.materialVersions.push_back(resources.version(material));
-        for (auto texture : {data.baseTexture, data.normalTexture}) {
-            if (!texture) continue;
+        auto addTex = [&](TextureHandle texture) {
+            if (!texture) return;
             const bool listed = std::any_of(frame.textures.begin(), frame.textures.end(),
                                             [&](const auto& t) { return t.first == texture; });
             if (!listed)
@@ -208,6 +208,19 @@ std::uint32_t addMaterial(Frame& frame, ResourceIndices& indices, MaterialHandle
                     frame.textures.emplace_back(texture, std::move(shared));
                     frame.textureVersions.push_back(resources.version(texture));
                 }
+        };
+        for (auto texture : {data.baseTexture, data.normalTexture, data.metallicRoughnessTexture,
+                             data.occlusionTexture, data.emissiveTexture})
+            addTex(texture);
+        for (const auto& [k, tb] : data.textures) { (void)k; addTex(tb.texture); }
+        for (const auto& [k, bh] : data.buffers) {
+            (void)k;
+            if (!bh) continue;
+            const bool listed = std::any_of(frame.buffers.begin(), frame.buffers.end(),
+                                            [&](const auto& b) { return b.handle == bh; });
+            if (!listed)
+                if (auto shared = resources.share(bh))
+                    frame.buffers.push_back({bh, resources.version(bh), std::move(shared), resources.bufferDeltas(bh)});
         }
     }
     return it->second;
@@ -305,10 +318,15 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
             item.order = canvas->order;
             canvasChanged = true;
         }
-        if (moved) {
+        if (moved || rebind) {
             item.world = *m;
-            item.bounds = transformBounds(resources.rangeBounds(item.mesh)[item.part], *m);
-            if (!canvas) blendChanged = true;
+            Bounds local = resources.rangeBounds(item.mesh)[item.part];
+            if (const auto* mat = resources.material(item.material)) {
+                local.low = local.low - mat->displacementBounds;
+                local.high = local.high + mat->displacementBounds;
+            }
+            item.bounds = transformBounds(local, *m);
+            if (moved && !canvas) blendChanged = true;
         }
         item.layers = source->layers;
         item.castShadows = source->castShadows;
@@ -354,7 +372,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
                     bijection = false;
                     break;
                 }
-                opacityChanged |= frame.materials[i].second.alpha != old.materials[i].second.alpha;
+                opacityChanged |= frame.materials[i].second.isBlended() != old.materials[i].second.isBlended();
             }
         }
         if (bijection) {
@@ -390,7 +408,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
     }
     if (materialsChanged || opacityChanged) {
         const auto blended = [&](const DrawItem& i) {
-            return i.tint.a < 1 || frame.materials[i.materialIndex].second.alpha == AlphaMode::Blend;
+            return i.tint.a < 1 || frame.materials[i.materialIndex].second.isBlended();
         };
         const auto byDepth = blendOrder(eye(frame));
         reorder(*edits, 0, frame.canvasBegin, [&](const DrawItem& a, const DrawItem& b) {
@@ -540,8 +558,12 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
                 item.hasScissor = c->clip;
                 item.scissor = c->scissor;
             }
-            item.bounds = transformBounds(bounds[part], *m);
-            const bool blend = frame->materials[item.materialIndex].second.alpha == AlphaMode::Blend || instance.tint.a < 1;
+            Bounds local = bounds[part];
+            const auto& matData = frame->materials[item.materialIndex].second;
+            local.low = local.low - matData.displacementBounds;
+            local.high = local.high + matData.displacementBounds;
+            item.bounds = transformBounds(local, *m);
+            const bool blend = matData.isBlended() || instance.tint.a < 1;
             (item.canvas ? canvas : blend ? blended : opaque).push_back(std::move(item));
         }
     }

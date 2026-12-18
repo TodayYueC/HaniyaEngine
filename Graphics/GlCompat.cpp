@@ -243,8 +243,12 @@ render::Status checkFrame(const render::Frame& frame) {
             return Error{ErrorCode::Unsupported, path, "unsupported alpha mode"};
         if (m.params != std::array<float, 4>{})
             return Error{ErrorCode::Unsupported, path, "custom material parameters unsupported"};
-        if (m.normalTexture || m.metallic != 0 || m.roughness != 1)
-            return Error{ErrorCode::Unsupported, path, "normal maps and PBR parameters unsupported"};
+        if (m.normalTexture || m.metallic != 0 || m.roughness != 1 || m.normalScale != 1 ||
+            m.metallicRoughnessTexture || m.occlusionTexture || m.occlusionStrength != 1 || m.emissiveTexture ||
+            m.blend.has_value() || !m.depthTest || m.depthWrite.has_value() || m.cull.has_value() ||
+            m.polygonOffset != PolygonOffset{} || m.displacementBounds != Vec3{} ||
+            !m.uniforms.empty() || !m.textures.empty() || !m.buffers.empty())
+            return Error{ErrorCode::Unsupported, path, "normal maps, PBR slots, custom pipeline state and bindings unsupported"};
         if (auto e = validate(m)) return e;
         if (m.baseTexture) {
             const auto it = std::find_if(frame.textures.begin(), frame.textures.end(),

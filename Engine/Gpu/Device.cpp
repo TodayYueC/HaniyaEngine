@@ -910,12 +910,19 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     for (auto& b : blends) {
         b.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
         b.blendEnable = desc.blend != Blend::Opaque;
-        b.srcColorBlendFactor = desc.blend == Blend::Premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
-        b.dstColorBlendFactor = desc.blend == Blend::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         b.colorBlendOp = VK_BLEND_OP_ADD;
-        b.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        b.dstAlphaBlendFactor = desc.blend == Blend::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         b.alphaBlendOp = VK_BLEND_OP_ADD;
+        if (desc.blend == Blend::Multiply) {
+            b.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
+            b.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+            b.srcAlphaBlendFactor = VK_BLEND_FACTOR_DST_ALPHA;
+            b.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        } else {
+            b.srcColorBlendFactor = desc.blend == Blend::Premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
+            b.dstColorBlendFactor = desc.blend == Blend::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            b.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            b.dstAlphaBlendFactor = desc.blend == Blend::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        }
     }
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = static_cast<std::uint32_t>(blends.size());

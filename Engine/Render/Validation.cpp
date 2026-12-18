@@ -108,8 +108,50 @@ std::size_t bytes(const MeshData& m) noexcept {
     return total;
 }
 
-std::size_t bytes(const MaterialData&) noexcept {
-    return sizeof(MaterialData);
+std::size_t uniformSize(UniformType type) noexcept {
+    switch (type) {
+    case UniformType::Float:
+    case UniformType::Int:
+    case UniformType::Uint:
+    case UniformType::Bool: return 4;
+    case UniformType::Vec2:
+    case UniformType::IVec2:
+    case UniformType::UVec2: return 8;
+    case UniformType::Vec3: return 12;
+    case UniformType::Vec4:
+    case UniformType::IVec4:
+    case UniformType::UVec4: return 16;
+    case UniformType::Mat3: return 48;  // 3 padded vec4 columns (std430)
+    case UniformType::Mat4: return 64;
+    }
+    return 0;
+}
+
+std::size_t uniformAlign(UniformType type) noexcept {
+    switch (type) {
+    case UniformType::Float:
+    case UniformType::Int:
+    case UniformType::Uint:
+    case UniformType::Bool: return 4;
+    case UniformType::Vec2:
+    case UniformType::IVec2:
+    case UniformType::UVec2: return 8;
+    case UniformType::Vec3:
+    case UniformType::Vec4:
+    case UniformType::IVec4:
+    case UniformType::UVec4:
+    case UniformType::Mat3:
+    case UniformType::Mat4: return 16;
+    }
+    return 0;
+}
+
+std::size_t bytes(const MaterialData& m) noexcept {
+    std::size_t total = sizeof(MaterialData);
+    for (const auto& [k, v] : m.uniforms) { (void)v; total += k.size() + sizeof(UniformValue); }
+    for (const auto& [k, v] : m.textures) { (void)v; total += k.size() + sizeof(TextureBinding); }
+    for (const auto& [k, v] : m.buffers) { (void)v; total += k.size() + sizeof(BufferHandle); }
+    return total;
 }
 
 Status validate(const MeshData& m) {
@@ -273,6 +315,46 @@ Status validate(const MaterialData& m) {
     for (float p : m.params)
         if (!std::isfinite(p)) return invalid("material.params", "must be finite");
     if (m.shader.size() > 64) return invalid("material.shader", "name is longer than 64 characters");
+    if (!std::isfinite(m.normalScale)) return invalid("material.normal_scale", "must be finite");
+    if (!unit(m.occlusionStrength)) return Error{ErrorCode::OutOfRange, "material.occlusion_strength", "must be within 0..1"};
+    if (!std::isfinite(m.polygonOffset.factor) || !std::isfinite(m.polygonOffset.units))
+        return invalid("material.polygon_offset", "factor and units must be finite");
+    if (!finite(m.displacementBounds) || m.displacementBounds.x < 0 || m.displacementBounds.y < 0 || m.displacementBounds.z < 0)
+        return invalid("material.displacement_bounds", "must be finite and non-negative");
+    if (m.blend && static_cast<std::uint8_t>(*m.blend) > static_cast<std::uint8_t>(BlendMode::Premultiplied))
+        return invalid("material.blend", "unknown blend mode");
+    if (m.cull && static_cast<std::uint8_t>(*m.cull) > static_cast<std::uint8_t>(CullMode::None))
+        return invalid("material.cull", "unknown cull mode");
+    for (const auto& [k, v] : m.uniforms) {
+        const auto path = "material.uniforms." + k;
+        if (!asciiIdent(k)) return invalid(path, "uniform name must be an ASCII identifier");
+        if (!uniformSize(v.type)) return invalid(path, "unknown uniform type");
+        std::size_t floats = 0;
+        switch (v.type) {
+        case UniformType::Float: floats = 1; break;
+        case UniformType::Vec2: floats = 2; break;
+        case UniformType::Vec3: floats = 3; break;
+        case UniformType::Vec4: floats = 4; break;
+        case UniformType::Mat3: floats = 9; break;
+        case UniformType::Mat4: floats = 16; break;
+        default: break;
+        }
+        for (std::size_t i = 0; i < floats; ++i)
+            if (!std::isfinite(std::bit_cast<float>(v.words[i])))
+                return invalid(path, "float uniform component is not finite");
+    }
+    for (const auto& [k, tb] : m.textures) {
+        const auto path = "material.textures." + k;
+        if (!asciiIdent(k)) return invalid(path, "texture binding name must be an ASCII identifier");
+        if (tb.filter && *tb.filter != Filter::Linear && *tb.filter != Filter::Nearest)
+            return invalid(path, "unknown texture filter");
+        if (tb.wrap && *tb.wrap != Wrap::Repeat && *tb.wrap != Wrap::Clamp)
+            return invalid(path, "unknown texture wrap");
+    }
+    for (const auto& [k, bh] : m.buffers) {
+        (void)bh;
+        if (!asciiIdent(k)) return invalid("material.buffers." + k, "buffer binding name must be an ASCII identifier");
+    }
     return {};
 }
 

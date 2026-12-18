@@ -155,8 +155,8 @@ struct VertexBinding {
 
 enum class Cull : std::uint8_t { None, Back, Front };
 enum class CompareOp : std::uint8_t { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
-// Colour blending: Alpha is src*a + dst*(1-a); Premultiplied is src + dst*(1-a); Additive is src*a + dst.
-enum class Blend : std::uint8_t { Opaque, Alpha, Premultiplied, Additive };
+// Colour blending: Alpha is src*a + dst*(1-a); Premultiplied is src + dst*(1-a); Additive is src*a + dst; Multiply is src*dst.
+enum class Blend : std::uint8_t { Opaque, Alpha, Premultiplied, Additive, Multiply };
 enum class Topology : std::uint8_t { Triangles, TriangleStrip, Lines };
 
 struct ShaderStage {

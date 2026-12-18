@@ -1,10 +1,12 @@
 #include "V2Command.hpp"
 #include "Png.hpp"
+#include "V2Shaders.hpp"
 #include "V2Text.hpp"
 #include "VulkanObservation.hpp"
 #include <haniya/base/Digest.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -103,6 +105,8 @@ struct V2ObsHost {
     ObservedFrame image;
     std::uint64_t sequence{};
     bool hasMouse{false};
+    std::string skyShader_, fogShader_;
+    float envTime_{0.0f};
 
     explicit V2ObsHost(const gpu::InstanceOptions& opts)
         : instance(require(gpu::Instance::create(opts))),
@@ -112,26 +116,21 @@ struct V2ObsHost {
 
     void open(const char* argv0, const fs::path& projectPath, std::uint64_t seed) {
         const auto manifest = require(runtime::loadProject(projectPath));
+        check(v2shaders::loadProjectShaders(manifest, *materials));
         const fs::path exeDir = executableDirectory(argv0);
         textBridge = std::make_unique<V2TextBridge>(exeDir / "fonts/NotoSans-Regular.ttf",
                                                     exeDir / "fonts/NotoSansSC-Regular.otf");
-        session = require(runtime::Session::open(manifest.manifestPath, seed, textBridge->callbacks(manifest)));
+        auto callbacks = textBridge->callbacks(manifest);
+        callbacks.compileShader = [this](const script::ShaderCompileRequest& req) -> world::Status {
+            return materials->compile(v2shaders::requestToShaderSource(req));
+        };
+        session = require(runtime::Session::open(manifest.manifestPath, seed, std::move(callbacks)));
         script::InputState in = session->input();
         in.width = in.logicalWidth = width;
         in.height = in.logicalHeight = height;
         session->setInput(in);
         observation = std::make_unique<VulkanObservation>(*device, *materials, session->resources(), width, height);
-
-        const fs::path shDir = manifest.root / manifest.shadersDir;
-        std::error_code ec;
-        if (fs::is_directory(shDir, ec)) {
-            for (const auto& entry : fs::directory_iterator(shDir, ec)) {
-                if (entry.is_regular_file(ec) && entry.path().extension() == ".slang") {
-                    renderer::ShaderSource src{entry.path().stem().string(), readText(entry.path()), {}};
-                    check(materials->compile(std::move(src)));
-                }
-            }
-        }
+        observation->setEnvironment(skyShader_, fogShader_, envTime_);
     }
 
     void ensureFrame() {
@@ -205,6 +204,7 @@ struct V2ObsHost {
                 throw std::invalid_argument("viewport must be 1..4096");
             image = {};
             observation = std::make_unique<VulkanObservation>(*device, *materials, session->resources(), width, height);
+            observation->setEnvironment(skyShader_, fogShader_, envTime_);
             auto in = session->input();
             in.width = in.logicalWidth = width;
             in.height = in.logicalHeight = height;
@@ -308,6 +308,27 @@ struct V2ObsHost {
                 return {{"ok", false}, {"diagnostic", diag(*err)}};
             image = {};
             return {{"ok", true}, {"reloads", session->host().reloads()}};
+        }
+        if (kind == "shader") {
+            const auto src = v2shaders::jsonToShaderSource(op, session->manifest().root);
+            if (auto err = materials->compile(src))
+                return {{"ok", false}, {"diagnostic", diag(*err)}};
+            image = {};
+            return {{"ok", true}, {"name", src.name}};
+        }
+        if (kind == "env") {
+            if (op.contains("skyShader"))
+                skyShader_ = op.at("skyShader").is_null() ? std::string{} : op.at("skyShader").get<std::string>();
+            if (op.contains("fogShader"))
+                fogShader_ = op.at("fogShader").is_null() ? std::string{} : op.at("fogShader").get<std::string>();
+            if (op.contains("time")) {
+                const float t = op.at("time").get<float>();
+                if (!std::isfinite(t)) throw std::invalid_argument("env.time must be finite");
+                envTime_ = t;
+            }
+            observation->setEnvironment(skyShader_, fogShader_, envTime_);
+            image = {};
+            return {{"skyShader", skyShader_}, {"fogShader", fogShader_}, {"time", envTime_}};
         }
         if (kind == "recordStart") {
             check(session->recordStart(op.value("every", std::uint64_t{1})));

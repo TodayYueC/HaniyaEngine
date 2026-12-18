@@ -234,14 +234,20 @@ JSValue jsQuery(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
 Status validateAndCommitQuery(JSContext* ctx, world::StepContext& step, const std::vector<EntityHandle>& entities,
                               std::vector<StagedComponent>& staged);
 
-// Resources.cpp, ResourceMeshes.cpp, ResourceBuffers.cpp & ExtBindings.cpp
+// Resources.cpp, ResourceMeshes.cpp, ResourceBuffers.cpp, MaterialParse.cpp, ShaderParse.cpp & ExtBindings.cpp
 render::Resources::Transaction* requireResourceTx(JSContext* ctx, Instance* inst, std::string_view op);
 Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& tex, std::string& name);
+Status forEachJsOwnProp(JSContext* ctx, JSValueConst obj, std::string_view path,
+                        const std::function<Status(const std::string&, JSValueConst)>& fn);
+Result<render::UniformValue> parseUniformInput(JSContext* ctx, JSValueConst v, std::string_view path);
 JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsUpdateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsUpdateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReplaceTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsReplaceMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 void attachResourceMethods(JSContext* ctx, JSValue obj, Instance& inst);
 void registerExtExports(JSContext* ctx, JSModuleDef* mod);
 void attachExtModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);

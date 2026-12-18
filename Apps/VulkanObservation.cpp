@@ -19,6 +19,8 @@ struct VulkanObservation::Impl {
     render::DeviceCache cache;
     renderer::Renderer renderer;
     std::uint32_t width, height;
+    std::string skyShader, fogShader;
+    float time = 0.0f;
     gpu::TextureHandle color, ids;
     struct Slot {
         std::array<gpu::BufferHandle, 3> buffers{};
@@ -55,12 +57,17 @@ struct VulkanObservation::Impl {
         options.frustumCulling = frustumCulling;
         options.traceBatches = true;
         options.depthReadback = slot.buffers[2];
+        options.skyShader = skyShader;
+        options.fogShader = fogShader;
+        options.time = time;
         auto draw = renderer.draw(frame, list, color, options);
         if (auto* error = std::get_if<base::Error>(&draw)) return *error;
         slot.stats = std::get<renderer::Stats>(std::move(draw));
         list.copyTextureToBuffer(color, slot.buffers[0]);
         options.depthReadback = {};
         options.traceBatches = false;
+        options.skyShader.clear();
+        options.fogShader.clear();
         auto pick = renderer.drawIds(frame, list, ids, options);
         if (auto* error = std::get_if<base::Error>(&pick)) return *error;
         list.copyTextureToBuffer(ids, slot.buffers[1]);
@@ -80,6 +87,12 @@ VulkanObservation::VulkanObservation(gpu::Device& device, renderer::Materials& s
                                               gpu::RenderTarget | gpu::CopySource, "observation IDs"}));
 }
 VulkanObservation::~VulkanObservation() = default;
+
+void VulkanObservation::setEnvironment(std::string skyShader, std::string fogShader, float time) {
+    impl_->skyShader = std::move(skyShader);
+    impl_->fogShader = std::move(fogShader);
+    impl_->time = time;
+}
 
 render::Status VulkanObservation::enqueue(std::shared_ptr<const render::Frame> frame, bool frustumCulling) {
     auto& d = *impl_;

@@ -1,6 +1,6 @@
-# G03 · 渲染器（`M2` 将打开对外契约）
+# G03 / M2-A·B · Vulkan 渲染器与双层着色契约
 
-> **2026-12-17 说明**：本页描述当前 `M0` 代码中的 G03 渲染器内核（保留 GPU 剔除、分簇光照、级联阴影与 ID 拾取）。按 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md) 与 [TechnicalDesign.md §4](../TechnicalDesign.md)，`M2-B`/`M2-C` 将打破当前仅暴露 `shade(Surface)` / `effect(float2)` 的封闭接口，开放双层着色（风格化钩子 + 底层逃生舱）、轻量 RenderPass/Compute 与高颜值默认氛围底座。
+> **2026-12-18 说明**：`M2-A`（`da94689`）与 `M2-B` 已在 `haniya_renderer` / `haniya_material_compiler` 打开灵活 `VertexLayout` 拉取与局部区段上传、多格式/维度纹理、通用 `BufferHandle`、128 字节完整 PBR `MaterialGpu`、完整管线状态及双层 Slang 着色（风格化钩子 + `vsMain`/`fsMain` 底层逃生舱）。`M2-C`（HDR `RGBA16F` + AgX/Bloom/IBL 预过滤与轻量声明式 `GraphicsPass`/`ComputePass`）尚未启动。
 
 依据 [D-003](../Decisions/D-003-ModernRendering.md)。`haniya_renderer` 用 `haniya_gpu` 绘制 `render::Frame`（[Frame 契约](Frame.md)），取代 R08 的 raylib `FrameRenderer`。[R08 契约](Pipeline.md)规定的内容都由它继承：
 
@@ -223,18 +223,31 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 - 1 万实例在 Release 构建中，从录制到 GPU 完成为 RTX 4070 SUPER 1.5 ms、UHD 770 2.6 ms。开不开校验层，结果相近。
 - Debug 构建约 35 ms，主要是调试版 STL 的槽位表开销。
 
-## 尚未完成（G03 之后）
+## M2-A / M2-B 开放契约扩展
 
-- 按资源用途生成更细的屏障。目前列表之间仍用全局屏障。
-- 色调映射、辉光等内置后处理。
-- 点光与聚光的阴影。
+- **开放几何与局部上传（`DeviceUpload.cpp` / `ShaderLayout.hpp`）**：支持任意 `VertexLayout` 自定义命名属性（经 GPU 布局头 + FNV-1a 哈希按需顶点拉取，`attr_<name>(vid)` / `attrUint_<name>(vid)`，纯 uint 解码 F16 避免可选 Float16 SPIR-V 能力）；`updateMesh` / `updateBuffer` 仅经上传环上传改动脏区间，`GpuDevice::{uploadedBytes,partialUploads}` 暴露可验证统计。
+- **多格式纹理与通用缓冲（`TextureUpload.cpp` / `DeviceUpload.cpp`）**：支持 `RGBA8`/`R8`/`RG8`/`RGBA16F`/`RGBA32F`/`R16F`/`R32F`/`D32F`、`Tex2D`/`Cube`/`Tex2DArray` 及空 GPU 分配 `RenderTarget`/`Storage`/`D32F`；`BufferHandle` 声明 `BufferUsage::Storage` 时分配无绑定槽供只读 SSBO 采样。
+- **128 字节完整 PBR 材质与管线状态（`MaterialPipelines.cpp`）**：`MaterialGpu` 扩展至 128 字节，接入 `normalTexture` + `normalScale`、`metallicRoughnessTexture`、`occlusionTexture` + `occlusionStrength`、`emissiveTexture` + `emissive` 及额外绑定缓冲槽/偏移；管线键覆盖 `BlendMode`（含 `Multiply`）、`CullMode`、`depthTest`、`depthWrite` 与 `polygonOffset`。
+- **双层 Slang 着色（`MaterialCompiler.cpp` / `ShaderHooks.hpp` / `ShaderHookEntries.hpp`）**：
+  - `ShaderMode::Legacy`：兼容既有 `float4 shade(Surface s)` 与至多 4 个 `params`；
+  - `ShaderMode::Hooks`：通过 `ShaderHook` 位掩码显式启用 `vertex`、`surface`、`light`、`sky`、`fog` 中任意组合（`sky` 不可与几何钩子混用）；
+    - `vertex(inout VertexInput v, DrawContext ctx)` 自动复用于主颜色、级联阴影与 GPU ID 拾取通道，配合 `displacementBounds` 扩张 AABB 防止误剔除且无阴影/拾取漂移；
+    - `surface(inout Surface s, SurfaceContext ctx)` 与 `light(Surface s, LightSample l, LightContext ctx)` 自动继承完整 PBR 槽、级联阴影、分簇光照（`light` 不提前跳过 `nl <= 0`，便于暖冷包裹着色）并预留 `sampleEnvironment`（`M2-C` 接入预过滤 IBL）；
+    - `Options::{skyShader,fogShader,time}` 接入场景级天空（支持纯天穹无物体 3D 视图）与雾；场景级 `fogShader` 自动跳过 2D `canvas`、非标准 `Legacy` 与 `Raw` 材质并要求 `extraBytes == 0`，材质自身启用 `ShaderHook::Fog` 时覆盖场景雾且支持自定义绑定；
+  - `ShaderMode::Raw`：完整自定义 `vsMain` + `fsMain` 逃生舱，支持任意命名 `uniforms`（无 `float[4]` 上限，`Mat3`/`Mat4` 按行主序打包）、命名 `textures`（`sample_<name>`/`sampleLevel_<name>` + 独立采样器覆盖）、只读 SSBO `buffers`（`buffer_<name>`）与自定义顶点属性（`attr_<name>`）；ID/阴影通道走标准路径提供稳定拾取输出（需位移拾取/阴影时请使用 `ShaderHook::Vertex`）；
+  - **诊断与回滚**：编译失败保留上一版已编译管线并在 `shader.<name>` 报错中给出精确 `line <N>:<C>:` 定位；缺失/类型不匹配的 uniform、非 `Sampled` 纹理或非 `Storage` 缓冲在 `packMaterials` 阶段 fail-fast；`player` 仍仅链接 `haniya_baked_materials`（零 Slang 编译器依赖）；`GlCompat` 对新增字段明确返回 `ErrorCode::Unsupported`。
+  - **验收测试**：`OpenRenderer`（`M2-A`）与 `DualLayerShader`（`DualLayerShaderTests.cpp` + `MaterialContractTests.cpp`，`M2-B`）在 RTX 4070 SUPER 与 Intel UHD 770 双适配器上通过真实 VVL + 同步校验（0 错误、0 警告）。
+
+## 尚未完成（`M2-C` 起）
+
+- HDR `RGBA16F` + AgX/Bloom/IBL 预过滤金字塔与声明式 `GraphicsPass`/`ComputePass`（`M2-C`）。
+- 按资源用途生成更细的屏障；点光与聚光的阴影。
 
 ## 已知限制
 
-- 纹理没有 mipmap。
+- 非线性滤波或非 `RGBA8` 2D 纹理暂不自动生成 mipmap。
 - **每帧缓冲区。** 每次绘制都会新建若干每帧缓冲区。
 - **剔除覆盖面。** 剔除只用视锥，还没有遮挡剔除。
 - **合批。** 每个网格一个缓冲区，所以不同网格不能合批。每个批次各发一次间接绘制，还没有合并成多重间接绘制。
 - **深度目标。** 目标尺寸变化时，深度纹理立即重建。若尚有未提交的列表引用旧深度纹理，提交会失败。
 - 每簇最多 31 盏点光或聚光，超出的不参与着色。
-- 材质的法线贴图（`normalTexture`）还没有使用。

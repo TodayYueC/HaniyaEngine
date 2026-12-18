@@ -1,8 +1,5 @@
-#include "DeviceObjects.hpp"
-#include "Graph.hpp"
-#include "Materials.hpp"
+#include "RendererInternal.hpp"
 
-#include <haniya/renderer/Renderer.hpp>
 #include <haniya/render/ViewOrder.hpp>
 
 #include <algorithm>
@@ -18,16 +15,9 @@
 namespace haniya::renderer {
 using render::DrawItem;
 using render::Frame;
+using namespace detail;
 
 namespace {
-// GPU layouts; Shaders.hpp declares the same structures in Slang.
-using detail::Vertex;
-using detail::noTexture;
-using detail::indexAlignment;
-struct Glyph {
-    float rect[4], uv[4];
-};
-
 // Only fold the canonical label quads. Hand-authored distance fields with arbitrary
 // topology, vertex colours or normals continue through the ordinary mesh path.
 bool glyphRun(const Frame& frame, const DrawItem& item) {
@@ -51,76 +41,6 @@ bool glyphRun(const Frame& frame, const DrawItem& item) {
     }
     return true;
 }
-struct Instance {
-    float rows[3][4];
-    float normals[3][4];
-    float tint[4];
-    float params[4];
-    std::uint32_t pad[4];
-    float low[4], high[4];  // world bounds, for culling
-};
-struct MaterialGpu {
-    float baseColor[4];
-    float emissive[4];  // w = metallic
-    float params[4];
-    float roughness, cutoff;
-    std::uint32_t alphaMode, texture, sampler, normalTexture, flags, normalSampler;  // flags: 1 unlit, 2 distance field
-};
-constexpr std::uint32_t cascadeCount = 3;
-struct CascadeGpu {
-    float rows[4][4];  // world to cascade clip: x, y in [-1, 1], depth in [0, 1]
-    float info[4];     // x = world size of one shadow-map texel
-};
-struct Header {
-    float ambient[4];
-    std::uint32_t lightCount, shadowLight, cascades, shadowSize;
-    std::uint32_t directionalCount, pad[3];  // directional lights come first
-    CascadeGpu cascade[cascadeCount];
-};
-// Clustered lighting: per view, a 16 x 9 x 24 grid with up to 31 local lights per cluster.
-constexpr std::uint32_t clusterX = 16, clusterY = 9, clusterZ = 24, clusterLights = 32;
-constexpr std::uint32_t clustersPerView = clusterX * clusterY * clusterZ;
-struct ViewGpu {
-    float rows[3][4];   // world to view
-    float lens[4];      // perspective: tan(fov/2) * aspect, tan(fov/2); orthographic: half width, half height
-    float depth[4];     // near, far, unused, 1 if orthographic
-    float viewport[4];  // pixels: x, y, width, height
-    std::uint32_t base, pad[3];  // first cluster of this view in the cluster lists
-};
-struct ClusterConstants {
-    std::uint32_t frame, views, clusters, view, lightCount, directionalCount, pad0, pad1;
-};
-struct LightGpu {
-    float vector[4], color[4], spot[4], extra[4];
-};
-struct Constants {
-    float view[4][4];
-    float eye[4];
-    std::uint32_t frame, instances, visible, vertices, vertexBase, materials, hasShadowMap, encode;
-    std::uint32_t shadowMap;          // bindless slot of the cascade atlas when hasShadowMap is set
-    std::uint32_t views, viewRecord;  // view records and this view's index; views = noTexture: no clusters
-    std::uint32_t clusters;           // cluster light lists of every view
-};
-struct EffectConstants {
-    std::uint32_t image, sampler, encode, pad;
-    float texel[2], pad2[2];
-};
-// One culled draw: records [first, end) of a view, drawn with one mesh range.
-struct BatchGpu {
-    std::uint32_t first, end, indexCount, firstIndex;
-};
-struct CullConstants {
-    std::uint32_t cull, view, records, instances, scratch, visible, args, batches, count, batchCount, pad0, pad1;
-};
-constexpr std::uint32_t cullGroup = 256;
-static_assert(sizeof(Vertex) == 48 && sizeof(Instance) == 176 && sizeof(MaterialGpu) == 80);
-static_assert(offsetof(Header, cascade) == 48 && sizeof(CascadeGpu) == 80);
-static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 288 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
-
-template<class T> std::span<const std::byte> bytesOf(const std::vector<T>& v) {
-    return std::as_bytes(std::span(v));
-}
-
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -172,7 +92,7 @@ Status Materials::Impl::validate() const {
         return error;
     for (const auto& [name, material] : entries)
         if (!name.empty())
-            if (auto error = validateModule("shader." + name, material.shader, detail::materialPoints))
+            if (auto error = validateModule("shader." + name, material.shader, material.requiredPoints))
                 return error;
     if (auto error = validateModule("shader.culling", cull, detail::cullPoints))
         return error;
@@ -201,8 +121,6 @@ std::size_t Materials::compilations() const {
 // Renderer
 
 namespace {
-enum class Kind { Opaque, Blended, Canvas, Ids, IdsCanvas, Shadow };
-
 render::Vec3 normalized(render::Vec3 v) {
     const float length = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
     return length > 0 ? render::Vec3{v.x / length, v.y / length, v.z / length} : render::Vec3{0, 0, -1};
@@ -262,11 +180,6 @@ CascadeGpu fitCascade(const render::ViewItem& view, float aspect, float near, fl
     c.info[1] = radius;
     return c;
 }
-
-struct Rect {
-    std::int32_t x = 0, y = 0;
-    std::uint32_t width = 0, height = 0;
-};
 
 // The lens viewport in pixels, rounded like the CPU pick expects, clipped to the target.
 Rect pixels(const render::Lens& lens, std::uint32_t w, std::uint32_t h) {
@@ -368,159 +281,63 @@ bool colourTarget(gpu::Format f) {
 }
 }
 
-struct Renderer::Impl {
-    gpu::Device* device{};
-    GpuDevice::Impl* objects{};
-    render::DeviceCache* cache{};
-    Materials::Impl* materials{};
-    // (material name, generation, kind, double-sided, target format) -> pipeline
-    std::map<std::tuple<std::string, std::uint64_t, int, bool, int, bool>, gpu::PipelineHandle> pipelines;
-    gpu::TextureHandle depth;
-    std::uint32_t depthWidth = 0, depthHeight = 0;
-    std::array<gpu::PipelineHandle, 3> cullers{};
-    std::map<std::tuple<std::string, std::uint64_t, int>, gpu::PipelineHandle> effectPipelines;
-    gpu::SamplerHandle sampler;
-    std::uint32_t samplerSlot = 0;
-    std::unique_ptr<detail::TexturePool> poolStorage;
-    detail::TexturePool& pool = *poolStorage;
-
-    // Resident instances. Multiple ranges may use the same material slot. Keep the
-    // identity of the range, not just its material binding, so a
-    // still scene copies nothing. `onGpu` is what the buffer holds once every recorded list has
-    // run, which is why lists must be submitted in the order they were recorded.
-    gpu::BufferHandle scene;
-    std::uint32_t sceneSlot = 0, sceneCapacity = 0;
-    std::vector<Instance> onGpu, next;
-    using SlotKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
-    std::vector<SlotKey> layout;
-    std::vector<std::uint32_t> orderedSlots, changedSlots;
-    std::uint64_t residentSnapshot{};
-    std::shared_ptr<const std::atomic<gpu::SubmissionState>> pendingScene;
-    std::uint64_t slotLayout{};
-    std::vector<std::uint32_t> freeSlots;
-    std::uint32_t slotCount = 0;
-
-    struct Buffers {
-        gpu::Device* device{};
-        gpu::BufferHandle records, batches, scratch, visible, args, glyphs;
-        ~Buffers() {
-            for (auto b : {records, batches, scratch, visible, args, glyphs})
-                if (b) device->destroy(b);
-        }
-    };
-    struct Work {
-        bool canvas = false, shadow = false;
-        const render::ViewItem* view = nullptr; // refreshed each recording
-        float aspect = 1;
-        Rect rect;
-        float rows[4][4]{};
-        render::Vec3 eye{};
-        std::vector<std::uint32_t> records; // slot, pick, material, 1-based glyph or zero
-        std::vector<BatchGpu> batches;
-        std::vector<std::uint32_t> itemOf;
-        std::vector<Kind> kinds;
-        std::vector<Glyph> glyphs;
-        std::uint32_t visible{}, viewIndex{}, layers{};
-        std::uint64_t layout{}, slots{};
-        std::unique_ptr<Buffers> buffers;
-    };
-    std::array<std::vector<Work>, 2> plans; // colour and ID can have different filtering
-
-    ~Impl() {
-        for (auto& [key, p] : pipelines)
+Renderer::Impl::~Impl() {
+    for (auto& [key, p] : pipelines)
+        device->destroy(p);
+    for (auto p : cullers)
+        if (p)
             device->destroy(p);
-        for (auto p : cullers)
-            if (p)
-                device->destroy(p);
-        if (clusterer)
-            device->destroy(clusterer);
-        for (auto& [key, p] : effectPipelines)
-            device->destroy(p);
-        if (sampler)
-            device->destroy(sampler);
-        if (depth)
-            device->destroy(depth);
-        if (scene)
-            device->destroy(scene);
+    if (clusterer)
+        device->destroy(clusterer);
+    for (auto& [key, p] : effectPipelines)
+        device->destroy(p);
+    for (auto& [key, p] : skyPipelines)
+        device->destroy(p);
+    if (sampler)
+        device->destroy(sampler);
+    if (depth)
+        device->destroy(depth);
+    if (scene)
+        device->destroy(scene);
+}
+
+Result<std::uint32_t> Renderer::Impl::linearSampler() {
+    if (!sampler) {
+        HANIYA_TRY(created, device->createSampler({gpu::Filter::Linear, gpu::Filter::Linear, gpu::AddressMode::Clamp, 1.0f, "effect sampler"}));
+        sampler = created;
+        samplerSlot = std::get<std::uint32_t>(device->bindless(sampler));
     }
+    return samplerSlot;
+}
 
-    explicit Impl(gpu::Device& d) : device(&d), poolStorage(std::make_unique<detail::TexturePool>(d)) {}
+Result<gpu::PipelineHandle> Renderer::Impl::clusterPipeline() {
+    if (!clusterer) {
+        const auto* entry = materials->clusters.find("clusterMain");
+        HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{entry->spirv, entry->name}, sizeof(ClusterConstants), "cluster lights"}));
+        clusterer = p;
+    }
+    return clusterer;
+}
 
-    Result<std::uint32_t> linearSampler() {
-        if (!sampler) {
-            HANIYA_TRY(created, device->createSampler({gpu::Filter::Linear, gpu::Filter::Linear, gpu::AddressMode::Clamp, 1.0f, "effect sampler"}));
-            sampler = created;
-            samplerSlot = std::get<std::uint32_t>(device->bindless(sampler));
+Result<std::array<gpu::PipelineHandle, 3>> Renderer::Impl::cullPipelines() {
+    static constexpr const char* names[3] = {"flagMain", "scanMain", "scatterMain"};
+    for (int i = 0; i < 3; ++i)
+        if (!cullers[i]) {
+            const auto* entry = materials->cull.find(names[i]);
+            gpu::ComputePipelineDesc d{{entry->spirv, entry->name}, sizeof(CullConstants), std::string("culling ") + names[i]};
+            HANIYA_TRY(p, device->createPipeline(d));
+            cullers[i] = p;
         }
-        return samplerSlot;
-    }
+    return cullers;
+}
 
-    // The material shader an item is drawn with: its own if compiled, else the standard one.
-    const std::string& shaderOf(const Frame& frame, const DrawItem& item, bool ids) const {
-        static const std::string standard;
-        const auto& shader = frame.materials[item.materialIndex].second.shader;
-        return ids || !materials->entries.contains(shader) ? standard : shader;
-    }
-    // Items that one instanced draw can hold: same mesh range, pipeline and handedness.
-    bool batchable(const Frame& frame, const DrawItem& a, const DrawItem& b, bool ids) const {
-        return a.mesh == b.mesh && a.meshVersion == b.meshVersion && a.first == b.first && a.count == b.count &&
-               (a.world.determinant() < 0) == (b.world.determinant() < 0) &&
-               a.hasScissor == b.hasScissor && (!a.hasScissor || a.scissor == b.scissor) &&
-               frame.materials[a.materialIndex].second.doubleSided == frame.materials[b.materialIndex].second.doubleSided &&
-               shaderOf(frame, a, ids) == shaderOf(frame, b, ids);
-    }
+namespace {
+Renderer::Impl::SlotKey slotKey(const DrawItem& item) {
+    return {item.entity.world, item.entity.slot, item.entity.generation, item.part, item.first, item.count};
+}
+}
 
-    Result<gpu::PipelineHandle> effectPipeline(const std::string& name, gpu::Format format) {
-        const auto& entry = materials->effects.at(name);
-        const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format));
-        if (auto it = effectPipelines.find(key); it != effectPipelines.end())
-            return it->second;
-        for (auto it = effectPipelines.begin(); it != effectPipelines.end();)
-            if (std::get<0>(it->first) == name && std::get<1>(it->first) != entry.generation) {
-                device->destroy(it->second);
-                it = effectPipelines.erase(it);
-            } else {
-                ++it;
-            }
-        gpu::GraphicsPipelineDesc d;
-        d.vertex = {entry.shader.entries[0].spirv, entry.shader.entries[0].name};
-        d.fragment = {entry.shader.entries[1].spirv, entry.shader.entries[1].name};
-        d.colors = {format};
-        d.cull = gpu::Cull::None;
-        d.pushConstantBytes = sizeof(EffectConstants);
-        d.label = "effect " + name;
-        HANIYA_TRY(handle, device->createPipeline(d));
-        effectPipelines.emplace(key, handle);
-        return handle;
-    }
-
-    gpu::PipelineHandle clusterer{};
-    Result<gpu::PipelineHandle> clusterPipeline() {
-        if (!clusterer) {
-            const auto* entry = materials->clusters.find("clusterMain");
-            HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{entry->spirv, entry->name}, sizeof(ClusterConstants), "cluster lights"}));
-            clusterer = p;
-        }
-        return clusterer;
-    }
-
-    Result<std::array<gpu::PipelineHandle, 3>> cullPipelines() {
-        static constexpr const char* names[3] = {"flagMain", "scanMain", "scatterMain"};
-        for (int i = 0; i < 3; ++i)
-            if (!cullers[i]) {
-                const auto* entry = materials->cull.find(names[i]);
-                gpu::ComputePipelineDesc d{{entry->spirv, entry->name}, sizeof(CullConstants), std::string("culling ") + names[i]};
-                HANIYA_TRY(p, device->createPipeline(d));
-                cullers[i] = p;
-            }
-        return cullers;
-    }
-
-    static SlotKey slotKey(const DrawItem& item) {
-        return {item.entity.world, item.entity.slot, item.entity.generation, item.part, item.first, item.count};
-    }
-
-    void reconcileSlots(const Frame& frame) {
+void Renderer::Impl::reconcileSlots(const Frame& frame) {
         if (layout.size() == frame.items.size() && std::equal(layout.begin(), layout.end(), frame.items.begin(),
             [](const SlotKey& key, const DrawItem& item) { return key == slotKey(item); })) return;
         // Only membership and order edits require an index. Reclaim removed slots
@@ -548,7 +365,7 @@ struct Renderer::Impl {
         }
     }
 
-    Result<std::span<const std::uint32_t>> updateScene(const Frame& frame, gpu::CommandList& list, Stats& stats) {
+Result<std::span<const std::uint32_t>> Renderer::Impl::updateScene(const Frame& frame, gpu::CommandList& list, Stats& stats) {
         if (pendingScene) {
             const auto state = pendingScene->load(std::memory_order_acquire);
             if (state == gpu::SubmissionState::Submitted) {
@@ -629,46 +446,7 @@ struct Renderer::Impl {
         return std::span<const std::uint32_t>(orderedSlots);
     }
 
-    Result<gpu::PipelineHandle> pipeline(const std::string& name, Kind kind, bool doubleSided, gpu::Format format, bool unlit) {
-        const auto& entry = materials->entries.at(name);
-        const auto key = std::make_tuple(name, entry.generation, static_cast<int>(kind), doubleSided, static_cast<int>(format), unlit);
-        if (auto it = pipelines.find(key); it != pipelines.end())
-            return it->second;
-        // A recompiled material leaves its older pipelines behind; release them now.
-        for (auto it = pipelines.begin(); it != pipelines.end();)
-            if (std::get<0>(it->first) == name && std::get<1>(it->first) != entry.generation) {
-                device->destroy(it->second);
-                it = pipelines.erase(it);
-            } else {
-                ++it;
-            }
-        const bool ids = kind == Kind::Ids || kind == Kind::IdsCanvas;
-        const bool canvas = kind == Kind::Canvas || kind == Kind::IdsCanvas;
-        const bool shadow = kind == Kind::Shadow;
-        const auto* vertex = entry.shader.find(shadow || unlit ? "shadowVertexMain" : ids ? "idVertexMain" : "vertexMain");
-        const auto* fragment = entry.shader.find(shadow ? "shadowMain" : ids ? "idMain" : unlit ? "unlitMain" : "fragmentMain");
-        gpu::GraphicsPipelineDesc d;
-        d.vertex = {vertex->spirv, vertex->name};
-        d.fragment = {fragment->spirv, fragment->name};
-        if (!shadow)
-            d.colors = {format};
-        d.depth = gpu::Format::D32Float;
-        d.cull = doubleSided || shadow ? gpu::Cull::None : gpu::Cull::Back;
-        if (shadow) {
-            d.depthBias = 1.0f;
-            d.depthBiasSlope = 1.5f;
-        }
-        d.blend = kind == Kind::Blended || kind == Kind::Canvas ? gpu::Blend::Alpha : gpu::Blend::Opaque;
-        d.depthWrite = kind == Kind::Opaque || kind == Kind::Ids || shadow;
-        d.depthCompare = canvas ? gpu::CompareOp::Always : gpu::CompareOp::LessEqual;
-        d.pushConstantBytes = sizeof(Constants);
-        d.label = "material " + (name.empty() ? std::string("standard") : name);
-        HANIYA_TRY(handle, device->createPipeline(d));
-        pipelines.emplace(key, handle);
-        return handle;
-    }
-
-    Result<Stats> record(const Frame& frame, gpu::CommandList& list, gpu::TextureHandle target, const Options& options, bool ids) {
+Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list, gpu::TextureHandle target, const Options& options, bool ids) {
         HANIYA_TRY(desc, device->describe(target));
         if (!(desc.usage & gpu::RenderTarget))
             return Error{ErrorCode::InvalidValue, "renderer.target", "texture '" + desc.label + "' is not a render target"};
@@ -688,11 +466,34 @@ struct Renderer::Impl {
 
         Stats stats;
         list.timestamp("start");
+        auto pushFallback = [&](const std::string& tag) {
+            if (std::find(stats.fallbacks.begin(), stats.fallbacks.end(), tag) == stats.fallbacks.end())
+                stats.fallbacks.push_back(tag);
+        };
         if (!ids)
-            for (const auto& [handle, material] : frame.materials)
-                if (!material.shader.empty() && !materials->entries.contains(material.shader) &&
-                    std::find(stats.fallbacks.begin(), stats.fallbacks.end(), "shader." + material.shader) == stats.fallbacks.end())
-                    stats.fallbacks.push_back("shader." + material.shader);
+            for (const auto& [handle, material] : frame.materials) {
+                if (material.shader.empty()) continue;
+                const auto it = materials->entries.find(material.shader);
+                if (it == materials->entries.end() ||
+                    (it->second.mode == ShaderMode::Hooks && hasHook(it->second.hooks, ShaderHook::Sky)))
+                    pushFallback("shader." + material.shader);
+            }
+        std::string activeSky, activeFog;
+        if (!ids && !options.skyShader.empty()) {
+            const auto it = materials->entries.find(options.skyShader);
+            if (it != materials->entries.end() && it->second.mode == ShaderMode::Hooks && hasHook(it->second.hooks, ShaderHook::Sky))
+                activeSky = options.skyShader;
+            else
+                pushFallback("shader." + options.skyShader);
+        }
+        if (!ids && !options.fogShader.empty()) {
+            const auto it = materials->entries.find(options.fogShader);
+            if (it != materials->entries.end() && it->second.mode == ShaderMode::Hooks &&
+                hasHook(it->second.hooks, ShaderHook::Fog) && it->second.extraBytes == 0 && materials->fogCompiler)
+                activeFog = options.fogShader;
+            else
+                pushFallback("shader." + options.fogShader);
+        }
 
         // Device objects of every item that may be drawn; a missing one means the frame was not prepared.
         std::vector<const GpuDevice::Impl::Object*> meshes(frame.meshes.size());
@@ -702,43 +503,9 @@ struct Renderer::Impl {
                 return Error{ErrorCode::StaleHandle, "device", "frame " + std::to_string(frame.key.frame) + " was not prepared"};
         }
 
-        // Per-frame data: materials, instances (one per item, same index), header and lights.
-        auto handleKey = [](auto h) { return (std::uint64_t(h.generation) << 32) | h.slot; };
-        std::unordered_map<std::uint64_t, std::uint64_t> texVersionByHandle;
-        for (std::size_t i = 0; i < frame.textures.size(); ++i)
-            texVersionByHandle[handleKey(frame.textures[i].first)] = i < frame.textureVersions.size() ? frame.textureVersions[i] : 1u;
-        std::vector<MaterialGpu> materialData(std::max<std::size_t>(frame.materials.size(), 1));
-        std::vector<const GpuDevice::Impl::Object*> textures;
-        for (std::size_t i = 0; i < frame.materials.size(); ++i) {
-            const auto& m = frame.materials[i].second;
-            auto& g = materialData[i];
-            const float base[4] = {m.baseColor.r, m.baseColor.g, m.baseColor.b, m.baseColor.a};
-            std::copy(base, base + 4, g.baseColor);
-            const float emissive[4] = {m.emissive.x, m.emissive.y, m.emissive.z, m.metallic};
-            std::copy(emissive, emissive + 4, g.emissive);
-            std::copy(m.params.begin(), m.params.end(), g.params);
-            g.roughness = m.roughness;
-            g.cutoff = m.cutoff;
-            g.alphaMode = static_cast<std::uint32_t>(m.alpha);
-            g.flags = (m.unlit ? 1u : 0u) | (m.distanceField ? 2u : 0u);
-            auto bind = [&](render::TextureHandle h, std::uint32_t& slot, std::uint32_t& samplerIndex) {
-                slot = noTexture;
-                if (!h) return;
-                const auto it = texVersionByHandle.find(handleKey(h));
-                const std::uint64_t ver = it != texVersionByHandle.end() ? it->second : 1u;
-                if (const auto* t = objects->find(cache->object(h, ver)); t && t->texture && t->textureSlot != noTexture) {
-                    slot = t->textureSlot;
-                    samplerIndex = t->samplerSlot;
-                    textures.push_back(t);
-                }
-            };
-            bind(m.baseTexture, g.texture, g.sampler);
-            // A custom shader can inspect s.normal even when lighting is disabled.
-            if (m.unlit && m.shader.empty())
-                g.normalTexture = noTexture;
-            else
-                bind(m.normalTexture, g.normalTexture, g.normalSampler);
-        }
+        HANIYA_TRY(packed, packMaterials(frame, 0));
+        auto& materialData = packed.materials;
+        auto& textures = packed.textures;
         // View preparation and command recording interleave. Each split ends one interval
         // and starts the next at the same instant.
         using Clock = std::chrono::steady_clock;
@@ -760,7 +527,8 @@ struct Renderer::Impl {
         // frustum test happens on the GPU.
         auto& works = plans[ids ? 1 : 0];
         std::size_t workCount = 0;
-        const bool custom = std::any_of(frame.materials.begin(), frame.materials.end(),
+        const bool custom = !activeSky.empty() || !activeFog.empty() ||
+                            std::any_of(frame.materials.begin(), frame.materials.end(),
                                         [](const auto& m) { return !m.second.shader.empty(); });
         auto acquire = [&](bool canvas, bool shadow, std::uint32_t layers, bool allowReuse) -> Work& {
             if (works.size() == workCount) works.emplace_back();
@@ -848,7 +616,7 @@ struct Renderer::Impl {
                 }
             }
         };
-        if (options.threeD && frame.canvasBegin)
+        if (options.threeD && (frame.canvasBegin || !activeSky.empty()))
             plan(false);
         if (options.canvas && frame.canvasBegin < frame.items.size())
             plan(true);
@@ -902,10 +670,16 @@ struct Renderer::Impl {
                         continue;
                     }
                     std::uint32_t j = i + 1;
-                    // Every caster uses the standard shadow pipeline: only the mesh range matters.
+                    const auto& matI = frame.materials[item.materialIndex].second;
+                    const auto& shI = shaderOf(frame, item, Kind::Shadow);
+                    const bool mirI = item.world.determinant() < 0;
                     while (j < frame.blendedBegin && frame.items[j].castShadows && frame.items[j].mesh == item.mesh &&
                            frame.items[j].meshVersion == item.meshVersion && frame.items[j].first == item.first &&
-                           frame.items[j].count == item.count)
+                           frame.items[j].count == item.count &&
+                           shaderOf(frame, frame.items[j], Kind::Shadow) == shI &&
+                           frame.materials[frame.items[j].materialIndex].second.polygonOffset == matI.polygonOffset &&
+                           frame.materials[frame.items[j].materialIndex].second.cull == matI.cull &&
+                           (!matI.cull || *matI.cull == render::CullMode::None || (frame.items[j].world.determinant() < 0) == mirI))
                         ++j;
                     const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
                     for (std::uint32_t k = i; k < j; ++k)
@@ -921,8 +695,11 @@ struct Renderer::Impl {
         works.resize(workCount);
         std::vector<std::byte> frameData(sizeof(Header) + frame.lights.size() * sizeof(LightGpu));
         Header header{};
-        const float ambient[4] = {options.ambient.x, options.ambient.y, options.ambient.z, 0};
+        const float ambient[4] = {options.ambient.x, options.ambient.y, options.ambient.z, options.time};
         std::copy(ambient, ambient + 4, header.ambient);
+        header.pad[0] = static_cast<std::uint32_t>(frame.key.tick);
+        header.pad[1] = width;
+        header.pad[2] = height;
         // Directional lights first, so that shading loops over them and then the cluster's list.
         std::vector<std::uint32_t> lightOrder;
         for (int pass = 0; pass < 2; ++pass)
@@ -961,12 +738,19 @@ struct Renderer::Impl {
             return b;
         };
         auto slotOf = [&](gpu::BufferHandle b) { return std::get<std::uint32_t>(device->bindless(b)); };
+        if (!packed.extraBytes.empty()) {
+            HANIYA_TRY(extraBuf, transient(packed.extraBytes, packed.extraBytes.size(), gpu::Storage, "frame material uniforms"));
+            const auto extraSlot = slotOf(extraBuf);
+            for (auto& g : materialData) g.extraBuffer = extraSlot;
+        }
         HANIYA_TRY(materialBuffer, transient(bytesOf(materialData), materialData.size() * sizeof(MaterialGpu), gpu::Storage, "frame materials"));
         HANIYA_TRY(frameBuffer, transient(frameData, frameData.size(), gpu::Storage, "frame lights"));
         for (const auto* mesh : meshes)
             list.use(mesh->buffer);
         for (const auto* t : textures)
             list.use(t->texture);
+        for (const auto* bObj : packed.buffers)
+            list.use(bObj->buffer);
         for (const auto& b : frame.buffers)
             if (const auto* obj = objects->find(cache->object(b.handle, b.version)); obj && obj->buffer)
                 list.use(obj->buffer);
@@ -1141,8 +925,32 @@ struct Renderer::Impl {
                               static_cast<float>(w.rect.height));
                 Rect currentScissor = w.rect;
                 l.setScissor(currentScissor.x, currentScissor.y, currentScissor.width, currentScissor.height);
-                if (!w.canvas && !w.shadow)
+                if (!w.canvas && !w.shadow) {
                     l.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
+                    if (!ids && !activeSky.empty() && w.view) {
+                        HANIYA_TRY(skyPipe, skyPipeline(activeSky, format));
+                        l.setPipeline(skyPipe);
+                        current = skyPipe;
+                        clockwise = false;
+                        const auto rAxis = normalized(w.view->world.axis[0]);
+                        const auto uAxis = normalized(w.view->world.axis[1]);
+                        const auto fAxis = normalized(w.view->world.axis[2] * -1.0f);
+                        const float tanY = w.view->lens.orthographic ? 0.0f : std::tan(w.view->lens.fovY * 0.5f);
+                        SkyConstants sc{};
+                        sc.right[0] = rAxis.x; sc.right[1] = rAxis.y; sc.right[2] = rAxis.z;
+                        sc.up[0] = uAxis.x; sc.up[1] = uAxis.y; sc.up[2] = uAxis.z;
+                        sc.forward[0] = fAxis.x; sc.forward[1] = fAxis.y; sc.forward[2] = fAxis.z;
+                        sc.eye[0] = w.eye.x; sc.eye[1] = w.eye.y; sc.eye[2] = w.eye.z;
+                        sc.lens[0] = tanY * w.aspect; sc.lens[1] = tanY;
+                        sc.lens[2] = w.view->lens.orthographic ? 1.0f : 0.0f;
+                        sc.frame = constants.frame;
+                        sc.encode = encode;
+                        l.pushConstants(std::as_bytes(std::span(&sc, 1)));
+                        l.draw(3);
+                        ++stats.drawCalls;
+                        ++stats.inputTriangles;
+                    }
+                }
                 std::memcpy(constants.view, w.rows, sizeof w.rows);
                 constants.eye[0] = w.eye.x;
                 constants.eye[1] = w.eye.y;
@@ -1172,7 +980,7 @@ struct Renderer::Impl {
                         currentScissor = wantScissor;
                     }
                     const auto& material = frame.materials[item.materialIndex].second;
-                    HANIYA_TRY(handle, pipeline(shaderOf(frame, item, ids), w.kinds[b], material.doubleSided, format, unlit && !w.shadow));
+                    HANIYA_TRY(handle, pipeline(shaderOf(frame, item, w.kinds[b]), w.kinds[b], material, format, unlit && !w.shadow, activeFog));
                     if (handle.index != current.index || handle.generation != current.generation) {
                         l.setPipeline(handle);
                         current = handle;
@@ -1274,7 +1082,6 @@ struct Renderer::Impl {
         finishPhase(stats.commandsMs);
         return stats;
     }
-};
 
 Renderer::Renderer(gpu::Device& device, GpuDevice& objects, render::DeviceCache& cache, Materials& materials)
     : impl_(std::make_unique<Impl>(device)) {

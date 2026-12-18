@@ -1,30 +1,11 @@
 #pragma once
 #include <haniya/renderer/Renderer.hpp>
 
+#include <functional>
 #include <map>
+#include <tuple>
 
 namespace haniya::renderer {
-struct Materials::Impl {
-    struct Entry {
-        gpu::CompiledShader shader;
-        std::uint64_t generation = 0;
-    };
-    gpu::ShaderCompiler* compiler{};
-    std::map<std::string, Entry, std::less<>> entries;  // "" is the standard material
-    std::map<std::string, Entry, std::less<>> effects;
-    gpu::CompiledShader cull;
-    gpu::CompiledShader clusters;
-    std::uint64_t generation = 0;
-    std::size_t compilations = 0;
-
-    // Only haniya_material_compiler provides these two functions.
-    Status build(const std::string& name, std::string_view code, const std::vector<std::string>& params, bool effect = false);
-    static Result<std::unique_ptr<Impl>> compileBuiltins(gpu::ShaderCompiler& compiler);
-
-    static Result<std::unique_ptr<Materials>> load(std::unique_ptr<Impl> impl);
-    Status validate() const;
-};
-
 namespace detail {
 inline const std::vector<gpu::EntryPoint> materialPoints{
     {"vertexMain", gpu::Stage::Vertex}, {"fragmentMain", gpu::Stage::Fragment}};
@@ -37,7 +18,51 @@ inline const std::vector<gpu::EntryPoint> standardPoints{
 inline const std::vector<gpu::EntryPoint> cullPoints{
     {"flagMain", gpu::Stage::Compute}, {"scanMain", gpu::Stage::Compute}, {"scatterMain", gpu::Stage::Compute}};
 inline const std::vector<gpu::EntryPoint> clusterPoints{{"clusterMain", gpu::Stage::Compute}};
+}
 
+struct Materials::Impl {
+    struct UniformLayout {
+        std::string name;
+        render::UniformType type = render::UniformType::Float;
+        std::uint32_t offset = 0;
+    };
+    struct Entry {
+        gpu::CompiledShader shader;
+        std::uint64_t generation = 0;
+        ShaderMode mode = ShaderMode::Legacy;
+        ShaderHook hooks = ShaderHook::None;
+        std::vector<gpu::EntryPoint> requiredPoints = detail::materialPoints;
+        std::vector<UniformLayout> uniforms;
+        std::vector<std::string> textures;
+        std::vector<std::string> buffers;
+        std::vector<std::string> attributes;
+        std::uint32_t texturesOffset = 0;
+        std::uint32_t buffersOffset = 0;
+        std::uint32_t extraBytes = 0;
+        std::string sourceCode;
+        std::vector<std::string> legacyParams;
+    };
+    gpu::ShaderCompiler* compiler{};
+    std::map<std::string, Entry, std::less<>> entries;  // "" is the standard material
+    std::map<std::string, Entry, std::less<>> effects;
+    // Cached (matName, fogName) -> (matGen, fogGen, compiled Entry) for scene-level options.fogShader.
+    std::map<std::pair<std::string, std::string>, std::tuple<std::uint64_t, std::uint64_t, Entry>> fogVariants;
+    std::function<Result<const Entry*>(const std::string&, const std::string&)> fogCompiler;
+    gpu::CompiledShader cull;
+    gpu::CompiledShader clusters;
+    std::uint64_t generation = 0;
+    std::size_t compilations = 0;
+
+    // Only haniya_material_compiler provides these functions.
+    Status build(const std::string& name, std::string_view code, const std::vector<std::string>& params, bool effect = false);
+    Status buildSource(const ShaderSource& source);
+    static Result<std::unique_ptr<Impl>> compileBuiltins(gpu::ShaderCompiler& compiler);
+
+    static Result<std::unique_ptr<Materials>> load(std::unique_ptr<Impl> impl);
+    Status validate() const;
+};
+
+namespace detail {
 // Defined by the generated translation unit, without a compiler or shader sources.
 std::unique_ptr<Materials::Impl> bakedShaders();
 }
