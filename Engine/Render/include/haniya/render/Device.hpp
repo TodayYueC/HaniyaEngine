@@ -50,10 +50,15 @@ public:
     // Upload a pending replacement before its transaction becomes visible. The
     // host tracks the upload ticket and publishes only when the device is ready.
     Status stageTexture(const Resources& resources, TextureHandle texture);
+    // Ensure a committed standalone texture or buffer (e.g. LUT or compute buffer not referenced
+    // by a scene material) is uploaded and kept alive through `frame`.
+    Status ensureTexture(const Resources& resources, TextureHandle texture, std::uint64_t frame);
+    Status ensureBuffer(const Resources& resources, BufferHandle buffer, std::uint64_t frame);
     // The object for a mesh/texture/buffer version, or 0 if it is not uploaded.
     std::uint64_t object(MeshHandle mesh, std::uint64_t version) const;
     std::uint64_t object(TextureHandle texture) const;
     std::uint64_t object(TextureHandle texture, std::uint64_t version) const;
+    std::uint64_t object(BufferHandle buffer) const;
     std::uint64_t object(BufferHandle buffer, std::uint64_t version) const;
     // The device has finished drawing this frame. Objects whose version is no longer current and
     // that no unfinished frame uses are destroyed.

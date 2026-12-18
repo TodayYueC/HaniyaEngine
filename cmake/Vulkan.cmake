@@ -25,7 +25,7 @@ else()
 endif()
 FetchContent_MakeAvailable(vulkan_headers volk vma slang)
 
-add_library(haniya_gpu STATIC Engine/Gpu/Instance.cpp Engine/Gpu/Device.cpp Engine/Gpu/Commands.cpp Engine/Gpu/Swapchain.cpp
+add_library(haniya_gpu STATIC Engine/Gpu/Instance.cpp Engine/Gpu/Device.cpp Engine/Gpu/StorageViews.cpp Engine/Gpu/Commands.cpp Engine/Gpu/Swapchain.cpp
   Engine/Gpu/Vma.cpp "${volk_SOURCE_DIR}/volk.c")
 target_include_directories(haniya_gpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Gpu/include")
 target_include_directories(haniya_gpu SYSTEM PRIVATE "${volk_SOURCE_DIR}" "${vma_SOURCE_DIR}/include")
@@ -56,7 +56,8 @@ install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.tx
 
 # G03: draws render frames with haniya_gpu; replaces the raylib FrameRenderer.
 add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/DeviceUpload.cpp
-  Engine/Renderer/TextureUpload.cpp Engine/Renderer/MaterialPipelines.cpp Engine/Renderer/Graph.cpp)
+  Engine/Renderer/TextureUpload.cpp Engine/Renderer/MaterialPipelines.cpp Engine/Renderer/Graph.cpp
+  Engine/Renderer/PassGraph.cpp)
 target_include_directories(haniya_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Renderer/include")
 target_link_libraries(haniya_renderer PUBLIC haniya_render haniya_gpu)
 

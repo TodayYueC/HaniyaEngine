@@ -258,6 +258,9 @@ public:
     // Declares a resource reached through its bindless index, outside a pass. The list then keeps
     // it alive, waits for its uploads, and (for a Sampled texture) makes it readable by shaders.
     void use(TextureHandle texture);
+    // Declares a StorageImage texture reached through binding 3, outside a pass, on a graphics
+    // list; transitions it to VK_IMAGE_LAYOUT_GENERAL and orders earlier writes.
+    void useStorage(TextureHandle texture);
     void use(BufferHandle buffer);
     void use(SamplerHandle sampler);
     // Hands a buffer to the list, for per-frame data: the handle stays valid while the list is
@@ -298,7 +301,7 @@ struct StageTime {
 };
 
 struct BindlessLimits {
-    std::uint32_t textures = 0, samplers = 0, buffers = 0;
+    std::uint32_t textures = 0, samplers = 0, buffers = 0, storageImages = 0;
 };
 
 struct MemoryHeap {
@@ -354,11 +357,13 @@ public:
     Result<TextureDesc> describe(TextureHandle texture) const;
 
     // Slots in the bindless table (descriptor set 0): binding 0 holds every Sampled texture,
-    // binding 1 every sampler, binding 2 every Storage buffer. Indices are stable for the life of
-    // the object and are reused only after it has been released.
+    // binding 1 every sampler, binding 2 every Storage buffer, binding 3 every StorageImage 2D
+    // subresource view (created lazily per (mip, layer) and released with the texture). Indices
+    // are stable for the life of the object and are reused only after it has been released.
     Result<std::uint32_t> bindless(TextureHandle texture) const;
     Result<std::uint32_t> bindless(SamplerHandle sampler) const;
     Result<std::uint32_t> bindless(BufferHandle buffer) const;
+    Result<std::uint32_t> storageBindless(TextureHandle texture, std::uint32_t mip = 0, std::uint32_t layer = 0);
     BindlessLimits bindlessLimits() const noexcept;
     // Inclusive workgroup count limits for dispatch, in X/Y/Z order.
     std::array<std::uint32_t, 3> dispatchLimits() const noexcept;

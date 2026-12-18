@@ -80,7 +80,7 @@ static_assert(static_cast<int>(CompareOp::Never) == VK_COMPARE_OP_NEVER && stati
               static_cast<int>(CompareOp::GreaterEqual) == VK_COMPARE_OP_GREATER_OR_EQUAL && static_cast<int>(CompareOp::Always) == VK_COMPARE_OP_ALWAYS);
 
 namespace {
-constexpr int TextureBinding = 0, SamplerBinding = 1, BufferBinding = 2;
+constexpr int TextureBinding = 0, SamplerBinding = 1, BufferBinding = 2, StorageImageBinding = 3;
 
 std::optional<std::uint32_t> findFamily(const std::vector<VkQueueFamilyProperties>& families, VkQueueFlags want, VkQueueFlags avoid) {
     for (std::uint32_t i = 0; i < families.size(); ++i)
@@ -191,16 +191,21 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     v12.descriptorBindingPartiallyBound = VK_TRUE;
     v12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
     v12.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
+    v12.descriptorBindingStorageImageUpdateAfterBind = have12.descriptorBindingStorageImageUpdateAfterBind;
     v12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
     v12.shaderSampledImageArrayNonUniformIndexing = have12.shaderSampledImageArrayNonUniformIndexing;
     v12.shaderStorageBufferArrayNonUniformIndexing = have12.shaderStorageBufferArrayNonUniformIndexing;
+    v12.shaderStorageImageArrayNonUniformIndexing = have12.shaderStorageImageArrayNonUniformIndexing;
     v12.drawIndirectCount = have12.drawIndirectCount;
     VkPhysicalDeviceVulkan11Features v11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12};
     v11.shaderDrawParameters = have11.shaderDrawParameters;  // SV_VertexID and SV_InstanceID in Slang
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
     features.features.samplerAnisotropy = have.features.samplerAnisotropy;
     features.features.multiDrawIndirect = have.features.multiDrawIndirect;
+    features.features.shaderStorageImageWriteWithoutFormat = have.features.shaderStorageImageWriteWithoutFormat;
+    features.features.shaderStorageImageReadWithoutFormat = have.features.shaderStorageImageReadWithoutFormat;
     d.multiDrawIndirect = have.features.multiDrawIndirect;
+    d.storageImageUpdateAfterBind = have12.descriptorBindingStorageImageUpdateAfterBind == VK_TRUE;
     d.maxAnisotropy = have.features.samplerAnisotropy ? d.limits.maxSamplerAnisotropy : 1.0f;
 
     vki.vkEnumerateDeviceExtensionProperties(pd, nullptr, &count, nullptr);
@@ -268,37 +273,46 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     d.bindlessLimits.samplers = std::min(cap(2048, indexing.maxDescriptorSetUpdateAfterBindSamplers, indexing.maxPerStageDescriptorUpdateAfterBindSamplers),
                                          d.limits.maxSamplerAllocationCount / 2);
     d.bindlessLimits.buffers = cap(65536, indexing.maxDescriptorSetUpdateAfterBindStorageBuffers, indexing.maxPerStageDescriptorUpdateAfterBindStorageBuffers);
-    std::uint64_t total = std::uint64_t{d.bindlessLimits.textures} + d.bindlessLimits.samplers + d.bindlessLimits.buffers;
-    if (total > indexing.maxPerStageUpdateAfterBindResources) {
+    d.bindlessLimits.storageImages = d.storageImageUpdateAfterBind
+        ? cap(16384, indexing.maxDescriptorSetUpdateAfterBindStorageImages, indexing.maxPerStageDescriptorUpdateAfterBindStorageImages)
+        : cap(16384, d.limits.maxDescriptorSetStorageImages, d.limits.maxPerStageDescriptorStorageImages);
+    std::uint64_t total = std::uint64_t{d.bindlessLimits.textures} + d.bindlessLimits.samplers +
+                          d.bindlessLimits.buffers + d.bindlessLimits.storageImages;
+    const std::uint64_t dynamicSum = std::uint64_t{d.bindlessLimits.textures} + d.bindlessLimits.buffers + d.bindlessLimits.storageImages;
+    if (total > indexing.maxPerStageUpdateAfterBindResources && indexing.maxPerStageUpdateAfterBindResources > d.bindlessLimits.samplers && dynamicSum > 0) {
         double scale = static_cast<double>(indexing.maxPerStageUpdateAfterBindResources - d.bindlessLimits.samplers) /
-                       (d.bindlessLimits.textures + d.bindlessLimits.buffers);
+                       static_cast<double>(dynamicSum);
         d.bindlessLimits.textures = static_cast<std::uint32_t>(d.bindlessLimits.textures * scale);
         d.bindlessLimits.buffers = static_cast<std::uint32_t>(d.bindlessLimits.buffers * scale);
+        d.bindlessLimits.storageImages = static_cast<std::uint32_t>(d.bindlessLimits.storageImages * scale);
     }
-    VkDescriptorSetLayoutBinding bindings[3]{};
-    VkDescriptorType types[3] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
-    std::uint32_t counts[3] = {d.bindlessLimits.textures, d.bindlessLimits.samplers, d.bindlessLimits.buffers};
-    VkDescriptorBindingFlags flags[3];
-    VkDescriptorPoolSize sizes[3];
-    for (int i = 0; i < 3; ++i) {
+    VkDescriptorSetLayoutBinding bindings[4]{};
+    VkDescriptorType types[4] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
+                                 VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+    std::uint32_t counts[4] = {d.bindlessLimits.textures, d.bindlessLimits.samplers,
+                               d.bindlessLimits.buffers, d.bindlessLimits.storageImages};
+    VkDescriptorBindingFlags flags[4];
+    VkDescriptorPoolSize sizes[4];
+    for (int i = 0; i < 4; ++i) {
         bindings[i] = {static_cast<std::uint32_t>(i), types[i], counts[i], VK_SHADER_STAGE_ALL, nullptr};
-        flags[i] = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
-                   VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+        flags[i] = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+        if (i != StorageImageBinding || d.storageImageUpdateAfterBind)
+            flags[i] |= VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
         sizes[i] = {types[i], counts[i]};
     }
     VkDescriptorSetLayoutBindingFlagsCreateInfo bindingFlags{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
-    bindingFlags.bindingCount = 3;
+    bindingFlags.bindingCount = 4;
     bindingFlags.pBindingFlags = flags;
     VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, &bindingFlags};
     setInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-    setInfo.bindingCount = 3;
+    setInfo.bindingCount = 4;
     setInfo.pBindings = bindings;
     if (VkResult r = vk.vkCreateDescriptorSetLayout(d.device, &setInfo, nullptr, &d.setLayout); r != VK_SUCCESS)
         return vkError("gpu.bindless", "vkCreateDescriptorSetLayout", r);
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
     poolInfo.maxSets = 1;
-    poolInfo.poolSizeCount = 3;
+    poolInfo.poolSizeCount = 4;
     poolInfo.pPoolSizes = sizes;
     if (VkResult r = vk.vkCreateDescriptorPool(d.device, &poolInfo, nullptr, &d.descriptorPool); r != VK_SUCCESS)
         return vkError("gpu.bindless", "vkCreateDescriptorPool", r);
@@ -366,11 +380,8 @@ Device::Impl::~Impl() {
     garbage.clear();
     for (auto& s : buffers.slots) if (s.live) vmaDestroyBuffer(allocator, s.value.buffer, s.value.allocation);
     for (auto& s : textures.slots)
-        if (s.live) {
-            vk.vkDestroyImageView(device, s.value.view, nullptr);
-            if (s.value.allocation)
-                vmaDestroyImage(allocator, s.value.image, s.value.allocation);
-        }
+        if (s.live)
+            destroyTexture(s.value);
     for (auto& s : pipelines.slots) if (s.live) vk.vkDestroyPipeline(device, s.value.pipeline, nullptr);
     for (auto& s : samplers.slots) if (s.live) vk.vkDestroySampler(device, s.value.sampler, nullptr);
     auto destroyPool = [&](CommandPool& pool) {
@@ -550,7 +561,10 @@ VkCommandBuffer Device::Impl::nextBuffer(CommandPool& pool) {
 }
 
 std::uint32_t Device::Impl::allocateSlot(int binding) {
-    std::uint32_t capacity = binding == TextureBinding ? bindlessLimits.textures : binding == SamplerBinding ? bindlessLimits.samplers : bindlessLimits.buffers;
+    std::uint32_t capacity = binding == TextureBinding ? bindlessLimits.textures
+                           : binding == SamplerBinding ? bindlessLimits.samplers
+                           : binding == BufferBinding  ? bindlessLimits.buffers
+                                                       : bindlessLimits.storageImages;
     auto& free = freeSlots[binding];
     if (!free.empty()) {
         std::uint32_t slot = free.back();
@@ -603,8 +617,16 @@ void Device::Impl::writeBuffer(std::uint32_t slot, VkBuffer buffer, std::uint64_
     vk.vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
 }
 
-VkImageView Device::Impl::createView(VkImage image, Format format, std::uint32_t mips, TextureDimension dimension, std::uint32_t layers) {
-    VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+VkImageView Device::Impl::createView(VkImage image, Format format, std::uint32_t mips, TextureDimension dimension,
+                                     std::uint32_t layers, std::uint32_t usage) {
+    VkImageViewUsageCreateInfo viewUsage{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+    const bool stripStorage = (usage & StorageImage) && (usage & (Sampled | RenderTarget | DepthTarget));
+    if (stripStorage) {
+        if (usage & RenderTarget) viewUsage.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (usage & DepthTarget) viewUsage.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        if (usage & Sampled) viewUsage.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    }
+    VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, stripStorage ? &viewUsage : nullptr};
     info.image = image;
     info.viewType = dimension == TextureDimension::Cube ? VK_IMAGE_VIEW_TYPE_CUBE
                   : dimension == TextureDimension::Tex2DArray ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
@@ -775,7 +797,7 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
         return vkError(where, "vmaCreateImage", r);
     // Transfer-only images are valid copy sources but cannot have a Vulkan image view.
     if (desc.usage & (Sampled | RenderTarget | DepthTarget | StorageImage))
-        object.view = d.createView(object.image, desc.format, desc.mips, desc.dimension, desc.layers);
+        object.view = d.createView(object.image, desc.format, desc.mips, desc.dimension, desc.layers, desc.usage);
     std::unique_lock guard(d.lock);
     if (desc.usage & Sampled) {
         object.slot = d.allocateSlot(TextureBinding);
@@ -1028,11 +1050,7 @@ std::optional<Error> Device::destroy(TextureHandle h) {
         if (auto flushed = d.flushBatch(); std::holds_alternative<Error>(flushed))
             return std::get<Error>(flushed);
     auto object = *d.textures.take(h);
-    d.defer(object, [&d, object] {
-        d.vk.vkDestroyImageView(d.device, object.view, nullptr);
-        vmaDestroyImage(d.allocator, object.image, object.allocation);
-        d.freeSlot(TextureBinding, object.slot);
-    });
+    d.defer(object, [&d, object] { d.destroyTexture(object); });
     d.collect();
     return std::nullopt;
 }

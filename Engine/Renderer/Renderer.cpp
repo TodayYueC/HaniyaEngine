@@ -458,7 +458,8 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
             if (depth)
                 device->destroy(depth);
             depth = {};
-            HANIYA_TRY(created, device->createTexture({width, height, gpu::Format::D32Float, gpu::DepthTarget | gpu::CopySource, "renderer depth"}));
+            HANIYA_TRY(created, device->createTexture({width, height, gpu::Format::D32Float,
+                                                       gpu::DepthTarget | gpu::Sampled | gpu::CopySource, "renderer depth"}));
             depth = created;
             depthWidth = width;
             depthHeight = height;

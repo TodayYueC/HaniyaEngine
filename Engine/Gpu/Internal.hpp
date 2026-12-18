@@ -101,6 +101,12 @@ struct BufferObject : Tracking {
     std::string label;
 };
 
+struct StorageView {
+    std::uint32_t mip = 0, layer = 0;
+    VkImageView view = VK_NULL_HANDLE;
+    std::uint32_t slot = NoSlot;
+};
+
 struct TextureObject : Tracking {
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
@@ -110,6 +116,7 @@ struct TextureObject : Tracking {
     std::uint32_t width = 0, height = 0, mips = 1, layers = 1, usage = 0;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;  // after every submitted batch
     std::uint32_t slot = NoSlot;
+    std::vector<StorageView> storageViews;
     std::string label;
 };
 
@@ -251,8 +258,9 @@ struct Device::Impl {
     VkDescriptorSet set = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     BindlessLimits bindlessLimits;
-    std::array<std::uint32_t, 3> nextSlot{};
-    std::array<std::vector<std::uint32_t>, 3> freeSlots;
+    bool storageImageUpdateAfterBind = false;
+    std::array<std::uint32_t, 4> nextSlot{};
+    std::array<std::vector<std::uint32_t>, 4> freeSlots;
 
     VkPipelineCache cache = VK_NULL_HANDLE;
     bool cacheLoaded = false;
@@ -285,8 +293,12 @@ struct Device::Impl {
     void writeTexture(std::uint32_t slot, VkImageView view);
     void writeSampler(std::uint32_t slot, VkSampler sampler);
     void writeBuffer(std::uint32_t slot, VkBuffer buffer, std::uint64_t size);
+    void writeStorageImage(std::uint32_t slot, VkImageView view);
     VkImageView createView(VkImage image, Format format, std::uint32_t mips,
-                           TextureDimension dimension = TextureDimension::Tex2D, std::uint32_t layers = 1);
+                           TextureDimension dimension = TextureDimension::Tex2D, std::uint32_t layers = 1,
+                           std::uint32_t usage = 0);
+    VkImageView createStorageView(VkImage image, Format format, std::uint32_t mip, std::uint32_t layer);
+    void destroyTexture(const detail::TextureObject& object);
     VkSharingMode sharing(bool shared, std::uint32_t& count, const std::uint32_t*& families) const;
 
     // Upload ring.

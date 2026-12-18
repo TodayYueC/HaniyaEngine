@@ -619,6 +619,25 @@ void CommandList::use(TextureHandle h) {
         s.transition(h, *t, VK_IMAGE_LAYOUT_GENERAL);
 }
 
+void CommandList::useStorage(TextureHandle h) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    if (s.queue != Queue::Graphics)
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.useStorage", "textures are used from graphics lists"});
+    if (s.inPass)
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.useStorage", "useStorage() is recorded outside a pass"});
+    std::shared_lock guard(s.device->lock);
+    TextureObject* t = s.device->textures.get(h);
+    if (!t)
+        return s.fail(stale("commands.useStorage", "texture"));
+    if (!(t->usage & StorageImage))
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.useStorage", "texture lacks StorageImage usage"});
+    if (!s.reference(Kind::Texture, h.index, h.generation, "commands.useStorage"))
+        return;
+    s.transition(h, *t, VK_IMAGE_LAYOUT_GENERAL);
+}
+
 void CommandList::use(BufferHandle h) {
     auto& s = *impl_;
     if (s.error)

@@ -53,6 +53,48 @@ Status DeviceCache::stageTexture(const Resources& resources, TextureHandle textu
     return {};
 }
 
+Status DeviceCache::ensureTexture(const Resources& resources, TextureHandle texture, std::uint64_t frame) {
+    if (closed_) return Error{ErrorCode::Locked, "device", "the device cache was shut down"};
+    if (store_ && store_ != resources.id())
+        return Error{ErrorCode::ForeignHandle, "device", "texture belongs to a different resource store"};
+    const auto* source = resources.texture(texture);
+    if (!source) return Error{ErrorCode::StaleHandle, "device", "texture handle is stale or uncommitted"};
+    const Key key{1, texture.slot, texture.generation, resources.version(texture)};
+    if (auto it = entries_.find(key); it != entries_.end()) {
+        ++cacheHits_;
+        it->second.lastUsed = std::max(it->second.lastUsed, frame);
+        return {};
+    }
+    ++cacheMisses_;
+    auto object = device_->upload(*source);
+    if (auto* error = std::get_if<Error>(&object)) return *error;
+    entries_.emplace(key, Entry{std::get<std::uint64_t>(object), frame});
+    store_ = resources.id();
+    ++created_;
+    return {};
+}
+
+Status DeviceCache::ensureBuffer(const Resources& resources, BufferHandle buffer, std::uint64_t frame) {
+    if (closed_) return Error{ErrorCode::Locked, "device", "the device cache was shut down"};
+    if (store_ && store_ != resources.id())
+        return Error{ErrorCode::ForeignHandle, "device", "buffer belongs to a different resource store"};
+    const auto* source = resources.buffer(buffer);
+    if (!source) return Error{ErrorCode::StaleHandle, "device", "buffer handle is stale or uncommitted"};
+    const Key key{2, buffer.slot, buffer.generation, resources.version(buffer)};
+    if (auto it = entries_.find(key); it != entries_.end()) {
+        ++cacheHits_;
+        it->second.lastUsed = std::max(it->second.lastUsed, frame);
+        return {};
+    }
+    ++cacheMisses_;
+    auto object = device_->upload(*source);
+    if (auto* error = std::get_if<Error>(&object)) return *error;
+    entries_.emplace(key, Entry{std::get<std::uint64_t>(object), frame});
+    store_ = resources.id();
+    ++created_;
+    return {};
+}
+
 Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
     using Clock = std::chrono::steady_clock;
     if (uploadMs) *uploadMs = 0;
@@ -305,6 +347,15 @@ std::uint64_t DeviceCache::object(TextureHandle texture) const {
     const auto [kind, slot, gen, ver] = upper->first;
     (void)ver;
     return (kind == 1 && slot == texture.slot && gen == texture.generation) ? upper->second.object : 0;
+}
+
+std::uint64_t DeviceCache::object(BufferHandle buffer) const {
+    auto upper = entries_.upper_bound({2, buffer.slot, buffer.generation, UINT64_MAX});
+    if (upper == entries_.begin()) return 0;
+    --upper;
+    const auto [kind, slot, gen, ver] = upper->first;
+    (void)ver;
+    return (kind == 2 && slot == buffer.slot && gen == buffer.generation) ? upper->second.object : 0;
 }
 
 std::uint64_t DeviceCache::object(BufferHandle buffer, std::uint64_t version) const {
