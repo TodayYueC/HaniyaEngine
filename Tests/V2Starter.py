@@ -9,11 +9,13 @@ import zipfile
 
 
 def main() -> int:
-    haniya = Path(sys.argv[1]).resolve()
-    _player = Path(sys.argv[2]).resolve()
-    starter_ext = Path(sys.argv[3]).resolve()
-    build_dir = Path(sys.argv[4]).resolve()
-    config = sys.argv[5] if len(sys.argv) > 5 else "Release"
+    val_flags = [a for a in sys.argv[1:] if a in ("--validation", "--require-validation")]
+    pos_args = [a for a in sys.argv[1:] if a not in ("--validation", "--require-validation")]
+    haniya = Path(pos_args[0]).resolve()
+    _player = Path(pos_args[1]).resolve()
+    starter_ext = Path(pos_args[2]).resolve()
+    build_dir = Path(pos_args[3]).resolve()
+    config = pos_args[4] if len(pos_args) > 4 else "Release"
     repo = Path(__file__).resolve().parents[1]
     starter = repo / "Samples" / "Games" / "Starter"
     v2smoke = repo / "Tests" / "Fixtures" / "V2Smoke"
@@ -117,7 +119,7 @@ def main() -> int:
             {"op": "step", "count": 1},
         ]
         req_path.write_text(json.dumps({"seed": 42, "viewport": [320, 180], "ops": ops}), encoding="utf8")
-        vr = subprocess.run([str(haniya), "v2", str(pkg_dir / "project.haniya"), str(req_path)],
+        vr = subprocess.run([str(haniya), "v2", *val_flags, str(pkg_dir / "project.haniya"), str(req_path)],
                             capture_output=True, text=True, timeout=120)
         assert vr.returncode == 0, f"haniya v2 failed:\n{vr.stdout}{vr.stderr}"
         resp = json.loads(vr.stdout)

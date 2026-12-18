@@ -5,6 +5,7 @@
 #include <haniya/base/Digest.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -74,18 +75,40 @@ Json frameMeta(const ObservedFrame& img) {
     };
 }
 
+std::string envLoader() {
+#if defined(_MSC_VER)
+    char* value = nullptr;
+    std::size_t size = 0;
+    std::string out;
+    if (_dupenv_s(&value, &size, "HANIYA_VULKAN_LOADER") == 0 && value) {
+        out = value;
+        std::free(value);
+    }
+    return out;
+#else
+    const char* value = std::getenv("HANIYA_VULKAN_LOADER");
+    return value ? value : "";
+#endif
+}
+
 struct V2ObsHost {
     std::uint32_t width = 320, height = 180;
-    std::unique_ptr<gpu::Instance> instance = require(gpu::Instance::create({}));
-    std::unique_ptr<gpu::Device> device = require(instance->createDevice());
-    std::unique_ptr<gpu::ShaderCompiler> compiler = require(gpu::ShaderCompiler::create());
-    std::unique_ptr<renderer::Materials> materials = require(renderer::Materials::create(*compiler));
+    std::unique_ptr<gpu::Instance> instance;
+    std::unique_ptr<gpu::Device> device;
+    std::unique_ptr<gpu::ShaderCompiler> compiler;
+    std::unique_ptr<renderer::Materials> materials;
     std::unique_ptr<V2TextBridge> textBridge;
     std::unique_ptr<runtime::Session> session;
     std::unique_ptr<VulkanObservation> observation;
     ObservedFrame image;
     std::uint64_t sequence{};
     bool hasMouse{false};
+
+    explicit V2ObsHost(const gpu::InstanceOptions& opts)
+        : instance(require(gpu::Instance::create(opts))),
+          device(require(instance->createDevice())),
+          compiler(require(gpu::ShaderCompiler::create())),
+          materials(require(renderer::Materials::create(*compiler))) {}
 
     void open(const char* argv0, const fs::path& projectPath, std::uint64_t seed) {
         const auto manifest = require(runtime::loadProject(projectPath));
@@ -324,11 +347,38 @@ struct V2ObsHost {
 }  // namespace
 
 Json v2Command(int argc, char** argv) {
-    if (argc != 4) throw std::invalid_argument("v2 <project.haniya|dir> <request.json>");
-    const auto request = Json::parse(readText(argv[3]));
+    bool validation = false;
+    bool requireValidation = false;
+    std::vector<const char*> positional;
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (arg == "--validation") {
+            validation = true;
+        } else if (arg == "--require-validation") {
+            validation = true;
+            requireValidation = true;
+        } else if (arg.starts_with("--")) {
+            throw std::invalid_argument("v2 [--validation] [--require-validation] <project.haniya|dir> <request.json>");
+        } else {
+            positional.push_back(argv[i]);
+        }
+    }
+    if (positional.size() != 2)
+        throw std::invalid_argument("v2 [--validation] [--require-validation] <project.haniya|dir> <request.json>");
+
+    const auto request = Json::parse(readText(positional[1]));
     const auto& ops = request.at("ops");
     if (!ops.is_array()) throw std::invalid_argument("expected ops array");
-    V2ObsHost host;
+
+    gpu::InstanceOptions instOpts;
+    if (validation) {
+        instOpts.validation = true;
+        instOpts.loader = envLoader();
+    }
+    V2ObsHost host(instOpts);
+    if (requireValidation && !host.instance->validating())
+        throw std::runtime_error("vulkan validation layer required (--require-validation) but unavailable");
+
     if (request.contains("viewport")) {
         const auto& vp = request.at("viewport");
         if (!vp.is_array() || vp.size() != 2) throw std::invalid_argument("viewport must be [width, height]");
@@ -337,13 +387,29 @@ Json v2Command(int argc, char** argv) {
         if (host.width == 0 || host.height == 0 || host.width > 4096 || host.height > 4096)
             throw std::invalid_argument("viewport must be 1..4096");
     }
-    host.open(argv[0], argv[2], request.value("seed", std::uint64_t{1}));
+    host.open(argv[0], positional[0], request.value("seed", std::uint64_t{1}));
     Json result{{"backend", "vulkan"}, {"device", host.device->adapter().name},
                 {"viewport", {host.width, host.height}}, {"results", Json::array()}};
     for (const auto& op : ops) {
         auto item = host.run(op);
         item["op"] = op.at("op");
         result["results"].push_back(std::move(item));
+    }
+    // Tear down GPU objects while session/resources stay alive so destruction-time VVL issues are captured.
+    host.image = {};
+    host.observation.reset();
+    host.materials.reset();
+    if (host.device) (void)host.device->waitIdle();
+    host.device.reset();
+    if (validation) {
+        const auto d = host.instance->diagnostics();
+        if (d.errors > 0 || d.warnings > 0) {
+            std::ostringstream msg;
+            msg << "vulkan validation failed: " << d.errors << " error(s), " << d.warnings << " warning(s)";
+            const std::size_t show = std::min<std::size_t>(d.messages.size(), 8);
+            for (std::size_t i = 0; i < show; ++i) msg << "\n  " << d.messages[i];
+            throw std::runtime_error(msg.str());
+        }
     }
     return result;
 }

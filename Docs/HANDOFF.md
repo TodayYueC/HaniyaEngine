@@ -12,7 +12,7 @@
   - `06e7c7c` · 阶段 1 审查修复（零 `any` `.d.ts`、热重载零泄漏/原子回滚、边界 fail-fast、键鼠回放与核心组件 `set`/`remove`）
   - `f4de296` · `M1-D`（纯 C11 版本化扩展 ABI、C++20 薄包装、动态库加载/卸载与 [Extensions.md](Contracts/Extensions.md)）
   - `b04df56` · `M1-E`（`Tools/BuildTs.py`、`Samples/Games/Starter/` + `starter_ext`、`Tools/PackV2.py`、`Tests/V2Starter.py` 与初版 `M1Report.md`）
-  - `HEAD` · `M1` 门禁收敛修复（B1 原子扩展提交、B2 `Player`/`Game` 补 `licenses/earcut.txt`、B3 无头无 Vulkan `Session::dumpDts` + `BuildTs.py`、Ubuntu CI `esbuild` 检测及 7 项警告/建议）
+  - `08e92b3` · `M1` 门禁收敛修复（B1 原子扩展提交、B2 `Player`/`Game` 补 `licenses/earcut.txt`、B3 无头无 Vulkan `Session::dumpDts` + `BuildTs.py`、Ubuntu CI `esbuild` 检测及 7 项警告/建议）
 - **最新已验证结果**：
   - `Tools/BuildTs.py --check` 在 `build-vk`（`V2Smoke`/`Starter`）与无头 `build-c4`（`Starter` 及 `SampleExtension` 读写 `demo.Val`）全通过。
   - Windows MSVC 2022 Release（RTX 4070 SUPER）：`build-c4` **58/58**（9.45 s）；`build-vk` 9 项必测回归（`Dependencies`/`BuildInventory`/`ScriptHost`/`ScriptTypecheck`/`Extensions`/`V2Runtime`/`V2VulkanCommand`/`V2Starter`/`Export`）**9/9**（38.27 s）；底层 8 项 Vulkan 测试启用 VVL 零错误，`V2VulkanCommand`/`V2Starter`/`haniya v2`/`player` 默认 `validation=false` 未挂 VVL（待 `M2-A` 前补齐）。
@@ -31,5 +31,5 @@
 
 ## 纠偏警报记录与工作区
 
-- **`M1` 累计警报**：`M1-B`（`A1`/`A5`）、阶段 1（`A1`/`A5`）、门禁收敛修复（`A5` → 抽取 `Tools/V2Common.py` 54 行）；`M1-A`/`M1-C`/`M1-D`/`M1-E` 均无警报。
+- **`M1` 累计警报**：`M1-B`（`A1`/`A5`）、阶段 1（`A1`/`A5`）、门禁收敛修复（`A5` → 抽取 `Tools/V2Common.py` 55 行）；`M1-A`/`M1-C`/`M1-D`/`M1-E` 均无警报。
 - **常用构建目录**：`build-c4`、`build-vk`（勿新增 `build-*` 目录）；`Tools/ts/node_modules/` 已入 `.gitignore`。

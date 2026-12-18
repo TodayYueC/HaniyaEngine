@@ -15,7 +15,7 @@
 | 阶段 1 · 审查修复 | `06e7c7c` | Windows MSVC 2022 Release（RTX 4070 SUPER）+ WSL GCC 12.2.0 | 收紧 `.d.ts`（零 `any`）、热重载零泄漏与原子回滚、边界 fail-fast、输入回放与核心组件 `set`/`remove` |
 | 阶段 2 · `M1-D` | `f4de296` | Windows MSVC 2022 Release（RTX 4070 SUPER）+ WSL GCC 12.2.0 | 纯 C11 版本化扩展 ABI（`haniya/ext_abi.h`）、C++20 薄包装（`haniya/ext.hpp`）、动态加载/卸载器与 [Extensions.md](Extensions.md) |
 | 阶段 3 · `M1-E` | `b04df56` | Windows MSVC 2022 Release（RTX 4070 SUPER）+ WSL GCC 12.2.0 | `Tools/BuildTs.py`、`Samples/Games/Starter/`（Prism Drift + `starter_ext`）、`Tools/PackV2.py`、`Tests/V2Starter.py` 与初版门禁报告 |
-| `M1` 门禁收敛修复 | `HEAD`（随本提交落盘，见 `git log -1`） | Windows MSVC 2022 Release（RTX 4070 SUPER）+ WSL GCC 12.2.0 | 修复 B1（扩展加载原子提交）、B2（`Player`/`Game` 补齐 `licenses/earcut.txt`）、B3（无头无 Vulkan `Session::dumpDts` + `BuildTs.py`）、Ubuntu CI `esbuild` 检测与全部 7 项警告/建议 |
+| `M1` 门禁收敛修复 | `08e92b3` | Windows MSVC 2022 Release（RTX 4070 SUPER）+ WSL GCC 12.2.0 | 修复 B1（扩展加载原子提交）、B2（`Player`/`Game` 补齐 `licenses/earcut.txt`）、B3（无头无 Vulkan `Session::dumpDts` + `BuildTs.py`）、Ubuntu CI `esbuild` 检测与全部 7 项警告/建议 |
 
 ---
 
@@ -33,7 +33,7 @@
 ## 3. 主要改动文件与单文件行数（`M1-E` + 门禁收敛修复）
 
 - 新建核心文件（全部 ≤ 400 行，最大为 `Samples/Games/Starter/src/main.ts` **323 行**）：
-  - `Tools/V2Common.py`（54 行）、`Tools/BuildTs.py`（184 行）、`Tools/PackV2.py`（235 行）、`Tests/V2Starter.py`（160 行）
+  - `Tools/V2Common.py`（55 行）、`Tools/BuildTs.py`（184 行）、`Tools/PackV2.py`（235 行）、`Tests/V2Starter.py`（160 行）
   - `Samples/Games/Starter/src/main.ts`（323 行）、`src/rules.ts`（29 行）、`Extensions/starter_ext.cpp`（116 行）、`Extensions/CMakeLists.txt`（19 行）、`project.haniya`（24 行）、`tsconfig.json`（11 行）、`Sounds/{start,pickup,hit}.wav`
 - 收敛修复涉及的既有文件：
   - `Engine/World/Simulation.{hpp,cpp}`（新增原子 `addSystems`）、`Engine/Extensions/Bridge.cpp`（398 行，原子提交 + `errBuf` NUL 终止 + `dts_sig`/名称校验）、`Engine/Extensions/Loader.cpp`、`Engine/Extensions/include/haniya/ext.hpp`
@@ -106,7 +106,7 @@
 - **阶段 1（审查修复）**：触发 `A1`（拆出 `HostCalls.cpp` 118 行）、`A5`（统一 `jsOpt*` 辅助至 `Handles.cpp`）。
 - **`M1-D`**：无（新文件最大 `Bridge.cpp` 373 行，公开头零第三方类型泄漏）。
 - **`M1-E`**：无（新文件最大 `Samples/Games/Starter/src/main.ts` 318 行）。
-- **`M1` 门禁收敛修复**：触发 `A5`（`Tools/BuildTs.py` 与 `Tools/PackV2.py` 重复的 `find_ext_binary`/工具查找/路径校验逻辑 → 抽取至共享模块 `Tools/V2Common.py` 54 行）。
+- **`M1` 门禁收敛修复**：触发 `A5`（`Tools/BuildTs.py` 与 `Tools/PackV2.py` 重复的 `find_ext_binary`/工具查找/路径校验逻辑 → 抽取至共享模块 `Tools/V2Common.py` 55 行）。
 
 ---
 

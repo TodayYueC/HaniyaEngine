@@ -9,8 +9,10 @@ import tempfile
 
 
 def main():
-    haniya = Path(sys.argv[1]).resolve()
-    player = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
+    val_flags = [a for a in sys.argv[1:] if a in ("--validation", "--require-validation")]
+    pos_args = [a for a in sys.argv[1:] if a not in ("--validation", "--require-validation")]
+    haniya = Path(pos_args[0]).resolve()
+    player = Path(pos_args[1]).resolve() if len(pos_args) > 1 else None
     root = Path(__file__).resolve().parents[1]
     project = root / "Tests" / "Fixtures" / "V2Smoke" / "project.haniya"
 
@@ -42,7 +44,7 @@ def main():
         ]
         req.write_text(json.dumps({"seed": 7, "viewport": [320, 180], "ops": ops}), encoding="utf8")
 
-        proc = subprocess.run([str(haniya), "v2", str(project), str(req)], capture_output=True, text=True, timeout=120)
+        proc = subprocess.run([str(haniya), "v2", *val_flags, str(project), str(req)], capture_output=True, text=True, timeout=120)
         assert proc.returncode == 0, f"haniya v2 failed (rc={proc.returncode:#x}):\n{proc.stdout}\n{proc.stderr}"
         resp = json.loads(proc.stdout)
         assert resp["ok"], resp

@@ -6,7 +6,7 @@ import sys
 
 
 def is_safe_rel(rel: str) -> bool:
-    if not rel or len(rel) > 512:
+    if not isinstance(rel, str) or not rel or len(rel) > 512:
         return False
     if rel.startswith("/") or rel.endswith("/"):
         return False
@@ -42,7 +42,7 @@ def find_ext_binary(project_root: Path, rel: str, ext_dirs: list[Path]) -> Path 
 def find_ts_tool(repo: Path, name: str, env_var: str, required: bool = True) -> str | None:
     override = os.environ.get(env_var)
     if override and Path(override).is_file():
-        return override
+        return str(Path(override).resolve())
     suffix = ".cmd" if sys.platform == "win32" else ""
     local = repo / "Tools" / "ts" / "node_modules" / ".bin" / f"{name}{suffix}"
     if local.is_file():

@@ -179,8 +179,11 @@ def main() -> int:
         if not is_safe_rel(opt_dir):
             raise SystemExit(f"FAIL: unsafe optional directory in manifest: {opt_dir}")
         src_opt = project_root / opt_dir
-        if src_opt.is_dir() and src_opt.resolve().is_relative_to(project_root.resolve()):
-            shutil.copytree(src_opt, out_dir / opt_dir, dirs_exist_ok=True)
+        if src_opt.exists() or src_opt.is_symlink():
+            if not src_opt.resolve().is_relative_to(project_root.resolve()):
+                raise SystemExit(f"FAIL: escaping optional directory in manifest: {opt_dir}")
+            if src_opt.is_dir():
+                shutil.copytree(src_opt, out_dir / opt_dir, dirs_exist_ok=True)
 
     ext_dirs = [Path(d).resolve() for d in args.ext_dir] + [
         build_dir / "extensions" / args.config,
