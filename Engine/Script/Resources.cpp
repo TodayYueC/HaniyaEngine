@@ -1,73 +1,6 @@
 #include "Internal.hpp"
-#include <cmath>
-#include <cstring>
 
 namespace haniya::script {
-namespace {
-
-bool readFloatBuf(JSContext* ctx, JSValueConst val, std::vector<float>& out) {
-    const int taType = JS_GetTypedArrayType(val);
-    if (taType == JS_TYPED_ARRAY_FLOAT32) {
-        std::size_t off = 0, len = 0, bpe = 0;
-        JSValue ab = JS_GetTypedArrayBuffer(ctx, val, &off, &len, &bpe);
-        if (JS_IsException(ab)) return false;
-        std::size_t total = 0;
-        const auto* ptr = JS_GetArrayBuffer(ctx, &total, ab);
-        if (!ptr) { JS_FreeValue(ctx, ab); return false; }
-        out.resize(len / sizeof(float));
-        if (len) std::memcpy(out.data(), ptr + off, len);
-        JS_FreeValue(ctx, ab);
-        return true;
-    }
-    if (!JS_IsArray(val)) return false;
-    std::int64_t len = 0;
-    JS_GetLength(ctx, val, &len);
-    out.resize(static_cast<std::size_t>(len));
-    for (std::int64_t i = 0; i < len; ++i) {
-        JSValue e = JS_GetPropertyUint32(ctx, val, static_cast<std::uint32_t>(i));
-        double d = 0;
-        const bool ok = jsReadNumber(ctx, e, d);
-        JS_FreeValue(ctx, e);
-        if (!ok) return false;
-        out[static_cast<std::size_t>(i)] = static_cast<float>(d);
-    }
-    return true;
-}
-
-bool readIndexBuf(JSContext* ctx, JSValueConst val, std::vector<std::uint32_t>& out) {
-    const int taType = JS_GetTypedArrayType(val);
-    if (taType == JS_TYPED_ARRAY_UINT32 || taType == JS_TYPED_ARRAY_UINT16) {
-        std::size_t off = 0, len = 0, bpe = 0;
-        JSValue ab = JS_GetTypedArrayBuffer(ctx, val, &off, &len, &bpe);
-        if (JS_IsException(ab)) return false;
-        std::size_t total = 0;
-        const auto* ptr = JS_GetArrayBuffer(ctx, &total, ab);
-        if (!ptr) { JS_FreeValue(ctx, ab); return false; }
-        if (taType == JS_TYPED_ARRAY_UINT32) {
-            out.resize(len / 4);
-            if (len) std::memcpy(out.data(), ptr + off, len);
-        } else {
-            out.resize(len / 2);
-            const auto* src = reinterpret_cast<const std::uint16_t*>(ptr + off);
-            for (std::size_t i = 0; i < out.size(); ++i) out[i] = src[i];
-        }
-        JS_FreeValue(ctx, ab);
-        return true;
-    }
-    if (!JS_IsArray(val)) return false;
-    std::int64_t len = 0;
-    JS_GetLength(ctx, val, &len);
-    out.resize(static_cast<std::size_t>(len));
-    for (std::int64_t i = 0; i < len; ++i) {
-        JSValue e = JS_GetPropertyUint32(ctx, val, static_cast<std::uint32_t>(i));
-        double d = 0;
-        const bool ok = jsReadNumber(ctx, e, d) && std::floor(d) == d && d >= 0.0 && d <= 4294967295.0;
-        JS_FreeValue(ctx, e);
-        if (!ok) return false;
-        out[static_cast<std::size_t>(i)] = static_cast<std::uint32_t>(d);
-    }
-    return true;
-}
 
 render::Resources::Transaction* requireResourceTx(JSContext* ctx, Instance* inst, std::string_view op) {
     if (!inst || !inst->stepCtx) {
@@ -83,103 +16,17 @@ render::Resources::Transaction* requireResourceTx(JSContext* ctx, Instance* inst
     return tx;
 }
 
-JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    auto* tx = requireResourceTx(ctx, inst, "createMesh");
-    if (!tx) return JS_EXCEPTION;
-    if (argc < 1 || !JS_IsObject(argv[0]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "createMesh", "expected mesh descriptor"});
-    render::MeshData mesh;
-    std::vector<float> pos, norm, uv, col;
-    JSValue pProp = JS_GetPropertyStr(ctx, argv[0], "positions");
-    const bool okPos = readFloatBuf(ctx, pProp, pos) && !pos.empty() && (pos.size() % 3 == 0);
-    JS_FreeValue(ctx, pProp);
-    if (!okPos) return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.positions", "expected Float32Array/array of length 3*N"});
-    mesh.positions.resize(pos.size() / 3);
-    for (std::size_t i = 0; i < mesh.positions.size(); ++i)
-        mesh.positions[i] = {pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]};
-
-    JSValue iProp = JS_GetPropertyStr(ctx, argv[0], "indices");
-    const bool okIdx = readIndexBuf(ctx, iProp, mesh.indices) && !mesh.indices.empty();
-    JS_FreeValue(ctx, iProp);
-    if (!okIdx) return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.indices", "expected Uint32Array/Uint16Array/array"});
-
-    JSValue nProp = JS_GetPropertyStr(ctx, argv[0], "normals");
-    if (!JS_IsUndefined(nProp)) {
-        if (!readFloatBuf(ctx, nProp, norm) || norm.size() != pos.size()) {
-            JS_FreeValue(ctx, nProp);
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.normals", "expected 3*N floats"});
-        }
-        mesh.normals.resize(norm.size() / 3);
-        for (std::size_t i = 0; i < mesh.normals.size(); ++i)
-            mesh.normals[i] = {norm[i * 3], norm[i * 3 + 1], norm[i * 3 + 2]};
-    }
-    JS_FreeValue(ctx, nProp);
-
-    JSValue uProp = JS_GetPropertyStr(ctx, argv[0], "uvs");
-    if (!JS_IsUndefined(uProp)) {
-        if (!readFloatBuf(ctx, uProp, uv) || uv.size() != mesh.positions.size() * 2) {
-            JS_FreeValue(ctx, uProp);
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.uvs", "expected 2*N floats"});
-        }
-        mesh.uvs.resize(uv.size() / 2);
-        for (std::size_t i = 0; i < mesh.uvs.size(); ++i) mesh.uvs[i] = {uv[i * 2], uv[i * 2 + 1]};
-    }
-    JS_FreeValue(ctx, uProp);
-
-    JSValue cProp = JS_GetPropertyStr(ctx, argv[0], "colors");
-    if (!JS_IsUndefined(cProp)) {
-        if (!readFloatBuf(ctx, cProp, col) || col.size() != mesh.positions.size() * 4) {
-            JS_FreeValue(ctx, cProp);
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.colors", "expected 4*N floats"});
-        }
-        mesh.colors.resize(col.size() / 4);
-        for (std::size_t i = 0; i < mesh.colors.size(); ++i)
-            mesh.colors[i] = {col[i * 4], col[i * 4 + 1], col[i * 4 + 2], col[i * 4 + 3]};
-    }
-    JS_FreeValue(ctx, cProp);
-
-    std::string name;
-    if (auto e = jsOptString(ctx, argv[0], "name", name, "mesh.name")) return throwError(ctx, *e);
-    auto res = tx->mesh(std::move(mesh), std::move(name));
-    if (auto* err = std::get_if<Error>(&res)) return throwError(ctx, *err);
-    return packHandle(ctx, std::get<render::MeshHandle>(res));
-}
+namespace {
 
 JSValue jsCreateTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     auto* tx = requireResourceTx(ctx, inst, "createTexture");
     if (!tx) return JS_EXCEPTION;
-    if (argc < 1 || !JS_IsObject(argv[0]))
+    if (argc < 1)
         return throwError(ctx, Error{ErrorCode::InvalidValue, "createTexture", "expected texture descriptor"});
     render::TextureData tex;
-    JSValue wProp = JS_GetPropertyStr(ctx, argv[0], "width");
-    JSValue hProp = JS_GetPropertyStr(ctx, argv[0], "height");
-    const bool hasDim = !JS_IsUndefined(wProp) && !JS_IsUndefined(hProp);
-    JS_FreeValue(ctx, wProp); JS_FreeValue(ctx, hProp);
-    if (!hasDim) return throwError(ctx, Error{ErrorCode::InvalidValue, "texture", "width and height required"});
-    if (auto e = jsOptUint32(ctx, argv[0], "width", tex.width, "texture.width")) return throwError(ctx, *e);
-    if (auto e = jsOptUint32(ctx, argv[0], "height", tex.height, "texture.height")) return throwError(ctx, *e);
-    std::string fmt;
-    bool hasFmt = false;
-    if (auto e = jsOptString(ctx, argv[0], "format", fmt, "texture.format", &hasFmt)) return throwError(ctx, *e);
-    if (hasFmt) {
-        if (fmt == "r8") tex.format = render::PixelFormat::R8;
-        else if (fmt != "rgba8")
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "texture.format", "expected 'rgba8' or 'r8'"});
-    }
-    if (auto e = jsOptBool(ctx, argv[0], "srgb", tex.srgb, "texture.srgb")) return throwError(ctx, *e);
-    JSValue pix = JS_GetPropertyStr(ctx, argv[0], "pixels");
-    std::size_t psize = 0;
-    const auto* ptr = JS_GetUint8Array(ctx, &psize, pix);
-    if (!ptr) {
-        JS_FreeValue(ctx, pix);
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "texture.pixels", "expected Uint8Array"});
-    }
-    tex.pixels.assign(ptr, ptr + psize);
-    JS_FreeValue(ctx, pix);
     std::string name;
-    if (auto e = jsOptString(ctx, argv[0], "name", name, "texture.name")) return throwError(ctx, *e);
+    if (auto err = parseTextureDesc(ctx, argv[0], tex, name)) return throwError(ctx, *err);
     auto res = tx->texture(std::move(tex), std::move(name));
     if (auto* err = std::get_if<Error>(&res)) return throwError(ctx, *err);
     return packHandle(ctx, std::get<render::TextureHandle>(res));
@@ -244,7 +91,11 @@ JSValue jsAssetHandle(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 
 void attachResourceMethods(JSContext* ctx, JSValue obj, Instance&) {
     JS_SetPropertyStr(ctx, obj, "createMesh", JS_NewCFunction(ctx, jsCreateMesh, "createMesh", 1));
+    JS_SetPropertyStr(ctx, obj, "updateMesh", JS_NewCFunction(ctx, jsUpdateMesh, "updateMesh", 2));
     JS_SetPropertyStr(ctx, obj, "createTexture", JS_NewCFunction(ctx, jsCreateTexture, "createTexture", 1));
+    JS_SetPropertyStr(ctx, obj, "replaceTexture", JS_NewCFunction(ctx, jsReplaceTexture, "replaceTexture", 2));
+    JS_SetPropertyStr(ctx, obj, "createBuffer", JS_NewCFunction(ctx, jsCreateBuffer, "createBuffer", 1));
+    JS_SetPropertyStr(ctx, obj, "updateBuffer", JS_NewCFunction(ctx, jsUpdateBuffer, "updateBuffer", 3));
     JS_SetPropertyStr(ctx, obj, "createMaterial", JS_NewCFunction(ctx, jsCreateMaterial, "createMaterial", 1));
     JS_SetPropertyStr(ctx, obj, "mesh", JS_NewCFunctionMagic(ctx, jsAssetHandle, "mesh", 1, JS_CFUNC_generic_magic, 0));
     JS_SetPropertyStr(ctx, obj, "material", JS_NewCFunctionMagic(ctx, jsAssetHandle, "material", 1, JS_CFUNC_generic_magic, 1));

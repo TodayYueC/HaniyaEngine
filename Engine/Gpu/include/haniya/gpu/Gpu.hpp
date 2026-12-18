@@ -81,15 +81,19 @@ struct Diagnostics {
     std::vector<std::string> messages;       // the first 64 messages, in order
 };
 
-enum class Format : std::uint8_t { RGBA8Unorm, BGRA8Unorm, RGBA8Srgb, BGRA8Srgb, RGBA16Float, D32Float, R8Unorm, R32Uint, R32Float, RGBA32Float };
-enum class VertexFormat : std::uint8_t { Float, Float2, Float3, Float4, UByte4Norm };
+enum class Format : std::uint8_t { RGBA8Unorm, BGRA8Unorm, RGBA8Srgb, BGRA8Srgb, RGBA16Float, D32Float, R8Unorm, R32Uint, R32Float, RGBA32Float, RG8Unorm, R16Float };
+enum class VertexFormat : std::uint8_t {
+    Float, Float2, Float3, Float4, UByte4Norm,
+    Half, Half2, Half4, UByteNorm, UByte2Norm, UShort, UShort2, UShort4, UInt, UInt2, UInt3, UInt4,
+};
 
 enum BufferUsage : std::uint32_t {
     Vertex = 1, Index = 2, Uniform = 4, Storage = 8, TransferSource = 16, TransferDestination = 32, Indirect = 64,
 };
 enum class Memory : std::uint8_t { Device, Upload, Readback };
 
-enum TextureUsage : std::uint32_t { RenderTarget = 1, DepthTarget = 2, Sampled = 4, CopySource = 8, CopyDestination = 16 };
+enum TextureUsage : std::uint32_t { RenderTarget = 1, DepthTarget = 2, Sampled = 4, CopySource = 8, CopyDestination = 16, StorageImage = 32 };
+enum class TextureDimension : std::uint8_t { Tex2D, Cube, Tex2DArray };
 
 // Graphics also runs compute and transfer work. Compute and Transfer use dedicated queue families
 // when the adapter has them, so their work overlaps graphics; otherwise they share the graphics queue.
@@ -121,6 +125,8 @@ struct TextureDesc {
     std::uint32_t usage = RenderTarget | CopySource;
     std::string label;
     std::uint32_t mips = 1;  // render and depth targets have one level
+    TextureDimension dimension = TextureDimension::Tex2D;
+    std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, >=1 for Tex2DArray
 };
 
 enum class Filter : std::uint8_t { Nearest, Linear };
@@ -336,7 +342,7 @@ public:
     // that reference the destination wait for it automatically. Textures take tightly packed rows
     // of one mip level and need CopyDestination usage.
     Result<Ticket> upload(BufferHandle buffer, std::span<const std::byte> bytes, std::uint64_t offset = 0);
-    Result<Ticket> upload(TextureHandle texture, std::span<const std::byte> pixels, std::uint32_t mip = 0);
+    Result<Ticket> upload(TextureHandle texture, std::span<const std::byte> pixels, std::uint32_t mip = 0, std::uint32_t layer = 0);
     // Tightly packed patch of a previously uploaded base level. A patch that cannot
     // be recorded in one piece returns Unsupported before touching the texture.
     Result<Ticket> uploadRegion(TextureHandle texture, std::uint32_t x, std::uint32_t y,
@@ -365,8 +371,7 @@ public:
     bool done(Ticket ticket) const;
     std::optional<Error> waitIdle();
 
-    // Tightly packed rows of 4-byte pixels: the 8-bit four-channel colour formats (as RGBA), R32Uint
-    // and R32Float.
+    // Tightly packed base-level bytes for any non-depth single-layer colour format (BGRA8 swaps to RGBA).
     Result<std::vector<std::uint8_t>> read(TextureHandle texture);
     // Contents of an Upload or Readback buffer once the GPU has finished with it.
     Result<std::vector<std::byte>> read(BufferHandle buffer);

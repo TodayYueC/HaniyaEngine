@@ -140,6 +140,7 @@ struct Host::Impl {
 // Handles.cpp + shared JS value helpers
 bool jsReadNumber(JSContext* ctx, JSValueConst v, double& out);
 bool jsReadFloatArray(JSContext* ctx, JSValueConst v, float* dst, std::size_t count);
+bool jsReadByteView(JSContext* ctx, JSValueConst v, std::vector<std::uint8_t>& out);
 std::string jsReadString(JSContext* ctx, JSValueConst v);
 std::string jsReadStringProp(JSContext* ctx, JSValueConst obj, const char* key);
 std::string jsCompName(JSContext* ctx, JSValueConst v);
@@ -233,7 +234,14 @@ JSValue jsQuery(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
 Status validateAndCommitQuery(JSContext* ctx, world::StepContext& step, const std::vector<EntityHandle>& entities,
                               std::vector<StagedComponent>& staged);
 
-// Resources.cpp & ExtBindings.cpp
+// Resources.cpp, ResourceMeshes.cpp, ResourceBuffers.cpp & ExtBindings.cpp
+render::Resources::Transaction* requireResourceTx(JSContext* ctx, Instance* inst, std::string_view op);
+Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& tex, std::string& name);
+JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsUpdateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsUpdateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsReplaceTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 void attachResourceMethods(JSContext* ctx, JSValue obj, Instance& inst);
 void registerExtExports(JSContext* ctx, JSModuleDef* mod);
 void attachExtModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);

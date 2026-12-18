@@ -31,9 +31,17 @@ public:
     GpuDevice& operator=(const GpuDevice&) = delete;
     Result<std::uint64_t> upload(const render::MeshData& mesh) override;
     Result<std::uint64_t> upload(const render::TextureData& texture) override;
+    Result<std::uint64_t> upload(const render::BufferData& buffer) override;
     Result<bool> uploadAtlas(std::uint64_t object, const render::TextureData& texture) override;
+    Result<bool> updateMesh(std::uint64_t object, const render::MeshData& mesh,
+                            std::span<const render::VertexPatch> vertices,
+                            std::span<const render::ByteRange> indices) override;
+    Result<bool> updateBuffer(std::uint64_t object, const render::BufferData& buffer,
+                              std::span<const render::ByteRange> ranges) override;
     void destroy(std::uint64_t object) override;
     std::size_t live() const;
+    std::uint64_t uploadedBytes() const noexcept;
+    std::uint64_t partialUploads() const noexcept;
 
     struct Impl;
 private:

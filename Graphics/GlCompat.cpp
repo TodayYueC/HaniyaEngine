@@ -229,10 +229,13 @@ render::Status checkFrame(const render::Frame& frame) {
     for (const auto& [handle, t] : frame.textures) {
         if (!t) return Error{ErrorCode::StaleHandle, "GL texture", "missing texture data"};
         if ((t->format != PixelFormat::RGBA8 && t->format != PixelFormat::R8) ||
+            t->dimension != TextureDimension::Tex2D || t->pixels.empty() ||
             (t->filter != Filter::Nearest && t->filter != Filter::Linear) ||
             (t->wrap != Wrap::Clamp && t->wrap != Wrap::Repeat))
             return Error{ErrorCode::Unsupported, "GL texture " + std::to_string(handle.slot), "unsupported format or sampler"};
     }
+    if (!frame.buffers.empty())
+        return Error{ErrorCode::Unsupported, "GL", "GPU buffers unsupported"};
     for (const auto& [handle, m] : frame.materials) {
         const auto path = "GL.material[" + std::to_string(handle.slot) + "]";
         if (!m.shader.empty()) return Error{ErrorCode::Unsupported, path, "unsupported shader: " + m.shader};
@@ -298,6 +301,8 @@ struct Renderer::Impl final : Device {
     }
 
     Result<std::uint64_t> upload(const MeshData& mesh) override {
+        if (!mesh.layout.empty())
+            return Error{ErrorCode::Unsupported, "GL mesh", "custom vertex layouts unsupported"};
         if (mesh.normals.empty()) {
             auto copy = mesh;
             if (auto e = computeNormals(copy)) return *e;

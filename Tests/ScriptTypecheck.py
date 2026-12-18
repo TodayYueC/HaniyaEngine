@@ -38,6 +38,7 @@ def main():
         dts_text = dts_path.read_text(encoding="utf8")
         assert 'declare module "@haniya/engine"' in dts_text
         assert "[component: string]: any" not in dts_text
+        assert ": any" not in dts_text and "<any>" not in dts_text
 
         tsconfig = {
             "compilerOptions": {
@@ -59,7 +60,7 @@ def main():
         # 1. Valid TypeScript program must pass tsc --noEmit --strict (skipLibCheck=false) with exit code 0.
         ok_run = run_case(
             'import { defineComponent, defineSystem, defineAsset, gen, group, f32, vec3, entity, str, NULL_ENTITY,\n'
-            '  Transform, MeshInstance, Canvas, Light, Lens, type EntityId, type StepContext } from "@haniya/engine";\n'
+            '  Transform, MeshInstance, Canvas, Light, Lens, type EntityId, type BufferHandle, type StepContext } from "@haniya/engine";\n'
             'const Vel = defineComponent("game.Vel", { speed: f32(3), dir: vec3([1, 0, 0]), target: entity(NULL_ENTITY), tag: str("a") });\n'
             'const tiles = gen.checker({ width: 16, height: 16, tile: 4 }, { seed: 7n });\n'
             'const box = group("g").add("b", gen.paint(gen.box({ width: 1, height: 1, depth: 1 }), tiles));\n'
@@ -71,6 +72,14 @@ def main():
             '  ctx.add(e, Canvas, { layer: 1, order: 2, scissor: [0, 0, 0.5, 1] });\n'
             '  ctx.add(e, Lens, { orthographic: true, height: 10 });\n'
             '  ctx.add(e, MeshInstance, { mesh: ctx.mesh(box.key), material: ctx.material(box.key) });\n'
+            '  const cm = ctx.createMesh({ layout: { streams: [{ stride: 12 }], attributes: [{ name: "position", format: "f32", components: 3, offset: 0 }] }, streams: [new Float32Array(9)], vertexCount: 3, indices: new Uint16Array([0, 1, 2]) });\n'
+            '  const sm = ctx.createMesh({ positions: new Float32Array(9), indices: [0, 1, 2], attributes: { aPhase: { data: new Float32Array(3), components: 1 } } });\n'
+            '  ctx.updateMesh(cm, { vertices: { offset: 0, data: new Float32Array(3) } });\n'
+            '  const ft = ctx.createTexture({ width: 2, height: 2, format: "rgba16f", dimension: "2dArray", layers: 2, pixels: new Uint16Array(32) });\n'
+            '  ctx.replaceTexture(ft, { width: 2, height: 2, format: "r32f", pixels: new Float32Array(4) });\n'
+            '  const bh: BufferHandle = ctx.createBuffer({ usage: ["storage", "transferDst"], data: new Float32Array(4) });\n'
+            '  ctx.updateBuffer(bh, 0, new Float32Array(2));\n'
+            '  if (sm === cm) ctx.metric("m", 1);\n'
             '  ctx.set(e, MeshInstance, { tint: [1, 0.5, 0.25, 1] });\n'
             '  ctx.set(e, Canvas, { scissor: null });\n'
             '  ctx.remove(e, Light);\n'
@@ -110,6 +119,10 @@ def main():
              'import { defineSystem, MeshInstance } from "@haniya/engine";\n'
              'defineSystem({ name: "g.bad", run(ctx) { ctx.add(ctx.spawn(), MeshInstance, {}); } });\n',
              "TS2769", "(2,"),
+            ("raw number as BufferHandle",
+             'import { defineSystem, type BufferHandle } from "@haniya/engine";\n'
+             'defineSystem({ name: "g.bad", run(ctx) {\n  const bad: BufferHandle = 99;\n  ctx.updateBuffer(bad, 0, new Uint8Array(4));\n} });\n',
+             "TS2322", "(3,"),
         ]
         for label, code, err_code, line_tok in negatives:
             res = run_case(code)

@@ -14,9 +14,19 @@ public:
     virtual ~Device() = default;
     virtual Result<std::uint64_t> upload(const MeshData& mesh) = 0;
     virtual Result<std::uint64_t> upload(const TextureData& texture) = 0;
-    // Patch a completed predecessor in place. False requests a full upload; neither
-    // false nor an error may modify the previous contents.
+    virtual Result<std::uint64_t> upload(const BufferData&) {
+        return Error{ErrorCode::Unsupported, "device.buffer", "GPU buffers are unsupported by this backend"};
+    }
+    // Patch a completed predecessor in place. False or Unsupported requests a full upload;
+    // neither false nor an error may modify the previous contents.
     virtual Result<bool> uploadAtlas(std::uint64_t, const TextureData&) { return false; }
+    virtual Result<bool> updateMesh(std::uint64_t, const MeshData&, std::span<const VertexPatch>,
+                                    std::span<const ByteRange>) {
+        return Error{ErrorCode::Unsupported, "device.mesh", "partial mesh updates are unsupported by this backend"};
+    }
+    virtual Result<bool> updateBuffer(std::uint64_t, const BufferData&, std::span<const ByteRange>) {
+        return Error{ErrorCode::Unsupported, "device.buffer", "partial buffer updates are unsupported by this backend"};
+    }
     virtual void destroy(std::uint64_t object) = 0;
 };
 
@@ -40,9 +50,11 @@ public:
     // Upload a pending replacement before its transaction becomes visible. The
     // host tracks the upload ticket and publishes only when the device is ready.
     Status stageTexture(const Resources& resources, TextureHandle texture);
-    // The object for a mesh version or a texture, or 0 if it is not uploaded.
+    // The object for a mesh/texture/buffer version, or 0 if it is not uploaded.
     std::uint64_t object(MeshHandle mesh, std::uint64_t version) const;
     std::uint64_t object(TextureHandle texture) const;
+    std::uint64_t object(TextureHandle texture, std::uint64_t version) const;
+    std::uint64_t object(BufferHandle buffer, std::uint64_t version) const;
     // The device has finished drawing this frame. Objects whose version is no longer current and
     // that no unfinished frame uses are destroyed.
     void complete(std::uint64_t frame, const Resources& resources);

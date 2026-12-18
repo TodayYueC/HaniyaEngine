@@ -296,6 +296,7 @@ RaylibDevice::~RaylibDevice() {
 
 Result<std::uint64_t> RaylibDevice::upload(const render::MeshData& data) {
     if (!IsWindowReady()) return Error{ErrorCode::Locked, "device", "no graphics context"};
+    if (!data.layout.empty()) return Error{ErrorCode::Unsupported, "device", "custom vertex layouts unsupported"};
     render::MeshData m = data;
     if (m.normals.empty())
         if (auto error = render::computeNormals(m)) return *error;
@@ -366,6 +367,9 @@ Result<std::uint64_t> RaylibDevice::upload(const render::MeshData& data) {
 
 Result<std::uint64_t> RaylibDevice::upload(const render::TextureData& t) {
     if (!IsWindowReady()) return Error{ErrorCode::Locked, "device", "no graphics context"};
+    if ((t.format != render::PixelFormat::RGBA8 && t.format != render::PixelFormat::R8) ||
+        t.dimension != render::TextureDimension::Tex2D || t.pixels.empty())
+        return Error{ErrorCode::Unsupported, "device", "unsupported texture format or dimension"};
     ::Image image{};
     image.data = const_cast<std::uint8_t*>(t.pixels.data());
     image.width = int(t.width);

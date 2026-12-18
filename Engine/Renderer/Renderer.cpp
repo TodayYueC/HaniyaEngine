@@ -1,3 +1,4 @@
+#include "DeviceObjects.hpp"
 #include "Graph.hpp"
 #include "Materials.hpp"
 
@@ -20,9 +21,9 @@ using render::Frame;
 
 namespace {
 // GPU layouts; Shaders.hpp declares the same structures in Slang.
-struct Vertex {
-    float position[3], normal[3], uv[2], color[4];
-};
+using detail::Vertex;
+using detail::noTexture;
+using detail::indexAlignment;
 struct Glyph {
     float rect[4], uv[4];
 };
@@ -32,6 +33,7 @@ struct Glyph {
 bool glyphRun(const Frame& frame, const DrawItem& item) {
     if (!item.canvas || !frame.materials[item.materialIndex].second.distanceField) return false;
     const auto& m = *item.data;
+    if (!m.layout.empty()) return false;
     if (item.first || !item.count || item.count != m.indices.size() || item.count % 6 ||
         m.positions.size() != item.count / 6 * 4 || m.uvs.size() != m.positions.size() ||
         m.normals.size() != m.positions.size() || !m.colors.empty()) return false;
@@ -115,333 +117,10 @@ static_assert(sizeof(Vertex) == 48 && sizeof(Instance) == 176 && sizeof(Material
 static_assert(offsetof(Header, cascade) == 48 && sizeof(CascadeGpu) == 80);
 static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 288 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
 
-constexpr std::uint32_t noTexture = 0xffffffffu;
-constexpr std::uint64_t indexAlignment = 16;
-
 template<class T> std::span<const std::byte> bytesOf(const std::vector<T>& v) {
     return std::as_bytes(std::span(v));
 }
 
-// Tries a gpu result; on an error returns it from the enclosing function.
-#define HANIYA_TRY(name, expression)                                     \
-    auto name##Result = (expression);                                    \
-    if (auto* name##Error = std::get_if<Error>(&name##Result))           \
-        return std::move(*name##Error);                                  \
-    auto name = std::get<0>(std::move(name##Result))
-
-}
-
-// ---------------------------------------------------------------------------------------------
-// Device objects
-
-struct GpuDevice::Impl {
-    struct Object {
-        gpu::BufferHandle buffer;  // meshes: indices, then vertices at vertexBase
-        std::uint32_t bufferSlot = 0, vertexBase = 0;
-        bool wideIndices = true;
-        gpu::TextureHandle texture;
-        std::uint32_t textureSlot = 0, samplerSlot = 0;
-    };
-    gpu::Device* device{};
-    std::unordered_map<std::uint64_t, Object> objects;
-    std::uint64_t next = 1;
-    std::array<gpu::SamplerHandle, 4> samplers{};  // by filter * 2 + wrap
-    std::array<std::uint32_t, 4> samplerSlots{};
-
-    void release(Object& o) {
-        if (o.buffer)
-            device->destroy(o.buffer);
-        if (o.texture)
-            device->destroy(o.texture);
-    }
-    const Object* find(std::uint64_t id) const {
-        auto it = objects.find(id);
-        return it == objects.end() ? nullptr : &it->second;
-    }
-};
-
-GpuDevice::GpuDevice(gpu::Device& device) : impl_(std::make_unique<Impl>()) {
-    impl_->device = &device;
-}
-
-GpuDevice::~GpuDevice() {
-    for (auto& [id, o] : impl_->objects)
-        impl_->release(o);
-    for (auto s : impl_->samplers)
-        if (s)
-            impl_->device->destroy(s);
-}
-
-Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
-    render::MeshData mesh = source;
-    if (mesh.normals.empty())
-        if (auto error = render::computeNormals(mesh))
-            return *error;
-    if (mesh.positions.empty() || mesh.indices.empty())
-        return Error{ErrorCode::InvalidValue, "device.mesh", "a mesh needs positions and indices"};
-    const bool wide = mesh.positions.size() > 65536 ||
-        std::any_of(mesh.indices.begin(), mesh.indices.end(), [](auto i) { return i > UINT16_MAX; });
-    const std::uint64_t indexBytes = mesh.indices.size() * (wide ? 4ull : 2ull);
-    const std::uint64_t vertexBase = (indexBytes + indexAlignment - 1) / indexAlignment * indexAlignment;
-    // On colourless meshes separate normal data from the position/UV stream
-    // so unlit, ID and shadow passes need only 20 bytes per vertex.
-    const auto stride = mesh.colors.empty() ? offsetof(Vertex, color) : sizeof(Vertex);
-    if (vertexBase + mesh.positions.size() * stride > 0xffffffffull)
-        return Error{ErrorCode::OutOfRange, "device.mesh", "a mesh is limited to 4 GiB"};
-    std::vector<std::byte> data(vertexBase + mesh.positions.size() * stride);
-    if (wide) {
-        std::memcpy(data.data(), mesh.indices.data(), indexBytes);
-    } else {
-        for (std::size_t i = 0; i < mesh.indices.size(); ++i) {
-            const auto index = static_cast<std::uint16_t>(mesh.indices[i]);
-            std::memcpy(data.data() + i * sizeof index, &index, sizeof index);
-        }
-    }
-    for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
-        const auto& p = mesh.positions[i];
-        const auto& n = mesh.normals[i];
-        const render::Vec2 uv = mesh.uvs.empty() ? render::Vec2{} : mesh.uvs[i];
-        if (mesh.colors.empty()) {
-            const float surface[] = {p.x, p.y, p.z, uv.x, uv.y};
-            const float normal[] = {n.x, n.y, n.z};
-            auto* base = data.data() + vertexBase;
-            std::memcpy(base + i * sizeof surface, surface, sizeof surface);
-            std::memcpy(base + mesh.positions.size() * sizeof surface + i * sizeof normal, normal, sizeof normal);
-            continue;
-        }
-        const auto c = mesh.colors[i];
-        Vertex v{{p.x, p.y, p.z}, {n.x, n.y, n.z}, {uv.x, uv.y}, {c.r, c.g, c.b, c.a}};
-        std::memcpy(data.data() + vertexBase + i * stride, &v, stride);
-    }
-    auto& d = *impl_->device;
-    HANIYA_TRY(buffer, d.createBuffer({data.size(), gpu::Index | gpu::Storage, gpu::Memory::Device, "mesh"}, data));
-    auto slot = d.bindless(buffer);
-    if (auto* error = std::get_if<Error>(&slot)) {
-        d.destroy(buffer);
-        return *error;
-    }
-    Impl::Object o;
-    o.buffer = buffer;
-    o.bufferSlot = std::get<std::uint32_t>(slot);
-    o.wideIndices = wide;
-    o.vertexBase = static_cast<std::uint32_t>(vertexBase) | (mesh.colors.empty() ? 2u : 0u);
-    const auto id = impl_->next++;
-    impl_->objects.emplace(id, o);
-    return id;
-}
-
-namespace {
-// Filter colour in linear light. Keep pow out of the upload loop; alpha and
-// data channels (including encoded normal vectors) are already linear.
-struct SrgbTables {
-    std::array<unsigned, 256> linear;
-    std::array<std::uint8_t, 16384> encoded;
-    static const SrgbTables& get() {
-        static const SrgbTables tables;
-        return tables;
-    }
-    SrgbTables() {
-        for (unsigned i = 0; i < linear.size(); ++i) {
-            const double v = i / 255.0;
-            linear[i] = unsigned(0.5 + 16383 * (v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4)));
-        }
-        for (unsigned i = 0; i < encoded.size(); ++i) {
-            const double v = i / 16383.0;
-            encoded[i] = std::uint8_t(0.5 + 255 * (v <= .0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - .055));
-        }
-    }
-};
-
-// A source footprint spans two texels, or three with fractional ends on an
-// odd axis. In units of 1/dstSize their weights sum to srcSize.
-struct Footprint {
-    unsigned count, weights[3];
-};
-Footprint footprint(unsigned size, unsigned pos) {
-    if (size == 1) return {1, {1}};
-    if (size % 2 == 0) return {2, {size / 2, size / 2}};
-    return {3, {size / 2 - pos, size / 2, pos + 1}};
-}
-
-template<bool srgb>
-void downsample(const std::uint8_t* src, std::uint8_t* dst, unsigned width, unsigned height) {
-    const auto* tables = srgb ? &SrgbTables::get() : nullptr;
-    const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2);
-    const auto area = std::uint64_t{width} * height;
-    for (unsigned y = 0; y < h; ++y) {
-        const auto* row = src + std::size_t{y} * 8 * width;
-        if ((width | height) % 2 == 0) {
-            // Common 2x2 case, including every level of square power-of-two textures.
-            for (unsigned x = 0; x < w; ++x, row += 8, dst += 4) {
-                const auto* next = row + width * 4;
-                for (int c = 0; c < 4; ++c) {
-                    if (srgb && c < 3) {
-                        const auto& l = tables->linear;
-                        dst[c] = tables->encoded[(l[row[c]] + l[row[c + 4]] + l[next[c]] + l[next[c + 4]] + 2) / 4];
-                    } else {
-                        dst[c] = std::uint8_t((row[c] + row[c + 4] + next[c] + next[c + 4] + 2) / 4);
-                    }
-                }
-            }
-            continue;
-        }
-        const auto fy = footprint(height, y);
-        for (unsigned x = 0; x < w; ++x, dst += 4) {
-            const auto fx = footprint(width, x);
-            std::uint64_t sum[4]{};
-            for (unsigned j = 0; j < fy.count; ++j)
-                for (unsigned i = 0; i < fx.count; ++i) {
-                    const auto* p = row + 4 * (j * width + x * 2 + i);
-                    const auto weight = std::uint64_t{fy.weights[j]} * fx.weights[i];
-                    for (int c = 0; c < 4; ++c)
-                        sum[c] += weight * (srgb && c < 3 ? tables->linear[p[c]] : p[c]);
-                }
-            for (int c = 0; c < 4; ++c) {
-                const auto v = (sum[c] + area / 2) / area;
-                dst[c] = srgb && c < 3 ? tables->encoded[v] : std::uint8_t(v);
-            }
-        }
-    }
-}
-}
-
-Status prepareMipmaps(render::TextureData& texture) {
-    if (auto error = render::validate(texture)) return error;
-    if (texture.format != render::PixelFormat::RGBA8 || texture.filter != render::Filter::Linear) return {};
-    auto width = texture.width, height = texture.height;
-    texture.mipPixels.resize(render::mipBytes(width,height));
-    const auto* source = texture.pixels.data();
-    auto* next = texture.mipPixels.data();
-    while (width > 1 || height > 1) {
-        (texture.srgb ? downsample<true> : downsample<false>)(source,next,width,height);
-        source = next;
-        width = std::max(1u,width/2);
-        height = std::max(1u,height/2);
-        next += std::size_t(width) * height * 4;
-    }
-    return {};
-}
-
-Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
-    if (auto error = render::validate(texture)) return *error;
-    auto& d = *impl_->device;
-    if (texture.width == 0 || texture.height == 0)
-        return Error{ErrorCode::InvalidValue, "device.texture", "a texture needs a size"};
-    const std::size_t pixels = std::size_t{texture.width} * texture.height;
-    std::vector<std::uint8_t> rgba;
-    if (texture.format == render::PixelFormat::R8) {
-        if (texture.pixels.size() != pixels)
-            return Error{ErrorCode::InvalidValue, "device.texture", "pixel data does not match the size"};
-        // Grey: one channel spread over colour, opaque.
-        rgba.resize(pixels * 4);
-        for (std::size_t i = 0; i < pixels; ++i) {
-            rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = texture.pixels[i];
-            rgba[i * 4 + 3] = 255;
-        }
-    }
-    const auto& source = texture.format == render::PixelFormat::R8 ? rgba : texture.pixels;
-    if (source.size() != pixels * 4)
-        return Error{ErrorCode::InvalidValue, "device.texture", "pixel data does not match the size"};
-    gpu::TextureDesc desc{texture.width, texture.height, texture.srgb ? gpu::Format::RGBA8Srgb : gpu::Format::RGBA8Unorm,
-                          gpu::Sampled | gpu::CopyDestination, "texture"};
-    // Atlas patches update level zero only. Nearest stays pixel-exact even under minification.
-    if (texture.format == render::PixelFormat::RGBA8 && texture.filter == render::Filter::Linear && !texture.append.previous)
-        desc.mips = std::bit_width(std::max(texture.width, texture.height));
-    HANIYA_TRY(handle, d.createTexture(desc));
-    auto fail = [&](Error e) -> Result<std::uint64_t> {
-        d.destroy(handle);
-        return e;
-    };
-    if (auto r = d.upload(handle, std::as_bytes(std::span(source))); std::holds_alternative<Error>(r))
-        return fail(std::get<Error>(r));
-    // upload copies into the ring immediately. Subsequent levels can shrink in
-    // place, since no output pixel overtakes the next unread source footprint.
-    const auto* previous = source.data();
-    auto prepared = std::span(texture.mipPixels);
-    auto width = desc.width, height = desc.height;
-    for (unsigned level = 1; level < desc.mips; ++level) {
-        const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2);
-        const auto length = std::size_t{w} * h * 4;
-        std::span<const std::uint8_t> pixelsAtLevel;
-        if (!prepared.empty()) {
-            pixelsAtLevel = prepared.first(length);
-            prepared = prepared.subspan(length);
-        } else {
-            if (level == 1) rgba.resize(length);
-            (texture.srgb ? downsample<true> : downsample<false>)(previous, rgba.data(), width, height);
-            pixelsAtLevel = std::span(rgba.data(), length);
-            previous = rgba.data();
-        }
-        if (auto r = d.upload(handle, std::as_bytes(pixelsAtLevel), level);
-            std::holds_alternative<Error>(r))
-            return fail(std::get<Error>(r));
-        width = w;
-        height = h;
-    }
-    const int which = (texture.filter == render::Filter::Nearest ? 0 : 2) + (texture.wrap == render::Wrap::Clamp ? 1 : 0);
-    if (!impl_->samplers[which]) {
-        gpu::SamplerDesc s;
-        s.filter = s.mipFilter = texture.filter == render::Filter::Nearest ? gpu::Filter::Nearest : gpu::Filter::Linear;
-        s.address = texture.wrap == render::Wrap::Clamp ? gpu::AddressMode::Clamp : gpu::AddressMode::Repeat;
-        s.label = "texture sampler";
-        auto sampler = d.createSampler(s);
-        if (auto* error = std::get_if<Error>(&sampler))
-            return fail(*error);
-        auto samplerSlot = d.bindless(std::get<gpu::SamplerHandle>(sampler));
-        if (auto* error = std::get_if<Error>(&samplerSlot)) {
-            d.destroy(std::get<gpu::SamplerHandle>(sampler));
-            return fail(*error);
-        }
-        impl_->samplers[which] = std::get<gpu::SamplerHandle>(sampler);
-        impl_->samplerSlots[which] = std::get<std::uint32_t>(samplerSlot);
-    }
-    auto slot = d.bindless(handle);
-    if (auto* error = std::get_if<Error>(&slot))
-        return fail(*error);
-    Impl::Object o;
-    o.texture = handle;
-    o.textureSlot = std::get<std::uint32_t>(slot);
-    o.samplerSlot = impl_->samplerSlots[which];
-    const auto id = impl_->next++;
-    impl_->objects.emplace(id, o);
-    return id;
-}
-
-Result<bool> GpuDevice::uploadAtlas(std::uint64_t object, const render::TextureData& texture) {
-    const auto* target = impl_->find(object);
-    const auto& a = texture.append;
-    if (!target || !target->texture || !a.previous || texture.format != render::PixelFormat::R8 ||
-        texture.srgb || a.x0 >= a.x1 || a.y0 >= a.y1 || a.x1 > texture.width || a.y1 > texture.height ||
-        texture.pixels.size() != std::size_t{texture.width} * texture.height)
-        return false;
-    const auto width = a.x1 - a.x0, height = a.y1 - a.y0;
-    std::vector<std::uint8_t> rgba(std::size_t{width} * height * 4);
-    auto* out = rgba.data();
-    for (auto y = a.y0; y < a.y1; ++y) {
-        const auto* row = texture.pixels.data() + std::size_t{y} * texture.width + a.x0;
-        for (std::uint32_t x = 0; x < width; ++x, out += 4) {
-            out[0] = out[1] = out[2] = row[x];
-            out[3] = 255;
-        }
-    }
-    auto result = impl_->device->uploadRegion(target->texture, a.x0, a.y0, width, height, std::as_bytes(std::span(rgba)));
-    if (auto* error = std::get_if<Error>(&result)) {
-        if (error->code == ErrorCode::Unsupported) return false;
-        return *error;
-    }
-    return true;
-}
-
-void GpuDevice::destroy(std::uint64_t object) {
-    auto it = impl_->objects.find(object);
-    if (it == impl_->objects.end())
-        return;
-    impl_->release(it->second);
-    impl_->objects.erase(it);
-}
-
-std::size_t GpuDevice::live() const {
-    return impl_->objects.size();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1024,6 +703,10 @@ struct Renderer::Impl {
         }
 
         // Per-frame data: materials, instances (one per item, same index), header and lights.
+        auto handleKey = [](auto h) { return (std::uint64_t(h.generation) << 32) | h.slot; };
+        std::unordered_map<std::uint64_t, std::uint64_t> texVersionByHandle;
+        for (std::size_t i = 0; i < frame.textures.size(); ++i)
+            texVersionByHandle[handleKey(frame.textures[i].first)] = i < frame.textureVersions.size() ? frame.textureVersions[i] : 1u;
         std::vector<MaterialGpu> materialData(std::max<std::size_t>(frame.materials.size(), 1));
         std::vector<const GpuDevice::Impl::Object*> textures;
         for (std::size_t i = 0; i < frame.materials.size(); ++i) {
@@ -1041,7 +724,9 @@ struct Renderer::Impl {
             auto bind = [&](render::TextureHandle h, std::uint32_t& slot, std::uint32_t& samplerIndex) {
                 slot = noTexture;
                 if (!h) return;
-                if (const auto* t = objects->find(cache->object(h)); t && t->texture) {
+                const auto it = texVersionByHandle.find(handleKey(h));
+                const std::uint64_t ver = it != texVersionByHandle.end() ? it->second : 1u;
+                if (const auto* t = objects->find(cache->object(h, ver)); t && t->texture && t->textureSlot != noTexture) {
                     slot = t->textureSlot;
                     samplerIndex = t->samplerSlot;
                     textures.push_back(t);
@@ -1282,6 +967,9 @@ struct Renderer::Impl {
             list.use(mesh->buffer);
         for (const auto* t : textures)
             list.use(t->texture);
+        for (const auto& b : frame.buffers)
+            if (const auto* obj = objects->find(cache->object(b.handle, b.version)); obj && obj->buffer)
+                list.use(obj->buffer);
 
         // GPU culling: flag the records inside each view's frustum, prefix-sum them per block,
         // then compact the visible slots in draw order and write one indirect draw per batch.

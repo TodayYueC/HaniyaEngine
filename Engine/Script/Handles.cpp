@@ -1,5 +1,6 @@
 #include "Internal.hpp"
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace haniya::script {
@@ -25,6 +26,35 @@ bool jsReadFloatArray(JSContext* ctx, JSValueConst v, float* dst, std::size_t co
         if (!ok) return false;
         dst[i] = static_cast<float>(d);
     }
+    return true;
+}
+
+bool jsReadByteView(JSContext* ctx, JSValueConst v, std::vector<std::uint8_t>& out) {
+    if (!JS_IsObject(v)) return false;
+    std::size_t off = 0, len = 0, bpe = 0;
+    JSValue ab = JS_GetTypedArrayBuffer(ctx, v, &off, &len, &bpe);
+    if (!JS_IsException(ab)) {
+        std::size_t total = 0;
+        const auto* ptr = JS_GetArrayBuffer(ctx, &total, ab);
+        if (!ptr || off > total || len > total - off) {
+            JS_FreeValue(ctx, ab);
+            return false;
+        }
+        out.resize(len);
+        if (len) std::memcpy(out.data(), ptr + off, len);
+        JS_FreeValue(ctx, ab);
+        return true;
+    }
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    std::size_t total = 0;
+    const auto* ptr = JS_GetArrayBuffer(ctx, &total, v);
+    if (!ptr) {
+        JSValue exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    out.resize(total);
+    if (total) std::memcpy(out.data(), ptr, total);
     return true;
 }
 

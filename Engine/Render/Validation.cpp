@@ -1,0 +1,318 @@
+#include <haniya/render/Resources.hpp>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <set>
+
+namespace haniya::render {
+namespace {
+bool finite(Vec2 v) { return std::isfinite(v.x) && std::isfinite(v.y); }
+bool finite(Vec4 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w); }
+bool finite(Color c) { return std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::isfinite(c.a); }
+bool unit(float v) { return std::isfinite(v) && v >= 0 && v <= 1; }
+Error invalid(std::string path, std::string message) { return Error{ErrorCode::InvalidValue, std::move(path), std::move(message)}; }
+std::string at(const char* field, std::size_t i) { return std::string("mesh.") + field + "[" + std::to_string(i) + "]"; }
+
+bool asciiIdent(std::string_view s) {
+    if (s.empty() || !(std::isalpha(static_cast<unsigned char>(s[0])) || s[0] == '_')) return false;
+    return std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
+}
+}  // namespace
+
+std::size_t componentBytes(AttributeFormat format) noexcept {
+    switch (format) {
+    case AttributeFormat::F32:
+    case AttributeFormat::U32: return 4;
+    case AttributeFormat::F16:
+    case AttributeFormat::U16: return 2;
+    case AttributeFormat::U8Norm: return 1;
+    }
+    return 0;
+}
+
+std::size_t attributeBytes(const VertexAttribute& attr) noexcept {
+    return componentBytes(attr.format) * attr.components;
+}
+
+const VertexAttribute* findAttribute(const VertexLayout& layout, std::string_view name) noexcept {
+    for (const auto& a : layout.attributes)
+        if (a.name == name) return &a;
+    return nullptr;
+}
+
+const VertexAttribute* positionAttribute(const VertexLayout& layout) noexcept {
+    if (const auto* p = findAttribute(layout, "position")) return p;
+    return findAttribute(layout, "aPosition");
+}
+
+std::uint32_t vertexCount(const MeshData& m) noexcept {
+    if (m.layout.empty()) return static_cast<std::uint32_t>(m.positions.size());
+    if (m.vertexCount != 0) return m.vertexCount;
+    if (m.layout.streams.empty() || m.vertexStreams.empty() || m.layout.streams[0].stride == 0) return 0;
+    return static_cast<std::uint32_t>(m.vertexStreams[0].size() / m.layout.streams[0].stride);
+}
+
+Vec3 vertexPosition(const MeshData& m, std::uint32_t index) noexcept {
+    if (m.layout.empty()) return m.positions[index];
+    const auto* pos = positionAttribute(m.layout);
+    if (!pos || pos->stream >= m.vertexStreams.size()) return {};
+    const auto stride = m.layout.streams[pos->stream].stride;
+    const auto byteOffset = std::size_t(index) * stride + pos->offset;
+    Vec3 out{};
+    if (byteOffset + sizeof(Vec3) <= m.vertexStreams[pos->stream].size())
+        std::memcpy(&out, m.vertexStreams[pos->stream].data() + byteOffset, sizeof(Vec3));
+    return out;
+}
+
+std::size_t channels(PixelFormat format) noexcept {
+    switch (format) {
+    case PixelFormat::RGBA8:
+    case PixelFormat::RGBA16F:
+    case PixelFormat::RGBA32F: return 4;
+    case PixelFormat::RG8: return 2;
+    case PixelFormat::R8:
+    case PixelFormat::R16F:
+    case PixelFormat::R32F:
+    case PixelFormat::D32F: return 1;
+    }
+    return 0;
+}
+
+std::size_t bytesPerTexel(PixelFormat format) noexcept {
+    switch (format) {
+    case PixelFormat::R8: return 1;
+    case PixelFormat::RG8:
+    case PixelFormat::R16F: return 2;
+    case PixelFormat::RGBA8:
+    case PixelFormat::R32F:
+    case PixelFormat::D32F: return 4;
+    case PixelFormat::RGBA16F: return 8;
+    case PixelFormat::RGBA32F: return 16;
+    }
+    return 0;
+}
+
+bool isFloatOrDepth(PixelFormat format) noexcept {
+    return format == PixelFormat::RGBA16F || format == PixelFormat::RGBA32F ||
+           format == PixelFormat::R16F || format == PixelFormat::R32F || format == PixelFormat::D32F;
+}
+
+std::size_t bytes(const MeshData& m) noexcept {
+    std::size_t total = m.positions.size() * sizeof(Vec3) + m.normals.size() * sizeof(Vec3) +
+                        m.uvs.size() * sizeof(Vec2) + m.colors.size() * sizeof(Color) +
+                        m.tangents.size() * sizeof(Vec4) + m.indices.size() * sizeof(std::uint32_t) +
+                        m.submeshes.size() * sizeof(Submesh) + std::max<std::size_t>(1, m.submeshes.size()) * sizeof(Bounds);
+    for (const auto& s : m.vertexStreams) total += s.size();
+    total += m.layout.streams.size() * sizeof(VertexStream) + m.layout.attributes.size() * sizeof(VertexAttribute);
+    return total;
+}
+
+std::size_t bytes(const MaterialData&) noexcept {
+    return sizeof(MaterialData);
+}
+
+Status validate(const MeshData& m) {
+    std::size_t n = 0;
+    if (m.layout.empty()) {
+        if (!m.vertexStreams.empty())
+            return invalid("mesh.vertex_streams", "vertexStreams require a non-empty VertexLayout");
+        n = m.positions.size();
+        if (!n) return invalid("mesh.positions", "mesh has no vertices");
+        if (n > 0xffffffffu) return Error{ErrorCode::OutOfRange, "mesh.positions", "too many vertices for 32-bit indices"};
+        auto sized = [&](std::size_t count, const char* field) -> Status {
+            if (count && count != n)
+                return invalid(std::string("mesh.") + field,
+                               "has " + std::to_string(count) + " entries for " + std::to_string(n) + " positions");
+            return {};
+        };
+        for (auto [count, field] : {std::pair{m.normals.size(), "normals"}, std::pair{m.uvs.size(), "uvs"},
+                                    std::pair{m.colors.size(), "colors"}, std::pair{m.tangents.size(), "tangents"}})
+            if (auto error = sized(count, field)) return error;
+        for (std::size_t i = 0; i < n; ++i)
+            if (!finite(m.positions[i])) return invalid(at("positions", i), "position is not finite");
+        for (std::size_t i = 0; i < m.normals.size(); ++i) {
+            const auto& v = m.normals[i];
+            if (!finite(v) || base::length(v) < 1e-6f) return invalid(at("normals", i), "normal is not finite or has zero length");
+        }
+        for (std::size_t i = 0; i < m.uvs.size(); ++i)
+            if (!finite(m.uvs[i])) return invalid(at("uvs", i), "uv is not finite");
+        for (std::size_t i = 0; i < m.colors.size(); ++i)
+            if (!finite(m.colors[i]) || m.colors[i].a < 0 || m.colors[i].a > 1)
+                return invalid(at("colors", i), "color is not finite or alpha is outside 0..1");
+        for (std::size_t i = 0; i < m.tangents.size(); ++i) {
+            const auto& t = m.tangents[i];
+            if (!finite(t) || base::length(Vec3{t.x, t.y, t.z}) < 1e-6f || (t.w != 1.f && t.w != -1.f))
+                return invalid(at("tangents", i), "tangent must be finite with nonzero xyz and w in {-1, 1}");
+        }
+    } else {
+        if (!m.positions.empty() || !m.normals.empty() || !m.uvs.empty() || !m.colors.empty() || !m.tangents.empty())
+            return invalid("mesh.layout", "custom VertexLayout cannot be mixed with legacy attribute arrays");
+        if (m.layout.streams.empty()) return invalid("mesh.layout.streams", "custom VertexLayout needs at least one stream");
+        if (m.layout.attributes.empty()) return invalid("mesh.layout.attributes", "custom VertexLayout needs at least one attribute");
+        if (m.vertexStreams.size() != m.layout.streams.size())
+            return invalid("mesh.vertex_streams", "vertexStreams count must match layout.streams count");
+        for (std::size_t s = 0; s < m.layout.streams.size(); ++s) {
+            const auto stride = m.layout.streams[s].stride;
+            const auto path = "mesh.layout.streams[" + std::to_string(s) + "]";
+            if (stride == 0) return invalid(path, "stream stride must be > 0");
+            if (m.vertexStreams[s].empty() || m.vertexStreams[s].size() % stride != 0)
+                return invalid("mesh.vertex_streams[" + std::to_string(s) + "]",
+                               "stream byte length must be a non-zero multiple of stride " + std::to_string(stride));
+            const std::size_t count = m.vertexStreams[s].size() / stride;
+            if (s == 0) n = count;
+            else if (count != n)
+                return invalid("mesh.vertex_streams[" + std::to_string(s) + "]",
+                               "stream vertex count " + std::to_string(count) + " does not match stream 0 count " + std::to_string(n));
+        }
+        if (m.vertexCount != 0 && m.vertexCount != n)
+            return invalid("mesh.vertex_count", "vertexCount does not match vertex stream length");
+        if (n == 0) return invalid("mesh.layout", "mesh has no vertices");
+        if (n > 0xffffffffu) return Error{ErrorCode::OutOfRange, "mesh.layout", "too many vertices for 32-bit indices"};
+        std::set<std::string> seen;
+        for (std::size_t i = 0; i < m.layout.attributes.size(); ++i) {
+            const auto& a = m.layout.attributes[i];
+            const auto path = "mesh.layout.attributes[" + std::to_string(i) + "]";
+            if (!asciiIdent(a.name)) return invalid(path, "attribute name must be an ASCII identifier");
+            if (!seen.insert(a.name).second) return invalid(path, "duplicate attribute name '" + a.name + "'");
+            const auto compSize = componentBytes(a.format);
+            if (!compSize) return invalid(path, "unknown attribute format");
+            if (a.components < 1 || a.components > 4) return invalid(path, "components must be 1..4");
+            if (a.stream >= m.layout.streams.size()) return Error{ErrorCode::OutOfRange, path, "stream index out of range"};
+            const auto stride = m.layout.streams[a.stream].stride;
+            if (a.offset % compSize != 0 || stride % compSize != 0)
+                return invalid(path, "attribute offset and stream stride must be aligned to component size");
+            if (std::uint64_t(a.offset) + compSize * a.components > stride)
+                return Error{ErrorCode::OutOfRange, path, "attribute exceeds stream stride"};
+        }
+        const auto* pos = positionAttribute(m.layout);
+        if (!pos || pos->format != AttributeFormat::F32 || pos->components < 3)
+            return invalid("mesh.layout", "custom VertexLayout requires a 'position' or 'aPosition' F32 attribute with 3 or 4 components");
+        for (std::uint32_t i = 0; i < n; ++i)
+            if (!finite(vertexPosition(m, i))) return invalid(at("positions", i), "position is not finite");
+    }
+    if (m.indices.empty()) return invalid("mesh.indices", "mesh has no triangles");
+    if (m.indices.size() % 3)
+        return invalid("mesh.indices", std::to_string(m.indices.size()) + " indices is not a multiple of 3");
+    for (std::size_t i = 0; i < m.indices.size(); ++i)
+        if (m.indices[i] >= n)
+            return Error{ErrorCode::OutOfRange, at("indices", i),
+                         "index " + std::to_string(m.indices[i]) + " is outside " + std::to_string(n) + " vertices"};
+    for (std::size_t i = 0; i < m.submeshes.size(); ++i) {
+        const auto& s = m.submeshes[i];
+        const auto path = at("submeshes", i);
+        if (s.count == 0 || s.first % 3 || s.count % 3) return invalid(path, "range must be a non-empty multiple of 3");
+        if (std::size_t(s.first) + s.count > m.indices.size()) return Error{ErrorCode::OutOfRange, path, "range is outside the indices"};
+        if (s.slot >= maxSlots) return Error{ErrorCode::OutOfRange, path, "material slot must be below " + std::to_string(maxSlots)};
+    }
+    return {};
+}
+
+std::size_t mipBytes(std::uint32_t width, std::uint32_t height) {
+    std::size_t total = 0;
+    while (width > 1 || height > 1) {
+        width = std::max(width / 2, 1u);
+        height = std::max(height / 2, 1u);
+        total += std::size_t(width) * height * 4;
+    }
+    return total;
+}
+
+Status validate(const TextureData& t) {
+    if (!t.width || !t.height || t.width > 16384 || t.height > 16384)
+        return Error{ErrorCode::OutOfRange, "texture.size", "width and height must be 1..16384"};
+    const auto bpp = bytesPerTexel(t.format);
+    if (!bpp) return invalid("texture.format", "unknown pixel format");
+    if (t.srgb && isFloatOrDepth(t.format))
+        return invalid("texture.srgb", "floating-point and depth formats cannot be sRGB");
+    if (t.usage == TextureUsage::None)
+        return invalid("texture.usage", "texture must declare at least one usage");
+    if (t.format == PixelFormat::D32F && hasUsage(t.usage, TextureUsage::Storage))
+        return invalid("texture.usage", "depth format D32F cannot have Storage usage");
+    switch (t.dimension) {
+    case TextureDimension::Tex2D:
+        if (t.layers != 1) return invalid("texture.layers", "Tex2D must have layers == 1");
+        break;
+    case TextureDimension::Cube:
+        if (t.layers != 6) return invalid("texture.layers", "Cube texture must have layers == 6");
+        if (t.width != t.height) return invalid("texture.size", "Cube texture must be square");
+        break;
+    case TextureDimension::Tex2DArray:
+        if (t.layers == 0 || t.layers > 2048) return Error{ErrorCode::OutOfRange, "texture.layers", "Tex2DArray layers must be 1..2048"};
+        break;
+    default:
+        return invalid("texture.dimension", "unknown texture dimension");
+    }
+    const bool allowEmpty = t.format == PixelFormat::D32F ||
+                            hasUsage(t.usage, TextureUsage::RenderTarget) ||
+                            hasUsage(t.usage, TextureUsage::Storage);
+    if (t.format == PixelFormat::D32F && !t.pixels.empty())
+        return invalid("texture.pixels", "depth texture cannot supply initial CPU pixels");
+    if (!t.pixels.empty() || !allowEmpty) {
+        const auto expected = std::uint64_t(t.width) * t.height * t.layers * bpp;
+        if (t.pixels.size() != expected)
+            return invalid("texture.pixels", "has " + std::to_string(t.pixels.size()) + " bytes, expected " + std::to_string(expected));
+    }
+    if (!t.mipPixels.empty() && (t.format != PixelFormat::RGBA8 || t.dimension != TextureDimension::Tex2D ||
+                                 t.filter != Filter::Linear || t.pixels.empty() ||
+                                 t.mipPixels.size() != mipBytes(t.width, t.height)))
+        return invalid("texture.mips", "expected all smaller levels of a linear-filtered RGBA8 2D texture");
+    return {};
+}
+
+Status validate(const MaterialData& m) {
+    if (!finite(m.baseColor) || m.baseColor.r < 0 || m.baseColor.g < 0 || m.baseColor.b < 0 || !unit(m.baseColor.a))
+        return invalid("material.base_color", "channels must be finite, color at least 0 and alpha within 0..1");
+    if (!unit(m.metallic)) return Error{ErrorCode::OutOfRange, "material.metallic", "must be within 0..1"};
+    if (!unit(m.roughness)) return Error{ErrorCode::OutOfRange, "material.roughness", "must be within 0..1"};
+    if (!unit(m.cutoff)) return Error{ErrorCode::OutOfRange, "material.cutoff", "must be within 0..1"};
+    if (m.distanceField && !m.baseTexture)
+        return Error{ErrorCode::InvalidValue, "material.distance_field", "needs a base texture holding the distance field"};
+    if (!finite(m.emissive) || m.emissive.x < 0 || m.emissive.y < 0 || m.emissive.z < 0)
+        return invalid("material.emissive", "must be finite and not negative");
+    for (float p : m.params)
+        if (!std::isfinite(p)) return invalid("material.params", "must be finite");
+    if (m.shader.size() > 64) return invalid("material.shader", "name is longer than 64 characters");
+    return {};
+}
+
+Status validate(const BufferData& b) {
+    if (b.size == 0) return Error{ErrorCode::OutOfRange, "buffer.size", "buffer size must be > 0"};
+    if (b.usage == BufferUsage::None) return invalid("buffer.usage", "buffer must declare at least one usage");
+    if (!b.data.empty() && b.data.size() != b.size)
+        return invalid("buffer.data", "has " + std::to_string(b.data.size()) + " bytes, expected " + std::to_string(b.size));
+    return {};
+}
+
+Bounds bounds(const MeshData& m) {
+    Bounds b{};
+    const auto n = vertexCount(m);
+    if (!n) return b;
+    b.low = b.high = vertexPosition(m, 0);
+    for (std::uint32_t i = 1; i < n; ++i) {
+        const auto p = vertexPosition(m, i);
+        b.low = {std::min(b.low.x, p.x), std::min(b.low.y, p.y), std::min(b.low.z, p.z)};
+        b.high = {std::max(b.high.x, p.x), std::max(b.high.y, p.y), std::max(b.high.z, p.z)};
+    }
+    return b;
+}
+
+Status computeNormals(MeshData& m) {
+    if (!m.layout.empty())
+        return Error{ErrorCode::Unsupported, "mesh.layout", "computeNormals only supports default SOA meshes"};
+    std::vector<Vec3> sum(m.positions.size());
+    for (std::size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+        const auto a = m.indices[i], b = m.indices[i + 1], c = m.indices[i + 2];
+        if (a >= sum.size() || b >= sum.size() || c >= sum.size())
+            return Error{ErrorCode::OutOfRange, at("indices", i), "index is outside the vertices"};
+        const auto n = base::cross(m.positions[b] - m.positions[a], m.positions[c] - m.positions[a]);
+        for (auto v : {a, b, c}) sum[v] = sum[v] + n;
+    }
+    m.normals.resize(m.positions.size());
+    for (std::size_t i = 0; i < sum.size(); ++i) {
+        const float l = base::length(sum[i]);
+        m.normals[i] = l > 1e-12f && std::isfinite(l) ? sum[i] * (1 / l) : Vec3{0, 1, 0};
+    }
+    return {};
+}
+}

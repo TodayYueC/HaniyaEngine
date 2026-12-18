@@ -58,6 +58,8 @@ VkFormat toVk(Format f) {
     case Format::R32Uint: return VK_FORMAT_R32_UINT;
     case Format::R32Float: return VK_FORMAT_R32_SFLOAT;
     case Format::RGBA32Float: return VK_FORMAT_R32G32B32A32_SFLOAT;
+    case Format::RG8Unorm: return VK_FORMAT_R8G8_UNORM;
+    case Format::R16Float: return VK_FORMAT_R16_SFLOAT;
     }
     return VK_FORMAT_UNDEFINED;
 }
@@ -73,6 +75,8 @@ std::optional<Format> fromVk(VkFormat f) {
     case VK_FORMAT_R32_UINT: return Format::R32Uint;
     case VK_FORMAT_R32_SFLOAT: return Format::R32Float;
     case VK_FORMAT_R32G32B32A32_SFLOAT: return Format::RGBA32Float;
+    case VK_FORMAT_R8G8_UNORM: return Format::RG8Unorm;
+    case VK_FORMAT_R16_SFLOAT: return Format::R16Float;
     default: return std::nullopt;
     }
 }
@@ -84,6 +88,18 @@ VkFormat toVk(VertexFormat f) {
     case VertexFormat::Float3: return VK_FORMAT_R32G32B32_SFLOAT;
     case VertexFormat::Float4: return VK_FORMAT_R32G32B32A32_SFLOAT;
     case VertexFormat::UByte4Norm: return VK_FORMAT_R8G8B8A8_UNORM;
+    case VertexFormat::Half: return VK_FORMAT_R16_SFLOAT;
+    case VertexFormat::Half2: return VK_FORMAT_R16G16_SFLOAT;
+    case VertexFormat::Half4: return VK_FORMAT_R16G16B16A16_SFLOAT;
+    case VertexFormat::UByteNorm: return VK_FORMAT_R8_UNORM;
+    case VertexFormat::UByte2Norm: return VK_FORMAT_R8G8_UNORM;
+    case VertexFormat::UShort: return VK_FORMAT_R16_UINT;
+    case VertexFormat::UShort2: return VK_FORMAT_R16G16_UINT;
+    case VertexFormat::UShort4: return VK_FORMAT_R16G16B16A16_UINT;
+    case VertexFormat::UInt: return VK_FORMAT_R32_UINT;
+    case VertexFormat::UInt2: return VK_FORMAT_R32G32_UINT;
+    case VertexFormat::UInt3: return VK_FORMAT_R32G32B32_UINT;
+    case VertexFormat::UInt4: return VK_FORMAT_R32G32B32A32_UINT;
     }
     return VK_FORMAT_UNDEFINED;
 }
@@ -123,6 +139,8 @@ const char* formatName(Format f) noexcept {
     case Format::R32Uint: return "r32u";
     case Format::R32Float: return "r32f";
     case Format::RGBA32Float: return "rgba32f";
+    case Format::RG8Unorm: return "rg8";
+    case Format::R16Float: return "r16f";
     }
     return "unknown";
 }
@@ -130,6 +148,8 @@ const char* formatName(Format f) noexcept {
 std::uint32_t bytesPerPixel(Format f) noexcept {
     switch (f) {
     case Format::R8Unorm: return 1;
+    case Format::RG8Unorm:
+    case Format::R16Float: return 2;
     case Format::RGBA16Float: return 8;
     case Format::RGBA32Float: return 16;
     default: return 4;

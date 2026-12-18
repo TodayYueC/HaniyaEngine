@@ -234,6 +234,8 @@ InstanceData instanceAt(uint instance) {
 
 VertexData vertexAt(uint vertex, uint instance) {
     // Low bits of the aligned vertex offset select the stream layout.
+    if ((pc.vertexBase & 4u) != 0)
+        return readCustomVertex(vertex);
     if ((pc.vertexBase & 2u) != 0) {
         uint start = pc.vertexBase & ~2u;
         uint bytes;

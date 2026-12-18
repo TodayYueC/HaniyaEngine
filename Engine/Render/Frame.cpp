@@ -109,8 +109,9 @@ std::optional<Hit> hitItem(const Frame& frame, const DrawItem& item, const Ray& 
     float best = std::numeric_limits<float>::infinity();
     std::uint32_t triangleIndex = 0;
     for (std::uint32_t i = item.first; i < item.first + item.count; i += 3) {
-        const float t = triangle(o, d, mesh.positions[mesh.indices[i]], mesh.positions[mesh.indices[i + 1]],
-                                 mesh.positions[mesh.indices[i + 2]]);
+        const float t = triangle(o, d, vertexPosition(mesh, mesh.indices[i]),
+                                 vertexPosition(mesh, mesh.indices[i + 1]),
+                                 vertexPosition(mesh, mesh.indices[i + 2]));
         if (t >= ray.near && t <= ray.far && t < best) {
             best = t;
             triangleIndex = i;
@@ -197,12 +198,16 @@ std::uint32_t addMaterial(Frame& frame, ResourceIndices& indices, MaterialHandle
         const auto& data = *resources.material(material);
         frame.materials.emplace_back(material, data);
         frame.materialNames.push_back(resources.name(material));
+        frame.materialVersions.push_back(resources.version(material));
         for (auto texture : {data.baseTexture, data.normalTexture}) {
             if (!texture) continue;
             const bool listed = std::any_of(frame.textures.begin(), frame.textures.end(),
-                                             [&](const auto& t) { return t.first == texture; });
+                                            [&](const auto& t) { return t.first == texture; });
             if (!listed)
-                if (auto shared = resources.share(texture)) frame.textures.emplace_back(texture, std::move(shared));
+                if (auto shared = resources.share(texture)) {
+                    frame.textures.emplace_back(texture, std::move(shared));
+                    frame.textureVersions.push_back(resources.version(texture));
+                }
         }
     }
     return it->second;
@@ -262,7 +267,12 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         const auto* source = world.find<MeshInstance>(prior.entity);
         if (!source || source->mesh != prior.mesh) return false;
         const bool rebind = source->materials[prior.slot] != prior.material;
-        if (verifyResources && !rebind && !resources.material(prior.material)) return false;
+        if (verifyResources && !rebind) {
+            if (!resources.material(prior.material)) return false;
+            if (prior.materialIndex < old.materialVersions.size() &&
+                resources.version(prior.material) != old.materialVersions[prior.materialIndex])
+                return false;
+        }
         const auto* m = world.cachedTransform(prior.entity);
         if (!m) return false;
         const auto* canvas = world.find<Canvas>(prior.entity);
@@ -307,12 +317,22 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         frame.changedItems.push_back(std::uint32_t(i));
         ++rebuilt;
     }
+    if (verifyResources && !materialsChanged) {
+        for (std::size_t i = 0; i < old.textures.size(); ++i)
+            if (i < old.textureVersions.size() && resources.version(old.textures[i].first) != old.textureVersions[i])
+                return false;
+        for (const auto& b : old.buffers)
+            if (resources.version(b.handle) != b.version) return false;
+    }
     frame.meshes = old.meshes;
     frame.meshSources = old.meshSources;
     if (!materialsChanged) {
         frame.materials = old.materials;
         frame.materialNames = old.materialNames;
+        frame.materialVersions = old.materialVersions;
         frame.textures = old.textures;
+        frame.textureVersions = old.textureVersions;
+        frame.buffers = old.buffers;
     }
     frame.blendedBegin = old.blendedBegin;
     frame.canvasBegin = old.canvasBegin;
@@ -343,7 +363,10 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         } else {
             frame.materials.clear();
             frame.materialNames.clear();
+            frame.materialVersions.clear();
             frame.textures.clear();
+            frame.textureVersions.clear();
+            frame.buffers.clear();
         }
     }
     using Clock = std::chrono::steady_clock;
@@ -454,6 +477,14 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
             return std::shared_ptr<const Frame>(std::move(frame));
         frame->items = DrawItems{};
         frame->changedItems.clear();
+        frame->meshes.clear();
+        frame->meshSources.clear();
+        frame->materials.clear();
+        frame->materialNames.clear();
+        frame->materialVersions.clear();
+        frame->textures.clear();
+        frame->textureVersions.clear();
+        frame->buffers.clear();
     }
     ResourceIndices materialIndex, meshIndex;
     std::vector<DrawItem> opaque, blended, canvas;
@@ -478,7 +509,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
         auto [meshIt, newMesh] = meshIndex.try_emplace(meshKey, std::uint32_t(frame->meshes.size()));
         if (newMesh) {
             frame->meshes.emplace_back(instance.mesh, resources.name(instance.mesh));
-            frame->meshSources.push_back({resources.version(instance.mesh), data});
+            frame->meshSources.push_back({resources.version(instance.mesh), data, resources.meshDeltas(instance.mesh)});
         }
         const auto bounds = resources.rangeBounds(instance.mesh);
         for (std::size_t part = 0; part < bounds.size(); ++part) {

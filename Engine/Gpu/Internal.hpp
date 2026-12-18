@@ -106,7 +106,8 @@ struct TextureObject : Tracking {
     VkImageView view = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;  // null for swapchain images
     Format format = Format::RGBA8Unorm;
-    std::uint32_t width = 0, height = 0, mips = 1, usage = 0;
+    TextureDimension dimension = TextureDimension::Tex2D;
+    std::uint32_t width = 0, height = 0, mips = 1, layers = 1, usage = 0;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;  // after every submitted batch
     std::uint32_t slot = NoSlot;
     std::string label;
@@ -284,7 +285,8 @@ struct Device::Impl {
     void writeTexture(std::uint32_t slot, VkImageView view);
     void writeSampler(std::uint32_t slot, VkSampler sampler);
     void writeBuffer(std::uint32_t slot, VkBuffer buffer, std::uint64_t size);
-    VkImageView createView(VkImage image, Format format, std::uint32_t mips);
+    VkImageView createView(VkImage image, Format format, std::uint32_t mips,
+                           TextureDimension dimension = TextureDimension::Tex2D, std::uint32_t layers = 1);
     VkSharingMode sharing(bool shared, std::uint32_t& count, const std::uint32_t*& families) const;
 
     // Upload ring.
@@ -293,7 +295,8 @@ struct Device::Impl {
     Result<QueueValue> flushBatch();
     Result<QueueValue> uploadBuffer(detail::BufferObject& b, std::span<const std::byte> bytes, std::uint64_t offset);
     Result<QueueValue> uploadTexture(detail::TextureObject& t, std::span<const std::byte> pixels, std::uint32_t mip,
-                                     std::uint32_t x = 0, std::uint32_t y = 0, std::uint32_t w = 0, std::uint32_t h = 0);
+                                     std::uint32_t x = 0, std::uint32_t y = 0, std::uint32_t w = 0, std::uint32_t h = 0,
+                                     std::uint32_t layer = 0);
 
     struct SubmitExtras {
         std::vector<VkSemaphoreSubmitInfo> waits, signals;  // binary semaphores (swapchain)

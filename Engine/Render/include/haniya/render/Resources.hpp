@@ -4,10 +4,12 @@
 // nothing is left behind, unless the transaction commits.
 #include <haniya/world/World.hpp>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace haniya::render {
@@ -45,6 +47,13 @@ struct Handle {
 using MeshHandle = Handle<struct MeshTag>;
 using TextureHandle = Handle<struct TextureTag>;
 using MaterialHandle = Handle<struct MaterialTag>;
+using BufferHandle = Handle<struct BufferTag>;
+
+struct ByteRange {
+    std::uint64_t offset = 0;
+    std::uint64_t size = 0;
+    bool operator==(const ByteRange&) const = default;
+};
 
 // A contiguous index range drawn with one material slot of the instance.
 struct Submesh {
@@ -52,7 +61,52 @@ struct Submesh {
     bool operator==(const Submesh&) const = default;
 };
 
-// Indexed triangles. Optional attributes are empty or have one entry per position.
+enum class AttributeFormat : std::uint8_t { F32, F16, U8Norm, U16, U32 };
+
+struct VertexAttribute {
+    std::string name;  // e.g. "position", "normal", "uv", "color", "aColor2", "aPhase", "aCustom0"
+    AttributeFormat format = AttributeFormat::F32;
+    std::uint8_t components = 3;  // 1..4
+    std::uint32_t offset = 0;     // byte offset within the stream stride
+    std::uint32_t stream = 0;     // index into MeshData::vertexStreams
+    bool operator==(const VertexAttribute&) const = default;
+};
+
+struct VertexStream {
+    std::uint32_t stride = 0;  // bytes per vertex
+    bool operator==(const VertexStream&) const = default;
+};
+
+struct VertexLayout {
+    std::vector<VertexStream> streams;
+    std::vector<VertexAttribute> attributes;
+    bool empty() const noexcept { return streams.empty() && attributes.empty(); }
+    bool operator==(const VertexLayout&) const = default;
+};
+
+struct VertexPatch {
+    std::uint32_t stream = 0;
+    ByteRange range;
+    bool operator==(const VertexPatch&) const = default;
+};
+
+struct MeshDelta {
+    std::uint64_t fromVersion = 0;
+    std::uint64_t toVersion = 0;
+    std::vector<VertexPatch> vertices;
+    std::vector<ByteRange> indices;
+    bool operator==(const MeshDelta&) const = default;
+};
+
+struct BufferDelta {
+    std::uint64_t fromVersion = 0;
+    std::uint64_t toVersion = 0;
+    std::vector<ByteRange> ranges;
+    bool operator==(const BufferDelta&) const = default;
+};
+
+// Indexed triangles. When layout is empty, positions/normals/uvs/colors/tangents form the compact
+// fast path. When layout is non-empty, vertexStreams carry the raw vertex bytes described by layout.
 // Counter-clockwise triangles face outwards; +Y is up, -Z is forward.
 struct MeshData {
     bool operator==(const MeshData&) const = default;
@@ -62,6 +116,9 @@ struct MeshData {
     std::vector<Vec4> tangents;  // Optional MikkTSpace tangents: unit xyz, w in {-1, +1}.
     std::vector<std::uint32_t> indices;
     std::vector<Submesh> submeshes;  // Empty means one submesh over all indices using slot 0.
+    VertexLayout layout;
+    std::vector<std::vector<std::uint8_t>> vertexStreams;
+    std::uint32_t vertexCount = 0;  // Optional when !layout.empty(); inferred from stream 0 if 0.
 };
 
 struct Bounds {
@@ -69,17 +126,38 @@ struct Bounds {
     bool operator==(const Bounds&) const = default;
 };
 
-enum class PixelFormat { RGBA8, R8 };
+enum class PixelFormat : std::uint8_t { RGBA8, R8, RG8, RGBA16F, RGBA32F, R16F, R32F, D32F };
 enum class Filter { Linear, Nearest };
 enum class Wrap { Repeat, Clamp };
+enum class TextureDimension : std::uint8_t { Tex2D, Cube, Tex2DArray };
+
+enum class TextureUsage : std::uint32_t {
+    None = 0,
+    Sampled = 1u << 0,
+    RenderTarget = 1u << 1,
+    Storage = 1u << 2,
+    TransferSrc = 1u << 3,
+    TransferDst = 1u << 4,
+};
+constexpr TextureUsage operator|(TextureUsage a, TextureUsage b) noexcept {
+    return static_cast<TextureUsage>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
+}
+constexpr TextureUsage operator&(TextureUsage a, TextureUsage b) noexcept {
+    return static_cast<TextureUsage>(static_cast<std::uint32_t>(a) & static_cast<std::uint32_t>(b));
+}
+constexpr TextureUsage& operator|=(TextureUsage& a, TextureUsage b) noexcept { return a = a | b; }
+constexpr bool hasUsage(TextureUsage flags, TextureUsage bit) noexcept {
+    return (static_cast<std::uint32_t>(flags) & static_cast<std::uint32_t>(bit)) != 0;
+}
+
 struct TextureData {
     bool operator==(const TextureData&) const = default;
     std::uint32_t width{}, height{};
     PixelFormat format = PixelFormat::RGBA8;
-    bool srgb = true;  // Color textures are sRGB; data textures such as normals are linear.
+    bool srgb = true;  // Color textures are sRGB; data/float/depth textures are linear.
     Filter filter = Filter::Linear;
     Wrap wrap = Wrap::Repeat;
-    std::vector<std::uint8_t> pixels;  // Rows from the top, tightly packed.
+    std::vector<std::uint8_t> pixels;  // Rows from the top, tightly packed; may be empty for RT/Storage/D32F.
     // Optional hint only. The full snapshot remains authoritative for other devices and replay.
     struct AtlasAppend {
         bool operator==(const AtlasAppend&) const = default;
@@ -89,9 +167,41 @@ struct TextureData {
     // Optional CPU-prepared RGBA8 levels 1..N, tightly packed in descending order.
     // Level zero remains independently usable for picking and compatibility backends.
     std::vector<std::uint8_t> mipPixels;
+    TextureDimension dimension = TextureDimension::Tex2D;
+    std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, 1..2048 for Tex2DArray.
+    TextureUsage usage = TextureUsage::Sampled;
     std::size_t bytes() const { return pixels.size() + mipPixels.size(); }
 };
 std::size_t mipBytes(std::uint32_t width, std::uint32_t height);
+
+enum class BufferUsage : std::uint32_t {
+    None = 0,
+    Uniform = 1u << 0,
+    Storage = 1u << 1,
+    Indirect = 1u << 2,
+    Vertex = 1u << 3,
+    Index = 1u << 4,
+    TransferSrc = 1u << 5,
+    TransferDst = 1u << 6,
+};
+constexpr BufferUsage operator|(BufferUsage a, BufferUsage b) noexcept {
+    return static_cast<BufferUsage>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
+}
+constexpr BufferUsage operator&(BufferUsage a, BufferUsage b) noexcept {
+    return static_cast<BufferUsage>(static_cast<std::uint32_t>(a) & static_cast<std::uint32_t>(b));
+}
+constexpr BufferUsage& operator|=(BufferUsage& a, BufferUsage b) noexcept { return a = a | b; }
+constexpr bool hasUsage(BufferUsage flags, BufferUsage bit) noexcept {
+    return (static_cast<std::uint32_t>(flags) & static_cast<std::uint32_t>(bit)) != 0;
+}
+
+struct BufferData {
+    bool operator==(const BufferData&) const = default;
+    std::uint64_t size = 0;
+    BufferUsage usage = BufferUsage::Storage;
+    std::vector<std::uint8_t> data;  // Empty (GPU-allocated) or size == BufferData::size.
+    std::size_t bytes() const noexcept { return data.empty() ? static_cast<std::size_t>(size) : data.size(); }
+};
 
 enum class AlphaMode { Opaque, Mask, Blend };
 // Metallic-roughness PBR parameters. Instances hold only differences (tint, slot overrides).
@@ -126,12 +236,24 @@ struct ModelData {
 
 constexpr std::size_t maxSlots = 8;
 
+std::size_t componentBytes(AttributeFormat format) noexcept;
+std::size_t attributeBytes(const VertexAttribute& attr) noexcept;
+std::uint32_t vertexCount(const MeshData& mesh) noexcept;
+const VertexAttribute* findAttribute(const VertexLayout& layout, std::string_view name) noexcept;
+const VertexAttribute* positionAttribute(const VertexLayout& layout) noexcept;
+Vec3 vertexPosition(const MeshData& mesh, std::uint32_t index) noexcept;
+
 std::size_t channels(PixelFormat format) noexcept;
+std::size_t bytesPerTexel(PixelFormat format) noexcept;
+bool isFloatOrDepth(PixelFormat format) noexcept;
 std::size_t bytes(const MeshData& mesh) noexcept;
+std::size_t bytes(const MaterialData& material) noexcept;
+
 // Paths name the offending element, for example mesh.indices[7] or mesh.normals.
 Status validate(const MeshData& mesh);
 Status validate(const TextureData& texture);
 Status validate(const MaterialData& material);  // Values only; handles are checked by Resources.
+Status validate(const BufferData& buffer);
 Bounds bounds(const MeshData& mesh);
 // Area-weighted smooth normals. Vertices that touch only degenerate triangles get +Y.
 Status computeNormals(MeshData& mesh);
@@ -143,7 +265,7 @@ struct Limits {
 };
 
 struct Stats {
-    std::size_t meshes{}, textures{}, materials{}, bytes{}, pending{};
+    std::size_t meshes{}, textures{}, materials{}, bytes{}, pending{}, buffers{};
 };
 
 class Resources {
@@ -153,9 +275,9 @@ public:
     Resources(const Resources&) = delete;
     Resources& operator=(const Resources&) = delete;
 
-    // Collects creations. Handles from a transaction may be used inside it (a material may use a
-    // texture created just before) and resolve elsewhere only after commit. Destroying an
-    // uncommitted transaction rolls it back.
+    // Collects creations and updates. Handles from a transaction may be used inside it (a material
+    // may use a texture created just before) and resolve elsewhere only after commit. Destroying
+    // an uncommitted transaction rolls it back.
     class Transaction {
     public:
         Transaction(Transaction&&) noexcept;
@@ -164,9 +286,18 @@ public:
         Result<MeshHandle> mesh(MeshData data, std::string name = {});
         Result<TextureHandle> texture(TextureData data, std::string name = {});
         Result<MaterialHandle> material(MaterialData data, std::string name = {});
-        // Swaps the data of a live mesh at commit and bumps its version. Frames that still hold
-        // the old data keep it until they are dropped.
+        Result<BufferHandle> buffer(BufferData data, std::string name = {});
+        // Swaps the data of a live resource at commit and bumps its version. Frames that still
+        // hold the old data keep it until they are dropped.
         Status replace(MeshHandle handle, MeshData data);
+        Status replace(TextureHandle handle, TextureData data);
+        Status replace(MaterialHandle handle, MaterialData data);
+        // Partial dynamic updates: patch a byte range in place on commit and record dirty ranges
+        // so backends upload only touched bytes.
+        Status updateVertices(MeshHandle handle, std::uint64_t byteOffset, std::span<const std::byte> bytes,
+                              std::uint32_t stream = 0);
+        Status updateIndices(MeshHandle handle, std::uint64_t byteOffset, std::span<const std::byte> bytes);
+        Status updateBuffer(BufferHandle handle, std::uint64_t byteOffset, std::span<const std::byte> bytes);
         Status commit();
         void rollback() noexcept;
         std::size_t size() const noexcept;
@@ -185,27 +316,39 @@ public:
     std::shared_ptr<const MeshData> share(MeshHandle handle) const;
     // Local bounds in submesh order (one for a full mesh), until replacement or release.
     std::span<const Bounds> rangeBounds(MeshHandle handle) const;
+    std::vector<MeshDelta> meshDeltas(MeshHandle handle) const;
     std::shared_ptr<const TextureData> share(TextureHandle handle) const;
     const TextureData* texture(TextureHandle handle) const;
     const MaterialData* material(MaterialHandle handle) const;
+    const BufferData* buffer(BufferHandle handle) const;
+    std::shared_ptr<const BufferData> share(BufferHandle handle) const;
+    std::vector<BufferDelta> bufferDeltas(BufferHandle handle) const;
     std::string name(MeshHandle handle) const;
+    std::string name(TextureHandle handle) const;
     std::string name(MaterialHandle handle) const;
+    std::string name(BufferHandle handle) const;
     // Changes whenever the data behind a live handle changes, for device caches.
     std::uint64_t version(MeshHandle handle) const;
+    std::uint64_t version(TextureHandle handle) const;
+    std::uint64_t version(MaterialHandle handle) const;
+    std::uint64_t version(BufferHandle handle) const;
     Status check(MeshHandle handle) const;
     Status check(TextureHandle handle) const;
     Status check(MaterialHandle handle) const;
+    Status check(BufferHandle handle) const;
 
     // Live or staged in an open transaction; for checking references made before a commit.
     bool known(MeshHandle handle) const;
     bool known(TextureHandle handle) const;
     bool known(MaterialHandle handle) const;
+    bool known(BufferHandle handle) const;
     const MeshData* staged(MeshHandle handle) const;
     const TextureData* staged(TextureHandle handle) const;
 
     Status release(MeshHandle handle);
     Status release(MaterialHandle handle);
-    Status release(TextureHandle handle);  // Refused while a live material uses it.
+    Status release(TextureHandle handle);  // Refused while a live or staged material uses it.
+    Status release(BufferHandle handle);   // Refused while a live or staged material uses it.
     Stats stats() const;
     // Process-local cache stamp. Unique across stores, changes only on publication or release.
     std::uint64_t revision() const noexcept;

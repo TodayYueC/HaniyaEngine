@@ -97,6 +97,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export type MeshHandle = bigint & { readonly [ResourceBrand]: \"Mesh\" };\n";
     out << "  export type TextureHandle = bigint & { readonly [ResourceBrand]: \"Texture\" };\n";
     out << "  export type MaterialHandle = bigint & { readonly [ResourceBrand]: \"Material\" };\n";
+    out << "  export type BufferHandle = bigint & { readonly [ResourceBrand]: \"Buffer\" };\n";
     out << "  export const NULL_ENTITY: EntityId;\n\n";
 
     out << "  export type Phase = \"Begin\" | \"PreGame\" | \"Physics\" | \"PostGame\" | \"Publish\";\n";
@@ -175,8 +176,21 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export interface TextStyle { size?: number; align?: \"left\" | \"center\" | \"right\"; lineHeight?: number; maxWidth?: number; }\n";
     out << "  export interface TextMetrics { width: number; height: number; lines: number; missing: number; }\n";
     out << "  export interface LabelDesc extends TextStyle { text: string; color?: [number, number, number, number]; layers?: number; pickable?: boolean; }\n";
-    out << "  export interface MeshDesc { name?: string; positions: Float32Array | number[]; indices: Uint32Array | Uint16Array | number[]; normals?: Float32Array | number[]; uvs?: Float32Array | number[]; colors?: Float32Array | number[]; }\n";
-    out << "  export interface TextureDesc { name?: string; width: number; height: number; pixels: Uint8Array; format?: \"rgba8\" | \"r8\"; srgb?: boolean; }\n";
+    out << "  export type VertexAttributeFormat = \"f32\" | \"f16\" | \"u8norm\" | \"u16\" | \"u32\";\n";
+    out << "  export interface VertexStreamDesc { stride: number; }\n";
+    out << "  export interface VertexAttributeDesc { name: string; format: VertexAttributeFormat; components: 1 | 2 | 3 | 4; offset: number; stream?: number; }\n";
+    out << "  export interface VertexLayoutDesc { streams: readonly VertexStreamDesc[]; attributes: readonly VertexAttributeDesc[]; }\n";
+    out << "  export interface CustomAttributeDesc { data: ArrayBufferView; format?: VertexAttributeFormat; components: 1 | 2 | 3 | 4; }\n";
+    out << "  export interface StandardMeshDesc { name?: string; positions: Float32Array | number[]; indices: Uint32Array | Uint16Array | number[]; normals?: Float32Array | number[]; uvs?: Float32Array | number[]; colors?: Float32Array | number[]; attributes?: Record<string, CustomAttributeDesc>; }\n";
+    out << "  export interface LayoutMeshDesc { name?: string; layout: VertexLayoutDesc; streams: readonly ArrayBufferView[]; vertexCount: number; indices: Uint32Array | Uint16Array | number[]; }\n";
+    out << "  export type MeshDesc = StandardMeshDesc | LayoutMeshDesc;\n";
+    out << "  export interface MeshUpdateDesc { vertices?: { offset: number; data: ArrayBufferView; stream?: number }; indices?: { offset: number; data: ArrayBufferView }; }\n";
+    out << "  export type PixelFormat = \"rgba8\" | \"r8\" | \"rg8\" | \"rgba16f\" | \"rgba32f\" | \"r16f\" | \"r32f\" | \"d32f\";\n";
+    out << "  export type TextureDimension = \"2d\" | \"cube\" | \"2dArray\";\n";
+    out << "  export type TextureUsageFlag = \"sampled\" | \"renderTarget\" | \"storage\" | \"transferSrc\" | \"transferDst\";\n";
+    out << "  export interface TextureDesc { name?: string; width: number; height: number; pixels?: ArrayBufferView; format?: PixelFormat; dimension?: TextureDimension; layers?: number; usage?: readonly TextureUsageFlag[]; filter?: \"linear\" | \"nearest\"; wrap?: \"repeat\" | \"clamp\"; srgb?: boolean; }\n";
+    out << "  export type BufferUsageFlag = \"uniform\" | \"storage\" | \"indirect\" | \"vertex\" | \"index\" | \"transferSrc\" | \"transferDst\";\n";
+    out << "  export interface BufferDesc { name?: string; size?: number; data?: ArrayBufferView; usage: readonly BufferUsageFlag[]; }\n";
     out << "  export interface MaterialDesc { name?: string; baseColor?: [number, number, number, number]; baseTexture?: TextureHandle; metallic?: number; roughness?: number; unlit?: boolean; doubleSided?: boolean; alpha?: \"opaque\" | \"mask\" | \"blend\"; cutoff?: number; shader?: string; }\n";
     out << "  export interface StepContext {\n";
     out << "    readonly tick: bigint; readonly dt: number; readonly input: InputView;\n";
@@ -207,7 +221,11 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "    setLabel(entity: EntityId, desc: LabelDesc): void;\n";
     out << "    playSound(cue: string, opts?: { gain?: number; pan?: number }): void;\n";
     out << "    createMesh(desc: MeshDesc): MeshHandle;\n";
+    out << "    updateMesh(handle: MeshHandle, patch: MeshUpdateDesc): void;\n";
     out << "    createTexture(desc: TextureDesc): TextureHandle;\n";
+    out << "    replaceTexture(handle: TextureHandle, desc: TextureDesc): void;\n";
+    out << "    createBuffer(desc: BufferDesc): BufferHandle;\n";
+    out << "    updateBuffer(handle: BufferHandle, byteOffset: number, data: ArrayBufferView): void;\n";
     out << "    createMaterial(desc: MaterialDesc): MaterialHandle;\n";
     out << "    mesh(key: string): MeshHandle; material(key: string): MaterialHandle; texture(key: string): TextureHandle;\n";
     out << "  }\n";

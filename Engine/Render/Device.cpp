@@ -4,6 +4,38 @@
 #include <vector>
 
 namespace haniya::render {
+namespace {
+void mergeRanges(std::vector<ByteRange>& dst, const std::vector<ByteRange>& src) {
+    dst.insert(dst.end(), src.begin(), src.end());
+    if (dst.size() <= 1) return;
+    std::sort(dst.begin(), dst.end(), [](const ByteRange& a, const ByteRange& b) {
+        return a.offset != b.offset ? a.offset < b.offset : a.size < b.size;
+    });
+    std::vector<ByteRange> out;
+    out.reserve(dst.size());
+    for (const auto& r : dst) {
+        if (r.size == 0) continue;
+        if (!out.empty() && r.offset <= out.back().offset + out.back().size) {
+            const auto end = std::max(out.back().offset + out.back().size, r.offset + r.size);
+            out.back().size = end - out.back().offset;
+        } else {
+            out.push_back(r);
+        }
+    }
+    dst = std::move(out);
+}
+void mergeVertexPatches(std::vector<VertexPatch>& dst, const std::vector<VertexPatch>& src) {
+    for (const auto& vp : src) {
+        std::vector<ByteRange> perStream;
+        for (const auto& cur : dst)
+            if (cur.stream == vp.stream) perStream.push_back(cur.range);
+        mergeRanges(perStream, {vp.range});
+        std::erase_if(dst, [&](const VertexPatch& cur) { return cur.stream == vp.stream; });
+        for (const auto& r : perStream) dst.push_back({vp.stream, r});
+    }
+}
+}  // namespace
+
 Status DeviceCache::stageTexture(const Resources& resources, TextureHandle texture) {
     if (closed_) return Error{ErrorCode::Locked, "device", "the device cache was shut down"};
     if (store_ && store_ != resources.id())
@@ -32,7 +64,7 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
     if (inFlight_.contains(frame.key.frame))
         return Error{ErrorCode::Conflict, "device", "frame " + std::to_string(frame.key.frame) + " is already in flight"};
     std::vector<Entry*> used;
-    used.reserve(frame.meshes.size() + frame.textures.size());
+    used.reserve(frame.meshes.size() + frame.textures.size() + frame.buffers.size());
     std::vector<Key> uploaded;
     auto rollback = [&] {
         for (const auto& k : uploaded) {
@@ -57,28 +89,108 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
         ++created_;
         return {};
     };
+    auto isIdle = [&](const Entry& e) { return inFlight_.empty() || *inFlight_.begin() > e.lastUsed; };
+
+    // Collect candidate in-place mesh/buffer patches; execute them only after all non-mutating
+    // full uploads succeed so rollback never leaves a mutated predecessor behind.
+    struct PendingMeshPatch {
+        std::size_t index;
+        Key oldKey, newKey;
+        std::vector<VertexPatch> vertices;
+        std::vector<ByteRange> indices;
+    };
+    std::vector<PendingMeshPatch> meshPatches;
     for (std::size_t i = 0; i < frame.meshes.size(); ++i) {
-        auto handle = frame.meshes[i].first;
+        const auto handle = frame.meshes[i].first;
         const auto& source = frame.meshSources[i];
-        if (auto error = ensure({0, handle.slot, handle.generation, source.version}, [&] { return device_->upload(*source.data); })) {
+        const Key key{0, handle.slot, handle.generation, source.version};
+        if (!entries_.contains(key) && !source.deltas.empty() && source.deltas.back().toVersion == source.version) {
+            std::size_t matchIdx = source.deltas.size();
+            Key oldKey{};
+            for (std::size_t d = source.deltas.size(); d-- > 0;) {
+                const Key cand{0, handle.slot, handle.generation, source.deltas[d].fromVersion};
+                auto it = entries_.find(cand);
+                if (it != entries_.end() && isIdle(it->second)) {
+                    // Ensure the old version is not also referenced by another entry in this frame.
+                    const bool sharedInFrame = std::any_of(frame.meshes.begin(), frame.meshes.end(), [&](const auto& m) {
+                        const auto idx = static_cast<std::size_t>(&m - frame.meshes.data());
+                        return idx != i && m.first == handle && frame.meshSources[idx].version == source.deltas[d].fromVersion;
+                    });
+                    if (!sharedInFrame) {
+                        matchIdx = d;
+                        oldKey = cand;
+                        break;
+                    }
+                }
+                if (d > 0 && source.deltas[d - 1].toVersion != source.deltas[d].fromVersion) break;
+            }
+            if (matchIdx < source.deltas.size()) {
+                PendingMeshPatch patch{i, oldKey, key, {}, {}};
+                for (std::size_t d = matchIdx; d < source.deltas.size(); ++d) {
+                    mergeVertexPatches(patch.vertices, source.deltas[d].vertices);
+                    mergeRanges(patch.indices, source.deltas[d].indices);
+                }
+                meshPatches.push_back(std::move(patch));
+                continue;
+            }
+        }
+        if (auto error = ensure(key, [&] { return device_->upload(*source.data); })) {
             rollback();
             return error;
         }
     }
-    // Only the last fallible operation may mutate a resident object. Other atlases in
-    // the same transaction take the normal, independently rollbackable upload path.
-    auto textureKey = [](TextureHandle h) { return Key{1, h.slot, h.generation, 1}; };
-    auto pending = frame.textures.end();
-    for (auto it = frame.textures.begin(); it != frame.textures.end(); ++it) {
-        const auto& [handle, data] = *it;
+
+    struct PendingBufferPatch {
+        std::size_t index;
+        Key oldKey, newKey;
+        std::vector<ByteRange> ranges;
+    };
+    std::vector<PendingBufferPatch> bufferPatches;
+    for (std::size_t i = 0; i < frame.buffers.size(); ++i) {
+        const auto& bs = frame.buffers[i];
+        const Key key{2, bs.handle.slot, bs.handle.generation, bs.version};
+        if (!entries_.contains(key) && !bs.deltas.empty() && bs.deltas.back().toVersion == bs.version) {
+            std::size_t matchIdx = bs.deltas.size();
+            Key oldKey{};
+            for (std::size_t d = bs.deltas.size(); d-- > 0;) {
+                const Key cand{2, bs.handle.slot, bs.handle.generation, bs.deltas[d].fromVersion};
+                auto it = entries_.find(cand);
+                if (it != entries_.end() && isIdle(it->second)) {
+                    matchIdx = d;
+                    oldKey = cand;
+                    break;
+                }
+                if (d > 0 && bs.deltas[d - 1].toVersion != bs.deltas[d].fromVersion) break;
+            }
+            if (matchIdx < bs.deltas.size()) {
+                PendingBufferPatch patch{i, oldKey, key, {}};
+                for (std::size_t d = matchIdx; d < bs.deltas.size(); ++d)
+                    mergeRanges(patch.ranges, bs.deltas[d].ranges);
+                bufferPatches.push_back(std::move(patch));
+                continue;
+            }
+        }
+        if (auto error = ensure(key, [&] { return device_->upload(*bs.data); })) {
+            rollback();
+            return error;
+        }
+    }
+
+    auto textureKey = [](TextureHandle h, std::uint64_t ver) { return Key{1, h.slot, h.generation, ver}; };
+    std::size_t pendingAtlas = frame.textures.size();
+    for (std::size_t i = 0; i < frame.textures.size(); ++i) {
+        const auto& [handle, data] = frame.textures[i];
+        const auto ver = i < frame.textureVersions.size() ? frame.textureVersions[i] : 1u;
         const auto previous = data->append.previous;
-        const auto key = textureKey(handle);
-        if (previous && pending == frame.textures.end() && !entries_.contains(key)) {
-            const auto old = entries_.find(textureKey(previous));
-            if (old != entries_.end() && (inFlight_.empty() || *inFlight_.begin() > old->second.lastUsed) &&
-                std::none_of(frame.textures.begin(), frame.textures.end(),
-                             [&](const auto& t) { return t.first == previous || (t.first == handle && &t != &*it); })) {
-                pending = it;
+        const auto key = textureKey(handle, ver);
+        if (previous && pendingAtlas == frame.textures.size() && !entries_.contains(key)) {
+            const auto old = entries_.find(textureKey(previous, 1));
+            if (old != entries_.end() && isIdle(old->second) &&
+                std::none_of(frame.textures.begin(), frame.textures.end(), [&](const auto& t) {
+                    const auto idx = static_cast<std::size_t>(&t - frame.textures.data());
+                    return t.first == previous || (t.first == handle && idx != i);
+                })) {
+                pendingAtlas = i;
                 continue;
             }
         }
@@ -87,10 +199,68 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
             return error;
         }
     }
-    if (pending != frame.textures.end()) {
-        const auto& [handle, data] = *pending;
-        const auto key = textureKey(handle);
-        const auto old = entries_.find(textureKey(data->append.previous));
+
+    for (const auto& mp : meshPatches) {
+        const auto& source = frame.meshSources[mp.index];
+        auto old = entries_.find(mp.oldKey);
+        const auto start = uploadMs ? Clock::now() : Clock::time_point{};
+        auto patched = device_->updateMesh(old->second.object, *source.data, mp.vertices, mp.indices);
+        if (uploadMs) *uploadMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        bool okPatched = false;
+        if (auto* error = std::get_if<Error>(&patched)) {
+            if (error->code != ErrorCode::Unsupported) {
+                ++cacheMisses_;
+                rollback();
+                return *error;
+            }
+        } else {
+            okPatched = std::get<bool>(patched);
+        }
+        if (okPatched) {
+            ++cacheMisses_;
+            auto node = entries_.extract(old);
+            node.key() = mp.newKey;
+            node.mapped().lastUsed = frame.key.frame;
+            entries_.insert(std::move(node));
+        } else if (auto error = ensure(mp.newKey, [&] { return device_->upload(*source.data); })) {
+            rollback();
+            return error;
+        }
+    }
+
+    for (const auto& bp : bufferPatches) {
+        const auto& bs = frame.buffers[bp.index];
+        auto old = entries_.find(bp.oldKey);
+        const auto start = uploadMs ? Clock::now() : Clock::time_point{};
+        auto patched = device_->updateBuffer(old->second.object, *bs.data, bp.ranges);
+        if (uploadMs) *uploadMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        bool okPatched = false;
+        if (auto* error = std::get_if<Error>(&patched)) {
+            if (error->code != ErrorCode::Unsupported) {
+                ++cacheMisses_;
+                rollback();
+                return *error;
+            }
+        } else {
+            okPatched = std::get<bool>(patched);
+        }
+        if (okPatched) {
+            ++cacheMisses_;
+            auto node = entries_.extract(old);
+            node.key() = bp.newKey;
+            node.mapped().lastUsed = frame.key.frame;
+            entries_.insert(std::move(node));
+        } else if (auto error = ensure(bp.newKey, [&] { return device_->upload(*bs.data); })) {
+            rollback();
+            return error;
+        }
+    }
+
+    if (pendingAtlas < frame.textures.size()) {
+        const auto& [handle, data] = frame.textures[pendingAtlas];
+        const auto ver = pendingAtlas < frame.textureVersions.size() ? frame.textureVersions[pendingAtlas] : 1u;
+        const auto key = textureKey(handle, ver);
+        const auto old = entries_.find(textureKey(data->append.previous, 1));
         const auto start = uploadMs ? Clock::now() : Clock::time_point{};
         auto patched = device_->uploadAtlas(old->second.object, *data);
         if (uploadMs) *uploadMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -101,8 +271,6 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
         }
         if (std::get<bool>(patched)) {
             ++cacheMisses_;
-            // Transfer sole ownership. Preparing an older snapshot again must reload
-            // its exact pixels, never return this now-newer texture under the old key.
             auto node = entries_.extract(old);
             node.key() = key;
             node.mapped().lastUsed = frame.key.frame;
@@ -112,6 +280,7 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
             return error;
         }
     }
+
     for (auto* entry : used) entry->lastUsed = std::max(entry->lastUsed, frame.key.frame);
     duplicateMeshes_ += frame.items.size() - frame.meshes.size();
     store_ = frame.store;
@@ -124,8 +293,22 @@ std::uint64_t DeviceCache::object(MeshHandle mesh, std::uint64_t version) const 
     return it == entries_.end() ? 0 : it->second.object;
 }
 
+std::uint64_t DeviceCache::object(TextureHandle texture, std::uint64_t version) const {
+    auto it = entries_.find({1, texture.slot, texture.generation, version});
+    return it == entries_.end() ? 0 : it->second.object;
+}
+
 std::uint64_t DeviceCache::object(TextureHandle texture) const {
-    auto it = entries_.find({1, texture.slot, texture.generation, 1});
+    auto upper = entries_.upper_bound({1, texture.slot, texture.generation, UINT64_MAX});
+    if (upper == entries_.begin()) return 0;
+    --upper;
+    const auto [kind, slot, gen, ver] = upper->first;
+    (void)ver;
+    return (kind == 1 && slot == texture.slot && gen == texture.generation) ? upper->second.object : 0;
+}
+
+std::uint64_t DeviceCache::object(BufferHandle buffer, std::uint64_t version) const {
+    auto it = entries_.find({2, buffer.slot, buffer.generation, version});
     return it == entries_.end() ? 0 : it->second.object;
 }
 
@@ -134,10 +317,17 @@ void DeviceCache::complete(std::uint64_t frame, const Resources& resources) {
     inFlight_.erase(frame);
     for (auto it = entries_.begin(); it != entries_.end();) {
         const auto [kind, slot, generation, version] = it->first;
-        const bool current = kind == 0 ? resources.version(MeshHandle{slot, generation}) == version
-                                       : resources.known(TextureHandle{slot, generation});
-        // In use while any unfinished frame at or before its last use exists.
-        const bool used = std::any_of(inFlight_.begin(), inFlight_.end(), [&](std::uint64_t f) { return f <= it->second.lastUsed; });
+        bool current = false;
+        if (kind == 0) {
+            current = resources.version(MeshHandle{slot, generation}) == version;
+        } else if (kind == 1) {
+            const TextureHandle h{slot, generation};
+            current = resources.version(h) == version || (resources.known(h) && !resources.texture(h) && version == 1);
+        } else if (kind == 2) {
+            current = resources.version(BufferHandle{slot, generation}) == version;
+        }
+        const bool used = std::any_of(inFlight_.begin(), inFlight_.end(),
+                                      [&](std::uint64_t f) { return f <= it->second.lastUsed; });
         if (!current && !used) {
             device_->destroy(it->second.object);
             ++destroyed_;

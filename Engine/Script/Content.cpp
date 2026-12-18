@@ -398,7 +398,10 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
             for (std::size_t i = 0; i < model->images.size(); ++i) {
                 if (prev && i < prev->textures.size() && res) {
                     const auto* existing = res->texture(prev->textures[i]);
-                    if (existing && *existing == model->images[i].texture) {
+                    if (existing) {
+                        if (*existing != model->images[i].texture) {
+                            if (auto err = tx->replace(prev->textures[i], model->images[i].texture)) return err;
+                        }
                         asset.textures.push_back(prev->textures[i]);
                         continue;
                     }
@@ -415,7 +418,10 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
                 }
                 if (prev && i < prev->materials.size() && res) {
                     const auto* existing = res->material(prev->materials[i]);
-                    if (existing && *existing == data) {
+                    if (existing) {
+                        if (*existing != data) {
+                            if (auto err = tx->replace(prev->materials[i], std::move(data))) return err;
+                        }
                         asset.materials.push_back(prev->materials[i]);
                         continue;
                     }
@@ -443,7 +449,10 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
         } else if (const auto* img = std::get_if<content::ImageAsset>(product.value.get())) {
             if (prev && !prev->textures.empty() && res) {
                 const auto* existing = res->texture(prev->textures[0]);
-                if (existing && *existing == img->texture) {
+                if (existing) {
+                    if (*existing != img->texture) {
+                        if (auto err = tx->replace(prev->textures[0], img->texture)) return err;
+                    }
                     asset.textures.push_back(prev->textures[0]);
                     inst.uploadedAssets[key] = std::move(asset);
                     continue;

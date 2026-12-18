@@ -1,4 +1,5 @@
 #include "Materials.hpp"
+#include "ShaderLayout.hpp"
 #include "Shaders.hpp"
 
 #include <algorithm>
@@ -21,7 +22,8 @@ bool printableName(std::string_view name) {
 Status Materials::Impl::build(const std::string& name, std::string_view code, const std::vector<std::string>& params, bool effect) {
     if (!compiler)
         return Error{ErrorCode::InvalidValue, "shader." + name, "baked materials cannot compile source"};
-    std::string text = effect ? std::string(detail::effectPrelude) : std::string(detail::lightTypes) + detail::prelude;
+    std::string text = effect ? std::string(detail::effectPrelude)
+                              : std::string(detail::lightTypes) + detail::prelude + detail::shaderLayout;
     static constexpr char lanes[] = "xyzw";
     for (std::size_t i = 0; i < params.size(); ++i)
         text += "#define " + params[i] + " s.material." + lanes[i] + "\n";

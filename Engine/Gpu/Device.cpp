@@ -23,6 +23,9 @@ std::pair<VkPipelineStageFlags2, VkAccessFlags2> scope(VkImageLayout layout) {
     case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
         return {VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
+    case VK_IMAGE_LAYOUT_GENERAL:
+        return {VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT};
     default: return {VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE};
     }
 }
@@ -54,7 +57,7 @@ void imageBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image,
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = image;
     b.subresourceRange = {static_cast<VkImageAspectFlags>(depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0,
-                          VK_REMAINING_MIP_LEVELS, 0, 1};
+                          VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
     VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     dep.imageMemoryBarrierCount = 1;
     dep.pImageMemoryBarriers = &b;
@@ -600,12 +603,15 @@ void Device::Impl::writeBuffer(std::uint32_t slot, VkBuffer buffer, std::uint64_
     vk.vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
 }
 
-VkImageView Device::Impl::createView(VkImage image, Format format, std::uint32_t mips) {
+VkImageView Device::Impl::createView(VkImage image, Format format, std::uint32_t mips, TextureDimension dimension, std::uint32_t layers) {
     VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     info.image = image;
-    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    info.viewType = dimension == TextureDimension::Cube ? VK_IMAGE_VIEW_TYPE_CUBE
+                  : dimension == TextureDimension::Tex2DArray ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                                              : VK_IMAGE_VIEW_TYPE_2D;
     info.format = toVk(format);
-    info.subresourceRange = {static_cast<VkImageAspectFlags>(isDepth(format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, mips, 0, 1};
+    info.subresourceRange = {static_cast<VkImageAspectFlags>(isDepth(format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, mips, 0,
+                             dimension == TextureDimension::Cube ? 6u : layers};
     VkImageView view = VK_NULL_HANDLE;
     vk.vkCreateImageView(device, &info, nullptr, &view);
     return view;
@@ -720,14 +726,24 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
         return Error{ErrorCode::InvalidValue, "texture.usage", "depth texture '" + desc.label + "' cannot be a colour render target"};
     if (!depth && (desc.usage & DepthTarget))
         return Error{ErrorCode::InvalidValue, "texture.usage", "colour texture '" + desc.label + "' cannot be a depth target"};
+    if (desc.dimension == TextureDimension::Tex2D && desc.layers != 1)
+        return Error{ErrorCode::InvalidValue, where, "2D texture '" + desc.label + "' must have layers = 1"};
+    if (desc.dimension == TextureDimension::Cube && (desc.layers != 6 || desc.width != desc.height))
+        return Error{ErrorCode::InvalidValue, where, "cube texture '" + desc.label + "' must be square with 6 layers"};
+    if (desc.dimension == TextureDimension::Tex2DArray && (desc.layers == 0 || desc.layers > d.limits.maxImageArrayLayers))
+        return Error{ErrorCode::OutOfRange, where, "texture array '" + desc.label + "' layers out of range"};
+    if ((desc.usage & (RenderTarget | DepthTarget)) && desc.layers != 1)
+        return Error{ErrorCode::InvalidValue, "texture.usage", "render target '" + desc.label + "' must have one layer"};
     if ((desc.usage & (RenderTarget | DepthTarget)) && desc.mips != 1)
         return Error{ErrorCode::InvalidValue, "texture.usage", "render target '" + desc.label + "' must have one mip level"};
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    if (desc.dimension == TextureDimension::Cube)
+        info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = toVk(desc.format);
     info.extent = {desc.width, desc.height, 1};
     info.mipLevels = desc.mips;
-    info.arrayLayers = 1;
+    info.arrayLayers = desc.layers;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     VkFormatFeatureFlags need = 0;
@@ -736,6 +752,7 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     if (desc.usage & Sampled) { info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT; need |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT; }
     if (desc.usage & CopySource) { info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; need |= VK_FORMAT_FEATURE_TRANSFER_SRC_BIT; }
     if (desc.usage & CopyDestination) { info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT; need |= VK_FORMAT_FEATURE_TRANSFER_DST_BIT; }
+    if (desc.usage & StorageImage) { info.usage |= VK_IMAGE_USAGE_STORAGE_BIT; need |= VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT; }
     if (info.usage == 0)
         return Error{ErrorCode::InvalidValue, "texture.usage", "texture '" + desc.label + "' has no usage"};
     VkFormatProperties formatProps;
@@ -747,16 +764,18 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     TextureObject object;
     object.format = desc.format;
+    object.dimension = desc.dimension;
     object.width = desc.width;
     object.height = desc.height;
     object.mips = desc.mips;
+    object.layers = desc.layers;
     object.usage = desc.usage;
     object.label = desc.label;
     if (VkResult r = vmaCreateImage(d.allocator, &info, &alloc, &object.image, &object.allocation, nullptr); r != VK_SUCCESS)
         return vkError(where, "vmaCreateImage", r);
     // Transfer-only images are valid copy sources but cannot have a Vulkan image view.
-    if (desc.usage & (Sampled | RenderTarget | DepthTarget))
-        object.view = d.createView(object.image, desc.format, desc.mips);
+    if (desc.usage & (Sampled | RenderTarget | DepthTarget | StorageImage))
+        object.view = d.createView(object.image, desc.format, desc.mips, desc.dimension, desc.layers);
     std::unique_lock guard(d.lock);
     if (desc.usage & Sampled) {
         object.slot = d.allocateSlot(TextureBinding);
@@ -1041,7 +1060,7 @@ Result<TextureDesc> Device::describe(TextureHandle h) const {
     auto* t = impl_->textures.get(h);
     if (!t)
         return stale("texture");
-    return TextureDesc{t->width, t->height, t->format, t->usage, t->label, t->mips};
+    return TextureDesc{t->width, t->height, t->format, t->usage, t->label, t->mips, t->dimension, t->layers};
 }
 
 Result<std::uint32_t> Device::bindless(TextureHandle h) const {

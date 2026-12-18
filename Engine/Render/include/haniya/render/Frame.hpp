@@ -112,10 +112,20 @@ struct Frame {
     struct MeshSource {
         std::uint64_t version;
         std::shared_ptr<const MeshData> data;
+        std::vector<MeshDelta> deltas;
     };
     std::vector<MeshSource> meshSources;  // Parallel to meshes, one entry per live version.
     // Textures used by the frame's materials, kept alive with the frame.
     std::vector<std::pair<TextureHandle, std::shared_ptr<const TextureData>>> textures;
+    std::vector<std::uint64_t> textureVersions;   // Parallel to textures (1 when omitted).
+    std::vector<std::uint64_t> materialVersions;  // Parallel to materials.
+    struct BufferSource {
+        BufferHandle handle;
+        std::uint64_t version{};
+        std::shared_ptr<const BufferData> data;
+        std::vector<BufferDelta> deltas;
+    };
+    std::vector<BufferSource> buffers;
     // Opaque and masked 3D items first, grouped by batch; blended 3D items back to front from
     // the first view; canvas items last by layer, order and slot. Pick ids index this order.
     DrawItems items;
