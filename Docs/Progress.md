@@ -10,7 +10,7 @@
   - **`M2-D`（`f252258`）**：`DataTexture`、`CanvasTexture`（含中文文字）、`renderTexture`、数学库与几何原语。轮廓校验 200,000 点 0.10 s、400,000 点 0.23 s、2,000 个孔 0.26 s。
   - **`M2-E`**：D-008 第一批的全部格式进入同一张导入器表；同一模型由 TS 生成与由 `.glb` 导入，包围盒一致，画面逐像素相差不超过 1/255；257 MiB、2,250 万顶点、70,000 节点的 GLB 与 8192×8192 JPEG 可导入；扩展 ABI 2。
   - **端到端**：仓库外工程打包后（`player.exe` 8.9 MB，ZIP 11.6 MB，含 8.3 MB 中文字体），`player` 实际显示 JPEG、8K JPEG、OBJ、`.glb` 与中文招牌，两块显卡截图核对；OGG 循环录音 5.46 s 无断点；2 GiB 预算下先后创建释放共 3.2 GiB 贴图，内存稳定。
-  - **验证。** `build-c4` **66/66**；`build-vk` 串行 **97/97**（RTX 4070 SUPER + UHD 770，VVL + 同步校验 0 错误 0 警告），应用级测试另外只用 UHD 770 重跑通过；WSL GCC 12.2.0 `-Werror` 检查 181 个文件通过，`HANIYA_BASE_ONLY=ON` **15/15**；`PackV2.py --verify` 通过。
+  - **验证。** `build-c4` **66/66**；`build-vk` 串行 **97/97**（RTX 4070 SUPER + UHD 770，VVL + 同步校验 0 错误 0 警告），应用级测试另外只用 UHD 770 重跑通过；WSL GCC 12.2.0 `-Werror` 检查 181 个文件通过，`HANIYA_BASE_ONLY=ON` **15/15**；`PackV2.py --verify` 通过。GitHub CI run [51042144602](https://github.com/TodayYueC/HaniyaEngine/actions/runs/51042144602)（`eeffeb3`）12 个作业全部通过，llvmpipe 上 `vulkan` **97/97**、`dual` **90/90**；此前两轮失败分别是测试函数名与 glibc 冲突，以及虚拟桌面缺少窗口管理器导致全屏断言失败，后者在 CI 中启动窗口管理器解决，断言未改。
   - **性能（`RenderTrial`，`d22763e` → 本波，每场景 3 轮交替取中位数，ms）**：
 
     | 场景 | RTX CPU | RTX GPU | UHD CPU | UHD GPU |
