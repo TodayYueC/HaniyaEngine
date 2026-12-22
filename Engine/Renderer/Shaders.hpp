@@ -178,29 +178,48 @@ float3 lightRadiance(LightData l, float3 position, out float3 direction) {
     return l.color.rgb * fade;
 }
 
-// Fraction of the shadow light reaching a point: 3 x 3 PCF in the first cascade that holds it,
-// sampled a texel along the normal to avoid acne. 1 outside every cascade.
+// Fraction of light reaching atlas texel position `at` of one cascade: a box three texels wide,
+// weighted by the part of each texel it covers, so the result moves smoothly with the position.
+float cascadeLight(float2 at, float depth) {
+    float2 corner = at - 0.5;
+    int2 base = int2(floor(corner));
+    float2 part = corner - float2(base);
+    float lit = 0.0;
+    // The atlas descriptor is constant across the draw. Only texel coordinates vary.
+    [unroll] for (int dy = -1; dy <= 2; ++dy)
+        [unroll] for (int dx = -1; dx <= 2; ++dx) {
+            float wx = dx == -1 ? 1.0 - part.x : dx == 2 ? part.x : 1.0;
+            float wy = dy == -1 ? 1.0 - part.y : dy == 2 ? part.y : 1.0;
+            float stored = textures[pc.shadowMap].Load(int3(base + int2(dx, dy), 0)).r;
+            lit += depth <= stored + 1e-4 ? wx * wy : 0.0;
+        }
+    return lit / 9.0;
+}
+
+// Fraction of the shadow light reaching a point, from the first cascade that holds it, sampled a
+// texel along the normal to avoid acne. The outer tenth of a cascade blends into the next one, and
+// of the last into full light: 1 outside every cascade.
 float shadowFactor(FrameHeader header, float3 position, float3 normal) {
     if (pc.hasShadowMap == 0)
         return 1.0;
+    float size = float(header.shadowSize);
+    float limit = 1.0 - max(0.03, 6.0 / size);  // keeps the filter inside its part of the atlas
+    float lit = 0.0, left = 1.0;
     for (uint c = 0; c < header.cascades; ++c) {
         CascadeData cd = buffers[pc.frame].Load<CascadeData>(48 + c * 80);
         float4 p = float4(position + normal * cd.info.x * 1.5, 1.0);
         float3 clip = float3(dot(cd.row0, p), dot(cd.row1, p), dot(cd.row2, p));
-        if (abs(clip.x) > 0.97 || abs(clip.y) > 0.97 || clip.z < 0.0 || clip.z > 1.0)
+        float edge = max(abs(clip.x), abs(clip.y));
+        if (edge > limit || clip.z < 0.0 || clip.z > 1.0)
             continue;
-        float size = float(header.shadowSize);
-        int2 base = int2(floor(float2((clip.x * 0.5 + 0.5 + float(c)) * size, (0.5 - clip.y * 0.5) * size)));
-        float lit = 0.0;
-        // The atlas descriptor is constant across the draw. Only texel coordinates vary.
-        [unroll] for (int dy = -1; dy <= 1; ++dy)
-            [unroll] for (int dx = -1; dx <= 1; ++dx) {
-                float stored = textures[pc.shadowMap].Load(int3(base + int2(dx, dy), 0)).r;
-                lit += clip.z <= stored + 1e-4 ? 1.0 : 0.0;
-            }
-        return lit / 9.0;
+        float2 at = float2((clip.x * 0.5 + 0.5 + float(c)) * size, (0.5 - clip.y * 0.5) * size);
+        float share = left * saturate((limit - edge) * 10.0);
+        lit += share * cascadeLight(at, clip.z);
+        left -= share;
+        if (left < 0.004)
+            break;
     }
-    return 1.0;
+    return lit + left;
 }
 
 // Metallic-roughness BRDF: Lambert diffuse and GGX specular with Smith visibility and Schlick
