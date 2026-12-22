@@ -310,36 +310,36 @@ Result<std::string> AtmosphereState::addPostPasses(PassGraph& graph, Materials::
     return std::string("tonemap");
 }
 
+Status AtmosphereState::drawCopy(gpu::CommandList& list, Materials::Impl& materials, gpu::TextureHandle source,
+                                 gpu::Format format, bool withDepth, bool encode, Stats& stats) {
+    HANIYA_TRY(pipe, getPipe(tonemapPipes, materials, "tonemapFrag", format, withDepth));
+    HANIYA_TRY(slot, device->bindless(source));
+    list.setPipeline(pipe);
+    AtmPush pc{};
+    pc.v0[0] = 1.0f;
+    pc.u[0] = slot;
+    pc.u[1] = noTexture;
+    pc.u[2] = noTexture;
+    pc.u[4] = static_cast<std::uint32_t>(ToneMap::None);
+    pc.u[5] = encode ? 1u : 0u;
+    list.pushConstants(std::as_bytes(std::span(&pc, 1)));
+    list.draw(3);
+    ++stats.drawCalls;
+    ++stats.inputTriangles;
+    return {};
+}
+
 Status AtmosphereState::addBlitPass(PassGraph& graph, Materials::Impl& materials,
-                                    std::uint32_t width, std::uint32_t height,
                                     GraphTexture srcColor, GraphTexture dstImage, gpu::Format dstFormat,
-                                    bool encodeDst, std::uint32_t linearSamplerSlot,
-                                    const std::vector<std::string>& afterPasses, Stats& stats) {
+                                    bool encodeDst, const std::vector<std::string>& afterPasses, Stats& stats) {
     PassNode bl;
     bl.name = "present";
     bl.textures = {{srcColor, GraphAccess::Sampled}, {dstImage, GraphAccess::ColorWrite}};
     bl.after = afterPasses;
-    bl.run = [this, &graph, &materials, srcColor, dstImage, dstFormat, encodeDst, width, height,
-              linearSamplerSlot, &stats](gpu::CommandList& l) -> Status {
-        HANIYA_TRY(pipe, getPipe(tonemapPipes, materials, "tonemapFrag", dstFormat, false));
-        HANIYA_TRY(srcSlot, device->bindless(graph.texture(srcColor)));
+    bl.run = [this, &graph, &materials, srcColor, dstImage, dstFormat, encodeDst, &stats](gpu::CommandList& l) -> Status {
         l.beginPass({{{graph.texture(dstImage), std::nullopt}}, std::nullopt});
-        l.setPipeline(pipe);
-        AtmPush pc{};
-        pc.v0[0] = 1.0f;
-        pc.v1[0] = 1.0f / static_cast<float>(width);
-        pc.v1[1] = 1.0f / static_cast<float>(height);
-        pc.u[0] = srcSlot;
-        pc.u[1] = noTexture;
-        pc.u[2] = noTexture;
-        pc.u[3] = linearSamplerSlot;
-        pc.u[4] = static_cast<std::uint32_t>(ToneMap::None);
-        pc.u[5] = encodeDst ? 1u : 0u;
-        l.pushConstants(std::as_bytes(std::span(&pc, 1)));
-        l.draw(3);
+        if (auto e = drawCopy(l, materials, graph.texture(srcColor), dstFormat, false, encodeDst, stats)) return e;
         l.endPass();
-        ++stats.drawCalls;
-        ++stats.inputTriangles;
         return {};
     };
     graph.addPass(std::move(bl));

@@ -165,8 +165,8 @@ Status PipelineGraphBuilder::addEffects(const gpu::TextureDesc& sceneDesc, bool 
 
 Status PipelineGraphBuilder::addPost(bool hasAfterPost) {
     auto present = [&](bool encode) -> Status {
-        if (auto e = impl.atm->addBlitPass(graph, *impl.materials, width, height, currentColor, finalImage,
-                                           ctx.targetDesc.format, encode, ctx.linearSamplerSlot, barrierAfter, ctx.stats))
+        if (auto e = impl.atm->addBlitPass(graph, *impl.materials, currentColor, finalImage, ctx.targetDesc.format,
+                                           encode, barrierAfter, ctx.stats))
             return e;
         currentColor = finalImage;
         currentColorFmt = ctx.targetDesc.format;

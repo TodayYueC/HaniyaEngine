@@ -9,6 +9,22 @@ namespace {
 bool readsTarget(const RenderPassDesc& p, std::string_view target) {
     return std::any_of(p.textures.begin(), p.textures.end(), [&](const auto& t) { return t.second.target == target; });
 }
+
+bool mayDiscard(const gpu::CompiledEntry& fragment) {
+    constexpr std::uint32_t header = 5, kill = 252, terminateInvocation = 4416, demoteToHelper = 5380;
+    const auto& code = fragment.spirv;
+    for (std::size_t i = header; i < code.size(); i += code[i] >> 16)
+        if (const auto op = code[i] & 0xffffu; op == kill || op == terminateInvocation || op == demoteToHelper) return true;
+    return false;
+}
+
+// Whether the pass is sure to replace every pixel of its target.
+bool replacesTarget(const RenderPassDesc& p, const Materials::Impl::Entry& entry, bool isRaw, bool isEffect) {
+    const auto& d = p.draw;
+    const bool wholeTriangle = isEffect || (!d.indirectBuffer && d.vertices >= 3 && d.instances && !d.firstVertex);
+    return !isRaw && wholeTriangle && p.blend == render::BlendMode::Opaque && p.cull == render::CullMode::None &&
+           !(p.attachSceneDepth && p.depthTest) && !mayDiscard(*entry.shader.find(isEffect ? "effectFragment" : "passFrag"));
+}
 }  // namespace
 
 bool readsSceneColor(const RenderPassDesc& p) { return readsTarget(p, "sceneColor"); }
@@ -109,7 +125,8 @@ Status PipelineGraphBuilder::sceneViewNode(std::size_t passIndex, PassNode& node
 Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& node) {
     const GraphTexture inColor = currentColor;
     HANIYA_TRY(out, outputOf(p));
-    if (targetsSceneColor(p) && (readsSceneColor(p) || isLegacyEffect(p))) {
+    const bool pingPong = targetsSceneColor(p) && (readsSceneColor(p) || isLegacyEffect(p));
+    if (pingPong) {
         out.texture = graph.createTexture(p.name + ".color",
             {width, height, currentColorFmt, gpu::RenderTarget | gpu::Sampled, "pass pingpong"});
         currentColor = out.texture;
@@ -118,22 +135,29 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
     bool isRaw = false, isEffect = false;
     HANIYA_TRY(pipe, impl.customPasses->graphicsPipeline(*impl.materials, p, out.format, p.attachSceneDepth, isRaw, isEffect));
     const Materials::Impl::Entry* entry = isEffect ? &impl.materials->effects.at(p.shader) : &impl.materials->entries.at(p.shader);
+    // The new texture stands for the scene, so it needs the old picture wherever this pass leaves it.
+    const bool keepScene = pingPong && !p.clearColor && !replacesTarget(p, *entry, isRaw, isEffect);
     HANIYA_TRY(packed, packPassBindings(impl, graph, ctx.frame, opt, p, entry, namedTargets, inColor, depthImage, isEffect));
     node.textures = std::move(packed.texAccesses);
     node.buffers = std::move(packed.bufAccesses);
     if (isEffect) node.textures.push_back({inColor, GraphAccess::Sampled});
     node.textures.push_back({out.texture, GraphAccess::ColorWrite});
     if (p.attachSceneDepth) node.textures.push_back({depthImage, GraphAccess::DepthWrite});
-    node.run = [this, &p, entry, pipe, inColor, out, isRaw, isEffect, indirect = packed.indirectBuf](gpu::CommandList& l) -> Status {
+    node.run = [this, &p, entry, pipe, inColor, out, isRaw, isEffect, keepScene, indirect = packed.indirectBuf](gpu::CommandList& l) -> Status {
         std::optional<std::array<float, 4>> clear;
         if (p.clearColor) clear = {p.clearColor->r, p.clearColor->g, p.clearColor->b, p.clearColor->a};
         else if (graph.undefined(out.texture)) clear = {0, 0, 0, 0};
         std::optional<gpu::DepthAttachment> depth;
         if (p.attachSceneDepth) depth = gpu::DepthAttachment{graph.texture(depthImage), std::nullopt};
+        const auto begin = [&]() -> Status {
+            l.beginPass({{{graph.texture(out.texture), clear}}, depth});
+            if (!keepScene) return {};
+            return impl.atm->drawCopy(l, *impl.materials, graph.texture(inColor), out.format, p.attachSceneDepth, false, ctx.stats);
+        };
         const float texelX = 1.0f / static_cast<float>(out.width), texelY = 1.0f / static_cast<float>(out.height);
         if (isEffect) {
             HANIYA_TRY(image, impl.device->bindless(graph.texture(inColor)));
-            l.beginPass({{{graph.texture(out.texture), clear}}, depth});
+            if (auto e = begin()) return e;
             l.setPipeline(pipe);
             const EffectConstants ec{image, ctx.linearSamplerSlot, 0, 0, {texelX, texelY}, {}};
             l.pushConstants(std::as_bytes(std::span(&ec, 1)));
@@ -143,7 +167,7 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
             return {};
         }
         HANIYA_TRY(slots, uploadRuntimeBindings(impl, graph, ctx.frame, l, opt, p, *entry, namedTargets, inColor, depthImage, isRaw));
-        l.beginPass({{{graph.texture(out.texture), clear}}, depth});
+        if (auto e = begin()) return e;
         l.setPipeline(pipe);
         if (isRaw) {
             Constants c{};

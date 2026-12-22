@@ -219,13 +219,81 @@ void sceneViewBlendOrder(Device& device, rr::Materials& materials) {
     CHECK(back[1] > back[0] + 60);
 }
 
+// Draws the scene's red pane, then a pass that samples the scene and writes it back.
+struct Sampled : Stage {
+    Device& device;
+    rr::Stats stats;
+    Sampled(Device& d, rr::Materials& materials) : Stage(d, materials), device(d) {
+        camera();
+        place({0, 0, 0}, material(flat({.5f, 0, 0, 1})));
+    }
+    std::vector<std::uint8_t> draw(rr::RenderPassDesc pass) {
+        pass.textures["scene"] = {"sceneColor", {}, {}, {}};
+        rr::Options options;
+        options.pipeline.passes = {pass};
+        return renderImg(device, renderer, cache, world, resources, 16, 16, options, ++number, &stats);
+    }
+};
+constexpr rr::PassSlot sceneSlots[] = {rr::PassSlot::AfterOpaque, rr::PassSlot::BeforePost, rr::PassSlot::AfterPost};
+
+// The scene stays where such a pass does not draw.
+void uncoveredSceneIsKept(Device& device, rr::Materials& materials) {
+    rr::ShaderSource raw;
+    raw.name = "pc_corner";
+    raw.mode = rr::ShaderMode::Raw;
+    raw.textures = {"scene"};
+    raw.code = R"(
+struct POut { float4 pos : SV_Position; };
+[shader("vertex")]
+POut vsMain(uint id : SV_VertexID) {
+    float2 corners[3] = {float2(-1.0, -1.0), float2(-0.25, -1.0), float2(-1.0, -0.25)};
+    POut o;
+    o.pos = float4(corners[id], 0.0, 1.0);
+    return o;
+}
+[shader("fragment")]
+float4 fsMain(POut i) : SV_Target {
+    bindMaterial(0u);
+    return float4(0.0, sample_scene(float2(0.5, 0.5)).r, 0.0, 1.0);
+}
+)";
+    ok(materials.compile(raw));
+    Sampled scene(device, materials);
+    for (const auto slot : sceneSlots) {
+        const auto image = scene.draw(fullscreen("corner", "pc_corner", slot));
+        CHECK(near(pixel(image, 16, 8, 8), {186, 0, 0, 255}) && near(pixel(image, 16, 1, 14), {0, 186, 0, 255}));
+    }
+}
+
+void discardedSceneIsKept(Device& device, rr::Materials& materials) {
+    compile(materials, "pc_hole", "float4 effect(float2 uv) { if (uv.x > 0.25) discard; return float4(0, source(uv).r, 0, 1); }\n");
+    Sampled scene(device, materials);
+    const auto image = scene.draw(fullscreen("hole", "pc_hole", rr::PassSlot::BeforePost));
+    CHECK(near(pixel(image, 16, 8, 8), {186, 0, 0, 255}) && near(pixel(image, 16, 1, 8), {0, 186, 0, 255}));
+}
+
+// Blending lands on the scene. A pass that replaces every pixel pays for no copy.
+void blendedSceneIsKept(Device& device, rr::Materials& materials) {
+    compile(materials, "pc_green", "float4 effect(float2 uv) { return float4(0, source(uv).r * 0.5, 0, 1); }\n");
+    Sampled scene(device, materials);
+    for (const auto slot : sceneSlots) {
+        auto pass = fullscreen("green", "pc_green", slot);
+        CHECK(near(pixel(scene.draw(pass), 16, 8, 8), {0, 136, 0, 255}));
+        const auto draws = scene.stats.drawCalls;
+        pass.blend = r::BlendMode::Additive;
+        CHECK(near(pixel(scene.draw(pass), 16, 8, 8), {186, 136, 0, 255}));
+        CHECK(scene.stats.drawCalls == draws + 1);
+    }
+}
+
 }  // namespace
 
 void runPassContractTests(Device& device, rr::Materials& materials) {
     const std::pair<const char*, void (*)(Device&, rr::Materials&)> tests[] = {
         {"linear scene colour", linearSceneColour}, {"LDR keeps darks", ldrKeepsDarks},
         {"targets start empty", targetsStartEmpty}, {"scene view lighting", sceneViewLighting},
-        {"scene view blend order", sceneViewBlendOrder}};
+        {"scene view blend order", sceneViewBlendOrder}, {"uncovered scene is kept", uncoveredSceneIsKept},
+        {"discarded scene is kept", discardedSceneIsKept}, {"blended scene is kept", blendedSceneIsKept}};
     std::string failed;
     for (const auto& [name, test] : tests)
         try {
