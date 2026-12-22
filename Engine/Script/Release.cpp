@@ -63,13 +63,15 @@ void Host::Impl::sweepResources() {
                 for (std::size_t i = 0; i < instance.materials.size(); ++i) marker.use(instance.materials[i]);
             });
         if (atmosphere) marker.use(atmosphere->lut.texture);
-        for (const auto& pass : pipeline.passes) {
+        const auto usePass = [&](const RenderPassDesc& pass) {
             marker.use(pass.outputTexture);
             marker.use(pass.draw.indirectBuffer);
             for (const auto& [name, texture] : pass.textures) marker.use(texture.texture);
             for (const auto& [name, texture] : pass.storageTextures) marker.use(texture.texture);
             for (const auto& [name, buffer] : pass.buffers) marker.use(buffer.buffer);
-        }
+        };
+        for (const auto& pass : pipeline.passes) usePass(pass);
+        for (const auto& job : textureJobs) usePass(job.pass);
     });
 }
 

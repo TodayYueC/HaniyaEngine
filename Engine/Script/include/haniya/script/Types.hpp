@@ -172,7 +172,7 @@ struct TextStyle {
     std::uint8_t align = 0;  // 0 Left, 1 Center, 2 Right
     float lineHeight = 1.25f;
     float maxWidth = 0.0f;
-    std::uint32_t font = 0;
+    std::string font;  // Name in the project's fonts; empty means "default".
 };
 
 struct TextMetrics {
@@ -182,6 +182,13 @@ struct TextMetrics {
     std::size_t missing{};
 };
 
+// Text as curves for drawing into textures. Commands are 0 move x y, 1 line x y, 2 quadratic
+// (4 numbers), 3 cubic (6 numbers) and 4 close, with y up and the first baseline at 0.
+struct TextOutline {
+    std::vector<double> commands;
+    TextMetrics metrics;
+};
+
 struct LabelDesc {
     std::string text;
     float size = 16.0f;
@@ -189,7 +196,7 @@ struct LabelDesc {
     float lineHeight = 1.25f;
     float maxWidth = 0.0f;
     render::Color color{};
-    std::uint32_t font = 0;
+    std::string font;
     std::uint32_t layers = 1;
     bool pickable = true;
 };
@@ -275,12 +282,21 @@ struct ShaderCompileRequest {
     std::vector<std::string> storageTextures;
 };
 
+// A shader drawn once into a texture that then holds ordinary pixels, like any other asset.
+struct TextureJob {
+    render::TextureHandle texture;
+    render::TextureData data;  // Size, format and sampling; the pixels are still to come.
+    RenderPassDesc pass;       // Shader and its inputs.
+    std::string location;      // Call site.
+};
+
 struct Services {
     render::Resources* resources = nullptr;
     std::function<Result<render::ModelData>(std::string_view path)> importModel;
     std::function<Status(content::Registry&)> registerOperators;
     content::FileReader readFile;
     std::function<Result<TextMetrics>(std::string_view text, const TextStyle& style)> measureText;
+    std::function<Result<TextOutline>(std::string_view text, const TextStyle& style)> textOutline;
     std::function<Status(world::StepContext& ctx, world::Target target, const LabelDesc& desc)> setLabel;
     std::function<Status(const SoundPlay& sound)> playSound;
     std::function<Status(const SoundControl& control)> controlSound;
@@ -289,6 +305,7 @@ struct Services {
     std::function<Status(const ShaderCompileRequest& req)> compileShader;
     std::function<Status(const std::optional<AtmosphereDesc>& desc)> setAtmosphere;
     std::function<Status(const RenderPipelineDesc& desc)> setRenderPipeline;
+    bool renderTextures = false;  // Whether someone carries out Host::drainTextureJobs().
     std::vector<NativeFunction> nativeFunctions;
     std::vector<world::Binding> extraBindings;
 };

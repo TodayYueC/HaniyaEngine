@@ -18,6 +18,7 @@ using Value = std::variant<ImageAsset, ModelAsset, ContourSet>;
 using Params = std::map<std::string, double>;
 using Options = std::map<std::string, std::string>;
 using Arrays = std::map<std::string, std::vector<double>>;
+using Blobs = std::map<std::string, std::vector<std::uint8_t>>;  // Raw little-endian bytes.
 using FileReader = std::function<Result<std::vector<std::uint8_t>>(std::string_view)>;
 
 std::string_view valueKind(const Value&) noexcept;
@@ -28,8 +29,12 @@ struct ParamMeta {
     std::string description;
     std::optional<double> min, max;
     bool integer = false;
+    bool boolean = false;  // 0 or 1; TypeScript also accepts true and false.
     std::vector<std::string> choices;
 };
+
+// How a TypedArray is stored in Blobs, whatever element type the script used.
+enum class Element : std::uint8_t { Float32, Uint32, Bytes };
 
 struct Node {
     std::string key, op;
@@ -44,6 +49,7 @@ struct Node {
     std::vector<std::string> declaredFiles;
     std::vector<std::string> memberPath;
     bool internal = false;
+    Blobs blobs;
 };
 
 struct Request {
@@ -57,9 +63,12 @@ struct Request {
     const Options* options{};
     const Arrays* arrays{};
     const std::function<Result<std::vector<std::uint8_t>>(std::string_view)>* readFileFn{};
+    const Blobs* blobs{};
+    ByteLimit limit{};  // For what the operator is about to allocate.
 
     std::string_view option(std::string_view name, std::string_view fallback = {}) const;
     std::span<const double> array(std::string_view name) const;
+    const std::vector<std::uint8_t>* blob(std::string_view name) const;  // Null when not given.
     Result<std::vector<std::uint8_t>> readFile(std::string_view path) const;
     Error readClock(std::string_view what = "wall clock") const;
     Error readRuntimeState(std::string_view what = "runtime state") const;
@@ -80,6 +89,7 @@ struct Operator {
     std::map<std::string, ParamMeta> paramMeta;
     std::string category, summary, example, owner;
     bool optionalContours = false;
+    std::map<std::string, Element> blobs;  // Parameters that also take TypedArrays.
 };
 
 class Registry {
@@ -87,6 +97,9 @@ public:
     [[nodiscard]] Status add(std::string name, Operator op);
     const auto& operators() const { return ops_; }
     static Registry standard();
+    // True for built-in and extension operators that make one mesh from parameters alone; those
+    // are also available to scripts as geometry.*.
+    static bool immediate(const Operator&);
 private:
     std::map<std::string, Operator> ops_;
 };
@@ -104,11 +117,12 @@ struct Product {
 };
 
 // One namespace per module or author object. Failed updates retain the last
-// complete set. Shared results are immutable and can outlive the graph.
+// complete set. Shared results are immutable and can outlive the graph. The limit
+// bounds the memory of all products together.
 class Graph {
 public:
-    explicit Graph(std::string scope, std::size_t byteLimit = 64u << 20)
-        : scope_(std::move(scope)), limit_(byteLimit) {}
+    explicit Graph(std::string scope, ByteLimit limit = {std::size_t(1) << 30})
+        : scope_(std::move(scope)), limit_(limit) {}
     [[nodiscard]] Status update(const Registry&, std::span<const Node>, std::uint64_t sessionSeed = 0,
                                 base::Tick tick = {}, FileReader reader = {});
     const auto& products() const { return products_; }
@@ -117,7 +131,7 @@ public:
     std::size_t evaluatedByLifetime(Lifetime l) const noexcept { return evaluatedByLifetime_[std::size_t(l)]; }
 private:
     std::string scope_;
-    std::size_t limit_;
+    ByteLimit limit_;
     std::map<std::string, Product> products_;
     std::size_t evaluated_{};
     std::size_t cached_{};

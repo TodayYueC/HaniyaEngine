@@ -152,6 +152,71 @@ void failures() {
     CHECK(f.library->fallbacks(f.sans, {f.sans}).has_value());
     CHECK(codeOf(t::Library::create(16)) == t::ErrorCode::OutOfRange);
 }
+
+// Games used to stop at a 1,024 pixel atlas; 400 different characters need more.
+void growth() {
+    Fonts f;
+    f.library = value(t::Library::create(256, 8192));
+    f.sans = value(f.library->loadFile(HANIYA_FONT_SANS_SC));
+    const auto utf8 = [](std::uint32_t c) {
+        return std::string{char(0xe0 | (c >> 12)), char(0x80 | ((c >> 6) & 63)), char(0x80 | (c & 63))};
+    };
+    const auto early = value(f.library->layout(utf8(0x4e00), f.sans));
+    const auto width = f.library->atlas().width;
+    const auto patch = [&](const t::Layout& l) {
+        const auto view = f.library->atlas();
+        const auto& q = l.quads[0];
+        std::vector<std::uint8_t> out;
+        for (int y = 0; y < int(q.ah); ++y)
+            for (int x = 0; x < int(q.aw); ++x)
+                out.push_back(view.pixels[std::size_t(int(q.ay) + y) * view.width + std::size_t(int(q.ax) + x)]);
+        return out;
+    };
+    const auto before = patch(early);
+    std::string text;
+    for (std::uint32_t c = 0x4e00; c < 0x4e00 + 400; ++c) text += utf8(c);
+    const auto layout = value(f.library->layout(text, f.sans));
+    const auto view = f.library->atlas();
+    CHECK(width == 256 && view.width > 1024 && view.width == view.height && view.pixels.size() == std::size_t(view.width) * view.height);
+    std::cout << "atlas grew to " << view.width << " for " << f.library->glyphs() << " glyphs, " << layout.missing << " missing\n";
+    CHECK(layout.quads.size() == 400 && f.library->glyphs() + layout.missing >= 400);
+    CHECK(patch(early) == before && view.x0 == 0 && view.x1 == view.width);  // Kept in place, and all of it is new to a device.
+    // Without room to grow the error is still readable.
+    auto small = value(t::Library::create(256, 256));
+    const auto font = value(small->loadFile(HANIYA_FONT_SANS_SC));
+    CHECK(codeOf(small->layout(text, font)) == t::ErrorCode::Exhausted);
+}
+
+void outlines() {
+    Fonts f;
+    t::Style style;
+    style.size = 100;
+    style.align = t::Align::Center;
+    const auto text = std::string("Ag \xe4\xb8\x96\nx");
+    const auto shape = value(f.library->outline(text, f.sans, style));
+    const auto layout = value(f.library->layout(text, f.sans, style));
+    // Same metrics as the drawn text, and the curves stay within them.
+    CHECK(shape.lines == 2 && shape.missing == 0 && shape.left == layout.left && shape.right == layout.right && shape.top == layout.top);
+    const std::size_t counts[] = {2, 2, 4, 6, 0};
+    std::size_t moves = 0, closes = 0;
+    double low = 1e9, high = -1e9;
+    for (std::size_t i = 0; i < shape.commands.size();) {
+        const int op = int(shape.commands[i++]);
+        CHECK(op >= 0 && op <= 4);
+        moves += op == 0;
+        closes += op == 4;
+        for (std::size_t k = 1; k < counts[op]; k += 2) {
+            low = std::min(low, shape.commands[i + k]);
+            high = std::max(high, shape.commands[i + k]);
+        }
+        i += counts[op];
+    }
+    CHECK(moves == closes && moves >= 6 && high < shape.top + 1 && high > 70 && low < -100);
+    // The atlas is left alone: outlines have no size to run out of.
+    auto fresh = value(t::Library::create());
+    const auto font = value(fresh->loadFile(HANIYA_FONT_SANS));
+    CHECK(!value(fresh->outline("Big", font, style)).commands.empty() && fresh->glyphs() == 0);
+}
 }
 
 int main() try {
@@ -160,6 +225,8 @@ int main() try {
     wrappingAndAlignment();
     atlas();
     failures();
+    growth();
+    outlines();
     std::cout << "text passed\n";
     return 0;
 } catch (const std::exception& e) {

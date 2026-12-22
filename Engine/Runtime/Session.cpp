@@ -96,10 +96,12 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     script::Services services;
     services.resources = &session->resources_;
     services.measureText = session->callbacks_.measureText;
+    services.textOutline = session->callbacks_.textOutline;
     services.setLabel = session->callbacks_.setLabel;
     services.compileShader = session->callbacks_.compileShader;
     services.setAtmosphere = session->callbacks_.setAtmosphere;
     services.setRenderPipeline = session->callbacks_.setRenderPipeline;
+    services.renderTextures = bool(session->callbacks_.renderTexture);
     Session* raw = session.get();
     services.playSound = [raw](const script::SoundPlay& s) -> Status {
         raw->pendingSounds_.push_back({s.cue, {}, s.gain, s.pan, s.id, s.rate, s.loop, s.bus, s.priority, s.fadeIn, s.startAt});
@@ -181,6 +183,20 @@ Status Session::syncLabels() {
     return callbacks_.updateLabels(world_);
 }
 
+Status Session::renderTextures() {
+    for (auto& job : host_->drainTextureJobs()) {
+        if (!resources_.texture(job.texture)) continue;  // Released again in the same step.
+        auto pixels = callbacks_.renderTexture(job, resources_);
+        if (auto* err = std::get_if<Error>(&pixels))
+            return Error{err->code, job.location, "renderTexture: " + err->path + ": " + err->message};
+        job.data.pixels = std::get<std::vector<std::uint8_t>>(std::move(pixels));
+        auto tx = resources_.begin();
+        if (auto err = tx.replace(job.texture, std::move(job.data))) return err;
+        if (auto err = tx.commit()) return err;
+    }
+    return {};
+}
+
 Result<world::StepReport> Session::step() {
     if (recorder_) {
         std::string encoded = encodeInputState(host_->input());
@@ -194,6 +210,7 @@ Result<world::StepReport> Session::step() {
     auto rep = simulation_->step();
     if (auto* err = std::get_if<Error>(&rep)) return *err;
     if (auto err = syncLabels()) return *err;
+    if (auto err = renderTextures()) return *err;
     if (recorder_) recorder_->capture();
 
     auto streamReqs = simulation_->read<systems::AudioRequest>();
@@ -257,6 +274,10 @@ Result<world::ReplayReport> Session::verifyReplay(const world::Recording& record
     if (!callbacks.compileShader) callbacks.compileShader = [](const auto&) -> Status { return {}; };
     if (!callbacks.setAtmosphere) callbacks.setAtmosphere = [](const auto&) -> Status { return {}; };
     if (!callbacks.setRenderPipeline) callbacks.setRenderPipeline = [](const auto&) -> Status { return {}; };
+    if (!callbacks.renderTexture)
+        callbacks.renderTexture = [](const script::TextureJob& job, render::Resources&) -> Result<std::vector<std::uint8_t>> {
+            return std::vector<std::uint8_t>(std::size_t(job.data.width) * job.data.height * render::bytesPerTexel(job.data.format));
+        };
     callbacks.device = callbacks_.device;
     auto fresh = Session::open(manifest_.manifestPath, recording.seed, std::move(callbacks), budget_);
     if (auto* err = std::get_if<Error>(&fresh)) return *err;

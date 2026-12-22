@@ -285,38 +285,32 @@ Status parseSubmeshes(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) 
 
 }  // namespace
 
-JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    auto* tx = requireResourceTx(ctx, inst, "createMesh");
-    if (!tx) return JS_EXCEPTION;
-    if (argc < 1 || !JS_IsObject(argv[0]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "createMesh", "expected mesh descriptor"});
-    render::MeshData mesh;
-    JSValue iProp = JS_GetPropertyStr(ctx, argv[0], "indices");
+Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) {
+    JSValue iProp = JS_GetPropertyStr(ctx, obj, "indices");
     const bool okIdx = readIndexBuf(ctx, iProp, mesh.indices) && !mesh.indices.empty();
     JS_FreeValue(ctx, iProp);
-    if (!okIdx) return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.indices", "expected Uint32Array/Uint16Array/array"});
+    if (!okIdx) return Error{ErrorCode::InvalidValue, "mesh.indices", "expected Uint32Array/Uint16Array/array"};
 
-    JSValue layoutProp = JS_GetPropertyStr(ctx, argv[0], "layout");
+    JSValue layoutProp = JS_GetPropertyStr(ctx, obj, "layout");
     const bool hasLayout = !JS_IsUndefined(layoutProp);
     JS_FreeValue(ctx, layoutProp);
     if (hasLayout) {
-        if (auto e = parseCustomLayoutMesh(ctx, argv[0], mesh)) return throwError(ctx, *e);
+        if (auto e = parseCustomLayoutMesh(ctx, obj, mesh)) return e;
     } else {
         std::vector<float> pos, norm, uv, col;
-        JSValue pProp = JS_GetPropertyStr(ctx, argv[0], "positions");
+        JSValue pProp = JS_GetPropertyStr(ctx, obj, "positions");
         const bool okPos = readFloatBuf(ctx, pProp, pos) && !pos.empty() && (pos.size() % 3 == 0);
         JS_FreeValue(ctx, pProp);
-        if (!okPos) return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.positions", "expected Float32Array/array of length 3*N"});
+        if (!okPos) return Error{ErrorCode::InvalidValue, "mesh.positions", "expected Float32Array/array of length 3*N"};
         mesh.positions.resize(pos.size() / 3);
         for (std::size_t i = 0; i < mesh.positions.size(); ++i)
             mesh.positions[i] = {pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]};
 
-        JSValue nProp = JS_GetPropertyStr(ctx, argv[0], "normals");
+        JSValue nProp = JS_GetPropertyStr(ctx, obj, "normals");
         if (!JS_IsUndefined(nProp)) {
             if (!readFloatBuf(ctx, nProp, norm) || norm.size() != pos.size()) {
                 JS_FreeValue(ctx, nProp);
-                return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.normals", "expected 3*N floats"});
+                return Error{ErrorCode::InvalidValue, "mesh.normals", "expected 3*N floats"};
             }
             mesh.normals.resize(norm.size() / 3);
             for (std::size_t i = 0; i < mesh.normals.size(); ++i)
@@ -324,22 +318,22 @@ JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
         }
         JS_FreeValue(ctx, nProp);
 
-        JSValue uProp = JS_GetPropertyStr(ctx, argv[0], "uvs");
+        JSValue uProp = JS_GetPropertyStr(ctx, obj, "uvs");
         if (!JS_IsUndefined(uProp)) {
             if (!readFloatBuf(ctx, uProp, uv) || uv.size() != mesh.positions.size() * 2) {
                 JS_FreeValue(ctx, uProp);
-                return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.uvs", "expected 2*N floats"});
+                return Error{ErrorCode::InvalidValue, "mesh.uvs", "expected 2*N floats"};
             }
             mesh.uvs.resize(uv.size() / 2);
             for (std::size_t i = 0; i < mesh.uvs.size(); ++i) mesh.uvs[i] = {uv[i * 2], uv[i * 2 + 1]};
         }
         JS_FreeValue(ctx, uProp);
 
-        JSValue cProp = JS_GetPropertyStr(ctx, argv[0], "colors");
+        JSValue cProp = JS_GetPropertyStr(ctx, obj, "colors");
         if (!JS_IsUndefined(cProp)) {
             if (!readFloatBuf(ctx, cProp, col) || col.size() != mesh.positions.size() * 4) {
                 JS_FreeValue(ctx, cProp);
-                return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.colors", "expected 4*N floats"});
+                return Error{ErrorCode::InvalidValue, "mesh.colors", "expected 4*N floats"};
             }
             mesh.colors.resize(col.size() / 4);
             for (std::size_t i = 0; i < mesh.colors.size(); ++i)
@@ -347,12 +341,12 @@ JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
         }
         JS_FreeValue(ctx, cProp);
 
-        JSValue tProp = JS_GetPropertyStr(ctx, argv[0], "tangents");
+        JSValue tProp = JS_GetPropertyStr(ctx, obj, "tangents");
         if (!JS_IsUndefined(tProp)) {
             std::vector<float> tan;
             if (!readFloatBuf(ctx, tProp, tan) || tan.size() != mesh.positions.size() * 4) {
                 JS_FreeValue(ctx, tProp);
-                return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.tangents", "expected 4*N floats (x, y, z, handedness)"});
+                return Error{ErrorCode::InvalidValue, "mesh.tangents", "expected 4*N floats (x, y, z, handedness)"};
             }
             mesh.tangents.resize(tan.size() / 4);
             for (std::size_t i = 0; i < mesh.tangents.size(); ++i)
@@ -360,17 +354,28 @@ JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
         }
         JS_FreeValue(ctx, tProp);
 
-        JSValue attrsProp = JS_GetPropertyStr(ctx, argv[0], "attributes");
+        JSValue attrsProp = JS_GetPropertyStr(ctx, obj, "attributes");
         if (!JS_IsUndefined(attrsProp)) {
             auto e = packAttributesShorthand(ctx, attrsProp, mesh);
             JS_FreeValue(ctx, attrsProp);
-            if (e) return throwError(ctx, *e);
+            if (e) return e;
         } else {
             JS_FreeValue(ctx, attrsProp);
         }
     }
 
-    if (auto e = parseSubmeshes(ctx, argv[0], mesh)) return throwError(ctx, *e);
+    if (auto e = parseSubmeshes(ctx, obj, mesh)) return e;
+    return {};
+}
+
+JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    auto* tx = requireResourceTx(ctx, inst, "createMesh");
+    if (!tx) return JS_EXCEPTION;
+    if (argc < 1 || !JS_IsObject(argv[0]))
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "createMesh", "expected mesh descriptor"});
+    render::MeshData mesh;
+    if (auto e = parseMesh(ctx, argv[0], mesh)) return throwError(ctx, *e);
     std::string name;
     if (auto e = jsOptString(ctx, argv[0], "name", name, "mesh.name")) return throwError(ctx, *e);
     auto res = tx->mesh(std::move(mesh), std::move(name));

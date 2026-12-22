@@ -68,21 +68,17 @@ base::AssetId deriveAssetId(base::ObjectId owner, std::span<const std::string_vi
 }
 
 Status validate(const ContourSet& profile) {
-    std::size_t total = 0;
     const std::size_t minPoints = profile.closed ? 3 : 2;
     for (std::size_t r = 0; r < profile.rings.size(); ++r) {
         const auto& ring = profile.rings[r];
         if (ring.size() < minPoints)
             return Error{ErrorCode::InvalidValue, "rings[" + std::to_string(r) + "]",
                          profile.closed ? "closed contour needs at least 3 points" : "open contour needs at least 2 points"};
-        if (ring.size() > maxProfilePoints - total)
-            return Error{ErrorCode::OutOfRange, "rings", "profile exceeds point limit"};
-        total += ring.size();
         for (std::size_t i = 0; i < ring.size(); ++i) {
             const auto p = ring[i];
-            if (!std::isfinite(p.x) || !std::isfinite(p.y) || std::abs(p.x) > 1e6f || std::abs(p.y) > 1e6f)
+            if (!std::isfinite(p.x) || !std::isfinite(p.y))
                 return Error{ErrorCode::InvalidValue, "rings[" + std::to_string(r) + "][" + std::to_string(i) + "]",
-                             "coordinates must be finite and within +/-1000000"};
+                             "coordinates must be finite"};
         }
     }
     return {};
@@ -98,6 +94,12 @@ std::span<const double> Request::array(std::string_view name) const {
     if (!arrays) return {};
     const auto it = arrays->find(std::string(name));
     return it == arrays->end() ? std::span<const double>{} : std::span<const double>(it->second);
+}
+
+const std::vector<std::uint8_t>* Request::blob(std::string_view name) const {
+    if (!blobs) return nullptr;
+    const auto it = blobs->find(std::string(name));
+    return it == blobs->end() ? nullptr : &it->second;
 }
 
 Result<std::vector<std::uint8_t>> Request::readFile(std::string_view path) const {
@@ -143,8 +145,7 @@ Status Product::publish(std::string key, Output& output) const {
 
 Status Graph::update(const Registry& registry, std::span<const Node> nodes, std::uint64_t sessionSeed,
                      base::Tick tick, FileReader reader) {
-    if (scope_.empty() || nodes.size() > 4096)
-        return Error{ErrorCode::InvalidValue, scope_, "expected scope and at most 4096 nodes"};
+    if (scope_.empty()) return Error{ErrorCode::InvalidValue, scope_, "expected scope"};
     std::map<std::string, const Node*> declarations;
     for (const auto& n : nodes) {
         if (n.key.empty() || n.key.size() > 256 || n.key.find('\0') != std::string::npos)
@@ -158,22 +159,15 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
     for (const auto& [k, product] : products_)
         byRecipe.try_emplace(product.recipe, product.value, product.fingerprint);
 
+    const auto whereIs = [&](const Node& node) {
+        return node.location.empty() ? scope_ + "/" + node.key : node.location + " " + node.key;
+    };
     std::map<std::string, Product> next;
     std::set<const Value*> accounted;
     std::size_t cost = 0, evaluated = 0, cached = 0;
     std::array<std::size_t, 3> byLifetime{};
-    std::vector<std::string> stack;
-
-    auto visit = [&](auto& self, const Node& node) -> Status {
-        if (next.contains(node.key)) return {};
-        const auto where = node.location.empty() ? scope_ + "/" + node.key : node.location + " " + node.key;
-        if (std::find(stack.begin(), stack.end(), node.key) != stack.end()) {
-            std::string cycle;
-            for (const auto& name : stack) cycle += name + " -> ";
-            return Error{ErrorCode::Cycle, where, cycle + node.key};
-        }
-        if (stack.size() >= 128) return Error{ErrorCode::OutOfRange, where, "content graph depth exceeds 128"};
-        stack.push_back(node.key);
+    const auto evaluate = [&](const Node& node) -> Status {
+        const auto where = whereIs(node);
         const auto found = registry.operators().find(node.op);
         if (found == registry.operators().end())
             return Error{ErrorCode::InvalidValue, where, "unknown operator " + node.op};
@@ -219,6 +213,12 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             arrays[name] = values;
         }
 
+        for (const auto& [name, data] : node.blobs) {
+            (void)data;
+            if (!op.blobs.contains(name))
+                return Error{ErrorCode::InvalidValue, where, "parameter " + name + " does not take a TypedArray"};
+        }
+
         // Declared file inputs are validated, read, and hashed into the recipe before evaluation.
         std::map<std::string, std::vector<std::uint8_t>, std::less<>> declaredBytes;
         for (const auto& path : node.declaredFiles) {
@@ -245,6 +245,10 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             hash.text("arr:" + name).u64(values.size());
             for (double v : values) hash.f64(v);
         }
+        for (const auto& [name, bytes] : node.blobs) {
+            hash.text("blob:" + name).u64(bytes.size());
+            if (!bytes.empty()) hash.text({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+        }
         for (const auto& [path, bytes] : declaredBytes) {
             hash.text("file:" + path).u64(bytes.size());
             if (!bytes.empty()) hash.text({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
@@ -257,11 +261,6 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         inputs.reserve(node.inputs.size());
         for (std::size_t idx = 0; idx < node.inputs.size(); ++idx) {
             const auto& depKey = node.inputs[idx];
-            auto input = declarations.find(depKey);
-            if (input == declarations.end()) return Error{ErrorCode::Undeclared, where, "missing input " + depKey};
-            if (input->second->lifetime > node.lifetime)
-                return Error{ErrorCode::Undeclared, where, "input " + depKey + " requires a later lifetime"};
-            if (auto error = self(self, *input->second)) return error;
             const auto& product = next.at(depKey);
             if (idx < op.inputKinds.size() && !op.inputKinds[idx].empty() && op.inputKinds[idx] != "any" &&
                 product.kind() != op.inputKinds[idx])
@@ -297,7 +296,7 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
                     return it->second;
                 };
             Request req{params, inputs, seed, dynamic ? std::optional{tick} : std::nullopt, node.rings,
-                        node.key, node.lifetime, &options, &arrays, &auditedRead};
+                        node.key, node.lifetime, &options, &arrays, &auditedRead, &node.blobs, {limit_.bytes - cost, limit_.setting}};
             auto result = op.evaluate(req);
             if (auto* error = std::get_if<Error>(&result))
                 return Error{error->code, error->path.empty() ? where : where + "/" + error->path, error->message};
@@ -315,16 +314,49 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         }
         if (accounted.insert(value.get()).second) {
             const auto bytes = std::visit([](const auto& a) { return bytesUsed(a); }, *value);
-            if (bytes > limit_ - cost) return Error{ErrorCode::OutOfRange, where, "content byte limit exceeded"};
+            if (auto error = limit_.check(where, double(cost) + double(bytes))) return error;
             cost += bytes;
         }
         next.emplace(node.key, Product{identity(scope_, node.key), recipe, fingerprint, node.lifetime,
                                        node.location, std::move(value), node.memberPath, node.internal});
-        stack.pop_back();
         return {};
     };
-    for (const auto& [key, node] : declarations)
-        if (auto error = visit(visit, *node)) return error;
+
+    // Inputs first. An explicit stack lets chains be as long as memory allows.
+    struct Visit {
+        const Node* node;
+        std::size_t input = 0;
+    };
+    std::set<std::string_view> open;
+    std::vector<Visit> stack;
+    for (const auto& [key, root] : declarations) {
+        if (next.contains(key)) continue;
+        stack.push_back({root});
+        open.insert(root->key);
+        while (!stack.empty()) {
+            const auto& node = *stack.back().node;
+            if (stack.back().input == node.inputs.size()) {
+                if (auto error = evaluate(node)) return error;
+                open.erase(node.key);
+                stack.pop_back();
+                continue;
+            }
+            const auto& name = node.inputs[stack.back().input++];
+            const auto input = declarations.find(name);
+            if (input == declarations.end())
+                return Error{ErrorCode::Undeclared, whereIs(node), "missing input " + name};
+            if (input->second->lifetime > node.lifetime)
+                return Error{ErrorCode::Undeclared, whereIs(node), "input " + name + " requires a later lifetime"};
+            if (next.contains(name)) continue;
+            if (!open.insert(input->second->key).second) {
+                std::string cycle;
+                auto from = std::find_if(stack.begin(), stack.end(), [&](const Visit& v) { return v.node->key == name; });
+                for (; from != stack.end(); ++from) cycle += from->node->key + " -> ";
+                return Error{ErrorCode::Cycle, whereIs(node), cycle + name};
+            }
+            stack.push_back({input->second});
+        }
+    }
     products_.swap(next);
     evaluated_ = evaluated;
     cached_ = cached;

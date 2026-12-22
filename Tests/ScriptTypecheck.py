@@ -132,12 +132,46 @@ def main():
         )
         assert reads.returncode == 0, f"M2-G TS failed:\n{reads.stdout}\n{reads.stderr}"
 
+        # 1c. M2-D: math, random numbers, curves, drawn textures, geometry and shader-made textures.
+        library = run_case(
+            'import { defineSystem, defineAsset, gen, geometry, Scalar, Vec2, Vec3, Vec4, Quat, Mat4, Ray, Box3, SeededRng, Curve, CanvasTexture, DataTexture, Transform,\n'
+            '  type Mesh, type RayHit, type TextureHandle, type TransformState } from "@haniya/engine";\n'
+            'const p: Vec3 = Vec3.add([1, 2, 3], Vec3.of(1)); const q: Quat = Quat.fromEuler(0, Scalar.radians(90), 0); const v2: Vec2 = Vec2.normalize([3, 4]); const v4: Vec4 = Vec4.scale(q, 2);\n'
+            'const m: Mat4 = Mat4.compose(p, q); const t: TransformState = Mat4.decompose(m); const inv: Mat4 | null = Mat4.invert(m);\n'
+            'const rng = new SeededRng("level"); const pick: string = rng.pick(["a", "b"]); const save: Vec4 = rng.state; rng.state = save;\n'
+            'const line: Vec3[] = Curve.catmullRom<Vec3>([[0, 0, 0], [1, 0, 0]], { segments: 4 });\n'
+            'const sign = new CanvasTexture(256, 64); sign.fillStyle = sign.createLinearGradient(0, 0, 1, 1).addColorStop(0, "#fff"); sign.lineJoin = "round";\n'
+            'sign.roundRect(0, 0, 8, 8, [1, 2, 3, 4]); sign.fill("evenodd"); sign.fillText(pick, 0, 0, { maxWidth: 10 }); const w: number = sign.measureText("x").width;\n'
+            'const data = new DataTexture({ width: 2, height: 2, format: "rgba16f" }).fill((x, y) => [x, y, v2[0], w]);\n'
+            'const body: Mesh = geometry.merge([geometry.sphere({ radius: 2 }), geometry.extrude({ rings: [[[0, 0], [1, 0], [1, 1]]], depth: 1 })]);\n'
+            'const hit: RayHit | null = geometry.raycast(body, Ray.of([0, 0, 9], [0, 0, -1]), { maxDistance: 20 }); const size: Vec3 = Box3.size(Box3.fromPoints(body.positions));\n'
+            'defineAsset("sign", gen.paint(gen.mesh(body), gen.image(sign)));\n'
+            'defineSystem({ name: "l.s", reads: [Transform], run(ctx) {\n'
+            '  const a: TextureHandle = ctx.createTexture(sign); ctx.replaceTexture(a, data); ctx.createMesh(body);\n'
+            '  const b = ctx.renderTexture({ width: 64, height: 64, shader: "noise", uniforms: { scale: 4 }, textures: { base: a }, srgb: false }); ctx.renderTexture({ width: 64, height: 64, shader: "noise", into: b });\n'
+            '  ctx.metric("x", t.position[0] + v4[0] + size[0] + line.length + (hit?.distance ?? 0) + (inv ? inv[0] : 0) + ctx.measureText("x", { font: "title" }).width);\n'
+            '} });\n'
+        )
+        assert library.returncode == 0, f"M2-D TS failed:\n{library.stdout}\n{library.stderr}"
+
         # 2. Negative cases: each must be caught by tsc with expected error code and line.
         negatives = [
             ("raw number as EntityId",
              'import { defineSystem, type EntityId } from "@haniya/engine";\n'
              'defineSystem({ name: "g.bad", run(ctx) {\n  const bad: EntityId = 12345;\n  ctx.destroy(bad);\n} });\n',
              "TS2322", "(3,"),
+            ("a vector is not a quaternion",
+             'import { Quat, Vec3 } from "@haniya/engine";\n'
+             'Quat.multiply(Vec3.of(1), Quat.identity());\n',
+             "TS2345", "(2,"),
+            ("misspelt canvas setting",
+             'import { CanvasTexture } from "@haniya/engine";\n'
+             'new CanvasTexture(1, 1).lineWitdh = 3;\n',
+             "TS2551", "(2,"),
+            ("unknown generator parameter",
+             'import { geometry } from "@haniya/engine";\n'
+             'geometry.sphere({ radus: 1 });\n',
+             "TS2561", "(2,"),
             ("unknown gamepad button",
              'import { defineSystem } from "@haniya/engine";\n'
              'defineSystem({ name: "g.bad", run(ctx) { ctx.input.gamepads[0].down("A"); } });\n',

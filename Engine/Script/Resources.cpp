@@ -54,6 +54,7 @@ void attachResourceMethods(JSContext* ctx, JSValue obj, Instance&) {
     JS_SetPropertyStr(ctx, obj, "updateMesh", JS_NewCFunction(ctx, jsUpdateMesh, "updateMesh", 2));
     JS_SetPropertyStr(ctx, obj, "createTexture", JS_NewCFunction(ctx, jsCreateTexture, "createTexture", 1));
     JS_SetPropertyStr(ctx, obj, "replaceTexture", JS_NewCFunction(ctx, jsReplaceTexture, "replaceTexture", 2));
+    JS_SetPropertyStr(ctx, obj, "renderTexture", JS_NewCFunction(ctx, jsRenderTexture, "renderTexture", 1));
     JS_SetPropertyStr(ctx, obj, "createBuffer", JS_NewCFunction(ctx, jsCreateBuffer, "createBuffer", 1));
     JS_SetPropertyStr(ctx, obj, "updateBuffer", JS_NewCFunction(ctx, jsUpdateBuffer, "updateBuffer", 3));
     JS_SetPropertyStr(ctx, obj, "createMaterial", JS_NewCFunction(ctx, jsCreateMaterial, "createMaterial", 1));

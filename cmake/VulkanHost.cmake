@@ -1,4 +1,4 @@
-add_library(haniya_observation STATIC Apps/VulkanObservation.cpp)
+add_library(haniya_observation STATIC Apps/VulkanObservation.cpp Apps/TextureBaker.cpp)
 target_include_directories(haniya_observation PUBLIC "${PROJECT_SOURCE_DIR}")
 target_link_libraries(haniya_observation PUBLIC haniya_renderer)
 if(BUILD_TESTING)
@@ -116,6 +116,9 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2Limits COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Limits.py"
     $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2Limits PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  add_test(NAME V2Textures COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Textures.py"
+    $<TARGET_FILE:haniya> "${HANIYA_FONT_SANS_SC}" ${v2_validation_args})
+  set_tests_properties(V2Textures PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Starter COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Starter.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:starter_ext> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
   set_tests_properties(V2Starter PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")

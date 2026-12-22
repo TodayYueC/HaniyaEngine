@@ -81,8 +81,14 @@ void Host::Impl::finishStepTx(bool committed) {
         else stepTx->rollback();
         stepTx.reset();
     }
-    if (committed) sweepResources();
+    if (committed) {
+        textureJobs.insert(textureJobs.end(), std::make_move_iterator(stepTextureJobs.begin()), std::make_move_iterator(stepTextureJobs.end()));
+        sweepResources();
+    }
+    stepTextureJobs.clear();
 }
+
+std::vector<TextureJob> Host::drainTextureJobs() { return std::exchange(impl_->textureJobs, {}); }
 
 Host::Host() : impl_(std::make_unique<Impl>()) {}
 Host::~Host() {

@@ -10,7 +10,7 @@ bool finite(float v) { return std::isfinite(v); }
 // What a label's mesh depends on; colour, layers and picking go to the instance instead.
 std::uint64_t shapeKey(const Label& l, const Library& library) {
     base::Hasher h;
-    h.text(l.text).f32(l.size).u64(std::uint64_t(l.align)).f32(l.lineHeight).f32(l.maxWidth).u64(l.font).u64(library.fallbackVersion(l.font));
+    h.text(l.text).f32(l.size).u64(std::uint64_t(l.align)).f32(l.lineHeight).f32(l.maxWidth).u64(l.font).u64(library.fallbackVersion(l.font)).u64(library.atlas().width);
     return h.value();
 }
 }
@@ -94,6 +94,21 @@ Status Labels::update(World& world) {
     if (auto error = world.each<const Label>([&](EntityHandle e, const Label&) { labelled.push_back(e); }))
         return error;
 
+    // Place the glyphs of changed labels before any mesh is built: when the atlas grows, places stay
+    // but every label needs new coordinates.
+    std::unordered_map<std::uint32_t, Result<Layout>> layouts;
+    for (std::uint32_t width = 0; width != d.library->atlas().width;) {
+        width = d.library->atlas().width;
+        for (const auto e : labelled) {
+            const auto& label = *world.find<Label>(e);
+            const auto found = d.entries.find(e.slot);
+            if (layouts.contains(e.slot) || validate(label) ||
+                (found != d.entries.end() && found->second.entity == e && found->second.key == shapeKey(label, *d.library)))
+                continue;
+            layouts.emplace(e.slot, d.library->layout(label.text, label.font, {label.size, label.align, label.lineHeight, label.maxWidth}));
+        }
+    }
+
     // Lay out what changed; meshes are created or replaced in one transaction with the atlas.
     auto tx = d.resources->begin();
     std::vector<Impl::Entry> changes;
@@ -109,8 +124,7 @@ Status Labels::update(World& world) {
         const auto key = shapeKey(label, *d.library);
         if (entry.laidOut && entry.key == key)
             continue;
-        Style style{label.size, label.align, label.lineHeight, label.maxWidth};
-        auto layout = d.library->layout(label.text, label.font, style);
+        const auto& layout = layouts.at(e.slot);
         if (auto* error = std::get_if<Error>(&layout)) {
             d.skipped.push_back({e, *error});
             continue;
@@ -146,7 +160,8 @@ Status Labels::update(World& world) {
         texture.srgb = false;
         texture.wrap = render::Wrap::Clamp;
         texture.pixels.assign(view.pixels.begin(), view.pixels.end());
-        if (oldAtlas && view.x0 < view.x1 && view.y0 < view.y1)
+        const auto* before = oldAtlas ? d.resources->texture(oldAtlas) : nullptr;
+        if (before && before->width == view.width && view.x0 < view.x1 && view.y0 < view.y1)
             texture.append = {oldAtlas, view.x0, view.y0, view.x1, view.y1};
         auto atlas = tx.texture(std::move(texture), "glyph atlas");
         if (auto* error = std::get_if<Error>(&atlas))

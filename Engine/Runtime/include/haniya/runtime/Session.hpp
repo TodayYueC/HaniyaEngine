@@ -23,6 +23,7 @@ struct HostCallbacks {
     DeviceLimits device;
     std::function<Status(world::World&, render::Resources&)> installExtra;
     std::function<Result<script::TextMetrics>(std::string_view, const script::TextStyle&)> measureText;
+    std::function<Result<script::TextOutline>(std::string_view, const script::TextStyle&)> textOutline;
     std::function<Status(world::StepContext&, world::Target, const script::LabelDesc&)> setLabel;
     std::function<Status(world::World&)> updateLabels;
     std::function<void(const systems::AudioCue&)> onAudioCue;
@@ -32,6 +33,8 @@ struct HostCallbacks {
     std::function<Status(const script::ShaderCompileRequest&)> compileShader;
     std::function<Status(const std::optional<script::AtmosphereDesc>&)> setAtmosphere;
     std::function<Status(const script::RenderPipelineDesc&)> setRenderPipeline;
+    // Pixels of a texture drawn by a shader, in the layout of job.data.
+    std::function<Result<std::vector<std::uint8_t>>(const script::TextureJob& job, render::Resources& resources)> renderTexture;
 };
 
 // Project limits with the engine's choice filled in for everything left open.
@@ -78,6 +81,7 @@ public:
 private:
     explicit Session(ProjectManifest manifest);
     [[nodiscard]] Status syncLabels();
+    [[nodiscard]] Status renderTextures();  // Carries out ctx.renderTexture calls of the last step.
 
     ProjectManifest manifest_;
     // extensions_ MUST be declared before simulation_ and host_ so DLLs unload last.

@@ -331,12 +331,14 @@ Status verifyUpvalues(lua_State* L, int fnIndex, const std::vector<UpvalueSnap>&
 
 // ---------- Rings / Mesh / Image parsing helpers --------------------------------------------
 
+constexpr std::size_t maxContourPoints = 2048;  // Of the frozen Lua API only.
+
 std::vector<content::Contour> readRings(lua_State* L, int index, const char* where) {
     index = lua_absindex(L, index);
     if (!lua_istable(L, index)) throw Failure(std::string(where) + " must be an array of contours");
     const auto count = lua_rawlen(L, index);
-    if (!count || count > content::maxContourPoints / 2) throw Failure("invalid contour count");
-    std::size_t remaining = content::maxContourPoints;
+    if (!count || count > maxContourPoints / 2) throw Failure("invalid contour count");
+    std::size_t remaining = maxContourPoints;
     std::vector<content::Contour> rings;
     rings.reserve(count);
     for (std::size_t k = 1; k <= count; ++k) {
@@ -1273,7 +1275,7 @@ int declareOperator(lua_State* L, Vm& vm) {
                 std::map<const void*, std::string> memo;
                 std::size_t counter = 0;
                 lowerExpr(L, 2, "inline", r.lifetime, r.seed, {}, {}, true, nodes, memo, counter);
-                content::Graph sub("inline", v->limit);
+                content::Graph sub("inline", {v->limit});
                 content::FileReader reader;
                 if (r.readFileFn && *r.readFileFn) reader = *r.readFileFn;
                 if (auto err = sub.update(reg, nodes, 0, r.tick.value_or(base::Tick{}), std::move(reader)))

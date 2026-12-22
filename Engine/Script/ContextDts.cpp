@@ -102,7 +102,7 @@ void emitContextDts(std::ostream& out) {
   }
   export interface SoundChange { gain?: number; pan?: number; rate?: number; loop?: boolean; /** Seconds over which gain, pan and rate move to the new values. */ fade?: number; }
   export interface BusOptions { gain?: number; paused?: boolean; fade?: number; }
-  export interface TextStyle { size?: number; align?: "left" | "center" | "right"; lineHeight?: number; maxWidth?: number; }
+  export interface TextStyle { size?: number; /** A name from "fonts" in project.haniya; the default font otherwise. */ font?: string; align?: "left" | "center" | "right"; lineHeight?: number; maxWidth?: number; }
   export interface TextMetrics { width: number; height: number; lines: number; missing: number; }
   export interface LabelDesc extends TextStyle { text: string; color?: Vec4Tuple; layers?: number; pickable?: boolean; }
   /** releasing counts resources given up but still drawn with. */
@@ -161,6 +161,12 @@ void emitStepContextDts(std::ostream& out) {
     createMesh(desc: MeshDesc): MeshHandle;
     updateMesh(handle: MeshHandle, patch: MeshUpdateDesc): void;
     createTexture(desc: TextureDesc): TextureHandle;
+    /**
+     * Draws a texture with a shader, once, when the step ends. The result is an ordinary texture with mip maps:
+     * use it for patterns that do not change, and passes or materials for those that do. Development only for now:
+     * packed players cannot compile shaders before M3-D.
+     */
+    renderTexture(desc: RenderTextureDesc): TextureHandle;
     replaceTexture(handle: TextureHandle, desc: TextureDesc): void;
     createBuffer(desc: BufferDesc): BufferHandle;
     updateBuffer(handle: BufferHandle, byteOffset: number, data: ArrayBufferView): void;

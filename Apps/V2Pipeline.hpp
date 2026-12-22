@@ -91,6 +91,40 @@ inline renderer::Atmosphere toRendererAtmosphere(const script::AtmosphereDesc& s
     return a;
 }
 
+inline renderer::RenderPassDesc toRendererPass(const script::RenderPassDesc& sp) {
+    renderer::RenderPassDesc rp;
+    rp.name = sp.name;
+    rp.kind = static_cast<renderer::PassKind>(sp.kind);
+    rp.slot = static_cast<renderer::PassSlot>(sp.slot);
+    rp.shader = sp.shader;
+    rp.after = sp.after;
+    rp.before = sp.before;
+    rp.dispatch = sp.dispatch;
+    rp.outputTarget = sp.outputTarget;
+    rp.outputTexture = sp.outputTexture;
+    rp.clearColor = sp.clearColor;
+    rp.renderScene = sp.renderScene;
+    rp.viewIndex = sp.viewIndex;
+    if (sp.camera) rp.camera = renderer::PassCamera{transformToAffine(sp.camera->world), sp.camera->lens};
+    rp.renderSky = sp.renderSky;
+    rp.draw = {sp.draw.vertices, sp.draw.instances, sp.draw.firstVertex, sp.draw.firstInstance,
+               sp.draw.indirectBuffer, sp.draw.indirectOffset, sp.draw.indirectCount, sp.draw.indirectStride};
+    rp.blend = sp.blend;
+    rp.cull = sp.cull;
+    rp.depthTest = sp.depthTest;
+    rp.depthWrite = sp.depthWrite;
+    rp.attachSceneDepth = sp.attachSceneDepth;
+    rp.uniforms = sp.uniforms;
+    for (const auto& [k, v] : sp.textures)
+        rp.textures.emplace(k, renderer::PassTexture{v.target, v.texture, v.filter, v.wrap});
+    for (const auto& [k, v] : sp.storageTextures)
+        rp.storageTextures.emplace(k, renderer::PassStorageTexture{v.target, v.texture, v.mip, v.layer,
+                                                                   static_cast<renderer::StorageAccess>(v.access)});
+    for (const auto& [k, v] : sp.buffers)
+        rp.buffers.emplace(k, renderer::PassBuffer{v.buffer, static_cast<renderer::BufferAccess>(v.access)});
+    return rp;
+}
+
 inline renderer::RenderPipelineDesc toRendererPipeline(const script::RenderPipelineDesc& s) {
     renderer::RenderPipelineDesc p;
     p.targets.reserve(s.targets.size());
@@ -98,39 +132,7 @@ inline renderer::RenderPipelineDesc toRendererPipeline(const script::RenderPipel
         p.targets.push_back({t.name, t.width, t.height, t.scale, t.format, t.usage});
     }
     p.passes.reserve(s.passes.size());
-    for (const auto& sp : s.passes) {
-        renderer::RenderPassDesc rp;
-        rp.name = sp.name;
-        rp.kind = static_cast<renderer::PassKind>(sp.kind);
-        rp.slot = static_cast<renderer::PassSlot>(sp.slot);
-        rp.shader = sp.shader;
-        rp.after = sp.after;
-        rp.before = sp.before;
-        rp.dispatch = sp.dispatch;
-        rp.outputTarget = sp.outputTarget;
-        rp.outputTexture = sp.outputTexture;
-        rp.clearColor = sp.clearColor;
-        rp.renderScene = sp.renderScene;
-        rp.viewIndex = sp.viewIndex;
-        if (sp.camera) rp.camera = renderer::PassCamera{transformToAffine(sp.camera->world), sp.camera->lens};
-        rp.renderSky = sp.renderSky;
-        rp.draw = {sp.draw.vertices, sp.draw.instances, sp.draw.firstVertex, sp.draw.firstInstance,
-                   sp.draw.indirectBuffer, sp.draw.indirectOffset, sp.draw.indirectCount, sp.draw.indirectStride};
-        rp.blend = sp.blend;
-        rp.cull = sp.cull;
-        rp.depthTest = sp.depthTest;
-        rp.depthWrite = sp.depthWrite;
-        rp.attachSceneDepth = sp.attachSceneDepth;
-        rp.uniforms = sp.uniforms;
-        for (const auto& [k, v] : sp.textures)
-            rp.textures.emplace(k, renderer::PassTexture{v.target, v.texture, v.filter, v.wrap});
-        for (const auto& [k, v] : sp.storageTextures)
-            rp.storageTextures.emplace(k, renderer::PassStorageTexture{v.target, v.texture, v.mip, v.layer,
-                                                                       static_cast<renderer::StorageAccess>(v.access)});
-        for (const auto& [k, v] : sp.buffers)
-            rp.buffers.emplace(k, renderer::PassBuffer{v.buffer, static_cast<renderer::BufferAccess>(v.access)});
-        p.passes.push_back(std::move(rp));
-    }
+    for (const auto& sp : s.passes) p.passes.push_back(toRendererPass(sp));
     return p;
 }
 

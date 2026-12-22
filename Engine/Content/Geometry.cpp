@@ -11,6 +11,13 @@ Error invalid(std::string path, std::string reason) {
 }
 }
 
+Status ByteLimit::check(std::string path, double needed) const {
+    if (needed <= double(bytes)) return {};
+    return Error{ErrorCode::OutOfRange, std::move(path),
+                 "needs " + std::to_string(std::uint64_t(std::ceil(std::min(needed, 1e18) / (1 << 20)))) + " MiB and the limit is " +
+                 std::to_string(bytes >> 20) + " MiB; raise " + std::string(setting) + " in project.haniya"};
+}
+
 Vec3 Cubic::point(float t) const {
     const float u = 1-t;
     return a*(u*u*u) + b*(3*u*u*t) + c*(3*u*t*t) + d*(t*t*t);
@@ -20,17 +27,18 @@ Vec3 Cubic::tangent(float t) const {
     return (b-a)*(3*u*u) + (c-b)*(6*u*t) + (d-c)*(3*t*t);
 }
 
-Result<render::MeshData> ribbon(const Cubic& curve, float width, unsigned segments) {
-    if (segments < 1 || segments > 65536)
-        return Error{ErrorCode::OutOfRange,"segments","expected 1..65536"};
+Result<render::MeshData> ribbon(const Cubic& curve, float width, unsigned segments, const ByteLimit& limit) {
+    if (segments < 1) return invalid("segments","expected at least one segment");
+    if (segments > UINT32_MAX/6) return Error{ErrorCode::OutOfRange,"segments","more segments than 32-bit indices can address"};
+    if (auto error = limit.check("segments", 88. * segments)) return *error;
     if (!std::isfinite(width) || width <= 0) return invalid("width","expected positive width");
     if (curve.a.y != curve.b.y || curve.a.y != curve.c.y || curve.a.y != curve.d.y)
         return invalid("curve","expected a horizontal curve");
     render::MeshData mesh;
-    mesh.positions.reserve(2*(segments+1));
-    mesh.uvs.reserve(2*(segments+1));
-    mesh.indices.reserve(6*segments);
-    mesh.normals.assign(2*(segments+1), {0,1,0});
+    mesh.positions.reserve(2*(std::size_t(segments)+1));
+    mesh.uvs.reserve(2*(std::size_t(segments)+1));
+    mesh.indices.reserve(std::size_t(6)*segments);
+    mesh.normals.assign(2*(std::size_t(segments)+1), {0,1,0});
     float arc = 0;
     auto previous = curve.a;
     for (unsigned i = 0; i <= segments; ++i) {

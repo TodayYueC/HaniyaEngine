@@ -46,6 +46,15 @@ struct Layout {
     std::size_t missing = 0;  // characters no font in the chain has; drawn as the primary font's .notdef
 };
 
+// Text as curves, with the metrics of Layout. Commands are 0 move x y, 1 line x y, 2 quadratic
+// (4 numbers), 3 cubic (6 numbers) and 4 close, in text space with y up.
+struct Outline {
+    std::vector<double> commands;
+    float left = 0, right = 0, bottom = 0, top = 0;
+    std::uint32_t lines = 0;
+    std::size_t missing = 0;
+};
+
 // The atlas as it is now. `dirty` is the pixel rectangle changed since the last clean(); empty
 // when x1 <= x0. Rows run from the top.
 struct AtlasView {
@@ -60,7 +69,8 @@ public:
     // Glyphs are rendered at `pixelsPerEm` with a distance spread of `spread` pixels.
     static constexpr std::uint32_t pixelsPerEm = 48, spread = 8;
 
-    static Result<std::unique_ptr<Library>> create(std::uint32_t atlasSize = 2048);
+    // A full atlas doubles its size while that stays within `largest`.
+    static Result<std::unique_ptr<Library>> create(std::uint32_t atlasSize = 2048, std::uint32_t largest = 0);
     ~Library();
     Library(const Library&) = delete;
     Library& operator=(const Library&) = delete;
@@ -77,6 +87,9 @@ public:
     // Shapes and lays out UTF-8 text; glyphs not yet in the atlas are rendered into it. Fails with
     // counter.exhausted when the atlas is full and value.invalid for bad UTF-8 or font ids.
     Result<Layout> layout(std::string_view utf8, FontId font, const Style& style = {});
+
+    // The same text as exact curves; the atlas is not touched.
+    Result<Outline> outline(std::string_view utf8, FontId font, const Style& style = {}) const;
 
     AtlasView atlas() const;
     void clean();  // the dirty rectangle has been uploaded

@@ -29,6 +29,27 @@ bool jsReadFloatArray(JSContext* ctx, JSValueConst v, float* dst, std::size_t co
     return true;
 }
 
+bool jsReadNumbers(JSContext* ctx, JSValueConst v, std::vector<double>& out) {
+    if (JS_GetTypedArrayType(v) == JS_TYPED_ARRAY_FLOAT64) {
+        std::vector<std::uint8_t> bytes;
+        if (!jsReadByteView(ctx, v, bytes)) return false;
+        out.resize(bytes.size() / sizeof(double));
+        if (!out.empty()) std::memcpy(out.data(), bytes.data(), out.size() * sizeof(double));
+        return std::all_of(out.begin(), out.end(), [](double d) { return std::isfinite(d); });
+    }
+    if (!JS_IsArray(v) && JS_GetTypedArrayType(v) < 0) return false;
+    std::int64_t len = 0;
+    if (JS_GetLength(ctx, v, &len) != 0) return false;
+    out.resize(static_cast<std::size_t>(len));
+    for (std::int64_t i = 0; i < len; ++i) {
+        JSValue e = JS_GetPropertyUint32(ctx, v, static_cast<std::uint32_t>(i));
+        const bool ok = jsReadNumber(ctx, e, out[static_cast<std::size_t>(i)]);
+        JS_FreeValue(ctx, e);
+        if (!ok) return false;
+    }
+    return true;
+}
+
 bool jsReadByteView(JSContext* ctx, JSValueConst v, std::vector<std::uint8_t>& out) {
     if (!JS_IsObject(v)) return false;
     std::size_t off = 0, len = 0, bpe = 0;

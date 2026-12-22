@@ -31,6 +31,8 @@ public:
                                        std::string_view field, bool write);
 
     const ComponentDesc* component(std::string_view name) const;
+    // Textures that committed steps asked shaders to draw, in order. The caller supplies the pixels.
+    std::vector<TextureJob> drainTextureJobs();
     std::map<std::string, double> metrics() const;
     std::vector<world::Binding> bindings() const;
     std::string log() const;

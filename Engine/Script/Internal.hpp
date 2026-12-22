@@ -10,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace haniya::script {
@@ -109,6 +110,7 @@ struct Instance {
     std::map<std::string, std::size_t> componentByName;
     std::vector<SystemEntry> systems;
     std::vector<content::Node> contentNodes;
+    std::unordered_map<std::string, std::size_t> contentKeys;  // Index into contentNodes.
     std::unique_ptr<content::Graph> contentGraph;
     std::map<std::string, UploadedAsset> uploadedAssets;
 
@@ -145,6 +147,7 @@ struct Host::Impl {
     // What the renderer was last told to use; keeps released resources alive while it does.
     std::optional<AtmosphereDesc> atmosphere;
     RenderPipelineDesc pipeline;
+    std::vector<TextureJob> stepTextureJobs, textureJobs;  // Of the running step, and of committed ones.
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     render::Resources::Transaction* ensureStepTx();
@@ -155,7 +158,9 @@ struct Host::Impl {
 // Handles.cpp + shared JS value helpers
 bool jsReadNumber(JSContext* ctx, JSValueConst v, double& out);
 bool jsReadFloatArray(JSContext* ctx, JSValueConst v, float* dst, std::size_t count);
+bool jsReadNumbers(JSContext* ctx, JSValueConst v, std::vector<double>& out);  // Array or TypedArray, all finite.
 bool jsReadByteView(JSContext* ctx, JSValueConst v, std::vector<std::uint8_t>& out);
+JSValue jsNewTypedArray(JSContext* ctx, JSTypedArrayEnum type, const void* data, std::size_t bytes);
 std::string jsReadString(JSContext* ctx, JSValueConst v);
 std::string jsReadStringProp(JSContext* ctx, JSValueConst obj, const char* key);
 std::string jsCompName(JSContext* ctx, JSValueConst v);
@@ -219,6 +224,18 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
 void releaseUnusedAssets(render::Resources& res, const std::map<std::string, UploadedAsset>& oldAssets,
                          const std::map<std::string, UploadedAsset>& newAssets);
 
+// OperatorParams.cpp
+Status readOperatorParams(JSContext* ctx, JSValueConst obj, const std::string& op, const content::Operator& desc, content::Node& node);
+
+// Library.cpp, CanvasApi.cpp, GeometryApi.cpp & LibraryDts.cpp: the part of @haniya/engine written in JavaScript
+void registerLibraryExports(JSContext* ctx, JSModuleDef* mod);
+int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst);
+void attachCanvasNatives(JSContext* ctx, JSValue native);
+void attachGeometryNatives(JSContext* ctx, JSValue native, Instance& inst);
+void emitLibraryDts(std::ostream& out);
+void emitGeometryDts(std::ostream& out, const content::Registry& registry);
+std::string operatorParamsDts(const content::Operator& op);
+
 // Register.cpp & CoreComponents.cpp & Commands.cpp & HostCalls.cpp
 void registerCoreExports(JSContext* ctx, JSModuleDef* mod);
 void attachCoreModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
@@ -228,6 +245,7 @@ std::optional<Status> tryAddCoreComponent(JSContext* ctx, Instance& inst, world:
 std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, EntityHandle handle,
                                           std::string_view name, JSValueConst data);
 bool tryRemoveCoreComponent(world::Commands& cmds, world::Target tgt, std::string_view name);
+Status parseTextStyle(JSContext* ctx, JSValueConst obj, TextStyle& style, std::string_view prefix);
 void attachHostCalls(JSContext* ctx, JSValue obj);
 void attachInput(JSContext* ctx, JSValue obj, Instance& inst);
 void attachSound(JSContext* ctx, JSValue obj);
@@ -301,6 +319,7 @@ Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& t
 Status forEachJsOwnProp(JSContext* ctx, JSValueConst obj, std::string_view path,
                         const std::function<Status(const std::string&, JSValueConst)>& fn);
 Result<render::UniformValue> parseUniformInput(JSContext* ctx, JSValueConst v, std::string_view path);
+Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh);
 JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsUpdateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
@@ -310,6 +329,8 @@ JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
 JSValue jsReplaceMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsSetAtmosphere(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+Status parsePassBindings(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::string& path);
+JSValue jsRenderTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsSetRenderPipeline(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 void attachResourceMethods(JSContext* ctx, JSValue obj, Instance& inst);
 void registerExtExports(JSContext* ctx, JSModuleDef* mod);

@@ -83,7 +83,7 @@ void graph() {
     CHECK(invalid && invalid->path.find("scene.lua:4") != std::string::npos);
     CHECK(plan.products().at("sign").value == committed);
     nodes[2].params["tile"] = 1;
-    c::Graph small("small", 2);
+    c::Graph small("small", {2});
     CHECK(small.update(registry,nodes)->code == c::ErrorCode::OutOfRange && small.products().empty());
 
     ok(registry.add("game.flash",{1,{},0,[](const c::Request& request) -> c::Result<c::Value> {
@@ -139,7 +139,7 @@ void contours() {
     reject({outer,{{5,1},{4,1},{4,2}}});
     reject({outer,{{6,1},{7,1},{7,2}}});
     reject({outer,hole,{{1.5f,1.5f},{2,2},{1.5f,2}}});
-    reject({c::Contour(c::maxContourPoints+1)});
+    reject({c::Contour(2049)});
 }
 
 void geometry() {

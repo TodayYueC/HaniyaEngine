@@ -63,7 +63,7 @@ external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Content": {"mapbox/earcut.hpp"},
             "Import": {"stb_image.h", "dr_wav.h", "cgltf.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
-            "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftmodapi.h", "hb.h"},
+            "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftoutln.h", "freetype/ftmodapi.h", "hb.h"},
             "Gpu": {"dlfcn.h", "volk.h", "vk_mem_alloc.h", "SDL3/SDL_vulkan.h", "slang.h", "slang-com-ptr.h", "tracy/Tracy.hpp"}}
 
 
@@ -87,6 +87,8 @@ def check_target(source):
                 raise ValueError(f"{label} link -> " + token)
             if token in ("SYSTEM",) or any(token == f or token.startswith(f + "/") for f in fetched.get(label, ())):
                 continue
+            if label == "Script" and token == "$" + "{PROJECT_BINARY_DIR}/generated":
+                continue  # Engine/Script/Lib as byte arrays.
             if token.startswith("$" + "{CMAKE_CURRENT_SOURCE_DIR}/"):
                 token = token.split("/",1)[1]
             target = (root/token).resolve()
@@ -113,6 +115,8 @@ def check_headers(file, text):
             continue  # Validate the surface flags before creating an SDL Vulkan surface.
         if file == renderer/"Baked.cpp" and name == "BakedShaders.inc":
             continue  # Generated SPIR-V words; no compiler interface or source text.
+        if file.name == "Library.cpp" and label == "Script" and name == "ScriptLibrary.inc":
+            continue  # Engine/Script/Lib as byte arrays.
         candidates = [(d/name).resolve() for d in [file.parent, *readable]]
         allowed = readable if file.is_relative_to(public) else [directory, *readable]
         if not any(p.is_file() and any(p.is_relative_to(a) for a in allowed) for p in candidates):

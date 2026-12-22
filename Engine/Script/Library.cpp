@@ -1,0 +1,36 @@
+// The part of @haniya/engine written in JavaScript: math, random numbers, curves, textures made
+// by scripts and geometry. The sources live in Lib/ and are embedded by cmake/Script.cmake.
+#include "Internal.hpp"
+#include "ScriptLibrary.inc"
+
+namespace haniya::script {
+namespace {
+constexpr const char* exports[] = {"Scalar", "Vec2", "Vec3", "Vec4", "Quat", "Mat4", "Ray", "Box3",
+                                   "SeededRng", "Curve", "DataTexture", "CanvasTexture", "geometry"};
+}
+
+void registerLibraryExports(JSContext* ctx, JSModuleDef* mod) {
+    for (const char* name : exports) JS_AddModuleExport(ctx, mod, name);
+}
+
+int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
+    JSValue args[2]{JS_NewObject(ctx), JS_NewObject(ctx)};
+    attachCanvasNatives(ctx, args[0]);
+    attachGeometryNatives(ctx, args[0], inst);
+    bool ok = true;
+    for (const auto& file : librarySources) {
+        JSValue fn = JS_Eval(ctx, reinterpret_cast<const char*>(file.code), file.size, file.name, JS_EVAL_TYPE_GLOBAL);
+        JSValue result = JS_IsException(fn) ? JS_EXCEPTION : JS_Call(ctx, fn, JS_UNDEFINED, 2, args);
+        ok = !JS_IsException(result);
+        JS_FreeValue(ctx, result);
+        JS_FreeValue(ctx, fn);
+        if (!ok) break;
+    }
+    if (ok)
+        for (const char* name : exports) JS_SetModuleExport(ctx, mod, name, JS_GetPropertyStr(ctx, args[1], name));
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+    return ok ? 0 : -1;
+}
+
+}  // namespace haniya::script

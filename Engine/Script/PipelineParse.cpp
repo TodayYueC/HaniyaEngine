@@ -85,6 +85,8 @@ Status parseTarget(JSContext* ctx, JSValueConst v, RenderTargetDesc& t, std::str
     return {};
 }
 
+}  // namespace
+
 Status parsePassBindings(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::string& ppath) {
     if (auto e = parseSubObj(ctx, v, "uniforms", ppath + ".uniforms", [&](JSValueConst uo) -> Status {
             return forEachJsOwnProp(ctx, uo, ppath + ".uniforms", [&](const std::string& k, JSValueConst uv) -> Status {
@@ -184,6 +186,8 @@ Status parsePassBindings(JSContext* ctx, JSValueConst v, RenderPassDesc& p, cons
         });
     });
 }
+
+namespace {
 
 Status parsePass(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::string& ppath) {
     if (!JS_IsObject(v) || JS_IsNull(v) || JS_IsArray(v))

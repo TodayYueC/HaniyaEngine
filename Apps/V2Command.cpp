@@ -3,6 +3,7 @@
 #include "Png.hpp"
 #include "ProcessMemory.hpp"
 #include "V2PipelineJson.hpp"
+#include "TextureBaker.hpp"
 #include "V2Shaders.hpp"
 #include "V2Text.hpp"
 #include "VulkanObservation.hpp"
@@ -140,6 +141,9 @@ struct V2ObsHost {
             pipeline_ = v2pipeline::toRendererPipeline(desc);
             if (observation) observation->setRenderPipeline(pipeline_);
             return {};
+        };
+        callbacks.renderTexture = [this](const script::TextureJob& job, render::Resources& resources) {
+            return bakeTexture(*device, *materials, resources, job.data, v2pipeline::toRendererPass(job.pass));
         };
         // No window here, so requests are granted on paper: scripts see the state they asked for
         // and the window op reports it.

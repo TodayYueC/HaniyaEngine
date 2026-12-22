@@ -1651,7 +1651,7 @@ Result<Built> Modules::Impl::build(std::vector<Source> sources) {
         if (!module->generators.empty()) {
             for (const auto& old : modules)
                 if (old->source.name == module->source.name) module->graph = old->graph;
-            if (!module->graph) module->graph.emplace(module->source.name, budget.memory);
+            if (!module->graph) module->graph.emplace(module->source.name, content::ByteLimit{budget.memory});
             module->graphSeed = simulation->seed();
             auto err = module->graph->update(candidateOps, module->generators, module->graphSeed, {}, services.readFile);
             module->candidateOperators = nullptr;

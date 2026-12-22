@@ -21,21 +21,24 @@ public:
             return state->ensureLoaded(resources);
         };
         cb.measureText = [state](std::string_view utf8, const script::TextStyle& style) -> base::Result<script::TextMetrics> {
-            if (!state->library || !state->hasFont)
-                return base::Error{base::ErrorCode::MissingInput, "text", "no font loaded for measureText"};
-            text::Style st;
-            st.size = style.size;
-            st.align = style.align == 1 ? text::Align::Center : style.align == 2 ? text::Align::Right : text::Align::Left;
-            st.lineHeight = style.lineHeight;
-            st.maxWidth = style.maxWidth;
-            auto layout = state->library->layout(utf8, state->font, st);
+            auto font = state->fontNamed(style.font, "measureText");
+            if (auto* err = std::get_if<base::Error>(&font)) return *err;
+            auto layout = state->library->layout(utf8, std::get<text::FontId>(font), styleOf(style));
             if (auto* err = std::get_if<base::Error>(&layout)) return *err;
-            const auto& l = std::get<text::Layout>(layout);
-            return script::TextMetrics{l.right - l.left, l.top - l.bottom, l.left, l.right, l.bottom, l.top, l.lines, l.missing};
+            return metricsOf(std::get<text::Layout>(layout));
+        };
+        cb.textOutline = [state](std::string_view utf8, const script::TextStyle& style) -> base::Result<script::TextOutline> {
+            auto font = state->fontNamed(style.font, "CanvasTexture.text");
+            if (auto* err = std::get_if<base::Error>(&font)) return *err;
+            auto outline = state->library->outline(utf8, std::get<text::FontId>(font), styleOf(style));
+            if (auto* err = std::get_if<base::Error>(&outline)) return *err;
+            auto& o = std::get<text::Outline>(outline);
+            const auto metrics = metricsOf(o);
+            return script::TextOutline{std::move(o.commands), metrics};
         };
         cb.setLabel = [state](world::StepContext& ctx, world::Target target, const script::LabelDesc& desc) -> world::Status {
-            if (!state->library || !state->hasFont)
-                return base::Error{base::ErrorCode::MissingInput, "text", "no font loaded for setLabel"};
+            auto font = state->fontNamed(desc.font, "setLabel");
+            if (auto* err = std::get_if<base::Error>(&font)) return *err;
             text::Label label;
             label.text = desc.text;
             label.size = desc.size;
@@ -43,7 +46,7 @@ public:
             label.lineHeight = desc.lineHeight;
             label.maxWidth = desc.maxWidth;
             label.color = desc.color;
-            label.font = state->font;
+            label.font = std::get<text::FontId>(font);
             label.layers = desc.layers;
             label.pickable = desc.pickable;
             if (auto err = text::validate(label)) return err;
@@ -81,6 +84,13 @@ public:
     }
 
 private:
+    static text::Style styleOf(const script::TextStyle& s) {
+        return {s.size, s.align == 1 ? text::Align::Center : s.align == 2 ? text::Align::Right : text::Align::Left, s.lineHeight, s.maxWidth};
+    }
+    template<class T> static script::TextMetrics metricsOf(const T& t) {
+        return {t.right - t.left, t.top - t.bottom, t.left, t.right, t.bottom, t.top, t.lines, t.missing};
+    }
+
     using PendingKey = std::pair<std::uint64_t, std::uint32_t>;
 
     struct SharedLabelPayload final : world::detail::Payload {
@@ -105,40 +115,58 @@ private:
         // library MUST be declared before labels so labels is destroyed first.
         std::unique_ptr<text::Library> library;
         std::unique_ptr<text::Labels> labels;
-        text::FontId font{};
-        bool hasFont{false};
+        std::map<std::string, text::FontId, std::less<>> fonts;
         std::map<world::EntityHandle, text::Label, HandleLess> pendingUpdates;
         std::map<PendingKey, std::shared_ptr<text::Label>> pendingNew;
 
         State(std::filesystem::path defFont, std::filesystem::path fbFont, runtime::ProjectManifest m)
             : defaultFontPath(std::move(defFont)), fallbackScFont(std::move(fbFont)), manifest(std::move(m)) {}
 
+        base::Result<text::FontId> fontNamed(const std::string& name, const char* user) const {
+            const auto it = fonts.find(name.empty() ? "default" : name);
+            if (it != fonts.end()) return it->second;
+            std::string known;
+            for (const auto& [key, id] : fonts) known += (id == fonts.begin()->second ? "" : ", ") + key;
+            return base::Error{base::ErrorCode::MissingInput, std::string(user) + ".font",
+                               known.empty() ? "no font is loaded; add one to \"fonts\" in project.haniya"
+                                             : "no font named '" + name + "' in project.haniya; it has " + known};
+        }
+
         world::Status ensureLoaded(render::Resources& resources) {
-            auto libRes = text::Library::create(1024);
+            auto libRes = text::Library::create(1024, 16384);
             if (auto* err = std::get_if<base::Error>(&libRes)) return *err;
             library = std::get<std::unique_ptr<text::Library>>(std::move(libRes));
 
-            std::filesystem::path fontFile;
             std::error_code ec;
-            if (auto it = manifest.fonts.find("default"); it != manifest.fonts.end()) {
-                const auto candidate = manifest.root / it->second;
-                if (!std::filesystem::is_regular_file(candidate, ec))
-                    return base::Error{base::ErrorCode::MissingInput, "fonts.default",
-                                       "configured default font not found: " + it->second};
-                fontFile = candidate;
+            std::vector<text::FontId> order;  // The default font first; each falls back to the others.
+            const auto load = [&](const std::filesystem::path& file, const std::string& name) -> world::Status {
+                auto res = library->loadFile(file.string());
+                if (auto* err = std::get_if<base::Error>(&res)) return *err;
+                order.push_back(std::get<text::FontId>(res));
+                if (!name.empty()) fonts[name] = order.back();
+                return {};
+            };
+            const auto project = [&](const std::string& name, const std::string& file) -> world::Status {
+                const auto full = manifest.root / std::filesystem::path(std::u8string(file.begin(), file.end()));
+                if (!std::filesystem::is_regular_file(full, ec))
+                    return base::Error{base::ErrorCode::MissingInput, "fonts." + name, "configured font not found: " + file};
+                return load(full, name);
+            };
+            if (const auto it = manifest.fonts.find("default"); it != manifest.fonts.end()) {
+                if (auto err = project("default", it->second)) return err;
             } else if (!defaultFontPath.empty() && std::filesystem::is_regular_file(defaultFontPath, ec)) {
-                fontFile = defaultFontPath;
+                if (auto err = load(defaultFontPath, "default")) return err;
             }
-
-            if (!fontFile.empty()) {
-                auto fRes = library->loadFile(fontFile.string());
-                if (auto* err = std::get_if<base::Error>(&fRes)) return *err;
-                font = std::get<text::FontId>(fRes);
-                hasFont = true;
-                if (!fallbackScFont.empty() && std::filesystem::is_regular_file(fallbackScFont, ec)) {
-                    auto scRes = library->loadFile(fallbackScFont.string());
-                    if (auto* scId = std::get_if<text::FontId>(&scRes)) (void)library->fallbacks(font, {*scId});
-                }
+            for (const auto& [name, file] : manifest.fonts)
+                if (name != "default")
+                    if (auto err = project(name, file)) return err;
+            if (!fallbackScFont.empty() && std::filesystem::is_regular_file(fallbackScFont, ec))
+                if (auto err = load(fallbackScFont, {})) return err;
+            for (const auto font : order) {
+                std::vector<text::FontId> chain;
+                for (const auto other : order)
+                    if (other != font) chain.push_back(other);
+                if (auto err = library->fallbacks(font, std::move(chain))) return err;
             }
             auto labRes = text::Labels::create(*library, resources);
             if (auto* err = std::get_if<base::Error>(&labRes)) return *err;

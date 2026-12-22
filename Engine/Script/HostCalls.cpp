@@ -1,28 +1,30 @@
 #include "Internal.hpp"
 
 namespace haniya::script {
-namespace {
 
-Status parseTextStyle(JSContext* ctx, JSValueConst obj, float& size, std::uint8_t& align,
-                      float& lineHeight, float& maxWidth, std::string_view prefix) {
-    if (auto e = jsOptFloat(ctx, obj, "size", size, std::string(prefix) + ".size")) return e;
-    if (auto e = jsOptFloat(ctx, obj, "lineHeight", lineHeight, std::string(prefix) + ".lineHeight")) return e;
-    if (auto e = jsOptFloat(ctx, obj, "maxWidth", maxWidth, std::string(prefix) + ".maxWidth")) return e;
+Status parseTextStyle(JSContext* ctx, JSValueConst obj, TextStyle& style, std::string_view prefix) {
+    const std::string at(prefix);
+    if (auto e = jsOptFloat(ctx, obj, "size", style.size, at + ".size")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "lineHeight", style.lineHeight, at + ".lineHeight")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "maxWidth", style.maxWidth, at + ".maxWidth")) return e;
+    if (auto e = jsOptString(ctx, obj, "font", style.font, at + ".font")) return e;
     JSValue a = JS_GetPropertyStr(ctx, obj, "align");
     if (!JS_IsUndefined(a)) {
         if (!JS_IsString(a)) {
             JS_FreeValue(ctx, a);
-            return Error{ErrorCode::InvalidValue, std::string(prefix) + ".align", "expected 'left', 'center', or 'right'"};
+            return Error{ErrorCode::InvalidValue, at + ".align", "expected 'left', 'center', or 'right'"};
         }
         const std::string as = jsReadString(ctx, a);
         JS_FreeValue(ctx, a);
-        if (as == "left") align = 0;
-        else if (as == "center") align = 1;
-        else if (as == "right") align = 2;
-        else return Error{ErrorCode::InvalidValue, std::string(prefix) + ".align", "unknown text align: " + as};
+        if (as == "left") style.align = 0;
+        else if (as == "center") style.align = 1;
+        else if (as == "right") style.align = 2;
+        else return Error{ErrorCode::InvalidValue, at + ".align", "unknown text align: " + as};
     } else JS_FreeValue(ctx, a);
     return {};
 }
+
+namespace {
 
 JSValue jsMeasureText(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
@@ -34,7 +36,7 @@ JSValue jsMeasureText(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     if (argc > 1 && !JS_IsUndefined(argv[1])) {
         if (!JS_IsObject(argv[1]))
             return throwError(ctx, Error{ErrorCode::InvalidValue, "measureText.style", "expected style object"});
-        if (auto e = parseTextStyle(ctx, argv[1], style.size, style.align, style.lineHeight, style.maxWidth, "measureText"))
+        if (auto e = parseTextStyle(ctx, argv[1], style, "measureText"))
             return throwError(ctx, *e);
     }
     auto res = inst->host->services.measureText(jsReadString(ctx, argv[0]), style);
@@ -66,8 +68,13 @@ JSValue jsSetLabel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     }
     desc.text = jsReadString(ctx, t);
     JS_FreeValue(ctx, t);
-    if (auto e = parseTextStyle(ctx, argv[1], desc.size, desc.align, desc.lineHeight, desc.maxWidth, "setLabel"))
-        return throwError(ctx, *e);
+    TextStyle style;
+    if (auto e = parseTextStyle(ctx, argv[1], style, "setLabel")) return throwError(ctx, *e);
+    desc.size = style.size;
+    desc.align = style.align;
+    desc.lineHeight = style.lineHeight;
+    desc.maxWidth = style.maxWidth;
+    desc.font = style.font;
     float rgba[4]{desc.color.r, desc.color.g, desc.color.b, desc.color.a};
     if (auto e = jsOptFloatArray(ctx, argv[1], "color", rgba, 4, "setLabel.color"))
         return throwError(ctx, *e);

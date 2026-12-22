@@ -44,7 +44,7 @@ install(FILES "${CMAKE_CURRENT_LIST_DIR}/Noto-OFL.txt" DESTINATION licenses COMP
 install(FILES "${freetype_SOURCE_DIR}/docs/FTL.TXT" DESTINATION licenses RENAME freetype.txt COMPONENT Editor)
 install(FILES "${harfbuzz_SOURCE_DIR}/COPYING" DESTINATION licenses RENAME harfbuzz.txt COMPONENT Editor)
 
-add_library(haniya_text STATIC Engine/Text/Text.cpp Engine/Text/Labels.cpp)
+add_library(haniya_text STATIC Engine/Text/Text.cpp Engine/Text/Shaping.cpp Engine/Text/Labels.cpp)
 target_include_directories(haniya_text PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Text/include")
 target_link_libraries(haniya_text PUBLIC haniya_render PRIVATE freetype harfbuzz)
 if(MSVC)

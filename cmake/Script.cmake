@@ -34,6 +34,27 @@ else()
   target_link_libraries(haniya_quickjs PRIVATE m Threads::Threads)
 endif()
 
+# The JavaScript half of @haniya/engine becomes byte arrays, so players need no extra files.
+set(script_library "")
+set(script_library_list "")
+foreach(name Vector Spatial Random Canvas Geometry)
+  set(source "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/Lib/${name}.js")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+  file(READ "${source}" bytes HEX)
+  string(REPLACE "0d0a" "0a" bytes "${bytes}")
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${bytes}")
+  string(APPEND script_library "constexpr unsigned char library${name}[] = {${bytes}0};\n")
+  string(APPEND script_library_list "    {\"@haniya/engine/${name}.js\", library${name}, sizeof(library${name}) - 1},\n")
+endforeach()
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/generated/ScriptLibrary.inc" CONTENT
+"// Generated from Engine/Script/Lib by cmake/Script.cmake.
+#include <cstddef>
+namespace {
+${script_library}constexpr struct { const char* name; const unsigned char* code; std::size_t size; } librarySources[] = {
+${script_library_list}};
+}
+" @ONLY)
+
 add_library(haniya_script STATIC
   Engine/Script/Handles.cpp
   Engine/Script/TypedPool.cpp
@@ -59,11 +80,17 @@ add_library(haniya_script STATIC
   Engine/Script/PipelineDts.cpp
   Engine/Script/ResourceMeshes.cpp
   Engine/Script/ResourceBuffers.cpp
+  Engine/Script/RenderTexture.cpp
   Engine/Script/Content.cpp
+  Engine/Script/OperatorParams.cpp
+  Engine/Script/Library.cpp
+  Engine/Script/LibraryDts.cpp
+  Engine/Script/CanvasApi.cpp
+  Engine/Script/GeometryApi.cpp
   Engine/Script/Schema.cpp
   Engine/Script/ContextDts.cpp
   Engine/Script/Host.cpp)
-target_include_directories(haniya_script PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/include")
+target_include_directories(haniya_script PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/include" PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(haniya_script PUBLIC haniya_world haniya_render haniya_content)
 target_link_libraries(haniya_script PRIVATE haniya_quickjs nlohmann_json::nlohmann_json)
 if(MSVC)
@@ -79,6 +106,9 @@ if(BUILD_TESTING)
   add_executable(ScriptLimitsTests Tests/Contracts/ScriptLimitsTests.cpp)
   target_link_libraries(ScriptLimitsTests PRIVATE haniya_script)
   add_test(NAME ScriptLimits COMMAND ScriptLimitsTests)
+  add_executable(ScriptLibraryTests Tests/Contracts/ScriptLibraryTests.cpp)
+  target_link_libraries(ScriptLibraryTests PRIVATE haniya_script)
+  add_test(NAME ScriptLibrary COMMAND ScriptLibraryTests)
   add_test(NAME ScriptTypecheck COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/Tests/ScriptTypecheck.py"
     $<TARGET_FILE:ScriptTests> $<TARGET_FILE:RuntimeTests> $<TARGET_FILE:SampleExtension>

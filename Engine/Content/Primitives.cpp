@@ -1,4 +1,4 @@
-#include <haniya/content/Graph.hpp>
+#include "Raw.hpp"
 #include <haniya/content/Geometry.hpp>
 #include <cmath>
 #include <stdexcept>
@@ -56,15 +56,17 @@ Result<Value> surface(Result<render::MeshData> result) {
     return Value{std::move(model)};
 }
 
+// Validated integers beyond 32 bits saturate; the size checks then name the real problem.
+std::uint32_t count(double value) { return value >= double(UINT32_MAX) ? UINT32_MAX : std::uint32_t(value); }
+
 Result<Value> strip(const Request& request) {
     const auto& params = request.params;
     auto get = [&](const char* key) { return float(params.at(key)); };
     const auto n = params.at("segments");
-    if (n < 1 || n > 65536 || n != std::floor(n)) return invalid("segments","expected integer in [1,65536]");
     const float length = get("length"), y = get("height");
     if (length <= 0) return invalid("length","expected positive length");
     const Cubic path{{0,y,0}, {get("control1"),y,-length/3}, {get("control2"),y,-2*length/3}, {get("endX"),y,-length}};
-    return surface(ribbon(path, get("width"), unsigned(n)));
+    return surface(ribbon(path, get("width"), count(n), request.limit));
 }
 
 Result<Value> smooth(const Request& request) {
@@ -76,7 +78,16 @@ Result<Value> smooth(const Request& request) {
     return Value{std::move(model)};
 }
 
-Result<Value> merge(const Request& request) {
+Result<Value> addTangents(const Request& request) {
+    const auto* source = std::get_if<ModelAsset>(request.inputs[0]);
+    if (!source) return invalid("inputs","expected a model");
+    auto model = *source;
+    for (auto& part : model.meshes)
+        if (auto error = computeTangents(part.data)) return *error;
+    return Value{std::move(model)};
+}
+
+Result<Value> combineModels(const Request& request) {
     auto* a = std::get_if<ModelAsset>(request.inputs[0]);
     auto* b = std::get_if<ModelAsset>(request.inputs[1]);
     if (!a || !b) return invalid("inputs","expected two models");
@@ -87,7 +98,8 @@ Result<Value> merge(const Request& request) {
 
 Result<Value> checker(const Request& request) {
     for (const auto& [name, x] : request.params)
-        if (x < 1 || x > 2048 || std::floor(x) != x) return invalid(name, "expected integer in [1,2048]");
+        if (x < 1 || x > UINT32_MAX || std::floor(x) != x) return invalid(name, "expected a positive integer");
+    if (auto error = request.limit.check("width", 4 * request.params.at("width") * request.params.at("height"))) return *error;
     ImageAsset image;
     image.sourceFormat = "rgba8";
     image.sourceChannels = 4;
@@ -96,10 +108,10 @@ Result<Value> checker(const Request& request) {
     t.width = unsigned(request.params.at("width"));
     t.height = unsigned(request.params.at("height"));
     const auto tile = unsigned(request.params.at("tile"));
-    t.pixels.resize(t.width * t.height * 4);
+    t.pixels.resize(std::size_t(t.width) * t.height * 4);
     for (unsigned y = 0; y < t.height; ++y)
         for (unsigned x = 0; x < t.width; ++x) {
-            const unsigned i = (y * t.width + x) * 4;
+            const auto i = (std::size_t(y) * t.width + x) * 4;
             const bool odd = ((x/tile + y/tile + request.seed) & 1) != 0;
             t.pixels[i] = t.pixels[i+1] = t.pixels[i+2] = odd ? 255 : 0;
             t.pixels[i+3] = 255;
@@ -121,125 +133,6 @@ Result<Value> paint(const Request& r) {
         material.textures.push_back({"baseColor",index,Usage::Color,"rgba",0});
     }
     return Value{std::move(result)};
-}
-
-Result<Value> rawMesh(const Request& r) {
-    const auto positions = r.array("positions");
-    const auto indices = r.array("indices");
-    if (positions.empty() || positions.size() % 3 != 0)
-        return invalid("positions", "expected non-empty flat array of x,y,z triples");
-    const auto count = positions.size() / 3;
-    render::MeshData m;
-    m.positions.reserve(count);
-    for (std::size_t i = 0; i < count; ++i)
-        m.positions.push_back({float(positions[3*i]), float(positions[3*i+1]), float(positions[3*i+2])});
-    const auto normals = r.array("normals");
-    if (!normals.empty()) {
-        if (normals.size() != count * 3) return invalid("normals", "expected 3 floats per vertex");
-        m.normals.reserve(count);
-        for (std::size_t i = 0; i < count; ++i)
-            m.normals.push_back({float(normals[3*i]), float(normals[3*i+1]), float(normals[3*i+2])});
-    }
-    const auto uvs = r.array("uvs");
-    if (!uvs.empty()) {
-        if (uvs.size() != count * 2) return invalid("uvs", "expected 2 floats per vertex");
-        m.uvs.reserve(count);
-        for (std::size_t i = 0; i < count; ++i)
-            m.uvs.push_back({float(uvs[2*i]), float(uvs[2*i+1])});
-    }
-    const auto colors = r.array("colors");
-    if (!colors.empty()) {
-        if (colors.size() != count * 4) return invalid("colors", "expected 4 floats per vertex");
-        m.colors.reserve(count);
-        for (std::size_t i = 0; i < count; ++i)
-            m.colors.push_back({float(colors[4*i]), float(colors[4*i+1]), float(colors[4*i+2]), float(colors[4*i+3])});
-    }
-    const auto tangents = r.array("tangents");
-    if (!tangents.empty()) {
-        if (tangents.size() != count * 4) return invalid("tangents", "expected 4 floats per vertex");
-        m.tangents.reserve(count);
-        for (std::size_t i = 0; i < count; ++i)
-            m.tangents.push_back({float(tangents[4*i]), float(tangents[4*i+1]), float(tangents[4*i+2]), float(tangents[4*i+3])});
-    }
-    if (indices.empty() || indices.size() % 3 != 0)
-        return invalid("indices", "expected non-empty multiple of 3 triangle indices");
-    m.indices.reserve(indices.size());
-    for (std::size_t i = 0; i < indices.size(); ++i) {
-        const double v = indices[i];
-        if (v < 0 || v >= double(count) || v != std::floor(v))
-            return Error{ErrorCode::OutOfRange, "indices[" + std::to_string(i) + "]", "index out of range"};
-        m.indices.push_back(std::uint32_t(v));
-    }
-    const auto submeshes = r.array("submeshes");
-    std::uint32_t maxSlot = 0;
-    if (!submeshes.empty()) {
-        if (submeshes.size() % 3 != 0) return invalid("submeshes", "expected triples of first, count, slot");
-        // Slots get a placeholder material each; more slots than triangles can never be drawn.
-        const double slotLimit = double(std::max<std::size_t>(8, indices.size() / 3));
-        for (std::size_t i = 0; i < submeshes.size(); i += 3) {
-            const double f = submeshes[i], c = submeshes[i+1], s = submeshes[i+2];
-            if (f < 0 || c <= 0 || s < 0 || s >= slotLimit ||
-                f != std::floor(f) || c != std::floor(c) || s != std::floor(s))
-                return invalid("submeshes", "invalid submesh triple");
-            m.submeshes.push_back({std::uint32_t(f), std::uint32_t(c), std::uint32_t(s)});
-            maxSlot = std::max(maxSlot, std::uint32_t(s));
-        }
-    }
-    if (m.normals.empty()) {
-        if (auto err = render::computeNormals(m)) return *err;
-    }
-    ModelAsset model;
-    MeshAsset part;
-    part.key = "mesh/body";
-    part.name = "body";
-    part.data = std::move(m);
-    for (std::uint32_t s = 0; s <= maxSlot; ++s) {
-        part.materials.push_back(s);
-        model.materials.push_back({"material/slot" + std::to_string(s), "slot" + std::to_string(s), {}, {}});
-    }
-    model.meshes.push_back(std::move(part));
-    model.nodes.push_back({"node/body", "body", -1, {}, {0}});
-    if (auto err = normalize(model)) return *err;
-    return Value{std::move(model)};
-}
-
-Result<Value> rawImage(const Request& r) {
-    const double w = r.params.at("width"), h = r.params.at("height");
-    if (w < 1 || w > 4096 || h < 1 || h > 4096 || w != std::floor(w) || h != std::floor(h))
-        return invalid("size", "width and height must be integers in [1,4096]");
-    const auto usageText = r.option("usage", "color");
-    Usage usage = Usage::Color;
-    if (usageText == "data") usage = Usage::Data;
-    else if (usageText == "normal") usage = Usage::Normal;
-    else if (usageText != "color") return invalid("usage", "expected color, data or normal");
-    const auto pixels = r.array("pixels");
-    const auto expected = std::size_t(w) * std::size_t(h) * 4;
-    if (pixels.size() != expected)
-        return invalid("pixels", "expected " + std::to_string(expected) + " RGBA channel values");
-    ImageAsset image;
-    image.usage = usage;
-    image.sourceFormat = "rgba8";
-    image.sourceChannels = 4;
-    image.bitDepth = 8;
-    image.texture.width = std::uint32_t(w);
-    image.texture.height = std::uint32_t(h);
-    image.texture.srgb = (usage == Usage::Color);
-    image.texture.pixels.resize(expected);
-    for (std::size_t i = 0; i < expected; ++i) {
-        if (pixels[i] < 0 || pixels[i] > 255 || pixels[i] != std::floor(pixels[i]))
-            return invalid("pixels[" + std::to_string(i) + "]", "expected integer in [0,255]");
-        image.texture.pixels[i] = std::uint8_t(pixels[i]);
-        if (i % 4 == 3 && image.texture.pixels[i] < 255) image.alpha = true;
-    }
-    return Value{std::move(image)};
-}
-
-Result<Value> rawProfile(const Request& r) {
-    ContourSet out;
-    out.rings.assign(r.rings.begin(), r.rings.end());
-    out.closed = r.params.at("closed") != 0.0;
-    if (auto err = validate(out)) return *err;
-    return Value{std::move(out)};
 }
 }
 
@@ -263,6 +156,56 @@ Registry Registry::standard() {
         add("box", std::move(op));
     }
     {
+        Operator op{1, {{"width",1},{"depth",1},{"segmentsX",1},{"segmentsZ",1}}, 0, [](const Request& r) {
+            return surface(plane(r.params.at("width"), r.params.at("depth"), count(r.params.at("segmentsX")), count(r.params.at("segmentsZ")), r.limit));
+        }};
+        op.outputKind = "model"; op.category = "primitives3d";
+        op.paramMeta["segmentsX"].integer = true; op.paramMeta["segmentsX"].min = 1; op.paramMeta["segmentsZ"].integer = true; op.paramMeta["segmentsZ"].min = 1;
+        op.summary = "Horizontal XZ grid facing +Y.";
+        op.example = "gen.plane({ width: 20, depth: 20 })";
+        add("plane", std::move(op));
+    }
+    {
+        Operator op{1, {{"radius",0.5},{"segments",32},{"rings",16}}, 0, [](const Request& r) {
+            return surface(sphere(r.params.at("radius"), count(r.params.at("segments")), count(r.params.at("rings")), r.limit));
+        }};
+        op.outputKind = "model"; op.category = "primitives3d";
+        op.paramMeta["segments"].integer = true; op.paramMeta["segments"].min = 3; op.paramMeta["rings"].integer = true; op.paramMeta["rings"].min = 2;
+        op.summary = "Sphere of latitude rings and longitude segments.";
+        op.example = "gen.sphere({ radius: 1, segments: 48, rings: 24 })";
+        add("sphere", std::move(op));
+    }
+    {
+        Operator op{1, {{"radiusTop",0.5},{"radiusBottom",0.5},{"height",1},{"segments",32},{"caps",1}}, 0, [](const Request& r) {
+            return surface(cylinder(r.params.at("radiusTop"), r.params.at("radiusBottom"), r.params.at("height"), count(r.params.at("segments")), r.params.at("caps") != 0, r.limit));
+        }};
+        op.outputKind = "model"; op.category = "primitives3d";
+        op.paramMeta["segments"].integer = true; op.paramMeta["segments"].min = 3; op.paramMeta["caps"].boolean = true;
+        op.summary = "Cylinder along Y; a radius of 0 at one end makes a cone.";
+        op.example = "gen.cylinder({ radiusTop: 0, radiusBottom: 1, height: 2 })";
+        add("cylinder", std::move(op));
+    }
+    {
+        Operator op{1, {{"radius",0.5},{"height",1},{"segments",32},{"rings",8}}, 0, [](const Request& r) {
+            return surface(capsule(r.params.at("radius"), r.params.at("height"), count(r.params.at("segments")), count(r.params.at("rings")), r.limit));
+        }};
+        op.outputKind = "model"; op.category = "primitives3d";
+        op.paramMeta["segments"].integer = true; op.paramMeta["segments"].min = 3; op.paramMeta["rings"].integer = true; op.paramMeta["rings"].min = 1;
+        op.summary = "Capsule along Y; height is the straight part between the round ends.";
+        op.example = "gen.capsule({ radius: 0.4, height: 1.2 })";
+        add("capsule", std::move(op));
+    }
+    {
+        Operator op{1, {{"radius",0.5},{"tube",0.2},{"segments",48},{"tubeSegments",16}}, 0, [](const Request& r) {
+            return surface(torus(r.params.at("radius"), r.params.at("tube"), count(r.params.at("segments")), count(r.params.at("tubeSegments")), r.limit));
+        }};
+        op.outputKind = "model"; op.category = "primitives3d";
+        op.paramMeta["segments"].integer = true; op.paramMeta["segments"].min = 3; op.paramMeta["tubeSegments"].integer = true; op.paramMeta["tubeSegments"].min = 3;
+        op.summary = "Ring around the Y axis; radius reaches the middle of the tube.";
+        op.example = "gen.torus({ radius: 1, tube: 0.25 })";
+        add("torus", std::move(op));
+    }
+    {
         Operator op{1, {{"width",64},{"height",64},{"tile",8}}, 0, checker};
         op.outputKind = "image"; op.category = "texture";
         op.summary = "Procedural RGBA8 checkerboard texture seeded for phase.";
@@ -280,12 +223,13 @@ Registry Registry::standard() {
         Operator op{1, {{"width",1},{"length",1},{"height",0},{"segments",16},
                         {"control1",0},{"control2",0},{"endX",0}}, 0, strip};
         op.outputKind = "model"; op.category = "modeling";
+        op.paramMeta["segments"].integer = true; op.paramMeta["segments"].min = 1;
         op.summary = "Horizontal XZ cubic Bezier ribbon strip facing +Y.";
         op.example = "api.gen.ribbon{length=24, width=3, segments=32, control1=4}";
         add("ribbon", std::move(op));
     }
     {
-        Operator op{1, {}, 2, merge};
+        Operator op{1, {}, 2, combineModels};
         op.inputKinds = {"model", "model"}; op.outputKind = "model"; op.category = "mesh";
         op.summary = "Combine models into one multi-slot mesh without welding.";
         op.example = "a:combine(b)";
@@ -297,6 +241,13 @@ Registry Registry::standard() {
         op.summary = "Average vertex normals across matching positions.";
         op.example = "box:smooth()";
         add("smooth", std::move(op));
+    }
+    {
+        Operator op{1, {}, 1, addTangents};
+        op.inputKinds = {"model"}; op.outputKind = "model"; op.category = "mesh";
+        op.summary = "Compute tangents along the texture u direction for normal maps.";
+        op.example = "gen.tangents(gen.sphere({ radius: 1 }))";
+        add("tangents", std::move(op));
     }
     {
         Operator op{1, {}, 0, [](const Request& r) { return surface(polygon(r.rings)); }, true};
@@ -316,31 +267,11 @@ Registry Registry::standard() {
         op.example = "api.gen.extrude{rings=rings, depth=0.7}";
         add("extrude", std::move(op));
     }
-    {
-        Operator op{1, {}, 0, rawMesh};
-        op.outputKind = "model"; op.category = "raw";
-        op.arrayDefaults = {{"positions",{}},{"indices",{}},{"normals",{}},{"uvs",{}},{"colors",{}},{"tangents",{}},{"submeshes",{}}};
-        op.summary = "Build a model directly from raw vertex/index arrays.";
-        op.example = "api.gen.mesh{positions={0,0,0, 1,0,0, 0,1,0}, indices={0,1,2}}";
-        add("mesh", std::move(op));
-    }
-    {
-        Operator op{1, {{"width",1},{"height",1}}, 0, rawImage};
-        op.outputKind = "image"; op.category = "raw";
-        op.stringDefaults = {{"usage","color"}};
-        op.paramMeta["usage"] = {"Image color space/usage", {}, {}, false, {"color","data","normal"}};
-        op.arrayDefaults = {{"pixels",{}}};
-        op.summary = "Build an RGBA8 image directly from raw channel values.";
-        op.example = "api.gen.image{width=1, height=1, pixels={255,255,255,255}}";
-        add("image", std::move(op));
-    }
-    {
-        Operator op{1, {{"closed",1}}, 0, rawProfile, true};
-        op.outputKind = "profile"; op.category = "profile";
-        op.summary = "Create a reusable 2D ContourSet from rings.";
-        op.example = "api.gen.profile{rings={{-1,-1,1,-1,1,1,-1,1}}}";
-        add("profile", std::move(op));
-    }
+    addRawOperators(result);
     return result;
+}
+
+bool Registry::immediate(const Operator& op) {
+    return !op.inputs && !op.maxInputs && op.outputKind == "model" && op.category != "raw";
 }
 }

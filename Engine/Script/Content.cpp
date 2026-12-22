@@ -1,5 +1,4 @@
 #include "Internal.hpp"
-#include <cmath>
 #include <set>
 
 namespace haniya::script {
@@ -54,56 +53,16 @@ Status parseMemberPath(JSContext* ctx, JSValueConst val, std::vector<std::string
     return {};
 }
 
-Status parseRings(JSContext* ctx, JSValueConst val, std::vector<content::Contour>& out, std::string_view path) {
-    if (!JS_IsArray(val))
-        return Error{ErrorCode::InvalidValue, std::string(path), "rings must be an array of number arrays"};
-    std::int64_t ringCount = 0;
-    JS_GetLength(ctx, val, &ringCount);
-    out.clear();
-    out.reserve(static_cast<std::size_t>(ringCount));
-    for (std::int64_t r = 0; r < ringCount; ++r) {
-        JSValue ringVal = JS_GetPropertyUint32(ctx, val, static_cast<std::uint32_t>(r));
-        if (!JS_IsArray(ringVal)) {
-            JS_FreeValue(ctx, ringVal);
-            return Error{ErrorCode::InvalidValue, std::string(path), "each ring must be a flat [x0,y0,...] array"};
-        }
-        std::int64_t len = 0;
-        JS_GetLength(ctx, ringVal, &len);
-        if (len % 2 != 0) {
-            JS_FreeValue(ctx, ringVal);
-            return Error{ErrorCode::InvalidValue, std::string(path), "each ring must have an even number of coordinates"};
-        }
-        content::Contour contour;
-        contour.reserve(static_cast<std::size_t>(len / 2));
-        for (std::int64_t j = 0; j < len; j += 2) {
-            JSValue vx = JS_GetPropertyUint32(ctx, ringVal, static_cast<std::uint32_t>(j));
-            JSValue vy = JS_GetPropertyUint32(ctx, ringVal, static_cast<std::uint32_t>(j + 1));
-            double x = 0, y = 0;
-            const bool ok = jsReadNumber(ctx, vx, x) && jsReadNumber(ctx, vy, y);
-            JS_FreeValue(ctx, vx);
-            JS_FreeValue(ctx, vy);
-            if (!ok) {
-                JS_FreeValue(ctx, ringVal);
-                return Error{ErrorCode::InvalidValue, std::string(path), "ring coordinates must be finite numbers"};
-            }
-            contour.push_back({static_cast<float>(x), static_cast<float>(y)});
-        }
-        JS_FreeValue(ctx, ringVal);
-        out.push_back(std::move(contour));
-    }
-    return {};
+bool hasNodeKey(const Instance& inst, const std::string& key) { return inst.contentKeys.contains(key); }
+
+const content::Node* findNodeByKey(const Instance& inst, const std::string& key) {
+    const auto it = inst.contentKeys.find(key);
+    return it == inst.contentKeys.end() ? nullptr : &inst.contentNodes[it->second];
 }
 
-bool hasNodeKey(const Instance& inst, std::string_view key) {
-    for (const auto& n : inst.contentNodes)
-        if (n.key == key) return true;
-    return false;
-}
-
-const content::Node* findNodeByKey(const Instance& inst, std::string_view key) {
-    for (const auto& n : inst.contentNodes)
-        if (n.key == key) return &n;
-    return nullptr;
+void addNode(Instance& inst, content::Node node) {
+    inst.contentKeys.emplace(node.key, inst.contentNodes.size());
+    inst.contentNodes.push_back(std::move(node));
 }
 
 JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int, JSValue* funcData) {
@@ -128,62 +87,6 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
         node.inputs.push_back(ik);
         ++argIdx;
     }
-
-    auto readParams = [&](JSValueConst obj) -> Status {
-        JSPropertyEnum* props = nullptr;
-        std::uint32_t count = 0;
-        if (JS_GetOwnPropertyNames(ctx, &props, &count, obj, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0)
-            return Error{ErrorCode::Script, opName, "failed reading operator params"};
-        for (std::uint32_t i = 0; i < count; ++i) {
-            const char* ks = JS_AtomToCString(ctx, props[i].atom);
-            std::string k = ks ? ks : "";
-            if (ks) JS_FreeCString(ctx, ks);
-            JSValue v = JS_GetProperty(ctx, obj, props[i].atom);
-            if (JS_IsUndefined(v) || k == "key" || k == "lifetime" || k == "seed" || k == "member") {
-                JS_FreeValue(ctx, v);
-                continue;
-            }
-            if (k == "rings") {
-                auto err = parseRings(ctx, v, node.rings, opName + ".rings");
-                JS_FreeValue(ctx, v);
-                if (err) { JS_FreePropertyEnum(ctx, props, count); return err; }
-                continue;
-            }
-            if (JS_IsNumber(v)) {
-                double d = 0;
-                if (!jsReadNumber(ctx, v, d)) {
-                    JS_FreeValue(ctx, v); JS_FreePropertyEnum(ctx, props, count);
-                    return Error{ErrorCode::InvalidValue, opName + "." + k, "parameter must be finite"};
-                }
-                node.params[k] = d;
-            } else if (JS_IsString(v)) {
-                node.options[k] = jsReadString(ctx, v);
-            } else if (JS_IsArray(v)) {
-                std::int64_t len = 0;
-                JS_GetLength(ctx, v, &len);
-                std::vector<double> arr;
-                arr.reserve(static_cast<std::size_t>(len));
-                for (std::int64_t j = 0; j < len; ++j) {
-                    JSValue e = JS_GetPropertyUint32(ctx, v, static_cast<std::uint32_t>(j));
-                    double d = 0;
-                    const bool ok = jsReadNumber(ctx, e, d);
-                    JS_FreeValue(ctx, e);
-                    if (!ok) {
-                        JS_FreeValue(ctx, v); JS_FreePropertyEnum(ctx, props, count);
-                        return Error{ErrorCode::InvalidValue, opName + "." + k, "array parameter expects finite numbers"};
-                    }
-                    arr.push_back(d);
-                }
-                node.arrays[k] = std::move(arr);
-            } else {
-                JS_FreeValue(ctx, v); JS_FreePropertyEnum(ctx, props, count);
-                return Error{ErrorCode::InvalidValue, opName + "." + k, "unsupported operator parameter value type"};
-            }
-            JS_FreeValue(ctx, v);
-        }
-        JS_FreePropertyEnum(ctx, props, count);
-        return {};
-    };
 
     auto applyOpts = [&](JSValueConst obj) -> Status {
         JSValue kProp = JS_GetPropertyStr(ctx, obj, "key");
@@ -218,7 +121,7 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
     if (argIdx < argc && !JS_IsUndefined(argv[argIdx])) {
         if (!JS_IsObject(argv[argIdx]))
             return throwError(ctx, Error{ErrorCode::InvalidValue, opName, "expected params object"});
-        if (auto err = readParams(argv[argIdx])) return throwError(ctx, *err);
+        if (auto err = readOperatorParams(ctx, argv[argIdx], opName, ops.at(opName), node)) return throwError(ctx, *err);
         if (auto err = applyOpts(argv[argIdx])) return throwError(ctx, *err);
         ++argIdx;
     }
@@ -233,7 +136,7 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
         return throwError(ctx, Error{ErrorCode::Conflict, node.key, "duplicate content node key"});
     if (node.memberPath.empty() && !node.internal) node.memberPath.push_back(node.key);
     const std::string key = node.key;
-    inst->contentNodes.push_back(std::move(node));
+    addNode(*inst, std::move(node));
     return makeNodeRef(ctx, key, opName);
 }
 
@@ -286,7 +189,7 @@ JSValue jsDefineAsset(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         } else JS_FreeValue(ctx, mProp);
     }
     const std::string op = copy.op;
-    inst->contentNodes.push_back(std::move(copy));
+    addNode(*inst, std::move(copy));
     return makeNodeRef(ctx, key, op);
 }
 
@@ -328,7 +231,7 @@ JSValue jsGroupAdd(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
     copy.internal = false;
     copy.memberPath = std::move(fullPath);
     const std::string op = copy.op;
-    inst->contentNodes.push_back(std::move(copy));
+    addNode(*inst, std::move(copy));
     return makeNodeRef(ctx, joined, op);
 }
 
@@ -347,6 +250,12 @@ JSValue jsCreateGroup(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     JS_SetPropertyStr(ctx, g, "path", arr);
     JS_SetPropertyStr(ctx, g, "add", JS_NewCFunction(ctx, jsGroupAdd, "add", 2));
     return g;
+}
+
+// Generated content ends up as render resources, so it shares their limit.
+content::ByteLimit contentLimit(const Instance& inst) {
+    const auto* resources = inst.host->services.resources;
+    return {resources ? std::size_t(resources->limits().bytes) : std::size_t(1) << 30, "limits.resourceMemoryMiB"};
 }
 
 template<class Tag>
@@ -377,7 +286,7 @@ void attachContentModule(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
 Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx,
                                 const std::map<std::string, UploadedAsset>* previous) {
     if (inst.contentNodes.empty()) return {};
-    inst.contentGraph = std::make_unique<content::Graph>(inst.entry);
+    inst.contentGraph = std::make_unique<content::Graph>(inst.entry, contentLimit(inst));
     if (auto err = inst.contentGraph->update(inst.host->registry, inst.contentNodes,
                                              inst.host->simulation->seed(), inst.host->simulation->tick(),
                                              inst.host->services.readFile))

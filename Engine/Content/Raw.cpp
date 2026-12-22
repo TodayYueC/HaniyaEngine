@@ -1,0 +1,185 @@
+#include "Raw.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+namespace haniya::content {
+namespace {
+Error invalid(std::string field, std::string text) {
+    return {ErrorCode::InvalidValue, std::move(field), std::move(text)};
+}
+
+// Values given either as a plain array or as a TypedArray.
+template<class T> std::vector<T> values(const Request& r, std::string_view name) {
+    if (const auto* bytes = r.blob(name)) {
+        std::vector<T> out(bytes->size() / sizeof(T));
+        if (!out.empty()) std::memcpy(out.data(), bytes->data(), out.size() * sizeof(T));
+        return out;
+    }
+    const auto source = r.array(name);
+    std::vector<T> out(source.size());
+    std::transform(source.begin(), source.end(), out.begin(), [](double v) { return T(v); });
+    return out;
+}
+
+// One attribute of `count` vertices; T is made of floats. An absent attribute stays empty.
+template<class T> Status attribute(const Request& r, const char* name, std::size_t count, std::vector<T>& out) {
+    constexpr std::size_t width = sizeof(T) / sizeof(float);
+    const auto flat = values<float>(r, name);
+    if (flat.empty()) return {};
+    if (flat.size() != count * width)
+        return invalid(name, "expected " + std::to_string(width) + " numbers per vertex");
+    out.resize(count);
+    std::memcpy(out.data(), flat.data(), flat.size() * sizeof(float));
+    return {};
+}
+
+Result<Value> rawMesh(const Request& r) {
+    render::MeshData m;
+    const auto* packed = r.blob("positions");
+    const auto numbers = packed ? packed->size() / sizeof(float) : r.array("positions").size();
+    if (!numbers || numbers % 3 != 0) return invalid("positions", "expected x, y, z for every vertex");
+    const auto count = numbers / 3;
+    for (auto& error : {attribute(r, "positions", count, m.positions), attribute(r, "normals", count, m.normals),
+                        attribute(r, "uvs", count, m.uvs), attribute(r, "colors", count, m.colors),
+                        attribute(r, "tangents", count, m.tangents)})
+        if (error) return *error;
+    const auto plain = r.array("indices");
+    for (std::size_t i = 0; i < plain.size(); ++i)
+        if (plain[i] < 0 || plain[i] >= double(count) || plain[i] != std::floor(plain[i]))
+            return Error{ErrorCode::OutOfRange, "indices[" + std::to_string(i) + "]", "index out of range"};
+    m.indices = values<std::uint32_t>(r, "indices");
+    if (m.indices.empty() || m.indices.size() % 3 != 0) return invalid("indices", "expected three indices per triangle");
+    for (std::size_t i = 0; i < m.indices.size(); ++i)
+        if (m.indices[i] >= count)
+            return Error{ErrorCode::OutOfRange, "indices[" + std::to_string(i) + "]", "index out of range"};
+    const auto submeshes = r.array("submeshes");
+    std::uint32_t maxSlot = 0;
+    if (!submeshes.empty()) {
+        if (submeshes.size() % 3 != 0) return invalid("submeshes", "expected triples of first, count, slot");
+        // Slots get a placeholder material each; more slots than triangles can never be drawn.
+        const double slotLimit = double(std::max<std::size_t>(8, m.indices.size() / 3));
+        for (std::size_t i = 0; i < submeshes.size(); i += 3) {
+            const double f = submeshes[i], c = submeshes[i+1], s = submeshes[i+2];
+            if (f < 0 || c <= 0 || s < 0 || s >= slotLimit ||
+                f != std::floor(f) || c != std::floor(c) || s != std::floor(s))
+                return invalid("submeshes", "invalid submesh triple");
+            m.submeshes.push_back({std::uint32_t(f), std::uint32_t(c), std::uint32_t(s)});
+            maxSlot = std::max(maxSlot, std::uint32_t(s));
+        }
+    }
+    if (m.normals.empty()) {
+        if (auto err = render::computeNormals(m)) return *err;
+    }
+    ModelAsset model;
+    MeshAsset part;
+    part.key = "mesh/body";
+    part.name = "body";
+    part.data = std::move(m);
+    for (std::uint32_t s = 0; s <= maxSlot; ++s) {
+        part.materials.push_back(s);
+        model.materials.push_back({"material/slot" + std::to_string(s), "slot" + std::to_string(s), {}, {}});
+    }
+    model.meshes.push_back(std::move(part));
+    model.nodes.push_back({"node/body", "body", -1, {}, {0}});
+    if (auto err = normalize(model)) return *err;
+    return Value{std::move(model)};
+}
+
+struct Format { std::string_view name; render::PixelFormat format; std::uint32_t channels, depth; };
+constexpr Format formats[] = {
+    {"rgba8", render::PixelFormat::RGBA8, 4, 8}, {"r8", render::PixelFormat::R8, 1, 8}, {"rg8", render::PixelFormat::RG8, 2, 8},
+    {"rgba16f", render::PixelFormat::RGBA16F, 4, 16}, {"rgba32f", render::PixelFormat::RGBA32F, 4, 32},
+    {"r16f", render::PixelFormat::R16F, 1, 16}, {"r32f", render::PixelFormat::R32F, 1, 32},
+};
+
+Result<Value> rawImage(const Request& r) {
+    const double w = r.params.at("width"), h = r.params.at("height");
+    if (w < 1 || h < 1 || w > UINT32_MAX || h > UINT32_MAX || w != std::floor(w) || h != std::floor(h))
+        return invalid("size", "width and height must be positive integers");
+    const auto usageText = r.option("usage");
+    ImageAsset image;
+    image.usage = usageText == "data" ? Usage::Data : usageText == "normal" ? Usage::Normal : Usage::Color;
+    if (image.usage == Usage::Color && r.params.at("srgb") == 0) image.usage = Usage::Data;
+    const auto& format = *std::find_if(std::begin(formats), std::end(formats), [&](const Format& f) { return f.name == r.option("format"); });
+    image.sourceFormat = format.name;
+    image.sourceChannels = format.channels;
+    image.bitDepth = format.depth;
+    auto& t = image.texture;
+    t.width = std::uint32_t(w);
+    t.height = std::uint32_t(h);
+    t.format = format.format;
+    t.filter = r.option("filter") == "nearest" ? render::Filter::Nearest : render::Filter::Linear;
+    t.wrap = r.option("wrap") == "clamp" ? render::Wrap::Clamp : render::Wrap::Repeat;
+    t.srgb = image.usage == Usage::Color && render::supportsSrgb(t);
+    const double expected = w * h * format.channels * (format.depth / 8);
+    if (const auto* bytes = r.blob("pixels")) {
+        t.pixels = *bytes;
+    } else {
+        const auto pixels = r.array("pixels");
+        if (format.depth != 8 && !pixels.empty()) return invalid("pixels", "give " + image.sourceFormat + " pixels as a TypedArray");
+        t.pixels.resize(pixels.size());
+        for (std::size_t i = 0; i < pixels.size(); ++i) {
+            if (pixels[i] < 0 || pixels[i] > 255 || pixels[i] != std::floor(pixels[i]))
+                return invalid("pixels[" + std::to_string(i) + "]", "expected integer in [0,255]");
+            t.pixels[i] = std::uint8_t(pixels[i]);
+        }
+    }
+    if (double(t.pixels.size()) != expected)
+        return invalid("pixels", "expected " + std::to_string(std::uint64_t(expected)) + " bytes, got " + std::to_string(t.pixels.size()));
+    if (t.format == render::PixelFormat::RGBA8)
+        for (std::size_t i = 3; i < t.pixels.size() && !image.alpha; i += 4) image.alpha = t.pixels[i] < 255;
+    return Value{std::move(image)};
+}
+
+Result<Value> rawProfile(const Request& r) {
+    ContourSet out;
+    out.rings.assign(r.rings.begin(), r.rings.end());
+    out.closed = r.params.at("closed") != 0.0;
+    if (auto err = validate(out)) return *err;
+    return Value{std::move(out)};
+}
+}
+
+void addRawOperators(Registry& registry) {
+    auto add = [&](const char* name, Operator op) {
+        if (auto error = registry.add(name, std::move(op))) throw std::logic_error(error->message);
+    };
+    {
+        Operator op{1, {}, 0, rawMesh};
+        op.outputKind = "model"; op.category = "raw";
+        op.arrayDefaults = {{"positions",{}},{"indices",{}},{"normals",{}},{"uvs",{}},{"colors",{}},{"tangents",{}},{"submeshes",{}}};
+        for (const auto& [name, unused] : op.arrayDefaults) {
+            (void)unused;
+            op.blobs[name] = name == "indices" || name == "submeshes" ? Element::Uint32 : Element::Float32;
+        }
+        op.summary = "Build a model directly from vertex and index arrays, such as the result of geometry.*.";
+        op.example = "api.gen.mesh{positions={0,0,0, 1,0,0, 0,1,0}, indices={0,1,2}}";
+        add("mesh", std::move(op));
+    }
+    {
+        Operator op{1, {{"width",1},{"height",1},{"srgb",1}}, 0, rawImage};
+        op.outputKind = "image"; op.category = "raw";
+        op.stringDefaults = {{"usage","color"},{"format","rgba8"},{"filter","linear"},{"wrap","repeat"}};
+        op.paramMeta["usage"] = {"What the channels mean", {}, {}, false, false, {"color","data","normal"}};
+        op.paramMeta["format"] = {"Channel layout of pixels", {}, {}, false, false, {}};
+        for (const auto& f : formats) op.paramMeta["format"].choices.emplace_back(f.name);
+        op.paramMeta["filter"].choices = {"linear","nearest"};
+        op.paramMeta["wrap"].choices = {"repeat","clamp"};
+        op.paramMeta["srgb"] = {"False for linear data, like usage data", {}, {}, false, true, {}};
+        op.arrayDefaults = {{"pixels",{}}};
+        op.blobs["pixels"] = Element::Bytes;
+        op.summary = "Build an image directly from pixels, such as a CanvasTexture or DataTexture.";
+        op.example = "api.gen.image{width=1, height=1, pixels={255,255,255,255}}";
+        add("image", std::move(op));
+    }
+    {
+        Operator op{1, {{"closed",1}}, 0, rawProfile, true};
+        op.outputKind = "profile"; op.category = "profile"; op.paramMeta["closed"].boolean = true;
+        op.summary = "Create a reusable 2D ContourSet from rings.";
+        op.example = "api.gen.profile{rings={{-1,-1,1,-1,1,1,-1,1}}}";
+        add("profile", std::move(op));
+    }
+}
+}
