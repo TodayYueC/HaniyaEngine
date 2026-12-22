@@ -25,7 +25,7 @@ G03 分步交付，本页记录已完成的部分，以及仍未完成的部分�
     - 着色器经无绑定表读取顶点（vertex pulling），因此一个管线可以画任何网格。
     - 缺法线时用 `render::computeNormals` 补齐。缺 UV 补 (0, 0)，缺颜色补白色。
   - **纹理。** 一律存成 RGBA8：sRGB 纹理用 `RGBA8Srgb`，由硬件解码；R8 扩展为不透明灰色。
-  - **采样器。** 按过滤与环绕方式共享四个。
+  - **采样器。** 按过滤与环绕方式共享四个。线性过滤的采样器使用最高 8 倍各向异性过滤（受适配器上限约束），斜视角的地面与墙面不会糊成一片。
   - **释放。** 销毁走 RHI 的延迟释放，正在绘制中的帧不受影响。
 - **`Materials`。** 按名称保存编译好的材质和后处理效果，两者的名称互不冲突。
   - `create(compiler)` 编译标准材质和剔除着色器。
@@ -41,7 +41,8 @@ G03 分步交付，本页记录已完成的部分，以及仍未完成的部分�
     - `instances`：按图层过滤后送去 GPU 剔除的实例数；
     - `uploadedInstances`：本次复制进常驻场景的实例记录数；
     - `fallbacks`：回退的材质和被略过的效果；
-    - `passes`：实际运行的渲染图通道。
+    - `passes`：实际运行的渲染图通道；
+    - `rebuiltPlans`：本次重建绘制计划的视图与级联数，沿用上一帧计划的不计。
   - **提交顺序。** 同一个渲染器录制的列表必须按录制顺序提交，因为每个列表携带的是相对上一个列表的场景改动。
 
 ## 绘制规则
@@ -103,7 +104,9 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
   - 沿光线方向向光源延伸，把所有投射者都包括进来；
   - 投射者是不透明和遮罩条目中 `castShadows` 为真的，半透明条目不投射。
 - **阴影绘制。** 与主视图走同一套 GPU 剔除和间接绘制，只写深度：不剔背面，带常量和斜率深度偏移。alpha 遮罩剔掉的纹素不投射阴影。
-- **采样。** 标准光照对阴影光源做 3×3 PCF：取第一个包含该点的级联，并沿法线偏移 1.5 个纹素以避免阴影粉刺，级联之外视为受光。调用 `standard(s)` 的自定义材质同样得到阴影。
+- **采样。** 标准光照对阴影光源做三个纹素宽的盒式 PCF，沿法线偏移 1.5 个纹素以避免阴影粉刺。调用 `standard(s)` 的自定义材质同样得到阴影。
+  - 每个纹素按被盒子覆盖的面积加权，所以阴影边缘随位置连续变化，不出现阶梯；
+  - 每个级联最外侧约十分之一与下一级联混合，最后一个级联则淡出到完全受光，级联接缝和 `shadowDistance` 处没有硬边。
 
 ## 常驻场景与 GPU 剔除
 
@@ -113,6 +116,11 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
   - **扩容。** 容量不够时换一块更大的缓冲区并整体重写，旧缓冲区交给列表释放。
   - **拾取号。** 拾取号随条目位置变化，所以不放在常驻数据里，而放在每帧的视图记录中。删掉一个实体不会让其他实例重新上传。
 - **视图记录。** CPU 为每个视图、每个通道（3D、画布）生成记录 `(槽位, 拾取号, 材质, 0)`，并按上面的合批规则分成批次。图层过滤和 ID 通道的拾取过滤都在这一步完成。
+- **绘制计划的沿用。** 记录与批次（含其 GPU 缓冲区）按视图、级联和 `renderScene` Pass 跨帧保留，氛围、自定义着色器和自定义 Pass 开启时同样适用。
+  - 绘制顺序、可见性、材质绑定、槽位、图层和着色器代次都不变时直接沿用，移动物体或相机只改变像素；
+  - 任何着色器重新编译都会重建，因为着色器决定哪些条目可以合批；
+  - 半透明条目的深度顺序真的改变时，全部计划重建。仅仅移动相机而顺序不变时不重建（`IncrementalFrame` 与 `RenderGraph` 有回归测试）；
+  - 需要自己的半透明顺序的视图（非首个视图且半透明条目多于一个）每帧重建。
 - **GPU 剔除。** 每个视图依次运行三个计算调度，之间用屏障分隔：
   1. 用世界包围盒对视锥六个平面做 p 顶点测试，再在每个 256 条记录的块内做前缀和；
   2. 单线程把块合计转换成块偏移；
@@ -120,7 +128,7 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 
   可见实例的顺序与线程调度无关，所以同一帧的画面是确定的。
 - **间接绘制。** 每个批次一次 `drawIndexedIndirect`。批次的 `firstInstance` 指向可见列表，顶点着色器用 Vulkan 实例号（`SV_VulkanInstanceID`）直接定位记录。
-- **每帧缓冲区。** 材质、光源、视锥平面、记录、批次、剔除暂存、可见列表和间接参数都交给命令列表持有（`CommandList::release`），GPU 用完后释放。
+- **每帧缓冲区。** 材质、光源和视锥平面交给命令列表持有（`CommandList::release`），GPU 用完后释放。记录、批次、剔除暂存、可见列表和间接参数属于绘制计划，随计划保留或重建。
 
 ## 材质
 
@@ -243,15 +251,22 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 - **主深度可采样与 `PassGraph`（`Engine/Renderer/PassGraph.{hpp,cpp}`）**：
   - 主深度纹理补充 `gpu::Sampled`（`DepthTarget | Sampled | CopySource`），供深度描边与自定义 Pass 直接采样（`linearizeDepth(sceneDepth(uv))`），不破坏 `Options::depthReadback`；
   - `PassGraph` 同时跟踪纹理与缓冲读写依赖（支持导入持久化 `TextureHandle`/`BufferHandle` 与命名瞬时 RT），按主视口固定尺寸或比例 `scale`（钳位 ≥ 1）解析目标尺寸；执行显式依赖环检测（返回含环路名的 `ErrorCode::Cycle`）、同 Pass 读写冲突检测（拒绝图形 Pass 对同一 RT 同时读写，允许计算 Pass 显式声明 `BufferReadWrite` / `StorageReadWrite`；同一纹理不能在同 Pass 内既作存储图像又被采样，否则返回 `ErrorCode::Conflict`）、存活 Pass 读取无人写入的瞬时纹理时返回 `ErrorCode::MissingInput`、确定性 Kahn 拓扑排序、死 Pass 裁剪（保留写入持久化缓冲/纹理或带外部副作用的 Pass）、非重叠瞬时 RT 的 `TexturePool` 别名复用，以及自动布局转换与 `list.barrier()`。
+  - 依赖推导与冲突检查的开销与声明的访问总数近似成线性，与材质纹理数量不成平方关系；
+  - 持久化纹理在同一列表内先被绘制、后被采样时，图在两者之间追加一次全局内存屏障。Intel UHD 770 上只有布局转换时，材质会采到该纹理上一帧的内容；加屏障后双 GPU 一致。校验层对原写法没有报告，成因未能确认是驱动还是同步范围。
+- **Pass 的颜色与初值约定（`PassContractTests.cpp`）**：
+  - `sceneColor` 对 Pass 始终是线性颜色。Pass 写入场景颜色且目标为 `UNORM` 时，同样经过中间纹理，由最后一步统一编码，结果不取决于是否恰好采样了场景；未启用氛围的 `hdr: false` 中间纹理用 `RGBA8Srgb`，保住暗部精度；
+  - 图形 Pass 首次写入瞬时目标且没有给 `clearColor` 时清为透明黑，不会读到纹理池里其他目标的旧内容；计算 Pass 首次写入的瞬时目标不自动清除，须写满；
+  - `renderScene` Pass 与主场景采样同样的阴影、IBL、材质纹理和缓冲，半透明按自己的相机排序。`Offscreen` 与 `BeforeShadow` 早于阴影通道，因此没有阴影；需要阴影时用 `BeforeOpaque` 或更晚的插槽。
 - **声明式 `GraphicsPass` / `ComputePass` 与命名 RT（`Pipeline.hpp` / `PassCompiler.{hpp,cpp}` / `PassBinding.cpp` / `CustomPasses.{hpp,cpp}`）**：
   - `Options::pipeline`（`RenderPipelineDesc`）开放命名瞬时 `targets` 与多插槽 `passes`（`Offscreen`/`BeforeShadow`/`BeforeOpaque`/`AfterOpaque`/`AfterTransparent`/`BeforePost`/`AfterPost`）；
   - `ShaderMode::Compute`（`[shader("compute")] csMain`、`RWByteAddressBuffer` + `binding 3` `RWTexture2D<float4>`）与 `ShaderMode::Pass`（全屏三角形 + `float4 effect(float2 uv)` + `ByteAddressBuffer` 只读缓冲 + `sceneColor`/`sceneDepth`/`linearizeDepth`）经 `PassCompiler` 编译并复用 `#line` 诊断与回滚；全屏 `effect(uv)` 使用 `ShaderMode::Pass`，自定义顶点数/实例数绘制（如 `draw(6, 100000)`）使用 `ShaderMode::Raw`，并在 `vsMain`/`fsMain` 读取命名绑定前调用 `bindMaterial(0u)`；`source(uv)` 仅在输入与输出同尺寸时对当前像素逐像素精确读取，输出到缩放 RT 时按 `uv` 采样整幅图像；
   - `GraphicsPass` 支持默认全屏 `draw(3)`、实例化 `draw(vertices, instances)`（如 10 万级 GPGPU 粒子直接消费 `ComputePass` 的 `Storage` 缓冲）、可选 `drawIndirect`、`Offscreen` 场景离屏渲染（`renderScene` + `viewIndex` 或自定义 `PassCamera` 到持久化 `RenderTarget | Sampled` 纹理供 3D 监视器采样）及基础混合/剔除/深度状态；`Offscreen` `renderScene` 不会自动排除采样其输出纹理的网格，须用相机 `lens.layers` 或视锥把监视器网格自身隔离在外，避免同一纹理边写边采的反馈环；`binding 0` 同时提供 `TextureCube cubeTextures[]` 与 `Texture2DArray arrayTextures[]` 别名声明。
 - **高颜值默认氛围底座（`Atmosphere.{hpp,cpp}` / `Ibl.{hpp,cpp}` / `AtmosphereShaders.hpp` / `IblShaders.hpp`）**：
   - `Options::atmosphere` 为 `std::optional<Atmosphere>`（默认 `std::nullopt`，保持与既有渲染路径及 85 项基线测试 100% 兼容）；启用后走线性 `RGBA16F` HDR → 可选默认程序天空（`Gradient`/`RayleighMie`）或自定义 `skyShader` → 主场景（IBL + 距离/高度雾）→ `AfterTransparent`/`BeforePost` 自定义 Pass → 半分辨率起步降/升采样 Bloom 金字塔（关闭或 `intensity <= 0` 时零 Pass 开销）→ 色调映射（`AgX`/`ACESFilmic`/`Neutral`/`None`）+ 曝光 + 可选 1D（`N×1`）/3D 横向 strip（`N²×N`，如 `1024×32`）线性 LUT（非法尺寸或 sRGB 格式 fail-fast 报错）+ sRGB/gamma 编码 → `AfterPost` → `canvas`（UI 始终在色调映射后渲染，不受雾与 Bloom 影响）；四种色调映射均输出线性值，编码只做一次；`AfterPost` 采样 `sceneColor` 时，线性目标（sRGB/浮点格式）的中间纹理为 `RGBA16F`，仅 `UNORM` 目标为 `RGBA8`；未启用氛围时，只要存在 `AfterOpaque` 及之后任一插槽的 Pass，`canvas` 同样移到所有 Pass 之后单独绘制；氛围参数在录制开始时统一校验（非有限值、负的 `ibl.intensity`/`fog.sunScatter` 等返回 `ErrorCode::InvalidValue`，`ibl.intensity == 0` 合法并关闭 IBL）；
-  - IBL（Cubemap → 漫反射 Irradiance → 多级粗糙度 Prefilter GGX + 首次缓存 `128×128` BRDF LUT）支持默认程序天空与自定义 `ShaderHook::Sky`，按完整脏键缓存（仅当天空模式/自定义 sky 代次/参数/分辨率或 `ibl.version` 变化时重算，由 `Stats::iblRebuilds` 报告），自动接入 `standardLighting` 与 `sampleEnvironment` / `_haniyaHookLighting`；
+  - IBL（Cubemap → 漫反射 Irradiance → 多级粗糙度 Prefilter GGX + 首次缓存 `128×128` BRDF LUT）支持默认程序天空与自定义 `ShaderHook::Sky`，按天空真正读取的内容缓存，由 `Stats::iblRebuilds` 报告重算：内置天空取解析后的天空参数；自定义 `sky` 取着色器代次、环境光与第一盏平行光的方向和颜色×强度，忽略它读不到的 `Atmosphere::sky`；两者都含分辨率与 `ibl.version`，自动接入 `standardLighting` 与 `sampleEnvironment` / `_haniyaHookLighting`；环境 Cubemap 带完整 mip 链，卷积按每个样本的概率密度选 mip，小而亮的光源得到平滑高光而不是散落亮点；场景有平行光时，内置天空的太阳圆盘不进入 IBL，避免同一个太阳计两次；
   - 全部 `M2-C` 内置着色器（`ibl` 4 入口、`atmosphere` 5 入口）经 `Tools/BakeShaders.cpp` 烘焙进 `BakedShaders.inc`，`player` 保持零 Slang 编译器依赖。
-  - **验收测试**：`RenderGraph`（单测 + 深度描边 + 离屏监视器 + 10 万 GPGPU 粒子 + 缩放 `source(uv)`/画布次序/线性 `AfterPost` 组合 + 负例）、`Atmosphere`（基线/HDR 色调映射/Bloom/距离高度雾+画布/IBL 缓存/1D&3D LUT）与 `BakedDraw`（无 Slang 启用 `Atmosphere{}`）均在 RTX 4070 SUPER 与 Intel UHD 770 双适配器上通过真实 VVL + 同步校验（0 错误、0 警告）。
+  - **源码分工**：`Renderer.cpp`（生命周期与公开入口）→ `FrameRecorder.{hpp,cpp}`（一帧的阶段与通道次序）→ `SceneUpload.cpp`（常驻场景）、`ViewPlan.cpp`（视图与级联计划）、`FrameUpload.cpp`（帧数据、剔除、分簇）、`SceneDraw.cpp`（绘制调用）；M2-C 的图由 `PipelineGraph.{hpp,cpp}` 按插槽组装，`CustomPasses.cpp` 只含用户 Pass 节点。
+  - **验收测试**：`RenderGraph`（单测 + Pass 颜色/清除/光照/排序约定 + 计划沿用 + 深度描边 + 离屏监视器 + 10 万 GPGPU 粒子 + 缩放 `source(uv)`/画布次序/线性 `AfterPost` 组合 + 负例）、`Atmosphere`（基线/HDR 色调映射/Bloom/距离高度雾+画布/IBL 缓存键/IBL 与阴影过滤的平滑度/各向异性采样/1D&3D LUT）与 `BakedDraw`（无 Slang 启用 `Atmosphere{}`）均在 RTX 4070 SUPER 与 Intel UHD 770 双适配器上通过真实 VVL + 同步校验（0 错误、0 警告）。
 
 ## 尚未完成（`M2-D` 起）
 
@@ -262,6 +277,8 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 
 - 非线性滤波或非 `RGBA8` 2D 纹理暂不自动生成 mipmap。
 - **每帧缓冲区。** 每次绘制都会新建若干每帧缓冲区。
+- **半透明重排。** 半透明条目的深度顺序一变，全部视图与级联的计划都会重建，不透明部分也不例外。
+- **离屏视图的镜头参数。** `linearizeDepth()` 与 `EnvContext` 的视口、近远平面取自主视图，离屏 Pass 的相机参数不同时不准确。
 - **剔除覆盖面。** 剔除只用视锥，还没有遮挡剔除。
 - **合批。** 每个网格一个缓冲区，所以不同网格不能合批。每个批次各发一次间接绘制，还没有合并成多重间接绘制。
 - **深度目标。** 目标尺寸变化时，深度纹理立即重建。若尚有未提交的列表引用旧深度纹理，提交会失败。
