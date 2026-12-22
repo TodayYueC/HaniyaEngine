@@ -143,6 +143,11 @@ struct V2ObsHost {
         in.width = in.logicalWidth = width;
         in.height = in.logicalHeight = height;
         session->setInput(in);
+        resetObservation();
+    }
+
+    // A new observer has no render state of its own; it takes over all of the session's.
+    void resetObservation() {
         observation = std::make_unique<VulkanObservation>(*device, *materials, session->resources(), width, height);
         observation->setEnvironment(skyShader_, fogShader_, envTime_);
         observation->setAtmosphere(atmosphere_);
@@ -219,8 +224,7 @@ struct V2ObsHost {
             if (width == 0 || height == 0 || width > 4096 || height > 4096)
                 throw std::invalid_argument("viewport must be 1..4096");
             image = {};
-            observation = std::make_unique<VulkanObservation>(*device, *materials, session->resources(), width, height);
-            observation->setEnvironment(skyShader_, fogShader_, envTime_);
+            resetObservation();
             auto in = session->input();
             in.width = in.logicalWidth = width;
             in.height = in.logicalHeight = height;

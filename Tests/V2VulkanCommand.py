@@ -60,6 +60,13 @@ def main():
             {"op": "query", "x": 100, "y": 90},
             {"op": "pipeline", "reset": True},
             {"op": "query", "x": 100, "y": 90},
+            # A viewport change rebuilds the observer; atmosphere and pipeline must survive it.
+            {"op": "atmosphere", "atmosphere": {"toneMap": "agx", "ibl": {"envSize": 32, "irradianceSize": 16, "prefilterSize": 32}}},
+            {"op": "pipeline", "pipeline": {"passes": [
+                {"name": "invert", "slot": "beforePost", "shader": "v2_invert", "textures": {"sc": "sceneColor"}}]}},
+            {"op": "query", "x": 100, "y": 90},
+            {"op": "viewport", "width": 320, "height": 180},
+            {"op": "query", "x": 100, "y": 90},
         ]
         req.write_text(json.dumps({"seed": 7, "viewport": [320, 180], "ops": ops}), encoding="utf8")
 
@@ -73,7 +80,8 @@ def main():
         (desc, dts_r, _, step0, cap, hero_q, clip_in, clip_out, _, _, audio_r,
          _, step_move, _, step_blur, _, rep_r, bad_reload, moved_q,
          sh_ok, env_ok, fog_q1, sh_bad, fog_q2, atm_on, atm_q1, atm_off, atm_q2,
-         inv_ok, pipe_on, pipe_q1, pipe_off, pipe_q2) = res
+         inv_ok, pipe_on, pipe_q1, pipe_off, pipe_q2,
+         _, _, view_q1, _, view_q2) = res
         assert 'declare module "@haniya/engine"' in dts_r["dts"]
         assert step0["metrics"]["textWidth"] > 0, step0
         assert shot.is_file() and shot.stat().st_size > 100
@@ -104,6 +112,8 @@ def main():
         assert pipe_q1["colorHash"] != atm_q2["colorHash"], f"pipeline did not change the image: {pipe_q1}"
         assert pipe_off["ok"] is True and pipe_off["passes"] == 0, pipe_off
         assert pipe_q2["colorHash"] == atm_q2["colorHash"], f"pipeline reset did not restore the image: {pipe_q2}"
+        assert view_q1["colorHash"] not in (atm_q1["colorHash"], pipe_q1["colorHash"]), view_q1
+        assert view_q2["colorHash"] == view_q1["colorHash"], f"viewport lost render state: {view_q1} vs {view_q2}"
 
         # Shader path traversal must fail fast.
         bad_req = d / "bad_shader_path.json"
