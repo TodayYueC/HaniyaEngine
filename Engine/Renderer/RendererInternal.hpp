@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <span>
@@ -219,7 +220,8 @@ struct Renderer::Impl {
         std::uint64_t layout{}, slots{};
         std::unique_ptr<Buffers> buffers;
     };
-    std::array<std::vector<Work>, 2> plans;
+    // A deque: planning keeps references to earlier views while it appends shadow cascades.
+    std::array<std::deque<Work>, 2> plans;
 
     explicit Impl(gpu::Device& d);
     ~Impl();

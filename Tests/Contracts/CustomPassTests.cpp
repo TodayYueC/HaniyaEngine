@@ -9,6 +9,7 @@
 using namespace renderertest;
 
 void runPassCompositionTests(Device& device, rr::Materials& materials);
+void runRenderPlanTests(Device& device, rr::Materials& materials);
 
 namespace {
 
@@ -355,4 +356,5 @@ void runCustomPassTests(Device& device) {
     testComputeParticles100k(device, *materials);
     testNegativePipeline(device, *materials);
     runPassCompositionTests(device, *materials);
+    runRenderPlanTests(device, *materials);
 }

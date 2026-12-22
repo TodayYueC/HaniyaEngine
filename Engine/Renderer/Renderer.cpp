@@ -451,11 +451,9 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
         std::uint32_t shadowLight = UINT32_MAX;
         std::array<CascadeGpu, cascadeCount> cascades{};
         const Work* mainView = nullptr;
-        for (const auto& w : std::span(works).first(workCount))
-            if (!w.canvas && !w.offscreen) {
-                mainView = &w;
-                break;
-            }
+        for (std::size_t i = 0; i < workCount && !mainView; ++i)
+            if (!works[i].canvas && !works[i].offscreen)
+                mainView = &works[i];
         if (!ids && options.shadows && mainView && options.shadowSize > 0)
             for (std::size_t i = 0; i < frame.lights.size(); ++i)
                 if (frame.lights[i].light.kind == render::LightKind::Directional && frame.lights[i].light.castShadows) {
