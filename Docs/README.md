@@ -47,7 +47,7 @@
 ## 2. 按角色推荐阅读顺序
 
 - **AI Agent 接手开发**：只需先读 `AGENTS.md` → `HANDOFF.md` → `ImplementationPlan.md`（仅当前里程碑节）→ `D-006`，再直接看对应源码。
-- **人类开发者/贡献者**：`README.md` → `HaniyaEngine.md` → `TechnicalDesign.md` → `Roadmap.md` → `ThirdParty.md`。
+- **人类开发者/贡献者**：`README.md`（英文，中文版为 `README.zh-CN.md`，两份须同步修改）→ `HaniyaEngine.md` → `TechnicalDesign.md` → `Roadmap.md` → `ThirdParty.md`。
 - **外部复用与授权**：核心源码始终为 MIT；任何新引入的第三方库或开源模块片段须在 [ThirdParty.md](../ThirdParty.md) 登记版本、SHA-256、许可证与分发范围，且类型不得泄漏进公开头。
 
 ## 3. 已清理的过期文档（保留于 Git 历史）
