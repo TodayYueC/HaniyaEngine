@@ -11,6 +11,8 @@ bool targetsSceneColor(const RenderPassDesc& p);
 
 // One graph build. Pass callbacks keep `this`, so the builder must outlive graph.execute().
 struct PipelineGraphBuilder {
+    PipelineGraphBuilder(Renderer::Impl& i, PipelineRunContext& c) : impl(i), ctx(c) {}
+
     Renderer::Impl& impl;
     PipelineRunContext& ctx;
     const Options& opt = ctx.options;

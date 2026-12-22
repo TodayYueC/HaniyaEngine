@@ -199,7 +199,7 @@ Status PipelineGraphBuilder::addPost(bool hasAfterPost) {
 Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, PipelineRunContext& ctx) {
     if (!impl.customPasses) impl.customPasses = std::make_unique<CustomPassState>(*impl.device);
     if (!impl.atm) impl.atm = std::make_unique<AtmosphereState>(*impl.device);
-    PipelineGraphBuilder builder{impl, ctx};
+    PipelineGraphBuilder builder(impl, ctx);
     if (auto e = builder.build()) return *e;
     return ctx.graph->execute(ctx.list, impl.pool);
 }
