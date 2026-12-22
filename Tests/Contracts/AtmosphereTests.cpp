@@ -15,6 +15,7 @@
 using namespace renderertest;
 
 void runAtmosphereIblAndLutTests(Device& dev, rr::Materials& materials);
+void runIblTests(Device& device, rr::Materials& materials);
 
 namespace {
 
@@ -282,6 +283,7 @@ int main(int argc, char** argv) try {
         testBloom(*device, *materials);
         testFogAndCanvas(*device, *materials);
         runAtmosphereIblAndLutTests(*device, *materials);
+        runIblTests(*device, *materials);
         ok(device->waitIdle());
         ++tested;
     }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <span>
 
 namespace haniya::renderer::detail {
 namespace {
@@ -11,7 +12,7 @@ struct IblPush {
     std::uint32_t dst[6]{};
     std::uint32_t src = 0, sampler = 0, size = 0;
     float roughness = 0.0f;
-    std::uint32_t pad0 = 0, pad1 = 0;
+    std::uint32_t envSize = 0, sunIsLight = 0;
 };
 struct SkyCubePush {
     float eye[4]{0, 0, 0, 0};
@@ -36,7 +37,7 @@ IblState::~IblState() {
     for (auto t : {envCube, irradianceCube, prefilterCube, brdfLut})
         if (t) device->destroy(t);
     if (iblSampler) device->destroy(iblSampler);
-    for (auto p : {envSkyPipe, irrPipe, prefPipe, brdfPipe})
+    for (auto p : {envSkyPipe, envMipPipe, irrPipe, prefPipe, brdfPipe})
         if (p) device->destroy(p);
     for (auto& [k, p] : customSkyPipes)
         device->destroy(p);
@@ -44,7 +45,7 @@ IblState::~IblState() {
 
 Result<std::vector<GraphTexture>> IblState::prepare(
     PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials,
-    const Atmosphere& atm, const SkyParamsGpu& skyParams, gpu::BufferHandle skyParamsBuf,
+    const Atmosphere& atm, const render::Frame& frame, const SkyParamsGpu& skyParams, gpu::BufferHandle skyParamsBuf,
     const std::string& activeSky, const render::Vec3& ambient, std::uint32_t frameBufSlot,
     EnvGpu& envOut, Stats& stats) {
     if (!atm.ibl.enabled || atm.ibl.intensity == 0.0f)
@@ -77,6 +78,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         return {};
     };
     if (auto e = ensurePipe(envSkyPipe, "envSkyMain", sizeof(IblPush))) return *e;
+    if (auto e = ensurePipe(envMipPipe, "envMipMain", sizeof(IblPush))) return *e;
     if (auto e = ensurePipe(irrPipe, "irradianceMain", sizeof(IblPush))) return *e;
     if (auto e = ensurePipe(prefPipe, "prefilterMain", sizeof(IblPush))) return *e;
     if (auto e = ensurePipe(brdfPipe, "brdfLutMain", sizeof(IblPush))) return *e;
@@ -121,17 +123,31 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     nextKey.customSky = useCustomSky;
     nextKey.skyShaderName = useCustomSky ? activeSky : std::string{};
     nextKey.skyShaderGen = skyGen;
-    nextKey.mode = atm.sky.mode;
-    for (int i = 0; i < 3; ++i) {
-        nextKey.zenith[i] = canonBits(skyParams.zenith[i]);
-        nextKey.horizon[i] = canonBits(skyParams.horizon[i]);
-        nextKey.ground[i] = canonBits(skyParams.ground[i]);
-        nextKey.sunDir[i] = canonBits(skyParams.sunDir[i]);
-        nextKey.sunColor[i] = canonBits(skyParams.sunColor[i]);
-        nextKey.ambient[i] = useCustomSky ? canonBits((&ambient.x)[i]) : 0u;
+    const auto put = [](std::uint32_t (&dst)[3], const float* src) {
+        for (int i = 0; i < 3; ++i) dst[i] = canonBits(src[i]);
+    };
+    const auto sun = std::find_if(frame.lights.begin(), frame.lights.end(),
+                                  [](const auto& l) { return l.light.kind == render::LightKind::Directional; });
+    if (useCustomSky) {
+        // sky() sees the frame's own light and ambient through EnvContext, never Atmosphere::sky.
+        nextKey.sunIsLight = sun != frame.lights.end();
+        if (nextKey.sunIsLight) {
+            const auto colour = sun->light.color * sun->light.intensity;
+            put(nextKey.sunDir, &sun->direction.x);
+            put(nextKey.sunColor, &colour.x);
+        }
+        put(nextKey.ambient, &ambient.x);
+    } else {
+        nextKey.sunIsLight = sun != frame.lights.end();
+        nextKey.mode = atm.sky.mode;
+        put(nextKey.zenith, skyParams.zenith);
+        put(nextKey.horizon, skyParams.horizon);
+        put(nextKey.ground, skyParams.ground);
+        put(nextKey.sunDir, skyParams.sunDir);
+        put(nextKey.sunColor, skyParams.sunColor);
+        nextKey.sunIntensity = nextKey.sunIsLight ? 0u : canonBits(skyParams.zenith[3]);
+        nextKey.skyExposure = canonBits(skyParams.horizon[3]);
     }
-    nextKey.sunIntensity = canonBits(skyParams.zenith[3]);
-    nextKey.skyExposure = canonBits(skyParams.horizon[3]);
     nextKey.envSize = atm.ibl.envSize;
     nextKey.irradianceSize = atm.ibl.irradianceSize;
     nextKey.prefilterSize = atm.ibl.prefilterSize;
@@ -142,6 +158,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         brdfLut = t;
         brdfReady = false;
     }
+    const auto envMips = static_cast<std::uint32_t>(std::bit_width(atm.ibl.envSize));
     const std::uint32_t wantMips = std::min(5u, static_cast<std::uint32_t>(std::bit_width(atm.ibl.prefilterSize)));
     auto recreateCube = [&](gpu::TextureHandle& h, std::uint32_t& curSize, std::uint32_t wantSize, std::uint32_t mips, const char* label) -> Status {
         if (h && curSize == wantSize) return {};
@@ -154,7 +171,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         hasKey = false;
         return {};
     };
-    if (auto e = recreateCube(envCube, envSize, atm.ibl.envSize, 1, "ibl env")) return *e;
+    if (auto e = recreateCube(envCube, envSize, atm.ibl.envSize, envMips, "ibl env")) return *e;
     if (auto e = recreateCube(irradianceCube, irrSize, atm.ibl.irradianceSize, 1, "ibl irradiance")) return *e;
     if (auto e = recreateCube(prefilterCube, prefSize, atm.ibl.prefilterSize, wantMips, "ibl prefilter")) return *e;
     prefMips = wantMips;
@@ -180,13 +197,15 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         return sceneReads;
 
     // Pre-allocate all storage bindless slots before recording.
-    std::array<std::uint32_t, 6> envStorage{}, irrStorage{};
-    std::vector<std::array<std::uint32_t, 6>> prefStorage(prefMips);
+    std::array<std::uint32_t, 6> irrStorage{};
+    std::vector<std::array<std::uint32_t, 6>> envStorage(envMips), prefStorage(prefMips);
     for (std::uint32_t f = 0; f < 6; ++f) {
-        HANIYA_TRY(es, device->storageBindless(envCube, 0, f));
         HANIYA_TRY(is, device->storageBindless(irradianceCube, 0, f));
-        envStorage[f] = es;
         irrStorage[f] = is;
+        for (std::uint32_t m = 0; m < envMips; ++m) {
+            HANIYA_TRY(es, device->storageBindless(envCube, m, f));
+            envStorage[m][f] = es;
+        }
         for (std::uint32_t m = 0; m < prefMips; ++m) {
             HANIYA_TRY(ps, device->storageBindless(prefilterCube, m, f));
             prefStorage[m][f] = ps;
@@ -213,7 +232,8 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     node.textures = {{gIrr, GraphAccess::StorageWrite}, {gPref, GraphAccess::StorageWrite}};
     if (doBrdf) node.textures.push_back({gBrdf, GraphAccess::StorageWrite});
     node.run = [this, doBrdf, useCustomSky, customSkyPipe, envSlot, skyParamsSlot, frameBufSlot,
-                envStorage, irrStorage, prefStorage = std::move(prefStorage), brdfStorage, &stats](gpu::CommandList& l) -> Status {
+                sunIsLight = nextKey.sunIsLight, envStorage = std::move(envStorage), irrStorage,
+                prefStorage = std::move(prefStorage), brdfStorage, &stats](gpu::CommandList& l) -> Status {
         if (doBrdf) {
             l.setPipeline(brdfPipe);
             IblPush pc{};
@@ -227,20 +247,34 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         if (useCustomSky) {
             l.setPipeline(customSkyPipe);
             SkyCubePush pc{};
-            for (int f = 0; f < 6; ++f) pc.dst[f] = envStorage[f];
+            for (int f = 0; f < 6; ++f) pc.dst[f] = envStorage[0][f];
             pc.size = envSize;
             pc.frame = frameBufSlot;
             l.pushConstants(std::as_bytes(std::span(&pc, 1)));
         } else {
             l.setPipeline(envSkyPipe);
             IblPush pc{};
-            for (int f = 0; f < 6; ++f) pc.dst[f] = envStorage[f];
+            for (int f = 0; f < 6; ++f) pc.dst[f] = envStorage[0][f];
             pc.src = skyParamsSlot;
             pc.size = envSize;
+            pc.sunIsLight = sunIsLight;
             l.pushConstants(std::as_bytes(std::span(&pc, 1)));
         }
         l.dispatch((envSize + 7) / 8, (envSize + 7) / 8, 6);
         ++stats.dispatches;
+        l.setPipeline(envMipPipe);
+        for (std::size_t m = 1; m < envStorage.size(); ++m) {
+            l.barrier();
+            for (int f = 0; f < 6; ++f) {
+                IblPush pc{};
+                pc.dst[0] = envStorage[m][f];
+                pc.src = envStorage[m - 1][f];
+                pc.size = envSize >> m;
+                l.pushConstants(std::as_bytes(std::span(&pc, 1)));
+                l.dispatch((pc.size + 7) / 8, (pc.size + 7) / 8, 1);
+                ++stats.dispatches;
+            }
+        }
         l.use(envCube);  // GENERAL -> SHADER_READ_ONLY_OPTIMAL
 
         l.setPipeline(irrPipe);
@@ -250,6 +284,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
             pc.src = envSlot;
             pc.sampler = iblSamplerSlot;
             pc.size = irrSize;
+            pc.envSize = envSize;
             l.pushConstants(std::as_bytes(std::span(&pc, 1)));
             l.dispatch((irrSize + 7) / 8, (irrSize + 7) / 8, 6);
             ++stats.dispatches;
@@ -262,6 +297,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
             pc.src = envSlot;
             pc.sampler = iblSamplerSlot;
             pc.size = mSize;
+            pc.envSize = envSize;
             pc.roughness = prefMips > 1 ? static_cast<float>(m) / static_cast<float>(prefMips - 1) : 0.0f;
             l.pushConstants(std::as_bytes(std::span(&pc, 1)));
             l.dispatch((mSize + 7) / 8, (mSize + 7) / 8, 6);

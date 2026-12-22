@@ -19,7 +19,7 @@ inline const std::vector<gpu::EntryPoint> cullPoints{
     {"flagMain", gpu::Stage::Compute}, {"scanMain", gpu::Stage::Compute}, {"scatterMain", gpu::Stage::Compute}};
 inline const std::vector<gpu::EntryPoint> clusterPoints{{"clusterMain", gpu::Stage::Compute}};
 inline const std::vector<gpu::EntryPoint> iblPoints{
-    {"envSkyMain", gpu::Stage::Compute}, {"irradianceMain", gpu::Stage::Compute},
+    {"envSkyMain", gpu::Stage::Compute}, {"envMipMain", gpu::Stage::Compute}, {"irradianceMain", gpu::Stage::Compute},
     {"prefilterMain", gpu::Stage::Compute}, {"brdfLutMain", gpu::Stage::Compute}};
 inline const std::vector<gpu::EntryPoint> atmospherePoints{
     {"fsVert", gpu::Stage::Vertex}, {"defaultSkyFrag", gpu::Stage::Fragment},

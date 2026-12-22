@@ -12,6 +12,7 @@
 
 namespace haniya::renderer::detail {
 
+// Everything the cubemaps depend on. Fields the chosen sky does not read stay zero.
 struct IblKey {
     bool customSky = false;
     std::string skyShaderName;
@@ -25,6 +26,7 @@ struct IblKey {
     std::uint32_t sunIntensity = 0;
     std::uint32_t skyExposure = 0;
     std::uint32_t ambient[3]{};
+    bool sunIsLight = false;
     std::uint32_t envSize = 0;
     std::uint32_t irradianceSize = 0;
     std::uint32_t prefilterSize = 0;
@@ -38,7 +40,7 @@ struct IblState {
     gpu::SamplerHandle iblSampler;
     std::uint32_t iblSamplerSlot = 0;
     std::uint32_t envSize = 0, irrSize = 0, prefSize = 0, prefMips = 0;
-    gpu::PipelineHandle envSkyPipe, irrPipe, prefPipe, brdfPipe;
+    gpu::PipelineHandle envSkyPipe, envMipPipe, irrPipe, prefPipe, brdfPipe;
     std::map<std::pair<std::string, std::uint64_t>, gpu::PipelineHandle> customSkyPipes;
     bool brdfReady = false;
     bool hasKey = false;
@@ -49,10 +51,11 @@ struct IblState {
     ~IblState();
 
     // Validates IBL settings, populates header.env IBL fields, and adds an "ibl" compute pass if dirty.
+    // The sun's disc is left out of the built-in sky when a directional light already stands for it.
     // Returns the imported textures that the scene pass should declare as Sampled reads.
     Result<std::vector<GraphTexture>> prepare(
         PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials,
-        const Atmosphere& atm, const SkyParamsGpu& skyParams, gpu::BufferHandle skyParamsBuf,
+        const Atmosphere& atm, const render::Frame& frame, const SkyParamsGpu& skyParams, gpu::BufferHandle skyParamsBuf,
         const std::string& activeSky, const render::Vec3& ambient, std::uint32_t frameBufSlot,
         EnvGpu& envOut, Stats& stats);
 };

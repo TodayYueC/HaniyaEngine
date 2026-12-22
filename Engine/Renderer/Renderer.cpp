@@ -598,7 +598,7 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
         list.release(frameBuffer);
         const std::uint32_t frameBufSlot = slotOf(frameBuffer);
         if (useM2C && options.atmosphere && options.atmosphere->ibl.enabled) {
-            HANIYA_TRY(reads, ibl->prepare(m2cGraph, list, *materials, *options.atmosphere, skyParams, skyParamsBuf,
+            HANIYA_TRY(reads, ibl->prepare(m2cGraph, list, *materials, *options.atmosphere, frame, skyParams, skyParamsBuf,
                                            activeSky, options.ambient, frameBufSlot, header.env, stats));
             iblReads = std::move(reads);
             std::memcpy(frameData.data(), &header, sizeof header);

@@ -117,9 +117,21 @@ struct IblConstants {
     uint sampler;
     uint size;
     float roughness;
-    uint pad0, pad1;
+    uint envSize;     // edge of the environment cube that src names
+    uint sunIsLight;  // envSkyMain: a directional light already stands for the sun's disc
 };
 [[vk::push_constant]] ConstantBuffer<IblConstants> pc;
+
+// The mip whose texels cover one of `samples` importance samples, so that few samples see all of
+// the sky: small bright sources blur instead of being hit by some texels and missed by others.
+float sampleLod(float pdf, uint samples) {
+    float texel = 4.0 * IBL_PI / (6.0 * float(pc.envSize) * float(pc.envSize));
+    return max(0.5 * log2(1.0 / (float(samples) * max(pdf, 1e-6) * texel)) + 1.0, 0.0);
+}
+
+float3 envAt(float3 dir, float lod) {
+    return cubeTextures[NonUniformResourceIndex(pc.src)].SampleLevel(samplers[NonUniformResourceIndex(pc.sampler)], dir, lod).rgb;
+}
 
 uint faceSlot(uint face) {
     if (face == 0u) return pc.dst0;
@@ -137,8 +149,21 @@ void envSkyMain(uint3 id : SV_DispatchThreadID) {
     float2 uv = (float2(id.xy) + 0.5) / float(pc.size);
     float3 dir = cubeDir(id.z, uv);
     SkyParams p = buffers[pc.src].Load<SkyParams>(0);
+    if (pc.sunIsLight != 0u)
+        p.zenith.w = 0.0;
     float3 c = min(evalDefaultSky(dir, p), float3(65000.0, 65000.0, 65000.0));
     storageImages[NonUniformResourceIndex(faceSlot(id.z))][id.xy] = float4(c, 1.0);
+}
+
+// One face of one environment mip: the mean of the four texels above it (src is their storage slot).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void envMipMain(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= pc.size || id.y >= pc.size) return;
+    uint2 at = id.xy * 2u;
+    float3 sum = storageImages[pc.src][at].rgb + storageImages[pc.src][at + uint2(1u, 0u)].rgb +
+                 storageImages[pc.src][at + uint2(0u, 1u)].rgb + storageImages[pc.src][at + uint2(1u, 1u)].rgb;
+    storageImages[pc.dst0][id.xy] = float4(sum * 0.25, 1.0);
 }
 
 [shader("compute")]
@@ -151,7 +176,7 @@ void irradianceMain(uint3 id : SV_DispatchThreadID) {
     const uint samples = 128u;
     for (uint i = 0u; i < samples; ++i) {
         float3 l = importanceSampleCosine(hammersley(i, samples), n);
-        sum += cubeTextures[NonUniformResourceIndex(pc.src)].SampleLevel(samplers[NonUniformResourceIndex(pc.sampler)], l, 0.0).rgb;
+        sum += envAt(l, sampleLod(dot(n, l) / IBL_PI, samples));
     }
     float3 irr = min(sum / float(samples), float3(65000.0, 65000.0, 65000.0));
     storageImages[NonUniformResourceIndex(faceSlot(id.z))][id.xy] = float4(irr, 1.0);
@@ -164,7 +189,7 @@ void prefilterMain(uint3 id : SV_DispatchThreadID) {
     float2 uv = (float2(id.xy) + 0.5) / float(pc.size);
     float3 n = cubeDir(id.z, uv);
     if (pc.roughness < 0.001) {
-        float3 c = cubeTextures[NonUniformResourceIndex(pc.src)].SampleLevel(samplers[NonUniformResourceIndex(pc.sampler)], n, 0.0).rgb;
+        float3 c = envAt(n, max(log2(float(pc.envSize) / float(pc.size)), 0.0));
         storageImages[NonUniformResourceIndex(faceSlot(id.z))][id.xy] = float4(min(c, float3(65000.0, 65000.0, 65000.0)), 1.0);
         return;
     }
@@ -172,13 +197,17 @@ void prefilterMain(uint3 id : SV_DispatchThreadID) {
     float3 v = r;
     float3 prefiltered = float3(0.0, 0.0, 0.0);
     float totalWeight = 0.0;
+    float a2 = pc.roughness * pc.roughness * pc.roughness * pc.roughness;
     const uint samples = 64u;
     for (uint i = 0u; i < samples; ++i) {
         float3 h = importanceSampleGGX(hammersley(i, samples), n, pc.roughness);
         float3 l = normalize(2.0 * dot(v, h) * h - v);
         float ndl = max(dot(n, l), 0.0);
         if (ndl > 0.0) {
-            prefiltered += cubeTextures[NonUniformResourceIndex(pc.src)].SampleLevel(samplers[NonUniformResourceIndex(pc.sampler)], l, 0.0).rgb * ndl;
+            // With v = n the reflected direction's density is D(h) / 4.
+            float ndh = saturate(dot(n, h));
+            float d = ndh * ndh * (a2 - 1.0) + 1.0;
+            prefiltered += envAt(l, sampleLod(a2 / (4.0 * IBL_PI * d * d), samples)) * ndl;
             totalWeight += ndl;
         }
     }
