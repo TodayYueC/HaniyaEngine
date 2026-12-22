@@ -12,7 +12,8 @@
 
 namespace haniya::renderer::detail {
 
-// Everything the cubemaps depend on. Fields the chosen sky does not read stay zero.
+// What the cubemaps are rebuilt for. Fields the chosen sky does not read stay zero. A custom sky that
+// reads env.time is not followed: raise ibl.version whenever its reflections should catch up.
 struct IblKey {
     bool customSky = false;
     std::string skyShaderName;

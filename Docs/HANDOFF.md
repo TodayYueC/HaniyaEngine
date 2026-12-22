@@ -3,7 +3,7 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M2-A/B/C` 自主审视与重构已完成并验证，严格停在 `M2-D` 前等待复审
+## 当前状态：第 8 轮审查问题已修复，严格停在 `M2-D` 前等待第 9 轮审查
 
 - **分支与提交链（`main`）**：
   - `08e92b3` · `M1` 门禁收敛修复（`M1` 门禁已正式通过，见 [M1Report.md](Contracts/M1Report.md)）
@@ -18,15 +18,18 @@
     - 性能：相机移动时沿用绘制计划，`PassGraph` 近似线性编译（2 万实例 + 氛围 `draw()`：2.19 → 0.17 ms）
     - 画质：过滤式 IBL、平滑 PCF 与级联混合、各向异性采样
     - 结构：`Renderer.cpp` 1,027 → 77 行，按阶段拆为 `FrameRecorder`/`SceneUpload`/`ViewPlan`/`FrameUpload`/`SceneDraw`；`PipelineGraph` 从 `CustomPasses.cpp` 拆出
-- **最新已验证结果（2026-12-22，`44a1651`）**：
-  - Windows MSVC 2022 Release：`build-c4` **59/59**（0 跳过）；`build-vk` 16 项串行回归 **16/16**（61.00 s，RTX 4070 SUPER + Intel UHD 770，VVL + `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=1` 下 **0 错误 0 警告**）。
-  - `Tools/BuildTs.py --check` **4/4**；`Tools/PackV2.py --verify`：`Starter.zip` 4,051,143 B，`player.exe` 7,972,352 B，28 文件，`firstPresentMs = 715.69 ms`，零 `*slang*` 文件。
-  - WSL Debian 12 GCC 12.2.0：`HANIYA_BASE_ONLY=ON` **14/14**（零 `_deps`）、headless 核心 **5/5**、49 个公开头 `-Wall -Wextra -Wpedantic -Werror -fsyntax-only` 全过；`Engine/Renderer` 源文件（除 `Baked.cpp`）与新增测试源仅做语法检查，未在 Linux 链接或运行 Vulkan 测试。
-- **未测项**：`GlCompat`（无本机构建，交由 CI）、原生 Ubuntu 24.04 硬件（交由 CI）、人工可见桌面窗口长时手测。
+  - `b8bde60` · 自主审视的文档（CI run 50972123492 在 llvmpipe 上失败，由下一条修复）
+  - 第 8 轮审查修复：`1c5380e` 奇数宽度 mip 测试足迹（B1）、`86e9e50` 重排过的计划不再误沿用（W1）、`d9acf5c` 采样场景的 Pass 保留未覆盖画面（W2）、`105f92d` 显式太阳的圆盘保留在 IBL（W3），其后一个提交含 S1–S4 与文档
+- **最新已验证结果（2026-12-22，第 8 轮修复后）**：
+  - Windows MSVC 2022 Release：`build-c4` **59/59**（0 跳过）；`build-vk` 串行 **17/17**（48.77 s，RTX 4070 SUPER + Intel UHD 770，VVL + `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=1` 下 **0 错误 0 警告**）。
+  - `Tools/PackV2.py --verify`：`Starter.zip` 4,052,204 B，`player.exe` 7,972,864 B，28 文件，`firstPresentMs = 716.78 ms`，零 `*slang*` 文件。
+  - WSL Debian 12 GCC 12.2.0：`HANIYA_BASE_ONLY=ON` **14/14**、49 个公开头与渲染器源文件（除 `Baked.cpp`）`-Werror -fsyntax-only` 通过。
+  - GitHub CI：待回填。
+- **未测项**：原生 Ubuntu 24.04 硬件 GPU（CI 为 llvmpipe 软件渲染）、人工可见桌面窗口长时手测、UHD 770 上阴影采样与各向异性的 GPU 帧时。
 
 ## 下一位 Agent 的第一条具体动作
 
-> **审查停点**：`M2-C` 与随后的自主审视均已完成并推送，**当前严格停在 `M2-D` 之前等待复审**。
+> **审查停点**：第 8 轮审查问题已修复并推送，**当前严格停在 `M2-D` 之前等待第 9 轮审查**。
 
 审核员确认通过后，按 [ImplementationPlan.md](ImplementationPlan.md) 第 3 节启动 **`M2-D`**（`DataTexture`/`CanvasTexture`/`Shader-to-Texture`、TS 数学库与常用几何原语，严禁抢跑 `M2-E..F`）。
 
@@ -39,4 +42,6 @@
   - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容。`PassGraph::execute` 已追加全局内存屏障规避，校验层无报告，成因未确认；绕开 `PassGraph` 自行录制同类依赖时须留意。
   - 半透明条目的深度顺序一变，全部计划（含阴影级联）重建，不透明部分尚不能单独沿用。
   - 离屏 `renderScene` Pass 中 `linearizeDepth()` 与 `EnvContext` 仍用主视图参数；`Offscreen`/`BeforeShadow` 插槽没有阴影。
+- **第 8 轮触发警报**：无。
+- **后续备忘（本轮不做）**：`M2-F` 真实场景须记录 UHD 770 的 GPU 帧时，不新增跑分目录；`Graph` 与 `PassGraph` 两套图并存，后续里程碑有实际需要时再收敛。
 - **常用构建目录**：`build-c4`、`build-vk`（勿新增 `build-*` 目录；Windows 严禁并发跑两个 MSBuild `--parallel`，须顺序执行）；`Tools/ts/node_modules/` 已入 `.gitignore`。

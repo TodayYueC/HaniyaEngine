@@ -286,6 +286,48 @@ void blendedSceneIsKept(Device& device, rr::Materials& materials) {
     }
 }
 
+// A persistent texture written by a compute pass shows this frame's texels on the materials that
+// sample it later in the same list.
+void computeTextureIsCurrent(Device& device, rr::Materials& materials) {
+    rr::ShaderSource fill;
+    fill.name = "pc_fill";
+    fill.mode = rr::ShaderMode::Compute;
+    fill.storageTextures = {"image"};
+    fill.uniforms = {{"level", r::UniformType::Float}};
+    fill.code = R"(
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csMain(uint3 id : SV_DispatchThreadID) {
+    bindPass();
+    storage_image[id.xy] = float4(u.level, 1.0 - u.level, 0.0, 1.0);
+}
+)";
+    ok(materials.compile(fill));
+    Stage stage(device, materials);
+    auto tx = stage.resources.begin();
+    r::TextureData blank;
+    blank.width = blank.height = 256;
+    blank.srgb = false;
+    blank.usage = r::TextureUsage::Storage | r::TextureUsage::Sampled;
+    const auto image = value(tx.texture(blank, "computed"));
+    ok(tx.commit());
+    stage.camera();
+    auto shown = flat({1, 1, 1, 1});
+    shown.baseTexture = image;
+    stage.place({0, 0, 0}, stage.material(shown));
+    auto pass = fullscreen("fill", "pc_fill", rr::PassSlot::Offscreen);
+    pass.kind = rr::PassKind::Compute;
+    pass.dispatch = {32, 32, 1};
+    pass.storageTextures["image"] = {"", image, 0, 0, rr::StorageAccess::Write};
+    for (int i = 0; i < 8; ++i) {
+        pass.uniforms["level"] = r::UniformValue::fromFloat(i % 2 ? 1.0f : 0.0f);
+        rr::Options options;
+        options.pipeline.passes = {pass};
+        const auto expected = i % 2 ? std::array<std::uint8_t, 4>{255, 0, 0, 255} : std::array<std::uint8_t, 4>{0, 255, 0, 255};
+        CHECK(near(stage.centre(device, options), expected));
+    }
+}
+
 }  // namespace
 
 void runPassContractTests(Device& device, rr::Materials& materials) {
@@ -293,7 +335,8 @@ void runPassContractTests(Device& device, rr::Materials& materials) {
         {"linear scene colour", linearSceneColour}, {"LDR keeps darks", ldrKeepsDarks},
         {"targets start empty", targetsStartEmpty}, {"scene view lighting", sceneViewLighting},
         {"scene view blend order", sceneViewBlendOrder}, {"uncovered scene is kept", uncoveredSceneIsKept},
-        {"discarded scene is kept", discardedSceneIsKept}, {"blended scene is kept", blendedSceneIsKept}};
+        {"discarded scene is kept", discardedSceneIsKept}, {"blended scene is kept", blendedSceneIsKept},
+        {"compute texture is current", computeTextureIsCurrent}};
     std::string failed;
     for (const auto& [name, test] : tests)
         try {

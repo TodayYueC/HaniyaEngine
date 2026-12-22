@@ -31,7 +31,7 @@ void variants() {
     for (auto name : {"flagMain", "scanMain", "scatterMain"})
         missing("culling", name);
     missing("clusters", "clusterMain");
-    for (auto name : {"envSkyMain", "irradianceMain", "prefilterMain", "brdfLutMain"})
+    for (auto name : {"envSkyMain", "envMipMain", "irradianceMain", "prefilterMain", "brdfLutMain"})
         missing("ibl", name);
     for (auto name : {"fsVert", "defaultSkyFrag", "bloomDownFrag", "bloomUpFrag", "tonemapFrag"})
         missing("atmosphere", name);
