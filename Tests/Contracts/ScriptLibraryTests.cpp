@@ -61,7 +61,7 @@ void math() {
     rig.step();
 }
 
-void random() {
+void randomNumbers() {
     Rig rig;
     rig.system(R"(
         // Fixed answers: a change here breaks every generated world.
@@ -221,7 +221,7 @@ void startup() {
 
 int main() try {
     math();
-    random();
+    randomNumbers();
     textures();
     meshes();
     places();
