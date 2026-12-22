@@ -164,7 +164,7 @@ Status stageQuery(world::StepContext& step, const std::vector<std::string>& name
 }
 
 void keepOriginals(StagedComponent& sc) {
-    if (sc.isTransform || (sc.writable && !sc.core)) return;  // The transform has them; plain pools are stored whole.
+    if (sc.isTransform) return;  // Has them already.
     for (auto& f : sc.fields) {
         f.origF32 = f.f32;
         f.origF64 = f.f64;

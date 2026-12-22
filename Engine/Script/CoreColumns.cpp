@@ -131,13 +131,23 @@ public:
                 for (const auto& s : f.str)
                     if (s != "directional" && s != "point" && s != "spot")
                         return Error{ErrorCode::InvalidValue, "core.Light.kind", "expected 'directional', 'point' or 'spot', got '" + s + "'"};
+        std::vector<Field> merged(columns.size());  // One row: the component now, with the edited values.
+        for (std::size_t c = 0; c < columns.size(); ++c) {
+            merged[c].kind = columns[c].kind;
+            resizeField(merged[c], 1);
+        }
         for (std::size_t i = 0; i < entities.size(); ++i) {
             bool changed = false;
             for (std::size_t c = 0; c < columns.size() && !changed; ++c) changed = fieldChanged(fields[c], i);
             if (!changed) continue;
             const T& old = *world.find<T>(entities[i]);
             T next = old;
-            for (std::size_t c = 0; c < columns.size(); ++c) columns[c].store(next, fields[c], i);
+            for (std::size_t c = 0; c < columns.size(); ++c) {
+                if (!fieldChanged(fields[c], i)) continue;
+                columns[c].load(old, merged[c], 0);
+                overlayRow(merged[c], 0, fields[c], i);
+                columns[c].store(next, merged[c], 0);
+            }
             if (auto err = checkValue(inst, next, old)) return err;
             edits_.emplace_back(entities[i], std::move(next));
         }

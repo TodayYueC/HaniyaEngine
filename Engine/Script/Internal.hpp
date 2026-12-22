@@ -282,6 +282,8 @@ struct StagedField {
 };
 void resizeField(StagedField& f, std::size_t rows);
 bool fieldChanged(const StagedField& f, std::size_t row);
+// QueryCommit.cpp: copies the values of a row that were changed since keepOriginals.
+void overlayRow(StagedField& to, std::size_t toRow, const StagedField& from, std::size_t row);
 
 // CoreColumns.cpp: built-in render components as columns and plain objects.
 class CoreColumns {
@@ -316,7 +318,7 @@ struct StagedComponent {
 
 Status stageQuery(world::StepContext& step, const std::vector<std::string>& names, std::vector<EntityHandle>& entities,
                   std::vector<StagedComponent>& staged);
-void keepOriginals(StagedComponent& component);  // For comparing rows afterwards, where that is needed.
+void keepOriginals(StagedComponent& component);  // For finding what was changed afterwards.
 JSValue jsQuery(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
 Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext& step, const std::vector<EntityHandle>& entities,
                               std::vector<StagedComponent>& staged);

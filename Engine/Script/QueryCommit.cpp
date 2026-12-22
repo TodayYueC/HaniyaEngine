@@ -1,8 +1,35 @@
 #include "Internal.hpp"
+#include <bit>
 #include <cmath>
 #include <cstring>
 
 namespace haniya::script {
+namespace {
+// Bits, not values: -0 differs from 0.
+bool same(float a, float b) { return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b); }
+bool same(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
+template<class T> bool same(const T& a, const T& b) { return a == b; }
+bool sameRow(const float* a, const float* b, std::size_t count) { return std::memcmp(a, b, count * sizeof(float)) == 0; }
+// Copies the values that differ from the ones before.
+template<class T> void overlay(T* to, const T* now, const T* before, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i)
+        if (!same(now[i], before[i])) to[i] = now[i];
+}
+}  // namespace
+
+void overlayRow(StagedField& to, std::size_t toRow, const StagedField& from, std::size_t row) {
+    switch (from.kind) {
+    case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4: {
+        const auto k = kindComponents(from.kind);
+        return overlay(&to.f32[toRow * k], &from.f32[row * k], &from.origF32[row * k], k);
+    }
+    case FieldKind::F64: return overlay(&to.f64[toRow], &from.f64[row], &from.origF64[row], 1);
+    case FieldKind::I32: return overlay(&to.i32[toRow], &from.i32[row], &from.origI32[row], 1);
+    case FieldKind::Bool: return overlay(&to.u8[toRow], &from.u8[row], &from.origU8[row], 1);
+    case FieldKind::Entity: return overlay(&to.u64[toRow], &from.u64[row], &from.origU64[row], 1);
+    case FieldKind::String: return overlay(&to.str[toRow], &from.str[row], &from.origStr[row], 1);
+    }
+}
 
 Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext& step, const std::vector<EntityHandle>& entities,
                               std::vector<StagedComponent>& staged) {
@@ -98,19 +125,19 @@ Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext
             if (auto err = sc.core->prepare(inst, step.view(), entities, sc.fields)) return err;
     }
 
-    // Phase 2: commit all writable columns atomically.
+    // Phase 2: store what the callback changed in the batch. Everything else may be older than the
+    // world, because ctx.set and nested queries write while the callback runs.
     for (auto& sc : staged) {
         if (!sc.writable) continue;
         if (sc.isTransform) {
+            const auto& c = sc.transform;
             for (std::size_t i = 0; i < n; ++i) {
-                if (std::memcmp(&sc.transform.pos[i * 3], &sc.transform.origPos[i * 3], 3 * sizeof(float)) == 0 &&
-                    std::memcmp(&sc.transform.rot[i * 4], &sc.transform.origRot[i * 4], 4 * sizeof(float)) == 0 &&
-                    std::memcmp(&sc.transform.scl[i * 3], &sc.transform.origScl[i * 3], 3 * sizeof(float)) == 0)
-                    continue;
-                world::Transform t{
-                    {sc.transform.pos[i * 3], sc.transform.pos[i * 3 + 1], sc.transform.pos[i * 3 + 2]},
-                    {sc.transform.rot[i * 4], sc.transform.rot[i * 4 + 1], sc.transform.rot[i * 4 + 2], sc.transform.rot[i * 4 + 3]},
-                    {sc.transform.scl[i * 3], sc.transform.scl[i * 3 + 1], sc.transform.scl[i * 3 + 2]}};
+                const bool turned = !sameRow(&c.rot[i * 4], &c.origRot[i * 4], 4);
+                if (!turned && sameRow(&c.pos[i * 3], &c.origPos[i * 3], 3) && sameRow(&c.scl[i * 3], &c.origScl[i * 3], 3)) continue;
+                world::Transform t = *step.view().find<world::Transform>(entities[i]);
+                overlay(&t.position.x, &c.pos[i * 3], &c.origPos[i * 3], 3);
+                overlay(&t.scale.x, &c.scl[i * 3], &c.origScl[i * 3], 3);
+                if (turned) std::memcpy(&t.rotation.x, &c.rot[i * 4], 4 * sizeof(float));  // Its numbers belong together.
                 if (auto err = step.setTransform(entities[i], t)) return err;
             }
             continue;
@@ -123,38 +150,20 @@ Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext
         for (std::size_t i = 0; i < n; ++i) rows[i] = *sc.pool->rowOf(entities[i].slot);
         for (std::size_t f = 0; f < sc.fields.size(); ++f) {
             const auto& sf = sc.fields[f];
-            const auto k = kindComponents(sf.kind);
+            const auto store = [&](auto& to, const auto& now, const auto& before, std::size_t k = 1) {
+                for (std::size_t row = 0, i = 0; row < n; ++row)
+                    for (std::size_t part = 0; part < k; ++part, ++i)
+                        if (!same(now[i], before[i])) to[rows[row] * k + part] = now[i];
+            };
             switch (sf.kind) {
-            case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4: {
-                auto& dst = sc.pool->f32Col(f);
-                for (std::size_t i = 0; i < n; ++i) std::memcpy(&dst[rows[i] * k], &sf.f32[i * k], k * sizeof(float));
+            case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4:
+                store(sc.pool->f32Col(f), sf.f32, sf.origF32, kindComponents(sf.kind));
                 break;
-            }
-            case FieldKind::F64: {
-                auto& dst = sc.pool->f64Col(f);
-                for (std::size_t i = 0; i < n; ++i) dst[rows[i]] = sf.f64[i];
-                break;
-            }
-            case FieldKind::I32: {
-                auto& dst = sc.pool->i32Col(f);
-                for (std::size_t i = 0; i < n; ++i) dst[rows[i]] = sf.i32[i];
-                break;
-            }
-            case FieldKind::Bool: {
-                auto& dst = sc.pool->boolCol(f);
-                for (std::size_t i = 0; i < n; ++i) dst[rows[i]] = sf.u8[i];
-                break;
-            }
-            case FieldKind::Entity: {
-                auto& dst = sc.pool->entityCol(f);
-                for (std::size_t i = 0; i < n; ++i) dst[rows[i]] = sf.u64[i];
-                break;
-            }
-            case FieldKind::String: {
-                auto& dst = sc.pool->strCol(f);
-                for (std::size_t i = 0; i < n; ++i) dst[rows[i]] = sf.str[i];
-                break;
-            }
+            case FieldKind::F64: store(sc.pool->f64Col(f), sf.f64, sf.origF64); break;
+            case FieldKind::I32: store(sc.pool->i32Col(f), sf.i32, sf.origI32); break;
+            case FieldKind::Bool: store(sc.pool->boolCol(f), sf.u8, sf.origU8); break;
+            case FieldKind::Entity: store(sc.pool->entityCol(f), sf.u64, sf.origU64); break;
+            case FieldKind::String: store(sc.pool->strCol(f), sf.str, sf.origStr); break;
             }
         }
     }
