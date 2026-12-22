@@ -53,7 +53,8 @@ FrameRecorder::Work& FrameRecorder::acquire(bool canvas, bool shadow, std::uint3
     if (!reuse) {
         ++stats.rebuiltPlans;
         w = Work{};
-        w.layout = frame.batchLayout;
+        // A plan sorted for its own camera must not pass for one in frame order later.
+        w.layout = allowReuse ? frame.batchLayout : 0;
         w.slots = impl.slotLayout;
         w.shaders = materials->generation;
         w.layers = layers;

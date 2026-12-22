@@ -146,9 +146,116 @@ void testPlansKept(Device& dev, rr::Materials& materials) {
     ok(dev.destroy(target));
 }
 
+// Two blended panes seen from the front (view 0) and from behind.
+struct TwoSides {
+    r::World world;
+    r::Resources resources;
+    r::TextureHandle screen;
+    rr::PassCamera behind;
+
+    explicit TwoSides(int cameras) {
+        ok(r::install(world));
+        auto tx = resources.begin();
+        const auto mesh = value(tx.mesh(makeQuad(2, 2), "pane"));
+        r::TextureData blank;
+        blank.width = blank.height = 16;
+        blank.usage = r::TextureUsage::RenderTarget | r::TextureUsage::Sampled;
+        blank.srgb = false;
+        screen = value(tx.texture(blank, "screen"));
+        for (int i = 0; i < 2; ++i) {
+            r::MaterialData m;
+            m.baseColor = i ? r::Color{0, 1, 0, .8f} : r::Color{1, 0, 0, .8f};
+            m.unlit = m.doubleSided = true;
+            m.alpha = r::AlphaMode::Blend;
+            const auto pane = value(world.create());
+            ok(world.setTransform(pane, {{0, 0, i ? -1.0f : 1.0f}, {}, {1, 1, 1}}));
+            ok(world.add(pane, makeInst(mesh, value(tx.material(m, i ? "green" : "red")))));
+        }
+        ok(tx.commit());
+        behind.world.axis = {r::Vec3{-1, 0, 0}, r::Vec3{0, 1, 0}, r::Vec3{0, 0, -1}};
+        behind.world.origin = {0, 0, -5};
+        behind.lens.orthographic = true;
+        behind.lens.height = 2;
+        const haniya::base::Quat turned = haniya::base::axisAngle({0, 1, 0}, 3.14159265f);
+        for (int i = 0; i < cameras; ++i) {
+            const auto camera = value(world.create());
+            ok(world.setTransform(camera, {{0, 0, i ? -5.0f : 5.0f}, i ? turned : haniya::base::Quat{}, {1, 1, 1}}));
+            auto lens = behind.lens;
+            lens.order = i;
+            ok(world.add(camera, lens));
+        }
+    }
+};
+
+// A plan sorted for one camera must not serve the next one that lands in its place. Frames come
+// from one extractor, as in the player; r::extract() would start every plan over.
+void testCameraSwitch(Device& dev, rr::Materials& materials, int cameras, const rr::RenderPassDesc& before,
+                      const rr::RenderPassDesc& after, TwoSides& scene) {
+    rr::GpuDevice objects(dev);
+    r::DeviceCache cache(objects);
+    rr::Renderer renderer(dev, objects, cache, materials);
+    r::FrameExtractor extractor;
+    rr::Options options;
+    options.resources = &scene.resources;
+    const auto target = value(dev.createTexture({16, 16, Format::RGBA8Unorm, RenderTarget | CopySource, "switch target"}));
+    for (std::uint64_t number = 1; number <= 6; ++number) {
+        options.pipeline.passes = {number <= 3 ? before : after};
+        const auto frame = value(extractor.extract(scene.world, scene.resources, number));
+        CHECK(frame->views.size() == static_cast<std::size_t>(cameras));
+        ok(cache.prepare(*frame));
+        auto list = dev.commands();
+        value(renderer.draw(*frame, list, target, options));
+        ok(dev.submit(std::move(list)));
+        ok(dev.waitIdle());
+        cache.complete(number, scene.resources);
+        const auto image = value(dev.read(target));
+
+        rr::GpuDevice freshObjects(dev);
+        r::DeviceCache freshCache(freshObjects);
+        rr::Renderer fresh(dev, freshObjects, freshCache, materials);
+        CHECK(image == renderImg(dev, fresh, freshCache, scene.world, scene.resources, 16, 16, options, number));
+        const auto centre = pixel(image, 16, 8, 8);
+        const int near = number <= 3 ? 1 : 0;  // green from behind, red from the front
+        CHECK(centre[near] > centre[1 - near] + 60);
+    }
+    ok(dev.destroy(target));
+}
+
+void testViewIndexSwitch(Device& dev, rr::Materials& materials) {
+    TwoSides scene(2);
+    rr::RenderPassDesc view;
+    view.name = "view";
+    view.slot = rr::PassSlot::Offscreen;
+    view.renderScene = true;
+    view.outputTexture = scene.screen;
+    view.viewIndex = 0;  // leaves the view from behind on screen
+    auto other = view;
+    other.viewIndex = 1;
+    testCameraSwitch(dev, materials, 2, view, other, scene);
+}
+
+void testPassCameraSwitch(Device& dev, rr::Materials& materials) {
+    TwoSides scene(1);
+    rr::RenderPassDesc view;
+    view.name = "view";
+    view.slot = rr::PassSlot::BeforePost;
+    view.renderScene = true;
+    view.clearColor = r::Color{0, 0, 0, 1};
+    view.camera = scene.behind;
+    auto other = view;
+    other.camera.reset();  // falls back to view 0
+    testCameraSwitch(dev, materials, 1, view, other, scene);
+}
+
 }  // namespace
 
 void runRenderPlanTests(Device& device, rr::Materials& materials) {
-    testFirstFrameLens(device, materials);
-    testPlansKept(device, materials);
+    std::string failed;
+    for (auto test : {testFirstFrameLens, testPlansKept, testViewIndexSwitch, testPassCameraSwitch})
+        try {
+            test(device, materials);
+        } catch (const std::exception& e) {
+            failed += std::string("\n  ") + e.what();
+        }
+    if (!failed.empty()) throw std::runtime_error("render plans" + failed);
 }
