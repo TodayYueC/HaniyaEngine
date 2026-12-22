@@ -110,6 +110,30 @@ void testGraphCompileChecks(Device& device) {
         device.destroy(out);
     }
 
+    // 4b. A live pass cannot read a transient texture nobody writes; a culled one may declare it.
+    {
+        auto out = value(device.createTexture({16, 16, Format::RGBA8Unorm, RenderTarget, "unwritten out"}));
+        for (const bool live : {true, false}) {
+            rrd::PassGraph g;
+            auto gOut = g.importTexture(out, "final");
+            const TextureDesc td{16, 16, Format::RGBA16Float, RenderTarget | Sampled, "t"};
+            auto ghost = g.createTexture("ghost", td);
+            auto unused = g.createTexture("unused", td);
+            rrd::PassNode p;
+            p.name = "reader";
+            p.textures = {{ghost, rrd::GraphAccess::Sampled}, {live ? gOut : unused, rrd::GraphAccess::ColorWrite}};
+            g.addPass(std::move(p));
+            auto compiled = g.compile();
+            if (!live) {
+                CHECK(value(std::move(compiled)).empty());
+                continue;
+            }
+            const auto err = failure(std::move(compiled));
+            CHECK(err.code == ErrorCode::MissingInput && err.message.find("ghost") != std::string::npos);
+        }
+        device.destroy(out);
+    }
+
     // 5. TexturePool aliasing: 4 sequential non-overlapping 32x32 RGBA16Float transient RTs reuse <= 2 textures.
     {
         rrd::TexturePool pool(device);

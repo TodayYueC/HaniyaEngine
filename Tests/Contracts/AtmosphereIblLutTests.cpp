@@ -1,61 +1,10 @@
 // M2-C3: IBL + dirty-key cache and 1D/3D LUT verification (linked into AtmosphereTests).
-#include "GpuSupport.hpp"
-#include <haniya/render/Components.hpp>
-#include <haniya/renderer/Renderer.hpp>
+#include "RendererTestSupport.hpp"
 
 #include <cmath>
 #include <cstdint>
 
-namespace r = haniya::render;
-namespace rr = haniya::renderer;
-using namespace gputest;
-
-namespace {
-
-r::MeshData makeQuad(float halfW, float halfH) {
-    r::MeshData m;
-    m.positions = {{-halfW, -halfH, 0}, {halfW, -halfH, 0}, {halfW, halfH, 0}, {-halfW, halfH, 0}};
-    m.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
-    m.uvs = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
-    m.indices = {0, 1, 2, 0, 2, 3};
-    return m;
-}
-
-r::MeshInstance makeInst(r::MeshHandle mesh, r::MaterialHandle mat) {
-    r::MeshInstance mi;
-    mi.mesh = mesh;
-    mi.materials[0] = mat;
-    return mi;
-}
-
-std::vector<std::uint8_t> renderImg(Device& dev, rr::Renderer& renderer, r::DeviceCache& cache,
-                                    r::World& w, r::Resources& res, std::uint32_t width, std::uint32_t height,
-                                    rr::Options opt, std::uint64_t frameNum, rr::Stats* outStats = nullptr) {
-    opt.resources = &res;
-    auto frame = value(r::extract(w, res, frameNum));
-    ok(cache.prepare(*frame));
-    auto target = value(dev.createTexture({width, height, Format::RGBA8Unorm, RenderTarget | CopySource, "ibl target"}));
-    auto list = dev.commands();
-    auto stats = value(renderer.draw(*frame, list, target, opt));
-    if (outStats) *outStats = stats;
-    ok(dev.submit(std::move(list)));
-    ok(dev.waitIdle());
-    auto rgba = value(dev.read(target));
-    cache.complete(frameNum, res);
-    dev.destroy(target);
-    return rgba;
-}
-
-rr::Atmosphere bareAtm() {
-    rr::Atmosphere a;
-    a.bloom.enabled = false;
-    a.fog.enabled = false;
-    a.sky.mode = rr::SkyMode::None;
-    a.ibl.enabled = false;
-    return a;
-}
-
-}  // namespace
+using namespace renderertest;
 
 void runAtmosphereIblAndLutTests(Device& dev, rr::Materials& materials) {
     // 1. Default sky + custom ShaderHook::Sky IBL + dirty-key cache.

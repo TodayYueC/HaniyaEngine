@@ -55,7 +55,8 @@ target_link_libraries(haniya_shaders PUBLIC haniya_base PRIVATE haniya_slang)
 install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.txt COMPONENT Editor OPTIONAL)
 
 # G03: draws render frames with haniya_gpu; replaces the raylib FrameRenderer.
-add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/DeviceUpload.cpp
+add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/Materials.cpp
+  Engine/Renderer/ViewMath.cpp Engine/Renderer/DeviceUpload.cpp
   Engine/Renderer/TextureUpload.cpp Engine/Renderer/MaterialPipelines.cpp Engine/Renderer/Graph.cpp
   Engine/Renderer/PassGraph.cpp Engine/Renderer/Ibl.cpp Engine/Renderer/Atmosphere.cpp
   Engine/Renderer/PassBinding.cpp Engine/Renderer/CustomPasses.cpp)

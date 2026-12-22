@@ -153,8 +153,7 @@ base::Result<std::vector<std::size_t>> PassGraph::compile() const {
                              "pass '" + p.name + "' has conflicting read/write access on texture '" + tlabel + "'"};
             // Storage access needs the GENERAL layout for the whole pass; sampling needs a read-only one.
             if (hasStorage && hasNonStorage)
-                return Error{ErrorCode::Conflict, where,
-                             "pass '" + p.name + "' uses texture '" + tlabel + "' as both a storage image and a sampled texture"};
+                return Error{ErrorCode::Conflict, where, "pass '" + p.name + "' uses texture '" + tlabel + "' as both a storage image and a sampled texture"};
         }
         std::unordered_map<std::uint32_t, std::vector<GraphAccess>> bufUses;
         for (const auto& [b, a] : p.buffers) {
@@ -308,9 +307,13 @@ base::Result<std::vector<std::size_t>> PassGraph::compile() const {
         }
     }
     std::vector<std::size_t> live;
-    live.reserve(ordered.size());
     for (std::size_t idx : ordered)
         if (needed[idx]) live.push_back(idx);
+    for (std::size_t idx : live)
+        for (const auto& [t, a] : passes_[idx].textures)
+            if (isTexRead(a) && !textures_[t.id].imported && texWriters[t.id].empty())
+                return Error{ErrorCode::MissingInput, "graph.pass." + passes_[idx].name,
+                             "reads transient texture '" + textures_[t.id].name + "' that no pass writes"};
     return live;
 }
 
@@ -331,7 +334,6 @@ base::Result<std::vector<std::string>> PassGraph::execute(gpu::CommandList& list
     }
 
     std::vector<std::string> ran;
-    ran.reserve(live.size());
     std::vector<gpu::TextureHandle> held;
     std::set<std::uint32_t> dirtyBuffers, readBuffers;
     auto cleanup = [&] {

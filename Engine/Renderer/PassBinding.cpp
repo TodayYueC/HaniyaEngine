@@ -187,24 +187,15 @@ Result<PackedPass> packPassBindings(
     }
     if (isEffect || !entry) return out;
 
-    // Pack uniforms, named textures, named buffers, named storageTextures.
-    std::vector<std::byte> extra(entry->extraBytes, std::byte{0});
+    // Validates every binding and registers its graph access; uploadRuntimeBindings writes the values
+    // inside the pass, once transient targets have textures.
     for (const auto& u : entry->uniforms) {
         const auto it = pass.uniforms.find(u.name);
         if (it == pass.uniforms.end())
             return Error{ErrorCode::MissingInput, ppath + ".uniforms." + u.name, "missing required uniform '" + u.name + "'"};
         if (it->second.type != u.type)
             return Error{ErrorCode::InvalidValue, ppath + ".uniforms." + u.name, "uniform type mismatch for '" + u.name + "'"};
-        writeUniform(extra.data() + u.offset, it->second);
     }
-
-    // Track named textures to resolve bindless slots at execution time (for transient RTs) or now (for persistent).
-    // Note: transient RTs don't have gpu::TextureHandle until PassGraph::execute acquires them, so we write
-    // persistent handles now; Wait: for transient RTs we need bindless slots during pass.run — instead,
-    // pass-local transient binding slots are filled right inside run() or we resolve via a small patch table!
-    // Actually, PassGraph::execute runs on CPU before submission; creating the tiny transient extraBuf inside
-    // run() is cleaner and lets transient RTs resolve their exact pooled bindless slot!
-    // Here we validate all bindings and register graph dependencies; actual buffer upload happens in run().
     for (const auto& tName : entry->textures) {
         const auto it = pass.textures.find(tName);
         if (it == pass.textures.end())

@@ -53,6 +53,13 @@ def main():
             {"op": "query", "x": 100, "y": 90},
             {"op": "atmosphere", "atmosphere": None},
             {"op": "query", "x": 100, "y": 90},
+            {"op": "shader", "name": "v2_invert", "mode": "pass",
+             "code": "float4 effect(float2 uv) { return float4(1.0 - source(uv).rgb, 1.0); }\n"},
+            {"op": "pipeline", "pipeline": {"passes": [
+                {"name": "invert", "slot": "beforePost", "shader": "v2_invert", "textures": {"sc": "sceneColor"}}]}},
+            {"op": "query", "x": 100, "y": 90},
+            {"op": "pipeline", "reset": True},
+            {"op": "query", "x": 100, "y": 90},
         ]
         req.write_text(json.dumps({"seed": 7, "viewport": [320, 180], "ops": ops}), encoding="utf8")
 
@@ -65,7 +72,8 @@ def main():
 
         (desc, dts_r, _, step0, cap, hero_q, clip_in, clip_out, _, _, audio_r,
          _, step_move, _, step_blur, _, rep_r, bad_reload, moved_q,
-         sh_ok, env_ok, fog_q1, sh_bad, fog_q2, atm_on, atm_q1, atm_off, atm_q2) = res
+         sh_ok, env_ok, fog_q1, sh_bad, fog_q2, atm_on, atm_q1, atm_off, atm_q2,
+         inv_ok, pipe_on, pipe_q1, pipe_off, pipe_q2) = res
         assert 'declare module "@haniya/engine"' in dts_r["dts"]
         assert step0["metrics"]["textWidth"] > 0, step0
         assert shot.is_file() and shot.stat().st_size > 100
@@ -89,12 +97,27 @@ def main():
         assert atm_q1["iblRebuilds"] == 1, atm_q1
         assert atm_off["ok"] is True and atm_off["enabled"] is False, atm_off
         assert atm_q2["iblRebuilds"] == 0, atm_q2
+        assert atm_q1["colorHash"] != fog_q2["colorHash"], f"atmosphere did not change the image: {atm_q1}"
+        assert atm_q2["colorHash"] == fog_q2["colorHash"], f"atmosphere reset did not restore the image: {atm_q2}"
+        assert inv_ok["ok"] is True, inv_ok
+        assert pipe_on["ok"] is True and pipe_on["passes"] == 1, pipe_on
+        assert pipe_q1["colorHash"] != atm_q2["colorHash"], f"pipeline did not change the image: {pipe_q1}"
+        assert pipe_off["ok"] is True and pipe_off["passes"] == 0, pipe_off
+        assert pipe_q2["colorHash"] == atm_q2["colorHash"], f"pipeline reset did not restore the image: {pipe_q2}"
 
         # Shader path traversal must fail fast.
         bad_req = d / "bad_shader_path.json"
         bad_req.write_text(json.dumps({"ops": [{"op": "shader", "name": "esc", "path": "../escape.slang"}]}), encoding="utf8")
         esc = subprocess.run([str(haniya), "v2", *val_flags, str(project), str(bad_req)], capture_output=True, text=True, timeout=60)
         assert esc.returncode != 0 and "escapes" in (esc.stdout + esc.stderr), f"path traversal should fail: {esc.stdout}\n{esc.stderr}"
+
+        # Malformed handle strings must not wrap around or parse as a prefix.
+        for bad in ("-1", "4294967297abc", ""):
+            handle_req = d / "bad_handle.json"
+            handle_req.write_text(json.dumps({"ops": [{"op": "pipeline", "pipeline": {
+                "passes": [{"name": "p", "outputTexture": bad}]}}]}), encoding="utf8")
+            r = subprocess.run([str(haniya), "v2", *val_flags, str(project), str(handle_req)], capture_output=True, text=True, timeout=60)
+            assert r.returncode != 0 and "uint64 decimal string" in (r.stdout + r.stderr), f"handle {bad!r} should fail: {r.stdout}\n{r.stderr}"
 
         if player and player.is_file():
             env = dict(os.environ, SDL_AUDIODRIVER="nonexistent")

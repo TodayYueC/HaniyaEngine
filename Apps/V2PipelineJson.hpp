@@ -3,6 +3,7 @@
 #include "V2Pipeline.hpp"
 #include <nlohmann/json.hpp>
 
+#include <charconv>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -32,8 +33,12 @@ inline render::Handle<Tag> parseJsonHandle(const nlohmann::json& v) {
     if (v.is_null()) return {};
     std::uint64_t packed = 0;
     if (v.is_number_unsigned()) packed = v.get<std::uint64_t>();
-    else if (v.is_string()) packed = std::stoull(v.get<std::string>());
-    else throw std::invalid_argument("handle must be uint64 or decimal string");
+    else if (v.is_string()) {
+        const auto& s = v.get_ref<const std::string&>();
+        const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), packed);
+        if (ec != std::errc{} || end != s.data() + s.size())
+            throw std::invalid_argument("handle '" + s + "' is not a uint64 decimal string");
+    } else throw std::invalid_argument("handle must be uint64 or decimal string");
     if (packed == 0) return {};
     const auto gen = static_cast<std::uint32_t>(packed >> 32);
     const auto slot = static_cast<std::uint32_t>(packed & 0xFFFFFFFFu);

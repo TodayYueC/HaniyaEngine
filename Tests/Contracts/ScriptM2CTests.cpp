@@ -91,7 +91,7 @@ void testAtmosphereAndPipelineRoundTrip() {
                       storageTextures: { imgOut: { target: "half", mip: 0, layer: 0, access: "write" } },
                       buffers: { pBuf: { buffer: buf, access: "readWrite" } } },
                     { name: "mon", kind: "graphics", slot: "offscreen", renderScene: true, outputTexture: outTex,
-                      clearColor: [0, 0, 1, 1], camera: { transform: { position: [0, 1, 5] }, lens: { orthographic: true, height: 4, near: 0.2, far: 100 } } },
+                      clearColor: [0, 0, 1, 1], camera: { transform: { position: [0, 1, 5] }, lens: { orthographic: true, height: 4, near: 0.2, far: 100, layers: 6 } } },
                     { name: "comp", kind: "graphics", slot: "beforePost", shader: "ps_edge", after: ["sim"],
                       draw: { vertices: 6, instances: 10 }, blend: "alpha", cull: "back", depthTest: true, depthWrite: false,
                       uniforms: { k: 0.5 }, textures: { edge: { target: "half", filter: "nearest", wrap: "clamp" } } }
@@ -113,6 +113,7 @@ void testAtmosphereAndPipelineRoundTrip() {
     check(h.pipeline.passes[0].kind == script::PassKind::Compute && h.pipeline.passes[0].dispatch[0] == 4, "compute pass mismatch");
     check(h.pipeline.passes[1].renderScene && h.pipeline.passes[1].camera.has_value() && h.pipeline.passes[1].camera->lens.nearPlane == 0.2f,
           "offscreen pass camera mismatch");
+    check(h.pipeline.passes[1].camera->lens.layers == 6u, "offscreen pass camera layers mismatch");
     check(h.pipeline.passes[2].draw.instances == 10 && h.pipeline.passes[2].blend == render::BlendMode::AlphaBlend, "graphics pass mismatch");
 
     // Reset with null.

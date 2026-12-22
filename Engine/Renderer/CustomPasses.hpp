@@ -29,16 +29,9 @@ struct CustomPassState {
 };
 
 struct PackedPass {
-    gpu::BufferHandle extraBuf;
-    std::uint32_t extraSlot = noTexture;
-    gpu::BufferHandle rawMatBuf;
-    std::uint32_t rawMatSlot = noTexture;
-    std::uint32_t sceneColorSlot = noTexture;
-    std::uint32_t sceneDepthSlot = noTexture;
     gpu::BufferHandle indirectBuf;
     std::vector<std::pair<GraphTexture, GraphAccess>> texAccesses;
     std::vector<std::pair<GraphBuffer, GraphAccess>> bufAccesses;
-    std::vector<gpu::SamplerHandle> samplersUsed;
 };
 
 struct PipelineRunContext {

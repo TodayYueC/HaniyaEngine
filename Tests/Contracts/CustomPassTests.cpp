@@ -1,54 +1,16 @@
 // M2-C3 mandatory GPU scenarios (dual-adapter VVL + sync validation):
 // 1. Depth-based multi-pass outline; 2. Offscreen RT 3D monitor; 3. 100,000 GPGPU compute particles;
 // 4. Negative pipeline validation.
-#include "GpuSupport.hpp"
-#include <haniya/render/Components.hpp>
-#include <haniya/renderer/Renderer.hpp>
+#include "RendererTestSupport.hpp"
 
 #include <cmath>
 #include <cstring>
 
-namespace r = haniya::render;
-namespace rr = haniya::renderer;
-using namespace gputest;
+using namespace renderertest;
 
 void runPassCompositionTests(Device& device, rr::Materials& materials);
 
 namespace {
-
-r::MeshData makeQuad(float halfW, float halfH) {
-    r::MeshData m;
-    m.positions = {{-halfW, -halfH, 0}, {halfW, -halfH, 0}, {halfW, halfH, 0}, {-halfW, halfH, 0}};
-    m.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
-    m.uvs = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
-    m.indices = {0, 1, 2, 0, 2, 3};
-    return m;
-}
-
-r::MeshInstance makeInst(r::MeshHandle mesh, r::MaterialHandle mat) {
-    r::MeshInstance mi;
-    mi.mesh = mesh;
-    mi.materials[0] = mat;
-    return mi;
-}
-
-std::vector<std::uint8_t> drawOne(Device& dev, rr::Renderer& renderer, r::DeviceCache& cache,
-                                  r::World& w, r::Resources& res, std::uint32_t width, std::uint32_t height,
-                                  rr::Options opt, std::uint64_t frameNum, rr::Stats* outStats = nullptr) {
-    opt.resources = &res;
-    auto frame = value(r::extract(w, res, frameNum));
-    ok(cache.prepare(*frame));
-    auto target = value(dev.createTexture({width, height, Format::RGBA8Unorm, RenderTarget | CopySource, "custom target"}));
-    auto list = dev.commands();
-    auto stats = value(renderer.draw(*frame, list, target, opt));
-    if (outStats) *outStats = stats;
-    ok(dev.submit(std::move(list)));
-    ok(dev.waitIdle());
-    auto rgba = value(dev.read(target));
-    cache.complete(frameNum, res);
-    dev.destroy(target);
-    return rgba;
-}
 
 // 1. Depth-based multi-pass outline (Pass 1: sceneDepth -> named RT "edge"; Pass 2: composite edge + sceneColor -> sceneColor).
 void testDepthOutline(Device& dev, rr::Materials& materials) {
@@ -126,7 +88,7 @@ float4 effect(float2 uv) {
     p2.textures["sc"] = {"sceneColor", {}, {}, {}};
     opt.pipeline.passes = {p1, p2};
 
-    const auto rgba = drawOne(dev, renderer, cache, w, res, 64, 64, opt, 1);
+    const auto rgba = renderImg(dev, renderer, cache, w, res, 64, 64, opt, 1);
     CHECK(near(pixel(rgba, 64, 32, 32), {255, 255, 255, 255}));
     CHECK(near(pixel(rgba, 64, 2, 2), {0, 0, 0, 255}));
     int greenEdges = 0;
@@ -201,7 +163,7 @@ void testOffscreenMonitor(Device& dev, rr::Materials& materials) {
     off.camera = offCam;
     opt.pipeline.passes = {off};
 
-    const auto rgba = drawOne(dev, renderer, cache, w, res, 64, 64, opt, 1);
+    const auto rgba = renderImg(dev, renderer, cache, w, res, 64, 64, opt, 1);
     // Center of monitor displays the red subject quad.
     const auto center = pixel(rgba, 64, 32, 32);
     CHECK(center[0] > 200 && center[1] < 40 && center[2] < 40);
@@ -270,7 +232,8 @@ float4 fsMain(POut i) : SV_Target {
     bd.size = std::size_t{N} * 16u;
     bd.data.resize(bd.size);
     for (std::uint32_t i = 0; i < N; ++i) {
-        const float init[4]{-0.5f, 0.0f, 0.08f, 0.0f};
+        // The last particle travels alone in the upper half, so losing high indices shows.
+        const float init[4]{-0.5f, i == N - 1 ? 0.6f : 0.0f, 0.08f, 0.0f};
         std::memcpy(bd.data.data() + std::size_t{i} * 16u, init, sizeof(init));
     }
     auto bufH = value(tx.buffer(std::move(bd), "particles_100k"));
@@ -310,19 +273,21 @@ float4 fsMain(POut i) : SV_Target {
 
     rr::Stats st1{}, st2{};
     // Frame 1: -0.5 + 0.5 = 0.0 (center x=32 yellow, right x=48 black).
-    const auto f1 = drawOne(dev, renderer, cache, w, res, 64, 64, opt, 1, &st1);
+    const auto f1 = renderImg(dev, renderer, cache, w, res, 64, 64, opt, 1, &st1);
     CHECK(st1.dispatches >= 1);
     const auto f1Center = pixel(f1, 64, 32, 32);
     const auto f1Right = pixel(f1, 64, 48, 32);
     CHECK(f1Center[0] > 200 && f1Center[1] > 200 && f1Center[2] < 40);
     CHECK(f1Right[0] < 20 && f1Right[1] < 20);
+    CHECK(near(pixel(f1, 64, 32, 12), {255, 255, 0, 255}) && near(pixel(f1, 64, 48, 12), {0, 0, 0, 255}));
 
     // Frame 2: 0.0 + 0.5 = +0.5 (center x=32 black, right x=48 yellow).
-    const auto f2 = drawOne(dev, renderer, cache, w, res, 64, 64, opt, 2, &st2);
+    const auto f2 = renderImg(dev, renderer, cache, w, res, 64, 64, opt, 2, &st2);
     const auto f2Center = pixel(f2, 64, 32, 32);
     const auto f2Right = pixel(f2, 64, 48, 32);
     CHECK(f2Center[0] < 20 && f2Center[1] < 20);
     CHECK(f2Right[0] > 200 && f2Right[1] > 200 && f2Right[2] < 40);
+    CHECK(near(pixel(f2, 64, 48, 12), {255, 255, 0, 255}) && near(pixel(f2, 64, 32, 12), {0, 0, 0, 255}));
 }
 
 // 4. Negative pipeline validation checks.

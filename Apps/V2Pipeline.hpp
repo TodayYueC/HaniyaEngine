@@ -8,6 +8,32 @@
 
 namespace haniya::v2pipeline {
 
+// The casts below rely on both layers numbering these enums alike.
+template<class S, class R>
+constexpr bool sameValue(S s, R r) noexcept { return static_cast<int>(s) == static_cast<int>(r); }
+static_assert(sameValue(script::ToneMapKind::AgX, renderer::ToneMap::AgX) &&
+              sameValue(script::ToneMapKind::ACESFilmic, renderer::ToneMap::ACESFilmic) &&
+              sameValue(script::ToneMapKind::Neutral, renderer::ToneMap::Neutral) &&
+              sameValue(script::ToneMapKind::None, renderer::ToneMap::None));
+static_assert(sameValue(script::SkyModeKind::Gradient, renderer::SkyMode::Gradient) &&
+              sameValue(script::SkyModeKind::RayleighMie, renderer::SkyMode::RayleighMie) &&
+              sameValue(script::SkyModeKind::None, renderer::SkyMode::None));
+static_assert(sameValue(script::PassKind::Graphics, renderer::PassKind::Graphics) &&
+              sameValue(script::PassKind::Compute, renderer::PassKind::Compute));
+static_assert(sameValue(script::PassSlotKind::Offscreen, renderer::PassSlot::Offscreen) &&
+              sameValue(script::PassSlotKind::BeforeShadow, renderer::PassSlot::BeforeShadow) &&
+              sameValue(script::PassSlotKind::BeforeOpaque, renderer::PassSlot::BeforeOpaque) &&
+              sameValue(script::PassSlotKind::AfterOpaque, renderer::PassSlot::AfterOpaque) &&
+              sameValue(script::PassSlotKind::AfterTransparent, renderer::PassSlot::AfterTransparent) &&
+              sameValue(script::PassSlotKind::BeforePost, renderer::PassSlot::BeforePost) &&
+              sameValue(script::PassSlotKind::AfterPost, renderer::PassSlot::AfterPost));
+static_assert(sameValue(script::BufferAccessKind::Read, renderer::BufferAccess::Read) &&
+              sameValue(script::BufferAccessKind::Write, renderer::BufferAccess::Write) &&
+              sameValue(script::BufferAccessKind::ReadWrite, renderer::BufferAccess::ReadWrite));
+static_assert(sameValue(script::StorageAccessKind::Read, renderer::StorageAccess::Read) &&
+              sameValue(script::StorageAccessKind::Write, renderer::StorageAccess::Write) &&
+              sameValue(script::StorageAccessKind::ReadWrite, renderer::StorageAccess::ReadWrite));
+
 inline base::Affine transformToAffine(const world::Transform& t) noexcept {
     const auto q = t.rotation;
     const float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z;
