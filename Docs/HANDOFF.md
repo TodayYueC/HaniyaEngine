@@ -3,7 +3,17 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：第 9 轮审查已通过，下一步是 `M2` 第 3 波（`M2-D` + `M2-E` + `M2-G`）
+## 当前状态：`M2` 第 3 波进行中：`M2-G`、`M2-D` 代码已提交，`M2-E` 尚未动代码
+
+- **第 3 波停点（优先看这里；下面的旧条目是第 9 轮之前的状态）**：
+  - 本地提交、**未推送**、CI 未跑：`8d42794`（第 0 步）、`45667d9`（`M2-G`）、`f252258`（`M2-D`）。
+  - 已实测：`build-c4` 64/64（`M2-D` 最后一次轮廓报错修改之前）；`build-vk` 串行 93/94，唯一失败的 `ModuleCommand`（自交与接触同时出现时报错不准）修复后，只重跑了 ModuleCommand/Shape/ContentGraph/V2Textures，4/4 通过。
+  - 未测：上述修复后的两套全量测试、UHD 770 复测、打包端到端、性能前后对比、`PackV2.py --verify`、WSL GCC `-Werror`、真实手柄与触摸屏、垂直同步节奏。
+  - 未做：`M2-E` 全部；Progress、D-008/D-009、Contracts、ThirdParty、中英文 README 的第 3 波同步。待登记缺口：`ctx.spawn()` 返回的 id 只在当步有效。
+- **`M2-E` 设计（已读完代码，未写）**：
+  - 渲染：`Wrap::Mirror` 与可选 `wrapV`；`MeshData.topology`（三角、线、点，点大小经 `pc.encode` 高位传入，顶点着色器写 `SV_PointSize`）；`uvs2` 用 `vertexBase` 第 8 位标记，两套 UV 合进同一个 `float4` 插值；UV 变换、clearcoat、specular、ior 放进材质缓冲尾部的扩展记录，由 `MaterialGpu.pad0` 指向；默认值须保持现有画面逐位不变。
+  - 导入：`assets::Importers` 仍是唯一的表，增加按内容识别与解码；内容图 `Operator` 增加依赖发现，使 glTF/MTL 的外部文件自动进入配方哈希；损失记录在产物上。
+  - 扩展：ABI 升到 2，增加返回缓冲区、注册 GPU 算子与导入器。
 
 - **分支与提交链（`main`）**：
   - `08e92b3` · `M1` 门禁收敛修复（`M1` 门禁已正式通过，见 [M1Report.md](Contracts/M1Report.md)）
@@ -28,6 +38,8 @@
 - **未测项**：原生 Ubuntu 24.04 硬件 GPU（CI 为 llvmpipe 软件渲染）、人工可见桌面窗口长时手测、UHD 770 上阴影采样与各向异性的 GPU 帧时。
 
 ## 下一位 Agent 的第一条具体动作
+
+0. **先做**：按上面的设计实现 `M2-E`，从渲染端（镜像环绕、点线图元、第二套 UV）开始，再做导入器表与格式；之后跑全量验收、同步文档并推送。完成后停在 `M2-H` 之前。
 
 > **第 9 轮审查通过**（`b8bde60..8590360`，0 阻断、0 警告）。下一个审查停点在 `M2-H` 之前。
 
