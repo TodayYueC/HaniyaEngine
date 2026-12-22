@@ -21,6 +21,9 @@ using base::ErrorCode;
 
 const char* resultName(VkResult r);
 Error vkError(std::string path, std::string_view call, VkResult r);
+inline Error stale(const std::string& where, const char* what) {
+    return Error{ErrorCode::StaleHandle, where, std::string(what) + " handle is stale, foreign or already destroyed"};
+}
 Version unpack(std::uint32_t v);
 VkFormat toVk(Format f);
 std::optional<Format> fromVk(VkFormat f);
@@ -33,6 +36,7 @@ inline std::uint64_t alignUp(std::uint64_t v, std::uint64_t a) { return (v + a -
 constexpr std::size_t QueueSlots = 3;
 using Timeline = std::array<std::uint64_t, QueueSlots>;  // one value per physical queue slot
 constexpr std::uint32_t NoSlot = UINT32_MAX;
+constexpr int TextureBinding = 0, SamplerBinding = 1, BufferBinding = 2, StorageImageBinding = 3;
 
 struct QueueValue {
     std::uint8_t slot = 0;
@@ -200,6 +204,8 @@ std::pair<VkPipelineStageFlags2, VkAccessFlags2> scope(VkImageLayout layout);
 void imageBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image, bool depth, VkImageLayout from, VkImageLayout to,
                   bool conservative);
 void memoryBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd);
+// Records a copy of mip 0 to a host-visible buffer and makes it readable by the host.
+void copyBaseLevel(const VolkDeviceTable& vk, VkCommandBuffer cmd, const TextureObject& src, VkBuffer dst);
 }
 
 struct Instance::Impl {

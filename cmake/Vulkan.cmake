@@ -25,7 +25,8 @@ else()
 endif()
 FetchContent_MakeAvailable(vulkan_headers volk vma slang)
 
-add_library(haniya_gpu STATIC Engine/Gpu/Instance.cpp Engine/Gpu/Device.cpp Engine/Gpu/StorageViews.cpp Engine/Gpu/Commands.cpp Engine/Gpu/Swapchain.cpp
+add_library(haniya_gpu STATIC Engine/Gpu/Instance.cpp Engine/Gpu/Device.cpp Engine/Gpu/Resources.cpp Engine/Gpu/Pipelines.cpp Engine/Gpu/StorageViews.cpp
+  Engine/Gpu/Commands.cpp Engine/Gpu/Submit.cpp Engine/Gpu/Transfer.cpp Engine/Gpu/Statistics.cpp Engine/Gpu/Swapchain.cpp
   Engine/Gpu/Vma.cpp "${volk_SOURCE_DIR}/volk.c")
 target_include_directories(haniya_gpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Gpu/include")
 target_include_directories(haniya_gpu SYSTEM PRIVATE "${volk_SOURCE_DIR}" "${vma_SOURCE_DIR}/include")

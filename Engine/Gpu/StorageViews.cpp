@@ -5,8 +5,6 @@ namespace haniya::gpu {
 using namespace detail;
 
 namespace {
-constexpr int TextureBinding = 0;
-constexpr int StorageImageBinding = 3;
 
 Error staleTex() {
     return Error{ErrorCode::StaleHandle, "texture", "texture handle is stale, foreign or already destroyed"};
