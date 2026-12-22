@@ -92,6 +92,8 @@ Agents and people normally work in layer 4. The core stays small, and larger sys
 | Drawing textures from code, `.glb` models in new-style projects, live preview window | Next (rest of M2) |
 | Incremental builds, build-time baking, stripping static generators | Planned (M3) |
 | Physics, skeletal animation, navigation and UI packages | Planned (M4) |
+| Common asset formats: more images, FBX and DAE models, streamed music, video | Planned (M2 to M4, [format list](Docs/Decisions/D-008-AssetFormats.md)) |
+| Gamepad and full audio control, anti-aliasing, more shadow types, occlusion culling, volumetric fog | Planned (M2 to M4, [capability list](Docs/Decisions/D-009-CapabilityFirst.md)) |
 | Unified desktop editor for people and AI | Planned (M5) |
 | Finished 2D and 3D reference games, v1.0 | Planned (M6) |
 

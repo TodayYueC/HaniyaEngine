@@ -3,7 +3,7 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：第 8 轮审查问题已修复，严格停在 `M2-D` 前等待第 9 轮审查
+## 当前状态：第 9 轮审查已通过，下一步是 `M2` 第 3 波（`M2-D` + `M2-E` + `M2-G`）
 
 - **分支与提交链（`main`）**：
   - `08e92b3` · `M1` 门禁收敛修复（`M1` 门禁已正式通过，见 [M1Report.md](Contracts/M1Report.md)）
@@ -29,9 +29,14 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-> **审查停点**：第 8 轮审查问题已修复并推送，**当前严格停在 `M2-D` 之前等待第 9 轮审查**。
+> **第 9 轮审查通过**（`b8bde60..8590360`，0 阻断、0 警告）。下一个审查停点在 `M2-H` 之前。
 
-审核员确认通过后，按 [ImplementationPlan.md](ImplementationPlan.md) 第 3 节启动 **`M2-D`**（`DataTexture`/`CanvasTexture`/`Shader-to-Texture`、TS 数学库与常用几何原语，严禁抢跑 `M2-E..F`）。
+按 [ImplementationPlan.md](ImplementationPlan.md) 第 3 节连续完成 **`M2-G`**、**`M2-D`** 与 **`M2-E`**，严禁抢跑 `M2-H` 与 `M2-F`：
+
+- 开工先处理审查建议：`CustomPasses.cpp` 的 `mayDiscard` 每帧扫描 SPIR-V，改为着色器编译或加载时算一次。
+- `M2-E` 含第一批主流格式。维护者已确认主流格式须在 `M6` 代表项目开工前全部支持，清单、时间与验收见 [D-008](Decisions/D-008-AssetFormats.md)；第二批在 `M3-G`，骨骼动画、流式音乐与视频在 `M4-C`/`M4-E`/`M4-G`。
+- `M2-G` 放开运行时上限并补齐输入与声音控制。维护者已确认引擎不得有无依据的限制，全部上限、缺口与任务编号见 [D-009](Decisions/D-009-CapabilityFirst.md)。先做资源释放与脚本预算，后续任务依赖它们。
+- 已知边界：打包后的 `player` 没有接入 `compileShader`，自定义着色器预编译属于 `M3`；`Shader-to-Texture` 本波只要求开发期可用。
 
 ## 纠偏警报记录与工作区
 

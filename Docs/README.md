@@ -35,6 +35,8 @@
 - [D-005](Decisions/D-005-Text.md) · FreeType + HarfBuzz SDF 文字（**现行**）
 - [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) · 精简开放内核、TypeScript 与 M1–M6 重排（**现行，最高 ADR**）
 - [D-007](Decisions/D-007-JsRuntime.md) · 嵌入式 JS 运行时选型（QuickJS-ng）、TS 转译链、64 位句柄与扩展 C ABI（**现行**）
+- [D-008](Decisions/D-008-AssetFormats.md) · 主流图片、模型、音频、视频与字体格式，`M6` 代表项目开工前必须完成（**现行，修订 D-006 的格式安排**）
+- [D-009](Decisions/D-009-CapabilityFirst.md) · 能力优先：放开无依据的上限，登记能力缺口与排期（**现行，补充 D-006**）
 
 ### 实现契约（`Docs/Contracts/`）
 

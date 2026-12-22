@@ -3,6 +3,10 @@
 **状态**：已批准生效 · 2026-12-17（最高优先级 ADR；取代 [D-001](D-001-GameLanguage.md)，修订 [D-003](D-003-ModernRendering.md)、[D-004](D-004-ProceduralAuthoring.md)、[产品目标](../HaniyaEngine.md)、[架构](../Architecture.md)、[路线图](../Roadmap.md) 与 [执行手册](../ImplementationPlan.md)；完整方案分析见 [TechnicalDesign.md](../TechnicalDesign.md)）。
 
 > **2026-12-22 注**：产品北极星已改为由 AI 主导游戏开发，见 [AGENTS.md](../../AGENTS.md)。下文“核心产品北极星”现为场景与渲染准则，内容与各项决定继续有效。
+>
+> **2026-12-22 注**：下文 `Post-1.0` 中的 FBX 已由 [D-008](D-008-AssetFormats.md) 提前到 `v1.0` 之前，主流资产格式以 D-008 的清单为准。
+>
+> **2026-12-22 注**：[D-009](D-009-CapabilityFirst.md) 确立能力优先原则，并把抗锯齿、环境光遮蔽、体积雾等渲染能力提前到 `M2`–`M4`。
 
 ## 1. 审计背景与代码事实
 

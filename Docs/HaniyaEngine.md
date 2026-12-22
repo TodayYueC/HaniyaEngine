@@ -2,7 +2,7 @@
 
 **AI Native · Open Core · Compile-Time Materialization · Native Performance · MIT Open Source**
 
-**版本**：v2.1 · 2026-12-22 · 北极星改为由 AI 主导开发，原北极星保留为场景与渲染准则。v2.0（2026-12-17）依据 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 全面重写。
+**版本**：v2.3 · 2026-12-22 · 确立能力优先原则（[D-009](Decisions/D-009-CapabilityFirst.md)）。v2.2（2026-12-22）主流资产格式须在 `M6` 代表项目开工前全部支持（[D-008](Decisions/D-008-AssetFormats.md)）。v2.1（2026-12-22）北极星改为由 AI 主导开发，原北极星保留为场景与渲染准则。v2.0（2026-12-17）依据 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 全面重写。
 
 ---
 
@@ -70,6 +70,7 @@ HaniyaEngine 是一款采用 MIT 协议开源、面向 AI 原生开发、个人�
 6. **极致轻量化与单一脚本语言**：轻量化既指包体、内存与启动速度，也指 AI 的理解成本、Token 消耗与仓库复杂度。v2 仅维护 **TypeScript** 唯一一套正式脚本 API，绝不并存多套脚本宿主。
 7. **2D 与 3D 同等重要**：共享 ECS、内容图、构建器、TS/C++ 扩展与 RHI；纯 2D 不支付无用的 3D 开销。
 8. **MIT 开源与诚实复用**：引擎自有源码始终保持 MIT；优先复用成熟宽松许可开源库，全部在 [ThirdParty.md](../ThirdParty.md) 固定版本与 SHA-256，严禁向公开头泄漏第三方类型。
+9. **能力优先，不设无依据的限制**：能力上限只来自硬件、驱动、格式规范或可用内存；预算可由工程调整；高层接口做不到时，可使用完整 Slang、C++ 扩展与原生 Vulkan 出口。缺口与排期见 [D-009](Decisions/D-009-CapabilityFirst.md)。
 
 ---
 
@@ -91,10 +92,10 @@ HaniyaEngine 是一款采用 MIT 协议开源、面向 AI 原生开发、个人�
 
 | 归属 | 能力范围 | 原则 |
 | --- | --- | --- |
-| **开放引擎内核（`M1`–`M3`）** | ECS、层级与固定步；键鼠/窗口/DPI/基础短音效/2D 裁剪与 SDF 文字原语；双层开放渲染契约与默认氛围底座；程序纹理原语（`DataTexture` / `CanvasTexture` / Shader-to-Texture）；TypeScript 宿主与 `.d.ts`；C++ 项目级原生扩展 ABI；基础资产导入（glTF/GLB、PNG、WAV）与统一内容图（身份、生命周期、覆盖、来源）；构建期增量编译与双烘焙；`.glb` 导出；二进制分块与独立发行；AI 无窗口感知与诊断 | 少而精、极度开放、高性能、零玩法假设 |
-| **可选扩展包（`Packages/`，`M4` 起）** | 3D/2D 刚体物理（Jolt / Box2D）；glTF 骨骼蒙皮与动画混合；导航寻路（Recast）；高级 2D/3D 几何（Clipper2、manifold、xatlas、FastNoise2、地形、散布、2D 矢量）；通用 UI 控件库；粒子预设库；空间音频与音乐流送；存档序列化助手；可选光照烘焙 | 按需携带；构建期专用包不进玩家发行包；优先复用成熟开源库 |
+| **开放引擎内核（`M1`–`M3`）** | ECS、层级与固定步；键鼠/手柄/触摸/窗口/DPI/声音控制/2D 裁剪与 SDF 文字原语；双层开放渲染契约与默认氛围底座；抗锯齿、多光源阴影、环境光遮蔽与遮挡剔除；程序纹理原语（`DataTexture` / `CanvasTexture` / Shader-to-Texture）；TypeScript 宿主与 `.d.ts`；C++ 项目级原生扩展 ABI；主流图片、模型、音频与字体格式的导入（清单见 [D-008](Decisions/D-008-AssetFormats.md)，源格式解码器只在开发与构建端）与统一内容图（身份、生命周期、覆盖、来源）；构建期增量编译与双烘焙；`.glb` 导出；二进制分块与独立发行；AI 无窗口感知与诊断 | 少而精、极度开放、高性能、零玩法假设 |
+| **可选扩展包（`Packages/`，`M4` 起）** | 3D/2D 刚体物理（Jolt / Box2D）；骨骼蒙皮与动画混合（glTF/FBX/DAE）；导航寻路（Recast）；高级 2D/3D 几何（Clipper2、manifold、xatlas、FastNoise2、地形、散布、2D 矢量）；通用 UI 控件库；粒子预设库；空间音频与音乐流送；视频播放；体积雾、景深等高级画面效果；HTTP / WebSocket；存档序列化助手；可选光照烘焙 | 按需携带；构建期专用包不进玩家发行包；优先复用成熟开源库 |
 | **游戏项目层（AI / 人）** | 具体玩法、战斗、背包、对话、专属 UI、定制风格化 Shader（水墨/卡通/水面/溶解）、专属建筑与关卡生成规则 | 在项目目录内完成，**无需修改 `Engine/` 源码** |
-| **后期与 Post-1.0** | 完整统一桌面编辑器（`M5`）；Steam/跨平台发布打磨与清理旧 v1/Lua/raylib（`M6`）；多人联机、FBX/DAE/USD、移动端（Android/iOS）、Apple 原生 Metal / D3D12、WebGPU/WASM 导出、实时光线追踪/高级 GI（`Post-1.0`） | 前置里程碑未通过前**绝不**占用主线资源 |
+| **后期与 Post-1.0** | 完整统一桌面编辑器（`M5`）；Steam/跨平台发布打磨与清理旧 v1/Lua/raylib（`M6`）；多人联机、USD/Alembic 等小众格式、移动端（Android/iOS）、Apple 原生 Metal / D3D12、WebGPU/WASM 导出、实时光线追踪/高级 GI（`Post-1.0`） | 前置里程碑未通过前**绝不**占用主线资源 |
 
 ---
 

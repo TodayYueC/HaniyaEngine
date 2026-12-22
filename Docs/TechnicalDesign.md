@@ -69,6 +69,7 @@
 **为什么坚持极简版本化 C ABI？**
 - Windows MSVC Debug/Release 或不同编译器版本的 C++ STL 内存布局不兼容；用纯 C 结构体（含 `abi_version`、`struct_size`、函数指针表）作为跨模块边界，引擎只需提供一个**头文件-only 的 C++20 薄包装（`haniya/ext.hpp`）**，扩展作者就能用舒适的 C++20 编写代码而无 ABI 崩溃风险。
 - 扩展可注册 4 类能力：**① 内容图原生算子**（自动参与缓存与构建期剥离）、**② ECS 原生系统**、**③ 导出给 TS 的批量原生函数**（同时提供签名以生成 `.d.ts`）、**④ 资产导入器**。
+- 需要引擎尚未封装的图形能力时，扩展可包含独立的可选头文件取得原生 Vulkan 句柄（`M3-H`）。普通扩展与公开头仍不接触 Vulkan 类型。
 
 ### 2.2 `Packages/` 可选扩展包规范（四层架构第 3 层）
 
@@ -83,6 +84,7 @@ Packages/
 ├── animation-gltf/       # 骨骼、蒙皮、轨道与混合
 ├── navigation-recast/    # 导航网格烘焙与寻路
 ├── ui-kit/               # 可选通用 UI 控件库
+├── video/                # Ogg Theora、WebM 与 MP4 播放，画面输出为普通纹理（D-008）
 └── terrain-scatter/      # 地形分块、侵蚀与泊松散布
 ```
 
@@ -172,13 +174,13 @@ AI 编写的直观 TypeScript 代码（函数组合、循环、对象引用、Ty
   - 允许追加任意自定义属性（如 `aColor2`, `aWeight`, `aBoneIdx`, `aPhase`, `aCustom0..3`，支持 `F32/F16/U8Norm/U16/U32` 与 1–4 分量）；
   - 支持**缓冲局部动态更新**（`updateVertices(offset, bytes)` / `updateIndices(...)`），走 `haniya_gpu` 传输队列上传环，不再整份替换。
 - **多格式 `TextureData` 与 `BufferHandle`**：
-  - 支持 `RGBA8`, `R8`, `RG8`, `RGBA16F`, `RGBA32F`, `R16F`, `R32F`, `D32F`（及 M3 压缩格式 `BC1/BC3/BC4/BC5/BC7/ASTC` via KTX2）；
+  - 支持 `RGBA8`, `R8`, `RG8`, `RGBA16F`, `RGBA32F`, `R16F`, `R32F`, `D32F`（及 M3 压缩格式 `BC1/BC3/BC4/BC5/BC7/ASTC` via KTX2）；`M3-H` 增加 3D 纹理、`RG16F`、`R11G11B10F`、16 位与整数格式（[D-009](Decisions/D-009-CapabilityFirst.md)）；
   - 支持 `2D`、`Cube`、`2DArray`、`RenderTarget`、`StorageTexture`；
   - 暴露通用 `GpuBuffer`（Uniform / Storage / Indirect / Vertex / Index），可从 TS TypedArray、C++ 扩展或 Compute Shader 读写。
 - **完整自定义材质与管道状态**：
   - 完整 PBR 贴图槽（`baseColor`、`normal`、`metallicRoughness`、`occlusion`、`emissive`）+ 任意数量命名自定义纹理与采样器 + 命名 Uniform Block（不再限 `float[4]`）+ 只读 SSBO 绑定；
   - 支持完整自定义 `vsMain` + `fsMain`；
-  - 可配置混合模式（Opaque/Mask/AlphaBlend/Additive/Multiply/Premultiplied）、深度测试/写入、背面剔除、多边形偏移。
+  - 可配置混合模式（Opaque/Mask/AlphaBlend/Additive/Multiply/Premultiplied）、深度测试/写入、背面剔除、多边形偏移；`M3-H` 增加模板、多渲染目标与逐目标自定义混合。
 - **轻量声明式 RenderPass 与 Compute Pass**：
   - 游戏/包可创建命名离屏 RenderTarget（支持固定尺寸或按主视口比例缩放，如 `0.5x`）；
   - 可注册 `ComputePass`（`shader`, `bindings`, `dispatch(x, y, z)`）与 `GraphicsPass`（插槽：`BeforeShadow` / `BeforeOpaque` / `AfterOpaque` / `AfterTransparent` / `BeforePost` / `AfterPost` / `Offscreen`）；
