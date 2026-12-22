@@ -647,14 +647,15 @@ void minification(Gpu& gpu) {
     t.pixels.resize(t.width * t.height);
     for (unsigned i = 0; i < t.pixels.size(); ++i) t.pixels[i] = i % 8 < 2 ? 128 : 0;
     place(3, "atlas");
-    // Repeating an odd-width strip once per pixel reaches its 1x1 level.
+    // Five texels per pixel along both axes reach the odd-width strip's 1x1 level; a stretched
+    // footprint would leave the level to the device's anisotropic filter.
     // The last texel must contribute exactly one fifth, not be dropped.
     t.format = r::PixelFormat::RGBA8;
     t.width = 5;
     t.height = 1;
     t.pixels = {0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255};
     auto strip = pane();
-    for (auto& uv : strip.uvs) uv.x *= 16;
+    for (auto& uv : strip.uvs) uv = {uv.x * 16, uv.y * 80};
     r::MaterialData odd;
     odd.unlit = true;
     odd.baseTexture = s.texture(t, "5x1");
