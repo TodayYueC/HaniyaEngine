@@ -143,6 +143,7 @@ Result<std::uint32_t> GpuDevice::Impl::samplerFor(render::Filter filter, render:
         gpu::SamplerDesc s;
         s.filter = s.mipFilter = filter == render::Filter::Nearest ? gpu::Filter::Nearest : gpu::Filter::Linear;
         s.address = wrap == render::Wrap::Clamp ? gpu::AddressMode::Clamp : gpu::AddressMode::Repeat;
+        if (filter == render::Filter::Linear) s.anisotropy = 8;  // floors and walls seen at a grazing angle
         s.label = "texture sampler";
         HANIYA_TRY(sampler, device->createSampler(s));
         auto slot = device->bindless(sampler);

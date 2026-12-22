@@ -176,7 +176,7 @@ if(BUILD_TESTING)
   add_test(NAME RenderGraph COMMAND RenderGraphTests ${validation_args})
   set_tests_properties(RenderGraph PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   add_executable(AtmosphereTests Tests/Contracts/AtmosphereTests.cpp Tests/Contracts/AtmosphereIblLutTests.cpp Tests/Contracts/IblTests.cpp
-    Tests/Contracts/ShadowFilterTests.cpp)
+    Tests/Contracts/FilterTests.cpp)
   target_link_libraries(AtmosphereTests PRIVATE haniya_material_compiler)
   haniya_slang_runtime(AtmosphereTests)
   add_test(NAME Atmosphere COMMAND AtmosphereTests ${validation_args})

@@ -1,4 +1,5 @@
-// Shadow edges and the end of the shadow range change gradually (linked into AtmosphereTests).
+// Filtering a viewer would notice: shadow edges and the end of the shadow range change gradually,
+// and textures stay sharp at a grazing angle (linked into AtmosphereTests).
 #include "RendererTestSupport.hpp"
 
 #include <algorithm>
@@ -92,15 +93,43 @@ void rangeFades(Device& device, rr::Materials& materials) {
     CHECK(high - low > 60 && largest * 4 <= high - low);
 }
 
+// Stripes running away from a camera close to the ground stay apart, although each pixel covers
+// many texels along them.
+void grazingTexture(Device& device, rr::Materials& materials) {
+    Ground scene;
+    r::TextureData stripes;
+    stripes.width = stripes.height = 256;
+    for (std::uint32_t i = 0; i < 256 * 256; ++i) {
+        const std::uint8_t c = i / 4 % 2 ? 255 : 0;
+        stripes.pixels.insert(stripes.pixels.end(), {c, c, c, 255});
+    }
+    r::MaterialData paint;
+    paint.unlit = true;
+    auto tx = scene.resources.begin();
+    paint.baseTexture = value(tx.texture(stripes, "stripes"));
+    scene.material = value(tx.material(paint, "stripes"));
+    ok(tx.commit());
+    scene.pane({0, 0, 0}, {40, 40, 1});
+    scene.camera({0, 1, 19}, {}, {});
+    const auto image = scene.draw(device, materials, {});
+    int low = 255, high = 0;
+    for (std::uint32_t x = 64; x < 192; ++x) {
+        low = std::min<int>(low, pixel(image, size, x, 143)[0]);
+        high = std::max<int>(high, pixel(image, size, x, 143)[0]);
+    }
+    std::cout << "  grazing stripes: from " << low << " to " << high << '\n';
+    CHECK(high - low > 180);
+}
+
 }  // namespace
 
-void runShadowFilterTests(Device& device, rr::Materials& materials) {
+void runFilterTests(Device& device, rr::Materials& materials) {
     std::string failed;
-    for (auto test : {smoothEdge, rangeFades})
+    for (auto test : {smoothEdge, rangeFades, grazingTexture})
         try {
             test(device, materials);
         } catch (const std::exception& e) {
             failed += std::string("\n  ") + e.what();
         }
-    if (!failed.empty()) throw std::runtime_error("shadow filtering" + failed);
+    if (!failed.empty()) throw std::runtime_error("filtering" + failed);
 }
