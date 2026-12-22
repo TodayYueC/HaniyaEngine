@@ -174,10 +174,10 @@ Result<std::pair<std::uint32_t, std::uint32_t>> offscreenPassExtent(
 }
 
 Result<PackedPass> packPassBindings(
-    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, gpu::CommandList& list,
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame,
     const Options& options, const RenderPassDesc& pass, const Materials::Impl::Entry* entry,
     const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor,
-    GraphTexture depthImage, bool isRaw, bool isEffect) {
+    GraphTexture depthImage, bool isEffect) {
     PackedPass out;
     const std::string ppath = "pipeline.pass." + pass.name;
     if (pass.kind == PassKind::Graphics && pass.draw.indirectBuffer) {
@@ -262,8 +262,6 @@ Result<PackedPass> packPassBindings(
         if (ref.target == "sceneColor") out.texAccesses.push_back({curSceneColor, GraphAccess::Sampled});
         else if (ref.target == "sceneDepth") out.texAccesses.push_back({depthImage, GraphAccess::DepthRead});
     }
-    (void)list;
-    (void)isRaw;
     return out;
 }
 

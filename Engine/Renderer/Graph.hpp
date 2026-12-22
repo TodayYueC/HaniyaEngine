@@ -20,6 +20,7 @@ using Status = std::optional<base::Error>;
 struct GraphTexture {
     std::uint32_t id = UINT32_MAX;
     explicit operator bool() const noexcept { return id != UINT32_MAX; }
+    bool operator==(const GraphTexture&) const = default;
 };
 
 // Device textures for transients, kept between frames. A texture unused for `keepFrames` frames is

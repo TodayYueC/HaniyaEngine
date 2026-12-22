@@ -62,6 +62,9 @@ struct PipelineRunContext {
     std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle)> drawCanvas;
 };
 
+// 8-bit targets without hardware sRGB encoding: shaders gamma-encode for them.
+constexpr bool isUnorm(gpu::Format f) noexcept { return f == gpu::Format::RGBA8Unorm || f == gpu::Format::BGRA8Unorm; }
+
 gpu::Format mapPixelFormat(render::PixelFormat f) noexcept;
 std::uint32_t mapTargetUsage(render::TextureUsage u, render::PixelFormat f) noexcept;
 Result<const GpuDevice::Impl::Object*> resolveResourceTex(Renderer::Impl& impl, const render::Frame& frame,
@@ -75,10 +78,10 @@ Result<std::pair<std::uint32_t, std::uint32_t>> offscreenPassExtent(
     const RenderPassDesc& pass, std::uint32_t mainW, std::uint32_t mainH);
 
 Result<PackedPass> packPassBindings(
-    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, gpu::CommandList& list,
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame,
     const Options& options, const RenderPassDesc& pass, const Materials::Impl::Entry* entry,
     const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor,
-    GraphTexture depthImage, bool isRaw, bool isEffect);
+    GraphTexture depthImage, bool isEffect);
 
 Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
     Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, gpu::CommandList& list,
