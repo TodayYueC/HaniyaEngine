@@ -4,7 +4,7 @@
 
 本文是 HaniyaEngine 的**工程方案总分析**，针对六大核心架构问题给出候选方案对比、取舍依据、数据流、接口形态、诚实边界与风险对策。所有 `M1`–`M6` 的具体实现任务（见 [ImplementationPlan.md](ImplementationPlan.md)）均以本文为设计基准。
 
-> **核心命题**：AI 在 Three.js 中能写出比 Godot/Unreal 更惊艳、画风更统一的作品，但 Three.js 把几何生成、程序纹理、Shader 编译与海量 draw call 全压在玩家运行时。HaniyaEngine 要同时实现：
+> **核心命题（场景与渲染创作）**：服务于[由 AI 主导开发的北极星](HaniyaEngine.md#01-核心立意与北极星)。AI 在 Three.js 中能写出比 Godot/Unreal 更惊艳、画风更统一的作品，但 Three.js 把几何生成、程序纹理、Shader 编译与海量 draw call 全压在玩家运行时。HaniyaEngine 要同时实现：
 > **① Three.js 级 AI 代码自由度与直观手感** + **② 构建期几何与程序化渲染/光影双烘焙（玩家端与普通 `.glb` 资产无异）** + **③ 原生 Vulkan 1.3 实时性能与稳定** + **④ 程序化产物在编辑器中与普通 `.glb` 无缝融合编辑**。
 
 ---

@@ -4,6 +4,8 @@
 
 ## 重构起点与本地验证
 
+- **北极星调整（文档，2026-12-22）**。按用户确认，[AGENTS.md](../AGENTS.md) 与 [HaniyaEngine.md](HaniyaEngine.md) 的北极星改为由 AI 主导游戏开发；原北极星一字未改，保留为“场景与渲染准则”并继续有效。里程碑顺序与红线不变，未改代码。
+
 - **README 重写（文档，2026-12-22）**。`README.md` 改为英文，新增中文版 `README.zh-CN.md`；核心理念改为由 AI 主导开发，渲染自由只作为支撑能力之一。打包、`player --smoke`/`--hidden`/`--startup` 与 `haniya v2` 示例请求已在 Windows（RTX 4070 SUPER）实跑；`npm install` 与从零配置构建未重跑。未改代码。
 
 - **第 8 轮审查修复（2026-12-22，`1c5380e` → `105f92d` 及其后的建议项提交，[Renderer.md](Contracts/Renderer.md)）**。只修审查单列出的问题，未新增特性。

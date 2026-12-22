@@ -2,6 +2,8 @@
 
 **状态**：已批准生效 · 2026-12-17（最高优先级 ADR；取代 [D-001](D-001-GameLanguage.md)，修订 [D-003](D-003-ModernRendering.md)、[D-004](D-004-ProceduralAuthoring.md)、[产品目标](../HaniyaEngine.md)、[架构](../Architecture.md)、[路线图](../Roadmap.md) 与 [执行手册](../ImplementationPlan.md)；完整方案分析见 [TechnicalDesign.md](../TechnicalDesign.md)）。
 
+> **2026-12-22 注**：产品北极星已改为由 AI 主导游戏开发，见 [AGENTS.md](../../AGENTS.md)。下文“核心产品北极星”现为场景与渲染准则，内容与各项决定继续有效。
+
 ## 1. 审计背景与代码事实
 
 基于提交 `b893365` 的源码审计确认，项目底层工程质量良好，但整体方向已偏离“AI Native、Three.js 级创作自由、极致轻量化、原生高性能”的初衷：
