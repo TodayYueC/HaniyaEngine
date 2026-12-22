@@ -32,6 +32,34 @@ bool isBufRead(GraphAccess a) noexcept {
 
 template<class Handle> std::uint64_t handleKey(Handle h) noexcept { return std::uint64_t{h.generation} << 32 | h.index; }
 
+// One pass's accesses grouped by resource, so that each run of equal ids is one resource's uses.
+template<class Resource>
+std::vector<std::pair<Resource, GraphAccess>> grouped(std::vector<std::pair<Resource, GraphAccess>> uses) {
+    std::stable_sort(uses.begin(), uses.end(), [](const auto& a, const auto& b) { return a.first.id < b.first.id; });
+    return uses;
+}
+
+// How one pass touches one resource.
+struct PassUse {
+    std::size_t pass;
+    bool read = false, write = false;
+};
+
+// Every pass that touches each resource, in declaration order.
+template<class Uses>
+std::vector<std::vector<PassUse>> usesOf(std::size_t resources, const std::vector<PassNode>& passes, Uses PassNode::* member,
+                                         bool (*reads)(GraphAccess), bool (*writes)(GraphAccess)) {
+    std::vector<std::vector<PassUse>> out(resources);
+    for (std::size_t i = 0; i < passes.size(); ++i)
+        for (const auto& [resource, access] : passes[i].*member) {
+            auto& uses = out[resource.id];
+            if (uses.empty() || uses.back().pass != i) uses.push_back({i});
+            uses.back().read |= reads(access);
+            uses.back().write |= writes(access);
+        }
+    return out;
+}
+
 std::string findCycle(const std::vector<std::vector<std::size_t>>& adj, const std::vector<PassNode>& passes,
                       const std::vector<bool>& active) {
     std::vector<std::uint8_t> color(passes.size(), 0);
@@ -121,19 +149,22 @@ base::Result<std::vector<std::size_t>> PassGraph::compile() const {
     for (std::size_t i = 0; i < n; ++i) {
         const auto& p = passes_[i];
         const std::string where = "graph.pass." + p.name;
-        std::unordered_map<std::uint32_t, std::vector<GraphAccess>> texUses;
         for (const auto& [t, a] : p.textures) {
             if (!t || t.id >= textures_.size())
                 return Error{ErrorCode::InvalidValue, where, "invalid graph texture handle"};
             if (a == GraphAccess::BufferRead || a == GraphAccess::BufferWrite || a == GraphAccess::BufferReadWrite)
                 return Error{ErrorCode::InvalidValue, where, "buffer access used on texture"};
-            texUses[t.id].push_back(a);
         }
-        for (const auto& [tid, list] : texUses) {
+        const auto texUses = grouped(p.textures);
+        for (std::size_t at = 0, end = 0; at < texUses.size(); at = end) {
+            const auto tid = texUses[at].first.id;
+            while (end < texUses.size() && texUses[end].first.id == tid) ++end;
+            if (end - at == 1 && texUses[at].second != GraphAccess::StorageReadWrite) continue;
             const std::string tlabel = textures_[tid].name.empty() ? ("#" + std::to_string(tid)) : textures_[tid].name;
             bool hasRead = false, hasWrite = false, hasRW = false, hasStorage = false, hasNonStorage = false;
             std::size_t writes = 0;
-            for (GraphAccess a : list) {
+            for (std::size_t k = at; k < end; ++k) {
+                const GraphAccess a = texUses[k].second;
                 (isTexStorage(a) ? hasStorage : hasNonStorage) = true;
                 if (a == GraphAccess::StorageReadWrite) {
                     if (p.isGraphics)
@@ -145,26 +176,28 @@ base::Result<std::vector<std::size_t>> PassGraph::compile() const {
                     if (isTexWrite(a)) { hasWrite = true; ++writes; }
                 }
             }
-            if ((hasRW && list.size() > 1) || (hasRead && hasWrite) || writes > 1)
+            if ((hasRW && end - at > 1) || (hasRead && hasWrite) || writes > 1)
                 return Error{ErrorCode::Conflict, where,
                              "pass '" + p.name + "' has conflicting read/write access on texture '" + tlabel + "'"};
             // Storage access needs the GENERAL layout for the whole pass; sampling needs a read-only one.
             if (hasStorage && hasNonStorage)
                 return Error{ErrorCode::Conflict, where, "pass '" + p.name + "' uses texture '" + tlabel + "' as both a storage image and a sampled texture"};
         }
-        std::unordered_map<std::uint32_t, std::vector<GraphAccess>> bufUses;
         for (const auto& [b, a] : p.buffers) {
             if (!b || b.id >= buffers_.size())
                 return Error{ErrorCode::InvalidValue, where, "invalid graph buffer handle"};
             if (a != GraphAccess::BufferRead && a != GraphAccess::BufferWrite && a != GraphAccess::BufferReadWrite)
                 return Error{ErrorCode::InvalidValue, where, "texture access used on buffer"};
-            bufUses[b.id].push_back(a);
         }
-        for (const auto& [bid, list] : bufUses) {
+        const auto bufUses = grouped(p.buffers);
+        for (std::size_t at = 0, end = 0; at < bufUses.size(); at = end) {
+            const auto bid = bufUses[at].first.id;
+            while (end < bufUses.size() && bufUses[end].first.id == bid) ++end;
             const std::string blabel = buffers_[bid].name.empty() ? ("#" + std::to_string(bid)) : buffers_[bid].name;
             bool hasRead = false, hasWrite = false, hasRW = false;
             std::size_t writes = 0;
-            for (GraphAccess a : list) {
+            for (std::size_t k = at; k < end; ++k) {
+                const GraphAccess a = bufUses[k].second;
                 if (a == GraphAccess::BufferReadWrite) {
                     if (p.isGraphics)
                         return Error{ErrorCode::Conflict, where, "graphics pass '" + p.name + "' cannot use BufferReadWrite on '" + blabel + "'"};
@@ -177,7 +210,7 @@ base::Result<std::vector<std::size_t>> PassGraph::compile() const {
                     hasRead = true;
                 }
             }
-            if ((hasRW && list.size() > 1) || (hasRead && hasWrite) || writes > 1)
+            if ((hasRW && end - at > 1) || (hasRead && hasWrite) || writes > 1)
                 return Error{ErrorCode::Conflict, where,
                              "pass '" + p.name + "' has conflicting read/write access on buffer '" + blabel + "'"};
         }
@@ -212,57 +245,36 @@ base::Result<std::vector<std::size_t>> PassGraph::compile() const {
         }
     }
 
-    // Implicit texture edges: single-writer transients link writer -> every reader regardless of
-    // declaration order (so A reads t1 writes t2, B reads t2 writes t1 forms a cycle); multi-writer
-    // transients and imported textures follow declaration order.
-    std::vector<std::vector<std::size_t>> texWriters(textures_.size()), texReaders(textures_.size());
-    for (std::size_t i = 0; i < n; ++i)
-        for (const auto& [t, a] : passes_[i].textures) {
-            if (isTexWrite(a)) texWriters[t.id].push_back(i);
-            if (isTexRead(a)) texReaders[t.id].push_back(i);
+    // Implicit edges: single-writer transients link writer -> every reader regardless of declaration
+    // order (so A reads t1 writes t2, B reads t2 writes t1 forms a cycle); everything else follows
+    // declaration order.
+    auto followDeclarations = [&](const std::vector<PassUse>& uses) {
+        std::size_t lastWriter = SIZE_MAX;
+        std::vector<std::size_t> readers;
+        for (const auto& use : uses) {
+            if (lastWriter != SIZE_MAX) addEdge(lastWriter, use.pass);
+            if (use.write) {
+                for (std::size_t reader : readers) addEdge(reader, use.pass);
+                readers.clear();
+                lastWriter = use.pass;
+            }
+            if (use.read) readers.push_back(use.pass);
         }
-    for (std::size_t tid = 0; tid < textures_.size(); ++tid) {
-        if (!textures_[tid].imported && texWriters[tid].size() == 1) {
-            const std::size_t w = texWriters[tid][0];
-            for (std::size_t r : texReaders[tid])
-                if (r != w) addEdge(w, r);
+    };
+    const auto texUses = usesOf(textures_.size(), passes_, &PassNode::textures, isTexRead, isTexWrite);
+    const auto bufUses = usesOf(buffers_.size(), passes_, &PassNode::buffers, isBufRead, isBufWrite);
+    const auto writes = [](const PassUse& use) { return use.write; };
+    for (std::size_t t = 0; t < textures_.size(); ++t) {
+        const auto& uses = texUses[t];
+        if (textures_[t].imported || std::count_if(uses.begin(), uses.end(), writes) != 1) {
+            followDeclarations(uses);
             continue;
         }
-        std::size_t lastWriter = SIZE_MAX;
-        std::vector<std::size_t> readers;
-        for (std::size_t i = 0; i < n; ++i) {
-            bool r = false, w = false;
-            for (const auto& [t, a] : passes_[i].textures)
-                if (t.id == tid) { r |= isTexRead(a); w |= isTexWrite(a); }
-            if (!r && !w) continue;
-            if (lastWriter != SIZE_MAX && lastWriter != i) addEdge(lastWriter, i);
-            if (w) {
-                for (std::size_t prevR : readers)
-                    if (prevR != i) addEdge(prevR, i);
-                readers.clear();
-                lastWriter = i;
-            }
-            if (r) readers.push_back(i);
-        }
+        const std::size_t writer = std::find_if(uses.begin(), uses.end(), writes)->pass;
+        for (const auto& use : uses)
+            if (use.read && use.pass != writer) addEdge(writer, use.pass);
     }
-    for (std::size_t bid = 0; bid < buffers_.size(); ++bid) {
-        std::size_t lastWriter = SIZE_MAX;
-        std::vector<std::size_t> readers;
-        for (std::size_t i = 0; i < n; ++i) {
-            bool r = false, w = false;
-            for (const auto& [b, a] : passes_[i].buffers)
-                if (b.id == bid) { r |= isBufRead(a); w |= isBufWrite(a); }
-            if (!r && !w) continue;
-            if (lastWriter != SIZE_MAX && lastWriter != i) addEdge(lastWriter, i);
-            if (w) {
-                for (std::size_t prevR : readers)
-                    if (prevR != i) addEdge(prevR, i);
-                readers.clear();
-                lastWriter = i;
-            }
-            if (r) readers.push_back(i);
-        }
-    }
+    for (const auto& uses : bufUses) followDeclarations(uses);
 
     // 3. Deterministic Kahn topological sort (min-heap on declaration index).
     std::priority_queue<std::size_t, std::vector<std::size_t>, std::greater<std::size_t>> ready;
@@ -308,7 +320,7 @@ base::Result<std::vector<std::size_t>> PassGraph::compile() const {
         if (needed[idx]) live.push_back(idx);
     for (std::size_t idx : live)
         for (const auto& [t, a] : passes_[idx].textures)
-            if (isTexRead(a) && !textures_[t.id].imported && texWriters[t.id].empty())
+            if (isTexRead(a) && !textures_[t.id].imported && std::none_of(texUses[t.id].begin(), texUses[t.id].end(), writes))
                 return Error{ErrorCode::MissingInput, "graph.pass." + passes_[idx].name,
                              "reads transient texture '" + textures_[t.id].name + "' that no pass writes"};
     return live;
