@@ -8,13 +8,13 @@
 
 - **README 重写（文档，2026-12-22）**。`README.md` 改为英文，新增中文版 `README.zh-CN.md`；核心理念改为由 AI 主导开发，渲染自由只作为支撑能力之一。打包、`player --smoke`/`--hidden`/`--startup` 与 `haniya v2` 示例请求已在 Windows（RTX 4070 SUPER）实跑；`npm install` 与从零配置构建未重跑。未改代码。
 
-- **第 8 轮审查修复（2026-12-22，`1c5380e` → `105f92d` 及其后的建议项提交，[Renderer.md](Contracts/Renderer.md)）**。只修审查单列出的问题，未新增特性。
+- **第 8 轮审查修复（2026-12-22，`1c5380e` → `1321161`，[Renderer.md](Contracts/Renderer.md)）**。只修审查单列出的问题，未新增特性。
   - **B1（`1c5380e`）**：`44a1651` 开启各向异性后，奇数宽度 mip 测试的像素足迹约 80:1，结果取决于驱动实现，CI run 50972123492 的 `ubuntu-24.04` `vulkan`/`dual` 在 llvmpipe 上失败。测试改为两个方向都是 5 纹素/像素，断言与各向异性设置不变。
   - **W1（`86e9e50`）**：为其他相机重排过半透明顺序的绘制计划不再被首个视图沿用。`viewIndex` 0 → 1、自带相机 → 视图 0 两种切换与全新 `Renderer` 逐像素一致。
   - **W2（`d9acf5c`）**：Pass 采样 `sceneColor` 又写回场景时，凡不保证替换全部像素的 Pass 都先铺入原画面；审查单之外还覆盖了着色器 `discard`。全屏不透明 Pass 没有额外绘制。
   - **W3（`105f92d`）**：只有太阳方向与颜色都取自平行光时，太阳圆盘才不进入 IBL；缓存键与着色器共用同一个判断。
   - **建议项**：S1 的 Compute 写入后采样在双 GPU 上没有复现旧内容，屏障不扩大，用例保留；S2 写明随时间变化的自定义天空要递增 `ibl.version`；S3 补 `envMipMain` 缺失负例；S4 校准文档。
-  - **验证。** W1–W3 的新用例均先在旧引擎代码上确认失败。`build-c4` **59/59**（0 跳过）；`build-vk` 串行 **17/17**（48.77 s，含 16 项回归与 `BakedVariants`；RTX 4070 SUPER + UHD 770，VVL + 同步校验 0 错误 0 警告）；`PackV2.py --verify`：`Starter.zip` 4,052,204 B，`player.exe` 7,972,864 B，28 文件，`firstPresentMs = 716.78 ms`，零 `*slang*`；WSL GCC 12.2.0：`HANIYA_BASE_ONLY=ON` **14/14**，49 个公开头与渲染器源文件（除 `Baked.cpp`）`-Werror -fsyntax-only` 通过；`RendererTests.cpp` 有一处早于本轮的 `-Wmissing-field-initializers` 警告，关闭该项后通过。CI：待回填。
+  - **验证。** W1–W3 的新用例均先在旧引擎代码上确认失败。`build-c4` **59/59**（0 跳过）；`build-vk` 串行 **17/17**（48.77 s，含 16 项回归与 `BakedVariants`；RTX 4070 SUPER + UHD 770，VVL + 同步校验 0 错误 0 警告）；`PackV2.py --verify`：`Starter.zip` 4,052,204 B，`player.exe` 7,972,864 B，28 文件，`firstPresentMs = 716.78 ms`，零 `*slang*`；WSL GCC 12.2.0：`HANIYA_BASE_ONLY=ON` **14/14**，49 个公开头与渲染器源文件（除 `Baked.cpp`）`-Werror -fsyntax-only` 通过；`RendererTests.cpp` 有一处早于本轮的 `-Wmissing-field-initializers` 警告，关闭该项后通过。GitHub CI run [50976303230](https://github.com/TodayYueC/HaniyaEngine/actions/runs/50976303230)（`1321161`）12 个作业全部通过，`ubuntu-24.04` 的 `vulkan` **87/87**、`dual` **83/83**（llvmpipe），修好 B1 后没有露出新的失败。
 
 - **`M2-A/B/C` 核心自主审视：缺陷修复、性能、画质与拆分（2026-12-22，`fdadac4` → `44a1651`，[Renderer.md](Contracts/Renderer.md)）**。11 个独立提交，未扩展 `M2-D` 内容。
   - **缺陷。** ① `fdadac4`：规划阴影级联时容器扩容，`mainView` 悬空，首帧读到已释放内存，曾表现为间歇性崩溃和 `linearizeDepth()` 错误；② `598ab9f`：`haniya v2` 的 `viewport` 操作丢失 `atmosphere`/`pipeline`；③ `d39258a`：Pass 直写 `UNORM` 场景时颜色不编码、`hdr: false` 暗部断层、瞬时目标首次写入残留旧内容、`renderScene` Pass 缺阴影且半透明排序错误；同提交规避 Intel UHD 770 上离屏纹理滞后一帧（追加全局内存屏障后消失，校验层对原写法无报告，**成因未确认**）；④ `0e3189a`：自定义天空的 IBL 缓存键忽略它不读的参数，并跟踪它真正读取的平行光。

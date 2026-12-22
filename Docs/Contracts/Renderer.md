@@ -267,7 +267,7 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
   - IBL（Cubemap → 漫反射 Irradiance → 多级粗糙度 Prefilter GGX + 首次缓存 `128×128` BRDF LUT）支持默认程序天空与自定义 `ShaderHook::Sky`，按天空真正读取的内容缓存，由 `Stats::iblRebuilds` 报告重算：内置天空取解析后的天空参数；自定义 `sky` 取着色器代次、环境光与第一盏平行光的方向和颜色×强度，忽略它读不到的 `Atmosphere::sky`。自定义 `sky` 读取 `env.time` 时 IBL 不会自动重算，需要反射跟上时递增 `ibl.version`；两者都含分辨率与 `ibl.version`，自动接入 `standardLighting` 与 `sampleEnvironment` / `_haniyaHookLighting`；环境 Cubemap 带完整 mip 链，卷积按每个样本的概率密度选 mip，小而亮的光源得到平滑高光而不是散落亮点；内置天空的太阳方向与颜色都取自场景平行光（`sunDirection`、`sunColor` 均未设置）时，太阳圆盘不进入 IBL，避免同一个太阳计两次；显式设置了任何一项，圆盘就保留在反射里；
   - 全部 `M2-C` 内置着色器（`ibl` 5 入口、`atmosphere` 5 入口）经 `Tools/BakeShaders.cpp` 烘焙进 `BakedShaders.inc`，`player` 保持零 Slang 编译器依赖。
   - **源码分工**：`Renderer.cpp`（生命周期与公开入口）→ `FrameRecorder.{hpp,cpp}`（一帧的阶段与通道次序）→ `SceneUpload.cpp`（常驻场景）、`ViewPlan.cpp`（视图与级联计划）、`FrameUpload.cpp`（帧数据、剔除、分簇）、`SceneDraw.cpp`（绘制调用）；M2-C 的图由 `PipelineGraph.{hpp,cpp}` 按插槽组装，`CustomPasses.cpp` 只含用户 Pass 节点。
-  - **验收测试**：`RenderGraph`（单测 + Pass 颜色/清除/光照/排序约定 + 计划沿用 + 深度描边 + 离屏监视器 + 10 万 GPGPU 粒子 + 缩放 `source(uv)`/画布次序/线性 `AfterPost` 组合 + 负例）、`Atmosphere`（基线/HDR 色调映射/Bloom/距离高度雾+画布/IBL 缓存键/IBL 与阴影过滤的平滑度/各向异性采样/1D&3D LUT）与 `BakedDraw`（无 Slang 启用 `Atmosphere{}`）均在 RTX 4070 SUPER 与 Intel UHD 770 双适配器上通过真实 VVL + 同步校验（0 错误、0 警告）。
+  - **验收测试**：`RenderGraph`（单测 + Pass 颜色/清除/光照/排序约定 + 计划沿用 + 深度描边 + 离屏监视器 + 10 万 GPGPU 粒子 + 缩放 `source(uv)`/画布次序/线性 `AfterPost` 组合 + 负例）、`Atmosphere`（基线/HDR 色调映射/Bloom/距离高度雾+画布/IBL 缓存键/IBL 与阴影过滤的平滑度/各向异性采样/1D&3D LUT）与 `BakedDraw`（无 Slang 启用 `Atmosphere{}`）均在 RTX 4070 SUPER 与 Intel UHD 770 双适配器上通过真实 VVL + 同步校验（0 错误、0 警告），并在 GitHub CI run 50976303230 的 llvmpipe 上通过。
 
 ## 尚未完成（`M2-D` 起）
 

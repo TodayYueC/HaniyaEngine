@@ -19,12 +19,12 @@
     - 画质：过滤式 IBL、平滑 PCF 与级联混合、各向异性采样
     - 结构：`Renderer.cpp` 1,027 → 77 行，按阶段拆为 `FrameRecorder`/`SceneUpload`/`ViewPlan`/`FrameUpload`/`SceneDraw`；`PipelineGraph` 从 `CustomPasses.cpp` 拆出
   - `b8bde60` · 自主审视的文档（CI run 50972123492 在 llvmpipe 上失败，由下一条修复）
-  - 第 8 轮审查修复：`1c5380e` 奇数宽度 mip 测试足迹（B1）、`86e9e50` 重排过的计划不再误沿用（W1）、`d9acf5c` 采样场景的 Pass 保留未覆盖画面（W2）、`105f92d` 显式太阳的圆盘保留在 IBL（W3），其后一个提交含 S1–S4 与文档
+  - 第 8 轮审查修复：`1c5380e` 奇数宽度 mip 测试足迹（B1）、`86e9e50` 重排过的计划不再误沿用（W1）、`d9acf5c` 采样场景的 Pass 保留未覆盖画面（W2）、`105f92d` 显式太阳的圆盘保留在 IBL（W3），`1321161` 含 S1–S4 与文档
 - **最新已验证结果（2026-12-22，第 8 轮修复后）**：
   - Windows MSVC 2022 Release：`build-c4` **59/59**（0 跳过）；`build-vk` 串行 **17/17**（48.77 s，RTX 4070 SUPER + Intel UHD 770，VVL + `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=1` 下 **0 错误 0 警告**）。
   - `Tools/PackV2.py --verify`：`Starter.zip` 4,052,204 B，`player.exe` 7,972,864 B，28 文件，`firstPresentMs = 716.78 ms`，零 `*slang*` 文件。
   - WSL Debian 12 GCC 12.2.0：`HANIYA_BASE_ONLY=ON` **14/14**、49 个公开头与渲染器源文件（除 `Baked.cpp`）`-Werror -fsyntax-only` 通过。
-  - GitHub CI：待回填。
+  - GitHub CI run [50976303230](https://github.com/TodayYueC/HaniyaEngine/actions/runs/50976303230)（`1321161`）：12 个作业全部通过，含 llvmpipe 上的 `vulkan` 87/87 与 `dual` 83/83。
 - **未测项**：原生 Ubuntu 24.04 硬件 GPU（CI 为 llvmpipe 软件渲染）、人工可见桌面窗口长时手测、UHD 770 上阴影采样与各向异性的 GPU 帧时。
 
 ## 下一位 Agent 的第一条具体动作
