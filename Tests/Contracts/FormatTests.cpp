@@ -216,23 +216,43 @@ void sounds(const std::filesystem::path& fixtures, const std::filesystem::path& 
         bad("Sounds/spark." + ext, "nothing to hear", Kind::Sound, ErrorCode::Corrupt);
     }
     bad("Art/spark.png", files["ogg"], Kind::Image, ErrorCode::InvalidValue, "is a sound (ogg)");
-    // Coupled channels: tones of five strengths, and one for the bass, which the encoder changes.
-    const auto six = good<content::SoundAsset>("Sounds/surround.ogg", read(fixtures / "surround.ogg"), Kind::Sound);
-    check(six.channels == 6 && six.frames == 4800, "5.1 Ogg Vorbis");
-    std::array<double, 6> strength{};
-    for (std::size_t at = 1200; at < 3600; ++at)
-        for (std::size_t c = 0; c < 6; ++c) strength[c] += std::pow(six.samples[at * 6 + c], 2) / 1200;
-    for (const double tone : {.1, .2, .3, .5, .6})
-        check(std::any_of(strength.begin(), strength.end(), [&](double s) { return std::abs(std::sqrt(s) - tone) < .01; }),
-              "5.1 Ogg Vorbis lost the tone of strength " + std::to_string(tone));
-    content::SoundAsset wide;
-    wide.sampleRate = 48000;
-    wide.channels = 6;
-    wide.frames = 1;
-    wide.samples = {.1f, .2f, .3f, 1.f, .4f, .5f};
-    const auto two = importers::stereo(wide);
-    const float share = std::sqrt(.5f);
-    check(two.size() == 2 && std::abs(two[0] - (.1f + .7f * share)) < 1e-5f && std::abs(two[1] - (.2f + .8f * share)) < 1e-5f, "5.1 folds to stereo");
+}
+
+// How strong a tone is in one channel, over whole periods of it.
+double tone(const std::vector<float>& samples, std::size_t channels, std::size_t channel, double hz) {
+    double s = 0, c = 0;
+    constexpr std::size_t from = 1200, count = 2400;  // 50 ms at 48 kHz, away from both ends.
+    for (std::size_t i = 0; i < count; ++i) {
+        const double angle = 2 * 3.14159265358979323846 * hz * double(i) / 48000, v = samples[(from + i) * channels + channel];
+        s += v * std::sin(angle), c += v * std::cos(angle);
+    }
+    return std::hypot(s, c) * 2 / count;
+}
+
+// Every channel of a file has a tone of its own, so a swap shows whichever two channels it hits.
+void surround(const std::filesystem::path& fixtures) {
+    enum Side { Left = 1, Right = 2, Both = 3, Low = 0 };
+    const std::map<std::size_t, std::vector<Side>> layouts{{3, {Left, Right, Both}}, {4, {Left, Right, Left, Right}}, {5, {Left, Right, Both, Left, Right}},
+        {6, {Left, Right, Both, Low, Left, Right}}, {7, {Left, Right, Both, Low, Both, Left, Right}}, {8, {Left, Right, Both, Low, Left, Right, Left, Right}}};
+    for (const auto& [n, sides] : layouts) {
+        const std::string file = n == 6 ? "surround.ogg" : "surround" + std::to_string(n) + ".ogg";
+        const auto sound = good<content::SoundAsset>("Sounds/" + file, read(fixtures / file), Kind::Sound);
+        check(sound.channels == n && sound.frames == 4800, file + " size");
+        const auto two = importers::stereo(sound);
+        for (std::size_t c = 0; c < n; ++c) {
+            const bool low = sides[c] == Low;
+            const double hz = low ? 100 : 400. * double(c + 1), strength = double(c + 1) / 10;
+            for (std::size_t in = 0; in < n; ++in) {  // The encoder makes the low one stronger.
+                const double heard = tone(sound.samples, n, in, hz), wanted = in == c ? strength : 0;
+                check(std::abs(heard - wanted) < (low && in == c ? .15 : .012), file + ": the tone of channel " + std::to_string(c) + " has strength " +
+                      std::to_string(heard) + " in channel " + std::to_string(in));
+            }
+            for (const std::size_t ear : {0u, 1u}) {
+                const double wanted = sides[c] & (1 << ear) ? strength * (c < 2 ? 1 : std::sqrt(.5)) : 0;
+                check(std::abs(tone(two, 2, ear, hz) - wanted) < .012, file + ": channel " + std::to_string(c) + " folds to stereo on the wrong side");
+            }
+        }
+    }
 }
 
 // Gives every page of an Ogg file the right checksum again, so that damage reaches the decoder.
@@ -251,6 +271,139 @@ void sealPages(std::string& ogg) {
         for (std::size_t i = 0; i < 4; ++i) ogg[pos + 22 + i] = char(sum >> (8 * i));
         pos = end;
     }
+}
+
+std::vector<std::string> pagesOf(const std::string& ogg) {
+    std::vector<std::string> out;
+    for (std::size_t pos = 0; pos < ogg.size();) {
+        const auto next = std::min(ogg.size(), ogg.find("OggS", pos + 4));
+        out.push_back(ogg.substr(pos, next - pos));
+        pos = next;
+    }
+    return out;
+}
+std::string join(const std::vector<std::string>& pages) {
+    std::string out;
+    for (const auto& page : pages) out += page;
+    return out;
+}
+void number(std::string& page, std::size_t at, std::uint32_t value) {
+    for (std::size_t i = 0; i < 4; ++i) page[at + i] = char(value >> (8 * i));
+}
+// The file with a comment as long as a cover picture, which fills several pages. No packet ends on
+// some of them, and the format marks those with a position of -1.
+std::string withCover(const std::string& ogg) {
+    auto pages = pagesOf(ogg);
+    std::string& headers = pages[1];  // The comment and the set-up of the decoder.
+    const std::size_t segments = std::uint8_t(headers[26]), body = 27 + segments;
+    std::string packet;
+    std::size_t used = 0, size = 0;
+    do size += std::uint8_t(headers[27 + used]);
+    while (std::uint8_t(headers[27 + used++]) == 255);
+    packet = headers.substr(body, size);
+    const std::size_t vendor = packet.find("vorbis") + 6;
+    std::size_t count = vendor + 4;
+    for (std::size_t i = 0; i < 4; ++i) count += std::size_t(std::uint8_t(packet[vendor + i])) << (8 * i);
+    const std::string cover = "METADATA_BLOCK_PICTURE=" + std::string(200000, 'A');
+    std::string length(4, '\0');
+    number(length, 0, std::uint32_t(cover.size()));
+    packet.insert(count + 4, length + cover);
+    packet[count] = char(packet[count] + 1);
+
+    std::vector<std::string> out{pages[0]};
+    for (std::size_t at = 0; at <= packet.size();) {
+        const std::size_t left = packet.size() - at, full = std::min<std::size_t>(left / 255, 255);
+        const bool last = full < 255;
+        std::string page = headers.substr(0, 26);
+        page[5] = char(at ? 1 : 0);
+        if (!last) page.replace(6, 8, 8, '\xFF');
+        page += char(full + last);
+        page.append(full, '\xFF');
+        if (last) page += char(left % 255);
+        page += packet.substr(at, last ? left : full * 255);
+        out.push_back(std::move(page));
+        at += last ? left + 1 : full * 255;
+    }
+    // What followed the comment on its page, then the rest.
+    std::string rest = headers.substr(0, 26) + char(segments - used) + headers.substr(27 + used, segments - used) + headers.substr(body + size);
+    out.push_back(std::move(rest));
+    out.insert(out.end(), pages.begin() + 2, pages.end());
+    for (std::size_t i = 0; i < out.size(); ++i) number(out[i], 18, std::uint32_t(i));
+    auto all = join(out);
+    sealPages(all);
+    return all;
+}
+
+// Lost, repeated, swapped and joined pages. Each of them has a right checksum.
+void oggPages(const std::filesystem::path& fixtures) {
+    const std::string flac = read(fixtures / "pages.oga");
+    const auto native = good<content::SoundAsset>("Sounds/pages.oga", flac, Kind::Sound);
+    check(native.sourceFormat == "flac16" && native.sampleRate == 8000 && native.channels == 1, "FLAC in Ogg");
+    // A FLAC stream may leave out its length, and then nothing but the pages tells that some are gone.
+    std::string unstated = flac;
+    const std::size_t info = unstated.find("fLaC") + 8;
+    unstated[info + 13] = char(unstated[info + 13] & 0xF0);
+    unstated.replace(info + 14, 4, 4, '\0');
+    sealPages(unstated);
+    const std::string vorbis = read(fixtures / "pages.ogg"), cover = withCover(vorbis);
+    check(cover.size() > vorbis.size() + 200000 && good<content::SoundAsset>("a.ogg", cover, Kind::Sound) == good<content::SoundAsset>("a.ogg", vorbis, Kind::Sound),
+          "a cover picture changes the sound");
+    for (const std::string& file : {vorbis, flac, unstated, cover}) {
+        const std::string name = "Sounds/pages.ogg";
+        const auto pages = pagesOf(file);
+        const auto whole = good<content::SoundAsset>(name, file, Kind::Sound);
+        check(pages.size() > 5, "the fixture has too few pages");
+        const auto refused = [&](const std::vector<std::string>& damaged, const std::string& says, const std::string& what) {
+            const auto out = load(name, join(damaged), Kind::Sound);
+            check(!out.value && out.error.code == ErrorCode::Corrupt && out.error.path == name + "#pages", what + " was read");
+            check(out.error.message.find(says) != std::string::npos, what + ": \"" + out.error.message + "\" lacks \"" + says + "\"");
+        };
+        std::size_t at = 0;
+        for (std::size_t i = 0; i < pages.size(); at += pages[i++].size()) {
+            const std::string here = "at byte " + std::to_string(at), page = "page " + std::to_string(i);
+            auto damaged = pages;
+            damaged.erase(damaged.begin() + std::ptrdiff_t(i));
+            if (i + 1 < pages.size()) refused(damaged, here, "a file without " + page);
+            else {
+                const auto cut = load(name, join(damaged), Kind::Sound);  // Nothing after it shows that a page is gone.
+                if (cut.value) check(cut.losses.size() == 1 && cut.losses[0].what.find("no end marker") != std::string::npos, "a lost end is reported");
+                else check(cut.error.code == ErrorCode::Corrupt, "a lost end");
+                importers::Settings strict;
+                strict.strict = true;
+                check(!load(name, join(damaged), Kind::Sound, strict).value, "strict refuses a lost end");
+            }
+            damaged = pages;
+            damaged.insert(damaged.begin() + std::ptrdiff_t(i), pages[i]);
+            refused(damaged, "at byte " + std::to_string(at + pages[i].size()), "a file with " + page + " twice");
+            if (i + 1 < pages.size()) {
+                damaged = pages;
+                std::swap(damaged[i], damaged[i + 1]);
+                refused(damaged, here, "a file with " + page + " after the next one");
+            }
+        }
+        // One file after another, with the same stream number and with a new one.
+        auto other = pages;
+        for (auto& page : other) number(page, 14, 77);
+        auto second = join(other);
+        sealPages(second);
+        for (const std::string& next : {file, second}) {
+            const auto both = load(name, file + next, Kind::Sound);
+            check(both.value && both.losses.empty(), "joined files: " + both.error.message);
+            const auto& sound = std::get<content::SoundAsset>(*both.value);
+            auto twice = whole.samples;
+            twice.insert(twice.end(), whole.samples.begin(), whole.samples.end());
+            check(sound.samples == twice && sound.frames == 2 * whole.frames && std::abs(sound.seconds - 2 * whole.seconds) < 1e-9, "both parts of joined files");
+        }
+        refused({file, join({pages.begin() + 1, pages.end()})}, "at byte " + std::to_string(file.size()), "a second part without its first page");
+        // Two streams at the same time: the first one is read, the other is reported.
+        std::vector<std::string> mixed;
+        other = pagesOf(second);
+        for (std::size_t i = 0; i < pages.size(); ++i) mixed.push_back(pages[i]), mixed.push_back(other[i]);
+        const auto one = load(name, join(mixed), Kind::Sound);
+        check(one.value && std::get<content::SoundAsset>(*one.value) == whole && one.losses.size() == 1, "interleaved streams: " + one.error.message);
+    }
+    const auto joined = load("a.ogg", read(fixtures / "spark.ogg") + flac, Kind::Sound);
+    check(!joined.value && joined.error.code == ErrorCode::Unsupported && joined.error.message.find("8000 Hz") != std::string::npos, "joined sounds that differ");
 }
 
 // Broken Ogg Vorbis: the lengths and counts of its comments, then random damage anywhere in the file.
@@ -358,6 +511,8 @@ int main(int argc, char** argv) try {
     images();
     large();
     sounds(argv[1], argv[2]);
+    surround(argv[1]);
+    oggPages(argv[1]);
     brokenVorbis(argv[1], argc == 4 ? std::stoi(argv[3]) : 500);
     fonts();
     std::cout << "FormatTests: all passed\n";

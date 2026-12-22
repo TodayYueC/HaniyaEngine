@@ -206,9 +206,12 @@ std::vector<float> stereo(const SoundAsset& sound) {
         const float* in = &sound.samples[f * sound.channels];
         float left = in[0], right = in[1];
         for (std::uint32_t c = 2; c < sound.channels; ++c) {
-            const bool centre = c == 2 && sound.channels != 4, low = c == 3 && sound.channels >= 6;
+            const bool low = c == 3 && sound.channels >= 6;
             if (low) continue;
-            const bool toLeft = centre || (c % 2 == (sound.channels == 5 ? 1u : 0u)), toRight = centre || !toLeft;
+            // 5 channels have no low one and 7 have one centre at the back, which shifts the pairs.
+            const bool shifted = sound.channels == 5 || sound.channels == 7;
+            const bool centre = (c == 2 && sound.channels != 4) || (c == 4 && sound.channels == 7);
+            const bool toLeft = centre || (c % 2 == (shifted ? 1u : 0u)), toRight = centre || !toLeft;
             if (toLeft) left += in[c] * side;
             if (toRight) right += in[c] * side;
         }

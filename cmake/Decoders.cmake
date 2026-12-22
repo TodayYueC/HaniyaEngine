@@ -45,7 +45,7 @@ endif()
 add_library(haniya_decode STATIC Engine/Glb.cpp Engine/Obj.cpp Engine/AssetInspection.cpp Audio/Mixer.cpp)
 target_link_libraries(haniya_decode PUBLIC haniya_core haniya_assets PRIVATE haniya_codecs)
 add_library(haniya_import STATIC Engine/Import/Import.cpp Engine/Import/Operators.cpp Engine/Import/Image.cpp
-  Engine/Import/Sound.cpp Engine/Import/Wave.c Engine/Import/Font.cpp Engine/Import/Obj.cpp Engine/Import/Mtl.cpp
+  Engine/Import/Sound.cpp Engine/Import/Ogg.cpp Engine/Import/Wave.c Engine/Import/Font.cpp Engine/Import/Obj.cpp Engine/Import/Mtl.cpp
   Engine/Import/Gltf.cpp Engine/Import/GltfData.cpp)
 target_include_directories(haniya_import PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Import/include")
 target_link_libraries(haniya_import PUBLIC haniya_assets haniya_content PRIVATE haniya_codecs)
