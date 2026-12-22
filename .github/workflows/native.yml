@@ -27,7 +27,7 @@ jobs:
       - if: runner.os == 'Linux' && matrix.backend != 'offline'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev mesa-vulkan-drivers libxinerama-dev libxcursor-dev xvfb xauth \
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev mesa-vulkan-drivers libxinerama-dev libxcursor-dev xvfb xauth openbox \
             libxext-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
             libegl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev libpulse-dev libdbus-1-dev libudev-dev
       - run: >-
@@ -51,7 +51,8 @@ jobs:
           ctest --test-dir build -C Release -N
           git grep -E 'URL_HASH' -- CMakeLists.txt cmake
       - if: runner.os == 'Linux' && matrix.backend != 'offline'
-        run: xvfb-run -a ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-junit results.xml
+        # Fullscreen on X11 is carried out by the window manager.
+        run: xvfb-run -a sh -c "openbox & sleep 2; ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-junit results.xml"
       - name: Replay edited tours without the shader compiler (software Vulkan)
         if: runner.os == 'Linux' && matrix.backend == 'vulkan'
         run: python3 Tools/StageGExit.py build out/tours --adapter 0
