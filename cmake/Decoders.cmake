@@ -3,6 +3,13 @@ FetchContent_Declare(stb
   URL https://codeload.github.com/nothings/stb/tar.gz/f0569113c93ad095470c54bf34a17b36646bbbb5
   URL_HASH SHA256=4d05c96640ae3a8cbdafdad8d344b50ce610802f78aee80154acdb8e266282e0
   SOURCE_SUBDIR unused)
+# stb_vorbis alone comes from a later commit than the rest of stb: it holds the fixes for broken
+# headers (heap overflows, frees of uninitialised pointers). Its licence is the one of stb.
+FetchContent_Declare(stb_vorbis
+  URL https://raw.githubusercontent.com/nothings/stb/142a31d651b375e93e1c43db82b1c9b49d59c126/stb_vorbis.c
+  URL_HASH SHA256=e2de39615080a5b3bbfe7e0457c28b3f8d577a8251d4e8cfb91474284c5446c2
+  DOWNLOAD_NO_EXTRACT TRUE
+  SOURCE_SUBDIR unused)
 FetchContent_Declare(cgltf
   URL https://codeload.github.com/jkuhlmann/cgltf/tar.gz/refs/tags/v1.15
   URL_HASH SHA256=84e352092e5cd6aab7f66de62ddb66beb5e6f18d412ca9d12950d7a55bfef25a
@@ -11,7 +18,7 @@ FetchContent_Declare(dr_libs
   URL https://codeload.github.com/mackron/dr_libs/tar.gz/dfbebc36e7a17a0f9511798c1bd77d96f0e74413
   URL_HASH SHA256=3b985f8c14fd34718ba209f8df265f49bdbd0800e51b6fec559e4ecfd98d2261
   SOURCE_SUBDIR unused)
-FetchContent_MakeAvailable(stb cgltf dr_libs)
+FetchContent_MakeAvailable(stb stb_vorbis cgltf dr_libs)
 # cgltf embeds jsmn; its copyright is in the header rather than the top-level license.
 file(READ "${cgltf_SOURCE_DIR}/cgltf.h" cgltf_header)
 string(FIND "${cgltf_header}" "Copyright (c) 2010 Serge A. Zaitsev" start)
@@ -24,9 +31,10 @@ string(SUBSTRING "${jsmn}" 0 ${end} jsmn)
 unset(cgltf_header)
 file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/jsmn.txt" CONTENT "@jsmn@\n" @ONLY)
 
-add_library(haniya_codecs STATIC Engine/Codecs.c "${stb_SOURCE_DIR}/stb_vorbis.c")
+add_library(haniya_codecs STATIC Engine/Codecs.c "${stb_vorbis_SOURCE_DIR}/stb_vorbis.c")
+# The folder of stb_vorbis comes first, because stb holds an older copy.
 target_include_directories(haniya_codecs SYSTEM PUBLIC
-  "${stb_SOURCE_DIR}" "${cgltf_SOURCE_DIR}" "${dr_libs_SOURCE_DIR}")
+  "${stb_vorbis_SOURCE_DIR}" "${stb_SOURCE_DIR}" "${cgltf_SOURCE_DIR}" "${dr_libs_SOURCE_DIR}")
 if(MSVC)
   target_compile_options(haniya_codecs PRIVATE /W0)
 else()

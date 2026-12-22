@@ -36,10 +36,14 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
 * [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15): MIT, Johannes
   Kuhlmann and contributors, including the MIT JSON parser by Serge A. Zaitsev.
 * [stb](https://github.com/nothings/stb/tree/f0569113c93ad095470c54bf34a17b36646bbbb5):
-  stb_image and stb_vorbis, MIT option, Sean Barrett and contributors.
+  stb_image, MIT option, Sean Barrett and contributors.
+* [stb_vorbis 1.25](https://github.com/nothings/stb/blob/142a31d651b375e93e1c43db82b1c9b49d59c126/stb_vorbis.c):
+  MIT option, Sean Barrett and contributors. One unmodified file from a later stb commit (2026-12-07, `dev` branch),
+  pinned by its own SHA-256, because the pinned stb archive still holds 1.22, whose header parser
+  writes out of bounds and frees uninitialised pointers. Covered by the installed stb license.
 * [dr_libs](https://github.com/mackron/dr_libs/tree/dfbebc36e7a17a0f9511798c1bd77d96f0e74413):
   dr_mp3, dr_flac and dr_wav, MIT-0 option, David Reid and contributors.
-  The three independent CPU decoder archives are pinned in `cmake/Decoders.cmake`.
+  These independent CPU decoders are pinned in `cmake/Decoders.cmake`.
   They are linked into the Vulkan player as well since M2-E, whose packages carry
   the same notices. Their licenses are installed individually with Tools and appended to the
   existing v1 desktop notice file for compatibility with older ZIP readers.

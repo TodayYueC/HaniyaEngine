@@ -9,6 +9,8 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #endif
 #include <stb_image_write.h>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -214,6 +216,15 @@ void sounds(const std::filesystem::path& fixtures, const std::filesystem::path& 
         bad("Sounds/spark." + ext, "nothing to hear", Kind::Sound, ErrorCode::Corrupt);
     }
     bad("Art/spark.png", files["ogg"], Kind::Image, ErrorCode::InvalidValue, "is a sound (ogg)");
+    // Coupled channels: tones of five strengths, and one for the bass, which the encoder changes.
+    const auto six = good<content::SoundAsset>("Sounds/surround.ogg", read(fixtures / "surround.ogg"), Kind::Sound);
+    check(six.channels == 6 && six.frames == 4800, "5.1 Ogg Vorbis");
+    std::array<double, 6> strength{};
+    for (std::size_t at = 1200; at < 3600; ++at)
+        for (std::size_t c = 0; c < 6; ++c) strength[c] += std::pow(six.samples[at * 6 + c], 2) / 1200;
+    for (const double tone : {.1, .2, .3, .5, .6})
+        check(std::any_of(strength.begin(), strength.end(), [&](double s) { return std::abs(std::sqrt(s) - tone) < .01; }),
+              "5.1 Ogg Vorbis lost the tone of strength " + std::to_string(tone));
     content::SoundAsset wide;
     wide.sampleRate = 48000;
     wide.channels = 6;
@@ -222,6 +233,86 @@ void sounds(const std::filesystem::path& fixtures, const std::filesystem::path& 
     const auto two = importers::stereo(wide);
     const float share = std::sqrt(.5f);
     check(two.size() == 2 && std::abs(two[0] - (.1f + .7f * share)) < 1e-5f && std::abs(two[1] - (.2f + .8f * share)) < 1e-5f, "5.1 folds to stereo");
+}
+
+// Gives every page of an Ogg file the right checksum again, so that damage reaches the decoder.
+void sealPages(std::string& ogg) {
+    for (std::size_t pos = 0; pos + 27 <= ogg.size() && ogg.compare(pos, 4, "OggS") == 0;) {
+        std::size_t end = pos + 27 + std::uint8_t(ogg[pos + 26]);
+        if (end > ogg.size()) return;
+        for (std::size_t i = pos + 27, last = end; i < last; ++i) end += std::uint8_t(ogg[i]);
+        if (end > ogg.size()) return;
+        std::uint32_t sum = 0;
+        ogg.replace(pos + 22, 4, 4, '\0');
+        for (std::size_t i = pos; i < end; ++i) {
+            sum ^= std::uint32_t(std::uint8_t(ogg[i])) << 24;
+            for (int bit = 0; bit < 8; ++bit) sum = sum << 1 ^ (sum >> 31 ? 0x04C11DB7u : 0u);
+        }
+        for (std::size_t i = 0; i < 4; ++i) ogg[pos + 22 + i] = char(sum >> (8 * i));
+        pos = end;
+    }
+}
+
+// Broken Ogg Vorbis: the lengths and counts of its comments, then random damage anywhere in the file.
+void brokenVorbis(const std::filesystem::path& fixtures, int rounds) {
+    const std::string name = "Sounds/broken.ogg", ogg = read(fixtures / "spark.ogg"), six = read(fixtures / "surround.ogg");
+    const auto u32 = [&](std::size_t at) {
+        std::uint32_t value = 0;
+        for (std::size_t i = 4; i-- > 0;) value = value << 8 | std::uint8_t(ogg[at + i]);
+        return value;
+    };
+    const auto put = [](std::string& to, std::size_t at, std::uint32_t value) {
+        for (std::size_t i = 0; i < 4; ++i) to[at + i] = char(value >> (8 * i));
+    };
+    std::string sealed = ogg;
+    sealPages(sealed);
+    check(sealed == ogg, "the checksums of the fixture");
+    const std::size_t vendor = ogg.find("\x03" "vorbis") + 7;
+    const std::size_t count = vendor + 4 + u32(vendor), first = count + 4;
+    check(first + 4 < ogg.size() && u32(count) == 1, "the fixture holds one comment");
+    struct Case { std::size_t at; std::uint32_t value, length; };
+    for (const Case& c : {Case{count, 20000, 0xFFFFFFFE}, Case{count, 0x20000001, 0}, Case{count, 0x7FFFFFFF, 0},
+             Case{vendor, 0xFFFFFFFF, 0}, Case{vendor, 0x7FFFFFFF, 0}, Case{vendor, 0xFFFFFFF8, 0},
+             Case{count, 1, 0x7FFFFFFF}, Case{count, 1, 0xFFFFFFFF}}) {
+        std::string broken = ogg;
+        put(broken, first, c.length);
+        put(broken, c.at, c.value);
+        bad(name, broken, Kind::Sound, ErrorCode::Corrupt, "is damaged (wrong checksum)");
+        sealPages(broken);
+        bad(name, broken, Kind::Sound, ErrorCode::Corrupt, "cannot decode Ogg Vorbis");
+    }
+    bad(name, ogg.substr(0, ogg.rfind("OggS")) + "tail", Kind::Sound, ErrorCode::Corrupt, "expected another page at byte ");
+    check(good<content::SoundAsset>(name, ogg + "tail", Kind::Sound) == good<content::SoundAsset>(name, ogg, Kind::Sound), "a tag after the last page");
+
+    std::string small = ogg;
+    small[small.find("\x01" "vorbis") + 28] = '\x66';
+    sealPages(small);
+    bad(name, small, Kind::Sound, ErrorCode::Unsupported, "blocks of fewer than 256 samples");
+
+    // The set-up of the decoder is dense, so half of the damage goes there. With the checksums made
+    // right again a file may still load; without them only a cut between two pages may.
+    std::uint32_t state = 1;
+    const auto next = [&](std::size_t below) {
+        state ^= state << 13, state ^= state >> 17, state ^= state << 5;
+        return std::size_t(state) % below;
+    };
+    int refused = 0;
+    for (int round = 0; round < rounds; ++round) {
+        std::string broken = round % 3 ? ogg : six;
+        if (round % 4 == 0) broken.resize(next(broken.size()));
+        const std::string before = broken;
+        for (std::size_t n = next(8) + (round % 4 != 0); n && !broken.empty(); --n)
+            broken[next(round % 2 ? std::min<std::size_t>(broken.size(), 4096) : broken.size())] = char(next(256));
+        const std::string what = "round " + std::to_string(round);
+        const auto raw = load(name, broken, Kind::Sound);
+        check(raw.value ? broken == before && (round % 4 || !raw.losses.empty()) : raw.error.code == ErrorCode::Corrupt, what + " passed or named another error");
+        check(raw.value || raw.error.path.starts_with(name), what + " names no file");
+        sealPages(broken);
+        const auto decoded = load(name, broken, Kind::Sound);
+        check(decoded.value || decoded.error.path.starts_with(name), what + " names no file");
+        refused += !decoded.value;
+    }
+    std::cout << rounds << " damaged Ogg files with right checksums: " << refused << " refused, " << rounds - refused << " decoded\n";
 }
 
 // The smallest file with the tables a font needs; `at` shifts its offsets inside a collection.
@@ -263,10 +354,11 @@ int main(int argc, char** argv) try {
             std::ofstream(std::filesystem::path(argv[2]) / ("wall." + ext), std::ios::binary) << bytes;
         return 0;
     }
-    check(argc == 3, "usage: FormatTests <fixtures> <samples>");
+    check(argc == 3 || argc == 4, "usage: FormatTests <fixtures> <samples> [rounds of random damage]");
     images();
     large();
     sounds(argv[1], argv[2]);
+    brokenVorbis(argv[1], argc == 4 ? std::stoi(argv[3]) : 500);
     fonts();
     std::cout << "FormatTests: all passed\n";
     return 0;

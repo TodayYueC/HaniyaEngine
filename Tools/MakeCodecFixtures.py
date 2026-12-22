@@ -15,3 +15,8 @@ for suffix, codec in (("ogg", "libvorbis"), ("mp3", "libmp3lame"), ("flac", "fla
                     root / "Samples/Sounds/spark.wav", "-ar", "44100", "-ac", "2",
                     "-af", "pan=stereo|c0=c0|c1=0.35*c0", "-map_metadata", "-1",
                     "-bitexact", "-c:a", codec, dest / ("spark." + suffix)], check=True)
+# 5.1: tones of strength .1 to .6; the bass (channel 3) gets a low one, because Vorbis cuts the rest there.
+tones = "|".join(f"{(c + 1) / 10}*sin(2*PI*{400 * (c + 1) if c != 3 else 100}*t)" for c in range(6))
+subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                f"aevalsrc={tones}:c=5.1:s=48000:d=0.1", "-map_metadata", "-1", "-bitexact",
+                "-c:a", "libvorbis", dest / "surround.ogg"], check=True)
