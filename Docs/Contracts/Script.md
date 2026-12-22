@@ -22,6 +22,18 @@
 - 支持 9 种字段类型：`f32`（`Float32Array`）、`f64`（`Float64Array`）、`i32`（`Int32Array`）、`bool`（`Uint8Array` `0/1`）、`vec2/vec3/vec4`（打包 `Float32Array`）、`entity`（`BigUint64Array`）、`string`（`string[]`）。
 - 底层通过 `TypedPool`（SoA）注册到 `world::World::registerPool`，完整参与 `World::join`、`World::destroy` 与 `world::digest`。
 - `ctx.query([CompA, ...], (q) => { ... })` 返回后通过 RAII 立即调用 `JS_DetachArrayBuffer` 分离所有临时视图；对只读列的任何篡改立即报 `access.undeclared` 且不修改世界；对可写列的 `NaN`/`Inf` 报 `value.invalid`。
+- **批查询的写回**：列是副本。回调返回后先校验全部列，任何一个值不合法就整批不写入；然后只写回批数据中真正改过的值。
+  - 逐个数字比较，`vec3` 只改了 `y` 就只写 `y`；旋转四元数、文字与句柄各算一个值。写入与原来相同的值等于没有改。
+  - 回调内的 `ctx.set` 与内层查询当时就写入，不会被没改过的批数据覆盖。同一个值两边都改时，**以批数据为准**，与先后顺序无关。
+  - 嵌套查询按结束的先后写回：内层先写，外层后写，同一个值以外层为准。内层看不到外层尚未写回的修改。
+  - 自定义组件、内置组件与 C++ 扩展的 `query` 规则相同。扩展的 `query_column` 直接指向组件存储，没有副本，也没有写回。
+- **`ctx.set(实体, Transform, …)` 与 `ctx.setTransform`** 的区别：
+
+  | | `ctx.set(e, Transform, {…})` | `ctx.setTransform(e, {…})` |
+  | --- | --- | --- |
+  | 生效时间 | 立即，同一步的 `ctx.get` 与后面的系统都能看到 | 步末统一提交（`Publish` 系统之前），覆盖本步的 `set` 与查询 |
+  | 没给出的字段 | 保持不变 | 恢复默认值 |
+  | 当步 `spawn` 的实体 | 不可用，报 `handle.stale` | 可用 |
 - 核心组件修改与原生列访问：`ctx.set` / `ctx.remove` 覆盖全部 5 个核心组件（`Transform`、`MeshInstance`、`Canvas`、`Light`、`Lens`）；`Host::columnOf` 供项目级 C++ 扩展系统按读写声明访问脚本定义 `TypedPool` 列（见 [Extensions.md](Extensions.md)），TS 侧通过 `ext.*` 调用扩展批量原生函数。
 
 ## 4. 模块加载、热重载与预算

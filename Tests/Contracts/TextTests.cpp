@@ -134,7 +134,10 @@ void atlas() {
     // A small atlas fills up and says so.
     auto small = value(t::Library::create(64));
     const auto font = value(small->loadFile(HANIYA_FONT_SANS_SC));
-    CHECK(codeOf(small->layout("一二三四五六七八九十", font)) == t::ErrorCode::Exhausted);
+    const auto full = small->layout("一二三四五六七八九十", font);
+    CHECK(codeOf(full) == t::ErrorCode::Exhausted);
+    // It also says what to do about it.
+    CHECK(std::get<t::Error>(full).message.find("CanvasTexture") != std::string::npos);
 }
 
 void failures() {

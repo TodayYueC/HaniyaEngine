@@ -10,15 +10,16 @@
 
 namespace haniya::importers {
 namespace {
+constexpr std::uint32_t none = UINT32_MAX;
 struct Corner {
-    std::int32_t v = -1, vt = -1, vn = -1;
+    std::uint32_t v = none, vt = none, vn = none;
     std::int64_t smooth = 0;  // Without vn: the smoothing group, or -1 - face for a flat face.
     bool operator==(const Corner&) const = default;
 };
 struct CornerHash {
     std::size_t operator()(const Corner& c) const noexcept {
-        std::uint64_t h = std::uint32_t(c.v);
-        for (const std::uint64_t part : {std::uint64_t(std::uint32_t(c.vt)), std::uint64_t(std::uint32_t(c.vn)), std::uint64_t(c.smooth)})
+        std::uint64_t h = c.v;
+        for (const std::uint64_t part : {std::uint64_t(c.vt), std::uint64_t(c.vn), std::uint64_t(c.smooth)})
             h = (h ^ part) * 0x9E3779B97F4A7C15ull ^ (h >> 29);
         return std::size_t(h);
     }
@@ -44,7 +45,7 @@ struct Reader {
     std::vector<Part> parts;
     std::map<std::string, std::size_t> partNames;
     std::map<std::string, std::uint32_t> materials;
-    std::map<std::pair<std::int32_t, std::int64_t>, base::Vec3> smoothed;
+    std::map<std::pair<std::uint32_t, std::int64_t>, base::Vec3> smoothed;
     std::set<std::string> ignored;
     std::string object;
     std::size_t part = 0;
@@ -70,7 +71,7 @@ struct Reader {
     }
 
     template<class T>
-    std::int32_t index(const Line& line, std::string_view word, const std::vector<T>& of, const char* what) {
+    std::uint32_t index(const Line& line, std::string_view word, const std::vector<T>& of, const char* what) {
         std::int64_t i = 0;
         const auto result = std::from_chars(word.data(), word.data() + word.size(), i);
         if (result.ec != std::errc{} || result.ptr != word.data() + word.size() || !i)
@@ -78,7 +79,18 @@ struct Reader {
         const auto count = std::int64_t(of.size());
         if (i > count || i < -count)
             fail(ErrorCode::OutOfRange, line.where(), std::string(what) + " " + std::to_string(i) + " does not exist; " + std::to_string(count) + " read so far");
-        return std::int32_t(i < 0 ? count + i : i - 1);
+        const auto at = i < 0 ? count + i : i - 1;
+        if (at >= std::int64_t(none)) fail(ErrorCode::OutOfRange, line.where(), std::string(what) + " " + std::to_string(i) + " is more than 32-bit indices can name");
+        return std::uint32_t(at);
+    }
+
+    // Everything read so far counts, not only the faces.
+    void budget(const Line& line) const {
+        constexpr std::size_t node = 4 * sizeof(void*);  // What a map adds to each value.
+        const double bytes = double(positions.size() + normals.size()) * sizeof(base::Vec3) + double(uvs.size()) * sizeof(render::Vec2) +
+                             double(colors.size()) * sizeof(render::Color) + double(corners) * sizeof(Corner) +
+                             double(smoothed.size()) * (sizeof(decltype(smoothed)::value_type) + node);
+        if (bytes > double(settings.limit.bytes)) afford(settings, line.where(), bytes);
     }
 
     Corner corner(const Line& line, std::string_view word) {
@@ -112,13 +124,13 @@ struct Reader {
             const auto triangles = triangulate(outline);
             ++faces;
             for (auto& c : ring)
-                if (c.vn < 0) c.smooth = smooth ? smooth : -faces;
+                if (c.vn == none) c.smooth = smooth ? smooth : -faces;
             for (std::size_t i = 0; i < triangles.size(); i += 3) {
                 const auto a = outline[triangles[i]], b = outline[triangles[i + 1]], d = outline[triangles[i + 2]];
                 const auto normal = base::cross(b - a, d - a);
                 for (std::size_t k = 0; k < 3; ++k) {
                     const auto& c = ring[triangles[i + k]];
-                    if (c.vn < 0) {
+                    if (c.vn == none) {
                         auto& sum = smoothed[{c.v, c.smooth}];
                         sum = sum + normal;
                     }
@@ -127,7 +139,7 @@ struct Reader {
             }
         }
         corners += out.size() - before;
-        afford(settings, line.where(), double(corners) * sizeof(Corner));
+        budget(line);
     }
 
     void statement(const Line& line) {
@@ -140,10 +152,13 @@ struct Reader {
                 colors.back() = {linearChannel(numberAt<float>(line, from)), linearChannel(numberAt<float>(line, from + 1)),
                                  linearChannel(numberAt<float>(line, from + 2)), 1};
             }
+            budget(line);
         } else if (op == "vt") {
             uvs.push_back({numberAt<float>(line, 1), line.words.size() > 2 ? 1 - numberAt<float>(line, 2) : 1});
+            budget(line);
         } else if (op == "vn") {
             normals.push_back({numberAt<float>(line, 1), numberAt<float>(line, 2), numberAt<float>(line, 3)});
+            budget(line);
         } else if (op == "f" || op == "fo") {
             primitive(line, render::Topology::Triangles);
         } else if (op == "l") {
@@ -183,7 +198,8 @@ struct Reader {
     }
 
     void build() {
-        require(positions.size() < UINT32_MAX, "vertices", "more vertices than 32-bit indices can name", ErrorCode::OutOfRange);
+        // At most one vertex per corner, so this covers both the vertices and the indices of a mesh.
+        require(corners < none, "faces", "more corners than 32-bit indices can name", ErrorCode::OutOfRange);
         if (!colors.empty()) colors.resize(positions.size());
         std::set<std::string> keys;
         for (const auto& p : parts) {
@@ -198,7 +214,7 @@ struct Reader {
                 bool textured = false;
                 for (const auto& [key, batch] : p.batches) {
                     if (key.first != topology) continue;
-                    for (const auto& c : batch.corners) textured |= c.vt >= 0;
+                    for (const auto& c : batch.corners) textured |= c.vt != none;
                 }
                 for (const auto& [key, batch] : p.batches) {
                     if (key.first != topology || batch.corners.empty()) continue;
@@ -228,9 +244,9 @@ struct Reader {
     void vertex(render::MeshData& mesh, const Corner& c, bool textured) {
         mesh.positions.push_back(positions[std::size_t(c.v)]);
         if (!colors.empty()) mesh.colors.push_back(colors[std::size_t(c.v)]);
-        if (textured) mesh.uvs.push_back(c.vt < 0 ? render::Vec2{} : uvs[std::size_t(c.vt)]);
+        if (textured) mesh.uvs.push_back(c.vt == none ? render::Vec2{} : uvs[std::size_t(c.vt)]);
         base::Vec3 normal{0, 1, 0};
-        if (c.vn >= 0) normal = normals[std::size_t(c.vn)];
+        if (c.vn != none) normal = normals[std::size_t(c.vn)];
         else if (const auto it = smoothed.find({c.v, c.smooth}); it != smoothed.end()) normal = it->second;
         const float size = base::length(normal);
         mesh.normals.push_back(size > 0 ? normal * (1 / size) : base::Vec3{0, 1, 0});

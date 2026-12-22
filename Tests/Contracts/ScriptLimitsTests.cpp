@@ -140,6 +140,43 @@ void releasing() {
         twice.system("const t = ctx.createTexture({ width: 1, height: 1, format: 'rgba8', pixels: new Uint8Array(4) }); ctx.releaseTexture(t); ctx.releaseTexture(t);");
         CHECK(twice.failStep().code == base::ErrorCode::StaleHandle);
     }
+    {   // The engine frees a mesh that a script released before, and another mesh takes its place.
+        render::Resources resources;
+        render::MeshData triangle;
+        triangle.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+        triangle.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+        triangle.indices = {0, 1, 2};
+        const auto create = [&] {
+            auto tx = resources.begin();
+            const auto mesh = ok(tx.mesh(triangle, "mesh"));
+            ok(tx.commit());
+            return mesh;
+        };
+        const auto release = [&](render::MeshHandle mesh) {
+            auto tx = resources.begin();
+            ok(tx.release(mesh));
+            ok(tx.commit());
+        };
+        const auto first = create();
+        release(first);
+        ok(resources.release(first));
+        CHECK(!resources.releasing() && resources.stats().releasing == 0);
+        const auto second = create();
+        CHECK(second.slot == first.slot && second.generation != first.generation);
+        release(second);
+        CHECK(resources.stats().releasing == 1);
+        for (int i = 0; i < 3; ++i) CHECK(resources.sweep([&](auto& marker) { marker.use(second); }) == 0 && resources.known(second));
+        CHECK(resources.sweep([](auto&) {}) == 1 && !resources.known(second) && resources.stats().bytes == 0);
+        // The same while the release is not committed yet.
+        const auto third = create();
+        {
+            auto tx = resources.begin();
+            ok(tx.release(third));
+            ok(resources.release(third));
+            ok(tx.commit());
+        }
+        CHECK(!resources.releasing() && resources.stats().bytes == 0);
+    }
     {   // 1,000 textures of 2048 x 2048 would need 16 GiB at once; released ones make room.
         Rig many;
         render::Limits limits;

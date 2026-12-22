@@ -323,15 +323,22 @@ struct Resources::Impl {
     template<class T>
     void finishRelease(Store<T>& store, std::uint32_t slot, bool keep) {
         auto& s = store.slots[slot];
-        if (keep) store.releasing.push_back(slot);
-        else s.releasing = false;
+        if (!keep) s.releasing = false;
+        else if (s.releasing) store.releasing.push_back(slot);  // Else its engine-side owner freed it meanwhile.
+    }
+    // For engine-side owners. The slot may be in use again before the next sweep, so it leaves the
+    // list now: listed twice, the second visit would free a resource that the first one found in use.
+    template<class T>
+    void freeNow(Store<T>& store, std::uint32_t slot) {
+        std::erase(store.releasing, slot);
+        bytes -= store.slots[slot].bytes + store.slots[slot].nextBytes;
+        store.drop(slot);
     }
     template<class T>
     std::size_t sweep(Store<T>& store) {
         std::size_t freed = 0;
         std::erase_if(store.releasing, [&](std::uint32_t slot) {
             auto& s = store.slots[slot];
-            if (!s.releasing) return true;  // Freed directly by its engine-side owner meanwhile.
             if (std::exchange(s.marked, false)) return false;
             bytes -= s.bytes + s.nextBytes;
             store.drop(slot);

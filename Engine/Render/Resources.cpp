@@ -91,17 +91,13 @@ const TextureData* Resources::staged(TextureHandle h) const { const auto* s = im
 
 Status Resources::release(MeshHandle h) {
     if (auto error = check(h)) return error;
-    auto& s = impl_->meshes.slots[h.slot];
-    impl_->bytes -= s.bytes + s.nextBytes;
-    impl_->meshes.drop(h.slot);
+    impl_->freeNow(impl_->meshes, h.slot);
     impl_->revision = nextRevision();
     return {};
 }
 Status Resources::release(MaterialHandle h) {
     if (auto error = check(h)) return error;
-    auto& s = impl_->materials.slots[h.slot];
-    impl_->bytes -= s.bytes + s.nextBytes;
-    impl_->materials.drop(h.slot);
+    impl_->freeNow(impl_->materials, h.slot);
     impl_->revision = nextRevision();
     return {};
 }
@@ -113,9 +109,7 @@ Status Resources::release(TextureHandle h) {
             return Error{ErrorCode::Conflict, "texture",
                          "texture is used by material " + (s.name.empty() ? std::string("(unnamed)") : s.name)};
     }
-    auto& ts = impl_->textures.slots[h.slot];
-    impl_->bytes -= ts.bytes + ts.nextBytes;
-    impl_->textures.drop(h.slot);
+    impl_->freeNow(impl_->textures, h.slot);
     impl_->revision = nextRevision();
     return {};
 }
@@ -127,9 +121,7 @@ Status Resources::release(BufferHandle h) {
             return Error{ErrorCode::Conflict, "buffer",
                          "buffer is used by material " + (s.name.empty() ? std::string("(unnamed)") : s.name)};
     }
-    auto& bs = impl_->buffers.slots[h.slot];
-    impl_->bytes -= bs.bytes + bs.nextBytes;
-    impl_->buffers.drop(h.slot);
+    impl_->freeNow(impl_->buffers, h.slot);
     impl_->revision = nextRevision();
     return {};
 }

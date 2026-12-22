@@ -18,7 +18,7 @@ std::string dataUri(std::string_view uri, const std::string& field) {
                 out += body[i];
                 continue;
             }
-            const int high = i + 2 < body.size() + 0 ? digit(body[i + 1]) : -1, low = i + 2 < body.size() + 0 ? digit(body[i + 2]) : -1;
+            const int high = i + 2 < body.size() ? digit(body[i + 1]) : -1, low = i + 2 < body.size() ? digit(body[i + 2]) : -1;
             require(high >= 0 && low >= 0, field, "invalid percent escape");
             out += char(high * 16 + low);
             i += 2;

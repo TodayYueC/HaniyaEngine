@@ -124,6 +124,9 @@ void emitContextDts(std::ostream& out) {
 void emitStepContextDts(std::ostream& out) {
     out << R"(  export interface StepContext {
     readonly tick: bigint; readonly dt: number; readonly input: InputView;
+    /** The columns are copies. What fn changed in them is stored when it returns, number by number (a rotation as
+        one), over whatever set or a nested query stored meanwhile; unchanged values are left alone. One invalid
+        value keeps all of it out. */
     query<const T extends readonly [QueryableRef, ...QueryableRef[]]>(components: T, fn: (batch: QueryBatch<T>) => void): void;
     spawn(opts?: { member?: string | string[] }): EntityId;
     destroy(entity: EntityId): void;
@@ -133,7 +136,8 @@ void emitStepContextDts(std::ostream& out) {
     add(entity: EntityId, component: LightRef, data?: LightData): void;
     add(entity: EntityId, component: LensRef, data?: LensData): void;
     add<N extends string, S extends ComponentSchema>(entity: EntityId, component: ComponentRef<N, S>, data?: ComponentInit<S>): void;
-    /** Changes only the given fields. */
+    /** Changes only the given fields, at once: get and later systems of this step see it. Needs a committed entity,
+        not one spawned in this step. For Transform see also setTransform. */
     set(entity: EntityId, component: TransformRef, data: TransformData): void;
     set(entity: EntityId, component: MeshInstanceRef, data: MeshInstancePatch): void;
     set(entity: EntityId, component: CanvasRef, data: CanvasData): void;
@@ -149,6 +153,9 @@ void emitStepContextDts(std::ostream& out) {
     get<N extends string, S extends ComponentSchema>(entity: EntityId, component: ComponentRef<N, S>): ComponentState<S> | undefined;
     has(entity: EntityId, component: AnyComponentRef): boolean;
     remove(entity: EntityId, component: AnyComponentRef): void;
+    /** Replaces the whole transform at the end of the step (before Publish systems), over every set or query of this
+        step; fields left out get their defaults. Until then get returns the old one. Also works for an entity
+        spawned in this step. */
     setTransform(entity: EntityId, transform: TransformData): void;
     setParent(child: EntityId, parent: EntityId | null): void;
     parent(entity: EntityId): EntityId | null;

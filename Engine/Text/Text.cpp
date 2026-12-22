@@ -21,7 +21,9 @@ Result<const Library::Impl::Glyph*> Library::Impl::glyph(FontId id, std::uint32_
         if (w > 0 && h > 0) {
             while (w + 2 > size || h + 2 > size)
                 if (!grow())
-                    return Error{ErrorCode::Exhausted, "text.atlas", "a glyph is larger than the atlas"};
+                    return Error{ErrorCode::Exhausted, "text.atlas",
+                                 "a glyph of " + std::to_string(w) + " x " + std::to_string(h) + " pixels does not fit the " + std::to_string(size) +
+                                     " x " + std::to_string(size) + " glyph atlas; draw it with CanvasTexture, which does not use the atlas"};
             if (shelfX + w + 1 > size) {
                 shelfX = 1;
                 shelfY += shelfHeight + 1;
@@ -30,7 +32,9 @@ Result<const Library::Impl::Glyph*> Library::Impl::glyph(FontId id, std::uint32_
             while (shelfY + h + 1 > size)
                 if (!grow())
                     return Error{ErrorCode::Exhausted, "text.atlas",
-                                 "the " + std::to_string(size) + " x " + std::to_string(size) + " glyph atlas is full"};
+                                 "the " + std::to_string(size) + " x " + std::to_string(size) + " glyph atlas is full after " + std::to_string(glyphs.size()) +
+                                     " glyphs; each character of each font takes one place at any text size, so use fewer fonts or"
+                                     " different characters, or draw the text with CanvasTexture, which does not use the atlas"};
             for (std::uint32_t row = 0; row < h; ++row)
                 std::copy_n(bitmap.buffer + static_cast<std::ptrdiff_t>(row) * bitmap.pitch, w,
                             pixels.begin() + static_cast<std::ptrdiff_t>((shelfY + row) * size + shelfX));

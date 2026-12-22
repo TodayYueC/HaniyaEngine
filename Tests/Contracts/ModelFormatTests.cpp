@@ -28,10 +28,8 @@ struct Loaded {
         return false;
     }
 };
-Loaded load(const std::string& path, std::string_view bytes, const Files& files = {}, bool strict = false) {
+Loaded load(const std::string& path, std::string_view bytes, const Files& files, const importers::Settings& settings) {
     Loaded out;
-    importers::Settings settings;
-    settings.strict = strict;
     const auto file = [&](std::string_view name) -> base::Result<std::string_view> {
         const auto it = files.find(name);
         if (it == files.end()) return base::Error{ErrorCode::MissingInput, std::string(name), "file not found"};
@@ -41,6 +39,11 @@ Loaded load(const std::string& path, std::string_view bytes, const Files& files 
     if (auto* error = std::get_if<base::Error>(&result)) out.error = *error;
     else out.model = std::get<ModelAsset>(std::get<content::Value>(std::move(result)));
     return out;
+}
+Loaded load(const std::string& path, std::string_view bytes, const Files& files = {}, bool strict = false) {
+    importers::Settings settings;
+    settings.strict = strict;
+    return load(path, bytes, files, settings);
 }
 ModelAsset good(const std::string& path, std::string_view bytes, const Files& files = {}, bool strict = true) {
     auto out = load(path, bytes, files, strict);
@@ -242,6 +245,18 @@ void wavefront() {
     bad("a.obj", "v 0 0 zero\n", ErrorCode::Corrupt, "line 1");
     bad("a.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2", ErrorCode::Corrupt, "line 4");
     bad("a.obj", "mtllib gone.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", ErrorCode::MissingInput, "gone.mtl");
+    // Points, texture coordinates and normals count towards the budget before any face uses them.
+    for (const std::string row : {"v 1 2 3\n", "v 1 2 3 .1 .2 .3\n", "vt 1 2\n", "vn 1 2 3\n"}) {
+        std::string many;
+        for (int i = 0; i < 1000; ++i) many += row;
+        importers::Settings tight;
+        tight.limit.bytes = 4000;
+        const auto out = load("a.obj", many + "v 0 0 0\nf 1 1 1\n", {}, tight);
+        check(!out.model && out.error.code == ErrorCode::OutOfRange && out.error.path.starts_with("a.obj#line ") && out.error.message.find("limits.resourceMemoryMiB") != std::string::npos,
+              row + "over the budget: " + out.error.path + ": " + out.error.message);
+        tight.limit.bytes = 40'000;
+        check(load("a.obj", many + "v 0 0 0\nv 1 0 0\nv 0 1 0\nf -1 -2 -3\n", {}, tight).model.has_value(), row + "within the budget");
+    }
 }
 
 // Beyond what used to be refused: 256 MiB of input, 4,000,000 vertices in a primitive, 65,536 nodes.
