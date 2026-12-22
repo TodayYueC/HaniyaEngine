@@ -4,7 +4,7 @@
 
 namespace haniya::script {
 
-Status validateAndCommitQuery(JSContext* ctx, world::StepContext& step, const std::vector<EntityHandle>& entities,
+Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext& step, const std::vector<EntityHandle>& entities,
                               std::vector<StagedComponent>& staged) {
     const std::size_t n = entities.size();
 
@@ -92,6 +92,8 @@ Status validateAndCommitQuery(JSContext* ctx, world::StepContext& step, const st
                 }
             }
         }
+        if (sc.core && sc.writable)
+            if (auto err = sc.core->prepare(inst, step.view(), entities, sc.fields)) return err;
     }
 
     // Phase 2: commit all writable columns atomically.
@@ -109,6 +111,10 @@ Status validateAndCommitQuery(JSContext* ctx, world::StepContext& step, const st
                     {sc.transform.scl[i * 3], sc.transform.scl[i * 3 + 1], sc.transform.scl[i * 3 + 2]}};
                 if (auto err = step.setTransform(entities[i], t)) return err;
             }
+            continue;
+        }
+        if (sc.core) {
+            if (auto err = sc.core->commit(step)) return err;
             continue;
         }
         std::vector<std::size_t> rows(n);

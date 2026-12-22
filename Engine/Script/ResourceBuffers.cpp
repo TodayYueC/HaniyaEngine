@@ -183,9 +183,7 @@ JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     }
     JS_FreeValue(ctx, uProp);
 
-    std::uint32_t size = 0;
-    if (auto e = jsOptUint32(ctx, argv[0], "size", size, "buffer.size")) return throwError(ctx, *e);
-    buf.size = size;
+    if (auto e = jsOptSize(ctx, argv[0], "size", buf.size, "buffer.size")) return throwError(ctx, *e);
 
     JSValue dataProp = JS_GetPropertyStr(ctx, argv[0], "data");
     if (!JS_IsUndefined(dataProp) && !JS_IsNull(dataProp)) {

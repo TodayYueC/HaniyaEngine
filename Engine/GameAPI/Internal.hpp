@@ -17,6 +17,8 @@
 #include <vector>
 
 namespace haniya::gameapi {
+// Limit of the frozen Lua surface only (D-006); the engine itself has none.
+inline constexpr std::size_t maxSlots = 8;
 
 struct Failure : std::runtime_error {
     ErrorCode code;

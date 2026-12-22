@@ -1,6 +1,7 @@
 #pragma once
 // World components that describe what to draw and how to light and view it. Orientation comes
 // from core.Transform: lights and lenses look along local -Z with +Y up.
+#include <haniya/render/MaterialSlots.hpp>
 #include <haniya/render/Resources.hpp>
 #include <array>
 
@@ -11,7 +12,7 @@ using world::World;
 // Draws a mesh. materials[slot] supplies the material for each submesh slot.
 struct MeshInstance {
     MeshHandle mesh;
-    std::array<MaterialHandle, maxSlots> materials{};
+    MaterialSlots materials;
     Color tint;                  // Multiplies the material base color; the only per-instance difference.
     std::uint32_t layers = 1;    // Bit mask matched against Lens::layers.
     bool castShadows = true;
@@ -58,7 +59,11 @@ inline void hashFour(base::Hasher& h, const std::array<float, 4>& v) noexcept {
 }
 inline void hashValue(base::Hasher& h, const MeshInstance& m) noexcept {
     h.u64(m.mesh.slot).u64(m.mesh.generation);
-    for (const auto& material : m.materials) h.u64(material.slot).u64(material.generation);
+    // At least eight slots, so digests recorded before slots became unlimited still match.
+    for (std::size_t i = 0, n = std::max<std::size_t>(m.materials.size(), 8); i < n; ++i) {
+        const auto material = m.materials[i];
+        h.u64(material.slot).u64(material.generation);
+    }
     hashValue(h, m.tint);
     h.u64(m.layers).boolean(m.castShadows).boolean(m.pickable);
     hashFour(h, m.params);

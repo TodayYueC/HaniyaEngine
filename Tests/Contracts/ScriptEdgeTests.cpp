@@ -119,13 +119,6 @@ void testStrictBoundaryErrors() {
     auto e8 = expectStepFail(R"(import { defineSystem } from "@haniya/engine"; defineSystem({ name: "g.s", run(ctx) { ctx.createMaterial({ metallic: NaN }); } });)", svc);
     check(e8.code == ErrorCode::InvalidValue, "material metallic NaN rejected");
 
-    auto e9 = expectStepFail(R"(import { defineSystem, MeshInstance } from "@haniya/engine"; defineSystem({ name: "g.s", writes: [MeshInstance], run(ctx) {
-      const m = ctx.createMesh({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0,1,2] });
-      const mat = ctx.createMaterial({ unlit: true });
-      ctx.add(ctx.spawn(), MeshInstance, { mesh: m, materials: [mat,mat,mat,mat,mat,mat,mat,mat,mat] });
-    } });)", svc);
-    check(e9.code == ErrorCode::OutOfRange, "materials > maxSlots rejected");
-
     auto e10 = expectStepFail(R"(import { defineSystem } from "@haniya/engine"; defineSystem({ name: "g.pub", phase: "Publish", run(ctx) { ctx.createMesh({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0,1,2] }); } });)", svc);
     check(e10.code == ErrorCode::Locked, "createMesh in Publish rejected");
 

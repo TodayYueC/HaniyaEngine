@@ -178,6 +178,12 @@ Swapchain::~Swapchain() = default;
 Format Swapchain::format() const noexcept { return impl_->format; }
 std::uint32_t Swapchain::width() const noexcept { return impl_->width; }
 std::uint32_t Swapchain::height() const noexcept { return impl_->height; }
+bool Swapchain::vsync() const noexcept { return impl_->vsync; }
+void Swapchain::setVsync(bool enabled) noexcept {
+    if (impl_->vsync == enabled) return;
+    impl_->vsync = enabled;
+    impl_->stale = true;
+}
 
 Result<TextureHandle> Swapchain::acquire() {
     auto& s = *impl_;

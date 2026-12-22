@@ -341,6 +341,7 @@ JSValue jsSetRenderPipeline(JSContext* ctx, JSValueConst, int argc, JSValueConst
         JS_FreeValue(ctx, passes);
     }
     if (auto e = inst->host->services.setRenderPipeline(pipe)) return throwError(ctx, *e);
+    inst->host->pipeline = std::move(pipe);
     return JS_UNDEFINED;
 }
 

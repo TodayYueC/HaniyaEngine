@@ -6,6 +6,15 @@
 #include <haniya/platform/Window.hpp>
 
 #include <SDL3/SDL.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include <array>
 #include <iostream>
@@ -38,10 +47,108 @@ bool frame(gpu::Device& device, gpu::Swapchain& swapchain, std::array<float, 4> 
     ok(swapchain.present(std::move(list)));
     return true;
 }
+
+double framesPerSecond(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain) {
+    window.poll();
+    frame(device, swapchain, {0, 0, 0, 1});  // Rebuilds when the mode or size changed.
+    const auto from = SDL_GetTicksNS();
+    for (int i = 0; i < 60; ++i) {
+        window.poll();
+        CHECK(frame(device, swapchain, {0, i / 60.0f, 0, 1}));
+    }
+    return 60e9 / double(SDL_GetTicksNS() - from);
+}
+
+// Real fullscreen, both present modes, and back.
+void displayModes(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain) {
+    for (const char* style : {"pointer", "resizeNwse", "text", "hidden", "default"}) ok(window.setCursor(style));
+    std::cout << "windowed vsync " << framesPerSecond(window, device, swapchain) << " fps\n";
+    auto* native = static_cast<SDL_Window*>(window.native());
+    const auto width = window.pixelWidth();
+    ok(window.setFullscreen(true));
+    SDL_SyncWindow(native);
+    for (int i = 0; i < 10; ++i) {
+        window.poll();
+        frame(device, swapchain, {0.1f, 0.1f, 0.3f, 1});
+    }
+    CHECK(window.fullscreen() && window.pixelWidth() > width && swapchain.width() == window.pixelWidth());
+    std::cout << "fullscreen " << swapchain.width() << "x" << swapchain.height();
+    for (const bool vsync : {false, true}) {
+        swapchain.setVsync(vsync);
+        std::cout << (vsync ? ", vsync " : ", free ") << framesPerSecond(window, device, swapchain) << " fps";
+    }
+    std::cout << "\n";
+    ok(window.setFullscreen(false));
+    SDL_SyncWindow(native);
+    window.poll();
+    CHECK(!window.fullscreen());
+}
+
+#ifdef _WIN32
+// Input made by Windows itself rather than by SDL: the messages take the same way as from hardware.
+// Moves the real pointer for a moment, so it only runs with --desktop.
+void desktopInput(platform::Window& window) {
+    auto* native = static_cast<SDL_Window*>(window.native());
+    const auto hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(native), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    SDL_RaiseWindow(native);
+    SDL_SyncWindow(native);
+    window.poll();
+    CHECK(GetForegroundWindow() == hwnd);
+    ok(window.setMouseLocked(true));
+    window.poll();
+    CHECK(window.mouseLocked());
+    float dx = 0, dy = 0;
+    // Far more than the window is wide: a locked mouse has no edges.
+    for (int i = 0; i < 50; ++i) {
+        INPUT move{};
+        move.type = INPUT_MOUSE;
+        move.mi.dx = 40;
+        move.mi.dy = -10;
+        move.mi.dwFlags = MOUSEEVENTF_MOVE;
+        CHECK(SendInput(1, &move, sizeof move) == 1);
+        SDL_Delay(5);
+        for (const auto& event : window.poll())
+            if (const auto* m = std::get_if<platform::MouseMoveEvent>(&event)) { dx += m->dx; dy += m->dy; }
+    }
+    std::cout << "locked mouse moved " << dx << ", " << dy << " in a window " << window.logicalWidth() << " wide\n";
+    CHECK(dx > float(window.logicalWidth()) && dy < 0);
+    POINT at{};
+    RECT box{};
+    CHECK(GetCursorPos(&at) && GetWindowRect(hwnd, &box) && PtInRect(&box, at));
+    ok(window.setMouseLocked(false));
+    CHECK(!window.mouseLocked());
+
+    CHECK(InitializeTouchInjection(2, TOUCH_FEEDBACK_NONE));
+    POINTER_TOUCH_INFO finger{};
+    finger.pointerInfo.pointerType = PT_TOUCH;
+    finger.pointerInfo.ptPixelLocation = {(box.left + box.right) / 2, (box.top + box.bottom) / 2};
+    bool began = false, moved = false, ended = false;
+    const UINT32 phases[] = {POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+                             POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT, POINTER_FLAG_UP};
+    for (const auto flags : phases) {
+        finger.pointerInfo.pointerFlags = flags;
+        if (flags & POINTER_FLAG_UPDATE) finger.pointerInfo.ptPixelLocation.x += 30;
+        CHECK(InjectTouchInput(1, &finger));
+        SDL_Delay(30);
+        for (const auto& event : window.poll())
+            if (const auto* t = std::get_if<platform::TouchEvent>(&event)) {
+                began |= t->phase == platform::TouchPhase::Began && t->x > 0 && t->x < float(window.logicalWidth());
+                moved |= t->phase == platform::TouchPhase::Moved && t->dx > 0;
+                ended |= t->phase == platform::TouchPhase::Ended;
+            }
+    }
+    std::cout << "injected touch: began " << began << ", moved " << moved << ", ended " << ended << "\n";
+    CHECK(began && moved && ended);
+}
+#endif
 }
 
 int main(int argc, char** argv) try {
-    bool requireValidation = argc > 1 && std::string(argv[1]) == "--require-validation";
+    bool requireValidation = false, desktop = false;
+    for (int i = 1; i < argc; ++i) {
+        requireValidation |= std::string(argv[i]) == "--require-validation";
+        desktop |= std::string(argv[i]) == "--desktop";
+    }
     ok(platform::initialize());
     CHECK(platform::vulkanInstanceExtensions().empty());
     ok(platform::loadVulkan(gputest::testLoader()));
@@ -145,6 +252,13 @@ int main(int argc, char** argv) try {
         after += frame(*device, *swapchain, {0.1f, 0.6f, 0.3f, 1});
     }
     CHECK(after > 0);
+
+    displayModes(*window, *device, *swapchain);
+#ifdef _WIN32
+    if (desktop) desktopInput(*window);
+#else
+    (void)desktop;
+#endif
 
     swapchain.reset();
     device.reset();

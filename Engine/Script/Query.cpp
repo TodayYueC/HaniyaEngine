@@ -17,6 +17,59 @@ JSValue wrapTyped(JSContext* ctx, void* ptr, std::size_t bytes, JSTypedArrayEnum
     return JS_NewTypedArray(ctx, 1, &ab, kind);
 }
 
+void loadPool(const TypedPool& pool, const std::vector<EntityHandle>& entities, std::vector<StagedField>& fields) {
+    const auto& desc = pool.desc();
+    const std::size_t n = entities.size();
+    fields.resize(desc.fields.size());
+    std::vector<std::size_t> rows(n);
+    for (std::size_t i = 0; i < n; ++i) rows[i] = *pool.rowOf(entities[i].slot);
+    for (std::size_t f = 0; f < fields.size(); ++f) {
+        auto& sf = fields[f];
+        sf.kind = desc.fields[f].kind;
+        sf.name = desc.fields[f].name;
+        resizeField(sf, n);
+        const auto gather = [&](auto& dst, const auto& src) {
+            for (std::size_t i = 0; i < n; ++i) dst[i] = src[rows[i]];
+        };
+        switch (sf.kind) {
+        case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4: {
+            const auto k = kindComponents(sf.kind);
+            const auto& src = pool.f32Col(f);
+            for (std::size_t i = 0; i < n; ++i) std::memcpy(&sf.f32[i * k], &src[rows[i] * k], k * sizeof(float));
+            break;
+        }
+        case FieldKind::F64: gather(sf.f64, pool.f64Col(f)); break;
+        case FieldKind::I32: gather(sf.i32, pool.i32Col(f)); break;
+        case FieldKind::Bool: gather(sf.u8, pool.boolCol(f)); break;
+        case FieldKind::Entity: gather(sf.u64, pool.entityCol(f)); break;
+        case FieldKind::String: gather(sf.str, pool.strCol(f)); break;
+        }
+    }
+}
+
+// The script edits the staged column in place; the original stays aside when rows are compared later.
+JSValue wrapField(JSContext* ctx, StagedField& sf, bool keepOriginal, std::vector<JSValue>& buffers) {
+    const auto wrap = [&](auto& column, auto& original, JSTypedArrayEnum type) {
+        if (keepOriginal) original = column;
+        return wrapTyped(ctx, column.data(), column.size() * sizeof(column[0]), type, buffers);
+    };
+    switch (sf.kind) {
+    case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4:
+        return wrap(sf.f32, sf.origF32, JS_TYPED_ARRAY_FLOAT32);
+    case FieldKind::F64: return wrap(sf.f64, sf.origF64, JS_TYPED_ARRAY_FLOAT64);
+    case FieldKind::I32: return wrap(sf.i32, sf.origI32, sf.unsignedInts ? JS_TYPED_ARRAY_UINT32 : JS_TYPED_ARRAY_INT32);
+    case FieldKind::Bool: return wrap(sf.u8, sf.origU8, JS_TYPED_ARRAY_UINT8);
+    case FieldKind::Entity: return wrap(sf.u64, sf.origU64, JS_TYPED_ARRAY_BIG_UINT64);
+    case FieldKind::String: break;
+    }
+    JSValue arr = JS_NewArray(ctx);
+    for (std::size_t i = 0; i < sf.str.size(); ++i)
+        JS_SetPropertyUint32(ctx, arr, static_cast<std::uint32_t>(i), JS_NewStringLen(ctx, sf.str[i].data(), sf.str[i].size()));
+    sf.origStr = sf.str;
+    sf.jsArray = JS_DupValue(ctx, arr);
+    return arr;
+}
+
 struct BufferDetacher {
     JSContext* ctx{};
     std::vector<JSValue> buffers;
@@ -29,6 +82,34 @@ struct BufferDetacher {
 };
 
 }  // namespace
+
+void resizeField(StagedField& f, std::size_t rows) {
+    switch (f.kind) {
+    case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4:
+        f.f32.resize(rows * kindComponents(f.kind));
+        break;
+    case FieldKind::F64: f.f64.resize(rows); break;
+    case FieldKind::I32: f.i32.resize(rows); break;
+    case FieldKind::Bool: f.u8.resize(rows); break;
+    case FieldKind::Entity: f.u64.resize(rows); break;
+    case FieldKind::String: f.str.resize(rows); break;
+    }
+}
+
+bool fieldChanged(const StagedField& f, std::size_t row) {
+    switch (f.kind) {
+    case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4: {
+        const auto k = kindComponents(f.kind);
+        return std::memcmp(&f.f32[row * k], &f.origF32[row * k], k * sizeof(float)) != 0;
+    }
+    case FieldKind::F64: return std::memcmp(&f.f64[row], &f.origF64[row], sizeof(double)) != 0;
+    case FieldKind::I32: return f.i32[row] != f.origI32[row];
+    case FieldKind::Bool: return f.u8[row] != f.origU8[row];
+    case FieldKind::Entity: return f.u64[row] != f.origU64[row];
+    case FieldKind::String: return f.str[row] != f.origStr[row];
+    }
+    return false;
+}
 
 JSValue jsQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
@@ -71,7 +152,8 @@ JSValue jsQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         if (!sc.isTransform) {
             auto* basePool = writable ? step.writePool(sc.type) : const_cast<world::detail::PoolBase*>(step.readPool(sc.type));
             sc.pool = dynamic_cast<TypedPool*>(basePool);
-            if (!sc.pool)
+            if (!sc.pool) sc.core = makeCoreColumns(name);
+            if (!sc.pool && !sc.core)
                 return throwError(ctx, Error{ErrorCode::Unsupported, name, "component is not queryable as typed columns"});
         }
         types.push_back(sc.type);
@@ -115,72 +197,11 @@ JSValue jsQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
             JS_SetPropertyStr(ctx, viewObj, "rotation", wrapTyped(ctx, sc.transform.rot.data(), sc.transform.rot.size() * sizeof(float), JS_TYPED_ARRAY_FLOAT32, detacher.buffers));
             JS_SetPropertyStr(ctx, viewObj, "scale", wrapTyped(ctx, sc.transform.scl.data(), sc.transform.scl.size() * sizeof(float), JS_TYPED_ARRAY_FLOAT32, detacher.buffers));
         } else {
-            const auto& desc = sc.pool->desc();
-            sc.fields.resize(desc.fields.size());
-            std::vector<std::size_t> rows(n);
-            for (std::size_t i = 0; i < n; ++i) rows[i] = *sc.pool->rowOf(entities[i].slot);
-            for (std::size_t f = 0; f < desc.fields.size(); ++f) {
-                auto& sf = sc.fields[f];
-                sf.kind = desc.fields[f].kind;
-                sf.name = desc.fields[f].name;
-                const auto k = kindComponents(sf.kind);
-                switch (sf.kind) {
-                case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4: {
-                    sf.f32.resize(n * k);
-                    const auto& src = sc.pool->f32Col(f);
-                    for (std::size_t i = 0; i < n; ++i) std::memcpy(&sf.f32[i * k], &src[rows[i] * k], k * sizeof(float));
-                    if (!sc.writable) sf.origF32 = sf.f32;
-                    JS_SetPropertyStr(ctx, viewObj, sf.name.c_str(), wrapTyped(ctx, sf.f32.data(), sf.f32.size() * sizeof(float), JS_TYPED_ARRAY_FLOAT32, detacher.buffers));
-                    break;
-                }
-                case FieldKind::F64: {
-                    sf.f64.resize(n);
-                    const auto& src = sc.pool->f64Col(f);
-                    for (std::size_t i = 0; i < n; ++i) sf.f64[i] = src[rows[i]];
-                    if (!sc.writable) sf.origF64 = sf.f64;
-                    JS_SetPropertyStr(ctx, viewObj, sf.name.c_str(), wrapTyped(ctx, sf.f64.data(), sf.f64.size() * sizeof(double), JS_TYPED_ARRAY_FLOAT64, detacher.buffers));
-                    break;
-                }
-                case FieldKind::I32: {
-                    sf.i32.resize(n);
-                    const auto& src = sc.pool->i32Col(f);
-                    for (std::size_t i = 0; i < n; ++i) sf.i32[i] = src[rows[i]];
-                    if (!sc.writable) sf.origI32 = sf.i32;
-                    JS_SetPropertyStr(ctx, viewObj, sf.name.c_str(), wrapTyped(ctx, sf.i32.data(), sf.i32.size() * sizeof(std::int32_t), JS_TYPED_ARRAY_INT32, detacher.buffers));
-                    break;
-                }
-                case FieldKind::Bool: {
-                    sf.u8.resize(n);
-                    const auto& src = sc.pool->boolCol(f);
-                    for (std::size_t i = 0; i < n; ++i) sf.u8[i] = src[rows[i]];
-                    if (!sc.writable) sf.origU8 = sf.u8;
-                    JS_SetPropertyStr(ctx, viewObj, sf.name.c_str(), wrapTyped(ctx, sf.u8.data(), sf.u8.size(), JS_TYPED_ARRAY_UINT8, detacher.buffers));
-                    break;
-                }
-                case FieldKind::Entity: {
-                    sf.u64.resize(n);
-                    const auto& src = sc.pool->entityCol(f);
-                    for (std::size_t i = 0; i < n; ++i) sf.u64[i] = src[rows[i]];
-                    if (!sc.writable) sf.origU64 = sf.u64;
-                    JS_SetPropertyStr(ctx, viewObj, sf.name.c_str(), wrapTyped(ctx, sf.u64.data(), sf.u64.size() * sizeof(std::uint64_t), JS_TYPED_ARRAY_BIG_UINT64, detacher.buffers));
-                    break;
-                }
-                case FieldKind::String: {
-                    sf.str.resize(n);
-                    const auto& src = sc.pool->strCol(f);
-                    JSValue arr = JS_NewArray(ctx);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        sf.str[i] = src[rows[i]];
-                        JS_SetPropertyUint32(ctx, arr, static_cast<std::uint32_t>(i),
-                                             JS_NewStringLen(ctx, sf.str[i].data(), sf.str[i].size()));
-                    }
-                    sf.origStr = sf.str;
-                    sf.jsArray = JS_DupValue(ctx, arr);
-                    JS_SetPropertyStr(ctx, viewObj, sf.name.c_str(), arr);
-                    break;
-                }
-                }
-            }
+            if (sc.core) sc.core->load(world, entities, sc.fields);
+            else loadPool(*sc.pool, entities, sc.fields);
+            // Built-in components compare rows afterwards, so they keep the originals when writable too.
+            for (auto& sf : sc.fields)
+                JS_SetPropertyStr(ctx, viewObj, sf.name.c_str(), wrapField(ctx, sf, !sc.writable || sc.core, detacher.buffers));
         }
         const std::string sn = shortName(sc.name);
         if (shortCounts[sn] == 1 && sn != sc.name)
@@ -211,7 +232,7 @@ JSValue jsQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     }
     JS_FreeValue(ctx, callRet);
 
-    auto status = validateAndCommitQuery(ctx, step, entities, staged);
+    auto status = validateAndCommitQuery(ctx, *inst, step, entities, staged);
     freeStrArrays();
     JS_FreeValue(ctx, batch);
     return status ? throwError(ctx, *status) : JS_UNDEFINED;

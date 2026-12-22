@@ -96,8 +96,6 @@ Result<ModelAsset> combine(const ModelAsset& left, const ModelAsset& right) {
             return invalid("inputs","combine expects a single mesh at the origin");
         const auto& part = source->meshes[0];
         const auto& src = part.data;
-        if (merged.materials.size()+part.materials.size() > render::maxSlots)
-            return Error{ErrorCode::OutOfRange,"materials","combined mesh exceeds material slot limit"};
         if (!mesh.positions.empty() && (mesh.uvs.empty() != src.uvs.empty() ||
             mesh.normals.empty() != src.normals.empty() || mesh.colors.empty() != src.colors.empty() ||
             mesh.tangents.empty() != src.tangents.empty()))

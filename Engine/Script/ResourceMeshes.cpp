@@ -256,6 +256,33 @@ Status packAttributesShorthand(JSContext* ctx, JSValueConst attrsObj, render::Me
     return status;
 }
 
+// Index ranges drawn with different materials: MeshInstance.materials[slot].
+Status parseSubmeshes(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) {
+    JSValue list = JS_GetPropertyStr(ctx, obj, "submeshes");
+    if (JS_IsUndefined(list)) return {};
+    if (!JS_IsArray(list)) {
+        JS_FreeValue(ctx, list);
+        return Error{ErrorCode::InvalidValue, "mesh.submeshes", "expected array of { first, count, slot }"};
+    }
+    std::int64_t len = 0;
+    JS_GetLength(ctx, list, &len);
+    mesh.submeshes.reserve(static_cast<std::size_t>(len));
+    Status err;
+    for (std::int64_t i = 0; i < len && !err; ++i) {
+        const auto path = "mesh.submeshes[" + std::to_string(i) + "]";
+        JSValue item = JS_GetPropertyUint32(ctx, list, static_cast<std::uint32_t>(i));
+        render::Submesh part{0, 0, 0};
+        if (!JS_IsObject(item)) err = Error{ErrorCode::InvalidValue, path, "expected { first, count, slot }"};
+        if (!err) err = jsOptUint32(ctx, item, "first", part.first, path + ".first");
+        if (!err) err = jsOptUint32(ctx, item, "count", part.count, path + ".count");
+        if (!err) err = jsOptUint32(ctx, item, "slot", part.slot, path + ".slot");
+        JS_FreeValue(ctx, item);
+        mesh.submeshes.push_back(part);
+    }
+    JS_FreeValue(ctx, list);
+    return err;
+}
+
 }  // namespace
 
 JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -320,6 +347,19 @@ JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
         }
         JS_FreeValue(ctx, cProp);
 
+        JSValue tProp = JS_GetPropertyStr(ctx, argv[0], "tangents");
+        if (!JS_IsUndefined(tProp)) {
+            std::vector<float> tan;
+            if (!readFloatBuf(ctx, tProp, tan) || tan.size() != mesh.positions.size() * 4) {
+                JS_FreeValue(ctx, tProp);
+                return throwError(ctx, Error{ErrorCode::InvalidValue, "mesh.tangents", "expected 4*N floats (x, y, z, handedness)"});
+            }
+            mesh.tangents.resize(tan.size() / 4);
+            for (std::size_t i = 0; i < mesh.tangents.size(); ++i)
+                mesh.tangents[i] = {tan[i * 4], tan[i * 4 + 1], tan[i * 4 + 2], tan[i * 4 + 3]};
+        }
+        JS_FreeValue(ctx, tProp);
+
         JSValue attrsProp = JS_GetPropertyStr(ctx, argv[0], "attributes");
         if (!JS_IsUndefined(attrsProp)) {
             auto e = packAttributesShorthand(ctx, attrsProp, mesh);
@@ -330,6 +370,7 @@ JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
         }
     }
 
+    if (auto e = parseSubmeshes(ctx, argv[0], mesh)) return throwError(ctx, *e);
     std::string name;
     if (auto e = jsOptString(ctx, argv[0], "name", name, "mesh.name")) return throwError(ctx, *e);
     auto res = tx->mesh(std::move(mesh), std::move(name));

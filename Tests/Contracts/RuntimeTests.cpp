@@ -169,6 +169,90 @@ defineSystem({
     check(liveUpdates == 3, "live session steps cleanly after replay");
 }
 
+void testProjectLimits(const fs::path& tmp) {
+    const auto dir = tmp / "limits";
+    const auto manifest = [&](const std::string& extra) {
+        writeFile(dir / "project.haniya", R"({"format":2,"id":"44444444444444444444444444444444","name":"L","entry":"dist/main.js")" + extra + "}");
+        return runtime::loadProject(dir);
+    };
+    writeFile(dir / "dist/main.js", "import { defineSystem } from '@haniya/engine'; defineSystem({ name: 't.big', run(ctx) { ctx.createTexture({ width: 1024, height: 1024, format: 'rgba8', pixels: new Uint8Array(4194304) }); } });");
+    const auto plain = ok(manifest(""));
+    check(runtime::scriptBudget(plain.limits).memory >= (std::size_t(1) << 30) && plain.limits.voices >= 128, "generous defaults");
+    check(runtime::resourceLimits(plain.limits, {}).bytes >= (std::size_t(1) << 30), "resources scale with the machine");
+    runtime::DeviceLimits small;
+    small.textureSize = 4096;
+    small.memory = std::uint64_t(2) << 30;
+    const auto chosen = runtime::resourceLimits(plain.limits, small);
+    check(chosen.textureSize == 4096 && chosen.bytes <= (std::size_t(3) << 29), "device decides");
+
+    const auto tuned = ok(manifest(R"(,"tickHz":1000,"window":{"vsync":false,"maxFps":240,"fullscreen":true},
+        "limits":{"scriptMemoryMiB":64,"scriptStackKiB":2048,"scriptLoadMegaOps":7,"scriptStepMegaOps":5,"resourceMemoryMiB":2,"voices":512})"));
+    const auto budget = runtime::scriptBudget(tuned.limits);
+    check(tuned.tickHz == 1000 && !tuned.window.vsync && tuned.window.maxFps == 240 && tuned.window.fullscreen, "window settings");
+    check(budget.memory == (64u << 20) && budget.maxStack == (2u << 20) && budget.loadInterrupts == 700 && budget.interrupts == 500 &&
+          tuned.limits.voices == 512, "project limits reach the runtime");
+    auto session = ok(runtime::Session::open(dir, 1));
+    auto failed = session->step();
+    const auto* err = std::get_if<base::Error>(&failed);
+    check(err && err->message.find("limits.resourceMemoryMiB") != std::string::npos, "the error names the setting");
+
+    for (const char* bad : {R"(,"limits":{"scriptMemory":1})", R"(,"limits":{"voices":0})", R"(,"limits":{"voices":1.5})", R"(,"limits":[])",
+                            R"(,"tickHz":1001)", R"(,"window":{"vsync":"yes"})", R"(,"window":{"maxFps":-1})"})
+        check(std::holds_alternative<base::Error>(manifest(bad)), bad);
+}
+
+// Controllers, touch and window state reach the script the same way live and in a replay.
+void testNewInputReplay(const fs::path& tmp) {
+    const auto dir = tmp / "pad_replay";
+    writeFile(dir / "project.haniya", R"({"format":2,"id":"55555555555555555555555555555555","name":"PadReplay","entry":"dist/main.js"})");
+    writeFile(dir / "dist/main.js", R"(
+import { defineComponent, defineSystem, f32 } from "@haniya/engine";
+const P = defineComponent("p.State", { x: f32(0), t: f32(0) });
+defineSystem({
+  name: "p.step", reads: [P], writes: [P],
+  run(ctx) {
+    if (ctx.tick === 0n) ctx.add(ctx.spawn(), P, {});
+    ctx.setAtmosphere({ exposure: 1 });
+    ctx.setWindow({ mouseLocked: true });
+    ctx.setBus("music", { gain: 0.5 });
+    ctx.query([P], (q) => {
+      for (const pad of ctx.input.gamepads) {
+        const [x] = pad.stick("left");
+        q.State.x[0] += x + (pad.pressed("south") ? 100 : 0) + pad.index * 1000 + pad.name.length;
+        if (pad.pressed("south")) ctx.rumble(pad.index, { high: 1, seconds: 0.1 });
+      }
+      for (const t of ctx.input.touches) q.State.t[0] += t.x * t.pressure + (t.phase === "ended" ? 0.5 : 0) + (ctx.input.mouseLocked ? 7 : 0);
+    });
+  },
+});
+)");
+    runtime::HostCallbacks live;
+    int asked = 0, shaken = 0;
+    live.setAtmosphere = [](const auto&) -> world::Status { return {}; };
+    live.setWindow = [&](const auto&) -> world::Status { ++asked; return {}; };
+    live.rumble = [&](const auto&) -> world::Status { ++shaken; return {}; };
+    auto s = ok(runtime::Session::open(dir, 5, std::move(live)));
+    check(!s->recordStart(1), "record");
+    ok(s->step());
+    script::InputState in;
+    in.gamepads.resize(3);
+    in.gamepads[2] = {true, "Pad;=,\xE5\x90\x8D", {.75f, 0, 0, 0, 0, .3f}, 1, 1, 0};
+    in.touches.push_back({123456789012ull, 1.5f, 2, 0, 0, .25f, script::TouchState::Phase::Began});
+    in.mouseLocked = in.fullscreen = true;
+    for (int i = 0; i < 3; ++i) {
+        s->setInput(in);
+        ok(s->step());
+        in.beginStep();
+        if (i == 0) in.touches[0].phase = script::TouchState::Phase::Ended;
+    }
+    check(in.touches.empty(), "an ended touch is reported once");
+    const auto recording = ok(world::decode(world::encode(ok(s->recordFinish()))));
+    const auto report = ok(s->verifyReplay(recording));
+    check(report.matches() && !report.rebound() && report.compared == 4, "controller and touch replay matches");
+    check(asked == 4 && shaken == 1, "replay does not touch the live window");
+    check(s->drainSoundControls().size() == 4, "sound controls are observable");
+}
+
 void testCanvasScissorCpuPickAndIncremental() {
     render::Resources res;
     world::World w;
@@ -237,6 +321,8 @@ int main(int argc, char** argv) {
         testManifestValidation(tmp);
         testInputFocusLossNoStickyKeys();
         testSessionAndReplayHeadless(tmp);
+        testProjectLimits(tmp);
+        testNewInputReplay(tmp);
         testCanvasScissorCpuPickAndIncremental();
         fs::remove_all(tmp);
         std::cout << "RuntimeTests: all passed\n";

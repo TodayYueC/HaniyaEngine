@@ -49,6 +49,7 @@ JSValue jsAssetHandle(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 }  // namespace
 
 void attachResourceMethods(JSContext* ctx, JSValue obj, Instance&) {
+    attachReleaseMethods(ctx, obj);
     JS_SetPropertyStr(ctx, obj, "createMesh", JS_NewCFunction(ctx, jsCreateMesh, "createMesh", 1));
     JS_SetPropertyStr(ctx, obj, "updateMesh", JS_NewCFunction(ctx, jsUpdateMesh, "updateMesh", 2));
     JS_SetPropertyStr(ctx, obj, "createTexture", JS_NewCFunction(ctx, jsCreateTexture, "createTexture", 1));

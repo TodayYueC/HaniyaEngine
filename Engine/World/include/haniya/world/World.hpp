@@ -51,7 +51,7 @@ inline void hashValue(base::Hasher& h, const Transform& t) noexcept {
 template<class T> concept Hashable = requires(base::Hasher& h, const T& v) { hashValue(h, v); };
 
 struct Limits {
-    std::uint32_t maxEntities = 1u << 24;
+    std::uint32_t maxEntities = 0xfffffffeu;  // Slots are 32-bit; tests lower it.
 };
 
 namespace detail {

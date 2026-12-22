@@ -2,6 +2,7 @@
 // Translates haniya::platform::Event into script::InputState, clearing held state on focus loss.
 #include <haniya/platform/Window.hpp>
 #include <haniya/script/Types.hpp>
+#include <algorithm>
 
 namespace haniya {
 
@@ -16,6 +17,43 @@ inline void syncWindowMetrics(script::InputState& state, const platform::Window&
     state.logicalWidth = window.logicalWidth();
     state.logicalHeight = window.logicalHeight();
     state.dpiScale = window.displayScale();
+    state.mouseLocked = window.mouseLocked();
+    state.fullscreen = window.fullscreen();
+}
+
+inline void applyGamepad(script::InputState& state, const platform::GamepadEvent& e) {
+    if (state.gamepads.size() <= e.slot) state.gamepads.resize(e.slot + 1);
+    auto& pad = state.gamepads[e.slot];
+    pad = {};
+    pad.connected = e.connected;
+    pad.name = e.name;
+}
+inline void applyGamepadButton(script::GamepadState& pad, std::uint32_t button, bool down) {
+    const std::uint32_t bit = 1u << button;
+    if (down && !(pad.down & bit)) pad.pressed |= bit;
+    if (!down && (pad.down & bit)) pad.released |= bit;
+    pad.down = down ? pad.down | bit : pad.down & ~bit;
+}
+inline void applyTouch(script::InputState& state, const platform::TouchEvent& e) {
+    using Phase = script::TouchState::Phase;
+    auto it = std::find_if(state.touches.begin(), state.touches.end(),
+                           [&](const auto& t) { return t.id == e.id && t.phase != Phase::Ended && !t.lifted; });
+    if (it == state.touches.end()) {
+        if (e.phase == platform::TouchPhase::Ended) return;  // Began before the window lost focus.
+        state.touches.push_back({e.id, e.x, e.y, 0, 0, e.pressure, Phase::Began});
+        return;
+    }
+    it->x = e.x;
+    it->y = e.y;
+    it->dx += e.dx;
+    it->dy += e.dy;
+    it->pressure = e.pressure;
+    if (e.phase == platform::TouchPhase::Ended) {
+        if (it->phase == Phase::Began) it->lifted = true;  // Shorter than a step: show both ends in turn.
+        else it->phase = Phase::Ended;
+    } else if (it->phase == Phase::Held) {
+        it->phase = Phase::Moved;
+    }
 }
 
 inline V2InputPoll applyPlatformEvent(script::InputState& state, const platform::Event& event) {
@@ -68,6 +106,14 @@ inline V2InputPoll applyPlatformEvent(script::InputState& state, const platform:
         state.wheelY += w->y;
     } else if (const auto* t = std::get_if<platform::TextEvent>(&event)) {
         state.text += t->utf8;
+    } else if (const auto* gp = std::get_if<platform::GamepadEvent>(&event)) {
+        applyGamepad(state, *gp);
+    } else if (const auto* ga = std::get_if<platform::GamepadAxisEvent>(&event)) {
+        if (ga->slot < state.gamepads.size()) state.gamepads[ga->slot].axes[std::size_t(ga->axis)] = ga->value;
+    } else if (const auto* gb = std::get_if<platform::GamepadButtonEvent>(&event)) {
+        if (gb->slot < state.gamepads.size()) applyGamepadButton(state.gamepads[gb->slot], std::uint32_t(gb->button), gb->down);
+    } else if (const auto* touch = std::get_if<platform::TouchEvent>(&event)) {
+        applyTouch(state, *touch);
     }
     return out;
 }

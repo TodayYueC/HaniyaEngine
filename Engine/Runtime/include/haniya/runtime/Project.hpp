@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,17 @@ struct WindowConfig {
     std::uint32_t width = 1280;
     std::uint32_t height = 720;
     bool resizable = true;
+    bool fullscreen = false;
+    bool vsync = true;
+    float maxFps = 0;  // 0 is unlimited.
+};
+
+// The "limits" object. They only stop runaway programs, so the defaults are far above normal use;
+// an unset value lets the engine choose from the machine it runs on.
+struct ProjectLimits {
+    std::optional<std::uint64_t> scriptMemoryMiB, scriptStackKiB, scriptLoadMegaOps, scriptStepMegaOps;
+    std::optional<std::uint64_t> resourceMemoryMiB;
+    std::uint32_t voices = 256;
 };
 
 struct ProjectManifest {
@@ -30,6 +42,7 @@ struct ProjectManifest {
     std::string source;
     std::uint32_t tickHz = 60;
     WindowConfig window;
+    ProjectLimits limits;
     std::string modulesDir = "dist";
     std::string shadersDir = "Shaders";
     std::string assetsDir = "Assets";

@@ -218,6 +218,9 @@ Adapter describe(const VolkInstanceTable& vki, VkPhysicalDevice pd, std::uint32_
     a.vendor = props.properties.vendorID;
     a.device = props.properties.deviceID;
     a.api = unpack(props.properties.apiVersion);
+    a.maxTextureSize = props.properties.limits.maxImageDimension2D;
+    a.maxCubeSize = props.properties.limits.maxImageDimensionCube;
+    a.maxTextureLayers = props.properties.limits.maxImageArrayLayers;
     a.driver = std::string(driver.driverName) + " " + driver.driverInfo;
     switch (props.properties.deviceType) {
     case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: a.kind = AdapterKind::Discrete; break;

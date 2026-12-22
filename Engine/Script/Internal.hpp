@@ -1,6 +1,8 @@
 #pragma once
+#include <haniya/render/Components.hpp>
 #include <haniya/script/Host.hpp>
 #include <quickjs.h>
+#include <algorithm>
 #include <deque>
 #include <iosfwd>
 #include <map>
@@ -77,8 +79,15 @@ struct SystemEntry {
     JSValue fn = JS_UNDEFINED;
 };
 
+// Usage of one JavaScript heap; see Limits.cpp.
+struct ScriptMemory {
+    std::size_t limit{}, used{};
+    std::size_t refused{};  // Size of the last allocation that did not fit.
+};
+
 struct Instance {
     Host::Impl* host{};
+    ScriptMemory memory;  // Outlives rt.
     JSRuntime* rt{};
     JSContext* ctx{};
     std::vector<Source> sources;
@@ -108,7 +117,7 @@ struct Instance {
     world::Phase activePhase{world::Phase::PreGame};
     std::string activeSystem;
     std::string activeModule;
-    std::size_t stepCommands{};
+    std::size_t stepCommandBytes{};
     std::int64_t nextPendingToken{1};
     std::int64_t pendingBase{1};
     std::vector<world::Pending> pendingSpawns;
@@ -131,11 +140,16 @@ struct Host::Impl {
     std::optional<render::Resources::Transaction> stepTx;
     std::vector<world::Binding> assetBindings;
     std::size_t reloads{};
+    std::uint64_t nextSound{1};  // Survives reloads, so old handles never name a new sound.
     bool observerInstalled{};
+    // What the renderer was last told to use; keeps released resources alive while it does.
+    std::optional<AtmosphereDesc> atmosphere;
+    RenderPipelineDesc pipeline;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     render::Resources::Transaction* ensureStepTx();
     void finishStepTx(bool committed);
+    void sweepResources();
 };
 
 // Handles.cpp + shared JS value helpers
@@ -148,7 +162,16 @@ std::string jsCompName(JSContext* ctx, JSValueConst v);
 Status jsOptFloat(JSContext* ctx, JSValueConst obj, const char* key, float& dst, std::string_view path);
 Status jsOptInt32(JSContext* ctx, JSValueConst obj, const char* key, std::int32_t& dst, std::string_view path);
 Status jsOptUint32(JSContext* ctx, JSValueConst obj, const char* key, std::uint32_t& dst, std::string_view path);
+Status jsOptSize(JSContext* ctx, JSValueConst obj, const char* key, std::size_t& dst, std::string_view path);
 Status jsOptBool(JSContext* ctx, JSValueConst obj, const char* key, bool& dst, std::string_view path);
+template<class T> Status jsOptional(JSContext* ctx, JSValueConst obj, const char* key, std::optional<T>& dst, std::string_view path,
+                                    Status (*read)(JSContext*, JSValueConst, const char*, T&, std::string_view)) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    const bool present = !JS_IsUndefined(v);
+    JS_FreeValue(ctx, v);
+    if (!present) return {};
+    return read(ctx, obj, key, dst.emplace(), path);
+}
 Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::string& dst, std::string_view path,
                    bool* present = nullptr);
 Status jsOptFloatArray(JSContext* ctx, JSValueConst obj, const char* key, float* dst, std::size_t count, std::string_view path);
@@ -181,6 +204,13 @@ Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackP
 std::string callerLocation(JSContext* ctx);
 JSValue throwError(JSContext* ctx, const Error& err);
 
+// Limits.cpp
+Status createRuntime(Instance& inst, const Budget& budget);
+std::string memoryMessage(const Instance& inst);
+std::string executionMessage(const Instance& inst);
+std::string stackMessage(const Instance& inst);
+bool chargeCommand(JSContext* ctx, Instance& inst, std::size_t extra = 0);
+
 // Content.cpp
 void registerContentExports(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 void attachContentModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
@@ -193,12 +223,16 @@ void releaseUnusedAssets(render::Resources& res, const std::map<std::string, Upl
 void registerCoreExports(JSContext* ctx, JSModuleDef* mod);
 void attachCoreModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v, const world::Transform& base = {});
-std::optional<Status> tryAddCoreComponent(JSContext* ctx, world::Commands& cmds, world::Target tgt,
+std::optional<Status> tryAddCoreComponent(JSContext* ctx, Instance& inst, world::Commands& cmds, world::Target tgt,
                                           std::string_view name, JSValueConst data);
 std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, EntityHandle handle,
                                           std::string_view name, JSValueConst data);
 bool tryRemoveCoreComponent(world::Commands& cmds, world::Target tgt, std::string_view name);
 void attachHostCalls(JSContext* ctx, JSValue obj);
+void attachInput(JSContext* ctx, JSValue obj, Instance& inst);
+void attachSound(JSContext* ctx, JSValue obj);
+void attachComponentAccess(JSContext* ctx, JSValue obj);
+void attachReleaseMethods(JSContext* ctx, JSValue obj);
 JSValue buildStepContext(JSContext* ctx, Instance& inst);
 Result<FieldValue> jsToFieldValue(JSContext* ctx, JSValueConst val, FieldKind kind, std::uint64_t worldId, std::string_view path);
 
@@ -213,7 +247,24 @@ struct StagedField {
     std::vector<std::uint64_t> u64, origU64;
     std::vector<std::string> str, origStr;
     JSValue jsArray = JS_UNDEFINED;
+    bool unsignedInts{};  // i32 storage seen as Uint32Array.
 };
+void resizeField(StagedField& f, std::size_t rows);
+bool fieldChanged(const StagedField& f, std::size_t row);
+
+// CoreColumns.cpp: built-in render components as columns and plain objects.
+class CoreColumns {
+public:
+    virtual ~CoreColumns() = default;
+    virtual void load(const world::World& world, const std::vector<EntityHandle>& entities, std::vector<StagedField>& fields) = 0;
+    virtual Status prepare(const Instance& inst, const world::World& world, const std::vector<EntityHandle>& entities,
+                           const std::vector<StagedField>& fields) = 0;
+    virtual Status commit(world::StepContext& step) = 0;
+};
+std::unique_ptr<CoreColumns> makeCoreColumns(std::string_view component);
+std::optional<JSValue> coreSnapshot(JSContext* ctx, const world::World& world, EntityHandle h, std::string_view name);
+// Handles that differ from old must name resources that exist and were not released.
+Status checkInstanceHandles(const Instance& inst, const render::MeshInstance& next, const render::MeshInstance* old);
 
 struct StagedTransform {
     std::vector<float> pos, origPos;
@@ -227,12 +278,13 @@ struct StagedComponent {
     bool writable{};
     bool isTransform{};
     TypedPool* pool{};
+    std::unique_ptr<CoreColumns> core;
     std::vector<StagedField> fields;
     StagedTransform transform;
 };
 
 JSValue jsQuery(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
-Status validateAndCommitQuery(JSContext* ctx, world::StepContext& step, const std::vector<EntityHandle>& entities,
+Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext& step, const std::vector<EntityHandle>& entities,
                               std::vector<StagedComponent>& staged);
 
 // Resources.cpp, ResourceMeshes.cpp, ResourceBuffers.cpp, MaterialParse.cpp, ShaderParse.cpp, PipelineParse.cpp & ExtBindings.cpp
@@ -263,7 +315,10 @@ void attachResourceMethods(JSContext* ctx, JSValue obj, Instance& inst);
 void registerExtExports(JSContext* ctx, JSModuleDef* mod);
 void attachExtModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 
-// Schema.cpp & PipelineDts.cpp
+// Schema.cpp, ContextDts.cpp & PipelineDts.cpp
+void emitComponentDts(std::ostream& out);
+void emitContextDts(std::ostream& out);
+void emitStepContextDts(std::ostream& out);
 void emitPipelineDts(std::ostream& out);
 std::string buildBuiltinDts(const content::Registry& registry);
 std::string buildDtsFor(const content::Registry& registry, const Services& services);

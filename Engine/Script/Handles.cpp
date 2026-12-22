@@ -115,6 +115,17 @@ Status jsOptUint32(JSContext* ctx, JSValueConst obj, const char* key, std::uint3
     return {};
 }
 
+Status jsOptSize(JSContext* ctx, JSValueConst obj, const char* key, std::size_t& dst, std::string_view path) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
+    double d = 0;
+    const bool ok = jsReadNumber(ctx, v, d) && std::floor(d) == d && d >= 0.0 && d <= 9007199254740991.0;
+    JS_FreeValue(ctx, v);
+    if (!ok) return Error{ErrorCode::InvalidValue, std::string(path), "expected non-negative integer"};
+    dst = static_cast<std::size_t>(d);
+    return {};
+}
+
 Status jsOptBool(JSContext* ctx, JSValueConst obj, const char* key, bool& dst, std::string_view path) {
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
     if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }

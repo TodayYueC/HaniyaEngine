@@ -66,8 +66,8 @@ void meshes() {
     m = quad();
     m.submeshes = {{0, 3, 0}, {3, 6, 1}};
     expect(m, "mesh.submeshes[1]", "outside the indices");
-    m.submeshes = {{0, 3, 9}};
-    expect(m, "mesh.submeshes[0]", "material slot");
+    m.submeshes = {{0, 3, 900}};
+    CHECK(!validate(m));  // Any number of material slots.
     expect(MeshData{}, "mesh.positions", "no vertices");
 
     m = quad();

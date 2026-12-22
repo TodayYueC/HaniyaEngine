@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -81,12 +82,35 @@ struct Source {
     std::string text;
 };
 
+// Runaway guards, all adjustable under "limits" in project.haniya.
 struct Budget {
-    std::size_t memory = 32u << 20;      // Bytes per QuickJS runtime.
-    std::uint32_t interrupts = 50'000;   // Interrupt handler checks per call.
-    std::size_t commands = 20'000;       // Structural commands per system step.
-    std::size_t log = 64u << 10;         // Max captured console bytes.
-    std::size_t maxStack = 256u << 10;   // JS call stack cap (safely under 1 MiB MSVC native stack).
+    static constexpr std::uint64_t checksPerMegaOp = 100;  // One check per 10,000 loop iterations or calls.
+
+    std::size_t memory = std::size_t(2) << 30;  // limits.scriptMemoryMiB
+    std::size_t maxStack = 32 << 20;           // limits.scriptStackKiB
+    std::uint32_t loadInterrupts = 2'000'000;   // limits.scriptLoadMegaOps: evaluating all modules.
+    std::uint32_t interrupts = 200'000;         // limits.scriptStepMegaOps: one system run.
+    std::size_t log = 1u << 20;                 // Captured console bytes.
+};
+
+// Axis order: left x, left y, right x, right y, left trigger, right trigger. Buttons are bits in
+// platform::GamepadButton order.
+struct GamepadState {
+    static constexpr std::size_t axisCount = 6;
+    bool connected = false;
+    std::string name;
+    std::array<float, axisCount> axes{};
+    std::uint32_t down{}, pressed{}, released{};
+    bool operator==(const GamepadState&) const = default;
+};
+
+struct TouchState {
+    enum class Phase : std::uint8_t { Began, Moved, Held, Ended };
+    std::uint64_t id{};
+    float x{}, y{}, dx{}, dy{}, pressure = 1;
+    Phase phase = Phase::Began;
+    bool lifted = false;  // Ended within the step it began; reported as Ended in the next one.
+    bool operator==(const TouchState&) const = default;
 };
 
 struct InputState {
@@ -106,6 +130,9 @@ struct InputState {
     float dpiScale{1.0f};
     bool focused{true};
     std::string text;
+    bool mouseLocked{false}, fullscreen{false};
+    std::vector<GamepadState> gamepads;  // By slot; an empty slot is not connected.
+    std::vector<TouchState> touches;
 
     void beginStep() noexcept {
         keysPressed.fill(0);
@@ -114,6 +141,12 @@ struct InputState {
         mouseReleased.fill(0);
         mouseDx = mouseDy = wheelX = wheelY = 0;
         text.clear();
+        for (auto& pad : gamepads) pad.pressed = pad.released = 0;
+        std::erase_if(touches, [](const TouchState& t) { return t.phase == TouchState::Phase::Ended; });
+        for (auto& t : touches) {
+            t.dx = t.dy = 0;
+            t.phase = t.lifted ? TouchState::Phase::Ended : TouchState::Phase::Held;
+        }
     }
 
     void clearOnFocusLost() noexcept {
@@ -125,6 +158,11 @@ struct InputState {
         mouseReleased.fill(0);
         mouseDx = mouseDy = wheelX = wheelY = 0;
         text.clear();
+        for (auto& pad : gamepads) {
+            pad.axes.fill(0);
+            pad.down = pad.pressed = pad.released = 0;
+        }
+        touches.clear();
         focused = false;
     }
 };
@@ -156,11 +194,36 @@ struct LabelDesc {
     bool pickable = true;
 };
 
+// Seconds for every time; the runtime hands these to the audio system.
 struct SoundPlay {
-    std::string cue;
-    EntityHandle source{};
-    float gain = 1.0f;
-    float pan = 0.0f;
+    std::uint64_t id{};
+    std::string cue, bus;
+    float gain = 1, pan = 0, rate = 1, fadeIn = 0, startAt = 0;
+    std::int32_t priority = 0;
+    bool loop = false;
+};
+struct SoundControl {
+    enum class Kind : std::uint8_t { Stop, Pause, Resume, Set, Bus };
+    Kind kind = Kind::Stop;
+    std::uint64_t id{};
+    std::string bus;
+    std::optional<float> gain, pan, rate;
+    std::optional<bool> loop, paused;
+    float fade = 0;
+};
+
+// What a script asks of the window; unset values stay as they are.
+struct WindowRequest {
+    std::optional<bool> mouseLocked, fullscreen, vsync;
+    std::optional<std::string> cursor;  // platform::cursorNamed
+    std::optional<float> maxFps;
+    std::optional<std::string> title;
+    std::optional<std::uint32_t> width, height;
+};
+struct RumbleRequest {
+    std::uint32_t gamepad{};
+    float low{}, high{}, leftTrigger{}, rightTrigger{};
+    float seconds{};
 };
 
 enum class NativeDType : std::uint8_t { F32 = 0, F64 = 1, I32 = 2, U32 = 3, U8 = 4, U64 = 5 };
@@ -220,6 +283,9 @@ struct Services {
     std::function<Result<TextMetrics>(std::string_view text, const TextStyle& style)> measureText;
     std::function<Status(world::StepContext& ctx, world::Target target, const LabelDesc& desc)> setLabel;
     std::function<Status(const SoundPlay& sound)> playSound;
+    std::function<Status(const SoundControl& control)> controlSound;
+    std::function<Status(const WindowRequest& request)> setWindow;
+    std::function<Status(const RumbleRequest& request)> rumble;
     std::function<Status(const ShaderCompileRequest& req)> compileShader;
     std::function<Status(const std::optional<AtmosphereDesc>& desc)> setAtmosphere;
     std::function<Status(const RenderPipelineDesc& desc)> setRenderPipeline;

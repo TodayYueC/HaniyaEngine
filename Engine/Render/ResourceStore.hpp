@@ -1,0 +1,360 @@
+#pragma once
+// Private storage shared by Resources.cpp and ResourceTransaction.cpp.
+#include <haniya/render/Resources.hpp>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <type_traits>
+#include <utility>
+
+namespace haniya::render {
+namespace detail {
+inline std::uint64_t nextRevision() {
+    static std::atomic<std::uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
+inline Bounds rangeBounds(const MeshData& mesh, std::uint32_t first, std::uint32_t count) {
+    Bounds b{};
+    b.low = b.high = vertexPosition(mesh, mesh.indices[first]);
+    for (std::size_t i = first + 1; i < std::size_t(first) + count; ++i) {
+        const auto p = vertexPosition(mesh, mesh.indices[i]);
+        b.low = {std::min(b.low.x, p.x), std::min(b.low.y, p.y), std::min(b.low.z, p.z)};
+        b.high = {std::max(b.high.x, p.x), std::max(b.high.y, p.y), std::max(b.high.z, p.z)};
+    }
+    return b;
+}
+
+inline void mergeRange(std::vector<ByteRange>& ranges, ByteRange added) {
+    if (added.size == 0) return;
+    ranges.push_back(added);
+    std::sort(ranges.begin(), ranges.end(), [](const ByteRange& a, const ByteRange& b) {
+        return a.offset != b.offset ? a.offset < b.offset : a.size < b.size;
+    });
+    std::vector<ByteRange> merged;
+    merged.reserve(ranges.size());
+    for (const auto& r : ranges) {
+        if (!merged.empty() && r.offset <= merged.back().offset + merged.back().size) {
+            const auto end = std::max(merged.back().offset + merged.back().size, r.offset + r.size);
+            merged.back().size = end - merged.back().offset;
+        } else {
+            merged.push_back(r);
+        }
+    }
+    ranges = std::move(merged);
+}
+
+inline void mergeVertexPatch(std::vector<VertexPatch>& patches, std::uint32_t stream, ByteRange added) {
+    if (added.size == 0) return;
+    std::vector<ByteRange> perStream;
+    for (const auto& p : patches)
+        if (p.stream == stream) perStream.push_back(p.range);
+    mergeRange(perStream, added);
+    std::erase_if(patches, [&](const VertexPatch& p) { return p.stream == stream; });
+    for (const auto& r : perStream) patches.push_back({stream, r});
+}
+
+struct MeshVersion final : MeshData {
+    std::vector<Bounds> ranges;
+    std::vector<MeshDelta> deltas;
+    explicit MeshVersion(MeshData mesh) : MeshData(std::move(mesh)) { recomputeBounds(); }
+    void recomputeBounds() {
+        ranges.clear();
+        ranges.reserve(std::max<std::size_t>(1, submeshes.size()));
+        if (submeshes.empty())
+            ranges.push_back(rangeBounds(*this, 0, std::uint32_t(indices.size())));
+        for (const auto& part : submeshes)
+            ranges.push_back(rangeBounds(*this, part.first, part.count));
+    }
+};
+
+struct BufferVersion final : BufferData {
+    std::vector<BufferDelta> deltas;
+    explicit BufferVersion(BufferData buffer) : BufferData(std::move(buffer)) {}
+};
+
+constexpr std::size_t maxDeltaHistory = 8;
+
+enum Kind {
+    MeshKind, TextureKind, MaterialKind, BufferKind,
+    ReplaceMeshKind, ReplaceTextureKind, ReplaceMaterialKind, ReplaceBufferKind,
+    ReleaseMeshKind, ReleaseTextureKind, ReleaseMaterialKind, ReleaseBufferKind
+};
+enum class State { Free, Pending, Live };
+
+template<class T>
+struct StoredOf { using type = T; };
+template<> struct StoredOf<MeshData> { using type = MeshVersion; };
+template<> struct StoredOf<BufferData> { using type = BufferVersion; };
+
+template<class T>
+struct Store {
+    struct Slot {
+        using Stored = typename StoredOf<T>::type;
+        std::uint32_t generation = 1;
+        State state = State::Free;
+        bool releasing{};  // The owner let go; freed once nothing refers to it.
+        bool marked{};     // Found in use by the current sweep.
+        std::uint64_t transaction{}, version{};
+        std::size_t bytes{}, nextBytes{};
+        std::string name;
+        std::shared_ptr<const Stored> data;
+        std::shared_ptr<Stored> next;  // Mutable while staged inside one transaction, frozen at commit.
+        std::uint64_t nextTransaction{};
+        std::uint64_t patchFromVersion{};
+        std::vector<VertexPatch> stagedVertexPatches;
+        std::vector<ByteRange> stagedIndexPatches;
+        std::vector<ByteRange> stagedBufferPatches;
+    };
+    std::vector<Slot> slots;
+    std::vector<std::uint32_t> free;
+    std::size_t live{};
+    std::vector<std::uint32_t> releasing;
+
+    template<class H>
+    const Slot* find(H h) const {
+        if (!h || h.slot >= slots.size()) return nullptr;
+        const auto& s = slots[h.slot];
+        return s.generation == h.generation && s.state != State::Free ? &s : nullptr;
+    }
+    std::uint32_t reserve() {
+        if (!free.empty()) {
+            const auto slot = free.back();
+            free.pop_back();
+            return slot;
+        }
+        slots.emplace_back();
+        return std::uint32_t(slots.size() - 1);
+    }
+    void clearStaged(Slot& s) {
+        s.next.reset();
+        s.nextBytes = 0;
+        s.nextTransaction = 0;
+        s.patchFromVersion = 0;
+        s.stagedVertexPatches.clear();
+        s.stagedIndexPatches.clear();
+        s.stagedBufferPatches.clear();
+    }
+    void drop(std::uint32_t slot) {
+        auto& s = slots[slot];
+        if (s.state == State::Live) --live;
+        s.state = State::Free;
+        s.releasing = s.marked = false;
+        s.data.reset();
+        clearStaged(s);
+        s.name.clear();
+        s.bytes = 0;
+        // A retired generation is never reused, so stale handles can never resolve again.
+        if (++s.generation != 0) free.push_back(slot);
+    }
+};
+
+template<class H, class T>
+Status checkHandle(const Store<T>& store, H h, const char* kind) {
+    if (!h) return Error{ErrorCode::InvalidId, kind, std::string("null ") + kind + " handle"};
+    const auto* s = store.find(h);
+    if (!s) return Error{ErrorCode::StaleHandle, kind, std::string(kind) + " was released or never committed"};
+    if (s->state != State::Live) return Error{ErrorCode::StaleHandle, kind, std::string(kind) + " is not committed yet"};
+    return {};
+}
+
+inline std::string sizeText(std::size_t bytes) {
+    if (bytes < (std::size_t(1) << 20)) return std::to_string(bytes) + " bytes";
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.1f MiB", double(bytes) / double(1 << 20));
+    return text;
+}
+
+inline bool materialUsesTexture(const MaterialData& m, TextureHandle h) {
+    if (m.baseTexture == h || m.normalTexture == h || m.metallicRoughnessTexture == h ||
+        m.occlusionTexture == h || m.emissiveTexture == h)
+        return true;
+    for (const auto& [k, tb] : m.textures) {
+        (void)k;
+        if (tb.texture == h) return true;
+    }
+    return false;
+}
+
+inline bool materialUsesBuffer(const MaterialData& m, BufferHandle h) {
+    for (const auto& [k, bh] : m.buffers) {
+        (void)k;
+        if (bh == h) return true;
+    }
+    return false;
+}
+}  // namespace detail
+using namespace detail;
+
+struct Resources::Impl {
+    const std::uint64_t id = nextRevision();
+    std::uint64_t revision = id;
+    Limits limits;
+    Store<MeshData> meshes;
+    Store<TextureData> textures;
+    Store<MaterialData> materials;
+    Store<BufferData> buffers;
+    std::size_t bytes{}, pending{};
+    std::uint64_t transactions{}, versions{};
+
+    Status usable(TextureHandle h, std::uint64_t transaction, const char* path) const {
+        if (!h) return {};
+        const auto* s = textures.find(h);
+        if (!s || s->releasing || (s->state == State::Pending && s->transaction != transaction))
+            return Error{ErrorCode::StaleHandle, path, "texture was released or is not committed"};
+        return {};
+    }
+    Status usable(BufferHandle h, std::uint64_t transaction, const char* path) const {
+        if (!h) return {};
+        const auto* s = buffers.find(h);
+        if (!s || s->releasing || (s->state == State::Pending && s->transaction != transaction))
+            return Error{ErrorCode::StaleHandle, path, "buffer was released or is not committed"};
+        return {};
+    }
+    Status checkMaterialRefs(const MaterialData& data, std::uint64_t transaction) const {
+        if (auto e = usable(data.baseTexture, transaction, "material.base_texture")) return e;
+        if (auto e = usable(data.normalTexture, transaction, "material.normal_texture")) return e;
+        if (auto e = usable(data.metallicRoughnessTexture, transaction, "material.metallic_roughness_texture")) return e;
+        if (auto e = usable(data.occlusionTexture, transaction, "material.occlusion_texture")) return e;
+        if (auto e = usable(data.emissiveTexture, transaction, "material.emissive_texture")) return e;
+        for (const auto& [k, tb] : data.textures)
+            if (auto e = usable(tb.texture, transaction, ("material.textures." + k).c_str())) return e;
+        for (const auto& [k, bh] : data.buffers)
+            if (auto e = usable(bh, transaction, ("material.buffers." + k).c_str())) return e;
+        return {};
+    }
+    Status memory(std::size_t size, const char* kind) const {
+        if (size <= limits.bytes - std::min(limits.bytes, bytes)) return {};
+        return Error{ErrorCode::Exhausted, kind,
+                     "resource memory budget exceeded: limit " + sizeText(limits.bytes) + ", in use " + sizeText(bytes) +
+                         ", this " + kind + " needs " + sizeText(size) +
+                         "; release unused resources or raise limits.resourceMemoryMiB in project.haniya"};
+    }
+    Status fits(const TextureData& t) const {
+        const auto side = t.dimension == TextureDimension::Cube ? limits.cubeSize : limits.textureSize;
+        if (t.width > side || t.height > side)
+            return Error{ErrorCode::OutOfRange, "texture.size",
+                         std::to_string(t.width) + "x" + std::to_string(t.height) + " exceeds the " + std::to_string(side) +
+                             " pixels per side this graphics device supports"};
+        if (t.dimension == TextureDimension::Tex2DArray && t.layers > limits.textureLayers)
+            return Error{ErrorCode::OutOfRange, "texture.layers",
+                         std::to_string(t.layers) + " exceeds the " + std::to_string(limits.textureLayers) +
+                             " array layers this graphics device supports"};
+        return {};
+    }
+    template<class T>
+    Status room(const Store<T>& store, std::size_t size, const char* kind) const {
+        if (store.slots.size() - store.free.size() >= limits.resources)
+            return Error{ErrorCode::Exhausted, kind, std::string("too many ") + kind + " resources"};
+        if (auto error = memory(size, kind)) return error;
+        return {};
+    }
+    template<class T>
+    std::uint32_t add(Store<T>& store, T data, std::string name, std::size_t size, std::uint64_t transaction,
+                      bool globalVersion) {
+        const auto slot = store.reserve();
+        auto& s = store.slots[slot];
+        s.state = State::Pending;
+        s.transaction = transaction;
+        s.bytes = size;
+        s.name = std::move(name);
+        s.data = std::make_shared<const typename Store<T>::Slot::Stored>(std::move(data));
+        s.version = globalVersion ? ++versions : 1;
+        bytes += size;
+        ++pending;
+        return slot;
+    }
+    template<class T>
+    void finish(Store<T>& store, std::uint32_t slot, bool keep) {
+        auto& s = store.slots[slot];
+        --pending;
+        if (keep) {
+            s.state = State::Live;
+            ++store.live;
+        } else {
+            bytes -= s.bytes;
+            store.drop(slot);
+        }
+    }
+    template<class T>
+    void finishReplace(Store<T>& store, std::uint32_t slot, bool keep, std::uint64_t transaction, bool globalVersion) {
+        auto& s = store.slots[slot];
+        if (!s.next || s.nextTransaction != transaction) return;
+        if (keep) {
+            bytes -= s.bytes;
+            s.bytes = s.nextBytes;
+            const auto nextVer = globalVersion ? ++versions : (s.version + 1);
+            if constexpr (std::is_same_v<T, MeshData>) {
+                s.next->recomputeBounds();
+                if (s.patchFromVersion != 0 && s.data) {
+                    s.next->deltas = s.data->deltas;
+                    s.next->deltas.push_back({s.patchFromVersion, nextVer,
+                                              std::move(s.stagedVertexPatches), std::move(s.stagedIndexPatches)});
+                    if (s.next->deltas.size() > maxDeltaHistory)
+                        s.next->deltas.erase(s.next->deltas.begin());
+                }
+            } else if constexpr (std::is_same_v<T, BufferData>) {
+                if (s.patchFromVersion != 0 && s.data) {
+                    s.next->deltas = s.data->deltas;
+                    s.next->deltas.push_back({s.patchFromVersion, nextVer, std::move(s.stagedBufferPatches)});
+                    if (s.next->deltas.size() > maxDeltaHistory)
+                        s.next->deltas.erase(s.next->deltas.begin());
+                }
+            }
+            s.data = std::move(s.next);
+            s.version = nextVer;
+        } else {
+            bytes -= s.nextBytes;
+        }
+        store.clearStaged(s);
+    }
+    // Marked while the transaction is open so a second release or a new use is refused.
+    template<class T, class H>
+    Status stageRelease(Store<T>& store, H h, std::uint64_t transaction, const char* kind) {
+        const auto* found = store.find(h);
+        if (!found || found->releasing || (found->state == State::Pending && found->transaction != transaction))
+            return Error{ErrorCode::StaleHandle, kind, std::string(kind) + " was already released or never committed"};
+        store.slots[h.slot].releasing = true;
+        return {};
+    }
+    template<class T>
+    void finishRelease(Store<T>& store, std::uint32_t slot, bool keep) {
+        auto& s = store.slots[slot];
+        if (keep) store.releasing.push_back(slot);
+        else s.releasing = false;
+    }
+    template<class T>
+    std::size_t sweep(Store<T>& store) {
+        std::size_t freed = 0;
+        std::erase_if(store.releasing, [&](std::uint32_t slot) {
+            auto& s = store.slots[slot];
+            if (!s.releasing) return true;  // Freed directly by its engine-side owner meanwhile.
+            if (std::exchange(s.marked, false)) return false;
+            bytes -= s.bytes + s.nextBytes;
+            store.drop(slot);
+            ++freed;
+            return true;
+        });
+        return freed;
+    }
+    void finish(int kind, std::uint32_t slot, bool keep, std::uint64_t transaction) {
+        switch (kind) {
+        case ReplaceMeshKind: finishReplace(meshes, slot, keep, transaction, true); break;
+        case ReplaceTextureKind: finishReplace(textures, slot, keep, transaction, false); break;
+        case ReplaceMaterialKind: finishReplace(materials, slot, keep, transaction, false); break;
+        case ReplaceBufferKind: finishReplace(buffers, slot, keep, transaction, false); break;
+        case ReleaseMeshKind: finishRelease(meshes, slot, keep); break;
+        case ReleaseTextureKind: finishRelease(textures, slot, keep); break;
+        case ReleaseMaterialKind: finishRelease(materials, slot, keep); break;
+        case ReleaseBufferKind: finishRelease(buffers, slot, keep); break;
+        case MeshKind: finish(meshes, slot, keep); break;
+        case TextureKind: finish(textures, slot, keep); break;
+        case MaterialKind: finish(materials, slot, keep); break;
+        case BufferKind: finish(buffers, slot, keep); break;
+        }
+    }
+};
+
+}

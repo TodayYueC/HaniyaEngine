@@ -1,6 +1,8 @@
 #include <haniya/runtime/Project.hpp>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace haniya::runtime {
@@ -26,6 +28,32 @@ Result<std::string> requireRelPath(const Json& obj, const char* key, const std::
     if (!isCleanRelativePath(val))
         return Error{ErrorCode::OutsideRoot, key, "path must be a clean root-relative POSIX path"};
     return val;
+}
+
+std::optional<Error> readLimits(const Json& doc, ProjectLimits& out) {
+    if (!doc.contains("limits")) return std::nullopt;
+    const auto& limits = doc.at("limits");
+    if (!limits.is_object()) return Error{ErrorCode::InvalidValue, "limits", "expected an object"};
+    std::optional<std::uint64_t> voices;
+    // The most each value can hold once converted to bytes or 32-bit check counts.
+    struct Field { const char* name; std::optional<std::uint64_t>* value; std::uint64_t most; };
+    const Field fields[] = {
+        {"scriptMemoryMiB", &out.scriptMemoryMiB, 1ull << 40}, {"scriptStackKiB", &out.scriptStackKiB, 1ull << 40},
+        {"scriptLoadMegaOps", &out.scriptLoadMegaOps, UINT32_MAX / 100}, {"scriptStepMegaOps", &out.scriptStepMegaOps, UINT32_MAX / 100},
+        {"resourceMemoryMiB", &out.resourceMemoryMiB, 1ull << 40}, {"voices", &voices, UINT32_MAX}};
+    for (const auto& [key, value] : limits.items()) {
+        const auto* field = std::find_if(std::begin(fields), std::end(fields), [&](const Field& f) { return key == f.name; });
+        if (field == std::end(fields)) {
+            std::string known;
+            for (const auto& f : fields) (known += known.empty() ? "" : ", ") += f.name;
+            return Error{ErrorCode::InvalidValue, "limits." + key, "unknown limit; use " + known};
+        }
+        if (!value.is_number_unsigned() || value.get<std::uint64_t>() < 1 || value.get<std::uint64_t>() > field->most)
+            return Error{ErrorCode::OutOfRange, "limits." + key, "expected a whole number from 1 to " + std::to_string(field->most)};
+        *field->value = value.get<std::uint64_t>();
+    }
+    if (voices) out.voices = std::uint32_t(*voices);
+    return std::nullopt;
 }
 }  // namespace
 
@@ -123,8 +151,8 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
         m.source = std::get<std::string>(srcRes);
     }
     if (doc.contains("tickHz")) {
-        if (!doc.at("tickHz").is_number_integer() || doc.at("tickHz").get<int>() <= 0 || doc.at("tickHz").get<int>() > 240)
-            return Error{ErrorCode::OutOfRange, "tickHz", "tickHz must be in 1..240"};
+        if (!doc.at("tickHz").is_number_integer() || doc.at("tickHz").get<int>() <= 0 || doc.at("tickHz").get<int>() > 1000)
+            return Error{ErrorCode::OutOfRange, "tickHz", "tickHz must be in 1..1000"};
         m.tickHz = static_cast<std::uint32_t>(doc.at("tickHz").get<int>());
     }
     m.window.title = m.name;
@@ -164,7 +192,19 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
                 return Error{ErrorCode::InvalidValue, "window.resizable", "resizable must be a boolean"};
             m.window.resizable = w.at("resizable").get<bool>();
         }
+        for (const auto& [key, dst] : {std::pair{"fullscreen", &m.window.fullscreen}, std::pair{"vsync", &m.window.vsync}}) {
+            if (!w.contains(key)) continue;
+            if (!w.at(key).is_boolean())
+                return Error{ErrorCode::InvalidValue, std::string("window.") + key, "expected true or false"};
+            *dst = w.at(key).get<bool>();
+        }
+        if (w.contains("maxFps")) {
+            if (!w.at("maxFps").is_number() || !(w.at("maxFps").get<float>() >= 0))
+                return Error{ErrorCode::InvalidValue, "window.maxFps", "expected 0 (no limit) or a frame rate"};
+            m.window.maxFps = w.at("maxFps").get<float>();
+        }
     }
+    if (auto err = readLimits(doc, m.limits)) return *err;
     auto readMap = [&](const char* key, std::map<std::string, std::string>& dst) -> std::optional<Error> {
         if (!doc.contains(key)) return std::nullopt;
         if (!doc.at(key).is_object()) return Error{ErrorCode::InvalidValue, key, "expected object map"};

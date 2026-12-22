@@ -1,5 +1,4 @@
 #include "Internal.hpp"
-#include <cmath>
 
 namespace haniya::script {
 namespace {
@@ -82,37 +81,11 @@ JSValue jsSetLabel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_UNDEFINED;
 }
 
-JSValue jsPlaySound(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx)
-        return throwError(ctx, Error{ErrorCode::Locked, "playSound", "outside step"});
-    if (!inst->host->services.playSound)
-        return throwError(ctx, Error{ErrorCode::Unsupported, "playSound", "audio service is not enabled"});
-    if (argc < 1 || !JS_IsString(argv[0]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "playSound", "expected sound cue string"});
-    SoundPlay play{};
-    play.cue = jsReadString(ctx, argv[0]);
-    if (argc > 1 && !JS_IsUndefined(argv[1])) {
-        if (!JS_IsObject(argv[1]))
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "playSound.opts", "expected options object"});
-        if (auto e = jsOptFloat(ctx, argv[1], "gain", play.gain, "playSound.gain"))
-            return throwError(ctx, *e);
-        if (auto e = jsOptFloat(ctx, argv[1], "pan", play.pan, "playSound.pan"))
-            return throwError(ctx, *e);
-    }
-    if (!std::isfinite(play.gain) || play.gain < 0.0f || play.gain > 1.0f ||
-        !std::isfinite(play.pan) || play.pan < -1.0f || play.pan > 1.0f)
-        return throwError(ctx, Error{ErrorCode::OutOfRange, "playSound", "gain must be in [0,1] and pan in [-1,1]"});
-    if (auto err = inst->host->services.playSound(play)) return throwError(ctx, *err);
-    return JS_UNDEFINED;
-}
-
 }  // namespace
 
 void attachHostCalls(JSContext* ctx, JSValue obj) {
     JS_SetPropertyStr(ctx, obj, "measureText", JS_NewCFunction(ctx, jsMeasureText, "measureText", 2));
     JS_SetPropertyStr(ctx, obj, "setLabel", JS_NewCFunction(ctx, jsSetLabel, "setLabel", 2));
-    JS_SetPropertyStr(ctx, obj, "playSound", JS_NewCFunction(ctx, jsPlaySound, "playSound", 2));
 }
 
 }  // namespace haniya::script

@@ -426,7 +426,7 @@ content::Value buildMeshValueFromLua(lua_State* L, int tableIndex) {
             onlyKeys(L, item, where, {"first", "count", "slot"});
             const double first = numberOpt(L, item, "first", 1, where), countVal = numberOpt(L, item, "count", 0, where),
                          slot = numberOpt(L, item, "slot", 1, where);
-            if (first < 1 || countVal <= 0 || slot < 1 || slot > double(render::maxSlots) ||
+            if (first < 1 || countVal <= 0 || slot < 1 || slot > double(maxSlots) ||
                 first != std::floor(first) || countVal != std::floor(countVal) || slot != std::floor(slot))
                 throw Failure(where + ": invalid submesh");
             m.submeshes.push_back({std::uint32_t(first) - 1, std::uint32_t(countVal), std::uint32_t(slot) - 1});

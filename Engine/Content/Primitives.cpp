@@ -174,9 +174,11 @@ Result<Value> rawMesh(const Request& r) {
     std::uint32_t maxSlot = 0;
     if (!submeshes.empty()) {
         if (submeshes.size() % 3 != 0) return invalid("submeshes", "expected triples of first, count, slot");
+        // Slots get a placeholder material each; more slots than triangles can never be drawn.
+        const double slotLimit = double(std::max<std::size_t>(8, indices.size() / 3));
         for (std::size_t i = 0; i < submeshes.size(); i += 3) {
             const double f = submeshes[i], c = submeshes[i+1], s = submeshes[i+2];
-            if (f < 0 || c <= 0 || s < 0 || s >= double(render::maxSlots) ||
+            if (f < 0 || c <= 0 || s < 0 || s >= slotLimit ||
                 f != std::floor(f) || c != std::floor(c) || s != std::floor(s))
                 return invalid("submeshes", "invalid submesh triple");
             m.submeshes.push_back({std::uint32_t(f), std::uint32_t(c), std::uint32_t(s)});

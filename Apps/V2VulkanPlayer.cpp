@@ -2,6 +2,7 @@
 #include "V2Input.hpp"
 #include "V2Pipeline.hpp"
 #include "V2Text.hpp"
+#include "V2Window.hpp"
 #include "Audio/V2SdlAudio.hpp"
 #include <haniya/gpu/Gpu.hpp>
 #include <haniya/platform/Window.hpp>
@@ -10,6 +11,7 @@
 #include <haniya/runtime/Session.hpp>
 #include <haniya/world/Clock.hpp>
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cstdio>
@@ -96,10 +98,11 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     const auto manifest = get(runtime::loadProject(projectPath));
     auto window = get(platform::Window::create({
         manifest.window.title, manifest.window.width, manifest.window.height,
-        manifest.window.resizable, hidden, platform::WindowSurface::Vulkan}));
+        manifest.window.resizable, hidden, platform::WindowSurface::Vulkan,
+        manifest.window.fullscreen && !hidden}));
     auto instance = get(gpu::Instance::create({false, true}));
     auto device = get(instance->createDevice());
-    auto swapchain = get(device->createSwapchain(*window));
+    auto swapchain = get(device->createSwapchain(*window, manifest.window.vsync));
     auto materials = get(renderer::bakedMaterials());
     renderer::GpuDevice objects(*device);
     render::DeviceCache cache(objects);
@@ -107,9 +110,19 @@ int runV2VulkanPlayer(int argc, char** argv) try {
 
     const fs::path exeDir = exeDirectory();
     V2TextBridge textBridge(exeDir / "fonts/NotoSans-Regular.ttf", exeDir / "fonts/NotoSansSC-Regular.otf");
-    auto audio = get(V2SdlAudio::create(manifest.root, manifest.sounds, manifest.tickHz));
+    auto audio = get(V2SdlAudio::create(manifest.root, manifest.sounds, manifest.limits.voices));
     auto callbacks = textBridge.callbacks(manifest);
-    callbacks.onAudioCue = [&](const systems::AudioCue& cue) { audio->trigger(cue.cue, cue.gain, cue.pan); };
+    callbacks.device = v2pipeline::deviceLimits(device->adapter());
+    callbacks.onAudioCue = [&](const systems::AudioCue& cue) { audio->mixer().play(cue); };
+    callbacks.onSoundControl = [&](const systems::SoundControl& control) { audio->mixer().control(control); };
+    FramePacer pacer;
+    pacer.limit(manifest.window.maxFps);
+    callbacks.setWindow = [&](const script::WindowRequest& request) { return applyWindowRequest(request, *window, *swapchain, pacer); };
+    callbacks.rumble = [](const script::RumbleRequest& r) -> world::Status {
+        // A controller can leave between the script's look at it and this call; that is not an error.
+        (void)platform::rumble(r.gamepad, {r.low, r.high, r.leftTrigger, r.rightTrigger, r.seconds});
+        return {};
+    };
     std::optional<renderer::Atmosphere> atmosphere;
     renderer::RenderPipelineDesc pipeline;
     callbacks.setAtmosphere = [&](const std::optional<script::AtmosphereDesc>& desc) -> world::Status {
@@ -122,7 +135,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     };
 
     auto session = get(runtime::Session::open(manifest.manifestPath, 1, std::move(callbacks)));
-    auto fixedClock = get(world::FixedClock::make(manifest.tickHz, 8));
+    auto fixedClock = get(world::FixedClock::make(manifest.tickHz, std::max(8u, manifest.tickHz / 8)));
 
     struct Flight {
         gpu::Ticket ticket;
@@ -157,7 +170,6 @@ int runV2VulkanPlayer(int argc, char** argv) try {
 
         if (smoke || maxTicks > 0) {
             (void)get(session->step());
-            audio->tick();
             input.beginStep();
         } else {
             const auto now = Clock::now();
@@ -166,7 +178,6 @@ int runV2VulkanPlayer(int argc, char** argv) try {
             for (std::uint32_t s = 0; s < adv.steps; ++s) {
                 session->setInput(input);
                 (void)get(session->step());
-                audio->tick();
                 input.beginStep();
             }
         }
@@ -193,6 +204,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
         gpu::Ticket ticket;
         check(swapchain->present(std::move(commands), &ticket));
         flights.push_back({ticket, std::move(frame)});
+        if (!smoke) pacer.wait();
 
         if (startup) {
             const auto presented = Clock::now();

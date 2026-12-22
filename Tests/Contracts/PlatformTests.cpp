@@ -86,6 +86,84 @@ void windowEvents() {
     ok(second->setTextInput(false));
     CHECK(!SDL_TextInputActive(native));
 }
+
+template<class T> std::vector<T> only(const std::vector<Event>& events) {
+    std::vector<T> out;
+    for (const auto& e : events)
+        if (const auto* match = std::get_if<T>(&e)) out.push_back(*match);
+    return out;
+}
+
+// A virtual controller goes through SDL's real hotplug, mapping and rumble paths.
+void gamepads() {
+    struct Motors { int body = 0, triggers = 0; Uint16 low = 0; } motors;
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    auto window = plain("pad");
+    (void)window->poll();
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    desc.name = "Test pad";
+    desc.userdata = &motors;
+    desc.Rumble = [](void* user, Uint16 low, Uint16) {
+        auto& m = *static_cast<Motors*>(user);
+        ++m.body;
+        m.low = low;
+        return true;
+    };
+    desc.RumbleTriggers = [](void* user, Uint16, Uint16) { return ++static_cast<Motors*>(user)->triggers > 0; };
+    const auto id = SDL_AttachVirtualJoystick(&desc);
+    CHECK(id != 0);
+    std::uint32_t slot = 99;
+    for (const auto& e : only<GamepadEvent>(window->poll()))
+        if (e.connected && e.name == "Test pad") slot = e.slot;
+    CHECK(slot != 99);
+    auto late = plain("late");  // A window opened afterwards learns about it too.
+    bool told = false;
+    for (const auto& e : only<GamepadEvent>(late->poll())) told |= e.slot == slot && e.connected;
+    CHECK(told);
+
+    auto* stick = SDL_GetJoystickFromID(id);
+    CHECK(stick != nullptr);
+    CHECK(SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFTX, 32767) && SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_SOUTH, true));
+    SDL_UpdateJoysticks();
+    const auto events = window->poll();
+    bool axis = false, button = false;
+    for (const auto& e : only<GamepadAxisEvent>(events)) axis |= e.slot == slot && e.axis == GamepadAxis::LeftX && e.value == 1;
+    for (const auto& e : only<GamepadButtonEvent>(events)) button |= e.slot == slot && e.button == GamepadButton::South && e.down;
+    CHECK(axis && button);
+    CHECK(rumble(slot, {.5f, 0, 0, 0, .2f}) && motors.body > 0 && motors.low == 32768);
+    CHECK(SDL_DetachVirtualJoystick(id));
+    bool left = false;
+    for (const auto& e : only<GamepadEvent>(window->poll())) left |= e.slot == slot && !e.connected;
+    CHECK(left && !rumble(slot, {1, 1, 0, 0, 1}));
+}
+
+void touchAndWindowState() {
+    auto window = plain("touch");
+    auto* native = static_cast<SDL_Window*>(window->native());
+    (void)window->poll();
+    for (const auto type : {SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_MOTION, SDL_EVENT_FINGER_CANCELED}) {
+        SDL_Event e{};
+        e.type = type;
+        e.tfinger.windowID = SDL_GetWindowID(native);
+        e.tfinger.fingerID = 5;
+        e.tfinger.x = .5f;
+        e.tfinger.y = .25f;
+        e.tfinger.pressure = .75f;
+        CHECK(SDL_PushEvent(&e));
+    }
+    const auto touches = only<TouchEvent>(window->poll());
+    CHECK(touches.size() == 3 && touches[0].id == 5 && touches[0].x == 160 && touches[0].y == 60 && touches[0].pressure == .75f);
+    CHECK(touches[0].phase == TouchPhase::Began && touches[1].phase == TouchPhase::Moved && touches[2].phase == TouchPhase::Ended);
+    CHECK(!window->fullscreen() && !window->mouseLocked());
+    // The dummy driver has no system cursors; WindowTests shows them in a real window.
+    ok(window->setCursor("hidden"));
+    CHECK(window->setCursor("pointer")->code == haniya::base::ErrorCode::Unsupported);
+    CHECK(window->setCursor("arrow").has_value());
+}
 }
 
 int main() try {
@@ -100,6 +178,8 @@ int main() try {
     CHECK(loadVulkan("missing-haniya-vulkan-loader").has_value());
     CHECK(vulkanInstanceExtensions().empty());
     windowEvents();
+    gamepads();
+    touchAndWindowState();
     shutdown();
     shutdown();
     CHECK(!SDL_WasInit(SDL_INIT_VIDEO));

@@ -476,19 +476,14 @@ void releaseUnusedAssets(render::Resources& res, const std::map<std::string, Upl
         for (auto h : a.materials) keptMaterials.insert(packKey(h));
         for (auto h : a.textures) keptTextures.insert(packKey(h));
     }
-    // Release meshes -> materials -> textures so no material still references a texture.
+    // Entities and script materials may still use them; the sweep frees each one after its last use.
+    auto tx = res.begin();
     for (const auto& [k, a] : oldAssets) {
-        (void)k;
-        for (auto h : a.meshes) if (!keptMeshes.contains(packKey(h))) (void)res.release(h);
+        for (auto h : a.meshes) if (!keptMeshes.contains(packKey(h))) (void)tx.release(h);
+        for (auto h : a.materials) if (!keptMaterials.contains(packKey(h))) (void)tx.release(h);
+        for (auto h : a.textures) if (!keptTextures.contains(packKey(h))) (void)tx.release(h);
     }
-    for (const auto& [k, a] : oldAssets) {
-        (void)k;
-        for (auto h : a.materials) if (!keptMaterials.contains(packKey(h))) (void)res.release(h);
-    }
-    for (const auto& [k, a] : oldAssets) {
-        (void)k;
-        for (auto h : a.textures) if (!keptTextures.contains(packKey(h))) (void)res.release(h);
-    }
+    (void)tx.commit();
 }
 
 }  // namespace haniya::script

@@ -68,7 +68,8 @@ r::Status refreshGenerated(r::World& world, r::Resources& resources, ModelCache&
                     if (draw.materials[i] == from->materials[i]) draw.materials[i] = to->materials[i];
                 patch.emplace_back(entity, draw);
             }
-            for (auto material : draw.materials) if (material) retained.insert(material.slot);
+            for (std::size_t i = 0; i < draw.materials.size(); ++i)
+                if (const auto material = draw.materials[i]) retained.insert(material.slot);
         });
         if (error) return error;
     }

@@ -21,7 +21,7 @@ if(MSVC)
   target_compile_definitions(SDL3-static PRIVATE "$<$<CONFIG:Release>:SDL_ASSERT_FILE=\"SDL3\">")
 endif()
 
-add_library(haniya_platform STATIC Engine/Platform/Window.cpp)
+add_library(haniya_platform STATIC Engine/Platform/Window.cpp Engine/Platform/Gamepads.cpp)
 target_include_directories(haniya_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Platform/include")
 target_compile_definitions(haniya_platform PRIVATE HANIYA_RENDER_VULKAN=$<BOOL:${HANIYA_RENDER_VULKAN}>)
 target_link_libraries(haniya_platform PUBLIC haniya_base PRIVATE SDL3::SDL3-static)

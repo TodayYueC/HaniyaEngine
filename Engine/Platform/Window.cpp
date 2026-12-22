@@ -1,4 +1,4 @@
-#include <haniya/platform/Window.hpp>
+#include "Gamepads.hpp"
 
 #include <SDL3/SDL.h>
 #if HANIYA_RENDER_VULKAN
@@ -9,6 +9,7 @@
 #include <iterator>
 #include <deque>
 #include <map>
+#include <utility>
 
 namespace haniya::platform {
 namespace {
@@ -59,6 +60,19 @@ std::optional<std::pair<SDL_WindowID, Event>> translate(const SDL_Event& e) {
         return std::pair{e.button.windowID, Event{MouseButtonEvent{static_cast<MouseButton>(e.button.button),
                                                                    e.button.down, e.button.x, e.button.y}}};
     case SDL_EVENT_MOUSE_WHEEL: return std::pair{e.wheel.windowID, Event{WheelEvent{e.wheel.x, e.wheel.y}}};
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED: {
+        // SDL reports fingers relative to the window; the mouse uses window units.
+        int w = 0, h = 0;
+        auto* window = SDL_GetWindowFromID(e.tfinger.windowID);
+        if (!window || !SDL_GetWindowSize(window, &w, &h)) return std::nullopt;
+        const auto phase = e.type == SDL_EVENT_FINGER_DOWN ? TouchPhase::Began
+                         : e.type == SDL_EVENT_FINGER_MOTION ? TouchPhase::Moved : TouchPhase::Ended;
+        return std::pair{e.tfinger.windowID, Event{TouchEvent{e.tfinger.fingerID, phase, e.tfinger.x * float(w), e.tfinger.y * float(h),
+                                                              e.tfinger.dx * float(w), e.tfinger.dy * float(h), e.tfinger.pressure}}};
+    }
     default: return std::nullopt;
     }
 }
@@ -95,6 +109,7 @@ void shutdown() {
     if (!started)
         return;
     pending().clear();
+    gamepads::close();
 #if HANIYA_RENDER_VULKAN
     if (loadedVulkan) {
         SDL_Vulkan_UnloadLibrary();
@@ -121,6 +136,7 @@ std::vector<std::string> vulkanInstanceExtensions() {
 struct Window::Impl {
     SDL_Window* window = nullptr;
     SDL_WindowID id = 0;
+    SDL_Cursor* cursor = nullptr;
 };
 
 Window::Window(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -129,6 +145,7 @@ Window::~Window() {
     if (impl_ && impl_->window) {
         pending().erase(impl_->id);
         SDL_DestroyWindow(impl_->window);
+        SDL_DestroyCursor(impl_->cursor);
     }
 }
 
@@ -136,7 +153,7 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
     if (!started)
         return Error{base::ErrorCode::InvalidValue, "platform", "platform::initialize was not called"};
     if (desc.width == 0 || desc.height == 0 || desc.width > 16384 || desc.height > 16384)
-        return Error{base::ErrorCode::OutOfRange, "window.size", "window size must be 1..16384 pixels"};
+        return Error{base::ErrorCode::OutOfRange, "window.size", "window size must be 1..16384 pixels, the largest SDL creates"};
     SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
     switch (desc.surface) {
     case WindowSurface::Plain: break;
@@ -157,13 +174,17 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
         flags |= SDL_WINDOW_RESIZABLE;
     if (desc.hidden)
         flags |= SDL_WINDOW_HIDDEN;
+    if (desc.fullscreen)
+        flags |= SDL_WINDOW_FULLSCREEN;
     SDL_Window* window = SDL_CreateWindow(desc.title.c_str(), static_cast<int>(desc.width), static_cast<int>(desc.height), flags);
     if (!window)
         return failure("SDL_CreateWindow");
     auto impl = std::make_unique<Impl>();
     impl->window = window;
     impl->id = SDL_GetWindowID(window);
-    pending()[impl->id];  // every live window has a queue, so a quit request reaches all of them
+    // Every live window has a queue, so a quit request reaches all of them.
+    for (auto& event : gamepads::connected()) pending()[impl->id].events.push_back(std::move(event));
+    pending().try_emplace(impl->id);
     return std::unique_ptr<Window>(new Window(std::move(impl)));
 }
 
@@ -184,6 +205,11 @@ std::vector<Event> Window::poll() {
             auto* target = SDL_GetWindowFromEvent(&e);
             if (!target || SDL_GetWindowID(target) == id)
                 inbox.hook(&e, inbox.user);
+        }
+        if (auto pad = gamepads::translate(e)) {
+            for (auto& [id, queue] : pending())
+                queue.events.push_back(*pad);
+            continue;
         }
         auto item = translate(e);
         if (!item)
@@ -245,6 +271,39 @@ std::optional<Error> Window::setTextInput(bool enabled) {
 }
 
 void Window::setTitle(const std::string& title) { SDL_SetWindowTitle(impl_->window, title.c_str()); }
+
+std::optional<Error> Window::setFullscreen(bool enabled) {
+    if (SDL_SetWindowFullscreen(impl_->window, enabled)) return std::nullopt;
+    return failure("SDL_SetWindowFullscreen");
+}
+bool Window::fullscreen() const { return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_FULLSCREEN) != 0; }
+
+std::optional<Error> Window::setMouseLocked(bool enabled) {
+    if (SDL_SetWindowRelativeMouseMode(impl_->window, enabled)) return std::nullopt;
+    return failure("SDL_SetWindowRelativeMouseMode");
+}
+bool Window::mouseLocked() const {
+    return SDL_GetWindowRelativeMouseMode(impl_->window) && (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_INPUT_FOCUS);
+}
+
+std::optional<Error> Window::setCursor(std::string_view style) {
+    static constexpr std::pair<std::string_view, SDL_SystemCursor> styles[] = {
+        {"default", SDL_SYSTEM_CURSOR_DEFAULT}, {"pointer", SDL_SYSTEM_CURSOR_POINTER}, {"text", SDL_SYSTEM_CURSOR_TEXT},
+        {"crosshair", SDL_SYSTEM_CURSOR_CROSSHAIR}, {"move", SDL_SYSTEM_CURSOR_MOVE}, {"wait", SDL_SYSTEM_CURSOR_WAIT},
+        {"progress", SDL_SYSTEM_CURSOR_PROGRESS}, {"notAllowed", SDL_SYSTEM_CURSOR_NOT_ALLOWED},
+        {"resizeX", SDL_SYSTEM_CURSOR_EW_RESIZE}, {"resizeY", SDL_SYSTEM_CURSOR_NS_RESIZE},
+        {"resizeNwse", SDL_SYSTEM_CURSOR_NWSE_RESIZE}, {"resizeNesw", SDL_SYSTEM_CURSOR_NESW_RESIZE}};
+    if (style == "hidden") return SDL_HideCursor() ? std::nullopt : std::optional(failure("SDL_HideCursor"));
+    for (const auto& [name, id] : styles) {
+        if (name != style) continue;
+        auto* cursor = SDL_CreateSystemCursor(id);
+        if (!cursor) return Error{base::ErrorCode::Unsupported, "window.cursor", SDL_GetError()};
+        if (!SDL_SetCursor(cursor) || !SDL_ShowCursor()) return failure("SDL_SetCursor");
+        SDL_DestroyCursor(std::exchange(impl_->cursor, cursor));
+        return std::nullopt;
+    }
+    return Error{base::ErrorCode::InvalidValue, "window.cursor", "unknown cursor style " + std::string(style)};
+}
 
 void* Window::native() const noexcept { return impl_->window; }
 }

@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -31,6 +32,7 @@ struct WindowDesc {
     bool resizable = true;
     bool hidden = false;
     WindowSurface surface = WindowSurface::Plain;
+    bool fullscreen = false;  // borderless, at the desktop resolution
 };
 
 // Key codes follow USB HID usage values (the same numbering SDL scancodes use).
@@ -40,6 +42,15 @@ enum class Key : std::uint16_t {
     LeftCtrl = 224, LeftShift = 225, LeftAlt = 226,
 };
 enum class MouseButton : std::uint8_t { Left = 1, Middle = 2, Right = 3, X1 = 4, X2 = 5 };
+
+// Named by position: South is A on an Xbox pad and Cross on a PlayStation one.
+enum class GamepadButton : std::uint8_t {
+    South, East, West, North, Back, Guide, Start, LeftStick, RightStick, LeftShoulder, RightShoulder,
+    Up, Down, Left, Right, Misc1, RightPaddle1, LeftPaddle1, RightPaddle2, LeftPaddle2, Touchpad,
+    Misc2, Misc3, Misc4, Misc5, Misc6
+};
+enum class GamepadAxis : std::uint8_t { LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger };
+enum class TouchPhase : std::uint8_t { Began, Moved, Ended };
 
 struct QuitEvent {};
 struct CloseEvent {};
@@ -52,8 +63,18 @@ struct WheelEvent { float x, y; };
 struct FocusEvent { bool focused; };
 struct MinimizeEvent { bool minimized; };  // false on restore
 struct DisplayScaleEvent { float scale; };
+// Controllers are numbered by slot, lowest free slot first, and shared by all windows.
+struct GamepadEvent { std::uint32_t slot; bool connected; std::string name; };
+struct GamepadAxisEvent { std::uint32_t slot; GamepadAxis axis; float value; };  // sticks -1..1, triggers 0..1
+struct GamepadButtonEvent { std::uint32_t slot; GamepadButton button; bool down; };
+struct TouchEvent { std::uint64_t id; TouchPhase phase; float x, y, dx, dy, pressure; };  // like the mouse, in window units
 using Event = std::variant<QuitEvent, CloseEvent, ResizeEvent, KeyEvent, TextEvent, MouseMoveEvent,
-                           MouseButtonEvent, WheelEvent, FocusEvent, MinimizeEvent, DisplayScaleEvent>;
+                           MouseButtonEvent, WheelEvent, FocusEvent, MinimizeEvent, DisplayScaleEvent,
+                           GamepadEvent, GamepadAxisEvent, GamepadButtonEvent, TouchEvent>;
+
+struct Rumble { float low = 0, high = 0, leftTrigger = 0, rightTrigger = 0, seconds = 0; };
+// False when the slot is empty or the controller has no motors.
+bool rumble(std::uint32_t slot, const Rumble& motors);
 
 class Window {
 public:
@@ -74,6 +95,14 @@ public:
     bool minimized() const;
     std::optional<Error> setTextInput(bool enabled);
     void setTitle(const std::string& title);
+    std::optional<Error> setFullscreen(bool enabled);
+    bool fullscreen() const;
+    // Hides the cursor, keeps it inside and makes mouse moves unbounded while the window has focus.
+    std::optional<Error> setMouseLocked(bool enabled);
+    bool mouseLocked() const;
+    // default, pointer, text, crosshair, move, wait, progress, notAllowed, resizeX, resizeY,
+    // resizeNwse, resizeNesw or hidden.
+    std::optional<Error> setCursor(std::string_view style);
     // The SDL_Window*, for native backends only. Not part of the game API.
     void* native() const noexcept;
 

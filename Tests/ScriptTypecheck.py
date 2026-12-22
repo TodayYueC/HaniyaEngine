@@ -106,12 +106,46 @@ def main():
         )
         assert ok_run.returncode == 0, f"valid TS failed:\n{ok_run.stdout}\n{ok_run.stderr}"
 
+        # 1b. M2-G: component reads, releases, controllers, touch, window and sound.
+        reads = run_case(
+            'import { defineComponent, defineSystem, f32, vec3, Transform, MeshInstance, Canvas, Light, Lens,\n'
+            '  type EntityId, type Gamepad, type SoundHandle, type LightKind, type ResourceStats } from "@haniya/engine";\n'
+            'const Vel = defineComponent("game.Vel", { speed: f32(3), dir: vec3([1, 0, 0]) });\n'
+            'let music: SoundHandle | undefined;\n'
+            'defineSystem({ name: "g.read", reads: [Vel, Transform, MeshInstance, Canvas, Light, Lens], writes: [Vel, Light, Lens], run(ctx) {\n'
+            '  ctx.query([MeshInstance, Light, Lens, Canvas], (q) => {\n'
+            '    const kind: LightKind = q.Light.kind[0]; q.Lens.far[0] = 10; const tint: number = q.MeshInstance.tint[0];\n'
+            '    const e: EntityId = q.entities[0] as EntityId;\n'
+            '    if (ctx.has(e, Light) && kind === "spot" && tint > 0) ctx.set(e, Light, { intensity: 2 });\n'
+            '    const m = ctx.get(e, MeshInstance); if (m) { ctx.releaseMesh(m.mesh); for (const h of m.materials) ctx.releaseMaterial(h); }\n'
+            '    const v = ctx.get(e, Vel); if (v) ctx.set(e, Vel, { speed: v.speed + v.dir[1] });\n'
+            '  });\n'
+            '  const pad: Gamepad | undefined = ctx.input.gamepads[0];\n'
+            '  if (pad?.pressed("south")) { const [x, y] = pad.stick("left"); ctx.rumble(pad.index, { low: Math.abs(x + y), seconds: 0.1 }); }\n'
+            '  for (const t of ctx.input.touches) if (t.phase === "began") ctx.metric("x", t.x);\n'
+            '  ctx.setWindow({ mouseLocked: true, cursor: "hidden", fullscreen: false, vsync: true, maxFps: 120, title: "t", width: 640, height: 360 });\n'
+            '  music ??= ctx.playSound("theme", { loop: true, bus: "music", fadeIn: 2, gain: 1.5, rate: 0.9, priority: 2, startAt: 1 });\n'
+            '  ctx.setSound(music, { gain: 0.5, fade: 1 }); ctx.pauseSound(music); ctx.resumeSound(music); ctx.stopSound(music, { fadeOut: 1 });\n'
+            '  ctx.setBus("music", { gain: 0.5, paused: false, fade: 1 });\n'
+            '  const s: ResourceStats = ctx.resourceStats(); ctx.metric("bytes", s.bytes);\n'
+            '} });\n'
+        )
+        assert reads.returncode == 0, f"M2-G TS failed:\n{reads.stdout}\n{reads.stderr}"
+
         # 2. Negative cases: each must be caught by tsc with expected error code and line.
         negatives = [
             ("raw number as EntityId",
              'import { defineSystem, type EntityId } from "@haniya/engine";\n'
              'defineSystem({ name: "g.bad", run(ctx) {\n  const bad: EntityId = 12345;\n  ctx.destroy(bad);\n} });\n',
              "TS2322", "(3,"),
+            ("unknown gamepad button",
+             'import { defineSystem } from "@haniya/engine";\n'
+             'defineSystem({ name: "g.bad", run(ctx) { ctx.input.gamepads[0].down("A"); } });\n',
+             "TS2345", "(2,"),
+            ("a texture is not a sound",
+             'import { defineSystem } from "@haniya/engine";\n'
+             'defineSystem({ name: "g.bad", run(ctx) { ctx.stopSound(ctx.texture("a")); } });\n',
+             "TS2345", "(2,"),
             ("wrong property on Light",
              'import { defineSystem, Light } from "@haniya/engine";\n'
              'defineSystem({ name: "g.bad", run(ctx) { ctx.add(ctx.spawn(), Light, { orthographic: true }); } });\n',

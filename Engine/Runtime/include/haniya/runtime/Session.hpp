@@ -8,25 +8,41 @@
 #include <haniya/world/Replay.hpp>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace haniya::runtime {
 using world::Status;
 
+// What the graphics device reports; the defaults hold for every desktop Vulkan 1.3 driver.
+struct DeviceLimits {
+    std::uint32_t textureSize = 16384, cubeSize = 16384, textureLayers = 2048;
+    std::uint64_t memory = 0;  // Device-local bytes, 0 when unknown.
+};
+
 struct HostCallbacks {
+    DeviceLimits device;
     std::function<Status(world::World&, render::Resources&)> installExtra;
     std::function<Result<script::TextMetrics>(std::string_view, const script::TextStyle&)> measureText;
     std::function<Status(world::StepContext&, world::Target, const script::LabelDesc&)> setLabel;
     std::function<Status(world::World&)> updateLabels;
     std::function<void(const systems::AudioCue&)> onAudioCue;
+    std::function<void(const systems::SoundControl&)> onSoundControl;
+    std::function<Status(const script::WindowRequest&)> setWindow;
+    std::function<Status(const script::RumbleRequest&)> rumble;
     std::function<Status(const script::ShaderCompileRequest&)> compileShader;
     std::function<Status(const std::optional<script::AtmosphereDesc>&)> setAtmosphere;
     std::function<Status(const script::RenderPipelineDesc&)> setRenderPipeline;
 };
 
+// Project limits with the engine's choice filled in for everything left open.
+script::Budget scriptBudget(const ProjectLimits& limits);
+render::Limits resourceLimits(const ProjectLimits& limits, const DeviceLimits& device);
+
 class Session {
 public:
+    // Without a budget the project's own limits apply.
     static Result<std::unique_ptr<Session>> open(const std::filesystem::path& projectPath, std::uint64_t seed = 1,
-                                                 HostCallbacks callbacks = {}, script::Budget budget = {});
+                                                 HostCallbacks callbacks = {}, std::optional<script::Budget> budget = {});
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
@@ -50,6 +66,7 @@ public:
     [[nodiscard]] Status reload(std::optional<std::vector<script::Source>> overrideSources = std::nullopt);
 
     std::vector<systems::AudioCue> drainAudio();
+    std::vector<systems::SoundControl> drainSoundControls();
 
     [[nodiscard]] Status recordStart(std::uint64_t every = 1);
     [[nodiscard]] Result<world::Recording> recordFinish();
@@ -75,6 +92,7 @@ private:
     script::Budget budget_;
     std::vector<systems::AudioRequest> pendingSounds_;
     std::vector<systems::AudioCue> drainedAudio_;
+    std::vector<systems::SoundControl> pendingControls_, drainedControls_;
     std::unique_ptr<world::Recorder> recorder_;
     std::optional<std::string> lastRecordedInput_;
 };

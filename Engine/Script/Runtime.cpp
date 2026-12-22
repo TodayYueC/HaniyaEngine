@@ -117,7 +117,8 @@ JSModuleDef* moduleLoader(JSContext* ctx, const char* name, void* opaque) {
 int onInterrupt(JSContext*, void* opaque) {
     auto& inst = *static_cast<Instance*>(opaque);
     ++inst.interruptChecks;
-    if (inst.host && inst.host->budget.interrupts > 0 && inst.interruptChecks >= inst.host->budget.interrupts) {
+    const auto limit = inst.registering ? inst.host->budget.loadInterrupts : inst.host->budget.interrupts;
+    if (inst.interruptChecks >= limit) {
         inst.interruptHit = true;
         return 1;
     }
@@ -172,14 +173,11 @@ void Instance::appendLog(std::string_view line, std::size_t cap) {
 }
 
 Status initRuntime(Instance& inst, const Budget& budget) {
-    inst.rt = JS_NewRuntime();
-    if (!inst.rt) return Error{ErrorCode::Exhausted, "script", "failed to create QuickJS runtime"};
-    JS_SetMemoryLimit(inst.rt, budget.memory);
-    JS_SetMaxStackSize(inst.rt, budget.maxStack);
+    if (auto err = createRuntime(inst, budget)) return err;
     JS_SetInterruptHandler(inst.rt, onInterrupt, &inst);
     JS_SetModuleLoaderFunc(inst.rt, moduleNormalize, moduleLoader, &inst);
     inst.ctx = JS_NewContext(inst.rt);
-    if (!inst.ctx) return Error{ErrorCode::Exhausted, "script", "failed to create QuickJS context"};
+    if (!inst.ctx) return Error{ErrorCode::Exhausted, "script", memoryMessage(inst)};
     JS_SetContextOpaque(inst.ctx, &inst);
 
     JSValue global = JS_GetGlobalObject(inst.ctx);
@@ -243,8 +241,15 @@ Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackP
     }
 
     ErrorCode code = ErrorCode::Script;
-    if (inst.interruptHit || text.find("interrupted") != std::string::npos || text.find("out of memory") != std::string::npos) {
+    if (inst.interruptHit) {
         code = ErrorCode::Exhausted;
+        text = executionMessage(inst);
+    } else if (text.find("out of memory") != std::string::npos) {
+        code = ErrorCode::Exhausted;
+        text = memoryMessage(inst);
+    } else if (text.find("Maximum call stack size exceeded") != std::string::npos) {
+        code = ErrorCode::Exhausted;
+        text = stackMessage(inst);
     } else if (!customCode.empty()) {
         if (customCode == "access.undeclared") code = ErrorCode::Undeclared;
         else if (customCode == "value.invalid") code = ErrorCode::InvalidValue;

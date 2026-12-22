@@ -1,0 +1,82 @@
+#pragma once
+// Software mixer without a device: voices, buses, fades and a peak limiter. The audio thread
+// calls mix(); every other call may come from the game thread.
+#include <haniya/systems/Audio.hpp>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+namespace haniya::systems {
+
+// Interleaved mono or stereo samples at their own rate. Exactly one of the two vectors is used:
+// 16-bit sources stay 16-bit, anything finer is float.
+struct SoundClip {
+    std::uint32_t rate = 48000, channels = 2;
+    std::vector<std::int16_t> pcm16;
+    std::vector<float> pcm;
+    std::size_t frames() const noexcept { return (pcm16.empty() ? pcm.size() : pcm16.size()) / channels; }
+    double seconds() const noexcept { return double(frames()) / rate; }
+    float at(std::size_t frame, std::uint32_t channel) const noexcept {
+        const auto i = frame * channels + (channels > 1 ? channel : 0);
+        return pcm16.empty() ? pcm[i] : float(pcm16[i]) * (1.0f / 32768.0f);
+    }
+};
+
+class Mixer {
+public:
+    struct Stats {
+        std::size_t active{};               // Voices holding a sound, paused ones included.
+        std::uint64_t started{}, stolen{};  // Stolen: a playing sound gave up its voice.
+        std::uint64_t refused{};            // No voice free and every playing sound mattered more.
+        float limiterGain = 1;              // Below 1 while peaks are being held back.
+    };
+
+    explicit Mixer(std::uint32_t voices, std::uint32_t outputRate = 48000);
+
+    void add(std::string cue, SoundClip clip);
+    bool knows(std::string_view cue) const;
+    void play(const AudioCue& cue);
+    void control(const SoundControl& control);
+    // Overwrites out with interleaved stereo within -1..1.
+    void mix(std::span<float> out);
+    Stats stats() const;
+
+private:
+    // A value that moves linearly to its target.
+    struct Ramp {
+        float value = 1, target = 1, step = 0;
+        void to(float next, float frames) noexcept;
+        void advance() noexcept;
+    };
+    struct Voice {
+        const SoundClip* clip{};
+        std::vector<std::uint64_t> ids;  // Merged requests share a voice.
+        std::size_t bus{};
+        double position{};
+        Ramp gain, pan, rate, envelope;
+        std::int32_t priority{};
+        std::uint64_t order{};
+        bool loop{}, paused{}, stopping{};
+        bool audible() const noexcept { return clip != nullptr; }
+    };
+    struct Bus {
+        std::string name;
+        Ramp gain, envelope;
+        bool paused{};
+    };
+
+    std::size_t busNamed(std::string_view name);
+    Voice* claim(std::int32_t priority, float gain);
+    float frames(float seconds) const noexcept { return seconds * float(rate_); }
+
+    mutable std::mutex lock_;
+    std::uint32_t rate_;
+    std::map<std::string, std::unique_ptr<const SoundClip>, std::less<>> clips_;
+    std::vector<Voice> voices_;
+    std::vector<Bus> buses_;  // buses_[0] is "master".
+    std::vector<float> busGains_;
+    std::uint64_t order_{};
+    float limiter_ = 1;
+    Stats stats_;
+};
+}

@@ -53,11 +53,7 @@ Status patchMeshInstance(JSContext* ctx, render::MeshInstance& mi, JSValueConst 
         }
         std::int64_t len = 0;
         JS_GetLength(ctx, matsProp, &len);
-        if (len > static_cast<std::int64_t>(render::maxSlots)) {
-            JS_FreeValue(ctx, matsProp);
-            return Error{ErrorCode::OutOfRange, "core.MeshInstance.materials",
-                         "materials length exceeds maxSlots (" + std::to_string(render::maxSlots) + ")"};
-        }
+        mi.materials.clear();
         for (std::int64_t i = 0; i < len; ++i) {
             JSValue e = JS_GetPropertyUint32(ctx, matsProp, static_cast<std::uint32_t>(i));
             auto math = unpackHandle<render::MaterialTag>(ctx, e, "core.MeshInstance.materials");
@@ -73,6 +69,7 @@ Status patchMeshInstance(JSContext* ctx, render::MeshInstance& mi, JSValueConst 
     if (tint[3] < 0.0f || tint[3] > 1.0f)
         return Error{ErrorCode::OutOfRange, "core.MeshInstance.tint", "alpha must be in [0, 1]"};
     mi.tint = {tint[0], tint[1], tint[2], tint[3]};
+    if (auto e = jsOptFloatArray(ctx, data, "params", mi.params.data(), 4, "core.MeshInstance.params")) return e;
     if (auto e = jsOptBool(ctx, data, "pickable", mi.pickable, "core.MeshInstance.pickable")) return e;
     if (auto e = jsOptBool(ctx, data, "castShadows", mi.castShadows, "core.MeshInstance.castShadows")) return e;
     if (auto e = jsOptUint32(ctx, data, "layers", mi.layers, "core.MeshInstance.layers")) return e;
@@ -150,7 +147,21 @@ Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v, const 
     return t;
 }
 
-std::optional<Status> tryAddCoreComponent(JSContext* ctx, world::Commands& cmds, world::Target tgt,
+Status checkInstanceHandles(const Instance& inst, const render::MeshInstance& next, const render::MeshInstance* old) {
+    const auto* resources = inst.host->services.resources;
+    if (!resources) return {};
+    if (next.mesh && (!old || next.mesh != old->mesh) && !resources->usable(next.mesh))
+        return Error{ErrorCode::StaleHandle, "core.MeshInstance.mesh", "mesh was released or never created"};
+    for (std::size_t i = 0; i < next.materials.size(); ++i) {
+        const auto material = next.materials[i];
+        if (material && (!old || material != old->materials[i]) && !resources->usable(material))
+            return Error{ErrorCode::StaleHandle, "core.MeshInstance.materials[" + std::to_string(i) + "]",
+                         "material was released or never created"};
+    }
+    return {};
+}
+
+std::optional<Status> tryAddCoreComponent(JSContext* ctx, Instance& inst, world::Commands& cmds, world::Target tgt,
                                           std::string_view name, JSValueConst data) {
     if (name == "core.Transform") {
         if (JS_IsUndefined(data)) { cmds.setTransform(tgt, world::Transform{}); return Status{}; }
@@ -168,6 +179,7 @@ std::optional<Status> tryAddCoreComponent(JSContext* ctx, world::Commands& cmds,
     if (name == "core.MeshInstance") {
         render::MeshInstance mi{};
         if (auto err = patchMeshInstance(ctx, mi, data, true)) return Status{*err};
+        if (auto err = checkInstanceHandles(inst, mi, nullptr)) return Status{*err};
         cmds.add<render::MeshInstance>(tgt, mi);
         return Status{};
     }
@@ -203,7 +215,11 @@ std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, Entity
     }
     if (name == "core.MeshInstance") {
         return setCoreImpl<render::MeshInstance>(step, handle, name,
-                                                 [&](render::MeshInstance& m) { return patchMeshInstance(ctx, m, data, false); });
+                                                 [&](render::MeshInstance& m) -> Status {
+                                                     const auto old = m;
+                                                     if (auto err = patchMeshInstance(ctx, m, data, false)) return err;
+                                                     return checkInstanceHandles(inst, m, &old);
+                                                 });
     }
     if (name == "core.Lens") {
         if (!JS_IsObject(data)) return Status{Error{ErrorCode::InvalidValue, "core.Lens", "expected Lens object"}};

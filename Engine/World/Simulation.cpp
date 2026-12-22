@@ -384,7 +384,7 @@ Status Simulation::commit(const std::vector<std::pair<const Entry*, Commands>>& 
             }
         }
     if (!total) return {};
-    if (world_.size() + spawnCount > world_.limits().maxEntities)
+    if (std::uint64_t(world_.size()) + spawnCount > world_.limits().maxEntities)
         return halt(Error{ErrorCode::Exhausted, "commands",
                           "tick " + std::to_string(tick_.value) + ": spawning " + std::to_string(spawnCount) +
                               " entities exceeds the entity limit"});

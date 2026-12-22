@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -172,7 +173,7 @@ struct TextureData {
     // Level zero remains independently usable for picking and compatibility backends.
     std::vector<std::uint8_t> mipPixels;
     TextureDimension dimension = TextureDimension::Tex2D;
-    std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, 1..2048 for Tex2DArray.
+    std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, any number the device supports for Tex2DArray.
     TextureUsage usage = TextureUsage::Sampled;
     std::size_t bytes() const noexcept {
         const std::size_t base = pixels.empty()
@@ -370,8 +371,6 @@ struct ModelData {
     std::vector<std::string> dependencies;
 };
 
-constexpr std::size_t maxSlots = 8;
-
 std::size_t componentBytes(AttributeFormat format) noexcept;
 std::size_t attributeBytes(const VertexAttribute& attr) noexcept;
 std::uint32_t vertexCount(const MeshData& mesh) noexcept;
@@ -395,14 +394,21 @@ Bounds bounds(const MeshData& mesh);
 // Area-weighted smooth normals. Vertices that touch only degenerate triangles get +Y.
 Status computeNormals(MeshData& mesh);
 
+// Memory is the only budget; the counts below exist for tests and stay at their 32-bit maximum.
+// Texture dimensions come from the graphics device, see gpu::Adapter. Until one reports its own,
+// the values every desktop Vulkan 1.3 driver supports apply.
 struct Limits {
     std::size_t bytes = std::size_t(1) << 30;
-    std::uint32_t vertices = 1u << 24;  // Per mesh.
-    std::uint32_t resources = 1u << 20;  // Per kind.
+    std::uint32_t vertices = 0xffffffffu;   // Per mesh; indices are 32-bit.
+    std::uint32_t resources = 0xffffffffu;  // Per kind.
+    std::uint32_t textureSize = 16384;      // Pixels per side of a 2D texture or array layer.
+    std::uint32_t cubeSize = 16384;
+    std::uint32_t textureLayers = 2048;
 };
 
 struct Stats {
     std::size_t meshes{}, textures{}, materials{}, bytes{}, pending{}, buffers{};
+    std::size_t releasing{};  // Released but still in use by an entity, a material or a pass.
 };
 
 class Resources {
@@ -435,6 +441,13 @@ public:
                               std::uint32_t stream = 0);
         Status updateIndices(MeshHandle handle, std::uint64_t byteOffset, std::span<const std::byte> bytes);
         Status updateBuffer(BufferHandle handle, std::uint64_t byteOffset, std::span<const std::byte> bytes);
+        // Gives up a resource once the transaction commits. New uses are refused from then on, but
+        // whatever still draws with it keeps working: the memory is freed by the first sweep()
+        // that finds no use left. Device copies outlive that until in-flight frames finish.
+        Status release(MeshHandle handle);
+        Status release(TextureHandle handle);
+        Status release(MaterialHandle handle);
+        Status release(BufferHandle handle);
         Status commit();
         void rollback() noexcept;
         std::size_t size() const noexcept;
@@ -479,9 +492,32 @@ public:
     bool known(TextureHandle handle) const;
     bool known(MaterialHandle handle) const;
     bool known(BufferHandle handle) const;
+    // Known and not given up: what a new reference may point at.
+    bool usable(MeshHandle handle) const;
+    bool usable(TextureHandle handle) const;
+    bool usable(MaterialHandle handle) const;
+    bool usable(BufferHandle handle) const;
     const MeshData* staged(MeshHandle handle) const;
     const TextureData* staged(TextureHandle handle) const;
 
+    // Whether transactional releases are waiting for a sweep.
+    bool releasing() const noexcept;
+    class Marker {
+    public:
+        void use(MeshHandle handle);
+        void use(TextureHandle handle);
+        void use(MaterialHandle handle);
+        void use(BufferHandle handle);
+
+    private:
+        friend class Resources;
+        explicit Marker(Resources& owner) : owner_(owner) {}
+        Resources& owner_;
+    };
+    // Frees every released resource that visitUses does not report. Uses by materials are found here.
+    std::size_t sweep(const std::function<void(Marker&)>& visitUses);
+
+    // Immediate release for engine-side owners.
     Status release(MeshHandle handle);
     Status release(MaterialHandle handle);
     Status release(TextureHandle handle);  // Refused while a live or staged material uses it.
@@ -491,6 +527,8 @@ public:
     std::uint64_t revision() const noexcept;
     std::uint64_t id() const noexcept;
     const Limits& limits() const noexcept;
+    // Applies to later creations; what already exists stays.
+    void setLimits(const Limits& limits) noexcept;
 
 private:
     struct Impl;

@@ -138,11 +138,13 @@ JSValue jsSetAtmosphere(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
         return throwError(ctx, Error{ErrorCode::InvalidValue, "setAtmosphere", "expected atmosphere descriptor or null"});
     if (JS_IsNull(argv[0])) {
         if (auto e = inst->host->services.setAtmosphere(std::nullopt)) return throwError(ctx, *e);
+        inst->host->atmosphere.reset();
         return JS_UNDEFINED;
     }
     AtmosphereDesc atm;
     if (auto e = parseAtmosphere(ctx, argv[0], atm)) return throwError(ctx, *e);
     if (auto e = inst->host->services.setAtmosphere(atm)) return throwError(ctx, *e);
+    inst->host->atmosphere = std::move(atm);
     return JS_UNDEFINED;
 }
 

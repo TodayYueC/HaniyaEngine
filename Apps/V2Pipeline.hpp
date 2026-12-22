@@ -1,12 +1,18 @@
 #pragma once
 // Converts backend-free script M2-C DTOs into renderer::Atmosphere and renderer::RenderPipelineDesc.
 // Contains ZERO JSON and ZERO Slang dependencies so player.exe stays lightweight.
+#include <haniya/gpu/Gpu.hpp>
+#include <haniya/runtime/Session.hpp>
 #include <haniya/renderer/Pipeline.hpp>
 #include <haniya/script/PipelineTypes.hpp>
 
 #include <cmath>
 
 namespace haniya::v2pipeline {
+
+inline runtime::DeviceLimits deviceLimits(const gpu::Adapter& adapter) {
+    return {adapter.maxTextureSize, adapter.maxCubeSize, adapter.maxTextureLayers, adapter.localMemory};
+}
 
 // The casts below rely on both layers numbering these enums alike.
 template<class S, class R>

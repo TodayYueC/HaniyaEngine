@@ -1,5 +1,7 @@
 #include "V2Command.hpp"
+#include "V2InputJson.hpp"
 #include "Png.hpp"
+#include "ProcessMemory.hpp"
 #include "V2PipelineJson.hpp"
 #include "V2Shaders.hpp"
 #include "V2Text.hpp"
@@ -111,6 +113,7 @@ struct V2ObsHost {
     float envTime_{0.0f};
     std::optional<renderer::Atmosphere> atmosphere_;
     renderer::RenderPipelineDesc pipeline_;
+    Json window_ = Json::object(), rumbles_ = Json::array();
 
     explicit V2ObsHost(const gpu::InstanceOptions& opts)
         : instance(require(gpu::Instance::create(opts))),
@@ -138,6 +141,18 @@ struct V2ObsHost {
             if (observation) observation->setRenderPipeline(pipeline_);
             return {};
         };
+        // No window here, so requests are granted on paper: scripts see the state they asked for
+        // and the window op reports it.
+        callbacks.device = v2pipeline::deviceLimits(device->adapter());
+        callbacks.setWindow = [this](const script::WindowRequest& r) -> world::Status {
+            v2input::merge(window_, r);
+            return {};
+        };
+        callbacks.rumble = [this](const script::RumbleRequest& r) -> world::Status {
+            rumbles_.push_back({{"gamepad", r.gamepad}, {"low", r.low}, {"high", r.high}, {"leftTrigger", r.leftTrigger},
+                                {"rightTrigger", r.rightTrigger}, {"seconds", r.seconds}});
+            return {};
+        };
         session = require(runtime::Session::open(manifest.manifestPath, seed, std::move(callbacks)));
         script::InputState in = session->input();
         in.width = in.logicalWidth = width;
@@ -152,6 +167,12 @@ struct V2ObsHost {
         observation->setEnvironment(skyShader_, fogShader_, envTime_);
         observation->setAtmosphere(atmosphere_);
         observation->setRenderPipeline(pipeline_);
+    }
+
+    void checkViewport() const {
+        const auto most = device->adapter().maxTextureSize;
+        if (width == 0 || height == 0 || width > most || height > most)
+            throw std::invalid_argument("viewport must be 1.." + std::to_string(most) + " on " + device->adapter().name);
     }
 
     void ensureFrame() {
@@ -221,8 +242,7 @@ struct V2ObsHost {
         if (kind == "viewport") {
             width = op.at("width").get<std::uint32_t>();
             height = op.at("height").get<std::uint32_t>();
-            if (width == 0 || height == 0 || width > 4096 || height > 4096)
-                throw std::invalid_argument("viewport must be 1..4096");
+            checkViewport();
             image = {};
             resetObservation();
             auto in = session->input();
@@ -233,54 +253,7 @@ struct V2ObsHost {
         }
         if (kind == "input") {
             auto in = session->input();
-            if (op.contains("focus") && !op.at("focus").get<bool>()) {
-                in.clearOnFocusLost();
-            } else {
-                if (op.contains("focus")) in.focused = op.at("focus").get<bool>();
-                if (op.contains("keysDown")) {
-                    std::array<std::uint8_t, script::InputState::keyCount> next{};
-                    for (const auto& k : op.at("keysDown")) {
-                        if (!k.is_number_integer()) throw std::invalid_argument("keysDown expects integer scancodes");
-                        const auto code = k.get<std::int64_t>();
-                        if (code < 0 || code >= static_cast<std::int64_t>(script::InputState::keyCount))
-                            throw std::invalid_argument("scancode out of range");
-                        next[static_cast<std::size_t>(code)] = 1;
-                    }
-                    for (std::size_t i = 0; i < script::InputState::keyCount; ++i) {
-                        if (!in.keysDown[i] && next[i]) in.keysPressed[i] = 1;
-                        if (in.keysDown[i] && !next[i]) in.keysReleased[i] = 1;
-                    }
-                    in.keysDown = next;
-                }
-                if (op.contains("mouse")) {
-                    const float mx = op.at("mouse").at(0).get<float>();
-                    const float my = op.at("mouse").at(1).get<float>();
-                    if (hasMouse) { in.mouseDx += mx - in.mouseX; in.mouseDy += my - in.mouseY; }
-                    in.mouseX = mx;
-                    in.mouseY = my;
-                    hasMouse = true;
-                }
-                if (op.contains("mouseDown")) {
-                    std::array<std::uint8_t, script::InputState::mouseButtonCount> next{};
-                    for (const auto& b : op.at("mouseDown")) {
-                        if (!b.is_number_integer()) throw std::invalid_argument("mouseDown expects integer buttons");
-                        const auto btn = b.get<std::int64_t>();
-                        if (btn < 0 || btn >= static_cast<std::int64_t>(script::InputState::mouseButtonCount))
-                            throw std::invalid_argument("mouse button out of range");
-                        next[static_cast<std::size_t>(btn)] = 1;
-                    }
-                    for (std::size_t i = 0; i < script::InputState::mouseButtonCount; ++i) {
-                        if (!in.mouseDown[i] && next[i]) in.mousePressed[i] = 1;
-                        if (in.mouseDown[i] && !next[i]) in.mouseReleased[i] = 1;
-                    }
-                    in.mouseDown = next;
-                }
-                if (op.contains("wheel")) {
-                    in.wheelX += op.at("wheel").at(0).get<float>();
-                    in.wheelY += op.at("wheel").at(1).get<float>();
-                }
-                if (op.contains("text")) in.text += op.at("text").get<std::string>();
-            }
+            v2input::apply(op, in, hasMouse);
             session->setInput(in);
             return {{"focused", in.focused}};
         }
@@ -296,6 +269,8 @@ struct V2ObsHost {
                 (void)require(session->step());
                 auto in = session->input();
                 in.beginStep();
+                in.mouseLocked = window_.value("mouseLocked", false) && in.focused;
+                in.fullscreen = window_.value("fullscreen", session->manifest().window.fullscreen);
                 session->setInput(in);
             }
             Json m = session->host().metrics();
@@ -312,11 +287,17 @@ struct V2ObsHost {
         }
         if (kind == "query") return query(op);
         if (kind == "audio") {
-            Json cues = Json::array();
-            for (const auto& c : session->drainAudio())
-                cues.push_back({{"tick", c.tick.value}, {"cue", c.cue}, {"gain", c.gain}, {"pan", c.pan}});
-            return {{"cues", std::move(cues)}};
+            return v2input::soundsJson(session->drainAudio(), session->drainSoundControls());
         }
+        if (kind == "memory") {
+            const auto stats = session->resources().stats();
+            std::uint64_t used = 0;
+            for (const auto& heap : device->memory()) used += heap.allocated;
+            return {{"processBytes", processMemory()}, {"gpuBytes", used},
+                    {"resources", {{"meshes", stats.meshes}, {"textures", stats.textures}, {"materials", stats.materials},
+                                   {"buffers", stats.buffers}, {"releasing", stats.releasing}, {"bytes", stats.bytes}}}};
+        }
+        if (kind == "window") return {{"window", window_}, {"rumble", std::exchange(rumbles_, Json::array())}};
         if (kind == "reload") {
             std::optional<std::vector<script::Source>> sources;
             if (op.contains("modules")) {
@@ -447,8 +428,7 @@ Json v2Command(int argc, char** argv) {
         if (!vp.is_array() || vp.size() != 2) throw std::invalid_argument("viewport must be [width, height]");
         host.width = vp.at(0).get<std::uint32_t>();
         host.height = vp.at(1).get<std::uint32_t>();
-        if (host.width == 0 || host.height == 0 || host.width > 4096 || host.height > 4096)
-            throw std::invalid_argument("viewport must be 1..4096");
+        host.checkViewport();
     }
     host.open(argv[0], positional[0], request.value("seed", std::uint64_t{1}));
     Json result{{"backend", "vulkan"}, {"device", host.device->adapter().name},

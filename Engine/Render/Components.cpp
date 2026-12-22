@@ -59,17 +59,17 @@ Status validate(const MeshInstance& instance, const Resources& resources) {
     if (!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b) || !std::isfinite(c.a) || c.a < 0 || c.a > 1)
         return Error{ErrorCode::InvalidValue, "core.MeshInstance.tint", "must be finite with alpha within 0..1"};
     const auto& mesh = *resources.mesh(instance.mesh);
-    std::array<bool, maxSlots> used{};
-    if (mesh.submeshes.empty()) used[0] = true;
-    for (const auto& s : mesh.submeshes) used[s.slot] = true;
-    for (std::size_t slot = 0; slot < maxSlots; ++slot) {
-        if (!used[slot]) continue;
+    const auto usable = [&](std::uint32_t slot) -> Status {
         if (auto error = resources.check(instance.materials[slot])) {
             error->path = "core.MeshInstance.materials[" + std::to_string(slot) + "]";
             error->message = "slot used by the mesh: " + error->message;
             return error;
         }
-    }
+        return {};
+    };
+    if (mesh.submeshes.empty()) return usable(0);
+    for (const auto& s : mesh.submeshes)
+        if (auto error = usable(s.slot)) return error;
     return {};
 }
 }

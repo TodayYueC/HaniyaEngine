@@ -267,12 +267,15 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     if (VkResult r = vmaCreateAllocator(&allocator, &d.allocator); r != VK_SUCCESS)
         return vkError("gpu.device", "vmaCreateAllocator", r);
 
-    // Bindless table: one update-after-bind set shared by every pipeline.
+    // Bindless table: one update-after-bind set shared by every pipeline. The table is allocated
+    // up front (32 bytes per texture on current drivers), so it asks for 256K entries rather than
+    // everything the device could address.
+    constexpr std::uint32_t tableSize = 1u << 18;
     auto cap = [](std::uint32_t want, std::uint32_t a, std::uint32_t b) { return std::min({want, a, b}); };
-    d.bindlessLimits.textures = cap(65536, indexing.maxDescriptorSetUpdateAfterBindSampledImages, indexing.maxPerStageDescriptorUpdateAfterBindSampledImages);
+    d.bindlessLimits.textures = cap(tableSize, indexing.maxDescriptorSetUpdateAfterBindSampledImages, indexing.maxPerStageDescriptorUpdateAfterBindSampledImages);
     d.bindlessLimits.samplers = std::min(cap(2048, indexing.maxDescriptorSetUpdateAfterBindSamplers, indexing.maxPerStageDescriptorUpdateAfterBindSamplers),
                                          d.limits.maxSamplerAllocationCount / 2);
-    d.bindlessLimits.buffers = cap(65536, indexing.maxDescriptorSetUpdateAfterBindStorageBuffers, indexing.maxPerStageDescriptorUpdateAfterBindStorageBuffers);
+    d.bindlessLimits.buffers = cap(tableSize, indexing.maxDescriptorSetUpdateAfterBindStorageBuffers, indexing.maxPerStageDescriptorUpdateAfterBindStorageBuffers);
     d.bindlessLimits.storageImages = d.storageImageUpdateAfterBind
         ? cap(16384, indexing.maxDescriptorSetUpdateAfterBindStorageImages, indexing.maxPerStageDescriptorUpdateAfterBindStorageImages)
         : cap(16384, d.limits.maxDescriptorSetStorageImages, d.limits.maxPerStageDescriptorStorageImages);
@@ -738,8 +741,10 @@ Result<BufferHandle> Device::createBuffer(const BufferDesc& desc, std::span<cons
 Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     auto& d = *impl_;
     auto where = "texture." + desc.label;
-    if (desc.width == 0 || desc.height == 0 || desc.width > 16384 || desc.height > 16384)
-        return Error{ErrorCode::OutOfRange, "texture.size", "texture '" + desc.label + "' must be 1..16384 pixels on each side"};
+    const auto side = desc.dimension == TextureDimension::Cube ? d.limits.maxImageDimensionCube : d.limits.maxImageDimension2D;
+    if (desc.width == 0 || desc.height == 0 || desc.width > side || desc.height > side)
+        return Error{ErrorCode::OutOfRange, "texture.size", "texture '" + desc.label + "' must be 1.." + std::to_string(side) +
+                                                                " pixels on each side on " + d.adapter.name};
     std::uint32_t maxMips = std::bit_width(std::max(desc.width, desc.height));
     if (desc.mips == 0 || desc.mips > maxMips)
         return Error{ErrorCode::OutOfRange, where, "texture '" + desc.label + "' needs 1.." + std::to_string(maxMips) + " mip levels"};

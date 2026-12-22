@@ -38,12 +38,18 @@ add_library(haniya_script STATIC
   Engine/Script/Handles.cpp
   Engine/Script/TypedPool.cpp
   Engine/Script/Runtime.cpp
+  Engine/Script/Limits.cpp
+  Engine/Script/CoreColumns.cpp
+  Engine/Script/ComponentAccess.cpp
+  Engine/Script/Release.cpp
   Engine/Script/Query.cpp
   Engine/Script/QueryCommit.cpp
   Engine/Script/Register.cpp
   Engine/Script/CoreComponents.cpp
   Engine/Script/Commands.cpp
   Engine/Script/HostCalls.cpp
+  Engine/Script/InputApi.cpp
+  Engine/Script/SoundApi.cpp
   Engine/Script/ExtBindings.cpp
   Engine/Script/Resources.cpp
   Engine/Script/MaterialParse.cpp
@@ -55,6 +61,7 @@ add_library(haniya_script STATIC
   Engine/Script/ResourceBuffers.cpp
   Engine/Script/Content.cpp
   Engine/Script/Schema.cpp
+  Engine/Script/ContextDts.cpp
   Engine/Script/Host.cpp)
 target_include_directories(haniya_script PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/include")
 target_link_libraries(haniya_script PUBLIC haniya_world haniya_render haniya_content)
@@ -69,6 +76,9 @@ if(BUILD_TESTING)
   add_executable(ScriptTests Tests/Contracts/ScriptTests.cpp Tests/Contracts/ScriptEdgeTests.cpp Tests/Contracts/ScriptM2Tests.cpp Tests/Contracts/ScriptM2CTests.cpp)
   target_link_libraries(ScriptTests PRIVATE haniya_script nlohmann_json::nlohmann_json)
   add_test(NAME ScriptHost COMMAND ScriptTests)
+  add_executable(ScriptLimitsTests Tests/Contracts/ScriptLimitsTests.cpp)
+  target_link_libraries(ScriptLimitsTests PRIVATE haniya_script)
+  add_test(NAME ScriptLimits COMMAND ScriptLimitsTests)
   add_test(NAME ScriptTypecheck COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/Tests/ScriptTypecheck.py"
     $<TARGET_FILE:ScriptTests> $<TARGET_FILE:RuntimeTests> $<TARGET_FILE:SampleExtension>

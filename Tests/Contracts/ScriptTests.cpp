@@ -296,7 +296,7 @@ void testSyntaxReloadAndBudgets() {
     world::World w;
     world::Simulation sim(w);
     Budget b;
-    b.interrupts = 500;
+    b.interrupts = b.loadInterrupts = 500;
     b.memory = 4u << 20;
     const std::string v1 = R"(import { defineComponent, defineSystem, f32 } from "@haniya/engine";
 const Counter = defineComponent("game.Counter", { v: f32(1) });

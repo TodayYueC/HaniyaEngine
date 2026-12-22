@@ -61,8 +61,8 @@ Status validate(const ModelAsset& model) {
         const auto where = "meshes/" + std::to_string(i);
         if (auto error = key(mesh.key, where)) return error;
         if (auto error = prefixed(render::validate(mesh.data), where + "/")) return error;
-        std::uint32_t slots = 1;
-        for (const auto& sub : mesh.data.submeshes) slots = std::max(slots, sub.slot + 1);
+        std::uint64_t slots = 1;
+        for (const auto& sub : mesh.data.submeshes) slots = std::max(slots, std::uint64_t(sub.slot) + 1);
         if (mesh.materials.size() < slots)
             return invalid(where + "/materials", "has " + std::to_string(mesh.materials.size()) + " entries for " + std::to_string(slots) + " slots");
         for (const auto index : mesh.materials)

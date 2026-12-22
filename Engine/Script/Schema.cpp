@@ -130,7 +130,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export type LensRef = CoreComponentRef<\"core.Lens\", \"Lens\">;\n";
     out << "  export type AnyCoreRef = TransformRef | MeshInstanceRef | CanvasRef | LightRef | LensRef;\n";
     out << "  export type AnyComponentRef = ComponentRef<string, ComponentSchema> | AnyCoreRef;\n";
-    out << "  export type QueryableRef = ComponentRef<string, ComponentSchema> | TransformRef;\n";
+    out << "  export type QueryableRef = AnyComponentRef;\n";
     out << "  export type ComponentInit<S extends ComponentSchema> = {\n";
     out << "    [K in keyof S]?: S[K] extends FieldToken<string, infer V, unknown> ? V : never;\n";
     out << "  };\n";
@@ -139,50 +139,19 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  };\n";
     out << "  export type ShortName<N extends string> = N extends `${string}.${infer R}` ? ShortName<R> : N;\n";
     out << "  export type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends ((k: infer I) => void) ? I : never;\n";
-    out << "  export interface TransformColumns { readonly position: Float32Array; readonly rotation: Float32Array; readonly scale: Float32Array; }\n";
-    out << "  type QueryEntry<R> = R extends TransformRef\n";
-    out << "    ? { readonly Transform: TransformColumns; readonly \"core.Transform\": TransformColumns }\n";
-    out << "    : R extends ComponentRef<infer N, infer S>\n";
-    out << "      ? (ShortName<N> extends N\n";
-    out << "          ? { readonly [K in N]: ComponentColumns<S> }\n";
-    out << "          : { readonly [K in ShortName<N>]: ComponentColumns<S> } & { readonly [K in N]: ComponentColumns<S> })\n";
-    out << "      : never;\n";
-    out << "  export type QueryBatch<T extends readonly QueryableRef[]> =\n";
-    out << "    { readonly count: number; readonly entities: BigUint64Array } & UnionToIntersection<QueryEntry<T[number]>>;\n";
     out << "  export function defineComponent<const N extends string, const S extends ComponentSchema>(name: N, schema: S): ComponentRef<N, S>;\n\n";
 
-    out << "  export interface TransformData { position?: [number, number, number]; rotation?: [number, number, number, number]; scale?: [number, number, number]; }\n";
-    out << "  export interface MeshInstanceData { mesh: MeshHandle; material?: MaterialHandle; materials?: MaterialHandle[]; tint?: [number, number, number, number]; layers?: number; castShadows?: boolean; pickable?: boolean; }\n";
-    out << "  export type MeshInstancePatch = Partial<MeshInstanceData>;\n";
-    out << "  export interface CanvasData { layer?: number; order?: number; scissor?: [number, number, number, number] | null; }\n";
-    out << "  export interface LightData { kind?: \"directional\" | \"point\" | \"spot\"; color?: [number, number, number]; intensity?: number; range?: number; inner?: number; outer?: number; castShadows?: boolean; }\n";
-    out << "  export interface LensData { orthographic?: boolean; fovY?: number; height?: number; near?: number; far?: number; order?: number; layers?: number; viewport?: [number, number, number, number]; }\n";
-    out << "  export const Transform: TransformRef;\n";
-    out << "  export const MeshInstance: MeshInstanceRef;\n";
-    out << "  export const Canvas: CanvasRef;\n";
-    out << "  export const Light: LightRef;\n";
-    out << "  export const Lens: LensRef;\n\n";
-
-    out << "  export interface InputView {\n";
-    out << "    readonly width: number; readonly height: number;\n";
-    out << "    readonly logicalWidth: number; readonly logicalHeight: number;\n";
-    out << "    readonly dpiScale: number; readonly focused: boolean;\n";
-    out << "    readonly mouseX: number; readonly mouseY: number;\n";
-    out << "    readonly mouseDx: number; readonly mouseDy: number;\n";
-    out << "    readonly wheelX: number; readonly wheelY: number; readonly text: string;\n";
-    out << "    keyDown(scancode: number): boolean; keyPressed(scancode: number): boolean; keyReleased(scancode: number): boolean;\n";
-    out << "    mouseDown(button: number): boolean; mousePressed(button: number): boolean; mouseReleased(button: number): boolean;\n";
-    out << "  }\n";
-    out << "  export interface TextStyle { size?: number; align?: \"left\" | \"center\" | \"right\"; lineHeight?: number; maxWidth?: number; }\n";
-    out << "  export interface TextMetrics { width: number; height: number; lines: number; missing: number; }\n";
-    out << "  export interface LabelDesc extends TextStyle { text: string; color?: [number, number, number, number]; layers?: number; pickable?: boolean; }\n";
+    emitComponentDts(out);
+    emitContextDts(out);
     out << "  export type VertexAttributeFormat = \"f32\" | \"f16\" | \"u8norm\" | \"u16\" | \"u32\";\n";
     out << "  export interface VertexStreamDesc { stride: number; }\n";
     out << "  export interface VertexAttributeDesc { name: string; format: VertexAttributeFormat; components: 1 | 2 | 3 | 4; offset: number; stream?: number; }\n";
     out << "  export interface VertexLayoutDesc { streams: readonly VertexStreamDesc[]; attributes: readonly VertexAttributeDesc[]; }\n";
     out << "  export interface CustomAttributeDesc { data: ArrayBufferView; format?: VertexAttributeFormat; components: 1 | 2 | 3 | 4; }\n";
-    out << "  export interface StandardMeshDesc { name?: string; positions: Float32Array | number[]; indices: Uint32Array | Uint16Array | number[]; normals?: Float32Array | number[]; uvs?: Float32Array | number[]; colors?: Float32Array | number[]; attributes?: Record<string, CustomAttributeDesc>; }\n";
-    out << "  export interface LayoutMeshDesc { name?: string; layout: VertexLayoutDesc; streams: readonly ArrayBufferView[]; vertexCount: number; indices: Uint32Array | Uint16Array | number[]; }\n";
+    out << "  /** Indices [first, first + count) are drawn with MeshInstance.materials[slot]. */\n";
+    out << "  export interface SubmeshDesc { first: number; count: number; slot: number; }\n";
+    out << "  export interface StandardMeshDesc { name?: string; positions: Float32Array | number[]; indices: Uint32Array | Uint16Array | number[]; normals?: Float32Array | number[]; uvs?: Float32Array | number[]; colors?: Float32Array | number[]; tangents?: Float32Array | number[]; submeshes?: readonly SubmeshDesc[]; attributes?: Record<string, CustomAttributeDesc>; }\n";
+    out << "  export interface LayoutMeshDesc { name?: string; layout: VertexLayoutDesc; streams: readonly ArrayBufferView[]; vertexCount: number; indices: Uint32Array | Uint16Array | number[]; submeshes?: readonly SubmeshDesc[]; }\n";
     out << "  export type MeshDesc = StandardMeshDesc | LayoutMeshDesc;\n";
     out << "  export interface MeshUpdateDesc { vertices?: { offset: number; data: ArrayBufferView; stream?: number }; indices?: { offset: number; data: ArrayBufferView }; }\n";
     out << "  export type PixelFormat = \"rgba8\" | \"r8\" | \"rg8\" | \"rgba16f\" | \"rgba32f\" | \"r16f\" | \"r32f\" | \"d32f\";\n";
@@ -205,47 +174,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export interface ShaderDesc { name: string; code: string; params?: readonly string[]; mode?: ShaderModeName; hooks?: readonly ShaderHookName[]; uniforms?: Record<string, UniformTypeName>; textures?: readonly string[]; buffers?: readonly string[]; attributes?: readonly string[]; storageTextures?: readonly string[]; }\n";
     out << "  export interface MaterialDesc { name?: string; baseColor?: [number, number, number, number]; baseTexture?: TextureHandle; normalTexture?: TextureHandle; normalScale?: number; metallicRoughnessTexture?: TextureHandle; occlusionTexture?: TextureHandle; occlusionStrength?: number; emissiveTexture?: TextureHandle; emissive?: [number, number, number]; metallic?: number; roughness?: number; unlit?: boolean; doubleSided?: boolean; alpha?: \"opaque\" | \"mask\" | \"blend\"; blend?: BlendMode; depthTest?: boolean; depthWrite?: boolean; cull?: CullMode; polygonOffset?: PolygonOffsetDesc; displacementBounds?: [number, number, number]; cutoff?: number; params?: [number, number, number, number]; shader?: string; uniforms?: Record<string, UniformValueInput>; textures?: Record<string, TextureBindingInput>; buffers?: Record<string, BufferHandle>; }\n";
     emitPipelineDts(out);
-    out << "  export interface StepContext {\n";
-    out << "    readonly tick: bigint; readonly dt: number; readonly input: InputView;\n";
-    out << "    query<const T extends readonly [QueryableRef, ...QueryableRef[]]>(components: T, fn: (batch: QueryBatch<T>) => void): void;\n";
-    out << "    spawn(opts?: { member?: string | string[] }): EntityId;\n";
-    out << "    destroy(entity: EntityId): void;\n";
-    out << "    add(entity: EntityId, component: TransformRef, data?: TransformData): void;\n";
-    out << "    add(entity: EntityId, component: MeshInstanceRef, data: MeshInstanceData): void;\n";
-    out << "    add(entity: EntityId, component: CanvasRef, data?: CanvasData): void;\n";
-    out << "    add(entity: EntityId, component: LightRef, data?: LightData): void;\n";
-    out << "    add(entity: EntityId, component: LensRef, data?: LensData): void;\n";
-    out << "    add<N extends string, S extends ComponentSchema>(entity: EntityId, component: ComponentRef<N, S>, data?: ComponentInit<S>): void;\n";
-    out << "    set(entity: EntityId, component: TransformRef, data: TransformData): void;\n";
-    out << "    set(entity: EntityId, component: MeshInstanceRef, data: MeshInstancePatch): void;\n";
-    out << "    set(entity: EntityId, component: CanvasRef, data: CanvasData): void;\n";
-    out << "    set(entity: EntityId, component: LightRef, data: LightData): void;\n";
-    out << "    set(entity: EntityId, component: LensRef, data: LensData): void;\n";
-    out << "    remove(entity: EntityId, component: AnyComponentRef): void;\n";
-    out << "    setTransform(entity: EntityId, transform: TransformData): void;\n";
-    out << "    setParent(child: EntityId, parent: EntityId | null): void;\n";
-    out << "    parent(entity: EntityId): EntityId | null;\n";
-    out << "    children(entity: EntityId): EntityId[];\n";
-    out << "    alive(entity: EntityId): boolean;\n";
-    out << "    random(stream?: string): number;\n";
-    out << "    action(name: string): number; actionPressed(name: string): boolean;\n";
-    out << "    metric(name: string, value: number): void;\n";
-    out << "    measureText(text: string, style?: TextStyle): TextMetrics;\n";
-    out << "    setLabel(entity: EntityId, desc: LabelDesc): void;\n";
-    out << "    playSound(cue: string, opts?: { gain?: number; pan?: number }): void;\n";
-    out << "    createMesh(desc: MeshDesc): MeshHandle;\n";
-    out << "    updateMesh(handle: MeshHandle, patch: MeshUpdateDesc): void;\n";
-    out << "    createTexture(desc: TextureDesc): TextureHandle;\n";
-    out << "    replaceTexture(handle: TextureHandle, desc: TextureDesc): void;\n";
-    out << "    createBuffer(desc: BufferDesc): BufferHandle;\n";
-    out << "    updateBuffer(handle: BufferHandle, byteOffset: number, data: ArrayBufferView): void;\n";
-    out << "    createMaterial(desc: MaterialDesc): MaterialHandle;\n";
-    out << "    replaceMaterial(handle: MaterialHandle, desc: MaterialDesc): void;\n";
-    out << "    compileShader(desc: ShaderDesc): void;\n";
-    out << "    setAtmosphere(desc: AtmosphereDesc | null): void;\n";
-    out << "    setRenderPipeline(desc: RenderPipelineDesc | null): void;\n";
-    out << "    mesh(key: string): MeshHandle; material(key: string): MaterialHandle; texture(key: string): TextureHandle;\n";
-    out << "  }\n";
+    emitStepContextDts(out);
     out << "  export interface SystemDesc {\n";
     out << "    name: string; phase?: Phase;\n";
     out << "    reads?: readonly (AnyComponentRef | string)[]; writes?: readonly (AnyComponentRef | string)[];\n";
@@ -300,10 +229,10 @@ std::string buildDescribeJson(const Host::Impl& impl) {
     doc["reloads"] = impl.reloads;
     doc["budget"] = {
         {"memory", impl.budget.memory},
-        {"interrupts", impl.budget.interrupts},
-        {"commands", impl.budget.commands},
-        {"log", impl.budget.log},
-        {"maxStack", impl.budget.maxStack}
+        {"maxStack", impl.budget.maxStack},
+        {"loadMegaOps", impl.budget.loadInterrupts / Budget::checksPerMegaOp},
+        {"stepMegaOps", impl.budget.interrupts / Budget::checksPerMegaOp},
+        {"log", impl.budget.log}
     };
     doc["modules"] = Json::array();
     doc["components"] = Json::array();

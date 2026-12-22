@@ -57,9 +57,9 @@ modules = {
 fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include"), "Content": ("${earcut_SOURCE_DIR}/include",)}
 # Third-party headers a module may include, by label. Public headers never include them.
 external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
-            "Script": {"quickjs.h", "nlohmann/json.hpp"},
+            "Script": {"quickjs.h", "nlohmann/json.hpp", "windows.h", "pthread.h", "sys/resource.h"},  # the thread's real stack size
             "Extensions": {"windows.h", "dlfcn.h"},
-            "Runtime": {"nlohmann/json.hpp"},
+            "Runtime": {"nlohmann/json.hpp", "windows.h", "unistd.h"},  # installed memory
             "Content": {"mapbox/earcut.hpp"},
             "Import": {"stb_image.h", "dr_wav.h", "cgltf.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},

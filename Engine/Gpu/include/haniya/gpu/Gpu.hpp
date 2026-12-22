@@ -59,6 +59,8 @@ struct Adapter {
     bool dedicatedTransfer = false;  // a transfer-only queue family usable for uploads
     bool dedicatedCompute = false;   // a compute queue family without graphics
     bool drawIndirectCount = false;  // drawIndexedIndirectCount is available
+    // Largest images the device can create, in pixels per side and array layers.
+    std::uint32_t maxTextureSize = 0, maxCubeSize = 0, maxTextureLayers = 0;
     std::vector<std::string> missing;  // readable reasons this adapter cannot be used; empty = usable
     bool usable() const noexcept { return missing.empty(); }
 };
@@ -411,6 +413,9 @@ public:
     Format format() const noexcept;
     std::uint32_t width() const noexcept;
     std::uint32_t height() const noexcept;
+    // Takes effect on the next acquire. Off presents as soon as a frame is ready.
+    void setVsync(bool enabled) noexcept;
+    bool vsync() const noexcept;
 
     struct Impl;
 private:

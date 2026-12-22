@@ -853,9 +853,9 @@ int mesh(lua_State* L, Vm& vm) {
             onlyKeys(L, item, where, {"first", "count", "slot"});
             const double first = numberOpt(L, item, "first", 1, where), count = numberOpt(L, item, "count", 0, where),
                          slot = numberOpt(L, item, "slot", 1, where);
-            if (first < 1 || count < 0 || slot < 1 || slot > double(render::maxSlots) || first != std::floor(first) ||
+            if (first < 1 || count < 0 || slot < 1 || slot > double(maxSlots) || first != std::floor(first) ||
                 count != std::floor(count) || slot != std::floor(slot))
-                throw Failure(where + ": first and slot start at 1, slot is at most " + std::to_string(render::maxSlots));
+                throw Failure(where + ": first and slot start at 1, slot is at most " + std::to_string(maxSlots));
             m.submeshes.push_back({std::uint32_t(first) - 1, std::uint32_t(count), std::uint32_t(slot) - 1});
             lua_pop(L, 1);
         }
@@ -1020,7 +1020,7 @@ render::MeshInstance instanceFrom(lua_State* L, int index, Vm& vm, render::MeshI
         if (lua_type(L, -1) != LUA_TTABLE) throw Failure(where + ".materials: expected an array of material ids");
         base.materials = {};
         const auto n = lua_rawlen(L, -1);
-        if (n > render::maxSlots) throw Failure(where + ".materials: at most " + std::to_string(render::maxSlots) + " slots");
+        if (n > maxSlots) throw Failure(where + ".materials: at most " + std::to_string(maxSlots) + " slots");
         for (lua_Unsigned i = 1; i <= n; ++i) {
             lua_rawgeti(L, -1, lua_Integer(i));
             base.materials[i - 1] = resourceAt<render::MaterialHandle>(L, -1, MaterialId, where + ".materials[" + std::to_string(i) + "]");
@@ -1035,11 +1035,10 @@ render::MeshInstance instanceFrom(lua_State* L, int index, Vm& vm, render::MeshI
     base.params = fourOpt(L, index, "params", base.params, where);
     if (!resources.known(base.mesh)) throw Failure(where + ".mesh: mesh was released, rolled back or never created");
     const auto* mesh = resources.staged(base.mesh);
-    std::array<bool, render::maxSlots> used{};
-    if (mesh->submeshes.empty()) used[0] = true;
-    for (const auto& s : mesh->submeshes) used[s.slot] = true;
-    for (std::size_t slot = 0; slot < render::maxSlots; ++slot) {
-        if (!used[slot]) continue;
+    std::set<std::size_t> used;
+    if (mesh->submeshes.empty()) used.insert(0);
+    for (const auto& s : mesh->submeshes) used.insert(s.slot);
+    for (const auto slot : used) {
         const auto at = where + ".materials[" + std::to_string(slot + 1) + "]";
         if (!base.materials[slot]) throw Failure(at + ": the mesh uses this slot but no material is given");
         if (!resources.known(base.materials[slot])) throw Failure(at + ": material was released, rolled back or never created");
@@ -1054,8 +1053,8 @@ void pushInstance(lua_State* L, const render::MeshInstance& instance) {
     lua_createtable(L, 0, 7);
     lua_pushinteger(L, encodeResource(instance.mesh, MeshId));
     lua_setfield(L, -2, "mesh");
-    lua_createtable(L, int(render::maxSlots), 0);
-    for (std::size_t i = 0; i < render::maxSlots; ++i)
+    lua_createtable(L, int(maxSlots), 0);
+    for (std::size_t i = 0; i < maxSlots; ++i)
         if (instance.materials[i]) {
             lua_pushinteger(L, encodeResource(instance.materials[i], MaterialId));
             lua_rawseti(L, -2, lua_Integer(i + 1));

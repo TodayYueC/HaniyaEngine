@@ -28,7 +28,7 @@ std::vector<world::System> buildWorldSystems(Host::Impl& impl, Instance& inst) {
             active.activePhase = active.systems[idx].desc.phase;
             active.activeSystem = active.systems[idx].desc.name;
             active.activeModule = active.systems[idx].desc.module;
-            active.stepCommands = 0;
+            active.stepCommandBytes = 0;
             active.pendingBase = active.nextPendingToken;
             active.pendingSpawns.clear();
             JSValue ctxObj = buildStepContext(active.ctx, active);
@@ -76,10 +76,12 @@ render::Resources::Transaction* Host::Impl::ensureStepTx() {
 }
 
 void Host::Impl::finishStepTx(bool committed) {
-    if (!stepTx) return;
-    if (committed) (void)stepTx->commit();
-    else stepTx->rollback();
-    stepTx.reset();
+    if (stepTx) {
+        if (committed) (void)stepTx->commit();
+        else stepTx->rollback();
+        stepTx.reset();
+    }
+    if (committed) sweepResources();
 }
 
 Host::Host() : impl_(std::make_unique<Impl>()) {}
@@ -222,6 +224,7 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
     ++impl.reloads;
     if (impl.services.resources && oldActive) {
         releaseUnusedAssets(*impl.services.resources, oldActive->uploadedAssets, impl.active->uploadedAssets);
+        impl.sweepResources();
     }
     return {};
 }

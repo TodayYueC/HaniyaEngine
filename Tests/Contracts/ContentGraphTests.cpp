@@ -177,7 +177,9 @@ void geometry() {
     CHECK(model.materials[0].textures[0].image == 0 && model.materials[1].textures[0].image == 1);
     auto four = take(c::combine(model,model));
     auto eight = take(c::combine(four,four));
-    CHECK(std::get<c::Error>(c::combine(eight,model)).code == c::ErrorCode::OutOfRange);
+    // Past the eight slots meshes used to stop at.
+    auto sixteen = take(c::combine(eight,eight));
+    CHECK(sixteen.meshes[0].data.submeshes.size() == 16 && sixteen.meshes[0].data.submeshes.back().slot == 15 && !c::validate(sixteen));
 }
 
 void module(const char* path) {

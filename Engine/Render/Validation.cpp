@@ -245,7 +245,6 @@ Status validate(const MeshData& m) {
         const auto path = at("submeshes", i);
         if (s.count == 0 || s.first % 3 || s.count % 3) return invalid(path, "range must be a non-empty multiple of 3");
         if (std::size_t(s.first) + s.count > m.indices.size()) return Error{ErrorCode::OutOfRange, path, "range is outside the indices"};
-        if (s.slot >= maxSlots) return Error{ErrorCode::OutOfRange, path, "material slot must be below " + std::to_string(maxSlots)};
     }
     return {};
 }
@@ -261,8 +260,8 @@ std::size_t mipBytes(std::uint32_t width, std::uint32_t height) {
 }
 
 Status validate(const TextureData& t) {
-    if (!t.width || !t.height || t.width > 16384 || t.height > 16384)
-        return Error{ErrorCode::OutOfRange, "texture.size", "width and height must be 1..16384"};
+    if (!t.width || !t.height)
+        return Error{ErrorCode::OutOfRange, "texture.size", "width and height must be at least 1"};
     const auto bpp = bytesPerTexel(t.format);
     if (!bpp) return invalid("texture.format", "unknown pixel format");
     if (t.usage == TextureUsage::None)
@@ -278,11 +277,13 @@ Status validate(const TextureData& t) {
         if (t.width != t.height) return invalid("texture.size", "Cube texture must be square");
         break;
     case TextureDimension::Tex2DArray:
-        if (t.layers == 0 || t.layers > 2048) return Error{ErrorCode::OutOfRange, "texture.layers", "Tex2DArray layers must be 1..2048"};
+        if (t.layers == 0) return Error{ErrorCode::OutOfRange, "texture.layers", "Tex2DArray needs at least one layer"};
         break;
     default:
         return invalid("texture.dimension", "unknown texture dimension");
     }
+    if (std::uint64_t(t.width) * t.height > (std::uint64_t(1) << 62) / (std::uint64_t(t.layers) * bpp))
+        return Error{ErrorCode::OutOfRange, "texture.size", "texture byte size overflows 64 bits"};
     const bool allowEmpty = t.format == PixelFormat::D32F ||
                             hasUsage(t.usage, TextureUsage::RenderTarget) ||
                             hasUsage(t.usage, TextureUsage::Storage);

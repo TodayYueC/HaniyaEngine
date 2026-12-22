@@ -102,12 +102,11 @@ base::Result<std::pair<std::uint32_t, std::uint32_t>> resolveTargetExtent(
             return Error{ErrorCode::InvalidValue, std::string(path), "target cannot specify both scale and fixed width/height"};
         const long w = std::lround(static_cast<double>(mainWidth) * scale);
         const long h = std::lround(static_cast<double>(mainHeight) * scale);
-        const auto cw = static_cast<std::uint32_t>(std::clamp<long>(w, 1, 16384));
-        const auto ch = static_cast<std::uint32_t>(std::clamp<long>(h, 1, 16384));
-        return std::pair{cw, ch};
+        return std::pair{static_cast<std::uint32_t>(std::max(w, 1L)), static_cast<std::uint32_t>(std::max(h, 1L))};
     }
-    if (width == 0 || height == 0 || width > 16384 || height > 16384)
-        return Error{ErrorCode::OutOfRange, std::string(path), "target dimensions must be 1..16384"};
+    // The upper bound is the device's and is checked when the target is created.
+    if (width == 0 || height == 0)
+        return Error{ErrorCode::OutOfRange, std::string(path), "target dimensions must be at least 1"};
     return std::pair{width, height};
 }
 

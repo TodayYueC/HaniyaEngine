@@ -1,7 +1,9 @@
 # M1-C: v2 project manifest & runtime session (device-free, links haniya_script + haniya_systems).
 add_library(haniya_runtime STATIC
   Engine/Runtime/Project.cpp
-  Engine/Runtime/Session.cpp)
+  Engine/Runtime/Session.cpp
+  Engine/Runtime/InputCodec.cpp
+  Engine/Runtime/Limits.cpp)
 target_include_directories(haniya_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Runtime/include")
 target_link_libraries(haniya_runtime PUBLIC haniya_script haniya_extensions haniya_systems)
 target_link_libraries(haniya_runtime PRIVATE nlohmann_json::nlohmann_json)

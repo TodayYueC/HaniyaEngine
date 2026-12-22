@@ -1,8 +1,6 @@
+#include "InputCodec.hpp"
 #include <haniya/runtime/Session.hpp>
 #include <algorithm>
-#include <charconv>
-#include <cstdio>
-#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -30,138 +28,10 @@ bool insideRoot(const fs::path& root, const fs::path& target) {
     return true;
 }
 
-std::string hexFloat(float f) {
-    std::uint32_t bits = 0;
-    std::memcpy(&bits, &f, sizeof(bits));
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "%08x", bits);
-    return buf;
-}
-
-bool parseHexFloat(std::string_view s, float& out) {
-    std::uint32_t bits = 0;
-    const auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), bits, 16);
-    if (ec != std::errc{} || p != s.data() + s.size()) return false;
-    std::memcpy(&out, &bits, sizeof(bits));
-    return true;
-}
-
-std::string hexBytes(std::string_view s) {
-    static constexpr char kHex[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(s.size() * 2);
-    for (unsigned char c : s) {
-        out.push_back(kHex[c >> 4]);
-        out.push_back(kHex[c & 0xF]);
-    }
-    return out;
-}
-
-bool parseHexBytes(std::string_view s, std::string& out) {
-    if (s.size() % 2 != 0) return false;
-    out.clear();
-    out.reserve(s.size() / 2);
-    for (std::size_t i = 0; i < s.size(); i += 2) {
-        unsigned v = 0;
-        const auto [p, ec] = std::from_chars(s.data() + i, s.data() + i + 2, v, 16);
-        if (ec != std::errc{} || p != s.data() + i + 2) return false;
-        out.push_back(static_cast<char>(v));
-    }
-    return true;
-}
-
-template<std::size_t N>
-void appendBits(std::string& out, const char* key, const std::array<std::uint8_t, N>& arr) {
-    bool any = false;
-    for (std::size_t i = 0; i < N; ++i) {
-        if (!arr[i]) continue;
-        if (!any) { out += ';'; out += key; out += '='; any = true; }
-        else out += ',';
-        out += std::to_string(i);
-    }
-}
-
-template<std::size_t N>
-bool parseBits(std::string_view val, std::array<std::uint8_t, N>& arr) {
-    arr.fill(0);
-    if (val.empty()) return true;
-    std::size_t pos = 0;
-    while (pos <= val.size()) {
-        const auto comma = val.find(',', pos);
-        const auto tok = val.substr(pos, comma == std::string_view::npos ? val.size() - pos : comma - pos);
-        std::size_t idx = 0;
-        const auto [p, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), idx);
-        if (ec != std::errc{} || p != tok.data() + tok.size() || idx >= N) return false;
-        arr[idx] = 1;
-        if (comma == std::string_view::npos) break;
-        pos = comma + 1;
-    }
-    return true;
-}
-
-std::string encodeInputState(const script::InputState& in) {
-    std::string out;
-    out.reserve(160);
-    out += "w=" + std::to_string(in.width) + ";h=" + std::to_string(in.height);
-    out += ";lw=" + std::to_string(in.logicalWidth) + ";lh=" + std::to_string(in.logicalHeight);
-    out += ";dpi=" + hexFloat(in.dpiScale) + ";f=" + (in.focused ? "1" : "0");
-    out += ";mx=" + hexFloat(in.mouseX) + ";my=" + hexFloat(in.mouseY);
-    out += ";mdx=" + hexFloat(in.mouseDx) + ";mdy=" + hexFloat(in.mouseDy);
-    out += ";wx=" + hexFloat(in.wheelX) + ";wy=" + hexFloat(in.wheelY);
-    appendBits(out, "kd", in.keysDown);
-    appendBits(out, "kp", in.keysPressed);
-    appendBits(out, "kr", in.keysReleased);
-    appendBits(out, "md", in.mouseDown);
-    appendBits(out, "mp", in.mousePressed);
-    appendBits(out, "mr", in.mouseReleased);
-    if (!in.text.empty()) out += ";txt=" + hexBytes(in.text);
-    return out;
-}
-
-Result<script::InputState> decodeInputState(std::string_view s) {
-    script::InputState in{};
-    std::size_t pos = 0;
-    auto parseU32 = [](std::string_view v, std::uint32_t& dst) {
-        const auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), dst);
-        return ec == std::errc{} && p == v.data() + v.size();
-    };
-    while (pos <= s.size()) {
-        const auto semi = s.find(';', pos);
-        const auto item = s.substr(pos, semi == std::string_view::npos ? s.size() - pos : semi - pos);
-        if (!item.empty()) {
-            const auto eq = item.find('=');
-            if (eq == std::string_view::npos)
-                return Error{ErrorCode::Corrupt, "replay.input", "malformed input token"};
-            const auto k = item.substr(0, eq), v = item.substr(eq + 1);
-            bool ok = true;
-            if (k == "w") ok = parseU32(v, in.width);
-            else if (k == "h") ok = parseU32(v, in.height);
-            else if (k == "lw") ok = parseU32(v, in.logicalWidth);
-            else if (k == "lh") ok = parseU32(v, in.logicalHeight);
-            else if (k == "dpi") ok = parseHexFloat(v, in.dpiScale);
-            else if (k == "f") { ok = (v == "0" || v == "1"); in.focused = (v == "1"); }
-            else if (k == "mx") ok = parseHexFloat(v, in.mouseX);
-            else if (k == "my") ok = parseHexFloat(v, in.mouseY);
-            else if (k == "mdx") ok = parseHexFloat(v, in.mouseDx);
-            else if (k == "mdy") ok = parseHexFloat(v, in.mouseDy);
-            else if (k == "wx") ok = parseHexFloat(v, in.wheelX);
-            else if (k == "wy") ok = parseHexFloat(v, in.wheelY);
-            else if (k == "kd") ok = parseBits(v, in.keysDown);
-            else if (k == "kp") ok = parseBits(v, in.keysPressed);
-            else if (k == "kr") ok = parseBits(v, in.keysReleased);
-            else if (k == "md") ok = parseBits(v, in.mouseDown);
-            else if (k == "mp") ok = parseBits(v, in.mousePressed);
-            else if (k == "mr") ok = parseBits(v, in.mouseReleased);
-            else if (k == "txt") ok = parseHexBytes(v, in.text);
-            else ok = false;
-            if (!ok) return Error{ErrorCode::Corrupt, "replay.input." + std::string(k), "invalid encoded input state"};
-        }
-        if (semi == std::string_view::npos) break;
-        pos = semi + 1;
-    }
-    return in;
-}
 }  // namespace
+
+static_assert(int(script::SoundControl::Kind::Bus) == int(systems::SoundControl::Kind::Bus) &&
+              int(script::SoundControl::Kind::Set) == int(systems::SoundControl::Kind::Set));
 
 Session::Session(ProjectManifest manifest) : manifest_(std::move(manifest)) {}
 Session::~Session() = default;
@@ -200,7 +70,7 @@ Result<std::vector<script::Source>> Session::loadSources(const ProjectManifest& 
 }
 
 Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std::uint64_t seed,
-                                               HostCallbacks callbacks, script::Budget budget) {
+                                               HostCallbacks callbacks, std::optional<script::Budget> budget) {
     auto mRes = loadProject(projectPath);
     if (auto* err = std::get_if<Error>(&mRes)) return *err;
     auto manifest = std::get<ProjectManifest>(std::move(mRes));
@@ -211,7 +81,8 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     auto session = std::unique_ptr<Session>(new Session(std::move(manifest)));
     session->extensions_ = std::make_unique<extensions::ExtensionManager>();
     session->callbacks_ = std::move(callbacks);
-    session->budget_ = budget;
+    session->budget_ = budget ? *budget : scriptBudget(session->manifest_.limits);
+    session->resources_.setLimits(resourceLimits(session->manifest_.limits, session->callbacks_.device));
     session->simulation_ = std::make_unique<world::Simulation>(session->world_, 1.0f / float(session->manifest_.tickHz));
 
     if (auto err = render::install(session->world_)) return *err;
@@ -231,8 +102,18 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.setRenderPipeline = session->callbacks_.setRenderPipeline;
     Session* raw = session.get();
     services.playSound = [raw](const script::SoundPlay& s) -> Status {
-        raw->pendingSounds_.push_back({s.cue, s.source, s.gain, s.pan});
+        raw->pendingSounds_.push_back({s.cue, {}, s.gain, s.pan, s.id, s.rate, s.loop, s.bus, s.priority, s.fadeIn, s.startAt});
         return {};
+    };
+    services.controlSound = [raw](const script::SoundControl& c) -> Status {
+        raw->pendingControls_.push_back({systems::SoundControl::Kind(c.kind), c.id, c.bus, c.gain, c.pan, c.rate, c.loop, c.paused, c.fade});
+        return {};
+    };
+    services.setWindow = [raw](const script::WindowRequest& r) -> Status {
+        return raw->callbacks_.setWindow ? raw->callbacks_.setWindow(r) : Status{};
+    };
+    services.rumble = [raw](const script::RumbleRequest& r) -> Status {
+        return raw->callbacks_.rumble ? raw->callbacks_.rumble(r) : Status{};
     };
     services.readFile = [root = session->manifest_.root](std::string_view rel) -> Result<std::vector<std::uint8_t>> {
         if (!isCleanRelativePath(rel))
@@ -263,7 +144,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     }
 
     auto hostRes = script::Host::load(*session->simulation_, std::get<std::vector<script::Source>>(std::move(srcRes)),
-                                      session->manifest_.entry, budget, std::move(services));
+                                      session->manifest_.entry, session->budget_, std::move(services));
     if (auto* err = std::get_if<Error>(&hostRes)) return *err;
     session->host_ = std::get<std::unique_ptr<script::Host>>(std::move(hostRes));
 
@@ -309,6 +190,7 @@ Result<world::StepReport> Session::step() {
         }
     }
     pendingSounds_.clear();
+    pendingControls_.clear();
     auto rep = simulation_->step();
     if (auto* err = std::get_if<Error>(&rep)) return *err;
     if (auto err = syncLabels()) return *err;
@@ -325,6 +207,12 @@ Result<world::StepReport> Session::step() {
             if (callbacks_.onAudioCue) callbacks_.onAudioCue(c);
         }
     }
+    // After the cues, so a sound can be adjusted in the step that starts it.
+    for (auto& control : pendingControls_) {
+        if (callbacks_.onSoundControl) callbacks_.onSoundControl(control);
+        drainedControls_.push_back(std::move(control));
+    }
+    pendingControls_.clear();
     return rep;
 }
 
@@ -345,6 +233,8 @@ std::vector<systems::AudioCue> Session::drainAudio() {
     return out;
 }
 
+std::vector<systems::SoundControl> Session::drainSoundControls() { return std::exchange(drainedControls_, {}); }
+
 Status Session::recordStart(std::uint64_t every) {
     if (simulation_->tick().value != 0)
         return Error{ErrorCode::Locked, "record", "recording must start before the first tick"};
@@ -362,6 +252,12 @@ Result<world::Recording> Session::recordFinish() {
 }
 
 Result<world::ReplayReport> Session::verifyReplay(const world::Recording& recording, HostCallbacks callbacks) const {
+    // What a script asks of the renderer or window never changes the simulation, so a replay
+    // accepts those requests even when nothing carries them out.
+    if (!callbacks.compileShader) callbacks.compileShader = [](const auto&) -> Status { return {}; };
+    if (!callbacks.setAtmosphere) callbacks.setAtmosphere = [](const auto&) -> Status { return {}; };
+    if (!callbacks.setRenderPipeline) callbacks.setRenderPipeline = [](const auto&) -> Status { return {}; };
+    callbacks.device = callbacks_.device;
     auto fresh = Session::open(manifest_.manifestPath, recording.seed, std::move(callbacks), budget_);
     if (auto* err = std::get_if<Error>(&fresh)) return *err;
     auto& s = *std::get<std::unique_ptr<Session>>(fresh);
