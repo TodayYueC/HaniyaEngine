@@ -63,7 +63,8 @@ struct PipelineRunContext {
     PassGraph* graph = nullptr;  // populated before IBL prepare so IBL and passes share one graph
 
     std::function<Status(gpu::CommandList&, gpu::TextureHandle)> drawShadows;
-    std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle, gpu::Format, bool, bool, bool, std::uint32_t)> drawScene;
+    // (list, colour, depth, format, encode, opaque, transparent, inlineCanvas, shadowMap)
+    std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle, gpu::Format, bool, bool, bool, bool, std::uint32_t)> drawScene;
     std::function<Status(gpu::CommandList&, std::size_t, gpu::TextureHandle, gpu::TextureHandle, gpu::Format, bool, std::uint32_t)> drawOffscreen;
     std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle)> drawCanvas;
 };

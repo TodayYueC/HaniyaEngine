@@ -12,6 +12,8 @@ namespace r = haniya::render;
 namespace rr = haniya::renderer;
 using namespace gputest;
 
+void runPassCompositionTests(Device& device, rr::Materials& materials);
+
 namespace {
 
 r::MeshData makeQuad(float halfW, float halfH) {
@@ -387,4 +389,5 @@ void runCustomPassTests(Device& device) {
     testOffscreenMonitor(device, *materials);
     testComputeParticles100k(device, *materials);
     testNegativePipeline(device, *materials);
+    runPassCompositionTests(device, *materials);
 }

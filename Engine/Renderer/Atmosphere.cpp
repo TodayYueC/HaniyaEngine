@@ -43,12 +43,18 @@ Status AtmosphereState::validate(const Atmosphere& a) {
     if (!std::isfinite(a.fog.density) || a.fog.density < 0.0f ||
         !std::isfinite(a.fog.start) || !std::isfinite(a.fog.end) ||
         !std::isfinite(a.fog.height) || !std::isfinite(a.fog.heightFalloff) || a.fog.heightFalloff < 0.0f ||
-        !std::isfinite(a.fog.sunScatter) || !finiteVec3(a.fog.color) || !finiteVec3(a.fog.sunColor))
-        return Error{ErrorCode::InvalidValue, "atmosphere.fog", "fog parameters must be finite"};
+        !std::isfinite(a.fog.sunScatter) || a.fog.sunScatter < 0.0f || !finiteVec3(a.fog.color) || !finiteVec3(a.fog.sunColor))
+        return Error{ErrorCode::InvalidValue, "atmosphere.fog", "fog parameters must be finite; density, heightFalloff and sunScatter must be >= 0"};
     if (!finiteVec3(a.sky.zenith) || !finiteVec3(a.sky.horizon) || !finiteVec3(a.sky.ground) ||
         !std::isfinite(a.sky.sunIntensity) || a.sky.sunIntensity < 0.0f ||
         !std::isfinite(a.sky.exposure) || a.sky.exposure < 0.0f)
         return Error{ErrorCode::InvalidValue, "atmosphere.sky", "sky parameters must be finite"};
+    if (a.sky.sunDirection && !finiteVec3(*a.sky.sunDirection))
+        return Error{ErrorCode::InvalidValue, "atmosphere.sky.sunDirection", "sun direction must be finite"};
+    if (a.sky.sunColor && !finiteVec3(*a.sky.sunColor))
+        return Error{ErrorCode::InvalidValue, "atmosphere.sky.sunColor", "sun color must be finite"};
+    if (!std::isfinite(a.ibl.intensity) || a.ibl.intensity < 0.0f)
+        return Error{ErrorCode::InvalidValue, "atmosphere.ibl.intensity", "IBL intensity must be finite and >= 0"};
     if (!std::isfinite(a.lut.intensity) || a.lut.intensity < 0.0f || a.lut.intensity > 1.0f)
         return Error{ErrorCode::OutOfRange, "atmosphere.lut.intensity", "LUT intensity must be in [0, 1]"};
     return {};

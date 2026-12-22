@@ -38,7 +38,6 @@ Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, Pipel
 
     ResolvedLut lut{};
     if (useAtm) {
-        if (auto e = AtmosphereState::validate(*opt.atmosphere)) return *e;
         HANIYA_TRY(resolvedLut, AtmosphereState::resolveLut(*impl.device, *impl.objects, *impl.cache, ctx.frame, opt));
         lut = resolvedLut;
     }
@@ -56,7 +55,7 @@ Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, Pipel
     };
     const auto dLimits = impl.device->dispatchLimits();
     std::set<std::string> passNames;
-    bool hasAfterOpaque = false, hasAfterPost = false, needIntermediate = useAtm || !ctx.effects.empty();
+    bool hasAfterOpaque = false, hasAfterPost = false, hasLatePass = false, needIntermediate = useAtm || !ctx.effects.empty();
     for (const auto& p : opt.pipeline.passes) {
         const std::string ppath = "pipeline.pass." + p.name;
         if (p.name.empty()) return Error{ErrorCode::InvalidValue, "pipeline.pass", "pass name cannot be empty"};
@@ -69,8 +68,12 @@ Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, Pipel
         }
         if (p.slot == PassSlot::AfterOpaque) hasAfterOpaque = true;
         if (p.slot == PassSlot::AfterPost) hasAfterPost = true;
+        if (p.slot >= PassSlot::AfterOpaque) hasLatePass = true;
         if (readsSceneColor(p) || readsSceneDepth(p) || isLegacyEffect(p)) needIntermediate = true;
     }
+
+    // The canvas stays on top: once anything runs after the opaque scene, it gets its own last pass.
+    const bool canvasLast = needIntermediate || hasLatePass;
 
     const gpu::Format sceneFmt = useHdr ? gpu::Format::RGBA16Float
                                : (useAtm ? gpu::Format::RGBA8Unorm : gpu::Format::RGBA16Float);
@@ -297,10 +300,10 @@ Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, Pipel
         node.buffers = sceneBufs;
         node.after = barrierAfter;
         const GraphTexture sc = currentColor;
-        node.run = [&impl, &ctx, &graph, sc, depthImage, shadowImage, currentColorFmt, sceneEnc, doOpaque, doTrans](gpu::CommandList& l) -> Status {
+        node.run = [&impl, &ctx, &graph, sc, depthImage, shadowImage, currentColorFmt, sceneEnc, doOpaque, doTrans, canvasLast](gpu::CommandList& l) -> Status {
             std::uint32_t sm = noTexture;
             if (shadowImage) { HANIYA_TRY(s, impl.device->bindless(graph.texture(shadowImage))); sm = s; }
-            return ctx.drawScene(l, graph.texture(sc), graph.texture(depthImage), currentColorFmt, sceneEnc, doOpaque, doTrans, sm);
+            return ctx.drawScene(l, graph.texture(sc), graph.texture(depthImage), currentColorFmt, sceneEnc, doOpaque, doTrans, !canvasLast, sm);
         };
         const std::string outName = node.name;
         graph.addPass(std::move(node));
@@ -350,10 +353,13 @@ Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, Pipel
     if (useAtm) {
         const bool postNeedsSample = hasAfterPost && std::any_of(opt.pipeline.passes.begin(), opt.pipeline.passes.end(),
             [&](const RenderPassDesc& p) { return p.slot == PassSlot::AfterPost && (readsSceneColor(p) || isLegacyEffect(p)); });
+        // Linear targets keep float precision between tone mapping and AfterPost; UNORM ones get encoded values.
+        const gpu::Format tmFmt = !postNeedsSample ? ctx.targetDesc.format
+                                : unorm            ? gpu::Format::RGBA8Unorm
+                                                   : gpu::Format::RGBA16Float;
         const GraphTexture tmDst = postNeedsSample
-            ? graph.createTexture("postColor", {width, height, gpu::Format::RGBA8Unorm, gpu::RenderTarget | gpu::Sampled, "post color"})
+            ? graph.createTexture("postColor", {width, height, tmFmt, gpu::RenderTarget | gpu::Sampled, "post color"})
             : finalImage;
-        const gpu::Format tmFmt = postNeedsSample ? gpu::Format::RGBA8Unorm : ctx.targetDesc.format;
         HANIYA_TRY(tmName, impl.atm->addPostPasses(graph, *impl.materials, width, height, currentColor, tmDst, tmFmt,
                                                    unorm, ctx.linearSamplerSlot, *opt.atmosphere, lut, barrierAfter, ctx.stats));
         currentColor = tmDst;
@@ -377,7 +383,7 @@ Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, Pipel
         barrierAfter = {"present"};
     }
 
-    if (ctx.hasCanvas && needIntermediate) {
+    if (ctx.hasCanvas && canvasLast) {
         PassNode cv;
         cv.name = "canvas";
         cv.textures = {{finalImage, GraphAccess::ColorWrite}, {depthImage, GraphAccess::DepthWrite}};

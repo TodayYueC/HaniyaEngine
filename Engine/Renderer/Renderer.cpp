@@ -504,6 +504,8 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
         }
 
         const bool useM2C = !ids && (options.atmosphere.has_value() || !options.pipeline.empty());
+        if (useM2C && options.atmosphere)
+            if (auto e = AtmosphereState::validate(*options.atmosphere)) return *e;
         const bool hasDefaultSky = !ids && activeSky.empty() && options.atmosphere.has_value() &&
                                    options.atmosphere->sky.mode != SkyMode::None;
         const bool useBuiltinFog = !ids && options.atmosphere.has_value() && options.atmosphere->fog.enabled;
@@ -1133,12 +1135,12 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
                     return d;
                 },
                 [&](gpu::CommandList& l, gpu::TextureHandle colTex, gpu::TextureHandle depTex,
-                    gpu::Format fmt, bool enc, bool doOpaque, bool doTransparent, std::uint32_t sm) -> Status {
+                    gpu::Format fmt, bool enc, bool doOpaque, bool doTransparent, bool inlineCanvas, std::uint32_t sm) -> Status {
                     const bool clearPass = doOpaque;
                     const auto clr = clearOf(!enc);
                     l.beginPass({{{colTex, clearPass ? std::optional<std::array<float, 4>>(clr) : std::nullopt}},
                                  gpu::DepthAttachment{depTex, clearPass ? std::optional<float>(1.0f) : std::nullopt}});
-                    const Which w = (doOpaque && doTransparent) ? (hasCanvasWork && colTex.index == target.index && colTex.generation == target.generation ? Which::All : Which::ThreeD)
+                    const Which w = (doOpaque && doTransparent) ? (inlineCanvas ? Which::All : Which::ThreeD)
                                   : doOpaque ? Which::OpaqueOnly : Which::TransparentOnly;
                     auto d = drawWorks(l, w, fmt, enc, clr, sm);
                     l.endPass();

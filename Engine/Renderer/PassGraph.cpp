@@ -134,9 +134,10 @@ base::Result<std::vector<std::size_t>> PassGraph::compile() const {
         }
         for (const auto& [tid, list] : texUses) {
             const std::string tlabel = textures_[tid].name.empty() ? ("#" + std::to_string(tid)) : textures_[tid].name;
-            bool hasRead = false, hasWrite = false, hasRW = false;
+            bool hasRead = false, hasWrite = false, hasRW = false, hasStorage = false, hasNonStorage = false;
             std::size_t writes = 0;
             for (GraphAccess a : list) {
+                (isTexStorage(a) ? hasStorage : hasNonStorage) = true;
                 if (a == GraphAccess::StorageReadWrite) {
                     if (p.isGraphics)
                         return Error{ErrorCode::Conflict, where, "graphics pass '" + p.name + "' cannot use StorageReadWrite on '" + tlabel + "'"};
@@ -150,6 +151,10 @@ base::Result<std::vector<std::size_t>> PassGraph::compile() const {
             if ((hasRW && list.size() > 1) || (hasRead && hasWrite) || writes > 1)
                 return Error{ErrorCode::Conflict, where,
                              "pass '" + p.name + "' has conflicting read/write access on texture '" + tlabel + "'"};
+            // Storage access needs the GENERAL layout for the whole pass; sampling needs a read-only one.
+            if (hasStorage && hasNonStorage)
+                return Error{ErrorCode::Conflict, where,
+                             "pass '" + p.name + "' uses texture '" + tlabel + "' as both a storage image and a sampled texture"};
         }
         std::unordered_map<std::uint32_t, std::vector<GraphAccess>> bufUses;
         for (const auto& [b, a] : p.buffers) {

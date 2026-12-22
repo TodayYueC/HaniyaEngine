@@ -487,13 +487,18 @@ constexpr const char* effectPrelude = R"(
 [[vk::binding(1, 0)]] SamplerState samplers[];
 struct EffectConstants { uint image; uint sampler; uint encode; uint pad; float2 texelSize; float2 pad2; };
 [[vk::push_constant]] ConstantBuffer<EffectConstants> pc;
-// A pass and its input have identical extents. At the current pixel, bypass the
+// When a pass and its input have identical extents, the current pixel bypasses the
 // normalized-coordinate round trip: linear filtering can bleed a neighbour into
-// an exact copy, which gamma encoding makes visible near black.
+// an exact copy, which gamma encoding makes visible near black. An effect that
+// writes a scaled target samples by uv instead.
 static float2 effectPixel;
 float4 source(float2 uv) {
-    if (all(uv == effectPixel * pc.texelSize))
-        return textures[NonUniformResourceIndex(pc.image)].Load(int3(int2(effectPixel), 0));
+    if (all(uv == effectPixel * pc.texelSize)) {
+        uint w, h;
+        textures[NonUniformResourceIndex(pc.image)].GetDimensions(w, h);
+        if (all(abs(pc.texelSize * float2(w, h) - 1.0) < 1e-5))
+            return textures[NonUniformResourceIndex(pc.image)].Load(int3(int2(effectPixel), 0));
+    }
     return textures[NonUniformResourceIndex(pc.image)].SampleLevel(samplers[NonUniformResourceIndex(pc.sampler)], uv, 0);
 }
 float2 texel() { return pc.texelSize; }

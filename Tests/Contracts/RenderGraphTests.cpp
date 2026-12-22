@@ -51,6 +51,22 @@ void testGraphCompileChecks(Device& device) {
         device.destroy(out);
     }
 
+    // 2b. Sampling and storage-reading one texture in the same pass needs two layouts at once.
+    for (const auto sampled : {rrd::GraphAccess::Sampled, rrd::GraphAccess::DepthRead}) {
+        rrd::PassGraph g;
+        auto out = value(device.createTexture({16, 16, Format::RGBA8Unorm, Sampled | StorageImage, "layout out"}));
+        auto gt = g.importTexture(out, "both");
+        rrd::PassNode p;
+        p.name = "two_layouts";
+        p.isGraphics = false;
+        p.textures = {{gt, sampled}, {gt, rrd::GraphAccess::StorageRead}};
+        g.addPass(std::move(p));
+        const auto err = failure(g.compile());
+        CHECK(err.code == ErrorCode::Conflict);
+        CHECK(err.message.find("two_layouts") != std::string::npos && err.message.find("both") != std::string::npos);
+        device.destroy(out);
+    }
+
     // 3. Same-pass compute BufferReadWrite on persistent buffer is allowed & NOT culled.
     {
         rrd::PassGraph g;

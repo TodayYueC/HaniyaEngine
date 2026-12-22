@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace r = haniya::render;
 namespace rr = haniya::renderer;
@@ -91,6 +92,11 @@ void surface(inout Surface s, SurfaceContext ctx) {
     unlitRed.unlit = true;
     auto redM = value(tx.material(unlitRed, "red"));
 
+    r::MaterialData unlitGrey;
+    unlitGrey.baseColor = {0.18f, 0.18f, 0.18f, 1};
+    unlitGrey.unlit = true;
+    auto greyM = value(tx.material(unlitGrey, "grey"));
+
     r::MaterialData hdrMat;
     hdrMat.shader = "m2c_hdr_emit";
     hdrMat.uniforms["col"] = r::UniformValue::fromVec3(6.0f, 2.0f, 0.5f);
@@ -138,6 +144,44 @@ void surface(inout Surface s, SurfaceContext ctx) {
     CHECK(none[0] == 255 && none[1] == 255);
     CHECK(agx[2] < agx[1] && agx[1] < agx[0]);
     CHECK(agxDim[0] < agx[0] && agxDim[1] < agx[1]);
+
+    // 3. AgX maps linear middle grey to display middle grey: encoded once, not twice.
+    ok(w.remove<r::MeshInstance>(e));
+    ok(w.add(e, makeInst(q, greyM)));
+    const auto grey = runTm(rr::ToneMap::AgX, 1.0f, 7);
+    for (int c = 0; c < 3; ++c)
+        CHECK(grey[c] >= 115 && grey[c] <= 140);
+}
+
+void testInvalidSettings(Device& dev, rr::Materials& materials) {
+    r::Resources res;
+    r::World w;
+    ok(r::install(w));
+    ok(w.add(value(w.create()), r::Lens{}));
+    rr::GpuDevice objects(dev);
+    r::DeviceCache cache(objects);
+    rr::Renderer renderer(dev, objects, cache, materials);
+    auto frame = value(r::extract(w, res, 1));
+    ok(cache.prepare(*frame));
+    auto target = value(dev.createTexture({16, 16, Format::RGBA8Unorm, RenderTarget, "invalid atm"}));
+    auto draw = [&](auto&& change) {
+        rr::Options opt;
+        opt.resources = &res;
+        opt.atmosphere = rr::Atmosphere{};
+        change(*opt.atmosphere);
+        auto list = dev.commands();
+        return renderer.draw(*frame, list, target, opt);
+    };
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(codeOf(draw([&](auto& a) { a.ibl.intensity = nan; })) == ErrorCode::InvalidValue);
+    CHECK(codeOf(draw([&](auto& a) { a.ibl.intensity = -0.5f; })) == ErrorCode::InvalidValue);
+    CHECK(codeOf(draw([&](auto& a) { a.fog.sunScatter = -1.0f; })) == ErrorCode::InvalidValue);
+    CHECK(codeOf(draw([&](auto& a) { a.sky.sunDirection = r::Vec3{0, nan, 0}; })) == ErrorCode::InvalidValue);
+    CHECK(codeOf(draw([&](auto& a) { a.sky.sunColor = r::Vec3{nan, 1, 1}; })) == ErrorCode::InvalidValue);
+    // Zero is valid and turns IBL off.
+    CHECK(value(draw([&](auto& a) { a.ibl.intensity = 0.0f; })).iblRebuilds == 0);
+    cache.complete(1, res);
+    dev.destroy(target);
 }
 
 void testBloom(Device& dev, rr::Materials& materials) {
@@ -281,6 +325,7 @@ int main(int argc, char** argv) try {
         auto compiler = value(ShaderCompiler::create());
         auto materials = value(rr::Materials::create(*compiler));
         testBaselineAndTonemap(*device, *materials);
+        testInvalidSettings(*device, *materials);
         testBloom(*device, *materials);
         testFogAndCanvas(*device, *materials);
         runAtmosphereIblAndLutTests(*device, *materials);

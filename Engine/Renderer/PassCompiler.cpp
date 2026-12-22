@@ -51,11 +51,16 @@ float passTime() { return pc.time; }
 uint sceneColorSlot() { return pc.sceneColor; }
 uint sceneDepthSlot() { return pc.sceneDepth; }
 
+// The current pixel of a same-sized input is an exact copy; a scaled output samples by uv.
 static float2 _haniyaPassPixel;
 float4 source(float2 uv) {
     if (pc.sceneColor == 0xffffffffu) return float4(0.0, 0.0, 0.0, 0.0);
-    if (all(uv == _haniyaPassPixel * float2(pc.texelX, pc.texelY)))
-        return textures[NonUniformResourceIndex(pc.sceneColor)].Load(int3(int2(_haniyaPassPixel), 0));
+    if (all(uv == _haniyaPassPixel * float2(pc.texelX, pc.texelY))) {
+        uint w, h;
+        textures[NonUniformResourceIndex(pc.sceneColor)].GetDimensions(w, h);
+        if (w == pc.width && h == pc.height)
+            return textures[NonUniformResourceIndex(pc.sceneColor)].Load(int3(int2(_haniyaPassPixel), 0));
+    }
     return textures[NonUniformResourceIndex(pc.sceneColor)].SampleLevel(samplers[NonUniformResourceIndex(pc.sampler)], uv, 0.0);
 }
 float sceneDepth(float2 uv) {

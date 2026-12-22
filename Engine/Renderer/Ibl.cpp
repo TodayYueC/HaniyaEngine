@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <cmath>
 #include <cstring>
 
 namespace haniya::renderer::detail {
@@ -48,10 +47,8 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     const Atmosphere& atm, const SkyParamsGpu& skyParams, gpu::BufferHandle skyParamsBuf,
     const std::string& activeSky, const render::Vec3& ambient, std::uint32_t frameBufSlot,
     EnvGpu& envOut, Stats& stats) {
-    if (!atm.ibl.enabled || !(atm.ibl.intensity > 0.0f))
+    if (!atm.ibl.enabled || atm.ibl.intensity == 0.0f)
         return std::vector<GraphTexture>{};
-    if (!std::isfinite(atm.ibl.intensity))
-        return Error{ErrorCode::InvalidValue, "atmosphere.ibl.intensity", "IBL intensity must be finite"};
     if (!isPow2InRange(atm.ibl.envSize, 16, 1024))
         return Error{ErrorCode::OutOfRange, "atmosphere.ibl.envSize", "envSize must be a power of 2 in 16..1024"};
     if (!isPow2InRange(atm.ibl.irradianceSize, 8, 256))

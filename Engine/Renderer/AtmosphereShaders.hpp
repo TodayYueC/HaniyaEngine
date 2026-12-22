@@ -101,7 +101,8 @@ float4 bloomUpFrag(FsOut i) : SV_Target {
     return float4(base + up * (1.0 / 16.0), 1.0);
 }
 
-// AgX tone mapper (Troy Sobotka inset/contrast/outset approximation).
+// AgX tone mapper (Troy Sobotka inset/contrast/outset approximation). The fit yields gamma 2.2
+// display values, so the 2.2 EOTF brings them back to linear like every other operator here.
 float3 tonemapAgX(float3 color) {
     const float3x3 agxMat = float3x3(
         0.842479062253094,  0.0784335999999992, 0.0792237451477643,
@@ -118,7 +119,7 @@ float3 tonemapAgX(float3 color) {
     float3 x4 = x2 * x2;
     v = + 15.5 * x4 * x2 - 40.14 * x4 * v + 31.96 * x4 - 6.868 * x2 * v + 0.4298 * x2 + 0.1191 * v - 0.00232;
     v = mul(agxMatInv, v);
-    return saturate(v);
+    return pow(saturate(v), float3(2.2, 2.2, 2.2));
 }
 
 float3 tonemapACES(float3 x) {
