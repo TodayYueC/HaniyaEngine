@@ -319,12 +319,16 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
                            bool offscreen = false, std::size_t offscreenIdx = 0) -> Work& {
             if (works.size() == workCount) works.emplace_back();
             auto& w = works[workCount++];
-            const bool reuse = allowReuse && !custom && !offscreen && !w.offscreen && w.layout && w.layout == frame.batchLayout &&
-                               w.slots == slotLayout && w.canvas == canvas && w.shadow == shadow && w.layers == layers;
+            // Shaders decide what may share a batch, so any recompilation starts over.
+            const bool reuse = allowReuse && w.layout && w.layout == frame.batchLayout && w.slots == slotLayout &&
+                               w.shaders == materials->generation && w.canvas == canvas && w.shadow == shadow &&
+                               w.offscreen == offscreen && w.offscreenIndex == offscreenIdx && w.layers == layers;
             if (!reuse) {
+                ++stats.rebuiltPlans;
                 w = Work{};
                 w.layout = frame.batchLayout;
                 w.slots = slotLayout;
+                w.shaders = materials->generation;
                 w.layers = layers;
                 w.canvas = canvas;
                 w.shadow = shadow;
@@ -437,7 +441,7 @@ Result<Stats> Renderer::Impl::record(const Frame& frame, gpu::CommandList& list,
                 } else {
                     return Error{ErrorCode::MissingInput, "pipeline.pass." + p.name, "renderScene pass requires a camera or frame view"};
                 }
-                auto& w = acquire(false, false, vptr->lens.layers, false, true, pi);
+                auto& w = acquire(false, false, vptr->lens.layers, !render::needsBlendOrder(frame, *vptr), true, pi);
                 w.rect = {0, 0, ext.first, ext.second};
                 emitViewWork(w, *vptr, false);
             }

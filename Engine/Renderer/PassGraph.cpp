@@ -30,6 +30,8 @@ bool isBufRead(GraphAccess a) noexcept {
     return a == GraphAccess::BufferRead || a == GraphAccess::BufferReadWrite;
 }
 
+template<class Handle> std::uint64_t handleKey(Handle h) noexcept { return std::uint64_t{h.generation} << 32 | h.index; }
+
 std::string findCycle(const std::vector<std::vector<std::size_t>>& adj, const std::vector<PassNode>& passes,
                       const std::vector<bool>& active) {
     std::vector<std::uint8_t> color(passes.size(), 0);
@@ -82,20 +84,15 @@ base::Result<std::pair<std::uint32_t, std::uint32_t>> resolveTargetExtent(
 }
 
 GraphTexture PassGraph::importTexture(gpu::TextureHandle texture, std::string name) {
-    for (std::size_t i = 0; i < textures_.size(); ++i)
-        if (textures_[i].imported && textures_[i].handle.index == texture.index &&
-            textures_[i].handle.generation == texture.generation)
-            return {static_cast<std::uint32_t>(i)};
-    textures_.push_back({true, std::move(name), {}, texture});
-    return {static_cast<std::uint32_t>(textures_.size() - 1)};
+    const auto [it, inserted] = importedTextures_.try_emplace(handleKey(texture), static_cast<std::uint32_t>(textures_.size()));
+    if (inserted) textures_.push_back({true, std::move(name), {}, texture});
+    return {it->second};
 }
 
 GraphBuffer PassGraph::importBuffer(gpu::BufferHandle buffer, std::string name) {
-    for (std::size_t i = 0; i < buffers_.size(); ++i)
-        if (buffers_[i].handle.index == buffer.index && buffers_[i].handle.generation == buffer.generation)
-            return {static_cast<std::uint32_t>(i)};
-    buffers_.push_back({std::move(name), buffer});
-    return {static_cast<std::uint32_t>(buffers_.size() - 1)};
+    const auto [it, inserted] = importedBuffers_.try_emplace(handleKey(buffer), static_cast<std::uint32_t>(buffers_.size()));
+    if (inserted) buffers_.push_back({std::move(name), buffer});
+    return {it->second};
 }
 
 GraphTexture PassGraph::createTexture(std::string name, const gpu::TextureDesc& desc) {

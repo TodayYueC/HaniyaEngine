@@ -172,6 +172,7 @@ struct Stats {
     double commandsMs{};  // cull/cluster dispatch recording, pipeline setup and render graph
     std::size_t rebuiltInstances{};  // CPU instance records built, including unchanged ones
     std::vector<std::uint32_t> batchItems; // first item per non-shadow indirect draw, if requested
+    std::size_t rebuiltPlans{};  // views and cascades whose batches were built anew, not kept from the last frame
     std::size_t iblRebuilds{};  // 1 when IBL cubemaps were recomputed this draw, 0 when cached/disabled
 };
 

@@ -420,8 +420,11 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
                                                         blended) - frame.items.begin());
     } else {
         frame.batches = old.batches;
-        if (blendChanged && frame.canvasBegin - frame.blendedBegin > 1)
-            reorder(FrameWriter::items(frame), frame.blendedBegin, frame.canvasBegin, blendOrder(eye(frame)));
+        // Most camera and object motion leaves the depth order as it was, and with it every layout.
+        const auto byDepth = blendOrder(eye(frame));
+        blendChanged = blendChanged && !std::is_sorted(frame.items.begin() + frame.blendedBegin,
+                                                       frame.items.begin() + frame.canvasBegin, byDepth);
+        if (blendChanged) reorder(FrameWriter::items(frame), frame.blendedBegin, frame.canvasBegin, byDepth);
     }
     if (canvasChanged) reorder(*edits, frame.canvasBegin, std::uint32_t(frame.items.size()),
                                [](const DrawItem& a, const DrawItem& b) { return canvasKey(a) < canvasKey(b); });
@@ -430,8 +433,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         stats->sortMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     }
     if (materialsChanged || opacityChanged) assignPicksAndBatches(frame);
-    if (!canvasChanged && !materialsChanged && !opacityChanged &&
-        (!blendChanged || frame.blendedBegin == frame.canvasBegin)) {
+    if (!canvasChanged && !materialsChanged && !opacityChanged && !blendChanged) {
         frame.changesFrom = old.snapshot;
         if (compatible) frame.batchLayout = old.batchLayout;
     } else

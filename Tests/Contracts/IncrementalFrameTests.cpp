@@ -212,6 +212,29 @@ void orderingAndWrites() {
     CHECK(value(first->pick(0, 0, 0, 1)).entity == b);
 }
 
+// A moving camera keeps the frame's layout until it really reorders the blended items.
+void blendedLayout() {
+    Scene s;
+    Differential d;
+    s.place({0, 0, -5});
+    const auto left = s.place({-2, 0, 0}), right = s.place({2, 0, 0});
+    for (auto e : {left, right}) s.world.find<MeshInstance>(e)->materials[0] = s.glass;
+    const auto look = [&](float x) { ok(s.world.setTransform(s.camera, Transform{{x, 0, 10}})); };
+    look(-1);
+    const auto first = d.next(s, 3);
+    look(-2);
+    const auto same = d.next(s, 0);
+    CHECK(same->batchLayout == first->batchLayout && same->changesFrom == first->snapshot);
+    CHECK(same->items.data() == first->items.data());
+    ok(s.world.setTransform(left, Transform{{-2, .5f, 0}}));
+    const auto moved = d.next(s, 1);
+    CHECK(moved->batchLayout == first->batchLayout && moved->changesFrom == same->snapshot && moved->changedItems.size() == 1);
+    look(2);
+    const auto swapped = d.next(s, 0);
+    CHECK(swapped->batchLayout != first->batchLayout && swapped->changesFrom == 0);
+    CHECK(swapped->items[1].entity == left && first->items[1].entity == right);
+}
+
 void hierarchy() {
     Scene s;
     Differential d;
@@ -328,6 +351,7 @@ int main() {
     try {
         motion();
         orderingAndWrites();
+        blendedLayout();
         hierarchy();
         identities();
         materialReload();

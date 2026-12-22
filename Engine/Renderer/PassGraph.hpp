@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -82,6 +83,7 @@ private:
     std::vector<TextureEntry> textures_;
     std::vector<BufferEntry> buffers_;
     std::vector<PassNode> passes_;
+    std::unordered_map<std::uint64_t, std::uint32_t> importedTextures_, importedBuffers_;  // by handle
 };
 
 }  // namespace haniya::renderer::detail

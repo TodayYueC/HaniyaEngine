@@ -217,7 +217,7 @@ struct Renderer::Impl {
         std::vector<detail::Kind> kinds;
         std::vector<detail::Glyph> glyphs;
         std::uint32_t visible{}, viewIndex{}, layers{};
-        std::uint64_t layout{}, slots{};
+        std::uint64_t layout{}, slots{}, shaders{};  // what the batches were built from
         std::unique_ptr<Buffers> buffers;
     };
     // A deque: planning keeps references to earlier views while it appends shadow cascades.
