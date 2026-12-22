@@ -10,11 +10,11 @@ FreeType 和 HarfBuzz 只出现在源文件中。
 ## 字体与排版
 
 **`Library::create(atlasSize)`**
-- 图集是 `atlasSize` 见方的单通道有符号距离场，默认 2048，允许 64–8192，超出返回 `counter.out_of_range`。
+- `create(atlasSize, largest)`：图集是 `atlasSize` 见方的单通道有符号距离场，默认 2048；写满时边长加倍，直到 `largest`（宿主传入显卡的纹理上限）。
 - 字形按每 em 48 像素、扩散 8 像素生成，轮廓处取值 128，越往字形内部越大。
 
 **加载字体**
-- `load(字节, 名字)` 和 `loadFile(路径)` 读取 TrueType 或 OpenType 字体，返回 `FontId`，从 0 起编号。
+- `load(字节, 名字, face)` 和 `loadFile(路径)` 读取 TrueType 或 OpenType 字体与集合（`face` 选择其中一个），返回 `FontId`，从 0 起编号。
 - 读不出字体返回 `input.corrupt`，没有轮廓返回 `feature.unsupported`，文件不存在返回 `input.missing`。
 - `fallbacks(字体, 链)` 设定回退顺序。未知字体，或回退到自己，都返回错误。
 
@@ -26,8 +26,12 @@ FreeType 和 HarfBuzz 只出现在源文件中。
 - **结果。**
   - 每个字形一个 `Quad`：文本坐标中的矩形，加图集中的像素矩形。两者都包含扩散区。空格不产生四边形。
   - 行盒范围：最宽行的左右，第一行的上伸部到最后一行的下伸部。
-- **字形缓存。** 字形首次用到时渲染进图集，按行装箱。图集满了返回 `counter.exhausted`。
+- **字形缓存。** 字形首次用到时渲染进图集，按行装箱。图集达到 `largest` 后仍放不下才返回 `counter.exhausted`。
 - **其他错误。** 未知字体、字号或行距不为正、UTF-8 非法（报出字节位置）都返回 `value.invalid`。
+
+**`outline(文本, 字体, Style)`**：同样的排版，但返回精确的字形曲线，不写图集。`CanvasTexture` 的文字由此填充，任意字号都清晰。
+
+**按名称使用。** v2 工程的字体来自 `project.haniya` 的 `fonts` 或 `asset.font`；名称不存在时报错并列出已有名称。每个字体缺字时依次尝试其他已加载的字体。
 
 **图集视图。** `atlas()` 返回像素、自上次 `clean()` 以来变化的矩形，以及每加入一个字形就递增的版本号。
 
@@ -80,7 +84,6 @@ CMake 变量 `HANIYA_FONT_SANS` 和 `HANIYA_FONT_SANS_SC` 给出它们的路径�
 
 ## 尚未完成
 
-- 多页图集。
 - 双向文字、完整的 Unicode 断行规则、富文本、描边与阴影、彩色表情符号，留到 P04。
 - 字形 MSDF。
 - 图集变化时整张重新上传。

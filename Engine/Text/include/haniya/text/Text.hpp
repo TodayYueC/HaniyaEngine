@@ -76,7 +76,8 @@ public:
     Library& operator=(const Library&) = delete;
 
     // A TrueType or OpenType font file. Fails with input.corrupt when FreeType cannot read it.
-    Result<FontId> load(std::vector<std::uint8_t> data, std::string name);
+    // `face` picks one font of a collection.
+    Result<FontId> load(std::vector<std::uint8_t> data, std::string name, std::uint32_t face = 0);
     Result<FontId> loadFile(const std::string& path);
     // Fonts tried, in order, for characters `font` lacks.
     Status fallbacks(FontId font, std::vector<FontId> chain);

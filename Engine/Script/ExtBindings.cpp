@@ -15,6 +15,39 @@ bool mapTypedArray(int taType, NativeDType& out) {
     }
 }
 
+JSValue newTypedArray(JSContext* ctx, const NativeBuffer& b) {
+    static constexpr std::pair<JSTypedArrayEnum, std::size_t> types[]{
+        {JS_TYPED_ARRAY_FLOAT32, 4}, {JS_TYPED_ARRAY_FLOAT64, 8}, {JS_TYPED_ARRAY_INT32, 4},
+        {JS_TYPED_ARRAY_UINT32, 4}, {JS_TYPED_ARRAY_UINT8, 1}, {JS_TYPED_ARRAY_BIG_UINT64, 8}};
+    const auto [type, size] = types[std::size_t(b.dtype)];
+    JSValue bytes = JS_NewArrayBufferCopy(ctx, static_cast<const std::uint8_t*>(b.data), b.count * size);
+    if (JS_IsException(bytes)) return bytes;
+    JSValue out = JS_NewTypedArray(ctx, 1, &bytes, type);
+    JS_FreeValue(ctx, bytes);
+    return out;
+}
+
+JSValue gpuOperator(JSContext* ctx, const ShaderCompileRequest& s) {
+    const auto text = [&](std::string_view v) { return JS_NewStringLen(ctx, v.data(), v.size()); };
+    const auto names = [&](const auto& list) {
+        JSValue out = JS_NewArray(ctx);
+        std::uint32_t i = 0;
+        for (const auto& name : list) JS_SetPropertyUint32(ctx, out, i++, text(name));
+        return out;
+    };
+    JSValue out = JS_NewObject(ctx), uniforms = JS_NewObject(ctx);
+    for (const auto& u : s.uniforms) JS_SetPropertyStr(ctx, uniforms, u.name.c_str(), text(uniformTypeName(u.type)));
+    JS_SetPropertyStr(ctx, out, "name", text(s.name));
+    JS_SetPropertyStr(ctx, out, "code", text(s.code));
+    JS_SetPropertyStr(ctx, out, "mode", text(shaderModeName(s.mode)));
+    JS_SetPropertyStr(ctx, out, "uniforms", uniforms);
+    JS_SetPropertyStr(ctx, out, "hooks", names(shaderHookNames(s.hooks)));
+    JS_SetPropertyStr(ctx, out, "textures", names(s.textures));
+    JS_SetPropertyStr(ctx, out, "buffers", names(s.buffers));
+    JS_SetPropertyStr(ctx, out, "storageTextures", names(s.storageTextures));
+    return out;
+}
+
 JSValue jsNativeCall(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValue* funcData) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     std::uint32_t idx = 0;
@@ -91,8 +124,7 @@ JSValue jsNativeCall(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv,
     case NativeValue::Kind::Bool: return JS_NewBool(ctx, out.b);
     case NativeValue::Kind::String: return JS_NewStringLen(ctx, out.str.data(), out.str.size());
     case NativeValue::Kind::U64: return JS_NewBigUint64(ctx, out.u64);
-    case NativeValue::Kind::Buffer:
-        return throwError(ctx, Error{ErrorCode::Unsupported, "ext." + fn.name, "returning raw buffers is not supported"});
+    case NativeValue::Kind::Buffer: return newTypedArray(ctx, out.buf);
     }
     return JS_UNDEFINED;
 }
@@ -101,6 +133,7 @@ JSValue jsNativeCall(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv,
 
 void registerExtExports(JSContext* ctx, JSModuleDef* mod) {
     JS_AddModuleExport(ctx, mod, "ext");
+    JS_AddModuleExport(ctx, mod, "gpu");
 }
 
 void attachExtModule(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
@@ -115,6 +148,10 @@ void attachExtModule(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
         }
     }
     JS_SetModuleExport(ctx, mod, "ext", extObj);
+    JSValue gpu = JS_NewObject(ctx);
+    if (inst.host)
+        for (const auto& s : inst.host->services.gpuOperators) JS_SetPropertyStr(ctx, gpu, s.name.c_str(), gpuOperator(ctx, s));
+    JS_SetModuleExport(ctx, mod, "gpu", gpu);
 }
 
 }  // namespace haniya::script

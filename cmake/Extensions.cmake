@@ -5,9 +5,11 @@ target_compile_features(haniya_ext_headers INTERFACE cxx_std_20)
 
 add_library(haniya_extensions STATIC
   Engine/Extensions/Loader.cpp
-  Engine/Extensions/Bridge.cpp)
+  Engine/Extensions/Bridge.cpp
+  Engine/Extensions/ContentSink.cpp
+  Engine/Extensions/Contents.cpp)
 target_include_directories(haniya_extensions PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Extensions/include")
-target_link_libraries(haniya_extensions PUBLIC haniya_script PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(haniya_extensions PUBLIC haniya_script haniya_import PRIVATE ${CMAKE_DL_LIBS})
 if(MSVC)
   target_compile_options(haniya_extensions PRIVATE /W4 /permissive- /utf-8)
 else()
@@ -19,7 +21,7 @@ if(BUILD_TESTING)
   target_link_libraries(SampleExtension PRIVATE haniya_ext_headers)
   set_target_properties(SampleExtension PROPERTIES PREFIX "")
 
-  foreach(bad_idx 1 2 3 4 5)
+  foreach(bad_idx 1 2 3 4 5 6)
     add_library(BadExtension${bad_idx} MODULE Tests/Contracts/BadExtension.cpp)
     target_link_libraries(BadExtension${bad_idx} PRIVATE haniya_ext_headers)
     target_compile_definitions(BadExtension${bad_idx} PRIVATE BAD_MODE=${bad_idx})
@@ -34,7 +36,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:BadExtension2>
     $<TARGET_FILE:BadExtension3>
     $<TARGET_FILE:BadExtension4>
-    $<TARGET_FILE:BadExtension5>)
+    $<TARGET_FILE:BadExtension5>
+    $<TARGET_FILE:BadExtension6>)
 endif()
 
 add_subdirectory(Samples/Games/Starter/Extensions)

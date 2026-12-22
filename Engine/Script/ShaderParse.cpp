@@ -6,23 +6,14 @@
 namespace haniya::script {
 namespace {
 
-bool parseUniformTypeName(std::string_view s, render::UniformType& out) noexcept {
-    using U = render::UniformType;
-    if (s == "float") { out = U::Float; return true; }
-    if (s == "vec2") { out = U::Vec2; return true; }
-    if (s == "vec3") { out = U::Vec3; return true; }
-    if (s == "vec4") { out = U::Vec4; return true; }
-    if (s == "int") { out = U::Int; return true; }
-    if (s == "ivec2") { out = U::IVec2; return true; }
-    if (s == "ivec4") { out = U::IVec4; return true; }
-    if (s == "uint") { out = U::Uint; return true; }
-    if (s == "uvec2") { out = U::UVec2; return true; }
-    if (s == "uvec4") { out = U::UVec4; return true; }
-    if (s == "bool") { out = U::Bool; return true; }
-    if (s == "mat3") { out = U::Mat3; return true; }
-    if (s == "mat4") { out = U::Mat4; return true; }
-    return false;
-}
+constexpr std::pair<std::string_view, render::UniformType> uniformTypes[]{
+    {"float", render::UniformType::Float}, {"vec2", render::UniformType::Vec2}, {"vec3", render::UniformType::Vec3},
+    {"vec4", render::UniformType::Vec4}, {"int", render::UniformType::Int}, {"ivec2", render::UniformType::IVec2},
+    {"ivec4", render::UniformType::IVec4}, {"uint", render::UniformType::Uint}, {"uvec2", render::UniformType::UVec2},
+    {"uvec4", render::UniformType::UVec4}, {"bool", render::UniformType::Bool}, {"mat3", render::UniformType::Mat3},
+    {"mat4", render::UniformType::Mat4}};
+constexpr std::string_view shaderModes[]{"legacy", "hooks", "raw", "compute", "pass"};  // ShaderCompileRequest::mode
+constexpr std::string_view shaderHooks[]{"vertex", "surface", "light", "sky", "fog"};   // Bits of ShaderCompileRequest::hooks
 
 bool readInt32(JSContext* ctx, JSValueConst v, std::int32_t& out) {
     double d = 0;
@@ -195,7 +186,7 @@ Result<render::UniformValue> parseUniformInput(JSContext* ctx, JSValueConst v, s
         bool hasType = false;
         if (auto e = jsOptString(ctx, v, "type", typeStr, path, &hasType)) return *e;
         render::UniformType ut{};
-        if (!hasType || !parseUniformTypeName(typeStr, ut))
+        if (!hasType || !parseUniformType(typeStr, ut))
             return Error{ErrorCode::InvalidValue, std::string(path), "unknown uniform type '" + typeStr + "'"};
         JSValue val = JS_GetPropertyStr(ctx, v, "value");
         auto parsed = parseTypedUniform(ctx, ut, val, path);
@@ -203,6 +194,34 @@ Result<render::UniformValue> parseUniformInput(JSContext* ctx, JSValueConst v, s
         return parsed;
     }
     return Error{ErrorCode::InvalidValue, std::string(path), "expected uniform value"};
+}
+
+bool parseUniformType(std::string_view name, render::UniformType& out) noexcept {
+    for (const auto& [known, type] : uniformTypes)
+        if (known == name) { out = type; return true; }
+    return false;
+}
+std::string_view uniformTypeName(render::UniformType type) noexcept {
+    for (const auto& [name, known] : uniformTypes)
+        if (known == type) return name;
+    return {};
+}
+bool parseShaderMode(std::string_view name, std::uint8_t& out) noexcept {
+    for (std::size_t i = 0; i < std::size(shaderModes); ++i)
+        if (shaderModes[i] == name) { out = std::uint8_t(i); return true; }
+    return false;
+}
+std::string_view shaderModeName(std::uint8_t mode) noexcept { return shaderModes[mode]; }
+bool parseShaderHook(std::string_view name, std::uint32_t& bits) noexcept {
+    for (std::size_t i = 0; i < std::size(shaderHooks); ++i)
+        if (shaderHooks[i] == name) { bits |= 1u << i; return true; }
+    return false;
+}
+std::vector<std::string_view> shaderHookNames(std::uint32_t bits) {
+    std::vector<std::string_view> out;
+    for (std::size_t i = 0; i < std::size(shaderHooks); ++i)
+        if (bits & 1u << i) out.push_back(shaderHooks[i]);
+    return out;
 }
 
 JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -227,24 +246,13 @@ JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
     std::string modeStr;
     bool hasMode = false;
     if (auto e = jsOptString(ctx, argv[0], "mode", modeStr, "shader.mode", &hasMode)) return throwError(ctx, *e);
-    if (hasMode) {
-        if (modeStr == "legacy") req.mode = 0;
-        else if (modeStr == "hooks") req.mode = 1;
-        else if (modeStr == "raw") req.mode = 2;
-        else if (modeStr == "compute") req.mode = 3;
-        else if (modeStr == "pass") req.mode = 4;
-        else return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.mode",
-                                          "expected 'legacy', 'hooks', 'raw', 'compute', or 'pass'"});
-    }
+    if (hasMode && !parseShaderMode(modeStr, req.mode))
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.mode", "expected 'legacy', 'hooks', 'raw', 'compute', or 'pass'"});
     std::vector<std::string> hookNames;
     if (auto e = parseStringArray(ctx, argv[0], "hooks", hookNames, "shader.hooks")) return throwError(ctx, *e);
     for (const auto& h : hookNames) {
-        if (h == "vertex") req.hooks |= 1u;
-        else if (h == "surface") req.hooks |= 2u;
-        else if (h == "light") req.hooks |= 4u;
-        else if (h == "sky") req.hooks |= 8u;
-        else if (h == "fog") req.hooks |= 16u;
-        else return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.hooks", "unknown hook '" + h + "'"});
+        if (!parseShaderHook(h, req.hooks))
+            return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.hooks", "unknown hook '" + h + "'"});
     }
     if (!hasMode && req.hooks != 0) req.mode = 1;
     {
@@ -255,7 +263,7 @@ JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
                     return Error{ErrorCode::InvalidValue, "shader.uniforms." + k, "expected uniform type name"};
                 render::UniformType ut{};
                 const std::string ts = jsReadString(ctx, v);
-                if (!parseUniformTypeName(ts, ut))
+                if (!parseUniformType(ts, ut))
                     return Error{ErrorCode::InvalidValue, "shader.uniforms." + k, "unknown uniform type '" + ts + "'"};
                 req.uniforms.push_back({k, ut});
                 return {};

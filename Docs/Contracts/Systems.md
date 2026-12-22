@@ -16,4 +16,6 @@
 
 **音效**。游戏系统向 `core.Audio` 写 `AudioRequest{cue, source, gain, pan}`。宿主在每步之后调用 `AudioQueue::collect(tick, simulation.read<AudioRequest>())`：同一 tick 同一来源同一音效只保留最响的一条（`merged`），`retriggerTicks` 内的重复触发被抑制（`suppressed`），空名、非有限值、负增益或声像超出 [-1, 1] 被拒绝（`rejected`）。输出按首次出现顺序排列，供混音器消费。
 
+**混音器（`M2-G`）**。`Mixer.hpp` 不依赖设备。每个声音有句柄，可停止、暂停、继续、循环，并平滑改变增益、声像与速度；声音先进入命名总线，再进入 `master`，由限幅器压住峰值而不是截断。声部用完时先淘汰优先级最低的，再淘汰最轻的。播放中替换同名素材是安全的，正在播放的声音用完旧数据。`Mixer` 与 `SdlPlayback` 测试覆盖以上行为。
+
 运行 `ctest --test-dir build-leaf -C Release -R "^Systems$" --output-on-failure`。SystemsTests 覆盖撞墙与接触、运行中删除、移动、销毁及用命令新增静态体、旋转菱形滑动且不穿透、重叠查询、父空间运动与父节点销毁、四种非法配置、相机目标被删和槽位复用、碰撞后的精灵帧与翻转、非法图集，以及同一 tick 两面墙只播放一次撞击声。

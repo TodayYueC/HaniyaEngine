@@ -2,13 +2,13 @@
 #include <set>
 
 namespace haniya::script {
-namespace {
-
-std::string nodeKeyOf(JSContext* ctx, JSValueConst v) {
+std::string assetKeyOf(JSContext* ctx, JSValueConst v) {
     if (JS_IsString(v)) return jsReadString(ctx, v);
     if (JS_IsObject(v)) return jsReadStringProp(ctx, v, "__nodeKey");
     return {};
 }
+
+namespace {
 
 JSValue makeNodeRef(JSContext* ctx, const std::string& key, const std::string& op) {
     JSValue o = JS_NewObject(ctx);
@@ -82,7 +82,7 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
 
     int argIdx = 0;
     while (argIdx < argc) {
-        const std::string ik = nodeKeyOf(ctx, argv[argIdx]);
+        const std::string ik = assetKeyOf(ctx, argv[argIdx]);
         if (ik.empty()) break;
         node.inputs.push_back(ik);
         ++argIdx;
@@ -156,7 +156,7 @@ JSValue jsDefineAsset(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     } else {
         target = JS_DupValue(ctx, argv[1]);
     }
-    const std::string srcKey = nodeKeyOf(ctx, target);
+    const std::string srcKey = assetKeyOf(ctx, target);
     JS_FreeValue(ctx, target);
     if (srcKey.empty())
         return throwError(ctx, Error{ErrorCode::InvalidValue, key, "defineAsset requires a content node"});
@@ -200,7 +200,7 @@ JSValue jsGroupAdd(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
     if (argc < 2 || !JS_IsString(argv[0]))
         return throwError(ctx, Error{ErrorCode::InvalidValue, "Group.add", "expected group.add(key, node)"});
     const std::string seg = jsReadString(ctx, argv[0]);
-    const std::string srcKey = nodeKeyOf(ctx, argv[1]);
+    const std::string srcKey = assetKeyOf(ctx, argv[1]);
     if (seg.empty() || srcKey.empty())
         return throwError(ctx, Error{ErrorCode::InvalidValue, "Group.add", "expected non-empty key and content node"});
     JSValue pathArr = JS_GetPropertyStr(ctx, thisVal, "path");
@@ -275,18 +275,57 @@ void attachContentModule(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
     JSValue genObj = JS_NewObject(ctx);
     for (const auto& [opName, op] : inst.host->registry.operators()) {
         (void)op;
-        JSValue nameVal = JS_NewStringLen(ctx, opName.data(), opName.size());
-        JSValue fn = JS_NewCFunctionData(ctx, jsGenOp, 2, 0, 1, &nameVal);
-        JS_FreeValue(ctx, nameVal);
-        JS_SetPropertyStr(ctx, genObj, opName.c_str(), fn);
+        JS_SetPropertyStr(ctx, genObj, opName.c_str(), operatorFunction(ctx, opName));
     }
     JS_SetModuleExport(ctx, mod, "gen", genObj);
 }
 
-Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx,
-                                const std::map<std::string, UploadedAsset>* previous) {
+JSValue operatorFunction(JSContext* ctx, std::string_view name) {
+    JSValue text = JS_NewStringLen(ctx, name.data(), name.size());
+    JSValue fn = JS_NewCFunctionData(ctx, jsGenOp, 2, 0, 1, &text);
+    JS_FreeValue(ctx, text);
+    return fn;
+}
+
+namespace {
+// Calls each(key, asset) for the products of one type that `previous` does not have.
+template<class T, class Each>
+void changed(const Instance& inst, const Instance* previous, Each&& each) {
+    if (!inst.contentGraph) return;
+    const auto* before = previous && previous->contentGraph ? &previous->contentGraph->products() : nullptr;
+    for (const auto& [key, product] : inst.contentGraph->products()) {
+        const auto* asset = product.internal ? nullptr : std::get_if<T>(product.value.get());
+        if (!asset) continue;
+        if (before)
+            if (const auto it = before->find(key); it != before->end() && it->second.value == product.value) continue;
+        each(key, std::shared_ptr<const T>(product.value, asset));
+    }
+}
+}  // namespace
+
+Result<std::vector<std::function<void()>>> prepareFonts(const Instance& inst, const Instance* previous) {
+    std::vector<std::function<void()>> publish;
+    Status failed;
+    changed<content::FontAsset>(inst, previous, [&](const std::string& key, const auto& font) {
+        if (failed || !inst.host->services.prepareFont) return;
+        auto ready = inst.host->services.prepareFont(key, *font);
+        if (auto* err = std::get_if<Error>(&ready)) failed = *err;
+        else publish.push_back(std::get<std::function<void()>>(std::move(ready)));
+    });
+    if (failed) return *failed;
+    return publish;
+}
+
+void publishSounds(const Instance& inst, const Instance* previous) {
+    if (inst.host->services.addSound)
+        changed<content::SoundAsset>(inst, previous, inst.host->services.addSound);
+}
+
+Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx, const Instance* replaced) {
     if (inst.contentNodes.empty()) return {};
+    const auto* previous = replaced ? &replaced->uploadedAssets : nullptr;
     inst.contentGraph = std::make_unique<content::Graph>(inst.entry, contentLimit(inst));
+    if (replaced && replaced->contentGraph) inst.contentGraph->reuse(*replaced->contentGraph);
     if (auto err = inst.contentGraph->update(inst.host->registry, inst.contentNodes,
                                              inst.host->simulation->seed(), inst.host->simulation->tick(),
                                              inst.host->services.readFile))
@@ -320,11 +359,7 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
                 asset.textures.push_back(std::get<render::TextureHandle>(th));
             }
             for (std::size_t i = 0; i < model->materials.size(); ++i) {
-                auto data = model->materials[i].data;
-                for (const auto& slot : model->materials[i].textures) {
-                    if (slot.role == "baseColor") data.baseTexture = asset.textures[slot.image];
-                    else if (slot.role == "normal") data.normalTexture = asset.textures[slot.image];
-                }
+                auto data = content::bound(model->materials[i], asset.textures);
                 if (prev && i < prev->materials.size() && res) {
                     const auto* existing = res->material(prev->materials[i]);
                     if (existing) {

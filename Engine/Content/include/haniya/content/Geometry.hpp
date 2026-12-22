@@ -29,6 +29,10 @@ std::uint64_t digest(const ContourSet&);
 // indices are the only limits on the number of points.
 [[nodiscard]] Result<render::MeshData> polygon(std::span<const Contour>, float depth = 0);
 
+// Splits one flat, possibly concave outline into triangles that keep its winding: three indices into
+// `ring` each. Empty when the outline has no area.
+std::vector<std::uint32_t> triangulate(std::span<const base::Vec3> ring);
+
 struct Cubic {
     base::Vec3 a,b,c,d;
     base::Vec3 point(float t) const;

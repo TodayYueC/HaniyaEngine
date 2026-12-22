@@ -1,6 +1,7 @@
 #include "V2VulkanPlayer.hpp"
 #include "V2Input.hpp"
 #include "V2Pipeline.hpp"
+#include "V2Sound.hpp"
 #include "V2Text.hpp"
 #include "V2Window.hpp"
 #include "Audio/V2SdlAudio.hpp"
@@ -110,9 +111,10 @@ int runV2VulkanPlayer(int argc, char** argv) try {
 
     const fs::path exeDir = exeDirectory();
     V2TextBridge textBridge(exeDir / "fonts/NotoSans-Regular.ttf", exeDir / "fonts/NotoSansSC-Regular.otf");
-    auto audio = get(V2SdlAudio::create(manifest.root, manifest.sounds, manifest.limits.voices));
+    auto audio = V2SdlAudio::create(manifest.limits.voices);
     auto callbacks = textBridge.callbacks(manifest);
     callbacks.device = v2pipeline::deviceLimits(device->adapter());
+    callbacks.addSound = [&](const std::string& name, const auto& sound) { audio->mixer().add(name, clipOf(sound)); };
     callbacks.onAudioCue = [&](const systems::AudioCue& cue) { audio->mixer().play(cue); };
     callbacks.onSoundControl = [&](const systems::SoundControl& control) { audio->mixer().control(control); };
     FramePacer pacer;

@@ -1,6 +1,6 @@
 # G03 / M2-A·B·C · Vulkan 渲染器、双层着色、声明式 Pass 与默认氛围契约
 
-> **2026-12-18 说明**：`M2-A`（`da94689`）、`M2-B`（`f7ec752`..`038bdc3`）与 `M2-C` 已在 `haniya_renderer` / `haniya_material_compiler` 落地开放几何/纹理/缓冲、128 字节完整 PBR、双层 Slang 着色、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/命名离屏 RT 与默认 HDR `RGBA16F` + `AgX` + Bloom + IBL + 雾 + 1D/3D LUT 氛围底座。`M2-D..F`（程序纹理/TS 数学几何/glTF 完整材质/预览器）尚未启动。
+> **2026-12-18 说明**：`M2-A`（`da94689`）、`M2-B`（`f7ec752`..`038bdc3`）与 `M2-C` 已在 `haniya_renderer` / `haniya_material_compiler` 落地开放几何/纹理/缓冲、128 字节完整 PBR、双层 Slang 着色、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/命名离屏 RT 与默认 HDR `RGBA16F` + `AgX` + Bloom + IBL + 雾 + 1D/3D LUT 氛围底座。`M2-G/D/E` 已于 2026-12-22 完成（见下文同名小节），`M2-H` 与 `M2-F` 尚未启动。
 
 依据 [D-003](../Decisions/D-003-ModernRendering.md)。`haniya_renderer` 用 `haniya_gpu` 绘制 `render::Frame`（[Frame 契约](Frame.md)），取代 R08 的 raylib `FrameRenderer`。[R08 契约](Pipeline.md)规定的内容都由它继承：
 
@@ -269,14 +269,24 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
   - **源码分工**：`Renderer.cpp`（生命周期与公开入口）→ `FrameRecorder.{hpp,cpp}`（一帧的阶段与通道次序）→ `SceneUpload.cpp`（常驻场景）、`ViewPlan.cpp`（视图与级联计划）、`FrameUpload.cpp`（帧数据、剔除、分簇）、`SceneDraw.cpp`（绘制调用）；M2-C 的图由 `PipelineGraph.{hpp,cpp}` 按插槽组装，`CustomPasses.cpp` 只含用户 Pass 节点。
   - **验收测试**：`RenderGraph`（单测 + Pass 颜色/清除/光照/排序约定 + 计划沿用 + 深度描边 + 离屏监视器 + 10 万 GPGPU 粒子 + 缩放 `source(uv)`/画布次序/线性 `AfterPost` 组合 + 负例）、`Atmosphere`（基线/HDR 色调映射/Bloom/距离高度雾+画布/IBL 缓存键/IBL 与阴影过滤的平滑度/各向异性采样/1D&3D LUT）与 `BakedDraw`（无 Slang 启用 `Atmosphere{}`）均在 RTX 4070 SUPER 与 Intel UHD 770 双适配器上通过真实 VVL + 同步校验（0 错误、0 警告），并在 GitHub CI run 50976303230 的 llvmpipe 上通过。
 
-## 尚未完成（`M2-D` 起）
+## M2-G / M2-D / M2-E 扩展
 
-- `DataTexture` / `CanvasTexture` / `Shader-to-Texture`、TS 数学与几何原语（`M2-D`）、glTF 完整材质与 C++ 扩展渲染算子（`M2-E`）、轻量实时预览器与 `StylizedBay` 退出样例（`M2-F`）。
+- **discard 只查一次**：着色器是否含 `discard` 在编译或加载时记录，不再每帧扫描 SPIR-V。
+- **图元**：线与点走同一套实例化、剔除、阴影与 GPU ID 拾取；点大小取材质的 `pointSize`，线宽 1 像素。
+- **材质扩展记录**：UV 变换、第二套 UV、ior、specular 与 clearcoat 放在材质缓冲末尾，只有用到的材质才有这份记录；默认材质的数据与画面不变。
+- **采样**：横纵环绕可以不同，支持镜像；`RGBA16F` 与 `RGBA32F` 等浮点纹理同样生成 mip。
+- **Shader-to-Texture**：`ctx.renderTexture` 在步末用 Pass 着色器绘制一次并读回为普通纹理。
+- **材质槽不限**：40 个槽的模型渲染与拾取一致。
+- **验收测试**：`OpenRenderer`（含 `MaterialFeatureTests.cpp`）、`V2Textures`、`V2Limits`、`V2Assets`。
+
+## 尚未完成（`M2-H` 起）
+
+- 抗锯齿、阴影设置、渲染插值（`M2-H`）；轻量实时预览器与 `StylizedBay` 退出样例（`M2-F`）。
 - 点光与聚光的阴影。
 
 ## 已知限制
 
-- 非线性滤波或非 `RGBA8` 2D 纹理暂不自动生成 mipmap。
+- 深度纹理不生成 mipmap。
 - **每帧缓冲区。** 每次绘制都会新建若干每帧缓冲区。
 - **半透明重排。** 半透明条目的深度顺序一变，全部视图与级联的计划都会重建，不透明部分也不例外。
 - **离屏视图的镜头参数。** `linearizeDepth()` 与 `EnvContext` 的视口、近远平面取自主视图，离屏 Pass 的相机参数不同时不准确。

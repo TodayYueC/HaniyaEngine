@@ -12,6 +12,7 @@ struct VertexInput {
     float4 color;
     uint vertexId;
     uint instanceId;
+    float2 uv1;
 };
 struct DrawContext {
     float time;
@@ -61,25 +62,10 @@ float3 sampleEnvironment(float3 dir, float roughness, EnvContext ctx) {
 }
 
 float3 standardLight(Surface s, LightSample l, LightContext ctx) {
-    float3 n = normalize(s.normal);
-    float nl = dot(n, l.direction);
+    _HaniyaBrdf b = _haniyaBrdf(s);
+    float nl = dot(b.n, l.direction);
     if (nl <= 0.0) return float3(0.0, 0.0, 0.0);
-    float3 v = ctx.viewDir;
-    float metallic = saturate(s.metallic);
-    float alpha = max(s.roughness * s.roughness, 0.002);
-    float3 f0 = lerp(float3(0.04, 0.04, 0.04), s.albedo.rgb, metallic);
-    float3 diffuseColor = s.albedo.rgb * (1.0 - metallic);
-    float nv = max(dot(n, v), 1e-4);
-    float3 h = normalize(l.direction + v);
-    float nh = saturate(dot(n, h));
-    float a2 = alpha * alpha;
-    float denom = nh * nh * (a2 - 1.0) + 1.0;
-    float dist = a2 / (PI * denom * denom);
-    float k = alpha * 0.5;
-    float vis = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
-    float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(v, h)), 5.0);
-    float3 spec = dist * vis * fresnel * PI;
-    return (diffuseColor * (1.0 - fresnel) + spec) * (l.radiance * l.shadow) * nl;
+    return _haniyaReflected(b, l.direction, nl) * (l.radiance * l.shadow);
 }
 
 static uint _haniyaExtraBuf = 0xffffffffu;

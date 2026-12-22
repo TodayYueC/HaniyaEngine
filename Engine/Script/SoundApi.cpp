@@ -30,10 +30,10 @@ Instance* soundInstance(JSContext* ctx, const char* op, bool playing = false) {
 JSValue jsPlaySound(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = soundInstance(ctx, "playSound", true);
     if (!inst) return JS_EXCEPTION;
-    if (argc < 1 || !JS_IsString(argv[0]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "playSound", "expected sound cue string"});
     SoundPlay play;
-    play.cue = jsReadString(ctx, argv[0]);
+    if (argc) play.cue = assetKeyOf(ctx, argv[0]);
+    if (play.cue.empty())
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "playSound", "expected a sound name or what asset.sound returned"});
     if (argc > 1 && !JS_IsUndefined(argv[1])) {
         const auto o = argv[1];
         if (!JS_IsObject(o)) return throwError(ctx, Error{ErrorCode::InvalidValue, "playSound.opts", "expected options object"});

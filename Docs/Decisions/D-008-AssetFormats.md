@@ -9,17 +9,20 @@
 3. **导入支持多种格式，引擎内部只有一套数据。** 所有来源统一转换为 `ImageAsset`、`ModelAsset`、`SoundAsset` 等内部数据。渲染、玩法、编辑器和 AI 接口不区分来源格式，换格式不需要改代码。
 4. **源格式解码器属于开发与构建端。** 构建期转换为少数运行时格式，发行 `player` 默认不携带 FBX、DAE、EXR、SVG 等源格式解码器。需要在运行时加载玩家文件（如模组、自定义图片）的游戏，可在工程中按格式启用。`M3` 构建管线完成前，`player` 可以暂时直接解码，但要记录体积影响。
 
-## 2. 现状（2026-12-22，提交 `8590360`）
+## 2. 现状（2026-12-22，`M2-E` 完成后）
 
-| 类型 | v2 已实现 | 冻结的 v1 |
+| 类型 | v2 已实现 | 仍缺 |
 | --- | --- | --- |
-| 图片 | `Engine/Import` 只读 PNG，TS 还没有文件加载入口 | PNG、JPEG、BMP、TGA、GIF 首帧 |
-| 模型 | `Engine/Import` 只读静态 glTF / GLB，尚未接入 v2 工程 | glTF、GLB、OBJ |
-| 音频 | WAV | WAV、MP3、Ogg Vorbis、FLAC（最长 10 秒） |
-| 视频 | 无 | 无 |
-| 字体 | FreeType 读取 TrueType / OpenType | 同左 |
+| 图片 | PNG、JPEG、BMP、TGA、GIF 首帧、HDR；16 位与 HDR 保持浮点精度 | 第 3 节其余图片格式 |
+| 模型 | glTF、GLB、OBJ + MTL，静态网格、层级与材质 | FBX、DAE；骨骼与动画按静态导入并报告损失 |
+| 音频 | WAV、Ogg Vorbis、MP3、FLAC，整段解码 | 流式播放、Opus |
+| 视频 | 无 | `M4-G` |
+| 字体 | TTF、TTC、OTF、OTC，可选集合中的某一个字体 | WOFF、WOFF2、BMFont |
 
-`Engine/Import/Import.cpp` 写死四种扩展名，`Engine/Assets/Importers.cpp` 另有一张更全的依赖扫描表。两者并不一致，扫描表里有的格式不等于能够解码。
+- 依赖扫描与解码共用 `assets::Importers` 一张表，C++ 扩展可以登记自己的格式，`describe` 的 `assetFormats` 列出实际支持的格式。
+- 每种格式都有正常、截断与扩展名不符三类用例（`Formats`、`ModelFormats`、`V2Assets`）。扩展名与内容不符时报错并指出实际格式。
+- TS 可以省略扩展名：`asset.texture("Art/wall")` 会找到唯一的 `wall.*`，换格式不需要改代码；同名多个格式并存时要求写明扩展名。
+- 第 6 节的五项证据尚缺两类：除 `Samples/Models` 与音频样本外，格式测试的文件由测试程序生成，还不是常见工具导出的文件；“重新导入”只在开发期热重载中验证。两项随 `M3-G` 的构建期转换补齐。
 
 ## 3. 格式清单与完成时间
 
@@ -27,21 +30,21 @@
 
 | 类型 | 格式 | Godot | 要求 | 任务 |
 | --- | --- | :---: | :---: | :---: |
-| 图片 | PNG、JPEG、BMP、TGA、HDR | 有 | 必须 | `M2-E` |
+| 图片 | PNG、JPEG、BMP、TGA、HDR | 有 | 必须 | `M2-E` 已实现 |
 | 图片 | WebP、EXR、DDS、KTX / KTX2、SVG（导入时栅格化） | 有 | 必须 | `M3-G` |
-| 图片 | GIF 首帧 | 无 | 必须（v1 已有，不倒退） | `M2-E` |
+| 图片 | GIF 首帧 | 无 | 必须（v1 已有，不倒退） | `M2-E` 已实现 |
 | 图片 | GIF、WebP 动画帧，PSD（合成后的图像） | 无 | 必须 | `M3-G` |
-| 模型 | glTF、GLB、OBJ + MTL | 有 | 必须 | `M2-E` |
+| 模型 | glTF、GLB、OBJ + MTL | 有 | 必须 | `M2-E` 已实现 |
 | 模型 | FBX、DAE：静态网格、层级、材质 | 有 | 必须 | `M3-G` |
 | 模型 | glTF / GLB、FBX、DAE：骨骼、蒙皮与动画 | 有 | 必须 | `M4-C` |
-| 音频 | WAV、Ogg Vorbis、MP3 | 有 | 必须 | `M2-E` |
-| 音频 | FLAC | 无 | 必须（v1 已有，不倒退） | `M2-E` |
+| 音频 | WAV、Ogg Vorbis、MP3 | 有 | 必须 | `M2-E` 已实现 |
+| 音频 | FLAC | 无 | 必须（v1 已有，不倒退） | `M2-E` 已实现 |
 | 音频 | 以上压缩格式的长音乐流式播放 | 有 | 必须 | `M4-E` |
 | 音频 | Opus | 无 | 必须 | `M4-E` |
 | 视频 | Ogg Theora（`.ogv`，可带 Vorbis 音轨） | 有 | 必须 | `M4-G` |
 | 视频 | WebM（VP9、AV1，可带 Opus / Vorbis 音轨）：包内解码 | 无 | 必须 | `M4-G` |
 | 视频 | MP4、MOV（H.264、H.265、AAC）：调用系统解码器直接播放 | 无 | 必须 | `M4-G` |
-| 字体 | TTF、TTC、OTF、OTC | 有 | 必须 | `M2-E` 补齐验收 |
+| 字体 | TTF、TTC、OTF、OTC | 有 | 必须 | `M2-E` 已实现 |
 | 字体 | WOFF、WOFF2、BMFont（`.fnt`） | 有 | 必须 | `M3-G` |
 | 模型 | `.blend` | 有 | 不做 | — |
 | 其他 | USD、Alembic | 无 | `v1.0` 之后按需评估 | — |
@@ -65,7 +68,7 @@ Godot 一栏依据其官方文档（2026-12-22 查阅）：[图片](https://docs
 
 | 用途 | 候选 | 许可 |
 | --- | --- | --- |
-| JPEG、BMP、TGA、GIF、HDR | `stb_image`（已在依赖中） | MIT / 公有领域 |
+| PNG、JPEG、BMP、TGA、GIF、HDR | `stb_image`（已在依赖中） | MIT / 公有领域 |
 | MP3、FLAC、Ogg Vorbis | `dr_mp3`、`dr_flac`、`stb_vorbis`（已在依赖中） | MIT / 公有领域 |
 | FBX | `ufbx`（Godot 同款，单文件，不需要 Autodesk SDK） | MIT / 公有领域 |
 | DAE | 比较自写精简读取与 Assimp 单格式构建后决定 | 待定 |

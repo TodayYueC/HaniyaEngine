@@ -130,7 +130,7 @@ Result<Value> paint(const Request& r) {
     result.images.push_back(*image);
     for (auto& material : result.materials) {
         std::erase_if(material.textures, [](const auto& slot) { return slot.role == "baseColor"; });
-        material.textures.push_back({"baseColor",index,Usage::Color,"rgba",0});
+        material.textures.push_back({"baseColor",index,Usage::Color,"rgba"});
     }
     return Value{std::move(result)};
 }
@@ -272,6 +272,6 @@ Registry Registry::standard() {
 }
 
 bool Registry::immediate(const Operator& op) {
-    return !op.inputs && !op.maxInputs && op.outputKind == "model" && op.category != "raw";
+    return op.file.empty() && !op.inputs && !op.maxInputs && op.outputKind == "model" && op.category != "raw";
 }
 }

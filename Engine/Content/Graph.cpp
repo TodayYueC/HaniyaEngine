@@ -33,6 +33,9 @@ std::size_t bytesUsed(const ContourSet& profile) {
     return size;
 }
 
+std::size_t bytesUsed(const SoundAsset& sound) { return sound.samples.size() * sizeof(float); }
+std::size_t bytesUsed(const FontAsset& font) { return font.bytes.size(); }
+
 base::AssetId identity(std::string_view scope, std::string_view key) {
     const auto hi = base::Hasher{}.text("generator").text(scope).text(key).value();
     const auto lo = base::Hasher{}.text("member").text(scope).text(key).value();
@@ -44,6 +47,8 @@ std::string_view valueKind(const Value& value) noexcept {
     if (std::holds_alternative<ImageAsset>(value)) return "image";
     if (std::holds_alternative<ModelAsset>(value)) return "model";
     if (std::holds_alternative<ContourSet>(value)) return "profile";
+    if (std::holds_alternative<SoundAsset>(value)) return "sound";
+    if (std::holds_alternative<FontAsset>(value)) return "font";
     return "unknown";
 }
 
@@ -140,7 +145,9 @@ Status Registry::add(std::string name, Operator op) {
 Status Product::publish(std::string key, Output& output) const {
     if (auto image = std::get_if<ImageAsset>(value.get())) return output.image(std::move(key), *image);
     if (auto model = std::get_if<ModelAsset>(value.get())) return output.model(std::move(key), *model);
-    return Error{ErrorCode::Unsupported, std::move(key), "only image and model products can be published to Output"};
+    if (auto sound = std::get_if<SoundAsset>(value.get())) return output.sound(std::move(key), *sound);
+    if (auto font = std::get_if<FontAsset>(value.get())) return output.font(std::move(key), *font);
+    return Error{ErrorCode::Unsupported, std::move(key), "only image, model, sound and font products can be published to Output"};
 }
 
 Status Graph::update(const Registry& registry, std::span<const Node> nodes, std::uint64_t sessionSeed,
@@ -155,9 +162,15 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
     }
 
     // Index previous products by recipe so renamed/reordered/duplicated nodes reuse immutable values.
-    std::map<std::uint64_t, std::pair<std::shared_ptr<const Value>, std::uint64_t>> byRecipe;
+    struct Made {
+        std::shared_ptr<const Value> value;
+        std::uint64_t fingerprint{};
+        std::shared_ptr<const std::vector<Loss>> losses;
+    };
+    std::map<std::uint64_t, Made> byRecipe;
     for (const auto& [k, product] : products_)
-        byRecipe.try_emplace(product.recipe, product.value, product.fingerprint);
+        byRecipe.try_emplace(product.recipe, Made{product.value, product.fingerprint, product.losses});
+    std::map<std::string, Result<std::vector<std::uint8_t>>, std::less<>> files;  // Read once per update.
 
     const auto whereIs = [&](const Node& node) {
         return node.location.empty() ? scope_ + "/" + node.key : node.location + " " + node.key;
@@ -220,17 +233,37 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         }
 
         // Declared file inputs are validated, read, and hashed into the recipe before evaluation.
-        std::map<std::string, std::vector<std::uint8_t>, std::less<>> declaredBytes;
-        for (const auto& path : node.declaredFiles) {
+        std::map<std::string, const Result<std::vector<std::uint8_t>>*, std::less<>> declared;
+        const auto textOf = [](const std::vector<std::uint8_t>& bytes) {
+            return std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        };
+        const auto declare = [&](const std::string& path) -> const Result<std::vector<std::uint8_t>>& {
+            auto it = files.find(path);
+            if (it == files.end()) it = files.emplace(path, reader(path)).first;
+            declared.emplace(path, &it->second);
+            return it->second;
+        };
+        auto wanted = node.declaredFiles;
+        if (!op.file.empty()) wanted.push_back(options.at(op.file));
+        for (const auto& path : wanted) {
             if (!validRelativePath(path))
                 return Error{ErrorCode::OutsideRoot, where + "/" + path, "declared file must be a clean root-relative path"};
-            if (declaredBytes.contains(path)) continue;
+            if (declared.contains(path)) continue;
             if (!reader)
                 return Error{ErrorCode::MissingInput, where + "/" + path, "no file reader configured for declared file " + path};
-            auto loaded = reader(path);
-            if (auto* error = std::get_if<Error>(&loaded))
-                return Error{error->code, where + "/" + path, error->message};
-            declaredBytes.emplace(path, std::get<std::vector<std::uint8_t>>(std::move(loaded)));
+            std::vector<std::string> todo{path};
+            while (!todo.empty()) {
+                const auto next = std::move(todo.back());
+                todo.pop_back();
+                const auto& loaded = declare(next);
+                if (auto* error = std::get_if<Error>(&loaded)) {
+                    if (next == path) return Error{error->code, where + "/" + path, error->message};
+                    continue;
+                }
+                if (!op.references) continue;
+                for (auto& other : op.references(next, textOf(std::get<0>(loaded))))
+                    if (validRelativePath(other) && !declared.contains(other)) todo.push_back(std::move(other));
+            }
         }
 
         const bool dynamic = node.lifetime == Lifetime::Dynamic;
@@ -249,9 +282,10 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             hash.text("blob:" + name).u64(bytes.size());
             if (!bytes.empty()) hash.text({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
         }
-        for (const auto& [path, bytes] : declaredBytes) {
-            hash.text("file:" + path).u64(bytes.size());
-            if (!bytes.empty()) hash.text({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+        for (const auto& [path, content] : declared) {
+            const auto* bytes = std::get_if<0>(content);
+            hash.text("file:" + path).u64(bytes ? bytes->size() : UINT64_MAX);
+            if (bytes && !bytes->empty()) hash.text(textOf(*bytes));
         }
         for (const auto& ring : node.rings) {
             hash.u64(ring.size());
@@ -275,28 +309,39 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         const auto recipe = hash.value();
         std::shared_ptr<const Value> value;
         std::uint64_t fingerprint = 0;
+        std::shared_ptr<const std::vector<Loss>> losses;
         const auto old = products_.find(node.key);
         if (old != products_.end() && old->second.recipe == recipe) {
             value = old->second.value;
             fingerprint = old->second.fingerprint;
+            losses = old->second.losses;
             ++cached;
         } else if (auto hit = byRecipe.find(recipe); hit != byRecipe.end()) {
-            value = hit->second.first;
-            fingerprint = hit->second.second;
+            value = hit->second.value;
+            fingerprint = hit->second.fingerprint;
+            losses = hit->second.losses;
             ++cached;
         } else {
-            const std::function<Result<std::vector<std::uint8_t>>(std::string_view)> auditedRead =
-                [&](std::string_view path) -> Result<std::vector<std::uint8_t>> {
+            const std::function<Result<std::string_view>(std::string_view)> auditedView =
+                [&](std::string_view path) -> Result<std::string_view> {
                     if (!validRelativePath(path))
                         return Error{ErrorCode::OutsideRoot, std::string(path), "file path must be a clean root-relative path"};
-                    auto it = declaredBytes.find(path);
-                    if (it == declaredBytes.end())
+                    auto it = declared.find(path);
+                    if (it == declared.end())
                         return Error{ErrorCode::Undeclared, std::string(path),
                                      "undeclared file access '" + std::string(path) + "'; add it to generator files"};
-                    return it->second;
+                    if (auto* error = std::get_if<Error>(it->second)) return *error;
+                    return textOf(std::get<0>(*it->second));
                 };
+            const std::function<Result<std::vector<std::uint8_t>>(std::string_view)> auditedRead =
+                [&](std::string_view path) -> Result<std::vector<std::uint8_t>> {
+                    auto view = auditedView(path);
+                    if (auto* error = std::get_if<Error>(&view)) return *error;
+                    return std::get<0>(*declared.find(path)->second);
+                };
+            std::vector<Loss> reported;
             Request req{params, inputs, seed, dynamic ? std::optional{tick} : std::nullopt, node.rings,
-                        node.key, node.lifetime, &options, &arrays, &auditedRead, &node.blobs, {limit_.bytes - cost, limit_.setting}};
+                        node.key, node.lifetime, &options, &arrays, &auditedRead, &node.blobs, {limit_.bytes - cost, limit_.setting}, &auditedView, &reported};
             auto result = op.evaluate(req);
             if (auto* error = std::get_if<Error>(&result))
                 return Error{error->code, error->path.empty() ? where : where + "/" + error->path, error->message};
@@ -308,7 +353,8 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
                 return Error{error->code, where + "/" + error->path, error->message};
             fingerprint = std::visit([](const auto& a) { return digest(a); }, asset);
             value = std::make_shared<const Value>(std::move(asset));
-            byRecipe.emplace(recipe, std::pair{value, fingerprint});
+            if (!reported.empty()) losses = std::make_shared<const std::vector<Loss>>(std::move(reported));
+            byRecipe.emplace(recipe, Made{value, fingerprint, losses});
             ++evaluated;
             ++byLifetime[std::size_t(node.lifetime)];
         }
@@ -318,7 +364,7 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             cost += bytes;
         }
         next.emplace(node.key, Product{identity(scope_, node.key), recipe, fingerprint, node.lifetime,
-                                       node.location, std::move(value), node.memberPath, node.internal});
+                                       node.location, std::move(value), node.memberPath, node.internal, std::move(losses)});
         return {};
     };
 

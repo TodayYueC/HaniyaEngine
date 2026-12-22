@@ -2,10 +2,18 @@
 // Header-only C++20 thin wrapper over haniya/ext_abi.h. Zero engine library link dependencies.
 #include <haniya/ext_abi.h>
 #include <algorithm>
+#include <concepts>
 #include <cstring>
 #include <span>
 #include <string_view>
 #include <type_traits>
+
+// Emitted even though nothing here calls it: the engine looks it up by name.
+#if defined(__GNUC__) || defined(__clang__)
+extern "C" __attribute__((used)) HANIYA_EXT_EXPORT inline uint32_t haniya_extension_abi() { return HANIYA_EXT_ABI_VERSION; }
+#else
+extern "C" HANIYA_EXT_EXPORT inline uint32_t haniya_extension_abi() { return HANIYA_EXT_ABI_VERSION; }
+#endif
 
 namespace haniya::ext {
 
@@ -27,6 +35,38 @@ inline double paramOf(const HaniyaOpRequest* req, std::string_view name, double 
         if (req->params[i].name && name == req->params[i].name) return req->params[i].default_value;
     }
     return fallback;
+}
+
+inline std::string_view optionOf(const HaniyaOpRequest* req, std::string_view name) noexcept {
+    for (uint32_t i = 0; req && i < req->option_count; ++i)
+        if (name == req->option_names[i]) return req->option_values[i];
+    return {};
+}
+
+// Descriptions with their size and defaults filled in.
+inline HaniyaMaterialDesc material(const char* name = nullptr) noexcept {
+    HaniyaMaterialDesc d{};
+    d.struct_size = sizeof(d);
+    d.name = name;
+    for (float& c : d.base_color) c = 1;
+    d.roughness = 1;
+    d.cutoff = 0.5f;
+    d.base_color_image = d.normal_image = d.metallic_roughness_image = d.occlusion_image = d.emissive_image = -1;
+    return d;
+}
+inline HaniyaMeshDesc mesh(std::span<const float> positions, std::span<const uint32_t> indices) noexcept {
+    HaniyaMeshDesc d{};
+    d.struct_size = sizeof(d);
+    d.positions = positions.data();
+    d.vertex_count = static_cast<uint32_t>(positions.size() / 3);
+    d.indices = indices.data();
+    d.index_count = static_cast<uint32_t>(indices.size());
+    d.material = d.node = -1;
+    return d;
+}
+inline HaniyaImageDesc image(uint32_t width, uint32_t height, const void* pixels,
+                             HaniyaPixelFormat format = HANIYA_PIXEL_RGBA8, HaniyaImageUsage usage = HANIYA_IMAGE_COLOR) noexcept {
+    return {sizeof(HaniyaImageDesc), nullptr, width, height, static_cast<uint32_t>(format), static_cast<uint32_t>(usage), pixels};
 }
 
 template<class T>
@@ -81,6 +121,33 @@ inline HaniyaValue makeU64(uint64_t v) noexcept {
     return out;
 }
 
+// For out: a TypedArray in TS. `data` must stay valid until the function is called again.
+template<class T>
+inline HaniyaValue makeBuffer(std::span<const T> data) noexcept {
+    HaniyaValue out{};
+    out.kind = HANIYA_ARG_BUFFER;
+    out.as.buf = {data.data(), data.size(), static_cast<uint32_t>(dtypeOf<T>()), 0};
+    return out;
+}
+
+// Runs run(batch) for the entities that have all components; see HaniyaBatch.
+template<class Run> requires std::invocable<Run&, const HaniyaBatch&>
+int32_t query(const HaniyaSystemCtx* ctx, std::span<const char* const> components, Run&& run, HaniyaExtError* err) {
+    return ctx->query(ctx->ctx, components.data(), static_cast<uint32_t>(components.size()),
+                      [](void* user, const HaniyaBatch* batch, HaniyaExtError*) -> int32_t {
+                          return (*static_cast<std::remove_reference_t<Run>*>(user))(*batch);
+                      }, &run, err);
+}
+
+// A column of a batch, or an empty span when it is missing or of another type.
+template<class T>
+std::span<T> column(const HaniyaBatch& batch, const char* component, const char* field, HaniyaExtError* err = nullptr) noexcept {
+    HaniyaMutBufferView view{};
+    if (batch.column(batch.ctx, component, field, &view, err) != HANIYA_EXT_OK || view.dtype != static_cast<uint32_t>(dtypeOf<T>()))
+        return {};
+    return {static_cast<T*>(view.data), view.count};
+}
+
 class Host {
 public:
     explicit Host(const HaniyaHostApi* api) noexcept : api_(api) {}
@@ -95,12 +162,24 @@ public:
         return api_->register_ts_function(api_->host_ctx, &d, err);
     }
 
-    int32_t registerOperator(const char* name, uint32_t version, std::span<const HaniyaOpParamDesc> defaults,
-                             HaniyaOperatorEvalMeshFn fn, void* user = nullptr, HaniyaExtError* err = nullptr) const noexcept {
-        HaniyaOperatorDesc d{sizeof(HaniyaOperatorDesc), name, version,
-                             defaults.empty() ? nullptr : defaults.data(),
-                             static_cast<uint32_t>(defaults.size()), fn, user};
+    int32_t registerOperator(const char* name, uint32_t version, std::span<const HaniyaOpParamDesc> params,
+                             HaniyaOperatorFn fn, void* user = nullptr, HaniyaExtError* err = nullptr,
+                             std::span<const HaniyaOpOptionDesc> options = {}, HaniyaContentKind output = HANIYA_CONTENT_MODEL,
+                             const char* summary = nullptr) const noexcept {
+        HaniyaOperatorDesc d{sizeof(HaniyaOperatorDesc), name, summary, version, static_cast<uint32_t>(output),
+                             params.data(), static_cast<uint32_t>(params.size()),
+                             options.data(), static_cast<uint32_t>(options.size()), fn, user};
         return api_->register_operator(api_->host_ctx, &d, err);
+    }
+
+    // Fills in struct_size.
+    int32_t registerImporter(HaniyaImporterDesc desc, HaniyaExtError* err = nullptr) const noexcept {
+        desc.struct_size = sizeof(desc);
+        return api_->register_importer(api_->host_ctx, &desc, err);
+    }
+    int32_t registerGpuOperator(HaniyaGpuOperatorDesc desc, HaniyaExtError* err = nullptr) const noexcept {
+        desc.struct_size = sizeof(desc);
+        return api_->register_gpu_operator(api_->host_ctx, &desc, err);
     }
 
     int32_t registerSystem(const char* name, HaniyaPhase phase,

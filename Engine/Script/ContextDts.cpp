@@ -102,9 +102,20 @@ void emitContextDts(std::ostream& out) {
   }
   export interface SoundChange { gain?: number; pan?: number; rate?: number; loop?: boolean; /** Seconds over which gain, pan and rate move to the new values. */ fade?: number; }
   export interface BusOptions { gain?: number; paused?: boolean; fade?: number; }
-  export interface TextStyle { size?: number; /** A name from "fonts" in project.haniya; the default font otherwise. */ font?: string; align?: "left" | "center" | "right"; lineHeight?: number; maxWidth?: number; }
+  export interface TextStyle { size?: number; /** A name from "fonts" in project.haniya or the key of an asset.font; the default font otherwise. */ font?: string; align?: "left" | "center" | "right"; lineHeight?: number; maxWidth?: number; }
   export interface TextMetrics { width: number; height: number; lines: number; missing: number; }
   export interface LabelDesc extends TextStyle { text: string; color?: Vec4Tuple; layers?: number; pickable?: boolean; }
+  export interface ModelInfo {
+    /** Parents come first; parent is an index into nodes or -1. matrix is column-major and relative to the parent; meshes are indices into meshes. */
+    readonly nodes: readonly { readonly key: string; readonly name: string; readonly parent: number; readonly matrix: number[]; readonly meshes: number[] }[];
+    readonly meshes: readonly { readonly key: string; readonly name: string; readonly mesh: MeshHandle; readonly materials: MaterialHandle[] }[];
+    readonly materials: readonly { readonly key: string; readonly name: string; readonly material: MaterialHandle }[];
+    readonly textures: readonly TextureHandle[];
+    readonly bounds: { readonly min: Vec3Tuple; readonly max: Vec3Tuple };
+  }
+  export interface SpawnModelOptions extends TransformData { parent?: EntityId; /** First part of every entity's origin member; the asset key by default. */ member?: string; layers?: number; castShadows?: boolean; pickable?: boolean; }
+  /** nodes matches ModelInfo.nodes; named finds the first node with a name. Destroy root to remove all of it. */
+  export interface SpawnedModel { readonly root: EntityId; readonly nodes: readonly EntityId[]; readonly named: Readonly<Record<string, EntityId>>; }
   /** releasing counts resources given up but still drawn with. */
   export interface ResourceStats { readonly meshes: number; readonly textures: number; readonly materials: number; readonly buffers: number; readonly releasing: number; readonly bytes: number; readonly limitBytes: number; }
 )";
@@ -149,7 +160,7 @@ void emitStepContextDts(std::ostream& out) {
     measureText(text: string, style?: TextStyle): TextMetrics;
     setLabel(entity: EntityId, desc: LabelDesc): void;
     /** Starts with this step's commit. The handle stays harmless after the sound has ended. */
-    playSound(cue: string, opts?: SoundOptions): SoundHandle;
+    playSound(sound: string | SoundAsset, opts?: SoundOptions): SoundHandle;
     stopSound(sound: SoundHandle, opts?: { fadeOut?: number }): void;
     pauseSound(sound: SoundHandle): void;
     resumeSound(sound: SoundHandle): void;
@@ -181,7 +192,12 @@ void emitStepContextDts(std::ostream& out) {
     compileShader(desc: ShaderDesc): void;
     setAtmosphere(desc: AtmosphereDesc | null): void;
     setRenderPipeline(desc: RenderPipelineDesc | null): void;
-    mesh(key: string): MeshHandle; material(key: string): MaterialHandle; texture(key: string): TextureHandle;
+    /** The first mesh, material or texture of an asset, by key or by what gen.*, asset.* or defineAsset returned; 0n when it has none. */
+    mesh(asset: string | ContentNode): MeshHandle; material(asset: string | ContentNode): MaterialHandle; texture(asset: string | ContentNode): TextureHandle;
+    /** Everything a model asset holds. */
+    model(asset: string | ContentNode): ModelInfo;
+    /** Makes a model's hierarchy: a root placed by the options, and below it one entity per node. */
+    spawnModel(asset: string | ContentNode, opts?: SpawnModelOptions): SpawnedModel;
   }
 )";
 }

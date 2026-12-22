@@ -117,6 +117,8 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
     std::optional<render::Resources::Transaction> tx;
     if (impl.services.resources) tx.emplace(impl.services.resources->begin());
     if (auto err = evaluateAndUploadContent(*candidate, tx ? &*tx : nullptr, nullptr)) return *err;
+    auto fonts = prepareFonts(*candidate, nullptr);
+    if (auto* err = std::get_if<Error>(&fonts)) return *err;
 
     if (auto err = simulation.world().checkStructural("load")) return *err;
     std::set<std::string> candidateComps;
@@ -139,6 +141,8 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
         impl.componentTypes[c.name] = std::get<std::uint32_t>(t);
     }
     if (tx) (void)tx->commit();
+    for (const auto& publish : std::get<0>(fonts)) publish();
+    publishSounds(*candidate, nullptr);
     impl.active = std::move(candidate);
     auto alive = impl.alive;
     Host::Impl* implPtr = &impl;
@@ -160,8 +164,9 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
 
     std::optional<render::Resources::Transaction> tx;
     if (impl.services.resources) tx.emplace(impl.services.resources->begin());
-    const auto* prevAssets = impl.active ? &impl.active->uploadedAssets : nullptr;
-    if (auto err = evaluateAndUploadContent(*candidate, tx ? &*tx : nullptr, prevAssets)) return err;
+    if (auto err = evaluateAndUploadContent(*candidate, tx ? &*tx : nullptr, impl.active.get())) return err;
+    auto fonts = prepareFonts(*candidate, impl.active.get());
+    if (auto* err = std::get_if<Error>(&fonts)) return *err;
 
     if (auto err = sim.world().checkStructural("reload")) return err;
 
@@ -223,6 +228,8 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
         if (!nextTypes.contains(name)) (void)sim.world().unregisterPool(typeId);
     }
     if (tx) (void)tx->commit();
+    for (const auto& publish : std::get<0>(fonts)) publish();
+    publishSounds(*candidate, impl.active.get());
 
     auto oldActive = std::move(impl.active);
     impl.componentTypes = std::move(nextTypes);
@@ -266,46 +273,6 @@ std::vector<world::Binding> Host::bindings() const {
     }
     std::sort(out.begin(), out.end());
     return out;
-}
-
-Result<ColumnView> Host::columnOf(world::StepContext& step, std::string_view component,
-                                  std::string_view field, bool write) {
-    const auto typeOpt = step.view().typeNamed(component);
-    if (!typeOpt) return Error{ErrorCode::MissingComponent, std::string(component), "component not registered in world"};
-    auto* basePool = write ? step.writePool(*typeOpt) : const_cast<world::detail::PoolBase*>(step.readPool(*typeOpt));
-    if (step.violation()) return *step.violation();
-    auto* typed = dynamic_cast<TypedPool*>(basePool);
-    if (!typed) return Error{ErrorCode::Unsupported, std::string(component), "component is not a typed column pool"};
-    const auto& fields = typed->desc().fields;
-    for (std::size_t i = 0; i < fields.size(); ++i) {
-        if (fields[i].name != field) continue;
-        switch (fields[i].kind) {
-        case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4: {
-            auto& v = typed->f32Col(i);
-            return ColumnView{v.data(), v.size(), NativeDType::F32};
-        }
-        case FieldKind::F64: {
-            auto& v = typed->f64Col(i);
-            return ColumnView{v.data(), v.size(), NativeDType::F64};
-        }
-        case FieldKind::I32: {
-            auto& v = typed->i32Col(i);
-            return ColumnView{v.data(), v.size(), NativeDType::I32};
-        }
-        case FieldKind::Bool: {
-            auto& v = typed->boolCol(i);
-            return ColumnView{v.data(), v.size(), NativeDType::U8};
-        }
-        case FieldKind::Entity: {
-            auto& v = typed->entityCol(i);
-            return ColumnView{v.data(), v.size(), NativeDType::U64};
-        }
-        case FieldKind::String:
-            return Error{ErrorCode::Unsupported, std::string(component) + "." + std::string(field),
-                         "string columns are not exposed as raw native buffers"};
-        }
-    }
-    return Error{ErrorCode::MissingInput, std::string(component) + "." + std::string(field), "field not found"};
 }
 
 std::string Host::log() const { return impl_->active ? impl_->active->log : std::string{}; }

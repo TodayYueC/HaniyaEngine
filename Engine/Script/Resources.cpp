@@ -32,24 +32,11 @@ JSValue jsCreateTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
     return packHandle(ctx, std::get<render::TextureHandle>(res));
 }
 
-JSValue jsAssetHandle(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || argc < 1 || !JS_IsString(argv[0]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "asset", "expected asset key string"});
-    const std::string key = jsReadString(ctx, argv[0]);
-    auto it = inst->uploadedAssets.find(key);
-    if (it == inst->uploadedAssets.end())
-        return throwError(ctx, Error{ErrorCode::MissingInput, key, "content asset not found"});
-    const auto& a = it->second;
-    if (magic == 0) return a.meshes.empty() ? JS_NewBigUint64(ctx, 0) : packHandle(ctx, a.meshes.front());
-    if (magic == 1) return a.materials.empty() ? JS_NewBigUint64(ctx, 0) : packHandle(ctx, a.materials.front());
-    return a.textures.empty() ? JS_NewBigUint64(ctx, 0) : packHandle(ctx, a.textures.front());
-}
-
 }  // namespace
 
 void attachResourceMethods(JSContext* ctx, JSValue obj, Instance&) {
     attachReleaseMethods(ctx, obj);
+    attachModelMethods(ctx, obj);
     JS_SetPropertyStr(ctx, obj, "createMesh", JS_NewCFunction(ctx, jsCreateMesh, "createMesh", 1));
     JS_SetPropertyStr(ctx, obj, "updateMesh", JS_NewCFunction(ctx, jsUpdateMesh, "updateMesh", 2));
     JS_SetPropertyStr(ctx, obj, "createTexture", JS_NewCFunction(ctx, jsCreateTexture, "createTexture", 1));
@@ -62,9 +49,6 @@ void attachResourceMethods(JSContext* ctx, JSValue obj, Instance&) {
     JS_SetPropertyStr(ctx, obj, "compileShader", JS_NewCFunction(ctx, jsCompileShader, "compileShader", 1));
     JS_SetPropertyStr(ctx, obj, "setAtmosphere", JS_NewCFunction(ctx, jsSetAtmosphere, "setAtmosphere", 1));
     JS_SetPropertyStr(ctx, obj, "setRenderPipeline", JS_NewCFunction(ctx, jsSetRenderPipeline, "setRenderPipeline", 1));
-    JS_SetPropertyStr(ctx, obj, "mesh", JS_NewCFunctionMagic(ctx, jsAssetHandle, "mesh", 1, JS_CFUNC_generic_magic, 0));
-    JS_SetPropertyStr(ctx, obj, "material", JS_NewCFunctionMagic(ctx, jsAssetHandle, "material", 1, JS_CFUNC_generic_magic, 1));
-    JS_SetPropertyStr(ctx, obj, "texture", JS_NewCFunctionMagic(ctx, jsAssetHandle, "texture", 1, JS_CFUNC_generic_magic, 2));
 }
 
 }  // namespace haniya::script

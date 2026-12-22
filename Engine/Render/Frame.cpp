@@ -106,6 +106,8 @@ std::optional<Hit> hitItem(const Frame& frame, const DrawItem& item, const Ray& 
     if (!inverse) return {};
     const auto o = inverse->point(ray.origin), d = inverse->direction(ray.direction);
     const auto& mesh = *item.data;
+    // A ray never meets a line or a point exactly. The ID pass picks what was drawn of them.
+    if (mesh.topology != Topology::Triangles) return {};
     float best = std::numeric_limits<float>::infinity();
     std::uint32_t triangleIndex = 0;
     for (std::uint32_t i = item.first; i < item.first + item.count; i += 3) {
@@ -209,9 +211,7 @@ std::uint32_t addMaterial(Frame& frame, ResourceIndices& indices, MaterialHandle
                     frame.textureVersions.push_back(resources.version(texture));
                 }
         };
-        for (auto texture : {data.baseTexture, data.normalTexture, data.metallicRoughnessTexture,
-                             data.occlusionTexture, data.emissiveTexture})
-            addTex(texture);
+        for (std::size_t i = 0; i < materialTextureCount; ++i) addTex(data.texture(MaterialTexture(i)));
         for (const auto& [k, tb] : data.textures) { (void)k; addTex(tb.texture); }
         for (const auto& [k, bh] : data.buffers) {
             (void)k;

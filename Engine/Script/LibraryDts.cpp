@@ -34,6 +34,58 @@ std::string operatorParamsDts(const content::Operator& op) {
     return out;
 }
 
+void emitAssetDts(std::ostream& out) {
+    out << R"(  export interface AssetFileOptions { /** Name for ctx.texture, ctx.playSound and the like; the path by default. */ key?: string; /** Fail instead of leaving out what the engine cannot represent. Losses are listed by describe otherwise. */ strict?: boolean; }
+  export interface TextureFileOptions extends AssetFileOptions { /** "normal" and "data" keep the values as they are; "color" is sRGB. */ usage?: "color" | "data" | "normal"; wrap?: WrapMode; filter?: FilterMode; mipmaps?: boolean; }
+  export interface ModelFileOptions extends AssetFileOptions { scale?: number; /** Puts the middle, or the middle of the underside, at 0, 0, 0. */ origin?: "source" | "center" | "bottom"; }
+  export interface FontFileOptions extends AssetFileOptions { /** Which font of a .ttc or .otc collection. */ face?: number; }
+  export type TextureAsset = ContentNode & { readonly op: "asset.texture" };
+  export type ModelAsset = ContentNode & { readonly op: "asset.model" };
+  export type SoundAsset = ContentNode & { readonly op: "asset.sound" };
+  export type FontAsset = ContentNode & { readonly op: "asset.font" };
+  /**
+   * Project files, loaded with the modules and packed with the game wherever they are. The extension may be left out:
+   * "Art/wall" is Art/wall.png today and Art/wall.jpg tomorrow, without a change of code. A file whose content is not
+   * what its extension says is an error that names the real format.
+   */
+  export const asset: {
+    /** PNG, JPEG, BMP, TGA, GIF (first frame) or Radiance HDR. Use it with ctx.texture. 16-bit and HDR files keep their precision. */
+    texture(path: string, opts?: TextureFileOptions): TextureAsset;
+    /** glTF, GLB or OBJ. Use it with ctx.spawnModel or ctx.model. */
+    model(path: string, opts?: ModelFileOptions): ModelAsset;
+    /** WAV, Ogg Vorbis, MP3 or FLAC. Use it with ctx.playSound. */
+    sound(path: string, opts?: AssetFileOptions): SoundAsset;
+    /** TTF, OTF, TTC or OTC. Its key is a font name for labels and canvas text once the modules have loaded. */
+    font(path: string, opts?: FontFileOptions): FontAsset;
+  };
+)";
+}
+
+void emitGpuDts(std::ostream& out, const std::vector<ShaderCompileRequest>& operators) {
+    out << "  /** Slang programs of the project's C++ extensions. Compile one with ctx.compileShader(gpu.name), then use its name in passes, renderTexture or materials. */\n";
+    out << "  export const gpu: {\n";
+    for (const auto& s : operators) {
+        const auto names = [&](const char* field, const auto& list) {
+            if (list.empty()) return;
+            out << " readonly " << field << ": readonly [";
+            for (std::size_t i = 0; i < list.size(); ++i) out << (i ? ", " : "") << '"' << list[i] << '"';
+            out << "];";
+        };
+        out << "    readonly " << tsPropName(s.name) << ": ShaderDesc & { readonly name: \"" << s.name << "\"; readonly mode: \"" << shaderModeName(s.mode) << "\";";
+        if (!s.uniforms.empty()) {
+            out << " readonly uniforms: {";
+            for (const auto& u : s.uniforms) out << " readonly " << tsPropName(u.name) << ": \"" << uniformTypeName(u.type) << "\";";
+            out << " };";
+        }
+        names("hooks", shaderHookNames(s.hooks));
+        names("textures", s.textures);
+        names("buffers", s.buffers);
+        names("storageTextures", s.storageTextures);
+        out << " };\n";
+    }
+    out << "  };\n";
+}
+
 void emitGeometryDts(std::ostream& out, const content::Registry& registry) {
     out << R"(  /** What geometry.* returns. Give it to ctx.createMesh or gen.mesh, or change the arrays first. */
   export interface Mesh { positions: Float32Array; normals?: Float32Array; uvs?: Float32Array; colors?: Float32Array; tangents?: Float32Array; indices: Uint32Array; submeshes?: SubmeshDesc[]; }

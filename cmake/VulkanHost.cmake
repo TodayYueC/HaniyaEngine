@@ -69,12 +69,13 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   add_custom_command(TARGET haniya POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:haniya>/fonts"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${HANIYA_FONT_SANS}" "$<TARGET_FILE_DIR:haniya>/fonts/NotoSans-Regular.ttf"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${HANIYA_FONT_SANS_SC}" "$<TARGET_FILE_DIR:haniya>/fonts/NotoSansSC-Regular.otf"
     VERBATIM)
   if(vulkan_editor)
     set(dev_component Editor)
   else()
     set(dev_component Tools)
-    install(FILES "${HANIYA_FONT_SANS}" DESTINATION fonts COMPONENT Tools)
+    install(FILES "${HANIYA_FONT_SANS}" "${HANIYA_FONT_SANS_SC}" DESTINATION fonts COMPONENT Tools)
   endif()
   if(WIN32)
     install(FILES ${HANIYA_SLANG_RUNTIME} DESTINATION . COMPONENT ${dev_component})
@@ -119,6 +120,9 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2Textures COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Textures.py"
     $<TARGET_FILE:haniya> "${HANIYA_FONT_SANS_SC}" ${v2_validation_args})
   set_tests_properties(V2Textures PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  add_test(NAME V2Assets COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Assets.py"
+    $<TARGET_FILE:haniya> $<TARGET_FILE:FormatTests> "${HANIYA_FONT_SANS}" "${HANIYA_FONT_SANS_SC}" "${PROJECT_SOURCE_DIR}" ${v2_validation_args})
+  set_tests_properties(V2Assets PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Starter COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Starter.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:starter_ext> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
   set_tests_properties(V2Starter PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")

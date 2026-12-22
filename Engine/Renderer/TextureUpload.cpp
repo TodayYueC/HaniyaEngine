@@ -1,6 +1,8 @@
 // Texture mipmap generation, multi-format/dimension upload and atlas patching for GpuDevice.
 #include "DeviceObjects.hpp"
 
+#include <haniya/render/Half.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -78,6 +80,52 @@ void downsample(const std::uint8_t* src, std::uint8_t* dst, unsigned width, unsi
     }
 }
 
+// The same box filter for any format, one value at a time.
+void downsampleAny(render::PixelFormat format, const std::uint8_t* src, std::uint8_t* dst, unsigned width, unsigned height) {
+    using F = render::PixelFormat;
+    const bool byte = format == F::RGBA8 || format == F::R8 || format == F::RG8, half = format == F::RGBA16F || format == F::R16F;
+    const std::size_t size = byte ? 1 : half ? 2 : 4, channels = render::bytesPerTexel(format) / size;
+    const auto read = [&](const std::uint8_t* p) {
+        if (byte) return float(*p);
+        if (half) {
+            std::uint16_t v;
+            std::memcpy(&v, p, 2);
+            return render::fromHalf(v);
+        }
+        float v;
+        std::memcpy(&v, p, 4);
+        return v;
+    };
+    const auto write = [&](std::uint8_t* p, double v) {
+        if (byte) {
+            *p = std::uint8_t(v + .5);
+        } else if (half) {
+            const auto h = render::toHalf(float(v));
+            std::memcpy(p, &h, 2);
+        } else {
+            const auto f = float(v);
+            std::memcpy(p, &f, 4);
+        }
+    };
+    const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2);
+    const double area = double(width) * height;
+    for (unsigned y = 0; y < h; ++y) {
+        const auto fy = footprint(height, y);
+        const auto* row = src + std::size_t{y} * 2 * width * channels * size;
+        for (unsigned x = 0; x < w; ++x) {
+            const auto fx = footprint(width, x);
+            for (std::size_t c = 0; c < channels; ++c, dst += size) {
+                double sum = 0;
+                for (unsigned j = 0; j < fy.count; ++j)
+                    for (unsigned i = 0; i < fx.count; ++i)
+                        sum += double(fy.weights[j]) * fx.weights[i] *
+                               read(row + ((std::size_t{j} * width + x * 2 + i) * channels + c) * size);
+                write(dst, sum / area);
+            }
+        }
+    }
+}
+
 gpu::Format mapFormat(const render::TextureData& t, bool expandR8) noexcept {
     switch (t.format) {
     case render::PixelFormat::RGBA8: return t.srgb ? gpu::Format::RGBA8Srgb : gpu::Format::RGBA8Unorm;
@@ -118,11 +166,7 @@ std::uint32_t mapTextureUsage(const render::TextureData& t) noexcept {
 
 Status prepareMipmaps(render::TextureData& texture) {
     if (auto error = render::validate(texture)) return error;
-    if (texture.format != render::PixelFormat::RGBA8 || texture.dimension != render::TextureDimension::Tex2D ||
-        texture.filter != render::Filter::Linear || texture.pixels.empty() ||
-        render::hasUsage(texture.usage, render::TextureUsage::Storage) ||
-        render::hasUsage(texture.usage, render::TextureUsage::RenderTarget))
-        return {};
+    if (texture.format != render::PixelFormat::RGBA8 || !render::makesMipmaps(texture)) return {};
     auto width = texture.width, height = texture.height;
     texture.mipPixels.resize(render::mipBytes(width, height));
     const auto* source = texture.pixels.data();
@@ -137,12 +181,23 @@ Status prepareMipmaps(render::TextureData& texture) {
     return {};
 }
 
-Result<std::uint32_t> GpuDevice::Impl::samplerFor(render::Filter filter, render::Wrap wrap) {
-    const int which = (filter == render::Filter::Nearest ? 0 : 2) + (wrap == render::Wrap::Clamp ? 1 : 0);
+static gpu::AddressMode mapWrap(render::Wrap wrap) noexcept {
+    switch (wrap) {
+    case render::Wrap::Repeat: return gpu::AddressMode::Repeat;
+    case render::Wrap::Clamp: return gpu::AddressMode::Clamp;
+    case render::Wrap::Mirror: return gpu::AddressMode::Mirror;
+    }
+    return gpu::AddressMode::Repeat;
+}
+
+Result<std::uint32_t> GpuDevice::Impl::samplerFor(render::Filter filter, render::Wrap wrap, std::optional<render::Wrap> wrapV) {
+    const auto vertical = wrapV.value_or(wrap);
+    const std::size_t which = (filter == render::Filter::Nearest ? 0 : 9) + std::size_t(wrap) * 3 + std::size_t(vertical);
     if (!samplers[which]) {
         gpu::SamplerDesc s;
         s.filter = s.mipFilter = filter == render::Filter::Nearest ? gpu::Filter::Nearest : gpu::Filter::Linear;
-        s.address = wrap == render::Wrap::Clamp ? gpu::AddressMode::Clamp : gpu::AddressMode::Repeat;
+        s.address = mapWrap(wrap);
+        s.addressV = mapWrap(vertical);
         if (filter == render::Filter::Linear) s.anisotropy = 8;  // floors and walls seen at a grazing angle
         s.label = "texture sampler";
         HANIYA_TRY(sampler, device->createSampler(s));
@@ -170,10 +225,8 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     desc.label = "texture";
     desc.dimension = mapDimension(texture.dimension);
     desc.layers = layers;
-    const bool wantMips = texture.format == render::PixelFormat::RGBA8 &&
-        texture.dimension == render::TextureDimension::Tex2D && texture.filter == render::Filter::Linear &&
-        !texture.append.previous && !texture.pixels.empty() &&
-        !(desc.usage & (gpu::RenderTarget | gpu::DepthTarget | gpu::StorageImage));
+    const bool wantMips = render::makesMipmaps(texture);
+    const auto uploadFormat = expandR8 ? render::PixelFormat::RGBA8 : texture.format;
     if (wantMips)
         desc.mips = std::bit_width(std::max(texture.width, texture.height));
 
@@ -202,19 +255,25 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
             impl_->uploadedBytes += src.size();
         }
         if (wantMips && desc.mips > 1) {
-            const auto* previous = texture.pixels.data();
+            std::vector<std::uint8_t> level0;  // Only when the pixels were expanded.
+            if (expandR8) level0.swap(scratch);
+            const auto* previous = expandR8 ? level0.data() : texture.pixels.data();
+            const auto texel = render::bytesPerTexel(uploadFormat);
             auto prepared = std::span(texture.mipPixels);
             auto width = desc.width, height = desc.height;
             for (unsigned level = 1; level < desc.mips; ++level) {
                 const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2);
-                const auto length = std::size_t{w} * h * 4;
+                const auto length = std::size_t{w} * h * texel;
                 std::span<const std::uint8_t> pixelsAtLevel;
                 if (!prepared.empty()) {
                     pixelsAtLevel = prepared.first(length);
                     prepared = prepared.subspan(length);
                 } else {
                     if (level == 1) scratch.resize(length);
-                    (texture.srgb ? downsample<true> : downsample<false>)(previous, scratch.data(), width, height);
+                    if (uploadFormat == render::PixelFormat::RGBA8)
+                        (texture.srgb ? downsample<true> : downsample<false>)(previous, scratch.data(), width, height);
+                    else
+                        downsampleAny(uploadFormat, previous, scratch.data(), width, height);
                     pixelsAtLevel = std::span(scratch.data(), length);
                     previous = scratch.data();
                 }
@@ -232,8 +291,9 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     o.dimension = texture.dimension;
     o.filter = texture.filter;
     o.wrap = texture.wrap;
+    o.wrapV = texture.wrapV.value_or(texture.wrap);
     if (desc.usage & gpu::Sampled) {
-        auto samplerSlot = impl_->samplerFor(texture.filter, texture.wrap);
+        auto samplerSlot = impl_->samplerFor(texture.filter, texture.wrap, texture.wrapV);
         if (auto* error = std::get_if<Error>(&samplerSlot))
             return fail(*error);
         auto slot = d.bindless(handle);

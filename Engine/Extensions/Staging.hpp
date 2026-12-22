@@ -1,0 +1,77 @@
+#pragma once
+// What one extension registers, kept aside until all of it is accepted.
+#include "Internal.hpp"
+#include <haniya/import/Import.hpp>
+
+namespace haniya::extensions {
+
+// Text an extension reports an error with.
+struct ErrorText {
+    char text[512]{};
+    HaniyaExtError raw{0, text, sizeof(text)};
+    Error as(int32_t code, std::string_view path) {
+        text[sizeof(text) - 1] = '\0';
+        return mapExtError(code, path, text);
+    }
+};
+// Copies the message into the extension's buffer and returns the code.
+int32_t refuse(HaniyaExtError* err, int32_t code, std::string_view message);
+int32_t codeOf(ErrorCode code);
+bool plainName(const char* text);  // Not empty, one line.
+
+struct Staging {
+    ExtensionManager::Impl* manager{};
+    std::string path;
+    const content::Registry* registry{};
+    const script::Services* services{};
+    const assets::Importers* importers{};
+
+    std::vector<script::NativeFunction> functions;
+    std::vector<std::pair<std::string, content::Operator>> operators;
+    std::vector<world::System> systems;
+    std::vector<std::unique_ptr<assets::Importer>> formats;
+    std::vector<script::ShaderCompileRequest> shaders;
+
+    HaniyaHostApi api();
+};
+
+// Bridge.cpp
+int32_t registerFunction(void* host, const HaniyaTsFnDesc*, HaniyaExtError*);
+int32_t registerSystem(void* host, const HaniyaSystemDesc*, HaniyaExtError*);
+// Contents.cpp
+int32_t registerOperator(void* host, const HaniyaOperatorDesc*, HaniyaExtError*);
+int32_t registerImporter(void* host, const HaniyaImporterDesc*, HaniyaExtError*);
+int32_t registerGpuOperator(void* host, const HaniyaGpuOperatorDesc*, HaniyaExtError*);
+
+// Collects what an operator or importer hands over, copying it into normalized content.
+class ContentSink {
+public:
+    // `source` gives access to the importers that read encoded images.
+    ContentSink(std::string name, content::ByteLimit limit, const importers::Source* source, std::vector<content::Loss>* losses)
+        : name_(std::move(name)), limit_(limit), source_(source), losses_(losses) {}
+    HaniyaContentOutput output();
+    Result<content::Value> take(HaniyaContentKind kind);
+
+private:
+    void afford(double bytes);
+    std::uint32_t image(const HaniyaImageDesc&);
+    std::uint32_t encoded(const char* name, const void* bytes, std::size_t size, std::uint32_t usage);
+    std::uint32_t material(const HaniyaMaterialDesc&);
+    std::uint32_t node(const HaniyaNodeDesc&);
+    void mesh(const HaniyaMeshDesc&);
+    void sound(const HaniyaSoundDesc&);
+    std::string key(std::string_view kind, const char* name, std::size_t index);
+    std::uint32_t keep(content::ImageAsset);
+    template<class Fn> static int32_t guard(void* ctx, std::uint32_t* index, Fn&&);
+
+    std::string name_;
+    content::ByteLimit limit_;
+    const importers::Source* source_;
+    std::vector<content::Loss>* losses_;
+    double used_ = 0;
+    std::set<std::string> keys_;
+    content::ModelAsset model_;
+    std::optional<content::SoundAsset> sound_;
+    Status failed_;
+};
+}

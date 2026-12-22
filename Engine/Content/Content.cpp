@@ -21,6 +21,15 @@ std::string_view usageName(Usage usage) noexcept {
     return "unknown";
 }
 
+std::optional<render::MaterialTexture> materialTexture(std::string_view role) noexcept {
+    static constexpr std::string_view names[render::materialTextureCount] = {
+        "baseColor", "normal", "metallicRoughness", "occlusion", "emissive",
+        "specular", "specularColor", "clearcoat", "clearcoatRoughness", "clearcoatNormal"};
+    const auto it = std::find(std::begin(names), std::end(names), role);
+    if (it == std::end(names)) return {};
+    return render::MaterialTexture(it - std::begin(names));
+}
+
 Status validate(const ImageAsset& image) {
     if (usageName(image.usage) == "unknown") return invalid("usage", "unknown image usage");
     if (image.texture.append.previous) return invalid("texture", "content cannot reference a live atlas");
@@ -45,13 +54,15 @@ Status validate(const ModelAsset& model) {
         const auto where = "materials/" + std::to_string(i);
         if (auto error = key(material.key, where)) return error;
         if (auto error = prefixed(render::validate(material.data), where + "/")) return error;
-        if (material.data.baseTexture || material.data.normalTexture)
-            return invalid(where, "content must reference images by slot, not live handles");
+        for (std::size_t t = 0; t < render::materialTextureCount; ++t)
+            if (material.data.texture(render::MaterialTexture(t)))
+                return invalid(where, "content must reference images by slot, not live handles");
         std::set<std::string> roles;
         for (const auto& slot : material.textures) {
             if (slot.image >= model.images.size())
                 return Error{ErrorCode::OutOfRange, where + "/" + slot.role, "image " + std::to_string(slot.image) + " does not exist"};
-            if (!roles.insert(slot.role).second || slot.uvSet || slot.usage != model.images[slot.image].usage)
+            if (!materialTexture(slot.role)) return invalid(where + "/" + slot.role, "unknown texture role");
+            if (!roles.insert(slot.role).second || slot.usage != model.images[slot.image].usage)
                 return invalid(where + "/" + slot.role, "invalid or duplicate texture binding");
         }
     }
@@ -82,16 +93,23 @@ Status validate(const ModelAsset& model) {
 }
 
 Status validate(const SoundAsset& sound) {
-    if (sound.channels < 1 || sound.channels > 8) return invalid("channels", "expected 1..8 channels");
-    if (sound.sampleRate < 1 || sound.sampleRate > 384000) return invalid("sampleRate", "expected 1..384000");
+    if (!sound.channels) return invalid("channels", "expected at least one channel");
+    if (!sound.sampleRate) return invalid("sampleRate", "expected at least 1 Hz");
     if (!sound.frames || sound.frames > sound.samples.size() || sound.samples.size() != sound.frames * sound.channels)
         return invalid("samples", "expected frames x channels samples");
     if (!std::isfinite(sound.seconds) || std::abs(sound.seconds - double(sound.frames) / sound.sampleRate) > 1e-9)
         return invalid("seconds", "does not match frames / sampleRate");
     for (std::size_t i = 0; i < sound.samples.size(); ++i)
-        if (!(sound.samples[i] >= -1 && sound.samples[i] <= 1)) return invalid("samples/" + std::to_string(i), "sample outside -1..1");
+        if (!std::isfinite(sound.samples[i])) return invalid("samples/" + std::to_string(i), "sample is not finite");
     if (sound.loop && (sound.loop->first > sound.loop->second || sound.loop->second >= sound.frames))
         return Error{ErrorCode::OutOfRange, "loop", "loop is outside the frames"};
+    return {};
+}
+
+Status validate(const FontAsset& font) {
+    if (font.bytes.empty()) return invalid("bytes", "font has no data");
+    if (font.face >= font.faces)
+        return Error{ErrorCode::OutOfRange, "face", "face " + std::to_string(font.face) + " of a file with " + std::to_string(font.faces)};
     return {};
 }
 
@@ -144,7 +162,7 @@ Status normalize(ModelAsset& model, float scale, std::string_view origin) {
 
 Status Collector::claim(const std::string& key) {
     if (key.empty()) return invalid({}, "empty asset key");
-    if (images.contains(key) || models.contains(key) || sounds.contains(key))
+    if (images.contains(key) || models.contains(key) || sounds.contains(key) || fonts.contains(key))
         return Error{ErrorCode::Conflict, key, "asset key already used"};
     return {};
 }
@@ -170,11 +188,24 @@ Status Collector::sound(std::string key, SoundAsset asset) {
     return {};
 }
 
+Status Collector::font(std::string key, FontAsset asset) {
+    if (auto error = claim(key)) return error;
+    if (auto error = prefixed(validate(asset), key + "#")) return error;
+    fonts.emplace(std::move(key), std::move(asset));
+    return {};
+}
+
 void Collector::loss(Loss loss) { losses.push_back(std::move(loss)); }
 
 void Collector::dependency(std::string path) {
     const auto it = std::lower_bound(dependencies.begin(), dependencies.end(), path);
     if (it == dependencies.end() || *it != path) dependencies.insert(it, std::move(path));
+}
+
+render::MaterialData bound(const MaterialAsset& material, std::span<const render::TextureHandle> textures) {
+    auto data = material.data;
+    for (const auto& slot : material.textures) data.texture(*materialTexture(slot.role)) = textures[slot.image];
+    return data;
 }
 
 Result<Uploaded> upload(const ModelAsset& model, render::Resources::Transaction& tx, const std::string& name) {
@@ -187,12 +218,7 @@ Result<Uploaded> upload(const ModelAsset& model, render::Resources::Transaction&
         result.textures.push_back(std::get<render::TextureHandle>(handle));
     }
     for (const auto& material : model.materials) {
-        auto data = material.data;
-        for (const auto& slot : material.textures) {
-            if (slot.role == "baseColor") data.baseTexture = result.textures[slot.image];
-            else if (slot.role == "normal") data.normalTexture = result.textures[slot.image];
-        }
-        auto handle = tx.material(std::move(data), prefix + material.key);
+        auto handle = tx.material(bound(material, result.textures), prefix + material.key);
         if (auto* error = std::get_if<Error>(&handle)) return *error;
         result.materials.push_back(std::get<render::MaterialHandle>(handle));
     }

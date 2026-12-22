@@ -22,6 +22,13 @@ Json describe(const content::ImageAsset& a) {
             {"size",{a.texture.width,a.texture.height}},{"usage",content::usageName(a.usage)},{"srgb",a.texture.srgb}};
 }
 
+Json uvOf(const render::MaterialData& m, const std::string& role) {
+    const auto it = m.uv.find(*content::materialTexture(role));
+    if (it == m.uv.end()) return 0;
+    const auto& uv = it->second;
+    return {{"set",uv.set},{"offset",{uv.offset.x,uv.offset.y}},{"scale",{uv.scale.x,uv.scale.y}},{"rotation",uv.rotation}};
+}
+
 Json describe(const content::ModelAsset& model) {
     const auto& f = model.facts;
     Json report{{"units",f.units},{"up",f.up},{"front",f.front},{"axisConversion",f.axisConversion},
@@ -39,7 +46,7 @@ Json describe(const content::ModelAsset& model) {
     for (const auto& m : model.materials) {
         Json slots = Json::array();
         for (const auto& slot : m.textures)
-            slots.push_back({{"image",slot.image},{"role",slot.role},{"channels",slot.channels},{"uv",slot.uvSet},
+            slots.push_back({{"image",slot.image},{"role",slot.role},{"channels",slot.channels},{"uv",uvOf(m.data,slot.role)},
                              {"usage",content::usageName(slot.usage)}});
         report["materials"].push_back({{"key",m.key},{"textures",slots}});
     }
@@ -57,6 +64,12 @@ importers::Settings settings(const std::map<std::string,std::string>& values) {
         } else if (key == "origin") {
             if (v != "source" && v != "center" && v != "bottom") fail();
             out.origin = v;
+        } else if (key == "face" || key == "memory") {
+            std::uint32_t number = 0;
+            auto [end, ec] = std::from_chars(v.data(), v.data()+v.size(), number);
+            if (ec != std::errc() || end != v.data()+v.size() || (key == "memory" && !number)) fail();
+            if (key == "face") out.face = number;
+            else out.limit = {std::size_t(number) << 20, "memory (MiB)"};
         } else if (key == "usage") {
             if (v == "normal") out.usage = content::Usage::Normal;
             else if (v == "data") out.usage = content::Usage::Data;
@@ -71,24 +84,35 @@ importers::Settings settings(const std::map<std::string,std::string>& values) {
 }
 
 int main(int argc, char** argv) try {
-    if (argc < 3) throw base::Error{base::ErrorCode::InvalidValue, "args", "contentc ROOT FILE [scale=... origin=... usage=... strict=true]"};
+    if (argc == 2 && std::string_view(argv[1]) == "--formats") {
+        Json formats = Json::object();
+        const auto table = importers::standard();
+        for (const auto& importer : table.all())
+            if (dynamic_cast<const importers::Decoder*>(importer.get()))
+                formats[std::string(assets::kindName(importer->kind()))][std::string(importer->name())] = importer->extensions();
+        std::cout << Json{{"ok",true},{"result",{{"formats",formats}}}}.dump() << '\n';
+        return 0;
+    }
+    if (argc < 3) throw base::Error{base::ErrorCode::InvalidValue, "args",
+        "contentc ROOT FILE [scale=... origin=... usage=... face=... memory=MiB strict=true] | contentc --formats"};
     const std::string_view rootName = argv[1];
-    auto root = take(assets::SourceRoot::open(std::u8string(rootName.begin(), rootName.end())));
     const std::string path = argv[2], meta = assets::metaPath(path);
-    std::map<std::string,std::string> values;
+    std::map<std::string,std::string> values, given;
+    for (int i = 3; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const auto pos = arg.find('=');
+        const auto key = arg.substr(0,pos);
+        if (pos == arg.npos || (key != "scale" && key != "origin" && key != "usage" && key != "strict" && key != "face" && key != "memory"))
+            throw base::Error{base::ErrorCode::InvalidValue, "args", "unknown option " + arg};
+        given[key] = arg.substr(pos+1);
+    }
+    auto root = take(assets::SourceRoot::open(std::u8string(rootName.begin(), rootName.end()), settings(given).limit.bytes));
     content::Collector output;
     if (root.exists(meta)) {
         values = take(assets::decodeMeta(take(root.read(meta)), meta)).settings;
         output.dependency(meta);
     }
-    for (int i = 3; i < argc; ++i) {
-        std::string arg = argv[i];
-        auto pos = arg.find('=');
-        auto key = arg.substr(0,pos);
-        if (pos == arg.npos || (key != "scale" && key != "origin" && key != "usage" && key != "strict"))
-            throw base::Error{base::ErrorCode::InvalidValue, "args", "unknown option " + arg};
-        values[key] = arg.substr(pos+1);
-    }
+    for (auto& [key, value] : given) values[key] = value;
     if (auto error = importers::importFile(root, path, settings(values), output)) throw *error;
     Json result{{"key",path},{"dependencies",output.dependencies},{"losses",Json::array()}};
     for (const auto& loss : output.losses) result["losses"].push_back({{"where",loss.where},{"what",loss.what}});
@@ -106,6 +130,11 @@ int main(int argc, char** argv) try {
         result["sound"] = {{"format",a.sourceFormat},{"channels",a.channels},{"sampleRate",a.sampleRate},
                            {"frames",a.frames},{"seconds",a.seconds}};
         if (a.loop) result["sound"]["loop"] = *a.loop;
+    }
+    if (output.fonts.contains(path)) {
+        const auto& a = output.fonts.at(path);
+        result["digest"] = base::hex(content::digest(a));
+        result["font"] = {{"format",a.sourceFormat},{"face",a.face},{"faces",a.faces},{"family",a.family}};
     }
     std::cout << Json{{"ok",true},{"result",result}}.dump() << '\n';
     return 0;

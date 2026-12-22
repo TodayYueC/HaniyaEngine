@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace haniya::render {
@@ -109,19 +110,27 @@ struct BufferDelta {
     bool operator==(const BufferDelta&) const = default;
 };
 
-// Indexed triangles. When layout is empty, positions/normals/uvs/colors/tangents form the compact
+// Triangles are the default. Lines take two indices each, points one; both are drawn one pixel wide
+// unless the material sets pointSize.
+enum class Topology : std::uint8_t { Triangles, Lines, Points };
+constexpr std::uint32_t indicesPer(Topology t) noexcept {
+    return t == Topology::Triangles ? 3u : t == Topology::Lines ? 2u : 1u;
+}
+
+// Indexed primitives. When layout is empty, positions/normals/uvs/colors/tangents form the compact
 // fast path. When layout is non-empty, vertexStreams carry the raw vertex bytes described by layout.
 // Counter-clockwise triangles face outwards; +Y is up, -Z is forward.
 struct MeshData {
     bool operator==(const MeshData&) const = default;
     std::vector<Vec3> positions, normals;
-    std::vector<Vec2> uvs;
+    std::vector<Vec2> uvs, uvs1;  // uvs1 is the second set, chosen per texture by TextureUv::set.
     std::vector<Color> colors;
     std::vector<Vec4> tangents;  // Optional MikkTSpace tangents: unit xyz, w in {-1, +1}.
     std::vector<std::uint32_t> indices;
     std::vector<Submesh> submeshes;  // Empty means one submesh over all indices using slot 0.
     VertexLayout layout;
     std::vector<std::vector<std::uint8_t>> vertexStreams;
+    Topology topology = Topology::Triangles;
     std::uint32_t vertexCount = 0;  // Optional when !layout.empty(); inferred from stream 0 if 0.
 };
 
@@ -132,7 +141,7 @@ struct Bounds {
 
 enum class PixelFormat : std::uint8_t { RGBA8, R8, RG8, RGBA16F, RGBA32F, R16F, R32F, D32F };
 enum class Filter { Linear, Nearest };
-enum class Wrap { Repeat, Clamp };
+enum class Wrap { Repeat, Clamp, Mirror };
 enum class TextureDimension : std::uint8_t { Tex2D, Cube, Tex2DArray };
 
 enum class TextureUsage : std::uint32_t {
@@ -162,6 +171,8 @@ struct TextureData {
     bool srgb = true;  // Color textures are sRGB; data/float/depth textures are linear.
     Filter filter = Filter::Linear;
     Wrap wrap = Wrap::Repeat;
+    std::optional<Wrap> wrapV;  // Vertical addressing when it differs from wrap.
+    std::optional<bool> mipmaps;  // Smaller versions for distant surfaces. Unset: for linear RGBA8 only.
     std::vector<std::uint8_t> pixels;  // Rows from the top, tightly packed; may be empty for RT/Storage/D32F.
     // Optional hint only. The full snapshot remains authoritative for other devices and replay.
     struct AtlasAppend {
@@ -183,6 +194,8 @@ struct TextureData {
     }
 };
 std::size_t mipBytes(std::uint32_t width, std::uint32_t height);
+// Whether uploading makes mipmaps: colour formats that are only sampled, linearly, in 2D.
+bool makesMipmaps(const TextureData&) noexcept;
 
 inline bool expandsR8(const TextureData& t) noexcept {
     return t.format == PixelFormat::R8 &&
@@ -298,8 +311,26 @@ struct UniformValue {
 struct TextureBinding {
     TextureHandle texture;
     std::optional<Filter> filter;
-    std::optional<Wrap> wrap;
+    std::optional<Wrap> wrap, wrapV;  // wrapV follows wrap when only that is given.
     bool operator==(const TextureBinding&) const = default;
+};
+
+// The textures the standard material reads. The order is shared with the shaders.
+enum class MaterialTexture : std::uint8_t {
+    Base, Normal, MetallicRoughness, Occlusion, Emissive,
+    Specular, SpecularColor, Clearcoat, ClearcoatRoughness, ClearcoatNormal,
+};
+inline constexpr std::size_t materialTextureCount = 10;
+constexpr bool linearTexture(MaterialTexture t) noexcept {
+    return t != MaterialTexture::Base && t != MaterialTexture::Emissive && t != MaterialTexture::SpecularColor;
+}
+
+// Where a texture reads: uv = offset + rotation(scale * uv of the set), as KHR_texture_transform.
+struct TextureUv {
+    std::uint32_t set = 0;  // 0 or 1
+    Vec2 offset{}, scale{1, 1};
+    float rotation = 0;  // Radians, counter-clockwise around the image's origin.
+    bool operator==(const TextureUv&) const = default;
 };
 
 // Metallic-roughness PBR parameters and open dual-layer shading bindings.
@@ -330,6 +361,17 @@ struct MaterialData {
     TextureHandle occlusionTexture;
     float occlusionStrength = 1.0f;
     TextureHandle emissiveTexture;
+    // Dielectric reflection. The defaults are the usual 4 % of an index of refraction of 1.5.
+    float ior = 1.5f;
+    float specular = 1;           // Strength; its texture uses alpha.
+    Vec3 specularColor{1, 1, 1};  // Tint at normal incidence.
+    TextureHandle specularTexture, specularColorTexture;
+    // A clear lacquer over the surface. Textures: red is strength, green is roughness.
+    float clearcoat = 0, clearcoatRoughness = 0, clearcoatNormalScale = 1;
+    TextureHandle clearcoatTexture, clearcoatRoughnessTexture, clearcoatNormalTexture;
+    std::map<MaterialTexture, TextureUv> uv;  // Only textures that do not read the first set as it is.
+    float pointSize = 1;                      // Pixels, for meshes made of points.
+
     std::optional<BlendMode> blend;
     bool depthTest = true;
     std::optional<bool> depthWrite;
@@ -339,6 +381,21 @@ struct MaterialData {
     std::map<std::string, UniformValue, std::less<>> uniforms;
     std::map<std::string, TextureBinding, std::less<>> textures;
     std::map<std::string, BufferHandle, std::less<>> buffers;
+
+    const TextureHandle& texture(MaterialTexture t) const noexcept {
+        const TextureHandle* const all[] = {&baseTexture, &normalTexture, &metallicRoughnessTexture, &occlusionTexture,
+            &emissiveTexture, &specularTexture, &specularColorTexture, &clearcoatTexture, &clearcoatRoughnessTexture,
+            &clearcoatNormalTexture};
+        return *all[std::size_t(t)];
+    }
+    TextureHandle& texture(MaterialTexture t) noexcept {
+        return const_cast<TextureHandle&>(std::as_const(*this).texture(t));
+    }
+    // True when the plain 128-byte record cannot describe the material.
+    bool extended() const noexcept {
+        return !uv.empty() || ior != 1.5f || specular != 1 || specularColor != Vec3{1, 1, 1} || specularTexture ||
+               specularColorTexture || clearcoat != 0;
+    }
 
     constexpr BlendMode effectiveBlend() const noexcept {
         if (blend) return *blend;

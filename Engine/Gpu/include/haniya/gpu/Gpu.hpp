@@ -61,6 +61,7 @@ struct Adapter {
     bool drawIndirectCount = false;  // drawIndexedIndirectCount is available
     // Largest images the device can create, in pixels per side and array layers.
     std::uint32_t maxTextureSize = 0, maxCubeSize = 0, maxTextureLayers = 0;
+    float maxPointSize = 1;  // pixels
     std::vector<std::string> missing;  // readable reasons this adapter cannot be used; empty = usable
     bool usable() const noexcept { return missing.empty(); }
 };
@@ -140,6 +141,7 @@ struct SamplerDesc {
     AddressMode address = AddressMode::Repeat;
     float anisotropy = 1.0f;  // clamped to the adapter's limit; 1 disables it
     std::string label;
+    std::optional<AddressMode> addressV{};  // when it differs from address
 };
 
 struct VertexAttribute {
@@ -159,7 +161,8 @@ enum class Cull : std::uint8_t { None, Back, Front };
 enum class CompareOp : std::uint8_t { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
 // Colour blending: Alpha is src*a + dst*(1-a); Premultiplied is src + dst*(1-a); Additive is src*a + dst; Multiply is src*dst.
 enum class Blend : std::uint8_t { Opaque, Alpha, Premultiplied, Additive, Multiply };
-enum class Topology : std::uint8_t { Triangles, TriangleStrip, Lines };
+// Points need a vertex shader that writes SV_PointSize.
+enum class Topology : std::uint8_t { Triangles, TriangleStrip, Lines, Points };
 
 struct ShaderStage {
     std::span<const std::uint32_t> spirv;

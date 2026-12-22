@@ -231,7 +231,7 @@ render::Status checkFrame(const render::Frame& frame) {
         if ((t->format != PixelFormat::RGBA8 && t->format != PixelFormat::R8) ||
             t->dimension != TextureDimension::Tex2D || t->pixels.empty() ||
             (t->filter != Filter::Nearest && t->filter != Filter::Linear) ||
-            (t->wrap != Wrap::Clamp && t->wrap != Wrap::Repeat))
+            (t->wrap != Wrap::Clamp && t->wrap != Wrap::Repeat) || (t->wrapV && *t->wrapV != t->wrap))
             return Error{ErrorCode::Unsupported, "GL texture " + std::to_string(handle.slot), "unsupported format or sampler"};
     }
     if (!frame.buffers.empty())
@@ -245,7 +245,7 @@ render::Status checkFrame(const render::Frame& frame) {
             return Error{ErrorCode::Unsupported, path, "custom material parameters unsupported"};
         if (m.normalTexture || m.metallic != 0 || m.roughness != 1 || m.normalScale != 1 ||
             m.metallicRoughnessTexture || m.occlusionTexture || m.occlusionStrength != 1 || m.emissiveTexture ||
-            m.blend.has_value() || !m.depthTest || m.depthWrite.has_value() || m.cull.has_value() ||
+            m.extended() || m.blend.has_value() || !m.depthTest || m.depthWrite.has_value() || m.cull.has_value() ||
             m.polygonOffset != PolygonOffset{} || m.displacementBounds != Vec3{} ||
             !m.uniforms.empty() || !m.textures.empty() || !m.buffers.empty())
             return Error{ErrorCode::Unsupported, path, "normal maps, PBR slots, custom pipeline state and bindings unsupported"};
@@ -307,6 +307,8 @@ struct Renderer::Impl final : Device {
     Result<std::uint64_t> upload(const MeshData& mesh) override {
         if (!mesh.layout.empty())
             return Error{ErrorCode::Unsupported, "GL mesh", "custom vertex layouts unsupported"};
+        if (mesh.topology != Topology::Triangles || !mesh.uvs1.empty())
+            return Error{ErrorCode::Unsupported, "GL mesh", "lines, points and a second set of texture coordinates are unsupported"};
         if (mesh.normals.empty()) {
             auto copy = mesh;
             if (auto e = computeNormals(copy)) return *e;

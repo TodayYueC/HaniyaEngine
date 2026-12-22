@@ -248,7 +248,7 @@ struct NativeValue {
     bool b{};
     std::string str;
     std::uint64_t u64{};
-    NativeBuffer buf{};
+    NativeBuffer buf{};  // As a result: valid until the function is called again.
 };
 
 struct NativeFunction {
@@ -261,6 +261,12 @@ struct ColumnView {
     void* data{};
     std::size_t count{};
     NativeDType dtype{NativeDType::F32};
+};
+
+// Components of the same entities, one column element per entity in the order of `entities`.
+struct NativeBatch {
+    std::span<const std::uint64_t> entities;
+    std::function<Result<ColumnView>(std::string_view component, std::string_view field)> column;
 };
 
 struct ShaderUniformDesc {
@@ -281,6 +287,13 @@ struct ShaderCompileRequest {
     std::vector<std::string> attributes;
     std::vector<std::string> storageTextures;
 };
+// The names TypeScript uses. Parsing returns false for an unknown name.
+bool parseUniformType(std::string_view name, render::UniformType& out) noexcept;
+std::string_view uniformTypeName(render::UniformType type) noexcept;
+bool parseShaderMode(std::string_view name, std::uint8_t& out) noexcept;
+std::string_view shaderModeName(std::uint8_t mode) noexcept;
+bool parseShaderHook(std::string_view name, std::uint32_t& bits) noexcept;
+std::vector<std::string_view> shaderHookNames(std::uint32_t bits);
 
 // A shader drawn once into a texture that then holds ordinary pixels, like any other asset.
 struct TextureJob {
@@ -288,6 +301,11 @@ struct TextureJob {
     render::TextureData data;  // Size, format and sampling; the pixels are still to come.
     RenderPassDesc pass;       // Shader and its inputs.
     std::string location;      // Call site.
+};
+
+struct AssetFormat {
+    std::string kind, name;
+    std::vector<std::string> extensions;
 };
 
 struct Services {
@@ -300,6 +318,10 @@ struct Services {
     std::function<Status(world::StepContext& ctx, world::Target target, const LabelDesc& desc)> setLabel;
     std::function<Status(const SoundPlay& sound)> playSound;
     std::function<Status(const SoundControl& control)> controlSound;
+    // Sounds and fonts that modules load with asset.*, by key. A key seen again replaces the earlier
+    // one. Loading a font can fail; the function it returns makes the font available and cannot.
+    std::function<void(const std::string& key, std::shared_ptr<const content::SoundAsset>)> addSound;
+    std::function<Result<std::function<void()>>(const std::string& key, const content::FontAsset&)> prepareFont;
     std::function<Status(const WindowRequest& request)> setWindow;
     std::function<Status(const RumbleRequest& request)> rumble;
     std::function<Status(const ShaderCompileRequest& req)> compileShader;
@@ -307,6 +329,8 @@ struct Services {
     std::function<Status(const RenderPipelineDesc& desc)> setRenderPipeline;
     bool renderTextures = false;  // Whether someone carries out Host::drainTextureJobs().
     std::vector<NativeFunction> nativeFunctions;
+    std::vector<ShaderCompileRequest> gpuOperators;  // Slang programs of extensions, by name in gpu.
+    std::vector<AssetFormat> assetFormats;  // What asset.* can read, for describe().
     std::vector<world::Binding> extraBindings;
 };
 }

@@ -30,6 +30,11 @@ public:
     static Result<ColumnView> columnOf(world::StepContext& step, std::string_view component,
                                        std::string_view field, bool write);
 
+    // ctx.query for native systems: copies of the columns, built-in components included. Changes to
+    // declared writes are checked and stored when run returns without an error.
+    [[nodiscard]] Status query(world::StepContext& step, const std::vector<std::string>& components,
+                               const std::function<Status(const NativeBatch&)>& run);
+
     const ComponentDesc* component(std::string_view name) const;
     // Textures that committed steps asked shaders to draw, in order. The caller supplies the pixels.
     std::vector<TextureJob> drainTextureJobs();

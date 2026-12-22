@@ -35,7 +35,7 @@ static bool atlasAppend(const TextureData* old, const TextureData& data) {
     if (!old || old->width != data.width || old->height != data.height ||
         old->format != PixelFormat::R8 || data.format != PixelFormat::R8 || old->srgb || data.srgb ||
         old->dimension != TextureDimension::Tex2D || data.dimension != TextureDimension::Tex2D ||
-        old->filter != data.filter || old->wrap != data.wrap ||
+        old->filter != data.filter || old->wrap != data.wrap || old->wrapV != data.wrapV || old->mipmaps != data.mipmaps ||
         a.x0 >= a.x1 || a.y0 >= a.y1 || a.x1 > data.width || a.y1 > data.height ||
         (a.x1 - a.x0 == data.width && a.y1 - a.y0 == data.height))
         return false;

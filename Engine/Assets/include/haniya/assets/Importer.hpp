@@ -12,7 +12,7 @@ using base::Error;
 using base::Result;
 
 // What a source file is to the build, decided by its importer, never by the referrer.
-enum class Kind { Scene, Model, Image, Sound, Script, Shader, Buffer, MaterialLibrary };
+enum class Kind { Scene, Model, Image, Sound, Script, Shader, Buffer, MaterialLibrary, Font };
 std::string_view kindName(Kind) noexcept;
 
 // One reference written inside a source file. `field` locates it in that file
@@ -55,6 +55,8 @@ public:
     virtual std::vector<std::string_view> extensions() const = 0;
     // Leading bytes this importer needs for scan; 0 means the whole file.
     virtual std::uint64_t head() const noexcept { return 0; }
+    // Whether the content looks like this format, whatever the file is called.
+    virtual bool matches(std::string_view) const { return false; }
     [[nodiscard]] virtual Result<Scan> scan(std::string_view bytes) const = 0;
 };
 
@@ -64,10 +66,16 @@ public:
     [[nodiscard]] Result<bool> add(std::unique_ptr<Importer>);
     // Extension match is ASCII case-insensitive. Null when no importer accepts the path.
     const Importer* find(std::string_view path) const;
+    // The importer for a file whose content is known. Content decides: a JPEG named .png gives the
+    // JPEG importer, so that a reader can say what the file really is. The extension settles formats
+    // that look alike and content nothing recognizes.
+    const Importer* identify(std::string_view path, std::string_view bytes) const;
     const std::vector<std::unique_ptr<Importer>>& all() const noexcept { return importers_; }
 
-    // v1 scene, glTF, GLB, OBJ, MTL, images, sounds, Lua, GLSL and glTF buffers.
+    // v1 scene, glTF, GLB, OBJ, MTL, images, sounds, fonts, Lua, GLSL and glTF buffers.
     static Importers standard();
+    // Hands the importers over, in order, to a set that adds to them.
+    std::vector<std::unique_ptr<Importer>> take() && { return std::move(importers_); }
 
 private:
     std::vector<std::unique_ptr<Importer>> importers_;

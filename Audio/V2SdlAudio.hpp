@@ -1,12 +1,8 @@
 #pragma once
-// Plays a systems::Mixer on the default output. Missing or corrupt configured sounds are errors;
-// a machine without an audio output plays nothing and carries on.
-#include <haniya/base/Result.hpp>
+// Plays a systems::Mixer on the default output. A machine without an audio output plays nothing
+// and carries on.
 #include <haniya/systems/Mixer.hpp>
-#include <filesystem>
-#include <map>
 #include <memory>
-#include <string>
 #include <vector>
 
 struct SDL_AudioStream;
@@ -15,10 +11,7 @@ namespace haniya {
 
 class V2SdlAudio {
 public:
-    static base::Result<std::unique_ptr<V2SdlAudio>> create(
-        const std::filesystem::path& projectRoot,
-        const std::map<std::string, std::string>& sounds,
-        std::uint32_t voices = 256);
+    static std::unique_ptr<V2SdlAudio> create(std::uint32_t voices = 256);
 
     ~V2SdlAudio();
     V2SdlAudio(const V2SdlAudio&) = delete;

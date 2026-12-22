@@ -112,7 +112,9 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, gpu::Format fo
                 currentScissor = wantScissor;
             }
             const auto& material = frame.materials[item.materialIndex].second;
-            HANIYA_TRY(handle, impl.pipeline(impl.shaderOf(frame, item, w.kinds[b]), w.kinds[b], material, format, unlit && !w.shadow, activeFog));
+            const auto* mesh = meshes[item.meshIndex];
+            HANIYA_TRY(handle, impl.pipeline(impl.shaderOf(frame, item, w.kinds[b]), w.kinds[b], material, format, unlit && !w.shadow,
+                                                mesh->topology, activeFog));
             if (handle.index != current.index || handle.generation != current.generation) {
                 l.setPipeline(handle);
                 current = handle;
@@ -124,7 +126,6 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, gpu::Format fo
                 l.setFrontFace(mirrored);
                 clockwise = mirrored;
             }
-            const auto* mesh = meshes[item.meshIndex];
             if (mesh != boundMesh) {
                 l.setIndexBuffer(mesh->buffer, 0, mesh->wideIndices);
                 boundMesh = mesh;
@@ -132,11 +133,15 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, gpu::Format fo
             const bool glyphs = w.records[4 * w.batches[b].first + 3] != 0;
             constants.vertices = glyphs ? slotOf(w.buffers->glyphs) : mesh->bufferSlot;
             constants.vertexBase = glyphs ? 1u : mesh->vertexBase; // mesh offsets are 16-byte aligned
+            const bool points = mesh->topology == render::Topology::Points;
+            constants.encode = (constants.encode & 0xffu) |
+                (points ? std::uint32_t(std::min(material.pointSize, device->adapter().maxPointSize) * 16) << 8 : 0u);
             l.pushConstants(std::as_bytes(std::span(&constants, 1)));
             l.drawIndexedIndirect(w.buffers->args, b * 20, 1, 20);
             if (options.traceBatches && !w.shadow) stats.batchItems.push_back(w.itemOf[b]);
             ++stats.drawCalls;
-            stats.inputTriangles += std::size_t(w.batches[b].indexCount / 3) * (w.batches[b].end - w.batches[b].first);
+            if (mesh->topology == render::Topology::Triangles)
+                stats.inputTriangles += std::size_t(w.batches[b].indexCount / 3) * (w.batches[b].end - w.batches[b].first);
             stats.instances += w.batches[b].end - w.batches[b].first;
         }
     }

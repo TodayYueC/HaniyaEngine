@@ -69,7 +69,7 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
 
     detail::MeshLayoutHeaderGpu header;
     header.namedCount = static_cast<std::uint32_t>(mesh.layout.attributes.size());
-    header.pos = header.nrm = header.uv = header.col = absentSlot();
+    header.pos = header.nrm = header.uv = header.col = header.uv1 = absentSlot();
     std::vector<detail::NamedAttrGpu> named;
     named.reserve(mesh.layout.attributes.size());
     for (const auto& attr : mesh.layout.attributes) {
@@ -77,6 +77,7 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
         if (attr.name == "position" || attr.name == "aPosition") header.pos = slot;
         else if (attr.name == "normal" || attr.name == "aNormal") header.nrm = slot;
         else if (attr.name == "uv" || attr.name == "aUv" || attr.name == "texcoord") header.uv = slot;
+        else if (attr.name == "uv1" || attr.name == "aUv1") header.uv1 = slot;
         else if (attr.name == "color" || attr.name == "aColor") header.col = slot;
         const auto h = detail::fnv1a32(attr.name);
         if (std::any_of(named.begin(), named.end(), [&](const auto& e) { return e.hash == h; }))
@@ -103,6 +104,7 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
     o.bufferSlot = std::get<std::uint32_t>(slot);
     o.wideIndices = wide;
     o.customLayout = true;
+    o.topology = mesh.topology;
     o.indexBytes = indexBytes;
     o.totalSize = data.size();
     o.vertexBase = static_cast<std::uint32_t>(headerBase) | 4u;
@@ -166,9 +168,13 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
     // On colourless meshes separate normal data from the position/UV stream
     // so unlit, ID and shadow passes need only 20 bytes per vertex.
     const auto stride = mesh.colors.empty() ? offsetof(detail::Vertex, color) : sizeof(detail::Vertex);
-    if (vertexBase + mesh.positions.size() * stride > 0xffffffffull)
+    const auto vertexEnd = vertexBase + mesh.positions.size() * stride;
+    const auto end = vertexEnd + mesh.uvs1.size() * sizeof(render::Vec2);
+    if (end > 0xffffffffull)
         return Error{ErrorCode::OutOfRange, "device.mesh", "a mesh is limited to 4 GiB"};
-    std::vector<std::byte> data(static_cast<std::size_t>(vertexBase + mesh.positions.size() * stride));
+    std::vector<std::byte> data(static_cast<std::size_t>(end));
+    if (!mesh.uvs1.empty())
+        std::memcpy(data.data() + vertexEnd, mesh.uvs1.data(), mesh.uvs1.size() * sizeof(render::Vec2));
     if (wide) {
         std::memcpy(data.data(), mesh.indices.data(), static_cast<std::size_t>(indexBytes));
     } else {
@@ -207,7 +213,9 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
     o.indexBytes = indexBytes;
     o.totalSize = data.size();
     o.legacyVertexCount = static_cast<std::uint32_t>(mesh.positions.size());
-    o.vertexBase = static_cast<std::uint32_t>(vertexBase) | (mesh.colors.empty() ? 2u : 0u);
+    o.vertexBase = static_cast<std::uint32_t>(vertexBase) | (mesh.colors.empty() ? 2u : 0u) |
+                   (mesh.uvs1.empty() ? 0u : 8u);
+    o.topology = mesh.topology;
     impl_->uploadedBytes += data.size();
     const auto id = impl_->next++;
     impl_->objects.emplace(id, std::move(o));
@@ -227,7 +235,7 @@ Result<bool> GpuDevice::updateMesh(std::uint64_t object, const render::MeshData&
     const bool wide = vcount > 65536 ||
         std::any_of(mesh.indices.begin(), mesh.indices.end(), [](auto i) { return i > UINT16_MAX; });
     const std::uint64_t indexBytes = mesh.indices.size() * (wide ? 4ull : 2ull);
-    if (wide != o->wideIndices || indexBytes != o->indexBytes)
+    if (mesh.topology != o->topology || wide != o->wideIndices || indexBytes != o->indexBytes)
         return false;
 
     auto& d = *impl_->device;
@@ -255,9 +263,10 @@ Result<bool> GpuDevice::updateMesh(std::uint64_t object, const render::MeshData&
 
     const bool compact = (o->vertexBase & 2u) != 0;
     if (mesh.positions.size() != o->legacyVertexCount || mesh.colors.empty() != compact ||
+        mesh.uvs1.empty() != ((o->vertexBase & 8u) == 0) ||
         (!compact && mesh.normals.empty()))
         return false;
-    const std::uint64_t vertexBase = o->vertexBase & ~2u;
+    const std::uint64_t vertexBase = o->vertexBase & ~15u;
     for (const auto& p : vertices) {
         if (p.stream != 0)
             return false;

@@ -114,7 +114,7 @@ WSL Debian 12 GCC 12.2.0 `-O2`（在 `/tmp/haniya-gcc-jstrial` 中编译，不�
 
 ## 5. 项目级 C++20 扩展版本化 C ABI（`M1-D` 已落地）
 
-已按纯 C11 边界头 `Engine/Extensions/include/haniya/ext_abi.h`（`HANIYA_EXT_ABI_VERSION = 1u`）与头文件-only C++20 包装 `Engine/Extensions/include/haniya/ext.hpp` 正式实现，支持三类强类型注册能力（详见 [Docs/Contracts/Extensions.md](../Contracts/Extensions.md)）：
+已按纯 C11 边界头 `Engine/Extensions/include/haniya/ext_abi.h`（`HANIYA_EXT_ABI_VERSION = 1u`）与头文件-only C++20 包装 `Engine/Extensions/include/haniya/ext.hpp` 正式实现，支持三类强类型注册能力。`M2-E` 将 ABI 升到 2，增加返回缓冲区、导入器与 GPU 算子，以 [Docs/Contracts/Extensions.md](../Contracts/Extensions.md) 为准。`M1-D` 的内容如下：
 
 - **TS 批量原生函数**（`HaniyaTsFnDesc`）：通过 `HaniyaValue` 支持标量、字符串、`u64` 与 `f32/f64/i32/u32/u8/u64` 缓冲切片（`HaniyaBufferView`/`HaniyaMutBufferView`），并附 `dts_sig` 自动生成 `ext.<name>` `.d.ts`；
 - **内容图原生算子**（`HaniyaOperatorDesc`）：强类型参数表 `HaniyaOpParamDesc` 与主机侧网格接收器 `HaniyaMeshOutput::emit_mesh`；

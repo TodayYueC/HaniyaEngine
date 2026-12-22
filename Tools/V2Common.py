@@ -18,6 +18,14 @@ def is_safe_rel(rel: str) -> bool:
     return True
 
 
+def find_exe(build_dir: Path, config: str, stem: str) -> Path | None:
+    ext = ".exe" if sys.platform == "win32" else ""
+    for p in (build_dir / config / f"{stem}{ext}", build_dir / f"{stem}{ext}"):
+        if p.is_file():
+            return p
+    return None
+
+
 def find_ext_binary(project_root: Path, rel: str, ext_dirs: list[Path]) -> Path | None:
     if not is_safe_rel(rel):
         return None

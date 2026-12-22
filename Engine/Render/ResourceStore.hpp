@@ -168,9 +168,8 @@ inline std::string sizeText(std::size_t bytes) {
 }
 
 inline bool materialUsesTexture(const MaterialData& m, TextureHandle h) {
-    if (m.baseTexture == h || m.normalTexture == h || m.metallicRoughnessTexture == h ||
-        m.occlusionTexture == h || m.emissiveTexture == h)
-        return true;
+    for (std::size_t i = 0; i < materialTextureCount; ++i)
+        if (m.texture(MaterialTexture(i)) == h) return true;
     for (const auto& [k, tb] : m.textures) {
         (void)k;
         if (tb.texture == h) return true;
@@ -214,11 +213,13 @@ struct Resources::Impl {
         return {};
     }
     Status checkMaterialRefs(const MaterialData& data, std::uint64_t transaction) const {
-        if (auto e = usable(data.baseTexture, transaction, "material.base_texture")) return e;
-        if (auto e = usable(data.normalTexture, transaction, "material.normal_texture")) return e;
-        if (auto e = usable(data.metallicRoughnessTexture, transaction, "material.metallic_roughness_texture")) return e;
-        if (auto e = usable(data.occlusionTexture, transaction, "material.occlusion_texture")) return e;
-        if (auto e = usable(data.emissiveTexture, transaction, "material.emissive_texture")) return e;
+        static constexpr const char* paths[materialTextureCount] = {
+            "material.base_texture", "material.normal_texture", "material.metallic_roughness_texture",
+            "material.occlusion_texture", "material.emissive_texture", "material.specular_texture",
+            "material.specular_color_texture", "material.clearcoat_texture", "material.clearcoat_roughness_texture",
+            "material.clearcoat_normal_texture"};
+        for (std::size_t i = 0; i < materialTextureCount; ++i)
+            if (auto e = usable(data.texture(MaterialTexture(i)), transaction, paths[i])) return e;
         for (const auto& [k, tb] : data.textures)
             if (auto e = usable(tb.texture, transaction, ("material.textures." + k).c_str())) return e;
         for (const auto& [k, bh] : data.buffers)

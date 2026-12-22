@@ -97,7 +97,7 @@ int runPlayer(int argc, char** argv) try {
     }
     if (record) {
         tape.save(initial,argv[2]);
-        std::printf("Recorded %zu ticks to %s\n", tape.size());
+        std::printf("Recorded %zu ticks to %s\n", tape.size(), argv[2]);
     }
     return 0;
 } catch (const std::exception& error) {

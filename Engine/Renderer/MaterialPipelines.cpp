@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <unordered_map>
 
@@ -45,6 +46,44 @@ namespace {
 std::uint64_t handleKey(std::uint32_t slot, std::uint32_t gen) noexcept {
     return (std::uint64_t(gen) << 32) | slot;
 }
+
+// Looks for OpDecorate or OpMemberDecorate with BuiltIn PointSize.
+bool writesPointSize(const std::vector<std::uint32_t>& words) {
+    constexpr std::uint32_t header = 5, decorate = 71, memberDecorate = 72, builtIn = 11, pointSize = 1;
+    for (std::size_t i = header; i < words.size(); i += std::max(1u, words[i] >> 16)) {
+        const auto op = words[i] & 0xffffu;
+        const std::size_t at = i + (op == decorate ? 2 : 3);
+        if ((op == decorate || op == memberDecorate) && at + 1 < words.size() && words[at] == builtIn && words[at + 1] == pointSize)
+            return true;
+    }
+    return false;
+}
+
+// The part of a material that needs an extension, without its textures.
+detail::MaterialExtensionGpu extensionOf(const render::MaterialData& m) {
+    detail::MaterialExtensionGpu e{};
+    const float normal = (m.ior - 1) / (m.ior + 1), facing = m.ior == 1.5f ? .04f : normal * normal;
+    e.f0[0] = facing * m.specularColor.x;
+    e.f0[1] = facing * m.specularColor.y;
+    e.f0[2] = facing * m.specularColor.z;
+    e.f90 = m.specular;
+    e.clearcoat = m.clearcoat;
+    e.clearcoatRoughness = m.clearcoatRoughness;
+    e.clearcoatNormalScale = m.clearcoatNormalScale;
+    for (std::size_t i = 0; i < render::materialTextureCount; ++i) {
+        const auto it = m.uv.find(render::MaterialTexture(i));
+        const auto uv = it == m.uv.end() ? render::TextureUv{} : it->second;
+        const float c = std::cos(uv.rotation), s = std::sin(uv.rotation);
+        const float rows[] = {c * uv.scale.x, s * uv.scale.y, -s * uv.scale.x, c * uv.scale.y};
+        auto& slot = e.slots[i];
+        std::copy(std::begin(rows), std::end(rows), slot.rows);
+        slot.offset[0] = uv.offset.x;
+        slot.offset[1] = uv.offset.y;
+        slot.set = uv.set;
+        slot.texture = detail::noTexture;
+    }
+    return e;
+}
 }  // namespace
 
 const std::string& Renderer::Impl::shaderOf(const render::Frame& frame, const render::DrawItem& item, detail::Kind kind) const {
@@ -76,13 +115,14 @@ bool Renderer::Impl::batchable(const render::Frame& frame, const render::DrawIte
            ma.effectiveBlend() == mb.effectiveBlend() &&
            ma.depthTest == mb.depthTest &&
            ma.effectiveDepthWrite() == mb.effectiveDepthWrite() &&
-           ma.polygonOffset == mb.polygonOffset &&
+           ma.polygonOffset == mb.polygonOffset && ma.pointSize == mb.pointSize &&
            shaderOf(frame, a, kind) == shaderOf(frame, b, kind);
 }
 
 Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, detail::Kind kind,
                                                      const render::MaterialData& mat, gpu::Format format,
-                                                     bool unlit, const std::string& activeFog) {
+                                                     bool unlit, render::Topology topology,
+                                                     const std::string& activeFog) {
     const auto& baseEntry = materials->entries.at(name);
     const bool ids = kind == detail::Kind::Ids || kind == detail::Kind::IdsCanvas;
     const bool canvas = kind == detail::Kind::Canvas || kind == detail::Kind::IdsCanvas;
@@ -114,7 +154,7 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     const detail::PipelineKey key{
         name, entry->generation, static_cast<int>(kind), static_cast<int>(blend), static_cast<int>(cull),
         depthTest, depthWrite, std::bit_cast<std::uint32_t>(biasSlope), std::bit_cast<std::uint32_t>(biasConst),
-        static_cast<int>(format), unlit && !useFog, fogKeyName, fogGen,
+        static_cast<int>(format), unlit && !useFog, topology, fogKeyName, fogGen,
     };
     if (auto it = pipelines.find(key); it != pipelines.end())
         return it->second;
@@ -134,9 +174,13 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     const char* fsName = isRaw ? "fsMain" : (shadow ? "shadowMain" : ids ? "idMain" : (unlit && !useFog) ? "unlitMain" : "fragmentMain");
     const auto* vertex = entry->shader.find(vsName);
     const auto* fragment = entry->shader.find(fsName);
+    if (isRaw && topology == render::Topology::Points && !writesPointSize(vertex->spirv))
+        return Error{ErrorCode::InvalidValue, "shader." + name, "vsMain must write SV_PointSize to draw a mesh made of points"};
     gpu::GraphicsPipelineDesc d;
     d.vertex = {vertex->spirv, vertex->name};
     d.fragment = {fragment->spirv, fragment->name};
+    d.topology = topology == render::Topology::Lines ? gpu::Topology::Lines
+               : topology == render::Topology::Points ? gpu::Topology::Points : gpu::Topology::Triangles;
     if (!shadow)
         d.colors = {format};
     d.depth = gpu::Format::D32Float;
@@ -211,7 +255,10 @@ Result<gpu::PipelineHandle> Renderer::Impl::effectPipeline(const std::string& na
 
 Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Frame& frame, std::uint32_t) {
     detail::PackedMaterials out;
-    out.materials.resize(std::max<std::size_t>(frame.materials.size(), 1));
+    out.count = std::max<std::size_t>(frame.materials.size(), 1);
+    out.materials.resize(out.count + 4 * std::size_t(std::count_if(frame.materials.begin(), frame.materials.end(),
+                                                                  [](const auto& m) { return m.second.extended(); })));
+    std::size_t nextExtension = out.count;
     std::unordered_map<std::uint64_t, std::uint64_t> texVersion;
     for (std::size_t i = 0; i < frame.textures.size(); ++i)
         texVersion[handleKey(frame.textures[i].first.slot, frame.textures[i].first.generation)] =
@@ -221,7 +268,7 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
         bufVersion[handleKey(b.handle.slot, b.handle.generation)] = b.version;
 
     auto resolveTex = [&](render::TextureHandle h, std::optional<render::Filter> filterOpt,
-                          std::optional<render::Wrap> wrapOpt, std::string_view bindPath,
+                          std::optional<render::Wrap> wrapOpt, std::optional<render::Wrap> wrapVOpt, std::string_view bindPath,
                           std::uint32_t& slot, std::uint32_t& samplerIndex) -> Status {
         slot = detail::noTexture;
         samplerIndex = 0;
@@ -234,8 +281,9 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
             return Error{ErrorCode::InvalidValue, std::string(bindPath),
                          "only 2D textures can be bound to 2D material texture slots"};
         slot = t->textureSlot;
-        if (filterOpt || wrapOpt) {
-            auto s = objects->samplerFor(filterOpt.value_or(t->filter), wrapOpt.value_or(t->wrap));
+        if (filterOpt || wrapOpt || wrapVOpt) {
+            auto s = objects->samplerFor(filterOpt.value_or(t->filter), wrapOpt.value_or(t->wrap),
+                                         wrapVOpt ? *wrapVOpt : wrapOpt ? *wrapOpt : t->wrapV);
             if (auto* err = std::get_if<Error>(&s)) return *err;
             samplerIndex = std::get<std::uint32_t>(s);
         } else {
@@ -264,12 +312,29 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
 
         const std::string matPath = "material." + (i < frame.materialNames.size() && !frame.materialNames[i].empty()
                                                        ? frame.materialNames[i] : std::to_string(i));
-        if (auto e = resolveTex(m.baseTexture, {}, {}, matPath + ".baseTexture", g.texture, g.sampler)) return *e;
+        if (auto e = resolveTex(m.baseTexture, {}, {}, {}, matPath + ".baseTexture", g.texture, g.sampler)) return *e;
         if (m.unlit && m.shader.empty()) g.normalTexture = detail::noTexture;
-        else if (auto e = resolveTex(m.normalTexture, {}, {}, matPath + ".normalTexture", g.normalTexture, g.normalSampler)) return *e;
-        if (auto e = resolveTex(m.metallicRoughnessTexture, {}, {}, matPath + ".metallicRoughnessTexture", g.mrTexture, g.mrSampler)) return *e;
-        if (auto e = resolveTex(m.occlusionTexture, {}, {}, matPath + ".occlusionTexture", g.occTexture, g.occSampler)) return *e;
-        if (auto e = resolveTex(m.emissiveTexture, {}, {}, matPath + ".emissiveTexture", g.emissiveTexture, g.emissiveSampler)) return *e;
+        else if (auto e = resolveTex(m.normalTexture, {}, {}, {}, matPath + ".normalTexture", g.normalTexture, g.normalSampler)) return *e;
+        if (auto e = resolveTex(m.metallicRoughnessTexture, {}, {}, {}, matPath + ".metallicRoughnessTexture", g.mrTexture, g.mrSampler)) return *e;
+        if (auto e = resolveTex(m.occlusionTexture, {}, {}, {}, matPath + ".occlusionTexture", g.occTexture, g.occSampler)) return *e;
+        if (auto e = resolveTex(m.emissiveTexture, {}, {}, {}, matPath + ".emissiveTexture", g.emissiveTexture, g.emissiveSampler)) return *e;
+
+        if (m.extended()) {
+            auto e = extensionOf(m);
+            static constexpr const char* names[] = {".specularTexture", ".specularColorTexture", ".clearcoatTexture",
+                                                    ".clearcoatRoughnessTexture", ".clearcoatNormalTexture"};
+            for (std::size_t k = 0; k < std::size(names); ++k) {
+                const auto which = std::size_t(render::MaterialTexture::Specular) + k;
+                if (auto error = resolveTex(m.texture(render::MaterialTexture(which)), {}, {}, {}, matPath + names[k],
+                                            e.slots[which].texture, e.slots[which].sampler))
+                    return *error;
+            }
+            std::memcpy(&out.materials[nextExtension], &e, sizeof e);
+            const auto at = nextExtension * sizeof(detail::MaterialGpu);
+            if (at > UINT32_MAX) return Error{ErrorCode::OutOfRange, matPath, "more materials than a 4 GiB buffer holds"};
+            g.extension = std::uint32_t(at);
+            nextExtension += 4;
+        }
 
         const auto entryIt = m.shader.empty() ? materials->entries.end() : materials->entries.find(m.shader);
         if (entryIt != materials->entries.end() && entryIt->second.extraBytes > 0) {
@@ -293,7 +358,7 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
                     return Error{ErrorCode::MissingInput, matPath + ".textures." + tName,
                                  "missing required texture '" + tName + "' for shader '" + m.shader + "'"};
                 std::uint32_t ts[2]{detail::noTexture, 0};
-                if (auto e = resolveTex(tIt->second.texture, tIt->second.filter, tIt->second.wrap,
+                if (auto e = resolveTex(tIt->second.texture, tIt->second.filter, tIt->second.wrap, tIt->second.wrapV,
                                         matPath + ".textures." + tName, ts[0], ts[1]))
                     return *e;
                 if (ts[0] == detail::noTexture)

@@ -201,6 +201,7 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     v11.shaderDrawParameters = have11.shaderDrawParameters;  // SV_VertexID and SV_InstanceID in Slang
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
     features.features.samplerAnisotropy = have.features.samplerAnisotropy;
+    features.features.largePoints = have.features.largePoints;
     features.features.multiDrawIndirect = have.features.multiDrawIndirect;
     features.features.shaderStorageImageWriteWithoutFormat = have.features.shaderStorageImageWriteWithoutFormat;
     features.features.shaderStorageImageReadWithoutFormat = have.features.shaderStorageImageReadWithoutFormat;
@@ -824,10 +825,13 @@ Result<SamplerHandle> Device::createSampler(const SamplerDesc& desc) {
     VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     info.magFilter = info.minFilter = desc.filter == Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     info.mipmapMode = desc.mipFilter == Filter::Linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    VkSamplerAddressMode mode = desc.address == AddressMode::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT
-                              : desc.address == AddressMode::Mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT
-                                                                    : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    info.addressModeU = info.addressModeV = info.addressModeW = mode;
+    const auto mode = [](AddressMode a) {
+        return a == AddressMode::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT
+             : a == AddressMode::Mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT
+                                        : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    };
+    info.addressModeU = info.addressModeW = mode(desc.address);
+    info.addressModeV = mode(desc.addressV.value_or(desc.address));
     float anisotropy = std::min(desc.anisotropy, d.maxAnisotropy);
     info.anisotropyEnable = anisotropy > 1.0f;
     info.maxAnisotropy = anisotropy;
@@ -915,7 +919,8 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     assembly.topology = desc.topology == Topology::Triangles ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
                       : desc.topology == Topology::TriangleStrip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
-                                                                 : VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+                      : desc.topology == Topology::Points ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST
+                                                          : VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
     VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     viewport.viewportCount = 1;
     viewport.scissorCount = 1;

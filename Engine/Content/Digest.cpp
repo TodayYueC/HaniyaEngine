@@ -17,6 +17,8 @@ void image(base::Hasher& h, const ImageAsset& a) {
     const auto& t = a.texture;
     h.text(usageName(a.usage)).text(a.sourceFormat).u64(a.sourceChannels).u64(a.bitDepth).boolean(a.alpha);
     h.u64(t.width).u64(t.height).u64(unsigned(t.format)).boolean(t.srgb).u64(unsigned(t.filter)).u64(unsigned(t.wrap));
+    if (t.mipmaps) h.text("mipmaps/1").boolean(*t.mipmaps);
+    if (t.wrapV) h.text("wrapV/1").u64(unsigned(*t.wrapV));
     bytes(h,t.pixels);
     bytes(h,t.mipPixels);
 }
@@ -69,6 +71,11 @@ std::uint64_t digest(const ModelAsset& a) {
             h.text("tangents/1").u64(mesh.tangents.size());
             for (auto t : mesh.tangents) h.f32(t.x).f32(t.y).f32(t.z).f32(t.w);
         }
+        if (!mesh.uvs1.empty()) {
+            h.text("uvs1/1").u64(mesh.uvs1.size());
+            for (auto uv : mesh.uvs1) h.f32(uv.x).f32(uv.y);
+        }
+        if (mesh.topology != render::Topology::Triangles) h.text("topology/1").u64(unsigned(mesh.topology));
         vector(h,mesh.indices);
         h.u64(mesh.submeshes.size());
         for (auto range : mesh.submeshes) h.u64(range.first).u64(range.count).u64(range.slot);
@@ -82,13 +89,27 @@ std::uint64_t digest(const ModelAsset& a) {
         hashValue(h,m.emissive);
         h.boolean(m.doubleSided).boolean(m.unlit).boolean(m.distanceField).text(m.shader);
         render::hashFour(h,m.params);
+        if (m.normalScale != 1 || m.occlusionStrength != 1) h.text("strength/1").f32(m.normalScale).f32(m.occlusionStrength);
+        if (m.pointSize != 1) h.text("pointSize/1").f32(m.pointSize);
+        if (m.extended()) {
+            h.text("extended/1").f32(m.ior).f32(m.specular).f32(m.clearcoat).f32(m.clearcoatRoughness).f32(m.clearcoatNormalScale);
+            hashValue(h,m.specularColor);
+            for (const auto& [which, uv] : m.uv)
+                h.u64(unsigned(which)).u64(uv.set).f32(uv.offset.x).f32(uv.offset.y).f32(uv.scale.x).f32(uv.scale.y).f32(uv.rotation);
+        }
         h.u64(mat.textures.size());
-        for (const auto& slot : mat.textures)
-            h.text(slot.role).u64(slot.image).text(usageName(slot.usage)).text(slot.channels).u64(slot.uvSet);
+        for (const auto& slot : mat.textures) {
+            const auto uv = m.uv.find(*materialTexture(slot.role));
+            h.text(slot.role).u64(slot.image).text(usageName(slot.usage)).text(slot.channels).u64(uv == m.uv.end() ? 0 : uv->second.set);
+        }
     }
     h.u64(a.images.size());
     for (const auto& i : a.images) image(h,i);
     return h.value();
+}
+
+std::uint64_t digest(const FontAsset& a) {
+    return base::Hasher{}.text("font/1").u64(a.face).text({reinterpret_cast<const char*>(a.bytes.data()), a.bytes.size()}).value();
 }
 
 std::uint64_t digest(const ContourSet& a) {

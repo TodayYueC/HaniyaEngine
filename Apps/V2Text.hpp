@@ -2,6 +2,7 @@
 // Shared haniya_text bridge for v2 player and windowless observation.
 #include <haniya/runtime/Session.hpp>
 #include <haniya/text/Labels.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -35,6 +36,12 @@ public:
             auto& o = std::get<text::Outline>(outline);
             const auto metrics = metricsOf(o);
             return script::TextOutline{std::move(o.commands), metrics};
+        };
+        cb.prepareFont = [state](const std::string& name, const content::FontAsset& font) -> base::Result<std::function<void()>> {
+            auto loaded = state->library->load(font.bytes, name, font.face);
+            if (auto* err = std::get_if<base::Error>(&loaded)) return *err;
+            const auto id = std::get<text::FontId>(loaded);
+            return std::function<void()>([state, name, id] { state->use(name, id); });
         };
         cb.setLabel = [state](world::StepContext& ctx, world::Target target, const script::LabelDesc& desc) -> world::Status {
             auto font = state->fontNamed(desc.font, "setLabel");
@@ -116,6 +123,7 @@ private:
         std::unique_ptr<text::Library> library;
         std::unique_ptr<text::Labels> labels;
         std::map<std::string, text::FontId, std::less<>> fonts;
+        std::vector<text::FontId> order;  // The default font first; each falls back to the others.
         std::map<world::EntityHandle, text::Label, HandleLess> pendingUpdates;
         std::map<PendingKey, std::shared_ptr<text::Label>> pendingNew;
 
@@ -126,10 +134,28 @@ private:
             const auto it = fonts.find(name.empty() ? "default" : name);
             if (it != fonts.end()) return it->second;
             std::string known;
-            for (const auto& [key, id] : fonts) known += (id == fonts.begin()->second ? "" : ", ") + key;
+            for (const auto& [key, id] : fonts) known += (known.empty() ? "" : ", ") + key;
             return base::Error{base::ErrorCode::MissingInput, std::string(user) + ".font",
                                known.empty() ? "no font is loaded; add one to \"fonts\" in project.haniya"
-                                             : "no font named '" + name + "' in project.haniya; it has " + known};
+                                             : "no font named '" + name + "'; project.haniya and asset.font have " + known};
+        }
+
+        // Makes a loaded font available, in place of an earlier one with its name.
+        void use(const std::string& name, text::FontId id) {
+            if (const auto old = fonts.find(name); old != fonts.end()) std::replace(order.begin(), order.end(), old->second, id);
+            else order.push_back(id);
+            fonts[name] = id;
+            (void)chain();  // Only known fonts are in it.
+        }
+
+        world::Status chain() {
+            for (const auto font : order) {
+                std::vector<text::FontId> others;
+                for (const auto other : order)
+                    if (other != font) others.push_back(other);
+                if (auto err = library->fallbacks(font, std::move(others))) return err;
+            }
+            return {};
         }
 
         world::Status ensureLoaded(render::Resources& resources) {
@@ -138,7 +164,6 @@ private:
             library = std::get<std::unique_ptr<text::Library>>(std::move(libRes));
 
             std::error_code ec;
-            std::vector<text::FontId> order;  // The default font first; each falls back to the others.
             const auto load = [&](const std::filesystem::path& file, const std::string& name) -> world::Status {
                 auto res = library->loadFile(file.string());
                 if (auto* err = std::get_if<base::Error>(&res)) return *err;
@@ -162,12 +187,7 @@ private:
                     if (auto err = project(name, file)) return err;
             if (!fallbackScFont.empty() && std::filesystem::is_regular_file(fallbackScFont, ec))
                 if (auto err = load(fallbackScFont, {})) return err;
-            for (const auto font : order) {
-                std::vector<text::FontId> chain;
-                for (const auto other : order)
-                    if (other != font) chain.push_back(other);
-                if (auto err = library->fallbacks(font, std::move(chain))) return err;
-            }
+            if (auto err = chain()) return err;
             auto labRes = text::Labels::create(*library, resources);
             if (auto* err = std::get_if<base::Error>(&labRes)) return *err;
             labels = std::get<std::unique_ptr<text::Labels>>(std::move(labRes));

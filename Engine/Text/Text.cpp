@@ -81,19 +81,19 @@ Result<std::unique_ptr<Library>> Library::create(std::uint32_t atlasSize, std::u
     return std::unique_ptr<Library>(new Library(std::move(impl)));
 }
 
-Result<FontId> Library::load(std::vector<std::uint8_t> data, std::string name) {
+Result<FontId> Library::load(std::vector<std::uint8_t> data, std::string name, std::uint32_t face) {
     auto font = std::make_unique<Impl::Font>();
     font->name = std::move(name);
     font->data = std::move(data);
     if (font->data.empty() ||
-        FT_New_Memory_Face(impl_->library, font->data.data(), static_cast<FT_Long>(font->data.size()), 0, &font->face) != 0)
+        FT_New_Memory_Face(impl_->library, font->data.data(), static_cast<FT_Long>(font->data.size()), static_cast<FT_Long>(face), &font->face) != 0)
         return Error{ErrorCode::Corrupt, "text.font", "'" + font->name + "' is not a font FreeType can read"};
     if (!FT_IS_SCALABLE(font->face))
         return Error{ErrorCode::Unsupported, "text.font", "'" + font->name + "' has no outlines"};
     FT_Set_Pixel_Sizes(font->face, 0, pixelsPerEm);
     font->blob = hb_blob_create(reinterpret_cast<const char*>(font->data.data()), static_cast<unsigned>(font->data.size()),
                                 HB_MEMORY_MODE_READONLY, nullptr, nullptr);
-    font->hbFace = hb_face_create(font->blob, 0);
+    font->hbFace = hb_face_create(font->blob, face);
     font->hbFont = hb_font_create(font->hbFace);
     const int upem = static_cast<int>(font->face->units_per_EM);
     hb_font_set_scale(font->hbFont, upem, upem);

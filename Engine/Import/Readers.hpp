@@ -1,11 +1,30 @@
 #pragma once
 #include <haniya/import/Import.hpp>
-#include <haniya/assets/Importer.hpp>
 
 namespace haniya::importers {
 using namespace content;
-Result<ImageAsset> png(std::string_view, Usage, std::vector<Loss>&);
-Result<SoundAsset> wav(std::string_view);
-Result<ModelAsset> gltf(assets::SourceRoot&, std::string_view path, std::string_view bytes, const assets::Scan&,
-                        const Settings&, std::vector<Loss>&, std::vector<std::string>& dependencies);
+// Every reader throws base::Error with the place inside the file as its path.
+ImageAsset readImage(std::string_view bytes, std::string_view format, const Settings&, std::vector<Loss>&);
+SoundAsset readWave(std::string_view bytes, const Settings&);
+SoundAsset readMp3(std::string_view bytes, const Settings&);
+SoundAsset readFlac(std::string_view bytes, const Settings&);
+SoundAsset readOgg(std::string_view bytes, const Settings&, std::vector<Loss>&);
+FontAsset readFont(std::string_view bytes, const Settings&);
+ModelAsset readGltf(const Source&, bool binary, const assets::Scan&, const Settings&, std::vector<Loss>&);
+ModelAsset readObj(const Source&, const Settings&, std::vector<Loss>&);
+
+[[noreturn]] inline void fail(ErrorCode code, std::string where, std::string why) { throw Error{code, std::move(where), std::move(why)}; }
+inline void require(bool ok, const std::string& where, const char* why, ErrorCode code = ErrorCode::Corrupt) {
+    if (!ok) throw Error{code, where, why};
+}
+inline void afford(const Settings& s, std::string where, double bytes) {
+    if (auto error = s.limit.check(std::move(where), bytes)) throw *error;
+}
+template<class T> T take(Result<T> result) {
+    if (auto* error = std::get_if<Error>(&result)) throw *error;
+    return std::get<T>(std::move(result));
+}
+
+// An image a model refers to, by its place in the model file.
+ImageAsset readEmbedded(const Source&, std::string_view path, std::string_view bytes, const std::string& where, const Settings&, std::vector<Loss>&);
 }

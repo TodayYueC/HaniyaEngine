@@ -36,21 +36,21 @@ struct ProjectLimits {
 struct ProjectManifest {
     std::uint32_t format = 2;
     ProjectId id;
-    std::string name;
+    std::string name{};
     std::string version = "0.1.0";
-    std::string entry;
-    std::string source;
+    std::string entry{};
+    std::string source{};
     std::uint32_t tickHz = 60;
-    WindowConfig window;
-    ProjectLimits limits;
+    WindowConfig window{};
+    ProjectLimits limits{};
     std::string modulesDir = "dist";
     std::string shadersDir = "Shaders";
     std::string assetsDir = "Assets";
-    std::map<std::string, std::string> fonts;
-    std::map<std::string, std::string> sounds;
-    std::vector<std::string> extensions;
-    std::filesystem::path root;
-    std::filesystem::path manifestPath;
+    std::map<std::string, std::string> fonts{};
+    std::map<std::string, std::string> sounds{};
+    std::vector<std::string> extensions{};
+    std::filesystem::path root{};
+    std::filesystem::path manifestPath{};
 };
 
 bool isV2Project(const std::filesystem::path& path);

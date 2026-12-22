@@ -116,7 +116,7 @@ inline renderer::RenderPassDesc toRendererPass(const script::RenderPassDesc& sp)
     rp.attachSceneDepth = sp.attachSceneDepth;
     rp.uniforms = sp.uniforms;
     for (const auto& [k, v] : sp.textures)
-        rp.textures.emplace(k, renderer::PassTexture{v.target, v.texture, v.filter, v.wrap});
+        rp.textures.emplace(k, renderer::PassTexture{v.target, v.texture, v.filter, v.wrap, v.wrapV});
     for (const auto& [k, v] : sp.storageTextures)
         rp.storageTextures.emplace(k, renderer::PassStorageTexture{v.target, v.texture, v.mip, v.layer,
                                                                    static_cast<renderer::StorageAccess>(v.access)});

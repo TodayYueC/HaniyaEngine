@@ -18,7 +18,7 @@ void emitPipelineDts(std::ostream& out) {
     out << "  export type BufferAccessName = \"read\" | \"write\" | \"readWrite\";\n";
     out << "  export type StorageAccessName = \"read\" | \"write\" | \"readWrite\";\n";
     out << "  export interface RenderTargetDesc { name: string; width?: number; height?: number; scale?: number; format?: PixelFormat; usage?: readonly TextureUsageFlag[]; }\n";
-    out << "  export type PassTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; filter?: FilterMode; wrap?: WrapMode; };\n";
+    out << "  export type PassTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; filter?: FilterMode; wrap?: WrapInput; };\n";
     out << "  export type PassStorageTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; mip?: number; layer?: number; access?: StorageAccessName; };\n";
     out << "  export type PassBufferInput = BufferHandle | { buffer: BufferHandle; access?: BufferAccessName; };\n";
     out << "  export interface PassDrawDesc { vertices?: number; instances?: number; firstVertex?: number; firstInstance?: number; indirectBuffer?: BufferHandle; indirectOffset?: number; indirectCount?: number; indirectStride?: number; }\n";
@@ -42,10 +42,10 @@ void emitPipelineDts(std::ostream& out) {
     out << "    /** rgba8 by default. The float formats keep values outside of 0..1. */\n";
     out << "    format?: Exclude<PixelFormat, \"d32f\">;\n";
     out << "    /** True by default for rgba8: the shader's linear colours are stored as sRGB. False for masks, normals and other data. */\n";
-    out << "    srgb?: boolean; filter?: FilterMode; wrap?: WrapMode; name?: string;\n";
+    out << "    srgb?: boolean; filter?: FilterMode; wrap?: WrapInput; name?: string;\n";
     out << "    /** A shader compiled with mode \"pass\". It runs once per pixel. */\n";
     out << "    shader: string;\n";
-    out << "    uniforms?: Record<string, UniformValueInput>; textures?: Record<string, TextureHandle | { texture: TextureHandle; filter?: FilterMode; wrap?: WrapMode }>; buffers?: Record<string, BufferHandle>;\n";
+    out << "    uniforms?: Record<string, UniformValueInput>; textures?: Record<string, TextureHandle | { texture: TextureHandle; filter?: FilterMode; wrap?: WrapInput }>; buffers?: Record<string, BufferHandle>;\n";
     out << "    /** Draws over this texture instead of creating one. It may be one of the inputs. */\n";
     out << "    into?: TextureHandle;\n";
     out << "  }\n";

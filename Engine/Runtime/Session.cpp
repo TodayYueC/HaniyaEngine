@@ -28,6 +28,16 @@ bool insideRoot(const fs::path& root, const fs::path& target) {
     return true;
 }
 
+std::vector<script::AssetFormat> formatsOf(const assets::Importers& table) {
+    std::vector<script::AssetFormat> out;
+    for (const auto& importer : table.all()) {
+        if (!dynamic_cast<const importers::Decoder*>(importer.get())) continue;
+        auto& format = out.emplace_back(script::AssetFormat{std::string(assets::kindName(importer->kind())), std::string(importer->name()), {}});
+        for (const auto extension : importer->extensions()) format.extensions.emplace_back(extension);
+    }
+    return out;
+}
+
 }  // namespace
 
 static_assert(int(script::SoundControl::Kind::Bus) == int(systems::SoundControl::Kind::Bus) &&
@@ -117,38 +127,31 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.rumble = [raw](const script::RumbleRequest& r) -> Status {
         return raw->callbacks_.rumble ? raw->callbacks_.rumble(r) : Status{};
     };
-    services.readFile = [root = session->manifest_.root](std::string_view rel) -> Result<std::vector<std::uint8_t>> {
-        if (!isCleanRelativePath(rel))
-            return Error{ErrorCode::OutsideRoot, std::string(rel), "file path escapes project root"};
-        const fs::path full = root / fs::path(std::string(rel));
-        if (!insideRoot(root, full))
-            return Error{ErrorCode::OutsideRoot, std::string(rel), "file path escapes project root"};
-        std::ifstream in(full, std::ios::binary);
-        if (!in) return Error{ErrorCode::MissingInput, std::string(rel), "file not found"};
-        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), {});
-    };
+    services.addSound = session->callbacks_.addSound;
+    services.prepareFont = session->callbacks_.prepareFont;
+    if (!session->callbacks_.readFile) session->callbacks_.readFile = [raw](std::string_view rel) { return raw->readFile(rel); };
+    services.readFile = [raw](std::string_view rel) { return raw->findFile(rel); };
 
-    if (!session->manifest_.extensions.empty()) {
-        auto extReg = content::Registry::standard();
-        for (const auto& extRel : session->manifest_.extensions) {
-            if (auto err = session->extensions_->load(session->manifest_.root, extRel,
-                                                      *session->simulation_, extReg, services))
-                return *err;
-        }
-        services.registerOperators = [extReg = std::move(extReg)](content::Registry& reg) -> Status {
-            for (const auto& [name, op] : extReg.operators()) {
-                if (!reg.operators().contains(name)) {
-                    if (auto err = reg.add(name, op)) return err;
-                }
-            }
-            return {};
-        };
+    auto operators = content::Registry::standard();
+    auto importers = importers::standard();
+    for (const auto& extRel : session->manifest_.extensions) {
+        if (auto err = session->extensions_->load(session->manifest_.root, extRel, *session->simulation_, operators, importers, services))
+            return *err;
     }
+    session->importers_ = std::make_shared<const assets::Importers>(std::move(importers));
+    if (auto err = importers::addOperators(operators, session->importers_)) return *err;
+    services.assetFormats = formatsOf(*session->importers_);
+    services.registerOperators = [operators = std::move(operators)](content::Registry& reg) -> Status {
+        reg = operators;
+        return {};
+    };
+    if (auto err = session->loadSounds()) return *err;
 
     auto hostRes = script::Host::load(*session->simulation_, std::get<std::vector<script::Source>>(std::move(srcRes)),
                                       session->manifest_.entry, session->budget_, std::move(services));
     if (auto* err = std::get_if<Error>(&hostRes)) return *err;
     session->host_ = std::get<std::unique_ptr<script::Host>>(std::move(hostRes));
+    session->extensions_->attach(*session->host_);
 
     if (auto err = session->simulation_->start()) return *err;
     return session;
@@ -165,14 +168,74 @@ Result<std::string> Session::dumpDts(const std::filesystem::path& projectPath) {
         world::World w;
         world::Simulation sim(w, 1.0f / float(manifest.tickHz));
         auto reg = content::Registry::standard();
+        auto table = importers::standard();
         script::Services svc;
         for (const auto& extRel : manifest.extensions) {
-            if (auto err = extMgr.load(manifest.root, extRel, sim, reg, svc)) return *err;
+            if (auto err = extMgr.load(manifest.root, extRel, sim, reg, table, svc)) return *err;
         }
+        if (auto err = importers::addOperators(reg, std::make_shared<const assets::Importers>(std::move(table)))) return *err;
         dts = script::Host::generateDtsFor(reg, svc);
     }
     extMgr.unloadAll();
     return dts;
+}
+
+Result<std::vector<std::uint8_t>> Session::readFile(std::string_view rel) const {
+    const std::string name(rel);
+    const fs::path full = manifest_.root / fs::path(std::u8string(rel.begin(), rel.end()));
+    if (!isCleanRelativePath(rel) || !insideRoot(manifest_.root, full))
+        return Error{ErrorCode::OutsideRoot, name, "file path escapes project root"};
+    std::ifstream in(full, std::ios::binary | std::ios::ate);
+    if (!in) return Error{ErrorCode::MissingInput, name, "file not found"};
+    const auto size = std::size_t(in.tellg());
+    if (auto err = content::ByteLimit{std::size_t(resources_.limits().bytes)}.check(name, double(size))) return *err;
+    std::vector<std::uint8_t> bytes(size);
+    in.seekg(0);
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size)))
+        return Error{ErrorCode::MissingInput, name, "the file changed while it was read"};
+    return bytes;
+}
+
+// "Art/wall" is the one file of that name with an extension some importer reads.
+Result<std::vector<std::uint8_t>> Session::findFile(std::string_view rel) const {
+    const auto& read = callbacks_.readFile;
+    auto exact = read(rel);
+    const auto missing = [](const auto& result) {
+        const auto* err = std::get_if<Error>(&result);
+        return err && err->code == ErrorCode::MissingInput;
+    };
+    if (!missing(exact) || importers_->find(rel)) return exact;
+    std::string found;
+    for (const auto& importer : importers_->all()) {
+        if (!dynamic_cast<const importers::Decoder*>(importer.get())) continue;
+        for (const auto extension : importer->extensions()) {
+            const auto name = std::string(rel) + std::string(extension);
+            auto bytes = read(name);
+            if (missing(bytes)) continue;
+            if (!found.empty()) return Error{ErrorCode::InvalidValue, std::string(rel), "could be " + found + " or " + name + "; write the extension"};
+            found = name;
+            exact = std::move(bytes);
+        }
+    }
+    return exact;
+}
+
+Status Session::loadSounds() {
+    if (!callbacks_.addSound) return {};
+    for (const auto& [name, path] : manifest_.sounds) {
+        const auto field = "sounds." + name;
+        auto bytes = callbacks_.readFile(path);
+        if (auto* err = std::get_if<Error>(&bytes)) return Error{err->code, field, path + ": " + err->message};
+        const auto& data = std::get<std::vector<std::uint8_t>>(bytes);
+        importers::Settings settings;
+        settings.limit.bytes = std::size_t(resources_.limits().bytes);
+        std::vector<content::Loss> losses;
+        const importers::Source source{path, {reinterpret_cast<const char*>(data.data()), data.size()}, {}, importers_.get()};
+        auto sound = importers::load(*importers_, source, assets::Kind::Sound, settings, losses);
+        if (auto* err = std::get_if<Error>(&sound)) return Error{err->code, field, err->path + ": " + err->message};
+        callbacks_.addSound(name, std::make_shared<const content::SoundAsset>(std::get<content::SoundAsset>(std::get<content::Value>(std::move(sound)))));
+    }
+    return {};
 }
 
 void Session::setInput(const script::InputState& input) { host_->setInput(input); }

@@ -22,7 +22,7 @@ namespace {
 bool glyphRun(const Frame& frame, const DrawItem& item) {
     if (!item.canvas || !frame.materials[item.materialIndex].second.distanceField) return false;
     const auto& m = *item.data;
-    if (!m.layout.empty()) return false;
+    if (!m.layout.empty() || m.topology != render::Topology::Triangles) return false;
     if (item.first || !item.count || item.count != m.indices.size() || item.count % 6 ||
         m.positions.size() != item.count / 6 * 4 || m.uvs.size() != m.positions.size() ||
         m.normals.size() != m.positions.size() || !m.colors.empty()) return false;
@@ -197,6 +197,7 @@ void FrameRecorder::emitCasters(Work& w) {
                frame.items[j].count == item.count &&
                impl.shaderOf(frame, frame.items[j], Kind::Shadow) == shI &&
                frame.materials[frame.items[j].materialIndex].second.polygonOffset == matI.polygonOffset &&
+               frame.materials[frame.items[j].materialIndex].second.pointSize == matI.pointSize &&
                frame.materials[frame.items[j].materialIndex].second.cull == matI.cull &&
                (!matI.cull || *matI.cull == render::CullMode::None || (frame.items[j].world.determinant() < 0) == mirI))
             ++j;

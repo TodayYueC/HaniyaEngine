@@ -1,6 +1,6 @@
 # v2 TypeScript 宿主契约（`Engine/Script`）
 
-**状态**：已实现 `M1` 并扩展至 `M2-A/B/C` 开放渲染资源、双层着色、声明式 Pass 与默认氛围绑定（2026-12-18）· 取代已冻结的 Lua `Engine/GameAPI`（见 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)、[D-007](../Decisions/D-007-JsRuntime.md)）。
+**状态**：已实现 `M1`、`M2-A/B/C` 与 `M2-G/D/E`（2026-12-22，新增内容见第 7–9 节）· 取代已冻结的 Lua `Engine/GameAPI`（见 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)、[D-007](../Decisions/D-007-JsRuntime.md)）。
 
 ## 1. 模块边界与依赖
 
@@ -42,3 +42,33 @@
 - **开放材质与双层着色编译（`MaterialParse.cpp` / `ShaderParse.cpp`）**：`createMaterial` 与 `replaceMaterial` 支持全部 PBR 贴图槽、`blend`/`depthTest`/`depthWrite`/`cull`/`polygonOffset`、`displacementBounds`、命名 `uniforms`（13 种类型与标量/数组简写）、命名 `textures`（支持采样过滤/寻址覆盖）与 `buffers`（branded `BufferHandle`）；`compileShader(desc)` 经无后端依赖的 `Services::compileShader` / `HostCallbacks::compileShader`（`ShaderCompileRequest`）转发至宿主编译器，`Phase::Publish` 禁止调用。
 - **`haniya v2` 着色器与 VVL 观察（`Apps/V2Command.cpp` / `Apps/V2Shaders.hpp` / `Apps/V2Pipeline*.hpp`）**：支持 `--validation` / `--require-validation` 退出前校验 VVL 零错误；启动时按序加载 `shadersDir` 内 `.slang` 及可选 `<stem>.shader.json` 伴生元数据；新增 `op: "shader"`（内联 `code` 或根内相对 `path`，支持 `mode: "compute"|"pass"` 与 `storageTextures`，编译失败返回含 `line <N>:<C>:` 的诊断并保留旧管线）、`op: "env"`（`skyShader`/`fogShader`/`time`）、`op: "viewport"`（改变尺寸，保留已设置的 `env`、`atmosphere` 与 `pipeline`）、`op: "atmosphere"` 与 `op: "pipeline"`（当前仅支持 `RenderPassDesc` 子集：`name`/`kind`/`slot`/`shader`/`after`/`before`/`dispatch`/`outputTarget`/`outputTexture`/`renderScene`/`renderSky`/`textures` 的 `target` 或 `texture`；`targets` 不支持 `usage`；`uniforms`、`buffers`、`storageTextures`、`camera`、`draw` 与管线状态请用 TS `setRenderPipeline`）。句柄为 `uint64` 或纯十进制字符串，负号、尾随字符与溢出均报错。
 - **声明式 RenderPipeline 与默认氛围（`M2-C`：`PipelineTypes.hpp` / `AtmosphereParse.cpp` / `PipelineParse.cpp` / `PipelineDts.cpp`）**：`StepContext` 新增 `setAtmosphere(desc | null)` 与 `setRenderPipeline(desc | null)`，并扩展 `compileShader` 支持 `mode: "compute" | "pass"` 与 `storageTextures`；经无后端依赖 DTO 与 `Services` / `HostCallbacks` 转发至 `VulkanObservation`、`V2Command` 与 `V2VulkanPlayer`（`player` 零 Slang 依赖，`V2VulkanPlayer` 不引入 `V2PipelineJson.hpp`；其传递链接闭包仍含既有的 `nlohmann_json` 与 `haniya_lua`）；内联 `camera.lens` 支持 `orthographic`/`fovY`/`height`/`near`/`far`/`layers`。`Phase::Publish` 禁止修改，全部 `TextureHandle`/`BufferHandle` 字段严格要求 branded `bigint`（拒绝裸 JS `number`），`@haniya/engine` `.d.ts` 由 `ScriptTypecheck.py` 强制校验零 `\bany\b`。
+
+## 7. 运行时上限、资源释放与输入（`M2-G`）
+
+- **预算**在 `project.haniya` 的 `limits` 中设置，超出时报错写明当前值、需要的值与设置项：
+
+  | 设置项 | 默认值 | 约束 |
+  | --- | --- | --- |
+  | `scriptMemoryMiB` | 2048 | 脚本堆，含当步尚未提交的命令 |
+  | `scriptStackKiB` | 32768 | 调用栈 |
+  | `scriptLoadMegaOps` / `scriptStepMegaOps` | 20000 / 2000 | 加载全部模块 / 一次系统运行的循环与调用次数（百万） |
+  | `resourceMemoryMiB` | 按显存与系统内存确定 | 网格、纹理、材质与缓冲，以及单个素材解码 |
+  | `voices` | 256 | 同时发声数 |
+
+- **释放**：`releaseMesh`、`releaseTexture`、`releaseMaterial`、`releaseBuffer`。释放后不能再被新对象引用；仍在使用它的实体、材质与 Pass 继续正常绘制，最后一处引用消失且 GPU 用完后才回收。`resourceStats()` 给出数量、字节数与等待回收的数量。
+- **组件**：`query`、`get`、`has` 可读全部内置组件；`set` 只修改给出的字段，也支持自定义组件。
+- **输入**：`ctx.input.gamepads`（热插拔、摇杆、扳机、按键）、`touches`、`mouseLocked` 与 `fullscreen`；`ctx.rumble` 震动；`ctx.setWindow` 设置鼠标锁定、光标、全屏、垂直同步、`maxFps`、标题与大小。这些输入全部进入录制与回放。
+- **声音**：`playSound` 返回句柄，可停止、暂停、继续、变调、变声像与淡入淡出；`setBus` 控制音量总线，主总线限幅，增益可大于 1。
+
+## 8. 纹理、数学与几何（`M2-D`）
+
+- `DataTexture` 按数值读写像素；`CanvasTexture` 在 CPU 上绘制矩形、圆角、路径、描边、渐变与文字，文字取字体轮廓，因此任意字号都清晰。二者交给 `createTexture`、`replaceTexture` 或 `gen.image`。
+- `ctx.renderTexture` 用 Pass 着色器画一次纹理并生成 mip。当前只在开发期可用，打包后的预编译属于 `M3-D`。
+- `Vec2/3/4`、`Quat`、`Mat4`、`Ray`、`Box3`、`SeededRng`、`Curve` 与 `Scalar` 都是普通数组上的函数，结果可以直接写进组件、uniform 与网格。
+- `geometry.*` 与 `gen.*` 使用同一批生成器和参数；另有 `merge`、`transform`、`normals`、`tangents` 与 `raycast`。轮廓校验近似线性：200,000 点 0.10 s，400,000 点 0.23 s。
+
+## 9. 素材（`M2-E`）
+
+`asset.texture/model/sound/font`、`ctx.model` 与 `ctx.spawnModel` 见 [Import.md](Import.md)。扩展的 GPU 算子以 `gpu.<名称>` 出现，见 [Extensions.md](Extensions.md)。
+
+**限制**：`ctx.spawn()` 与 `spawnModel` 返回的 id 只在当步有效，之后用 `query` 取得正式 id（登记为 `M2-H`）。

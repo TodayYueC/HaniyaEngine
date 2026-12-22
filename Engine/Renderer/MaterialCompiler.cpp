@@ -5,6 +5,7 @@
 #include "ShaderHookEntries.hpp"
 #include "ShaderHooks.hpp"
 #include "ShaderLayout.hpp"
+#include "ShaderLighting.hpp"
 #include "Shaders.hpp"
 
 #include <algorithm>
@@ -249,7 +250,7 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
         text += detail::skyEntries;
         points = {{"skyVertex", gpu::Stage::Vertex}, {"skyFragment", gpu::Stage::Fragment}};
     } else {
-        text = std::string(detail::lightTypes) + detail::prelude + detail::shaderLayout +
+        text = std::string(detail::lightTypes) + detail::prelude + detail::lighting + detail::shaderLayout +
                detail::vertexPullHelpers + detail::envContextHelpers + detail::hookPrelude;
         text += emitBindingCode(source, plan);
         text += "#line 1 \"" + file + "\"\n";
@@ -311,7 +312,7 @@ Status Materials::Impl::build(const std::string& name, std::string_view code, co
     if (!compiler)
         return Error{ErrorCode::InvalidValue, "shader." + name, "baked materials cannot compile source"};
     std::string text = effect ? std::string(detail::effectPrelude)
-                              : std::string(detail::lightTypes) + detail::prelude + detail::shaderLayout + detail::vertexPullHelpers;
+                              : std::string(detail::lightTypes) + detail::prelude + detail::lighting + detail::shaderLayout + detail::vertexPullHelpers;
     static constexpr char lanes[] = "xyzw";
     for (std::size_t i = 0; i < params.size(); ++i)
         text += "#define " + params[i] + " s.material." + lanes[i] + "\n";

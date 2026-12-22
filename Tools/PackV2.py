@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,7 +11,7 @@ import sys
 import tempfile
 import zipfile
 
-from V2Common import find_ext_binary, is_safe_rel
+from V2Common import find_exe, find_ext_binary, is_safe_rel
 
 FORBIDDEN_EXTS = {
     ".ts", ".tsx", ".mts", ".cts", ".map", ".pdb", ".lib", ".exp",
@@ -37,6 +38,39 @@ def copy_rel(src_root: Path, dst_root: Path, rel: str) -> None:
     dst = dst_root / rel
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
+
+
+def copy_read_files(project_root: Path, stage: Path, build_dir: Path, config: str) -> None:
+    """Adds files that asset.* and operators read from anywhere in the project, not only from assetsDir."""
+    runtime_tests = find_exe(build_dir, config, "RuntimeTests")
+    if not runtime_tests:
+        print(f"WARN: RuntimeTests not found in {build_dir}; only declared files and folders are packed", file=sys.stderr)
+        return
+    proc = subprocess.run([str(runtime_tests), "--list-files", str(stage / "project.haniya"), str(project_root)],
+                          capture_output=True, text=True, encoding="utf8", timeout=600)
+    if proc.returncode != 0:
+        raise SystemExit(f"FAIL: the project does not load:\n{proc.stdout}{proc.stderr}")
+    for rel in proc.stdout.splitlines():
+        if not (stage / rel).is_file():
+            copy_rel(project_root, stage, rel)
+
+
+def uses_cjk(stage: Path) -> bool:
+    """Whether the modules hold Chinese, Japanese or Korean text, as characters or as \\u escapes."""
+    text = "".join(p.read_text(encoding="utf8") for p in sorted(stage.rglob("*.js")))
+    codes = [ord(c) for c in set(text)] + [int(h, 16) for h in set(re.findall(r"\\u([0-9a-fA-F]{4})", text))]
+    return any(0x3000 <= c <= 0x9FFF or 0xAC00 <= c <= 0xD7AF or 0xF900 <= c <= 0xFAFF or 0xFF00 <= c <= 0xFFEF for c in codes)
+
+
+def copy_cjk_font(stage: Path, build_dir: Path, config: str, wanted: str) -> None:
+    """The 8 MB fallback font that development tools always have; games get it when they show such text."""
+    if wanted == "never" or (wanted == "auto" and not uses_cjk(stage)):
+        return
+    name = "NotoSansSC-Regular.otf"
+    found = next((p for p in (build_dir / config / "fonts" / name, build_dir / "fonts" / name) if p.is_file()), None)
+    if not found:
+        raise SystemExit(f"FAIL: the project shows Chinese, Japanese or Korean text, but fonts/{name} is not in {build_dir}")
+    shutil.copy2(found, stage / "fonts" / name)
 
 
 def validate_stage(stage: Path, manifest: dict, repo: Path, build_dir: Path) -> None:
@@ -128,6 +162,8 @@ def main() -> int:
     ap.add_argument("--ext-dir", action="append", default=[], help="Directory containing compiled extension binaries")
     ap.add_argument("--out", required=True, help="Output directory for standalone package")
     ap.add_argument("--zip", help="Output ZIP path (defaults to <out>.zip)")
+    ap.add_argument("--cjk-font", choices=("auto", "always", "never"), default="auto",
+                    help="Pack the fallback font for Chinese, Japanese and Korean; auto looks for such text in the modules")
     ap.add_argument("--verify", action="store_true", help="Extract to clean temp dir and verify player + NoOpenGL")
     args = ap.parse_args()
 
@@ -202,6 +238,8 @@ def main() -> int:
         shutil.copy2(bin_path, dst)
         ext_bytes += dst.stat().st_size
 
+    copy_cjk_font(out_dir, build_dir, args.config, args.cjk_font)
+    copy_read_files(project_root, out_dir, build_dir, args.config)
     validate_stage(out_dir, manifest, repo, build_dir)
 
     entries = []

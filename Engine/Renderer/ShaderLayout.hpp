@@ -17,7 +17,7 @@ struct NamedAttr {
 };
 struct MeshLayoutHeader {
     uint namedCount, pad0, pad1, pad2;
-    AttrSlot pos, nrm, uv, col;
+    AttrSlot pos, nrm, uv, col, uv1;
 };
 
 float _haniyaHalfToFloat(uint h) {
@@ -103,7 +103,7 @@ bool _haniyaFindNamedAttr(uint buf, uint headerBase, uint nameHash, out AttrSlot
     slot = {0xffffffffu, 0u, 0u, 0u};
     uint count = buffers[buf].Load(headerBase);
     for (uint i = 0u; i < count; ++i) {
-        NamedAttr na = buffers[buf].Load<NamedAttr>(headerBase + 80u + i * 20u);
+        NamedAttr na = buffers[buf].Load<NamedAttr>(headerBase + 96u + i * 20u);
         if (na.hash == nameHash) {
             slot = na.slot;
             return true;
@@ -136,6 +136,7 @@ VertexData readCustomVertex(uint vertex) {
     v.normal = _haniyaLoadAttrFloat(pc.vertices, h.nrm, vertex, float4(0, 0, 1, 0)).xyz;
     v.uv = _haniyaLoadAttrFloat(pc.vertices, h.uv, vertex, float4(0, 0, 0, 0)).xy;
     v.color = _haniyaLoadAttrFloat(pc.vertices, h.col, vertex, float4(1, 1, 1, 1));
+    v.uv1 = _haniyaLoadAttrFloat(pc.vertices, h.uv1, vertex, float4(0, 0, 0, 0)).xy;
     return v;
 }
 )";

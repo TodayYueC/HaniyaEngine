@@ -111,20 +111,15 @@ Status parsePassBindings(JSContext* ctx, JSValueConst v, RenderPassDesc& p, cons
                 } else if (JS_IsObject(tv) && !JS_IsNull(tv) && !JS_IsArray(tv)) {
                     if (auto r = jsOptString(ctx, tv, "target", td.target, tp + ".target")) return r;
                     if (auto r = parseOptHandle<render::TextureTag>(ctx, tv, "texture", td.texture, tp + ".texture")) return r;
-                    std::string f, w;
-                    bool hf = false, hw = false;
+                    std::string f;
+                    bool hf = false;
                     if (auto r = jsOptString(ctx, tv, "filter", f, tp + ".filter", &hf)) return r;
                     if (hf) {
                         render::Filter rf{};
                         if (!parseFilter(f, rf)) return Error{ErrorCode::InvalidValue, tp + ".filter", "expected 'linear' or 'nearest'"};
                         td.filter = rf;
                     }
-                    if (auto r = jsOptString(ctx, tv, "wrap", w, tp + ".wrap", &hw)) return r;
-                    if (hw) {
-                        render::Wrap rw{};
-                        if (!parseWrap(w, rw)) return Error{ErrorCode::InvalidValue, tp + ".wrap", "expected 'repeat' or 'clamp'"};
-                        td.wrap = rw;
-                    }
+                    if (auto r = jsOptWrap(ctx, tv, td.wrap, td.wrapV, tp + ".wrap")) return r;
                 } else {
                     return Error{ErrorCode::InvalidValue, tp, "expected target string, TextureHandle bigint, or binding object"};
                 }

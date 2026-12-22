@@ -280,7 +280,7 @@ Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
         const auto& ref = pass.textures.at(entry.textures[i]);
         gpu::TextureHandle th{};
         render::Filter defFilter = render::Filter::Linear;
-        render::Wrap defWrap = render::Wrap::Clamp;
+        render::Wrap defWrap = render::Wrap::Clamp, defWrapV = render::Wrap::Clamp;
         if (ref.target == "sceneColor") {
             th = graph.texture(curSceneColor);
         } else if (ref.target == "sceneDepth") {
@@ -295,11 +295,13 @@ Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
             th = obj->texture;
             defFilter = obj->filter;
             defWrap = obj->wrap;
+            defWrapV = obj->wrapV;
             HANIYA_TRY(td, impl.device->describe(th));
             if (td.format == gpu::Format::D32Float) defFilter = render::Filter::Nearest;
         }
         HANIYA_TRY(tSlot, impl.device->bindless(th));
-        HANIYA_TRY(sSlot, impl.objects->samplerFor(ref.filter.value_or(defFilter), ref.wrap.value_or(defWrap)));
+        HANIYA_TRY(sSlot, impl.objects->samplerFor(ref.filter.value_or(defFilter), ref.wrap.value_or(defWrap),
+                                                    ref.wrapV ? *ref.wrapV : ref.wrap.value_or(defWrapV)));
         const std::uint32_t pair[2]{tSlot, sSlot};
         std::memcpy(extra.data() + entry.texturesOffset + i * 8, pair, 8);
     }

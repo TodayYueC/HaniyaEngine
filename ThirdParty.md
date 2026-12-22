@@ -40,7 +40,8 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
 * [dr_libs](https://github.com/mackron/dr_libs/tree/dfbebc36e7a17a0f9511798c1bd77d96f0e74413):
   dr_mp3, dr_flac and dr_wav, MIT-0 option, David Reid and contributors.
   The three independent CPU decoder archives are pinned in `cmake/Decoders.cmake`.
-  Their licenses are installed individually with Tools and appended to the
+  They are linked into the Vulkan player as well since M2-E, whose packages carry
+  the same notices. Their licenses are installed individually with Tools and appended to the
   existing v1 desktop notice file for compatibility with older ZIP readers.
 * [raylib bundled components](https://github.com/raysan5/raylib/tree/5.5/src/external):
   the Game component includes upstream copyright and license excerpts in

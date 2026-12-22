@@ -84,7 +84,7 @@ Status FrameRecorder::uploadFrame() {
     if (!packed.extraBytes.empty()) {
         HANIYA_TRY(extraBuf, transient(packed.extraBytes, packed.extraBytes.size(), gpu::Storage, "frame material uniforms"));
         const auto extraSlot = slotOf(extraBuf);
-        for (auto& g : packed.materials) g.extraBuffer = extraSlot;
+        for (std::size_t i = 0; i < packed.count; ++i) packed.materials[i].extraBuffer = extraSlot;
     }
     HANIYA_TRY(materialBuffer, transient(bytesOf(packed.materials), packed.materials.size() * sizeof(MaterialGpu), gpu::Storage, "frame materials"));
     HANIYA_TRY(frameBuffer, device->createBuffer({std::max<std::uint64_t>(frameData.size(), 4), gpu::Storage | gpu::TransferDestination, gpu::Memory::Device, "frame lights"}));

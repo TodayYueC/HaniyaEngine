@@ -219,10 +219,18 @@ bool chargeCommand(JSContext* ctx, Instance& inst, std::size_t extra = 0);
 // Content.cpp
 void registerContentExports(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 void attachContentModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
-Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx,
-                                const std::map<std::string, UploadedAsset>* previous);
+// `previous` is the instance being replaced; what it made is reused.
+Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx, const Instance* previous);
+std::string assetKeyOf(JSContext* ctx, JSValueConst v);  // Of a key or a content node; empty for anything else.
+JSValue operatorFunction(JSContext* ctx, std::string_view name);
+// Hands fonts and sounds to the host. Fonts can fail; what publishSounds does cannot.
+Result<std::vector<std::function<void()>>> prepareFonts(const Instance& inst, const Instance* previous);
+void publishSounds(const Instance& inst, const Instance* previous);
 void releaseUnusedAssets(render::Resources& res, const std::map<std::string, UploadedAsset>& oldAssets,
                          const std::map<std::string, UploadedAsset>& newAssets);
+
+// ModelApi.cpp
+void attachModelMethods(JSContext* ctx, JSValue obj);
 
 // OperatorParams.cpp
 Status readOperatorParams(JSContext* ctx, JSValueConst obj, const std::string& op, const content::Operator& desc, content::Node& node);
@@ -234,6 +242,9 @@ void attachCanvasNatives(JSContext* ctx, JSValue native);
 void attachGeometryNatives(JSContext* ctx, JSValue native, Instance& inst);
 void emitLibraryDts(std::ostream& out);
 void emitGeometryDts(std::ostream& out, const content::Registry& registry);
+std::string tsPropName(std::string_view name);  // Quoted when it is no identifier.
+void emitAssetDts(std::ostream& out);
+void emitGpuDts(std::ostream& out, const std::vector<ShaderCompileRequest>& operators);
 std::string operatorParamsDts(const content::Operator& op);
 
 // Register.cpp & CoreComponents.cpp & Commands.cpp & HostCalls.cpp
@@ -246,6 +257,8 @@ std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, Entity
                                           std::string_view name, JSValueConst data);
 bool tryRemoveCoreComponent(world::Commands& cmds, world::Target tgt, std::string_view name);
 Status parseTextStyle(JSContext* ctx, JSValueConst obj, TextStyle& style, std::string_view prefix);
+// Records where the entity comes from; its token id is nextPendingToken - 1.
+world::Pending spawnEntity(Instance& inst, std::string member, std::string location);
 void attachHostCalls(JSContext* ctx, JSValue obj);
 void attachInput(JSContext* ctx, JSValue obj, Instance& inst);
 void attachSound(JSContext* ctx, JSValue obj);
@@ -301,6 +314,9 @@ struct StagedComponent {
     StagedTransform transform;
 };
 
+Status stageQuery(world::StepContext& step, const std::vector<std::string>& names, std::vector<EntityHandle>& entities,
+                  std::vector<StagedComponent>& staged);
+void keepOriginals(StagedComponent& component);  // For comparing rows afterwards, where that is needed.
 JSValue jsQuery(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
 Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext& step, const std::vector<EntityHandle>& entities,
                               std::vector<StagedComponent>& staged);
@@ -312,7 +328,10 @@ bool parseTextureUsageFlag(std::string_view s, render::TextureUsage& flag) noexc
 bool parseBlendMode(std::string_view s, render::BlendMode& out) noexcept;
 bool parseCullMode(std::string_view s, render::CullMode& out) noexcept;
 bool parseFilter(std::string_view s, render::Filter& out) noexcept;
-bool parseWrap(std::string_view s, render::Wrap& out) noexcept;
+// "wrap": one mode, or [horizontal, vertical]. Leaves both as they are when absent.
+Status jsOptWrap(JSContext* ctx, JSValueConst obj, std::optional<render::Wrap>& wrap, std::optional<render::Wrap>& wrapV,
+                 const std::string& path);
+bool parseTopology(std::string_view s, render::Topology& out) noexcept;
 Status parseStringArray(JSContext* ctx, JSValueConst obj, const char* key, std::vector<std::string>& out,
                         std::string_view path);
 Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& tex, std::string& name);

@@ -16,6 +16,7 @@
 `Importer` 提供名称、版本、产出种类（`Kind`）、扩展名、`head()` 和 `scan(字节)`：
 - 调用方通过 `SourceRoot` 读好字节再交给导入器，导入器自己不访问文件系统、窗口或设备。`head()` 不为零时只读取开头这么多字节。
 - `scan` 返回引用（`Reference`：文件内位置 `field`、解码后的 `uri`、期望种类，以及可选的最少字节数）和子资源（`Subresource`）。错误码为 `input.corrupt` 或 `format.unsupported`，`path` 为文件内位置。
+- 每个导入器还能判断内容是否属于自己的格式（`matches`）。解码在 [Import.md](Import.md) 的同一张表上完成，C++ 扩展可以增加条目。
 - `Importers` 按扩展名选择导入器，不区分 ASCII 大小写。名称或扩展名重复注册时返回 `schedule.conflict`。
 
 `Importers::standard()` 内置以下导入器，版本均为 1：

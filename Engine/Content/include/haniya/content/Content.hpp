@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,7 +24,7 @@ std::string_view usageName(Usage) noexcept;
 
 struct ImageAsset {
     bool operator==(const ImageAsset&) const = default;
-    render::TextureData texture;   // Always RGBA8 rows from the top.
+    render::TextureData texture;   // Rows from the top.
     Usage usage = Usage::Color;
     std::string sourceFormat;      // "rgba8", "rgb16", "palette8", "gray1", ...
     std::uint32_t sourceChannels{};
@@ -32,15 +33,18 @@ struct ImageAsset {
 };
 
 // One texture a material uses, with the channels it reads. Roles: baseColor, normal,
-// metallicRoughness (G roughness, B metallic), occlusion (R), emissive.
+// metallicRoughness (G roughness, B metallic), occlusion (R), emissive, specular (A),
+// specularColor, clearcoat (R), clearcoatRoughness (G), clearcoatNormal. Where it reads is in
+// MaterialData::uv.
 struct TextureSlot {
     bool operator==(const TextureSlot&) const = default;
     std::string role;
     std::uint32_t image{};
     Usage usage = Usage::Color;
     std::string channels;          // "rgba", "rgb", "g:roughness b:metallic", "r"
-    std::uint32_t uvSet{};
 };
+
+std::optional<render::MaterialTexture> materialTexture(std::string_view role) noexcept;
 
 struct MaterialAsset {
     bool operator==(const MaterialAsset&) const = default;
@@ -97,7 +101,16 @@ struct SoundAsset {
     double seconds{};
     std::string sourceFormat;      // "pcm16", "pcm24", "float32", ...
     std::optional<std::pair<std::uint64_t, std::uint64_t>> loop;  // First and last frame.
-    std::vector<float> samples;    // Interleaved, in [-1, 1].
+    std::vector<float> samples;    // Interleaved; full scale is 1.
+};
+
+// One face of a TrueType or OpenType file, kept as it was read.
+struct FontAsset {
+    bool operator==(const FontAsset&) const = default;
+    std::vector<std::uint8_t> bytes;
+    std::uint32_t face{}, faces = 1;  // Which font of a collection, and how many it has.
+    std::string sourceFormat;         // "ttf", "otf", "ttc" or "otc"
+    std::string family;
 };
 
 // A degradation that was allowed: what was dropped or reduced, and where.
@@ -110,12 +123,14 @@ struct Loss {
 Status validate(const ImageAsset&);
 Status validate(const ModelAsset&);
 Status validate(const SoundAsset&);
+Status validate(const FontAsset&);
 
 // Stable diagnostic fingerprints of normalized fields, independent of source
 // paths and live resources. These are not collision-resistant package keys.
 std::uint64_t digest(const ImageAsset&);
 std::uint64_t digest(const ModelAsset&);
 std::uint64_t digest(const SoundAsset&);
+std::uint64_t digest(const FontAsset&);
 
 // The one way importers and generators hand content on. Each call carries a key unique in the
 // source (the subresource key, or the generator's own name).
@@ -125,6 +140,7 @@ public:
     virtual Status image(std::string key, ImageAsset) = 0;
     virtual Status model(std::string key, ModelAsset) = 0;
     virtual Status sound(std::string key, SoundAsset) = 0;
+    virtual Status font(std::string key, FontAsset) = 0;
     virtual void loss(Loss) = 0;
     virtual void dependency(std::string path) = 0;
 };
@@ -135,12 +151,14 @@ public:
     Status image(std::string key, ImageAsset) override;
     Status model(std::string key, ModelAsset) override;
     Status sound(std::string key, SoundAsset) override;
+    Status font(std::string key, FontAsset) override;
     void loss(Loss) override;
     void dependency(std::string path) override;
 
     std::map<std::string, ImageAsset> images;
     std::map<std::string, ModelAsset> models;
     std::map<std::string, SoundAsset> sounds;
+    std::map<std::string, FontAsset> fonts;
     std::vector<Loss> losses;
     std::vector<std::string> dependencies;  // Sorted, unique, root-relative.
 
@@ -152,12 +170,14 @@ private:
 Status normalize(ModelAsset&, float scale = 1, std::string_view origin = "source");
 
 // Places a model in render resources: images, materials, meshes, in that order, in the caller's
-// transaction. Material slots other than baseColor and normal are not representable there.
+// transaction.
 struct Uploaded {
     std::vector<render::TextureHandle> textures;
     std::vector<render::MaterialHandle> materials;
     std::vector<render::MeshHandle> meshes;
 };
+// The material with its images bound to the uploaded textures.
+render::MaterialData bound(const MaterialAsset&, std::span<const render::TextureHandle> textures);
 Result<Uploaded> upload(const ModelAsset&, render::Resources::Transaction&, const std::string& name = {});
 
 }

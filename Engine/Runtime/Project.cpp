@@ -116,8 +116,9 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
     if (auto* err = std::get_if<Error>(&idRes)) return *err;
 
     ProjectManifest m{2, std::get<ProjectId>(idRes)};
-    m.root = fs::weakly_canonical(file.parent_path(), ec);
-    if (ec) m.root = fs::absolute(file.parent_path());
+    const auto folder = fs::absolute(file).parent_path();  // "project.haniya" alone has no parent.
+    m.root = fs::weakly_canonical(folder, ec);
+    if (ec) m.root = folder;
     m.manifestPath = m.root / file.filename();
 
     if (!doc.contains("name") || !doc.at("name").is_string() || doc.at("name").get<std::string>().empty())

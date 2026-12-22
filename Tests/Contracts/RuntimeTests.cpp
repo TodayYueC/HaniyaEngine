@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 
 namespace {
@@ -32,6 +33,15 @@ void testManifestValidation(const fs::path& tmp) {
     writeFile(dir / "bad_format.haniya", R"({"format":1,"id":"11111111111111111111111111111111","name":"X","entry":"dist/main.js"})");
     check(!runtime::isV2Project(dir / "bad_format.haniya"), "isV2Project rejects format != 2");
     check(std::holds_alternative<base::Error>(runtime::loadProject(dir / "bad_format.haniya")), "rejects format != 2");
+
+    // A bare file name is found in the current folder and still has a root.
+    writeFile(dir / "project.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"X","entry":"dist/main.js"})");
+    const auto before = fs::current_path();
+    fs::current_path(dir);
+    const auto bare = runtime::loadProject("project.haniya");
+    const bool opens = std::holds_alternative<std::unique_ptr<runtime::Session>>(runtime::Session::open("project.haniya"));
+    fs::current_path(before);
+    check(std::holds_alternative<runtime::ProjectManifest>(bare) && !std::get<runtime::ProjectManifest>(bare).root.empty() && opens, "opens a bare file name");
 
     // Bad version / window field types
     writeFile(dir / "bad_ver.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"X","version":123,"entry":"dist/main.js"})");
@@ -314,6 +324,27 @@ int main(int argc, char** argv) {
             } else {
                 std::cout << text;
             }
+            return 0;
+        }
+        // --list-files <project> <folder>: loads the project's modules and prints the files of the
+        // folder that they read, one per line.
+        if (argc == 4 && std::string_view(argv[1]) == "--list-files") {
+            auto folder = std::get<assets::SourceRoot>(assets::SourceRoot::open(argv[3], UINT64_MAX));
+            std::set<std::string> files;
+            runtime::HostCallbacks callbacks;
+            callbacks.readFile = [&](std::string_view path) -> base::Result<std::vector<std::uint8_t>> {
+                auto bytes = folder.read(std::string(path));
+                if (auto* e = std::get_if<base::Error>(&bytes)) return *e;
+                files.emplace(path);
+                const auto& text = std::get<std::string>(bytes);
+                return std::vector<std::uint8_t>(text.begin(), text.end());
+            };
+            auto session = runtime::Session::open(argv[2], 1, std::move(callbacks));
+            if (auto* e = std::get_if<base::Error>(&session)) {
+                std::cerr << base::codeName(e->code) << " " << e->path << ": " << e->message << "\n";
+                return 1;
+            }
+            for (const auto& file : files) std::cout << file << "\n";
             return 0;
         }
         const auto tmp = fs::temp_directory_path() / "haniya-runtime-tests";

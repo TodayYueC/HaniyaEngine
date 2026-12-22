@@ -197,11 +197,14 @@ Status packAttributesShorthand(JSContext* ctx, JSValueConst attrsObj, render::Me
         addFloatStream("normal", 3, mesh.normals.data(), mesh.normals.size() * sizeof(render::Vec3));
     if (!mesh.uvs.empty())
         addFloatStream("uv", 2, mesh.uvs.data(), mesh.uvs.size() * sizeof(render::Vec2));
+    if (!mesh.uvs1.empty())
+        addFloatStream("uv1", 2, mesh.uvs1.data(), mesh.uvs1.size() * sizeof(render::Vec2));
     if (!mesh.colors.empty())
         addFloatStream("color", 4, mesh.colors.data(), mesh.colors.size() * sizeof(render::Color));
     mesh.positions.clear();
     mesh.normals.clear();
     mesh.uvs.clear();
+    mesh.uvs1.clear();
     mesh.colors.clear();
 
     JSPropertyEnum* props = nullptr;
@@ -285,11 +288,23 @@ Status parseSubmeshes(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) 
 
 }  // namespace
 
+bool parseTopology(std::string_view s, render::Topology& out) noexcept {
+    if (s == "triangles") { out = render::Topology::Triangles; return true; }
+    if (s == "lines") { out = render::Topology::Lines; return true; }
+    if (s == "points") { out = render::Topology::Points; return true; }
+    return false;
+}
+
 Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) {
     JSValue iProp = JS_GetPropertyStr(ctx, obj, "indices");
     const bool okIdx = readIndexBuf(ctx, iProp, mesh.indices) && !mesh.indices.empty();
     JS_FreeValue(ctx, iProp);
     if (!okIdx) return Error{ErrorCode::InvalidValue, "mesh.indices", "expected Uint32Array/Uint16Array/array"};
+
+    std::string topology = "triangles";
+    if (auto e = jsOptString(ctx, obj, "topology", topology, "mesh.topology")) return e;
+    if (!parseTopology(topology, mesh.topology))
+        return Error{ErrorCode::InvalidValue, "mesh.topology", "expected 'triangles', 'lines' or 'points'"};
 
     JSValue layoutProp = JS_GetPropertyStr(ctx, obj, "layout");
     const bool hasLayout = !JS_IsUndefined(layoutProp);
@@ -318,16 +333,18 @@ Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) {
         }
         JS_FreeValue(ctx, nProp);
 
-        JSValue uProp = JS_GetPropertyStr(ctx, obj, "uvs");
-        if (!JS_IsUndefined(uProp)) {
-            if (!readFloatBuf(ctx, uProp, uv) || uv.size() != mesh.positions.size() * 2) {
-                JS_FreeValue(ctx, uProp);
-                return Error{ErrorCode::InvalidValue, "mesh.uvs", "expected 2*N floats"};
+        for (const auto& [key, out] : {std::pair{"uvs", &mesh.uvs}, std::pair{"uvs1", &mesh.uvs1}}) {
+            JSValue uProp = JS_GetPropertyStr(ctx, obj, key);
+            if (!JS_IsUndefined(uProp)) {
+                if (!readFloatBuf(ctx, uProp, uv) || uv.size() != mesh.positions.size() * 2) {
+                    JS_FreeValue(ctx, uProp);
+                    return Error{ErrorCode::InvalidValue, std::string("mesh.") + key, "expected 2*N floats"};
+                }
+                out->resize(uv.size() / 2);
+                for (std::size_t i = 0; i < out->size(); ++i) (*out)[i] = {uv[i * 2], uv[i * 2 + 1]};
             }
-            mesh.uvs.resize(uv.size() / 2);
-            for (std::size_t i = 0; i < mesh.uvs.size(); ++i) mesh.uvs[i] = {uv[i * 2], uv[i * 2 + 1]};
+            JS_FreeValue(ctx, uProp);
         }
-        JS_FreeValue(ctx, uProp);
 
         JSValue cProp = JS_GetPropertyStr(ctx, obj, "colors");
         if (!JS_IsUndefined(cProp)) {

@@ -14,7 +14,7 @@
 
 namespace haniya::content {
 enum class Lifetime { Static, Load, Dynamic };
-using Value = std::variant<ImageAsset, ModelAsset, ContourSet>;
+using Value = std::variant<ImageAsset, ModelAsset, ContourSet, SoundAsset, FontAsset>;
 using Params = std::map<std::string, double>;
 using Options = std::map<std::string, std::string>;
 using Arrays = std::map<std::string, std::vector<double>>;
@@ -65,6 +65,9 @@ struct Request {
     const std::function<Result<std::vector<std::uint8_t>>(std::string_view)>* readFileFn{};
     const Blobs* blobs{};
     ByteLimit limit{};  // For what the operator is about to allocate.
+    // Declared files without copies, and where to report what could not be represented.
+    const std::function<Result<std::string_view>(std::string_view)>* viewFileFn{};
+    std::vector<Loss>* losses{};
 
     std::string_view option(std::string_view name, std::string_view fallback = {}) const;
     std::span<const double> array(std::string_view name) const;
@@ -77,19 +80,23 @@ struct Request {
 
 struct Operator {
     std::uint32_t version{};
-    Params defaults;
+    Params defaults{};
     std::size_t inputs{};
     std::function<Result<Value>(const Request&)> evaluate;
     bool contours = false;
-    std::optional<std::size_t> maxInputs;
-    std::vector<std::string> inputKinds;
-    std::string outputKind;
-    Options stringDefaults;
-    Arrays arrayDefaults;
-    std::map<std::string, ParamMeta> paramMeta;
-    std::string category, summary, example, owner;
+    std::optional<std::size_t> maxInputs{};
+    std::vector<std::string> inputKinds{};
+    std::string outputKind{};
+    Options stringDefaults{};
+    Arrays arrayDefaults{};
+    std::map<std::string, ParamMeta> paramMeta{};
+    std::string category{}, summary{}, example{}, owner{};
     bool optionalContours = false;
-    std::map<std::string, Element> blobs;  // Parameters that also take TypedArrays.
+    std::map<std::string, Element> blobs{};  // Parameters that also take TypedArrays.
+    std::string file{};  // The option that names a file to read, if any. It is declared by itself.
+    // Files a declared file names in turn (the buffers of a glTF), relative to the project root. They
+    // are read and hashed with it. A file that cannot be read is reported when the operator asks for it.
+    std::function<std::vector<std::string>(std::string_view path, std::string_view bytes)> references{};
 };
 
 class Registry {
@@ -112,6 +119,7 @@ struct Product {
     std::shared_ptr<const Value> value;
     std::vector<std::string> memberPath;
     bool internal = false;
+    std::shared_ptr<const std::vector<Loss>> losses;  // Null when nothing was lost.
     [[nodiscard]] Status publish(std::string key, Output& output) const;
     std::string_view kind() const noexcept { return value ? valueKind(*value) : "unknown"; }
 };
@@ -125,6 +133,8 @@ public:
         : scope_(std::move(scope)), limit_(limit) {}
     [[nodiscard]] Status update(const Registry&, std::span<const Node>, std::uint64_t sessionSeed = 0,
                                 base::Tick tick = {}, FileReader reader = {});
+    // Starts from what another graph made, so the next update repeats none of its work.
+    void reuse(const Graph& other) { products_ = other.products_; }
     const auto& products() const { return products_; }
     std::size_t evaluated() const noexcept { return evaluated_; }
     std::size_t cached() const noexcept { return cached_; }

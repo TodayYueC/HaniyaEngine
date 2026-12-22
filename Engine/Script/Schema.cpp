@@ -47,15 +47,11 @@ bool isJsIdent(std::string_view s) {
     return true;
 }
 
-std::string tsPropName(std::string_view s) {
-    if (isJsIdent(s)) return std::string(s);
-    return nlohmann::json(std::string(s)).dump();
-}
-
 void emitOperatorsDts(std::ostringstream& out, const content::Registry& registry) {
     out << "  export interface NodeOptions extends AssetOptions { key?: string; }\n";
     out << "  export const gen: {\n";
     for (const auto& [name, op] : registry.operators()) {
+        if (op.category == "asset") continue;  // asset.* has its own declarations.
         if (!op.summary.empty()) out << "    /** " << op.summary << " */\n";
         std::ostringstream params;
         params << "NodeOptions";
@@ -83,7 +79,7 @@ void emitOperatorsDts(std::ostringstream& out, const content::Registry& registry
 }
 
 std::string buildModuleDts(const content::Registry& registry,
-                           const std::vector<NativeFunction>* nativeFns,
+                           const Services& services,
                            const Instance* active) {
     std::ostringstream out;
     out << "// Generated from single-source Engine/Script/Schema.cpp. Do not hand-edit.\n";
@@ -149,16 +145,22 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export interface CustomAttributeDesc { data: ArrayBufferView; format?: VertexAttributeFormat; components: 1 | 2 | 3 | 4; }\n";
     out << "  /** Indices [first, first + count) are drawn with MeshInstance.materials[slot]. */\n";
     out << "  export interface SubmeshDesc { first: number; count: number; slot: number; }\n";
-    out << "  export interface StandardMeshDesc { name?: string; positions: Float32Array | number[]; indices: Uint32Array | Uint16Array | number[]; normals?: Float32Array | number[]; uvs?: Float32Array | number[]; colors?: Float32Array | number[]; tangents?: Float32Array | number[]; submeshes?: readonly SubmeshDesc[]; attributes?: Record<string, CustomAttributeDesc>; }\n";
-    out << "  export interface LayoutMeshDesc { name?: string; layout: VertexLayoutDesc; streams: readonly ArrayBufferView[]; vertexCount: number; indices: Uint32Array | Uint16Array | number[]; submeshes?: readonly SubmeshDesc[]; }\n";
+    out << "  /** Two indices per line, one per point. Lines are one pixel wide; MaterialDesc.pointSize sizes points. Light comes from normals, which default to +Y for both, so unlit materials suit them. */\n";
+    out << "  export type MeshTopology = \"triangles\" | \"lines\" | \"points\";\n";
+    out << "  /** uvs1 is a second set of texture coordinates; textures choose it with { texture, uv: 1 }. */\n";
+    out << "  export interface StandardMeshDesc { name?: string; positions: Float32Array | number[]; indices: Uint32Array | Uint16Array | number[]; topology?: MeshTopology; normals?: Float32Array | number[]; uvs?: Float32Array | number[]; uvs1?: Float32Array | number[]; colors?: Float32Array | number[]; tangents?: Float32Array | number[]; submeshes?: readonly SubmeshDesc[]; attributes?: Record<string, CustomAttributeDesc>; }\n";
+    out << "  export interface LayoutMeshDesc { name?: string; layout: VertexLayoutDesc; streams: readonly ArrayBufferView[]; vertexCount: number; indices: Uint32Array | Uint16Array | number[]; topology?: MeshTopology; submeshes?: readonly SubmeshDesc[]; }\n";
     out << "  export type MeshDesc = StandardMeshDesc | LayoutMeshDesc;\n";
     out << "  export interface MeshUpdateDesc { vertices?: { offset: number; data: ArrayBufferView; stream?: number }; indices?: { offset: number; data: ArrayBufferView }; }\n";
     out << "  export type PixelFormat = \"rgba8\" | \"r8\" | \"rg8\" | \"rgba16f\" | \"rgba32f\" | \"r16f\" | \"r32f\" | \"d32f\";\n";
     out << "  export type TextureDimension = \"2d\" | \"cube\" | \"2dArray\";\n";
     out << "  export type TextureUsageFlag = \"sampled\" | \"renderTarget\" | \"storage\" | \"transferSrc\" | \"transferDst\";\n";
     out << "  export type FilterMode = \"linear\" | \"nearest\";\n";
-    out << "  export type WrapMode = \"repeat\" | \"clamp\";\n";
-    out << "  export interface TextureDesc { name?: string; width: number; height: number; pixels?: ArrayBufferView; format?: PixelFormat; dimension?: TextureDimension; layers?: number; usage?: readonly TextureUsageFlag[]; filter?: FilterMode; wrap?: WrapMode; srgb?: boolean; }\n";
+    out << "  export type WrapMode = \"repeat\" | \"clamp\" | \"mirror\";\n";
+    out << "  /** One mode, or [horizontal, vertical]. */\n";
+    out << "  export type WrapInput = WrapMode | readonly [WrapMode, WrapMode];\n";
+    out << "  /** mipmaps: smaller versions made at upload for surfaces far away; by default for linear rgba8 textures only. */\n";
+    out << "  export interface TextureDesc { name?: string; width: number; height: number; pixels?: ArrayBufferView; format?: PixelFormat; dimension?: TextureDimension; layers?: number; usage?: readonly TextureUsageFlag[]; filter?: FilterMode; wrap?: WrapInput; mipmaps?: boolean; srgb?: boolean; }\n";
     out << "  export type BufferUsageFlag = \"uniform\" | \"storage\" | \"indirect\" | \"vertex\" | \"index\" | \"transferSrc\" | \"transferDst\";\n";
     out << "  export interface BufferDesc { name?: string; size?: number; data?: ArrayBufferView; usage: readonly BufferUsageFlag[]; }\n";
     out << "  export type BlendMode = \"opaque\" | \"mask\" | \"alpha\" | \"additive\" | \"multiply\" | \"premultiplied\";\n";
@@ -169,7 +171,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "    | { type: \"float\" | \"int\" | \"uint\"; value: number }\n";
     out << "    | { type: \"bool\"; value: boolean }\n";
     out << "    | { type: \"vec2\" | \"vec3\" | \"vec4\" | \"ivec2\" | \"ivec4\" | \"uvec2\" | \"uvec4\" | \"mat3\" | \"mat4\"; value: readonly number[] };\n";
-    out << "  export type TextureBindingInput = TextureHandle | { texture: TextureHandle; filter?: FilterMode; wrap?: WrapMode; };\n";
+    out << "  export type TextureBindingInput = TextureHandle | { texture: TextureHandle; filter?: FilterMode; wrap?: WrapInput; };\n";
     out << "  export type ShaderModeName = \"legacy\" | \"hooks\" | \"raw\" | \"compute\" | \"pass\";\n";
     out << "  export type ShaderHookName = \"vertex\" | \"surface\" | \"light\" | \"sky\" | \"fog\";\n";
     out << R"(  /**
@@ -181,7 +183,32 @@ std::string buildModuleDts(const content::Registry& registry,
    */
 )";
     out << "  export interface ShaderDesc { name: string; code: string; params?: readonly string[]; mode?: ShaderModeName; hooks?: readonly ShaderHookName[]; uniforms?: Record<string, UniformTypeName>; textures?: readonly string[]; buffers?: readonly string[]; attributes?: readonly string[]; storageTextures?: readonly string[]; }\n";
-    out << "  export interface MaterialDesc { name?: string; baseColor?: [number, number, number, number]; baseTexture?: TextureHandle; normalTexture?: TextureHandle; normalScale?: number; metallicRoughnessTexture?: TextureHandle; occlusionTexture?: TextureHandle; occlusionStrength?: number; emissiveTexture?: TextureHandle; emissive?: [number, number, number]; metallic?: number; roughness?: number; unlit?: boolean; doubleSided?: boolean; alpha?: \"opaque\" | \"mask\" | \"blend\"; blend?: BlendMode; depthTest?: boolean; depthWrite?: boolean; cull?: CullMode; polygonOffset?: PolygonOffsetDesc; displacementBounds?: [number, number, number]; cutoff?: number; params?: [number, number, number, number]; shader?: string; uniforms?: Record<string, UniformValueInput>; textures?: Record<string, TextureBindingInput>; buffers?: Record<string, BufferHandle>; }\n";
+    out << R"(  /** Where a material texture reads: uv = offset + rotation(scale * uv). uv picks the mesh's uvs (0) or uvs1 (1); rotation is in radians. */
+  export interface MaterialTextureDesc { texture: TextureHandle; uv?: 0 | 1; offset?: [number, number]; scale?: [number, number]; rotation?: number; }
+  export type MaterialTextureInput = TextureHandle | MaterialTextureDesc;
+  export interface MaterialDesc {
+    name?: string;
+    baseColor?: [number, number, number, number]; baseTexture?: MaterialTextureInput;
+    normalTexture?: MaterialTextureInput; normalScale?: number;
+    /** Metallic is 0 and roughness 1 by default. The texture multiplies them: green is roughness, blue is metallic. */
+    metallic?: number; roughness?: number; metallicRoughnessTexture?: MaterialTextureInput;
+    occlusionTexture?: MaterialTextureInput; occlusionStrength?: number;
+    emissive?: [number, number, number]; emissiveTexture?: MaterialTextureInput;
+    /** Reflection of surfaces that are not metal: index of refraction (1.5), strength (1, texture alpha) and tint. */
+    ior?: number; specular?: number; specularTexture?: MaterialTextureInput;
+    specularColor?: [number, number, number]; specularColorTexture?: MaterialTextureInput;
+    /** A clear lacquer over the surface, 0 (none) to 1. Textures: red is strength, green is roughness. */
+    clearcoat?: number; clearcoatTexture?: MaterialTextureInput;
+    clearcoatRoughness?: number; clearcoatRoughnessTexture?: MaterialTextureInput;
+    clearcoatNormalTexture?: MaterialTextureInput; clearcoatNormalScale?: number;
+    /** Pixels, for meshes made of points. */
+    pointSize?: number;
+    unlit?: boolean; doubleSided?: boolean; alpha?: "opaque" | "mask" | "blend"; cutoff?: number;
+    blend?: BlendMode; depthTest?: boolean; depthWrite?: boolean; cull?: CullMode; polygonOffset?: PolygonOffsetDesc;
+    displacementBounds?: [number, number, number]; params?: [number, number, number, number];
+    shader?: string; uniforms?: Record<string, UniformValueInput>; textures?: Record<string, TextureBindingInput>; buffers?: Record<string, BufferHandle>;
+  }
+)";
     emitPipelineDts(out);
     emitStepContextDts(out);
     out << "  export interface SystemDesc {\n";
@@ -201,9 +228,11 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export type Ring = readonly number[] | Float32Array | readonly ReadonlyVec2[];\n";
     emitOperatorsDts(out, registry);
     emitGeometryDts(out, registry);
+    emitAssetDts(out);
+    emitGpuDts(out, services.gpuOperators);
     out << "  export const ext: {\n";
-    if (nativeFns) {
-        for (const auto& fn : *nativeFns) {
+    {
+        for (const auto& fn : services.nativeFunctions) {
             const std::string sig = fn.dtsSig.empty() ? "(...args: unknown[]) => unknown" : fn.dtsSig;
             out << "    readonly " << tsPropName(fn.name) << ": " << sig << ";\n";
         }
@@ -225,12 +254,17 @@ std::string buildModuleDts(const content::Registry& registry,
 
 }  // namespace
 
-std::string buildBuiltinDts(const content::Registry& registry) { return buildModuleDts(registry, nullptr, nullptr); }
+std::string tsPropName(std::string_view s) {
+    if (isJsIdent(s)) return std::string(s);
+    return nlohmann::json(std::string(s)).dump();
+}
+
+std::string buildBuiltinDts(const content::Registry& registry) { return buildModuleDts(registry, {}, nullptr); }
 std::string buildDtsFor(const content::Registry& registry, const Services& services) {
-    return buildModuleDts(registry, &services.nativeFunctions, nullptr);
+    return buildModuleDts(registry, services, nullptr);
 }
 std::string buildHostDts(const Host::Impl& impl) {
-    return buildModuleDts(impl.registry, &impl.services.nativeFunctions, impl.active.get());
+    return buildModuleDts(impl.registry, impl.services, impl.active.get());
 }
 
 std::string buildDescribeJson(const Host::Impl& impl) {
@@ -270,11 +304,13 @@ std::string buildDescribeJson(const Host::Impl& impl) {
         if (impl.active->contentGraph) {
             for (const auto& [key, p] : impl.active->contentGraph->products()) {
                 if (p.internal) continue;
+                Json losses = Json::array();
+                if (p.losses) for (const auto& loss : *p.losses) losses.push_back({{"where", loss.where}, {"what", loss.what}});
                 doc["generators"].push_back({
                     {"key", key}, {"id", p.id.text()}, {"kind", p.kind()},
                     {"lifetime", content::lifetimeName(p.lifetime)},
                     {"recipe", base::hex(p.recipe)}, {"digest", base::hex(p.fingerprint)},
-                    {"memberPath", p.memberPath}
+                    {"memberPath", p.memberPath}, {"losses", std::move(losses)}
                 });
             }
         }
@@ -285,11 +321,20 @@ std::string buildDescribeJson(const Host::Impl& impl) {
                      {"category", op.category}, {"summary", op.summary}, {"geometry", content::Registry::immediate(op)}};
     }
     doc["operators"] = std::move(ops);
+    doc["assetFormats"] = Json::object();
+    for (const auto& f : impl.services.assetFormats) doc["assetFormats"][f.kind][f.name] = f.extensions;
     Json nativeFns = Json::array();
     for (const auto& fn : impl.services.nativeFunctions) {
         nativeFns.push_back({{"name", fn.name}, {"signature", fn.dtsSig}});
     }
     doc["nativeFunctions"] = std::move(nativeFns);
+    doc["gpuOperators"] = Json::array();
+    for (const auto& s : impl.services.gpuOperators) {
+        Json uniforms = Json::object();
+        for (const auto& u : s.uniforms) uniforms[u.name] = uniformTypeName(u.type);
+        doc["gpuOperators"].push_back({{"name", s.name}, {"mode", shaderModeName(s.mode)}, {"uniforms", std::move(uniforms)},
+                                       {"textures", s.textures}, {"buffers", s.buffers}, {"storageTextures", s.storageTextures}});
+    }
     return doc.dump();
 }
 

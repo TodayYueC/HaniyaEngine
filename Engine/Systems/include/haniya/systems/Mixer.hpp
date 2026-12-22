@@ -8,17 +8,18 @@
 
 namespace haniya::systems {
 
-// Interleaved mono or stereo samples at their own rate. Exactly one of the two vectors is used:
-// 16-bit sources stay 16-bit, anything finer is float.
+// Interleaved mono or stereo samples at their own rate. Exactly one of the three is used:
+// 16-bit sources stay 16-bit, anything finer is float, and `shared` borrows samples kept elsewhere.
 struct SoundClip {
     std::uint32_t rate = 48000, channels = 2;
     std::vector<std::int16_t> pcm16;
     std::vector<float> pcm;
-    std::size_t frames() const noexcept { return (pcm16.empty() ? pcm.size() : pcm16.size()) / channels; }
+    std::shared_ptr<const std::vector<float>> shared{};
+    std::size_t frames() const noexcept { return (shared ? shared->size() : pcm16.empty() ? pcm.size() : pcm16.size()) / channels; }
     double seconds() const noexcept { return double(frames()) / rate; }
     float at(std::size_t frame, std::uint32_t channel) const noexcept {
         const auto i = frame * channels + (channels > 1 ? channel : 0);
-        return pcm16.empty() ? pcm[i] : float(pcm16[i]) * (1.0f / 32768.0f);
+        return shared ? (*shared)[i] : pcm16.empty() ? pcm[i] : float(pcm16[i]) * (1.0f / 32768.0f);
     }
 };
 
@@ -33,6 +34,7 @@ public:
 
     explicit Mixer(std::uint32_t voices, std::uint32_t outputRate = 48000);
 
+    // Sounds already playing keep the clip they started with.
     void add(std::string cue, SoundClip clip);
     bool knows(std::string_view cue) const;
     void play(const AudioCue& cue);
@@ -49,7 +51,7 @@ private:
         void advance() noexcept;
     };
     struct Voice {
-        const SoundClip* clip{};
+        std::shared_ptr<const SoundClip> clip;
         std::vector<std::uint64_t> ids;  // Merged requests share a voice.
         std::size_t bus{};
         double position{};
@@ -71,7 +73,7 @@ private:
 
     mutable std::mutex lock_;
     std::uint32_t rate_;
-    std::map<std::string, std::unique_ptr<const SoundClip>, std::less<>> clips_;
+    std::map<std::string, std::shared_ptr<const SoundClip>, std::less<>> clips_;
     std::vector<Voice> voices_;
     std::vector<Bus> buses_;  // buses_[0] is "master".
     std::vector<float> busGains_;

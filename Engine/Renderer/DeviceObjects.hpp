@@ -41,9 +41,9 @@ struct NamedAttrGpu {
 };
 struct MeshLayoutHeaderGpu {
     std::uint32_t namedCount = 0, pad0 = 0, pad1 = 0, pad2 = 0;
-    AttrSlotGpu pos, nrm, uv, col;
+    AttrSlotGpu pos, nrm, uv, col, uv1;
 };
-static_assert(sizeof(AttrSlotGpu) == 16 && sizeof(NamedAttrGpu) == 20 && sizeof(MeshLayoutHeaderGpu) == 80);
+static_assert(sizeof(AttrSlotGpu) == 16 && sizeof(NamedAttrGpu) == 20 && sizeof(MeshLayoutHeaderGpu) == 96);
 }
 
 // Tries a gpu result; on an error returns it from the enclosing function.
@@ -61,6 +61,7 @@ struct GpuDevice::Impl {
         std::uint32_t bufferSlot = detail::noTexture, vertexBase = 0;
         bool wideIndices = true;
         bool customLayout = false;
+        render::Topology topology = render::Topology::Triangles;
         std::uint64_t indexBytes = 0;
         std::uint64_t totalSize = 0;
         std::uint32_t legacyVertexCount = 0;
@@ -70,13 +71,13 @@ struct GpuDevice::Impl {
         std::uint32_t textureSlot = detail::noTexture, samplerSlot = 0;
         render::TextureDimension dimension = render::TextureDimension::Tex2D;
         render::Filter filter = render::Filter::Linear;
-        render::Wrap wrap = render::Wrap::Repeat;
+        render::Wrap wrap = render::Wrap::Repeat, wrapV = render::Wrap::Repeat;
     };
     gpu::Device* device{};
     std::unordered_map<std::uint64_t, Object> objects;
     std::uint64_t next = 1;
-    std::array<gpu::SamplerHandle, 4> samplers{};  // by filter * 2 + wrap
-    std::array<std::uint32_t, 4> samplerSlots{};
+    std::array<gpu::SamplerHandle, 18> samplers{};  // by filter, wrap and wrapV
+    std::array<std::uint32_t, 18> samplerSlots{};
     std::uint64_t uploadedBytes = 0;
     std::uint64_t partialUploads = 0;
 
@@ -90,6 +91,6 @@ struct GpuDevice::Impl {
         auto it = objects.find(id);
         return it == objects.end() ? nullptr : &it->second;
     }
-    Result<std::uint32_t> samplerFor(render::Filter filter, render::Wrap wrap);
+    Result<std::uint32_t> samplerFor(render::Filter filter, render::Wrap wrap, std::optional<render::Wrap> wrapV = {});
 };
 }

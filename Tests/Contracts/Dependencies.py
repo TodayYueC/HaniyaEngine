@@ -48,10 +48,10 @@ modules = {
                        [gameapi/"include", content/"include", render/"include", world/"include", base/"include"]),
     "haniya_script": ("Script", script, script/"include", {"haniya_world", "haniya_render", "haniya_content", "haniya_quickjs", "nlohmann_json::nlohmann_json"},
                       [script/"include", content/"include", render/"include", world/"include", base/"include"]),
-    "haniya_extensions": ("Extensions", extensions, extensions/"include", {"haniya_script", "${CMAKE_DL_LIBS}"},
-                          [extensions/"include", script/"include", content/"include", render/"include", world/"include", base/"include"]),
-    "haniya_runtime": ("Runtime", runtime, runtime/"include", {"haniya_script", "haniya_extensions", "haniya_systems", "nlohmann_json::nlohmann_json"},
-                       [runtime/"include", extensions/"include", script/"include", systems/"include", content/"include", render/"include", world/"include", base/"include"]),
+    "haniya_extensions": ("Extensions", extensions, extensions/"include", {"haniya_script", "haniya_import", "${CMAKE_DL_LIBS}"},
+                          [extensions/"include", script/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
+    "haniya_runtime": ("Runtime", runtime, runtime/"include", {"haniya_script", "haniya_extensions", "haniya_systems", "haniya_import", "nlohmann_json::nlohmann_json"},
+                       [runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
 }
 # Fetched third-party sources and include directories a module may compile in, by label.
 fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include"), "Content": ("${earcut_SOURCE_DIR}/include",)}
@@ -61,7 +61,7 @@ external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Extensions": {"windows.h", "dlfcn.h"},
             "Runtime": {"nlohmann/json.hpp", "windows.h", "unistd.h"},  # installed memory
             "Content": {"mapbox/earcut.hpp"},
-            "Import": {"stb_image.h", "dr_wav.h", "cgltf.h"},
+            "Import": {"stb_image.h", "stb_vorbis.c", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
             "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftoutln.h", "freetype/ftmodapi.h", "hb.h"},
             "Gpu": {"dlfcn.h", "volk.h", "vk_mem_alloc.h", "SDL3/SDL_vulkan.h", "slang.h", "slang-com-ptr.h", "tracy/Tracy.hpp"}}

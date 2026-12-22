@@ -47,7 +47,7 @@ Mixer::Mixer(std::uint32_t voices, std::uint32_t outputRate) : rate_(outputRate)
 
 void Mixer::add(std::string cue, SoundClip clip) {
     std::lock_guard guard(lock_);
-    clips_[std::move(cue)] = std::make_unique<const SoundClip>(std::move(clip));
+    clips_[std::move(cue)] = std::make_shared<const SoundClip>(std::move(clip));
 }
 bool Mixer::knows(std::string_view cue) const {
     std::lock_guard guard(lock_);
@@ -92,7 +92,7 @@ void Mixer::play(const AudioCue& cue) {
     }
     ++stats_.started;
     *voice = {};
-    voice->clip = found->second.get();
+    voice->clip = found->second;
     voice->ids = cue.ids;
     voice->bus = busNamed(cue.bus);
     voice->loop = cue.loop;

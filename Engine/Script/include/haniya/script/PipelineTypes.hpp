@@ -100,7 +100,7 @@ struct PassTextureDesc {
     std::string target;
     render::TextureHandle texture;
     std::optional<render::Filter> filter;
-    std::optional<render::Wrap> wrap;
+    std::optional<render::Wrap> wrap, wrapV;  // wrapV follows wrap when only that is given.
 };
 
 struct PassStorageTextureDesc {

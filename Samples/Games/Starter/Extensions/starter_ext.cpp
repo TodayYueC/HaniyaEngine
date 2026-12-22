@@ -46,7 +46,7 @@ int32_t stepHazardsFn(void*, const HaniyaValue* args, uint32_t argc, HaniyaValue
 }
 
 // Procedural 3D bipyramid / crystal prism mesh operator for collectible shards.
-int32_t evalPrismOp(void*, const HaniyaOpRequest* req, const HaniyaMeshOutput* out, HaniyaExtError* err) {
+int32_t evalPrismOp(void*, const HaniyaOpRequest* req, const HaniyaContentOutput* out, HaniyaExtError* err) {
     const float r = static_cast<float>(haniya::ext::paramOf(req, "radius", 16.0));
     const float h = static_cast<float>(haniya::ext::paramOf(req, "height", 26.0));
     if (!(r > 0.0f) || !(h > 0.0f))
@@ -67,7 +67,9 @@ int32_t evalPrismOp(void*, const HaniyaOpRequest* req, const HaniyaMeshOutput* o
         0, 1, 2,  0, 2, 3,  0, 3, 4,  0, 4, 1,
         5, 2, 1,  5, 3, 2,  5, 4, 3,  5, 1, 4,
     };
-    return out->emit_mesh(out->out_ctx, pos, 6, nullptr, uvs, idx, 24);
+    auto mesh = haniya::ext::mesh(pos, idx);
+    mesh.uvs = uvs;
+    return out->mesh(out->ctx, &mesh);
 }
 
 // Native ECS system that records a lightweight deterministic pulse metric each tick.
@@ -102,7 +104,6 @@ HANIYA_EXT_EXPORT int32_t haniya_extension_register(
         rc != HANIYA_EXT_OK)
         return rc;
 
-    outDesc->abi_version = HANIYA_EXT_ABI_VERSION;
     outDesc->struct_size = sizeof(HaniyaExtensionDesc);
     outDesc->name = "starter_ext";
     outDesc->version = "0.1.0";

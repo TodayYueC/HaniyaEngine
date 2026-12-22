@@ -104,7 +104,9 @@ Result<ModelAsset> combine(const ModelAsset& left, const ModelAsset& right) {
             return invalid("inputs","combine expects a single mesh at the origin");
         const auto& part = source->meshes[0];
         const auto& src = part.data;
+        if (source == &left) mesh.topology = src.topology;
         if (!mesh.positions.empty() && (mesh.uvs.empty() != src.uvs.empty() ||
+            mesh.uvs1.empty() != src.uvs1.empty() || mesh.topology != src.topology ||
             mesh.normals.empty() != src.normals.empty() || mesh.colors.empty() != src.colors.empty() ||
             mesh.tangents.empty() != src.tangents.empty()))
             return invalid("inputs","vertex attributes differ");
@@ -117,6 +119,7 @@ Result<ModelAsset> combine(const ModelAsset& left, const ModelAsset& right) {
         mesh.positions.insert(mesh.positions.end(), src.positions.begin(), src.positions.end());
         mesh.normals.insert(mesh.normals.end(), src.normals.begin(), src.normals.end());
         mesh.uvs.insert(mesh.uvs.end(), src.uvs.begin(), src.uvs.end());
+        mesh.uvs1.insert(mesh.uvs1.end(), src.uvs1.begin(), src.uvs1.end());
         mesh.colors.insert(mesh.colors.end(), src.colors.begin(), src.colors.end());
         mesh.tangents.insert(mesh.tangents.end(), src.tangents.begin(), src.tangents.end());
         for (auto index : src.indices) mesh.indices.push_back(vertex+index);

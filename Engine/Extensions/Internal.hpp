@@ -33,6 +33,7 @@ struct ExtensionManager::Impl {
     std::vector<LoadedRecord> records;
     std::vector<ExtensionInfo> infos;
     std::map<std::string, double> metrics;
+    script::Host* host{};
 };
 
 Error mapExtError(int32_t code, std::string_view path, std::string_view msg);

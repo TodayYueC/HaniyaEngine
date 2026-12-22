@@ -1,4 +1,5 @@
 #include <haniya/assets/Importer.hpp>
+#include <haniya/assets/Wavefront.hpp>
 #include "Json.hpp"
 #include <algorithm>
 #include <array>
@@ -19,6 +20,7 @@ std::string_view kindName(Kind kind) noexcept {
     case Kind::Shader: return "shader";
     case Kind::Buffer: return "buffer";
     case Kind::MaterialLibrary: return "material-library";
+    case Kind::Font: return "font";
     }
     return "unknown";
 }
@@ -58,6 +60,48 @@ const Importer* Importers::find(std::string_view path) const {
     return nullptr;
 }
 
+const Importer* Importers::identify(std::string_view path, std::string_view bytes) const {
+    const auto* named = find(path);
+    if (named && named->matches(bytes)) return named;
+    for (const auto& importer : importers_)
+        if (importer->matches(bytes)) return importer.get();
+    return named;
+}
+
+std::size_t mapNameAt(std::span<const std::string_view> words) {
+    const auto number = [](std::string_view w) { return w.find_first_not_of("+-.0123456789eE") == w.npos; };
+    std::size_t i = 1;
+    while (i < words.size() && words[i].starts_with('-')) {
+        const auto option = words[i];
+        if (option == "-s" || option == "-o" || option == "-t") {
+            const auto most = i + 3;  // One to three numbers, but never the last word.
+            for (++i; i <= most && i + 1 < words.size() && number(words[i]);) ++i;
+        } else if (option == "-mm") {
+            i += 3;
+        } else if (std::set<std::string_view>{"-blendu", "-blendv", "-cc", "-boost", "-imfchan", "-texres", "-type", "-clamp", "-bm", "-colorspace"}.contains(option)) {
+            i += 2;
+        } else {
+            break;  // A name may begin with a dash.
+        }
+    }
+    return std::min(i, words.size());
+}
+
+std::string nameFrom(std::span<const std::string_view> words, std::size_t first) {
+    const auto last = words.back();
+    std::string name(words[first].data(), std::size_t(last.data() + last.size() - words[first].data()));
+    std::replace(name.begin(), name.end(), '\\', '/');
+    return name;
+}
+
+std::vector<std::string> libraryNames(std::span<const std::string_view> words) {
+    std::vector<std::string> out;
+    if (words.size() < 2) return out;
+    if (extension(words[1]) != ".mtl") return {nameFrom(words, 1)};
+    for (std::size_t i = 1; i < words.size(); ++i) out.push_back(nameFrom(words.first(i + 1), i));
+    return out;
+}
+
 namespace {
 Error corrupt(std::string field, std::string message) { return {ErrorCode::Corrupt, std::move(field), std::move(message)}; }
 
@@ -92,13 +136,15 @@ private:
 class Simple final : public Importer {
 public:
     using Fn = std::function<Result<Scan>(std::string_view)>;
-    Simple(std::string_view name, Kind kind, std::vector<std::string_view> extensions, std::uint64_t head, Fn fn)
-        : name_(name), kind_(kind), extensions_(std::move(extensions)), head_(head), fn_(std::move(fn)) {}
+    using Matches = std::function<bool(std::string_view)>;
+    Simple(std::string_view name, Kind kind, std::vector<std::string_view> extensions, std::uint64_t head, Fn fn, Matches matches)
+        : name_(name), kind_(kind), extensions_(std::move(extensions)), head_(head), fn_(std::move(fn)), matches_(std::move(matches)) {}
     std::string_view name() const noexcept override { return name_; }
     std::uint32_t version() const noexcept override { return 1; }
     Kind kind() const noexcept override { return kind_; }
     std::vector<std::string_view> extensions() const override { return extensions_; }
     std::uint64_t head() const noexcept override { return head_; }
+    bool matches(std::string_view bytes) const override { return matches_ && matches_(bytes); }
     Result<Scan> scan(std::string_view bytes) const override { return fn_(bytes); }
 
 private:
@@ -107,6 +153,7 @@ private:
     std::vector<std::string_view> extensions_;
     std::uint64_t head_;
     Fn fn_;
+    Matches matches_;
 };
 
 // Leaf input checked by its leading bytes only.
@@ -322,7 +369,7 @@ Result<Scan> obj(std::string_view text) {
         if (words.empty()) return;
         const auto field = "line " + std::to_string(number);
         if (words[0] == "mtllib")
-            for (std::size_t i = 1; i < words.size(); ++i) scan.references.push_back({field, std::string(words[i]), Kind::MaterialLibrary});
+            for (auto& name : libraryNames(words)) scan.references.push_back({field, std::move(name), Kind::MaterialLibrary});
         else if (words[0] == "o") parts.add("object", words.size() > 1 ? std::string(words[1]) : std::string{}, objects++);
         else if (words[0] == "g") parts.add("group", words.size() > 1 ? std::string(words[1]) : std::string{}, groups++);
     });
@@ -343,9 +390,8 @@ Result<Scan> mtl(std::string_view text) {
         const auto field = "line " + std::to_string(number);
         if (op == "newmtl") parts.add("material", words.size() > 1 ? std::string(words[1]) : std::string{}, materials++);
         else if (maps.contains(op)) {
-            // Options precede the file name, which is the last token.
-            if (words.size() < 2) error = corrupt(field, "texture map without a file");
-            else scan.references.push_back({field, std::string(words.back()), Kind::Image});
+            if (const auto at = mapNameAt(words); at < words.size()) scan.references.push_back({field, nameFrom(words, at), Kind::Image});
+            else error = corrupt(field, "texture map without a file");
         }
     });
     if (error) return *error;
@@ -353,31 +399,80 @@ Result<Scan> mtl(std::string_view text) {
 }
 
 bool startsWith(std::string_view bytes, std::string_view prefix) { return bytes.substr(0, prefix.size()) == prefix; }
+
+bool jsonWith(std::string_view text, std::string_view member) {
+    if (startsWith(text, "\xEF\xBB\xBF")) text.remove_prefix(3);
+    const auto first = text.find_first_not_of(" \t\r\n");
+    return first != text.npos && text[first] == '{' && text.find(member) != text.npos;
+}
+
+// True when the first statement of a text file, comments aside, is one of `words`.
+bool firstWord(std::string_view text, const std::set<std::string_view>& words) {
+    if (startsWith(text, "\xEF\xBB\xBF")) text.remove_prefix(3);
+    while (!text.empty()) {
+        const auto end = std::min(text.find('\n'), text.size());
+        const auto line = tokens(text.substr(0, end));
+        text.remove_prefix(std::min(end + 1, text.size()));
+        if (line.empty() || line[0].starts_with('#') || line[0] == "\r") continue;
+        auto word = line[0];
+        if (word.ends_with('\r')) word.remove_suffix(1);
+        return words.contains(word);
+    }
+    return false;
+}
+
+// TGA has no leading signature, but few other files make a sensible header.
+bool tga(std::string_view b) {
+    if (b.size() < 18) return false;
+    const auto at = [&](std::size_t i) { return static_cast<unsigned char>(b[i]); };
+    const unsigned type = at(2) & ~8u, depth = at(16);
+    return at(1) <= 1 && type >= 1 && type <= 3 && (type != 1 || at(1) == 1) && (at(12) || at(13)) && (at(14) || at(15)) &&
+           (depth == 8 || depth == 15 || depth == 16 || depth == 24 || depth == 32);
+}
+
+bool mp3(std::string_view b) {
+    if (startsWith(b, "ID3")) return true;
+    if (b.size() < 4) return false;
+    const auto at = [&](std::size_t i) { return static_cast<unsigned char>(b[i]); };
+    // Frame sync, then no reserved version, layer, bit rate or sample rate.
+    return at(0) == 0xFF && (at(1) & 0xE0) == 0xE0 && (at(1) & 0x18) != 0x08 && (at(1) & 0x06) == 0x02 && (at(2) & 0xF0) != 0xF0 &&
+           (at(2) & 0x0C) != 0x0C;
+}
+
+bool wave(std::string_view b) { return startsWith(b, "RIFF") && b.size() >= 12 && b.substr(8, 4) == "WAVE"; }
+bool gif(std::string_view b) { return startsWith(b, "GIF87a") || startsWith(b, "GIF89a"); }
+bool hdr(std::string_view b) { return startsWith(b, "#?RADIANCE") || startsWith(b, "#?RGBE"); }
+bool font(std::string_view b) {
+    return startsWith(b, std::string_view("\0\1\0\0", 4)) || startsWith(b, "true") || startsWith(b, "OTTO") || startsWith(b, "ttcf");
+}
 }
 
 Importers Importers::standard() {
     Importers set;
-    auto add = [&](std::string_view name, Kind kind, std::vector<std::string_view> exts, std::uint64_t head, Simple::Fn fn) {
-        (void)set.add(std::make_unique<Simple>(name, kind, std::move(exts), head, std::move(fn)));
+    auto add = [&](std::string_view name, Kind kind, std::vector<std::string_view> exts, std::uint64_t head, Simple::Fn fn,
+                   Simple::Matches matches = {}) {
+        (void)set.add(std::make_unique<Simple>(name, kind, std::move(exts), head, std::move(fn), std::move(matches)));
     };
-    add("scene-v1", Kind::Scene, {".json"}, 0, sceneV1);
-    add("gltf", Kind::Model, {".gltf"}, 0, [](std::string_view text) { return gltf(text, false, {}); });
-    add("glb", Kind::Model, {".glb"}, 0, glb);
-    add("obj", Kind::Model, {".obj"}, 0, obj);
-    add("mtl", Kind::MaterialLibrary, {".mtl"}, 0, mtl);
-    add("png", Kind::Image, {".png"}, 8, signature("a PNG image", [](auto b) { return startsWith(b, "\x89PNG\r\n\x1a\n"); }));
-    add("jpeg", Kind::Image, {".jpg", ".jpeg"}, 3, signature("a JPEG image", [](auto b) { return startsWith(b, "\xFF\xD8\xFF"); }));
-    add("bmp", Kind::Image, {".bmp"}, 2, signature("a BMP image", [](auto b) { return startsWith(b, "BM"); }));
-    add("gif", Kind::Image, {".gif"}, 6, signature("a GIF image", [](auto b) { return startsWith(b, "GIF87a") || startsWith(b, "GIF89a"); }));
-    // TGA has no leading signature; only its 18-byte header size is checked here.
-    add("tga", Kind::Image, {".tga"}, 18, signature("a TGA image", [](auto b) { return b.size() >= 18; }));
-    add("wav", Kind::Sound, {".wav"}, 12, signature("a RIFF WAVE sound", [](auto b) {
-            return startsWith(b, "RIFF") && b.size() >= 12 && b.substr(8, 4) == "WAVE"; }));
-    add("mp3", Kind::Sound, {".mp3"}, 3, signature("an MP3 sound", [](auto b) {
-            return startsWith(b, "ID3") || (b.size() >= 2 && static_cast<unsigned char>(b[0]) == 0xFF &&
-                                            (static_cast<unsigned char>(b[1]) & 0xE0) == 0xE0); }));
-    add("ogg", Kind::Sound, {".ogg"}, 4, signature("an Ogg sound", [](auto b) { return startsWith(b, "OggS"); }));
-    add("flac", Kind::Sound, {".flac"}, 4, signature("a FLAC sound", [](auto b) { return startsWith(b, "fLaC"); }));
+    auto media = [&](std::string_view name, Kind kind, std::vector<std::string_view> exts, std::uint64_t head, std::string_view what,
+                     bool (*matches)(std::string_view)) { add(name, kind, std::move(exts), head, signature(what, matches), matches); };
+    add("scene-v1", Kind::Scene, {".json"}, 0, sceneV1, [](auto b) { return jsonWith(b, "\"entities\""); });
+    add("gltf", Kind::Model, {".gltf"}, 0, [](std::string_view text) { return gltf(text, false, {}); },
+        [](auto b) { return jsonWith(b, "\"asset\""); });
+    add("glb", Kind::Model, {".glb"}, 0, glb, [](auto b) { return startsWith(b, "glTF"); });
+    add("obj", Kind::Model, {".obj"}, 0, obj, [](auto b) {
+        return firstWord(b, {"v", "vn", "vt", "vp", "f", "o", "g", "s", "l", "p", "mtllib", "usemtl"}); });
+    add("mtl", Kind::MaterialLibrary, {".mtl"}, 0, mtl, [](auto b) { return firstWord(b, {"newmtl"}); });
+    media("png", Kind::Image, {".png"}, 8, "a PNG image", [](auto b) { return startsWith(b, "\x89PNG\r\n\x1a\n"); });
+    media("jpeg", Kind::Image, {".jpg", ".jpeg"}, 3, "a JPEG image", [](auto b) { return startsWith(b, "\xFF\xD8\xFF"); });
+    media("bmp", Kind::Image, {".bmp"}, 2, "a BMP image", [](auto b) { return startsWith(b, "BM"); });
+    media("gif", Kind::Image, {".gif"}, 6, "a GIF image", gif);
+    media("hdr", Kind::Image, {".hdr"}, 10, "a Radiance HDR image", hdr);
+    media("wav", Kind::Sound, {".wav"}, 12, "a RIFF WAVE sound", wave);
+    media("ogg", Kind::Sound, {".ogg", ".oga"}, 4, "an Ogg sound", [](auto b) { return startsWith(b, "OggS"); });
+    media("flac", Kind::Sound, {".flac"}, 4, "a FLAC sound", [](auto b) { return startsWith(b, "fLaC"); });
+    media("mp3", Kind::Sound, {".mp3"}, 4, "an MP3 sound", mp3);
+    media("font", Kind::Font, {".ttf", ".otf", ".ttc", ".otc"}, 4, "a TrueType or OpenType font", font);
+    media("tga", Kind::Image, {".tga"}, 18, "a TGA image", tga);  // The weakest signature comes last.
     add("lua", Kind::Script, {".lua"}, 1, leaf());
     add("glsl", Kind::Shader, {".glsl"}, 1, leaf());
     add("buffer", Kind::Buffer, {".bin"}, 1, leaf());

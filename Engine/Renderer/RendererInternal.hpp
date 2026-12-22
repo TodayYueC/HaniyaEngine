@@ -42,7 +42,19 @@ struct MaterialGpu {
     std::uint32_t occTexture, occSampler;
     std::uint32_t emissiveTexture, emissiveSampler;
     std::uint32_t extraBuffer, extraOffset;
-    std::uint32_t pad0, pad1;
+    std::uint32_t extension, pad1;
+};
+// A material that MaterialGpu cannot describe points to one of these in the same buffer. They
+// follow the materials, each as long as four of them.
+struct TextureSlotGpu {
+    float rows[4];
+    float offset[2];
+    std::uint32_t set, texture, sampler, pad[3];
+};
+struct MaterialExtensionGpu {
+    float f0[3], f90;
+    float clearcoat, clearcoatRoughness, clearcoatNormalScale, pad;
+    TextureSlotGpu slots[render::materialTextureCount];
 };
 constexpr std::uint32_t cascadeCount = 3;
 struct CascadeGpu {
@@ -116,7 +128,7 @@ struct CullConstants {
     std::uint32_t cull, view, records, instances, scratch, visible, args, batches, count, batchCount, pad0, pad1;
 };
 constexpr std::uint32_t cullGroup = 256;
-static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128);
+static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128 && sizeof(MaterialExtensionGpu) == 4 * sizeof(MaterialGpu));
 static_assert(offsetof(Header, cascade) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112);
 static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 400 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
 static_assert(sizeof(SkyConstants) == 96 && sizeof(SkyParamsGpu) == 80 && sizeof(PassConstants) == 64);
@@ -150,13 +162,15 @@ struct PipelineKey {
     std::uint32_t biasUnitsBits{};
     int format{};
     bool unlit{};
+    render::Topology topology{};
     std::string fogName;
     std::uint64_t fogGeneration{};
     auto operator<=>(const PipelineKey&) const = default;
 };
 
 struct PackedMaterials {
-    std::vector<MaterialGpu> materials;
+    std::vector<MaterialGpu> materials;  // count of them, then extensions
+    std::size_t count = 0;
     std::vector<std::byte> extraBytes;
     std::vector<const GpuDevice::Impl::Object*> textures;
     std::vector<const GpuDevice::Impl::Object*> buffers;
@@ -230,7 +244,8 @@ struct Renderer::Impl {
     const std::string& shaderOf(const render::Frame& frame, const render::DrawItem& item, detail::Kind kind) const;
     bool batchable(const render::Frame& frame, const render::DrawItem& a, const render::DrawItem& b, bool ids) const;
     Result<gpu::PipelineHandle> pipeline(const std::string& name, detail::Kind kind, const render::MaterialData& mat,
-                                         gpu::Format format, bool unlit, const std::string& activeFog);
+                                         gpu::Format format, bool unlit, render::Topology topology,
+                                         const std::string& activeFog);
     Result<gpu::PipelineHandle> skyPipeline(const std::string& name, gpu::Format format);
     Result<gpu::PipelineHandle> effectPipeline(const std::string& name, gpu::Format format);
     Result<gpu::PipelineHandle> clusterPipeline();

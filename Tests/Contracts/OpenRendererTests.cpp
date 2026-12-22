@@ -334,6 +334,8 @@ void testFloatTexturesDimensionsAndInPlaceReplace(Device& dev, rr::Materials& ma
 }
 }  // namespace
 
+void testMaterialFeatures(Device& dev, rr::Materials& materials);
+
 int main(int argc, char** argv) try {
     const bool requireValidation = argc == 2 && std::string(argv[1]) == "--require-validation";
     CHECK(argc == 1 || requireValidation);
@@ -354,6 +356,7 @@ int main(int argc, char** argv) try {
             auto device = value(instance->createDevice(adapter.index));
             testCustomLayoutAndPartialUpdates(*device, *materials);
             testFloatTexturesDimensionsAndInPlaceReplace(*device, *materials);
+            testMaterialFeatures(*device, *materials);
         }
         ++tested;
     }

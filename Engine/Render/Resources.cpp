@@ -158,8 +158,7 @@ std::size_t Resources::sweep(const std::function<void(Marker&)>& visitUses) {
     std::size_t freed = impl_->sweep(impl_->meshes) + impl_->sweep(impl_->materials);
     if (!impl_->textures.releasing.empty() || !impl_->buffers.releasing.empty()) {
         const auto visit = [&](const MaterialData& m) {
-            for (const auto h : {m.baseTexture, m.normalTexture, m.metallicRoughnessTexture, m.occlusionTexture, m.emissiveTexture})
-                marker.use(h);
+            for (std::size_t i = 0; i < materialTextureCount; ++i) marker.use(m.texture(MaterialTexture(i)));
             for (const auto& [name, binding] : m.textures) marker.use(binding.texture);
             for (const auto& [name, buffer] : m.buffers) marker.use(buffer);
         };

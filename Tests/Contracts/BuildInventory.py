@@ -101,7 +101,7 @@ def snapshot(build, config):
     required = set("haniya_base haniya_assets haniya_assets_cli haniya_render haniya_world haniya_systems".split())
     if not base:
         expected.update(COMMON.split())
-        expected.update({"Glb", "Obj", "Content", "ContentGraph"})
+        expected.update({"Glb", "Obj", "Content", "ContentGraph", "Formats", "ModelFormats"})
         required.update({"haniya_decode", "haniya_codecs", "haniya_import", "haniya_content"})
         required.update("haniya_core haniya_gameapi haniya_script haniya_extensions haniya_runtime haniya_document haniya_v1next".split())
         if not gl:
@@ -169,7 +169,8 @@ def snapshot(build, config):
         if any("assetpack" in targets.get("player", {}).get(key, [])
                for key in ("linkClosure", "MANUALLY_ADDED_DEPENDENCIES")):
             raise ValueError("player depends on the packer")
-        forbidden = {"haniya_import", "contentc", "haniya_editor", "haniya_operations", "haniya_imgui", "haniya_slang", "haniya_shaders",
+        # Players decode asset.* files themselves; the content compiler stays a tool.
+        forbidden = {"contentc", "haniya_editor", "haniya_operations", "haniya_imgui", "haniya_slang", "haniya_shaders",
                      "haniya_material_compiler", "BakeShaders"}
         if forbidden.intersection(targets.get("player", {}).get("linkClosure", [])):
             raise ValueError("player links an authoring or shader development library")

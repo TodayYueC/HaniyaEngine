@@ -41,7 +41,7 @@ struct PassTexture {
     std::string target;            // named RT, "sceneColor", or "sceneDepth" (empty => use handle)
     render::TextureHandle texture; // persistent texture from render::Resources
     std::optional<render::Filter> filter;
-    std::optional<render::Wrap> wrap;
+    std::optional<render::Wrap> wrap, wrapV;
 };
 
 struct PassStorageTexture {

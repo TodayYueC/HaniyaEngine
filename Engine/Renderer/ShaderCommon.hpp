@@ -43,6 +43,9 @@ float4 project(float3 world) {
     return float4(dot(pc.viewRow0, w), dot(pc.viewRow1, w), dot(pc.viewRow2, w), dot(pc.viewRow3, w));
 }
 
+// For SV_PointSize; only meshes made of points use it.
+float _haniyaPointSize() { return max(float(pc.encode >> 8), 16.0) / 16.0; }
+
 // The indirect draw's first instance points into the visible list, so the Vulkan instance index
 // (which includes it) addresses the slot directly.
 InstanceData instanceAt(uint instance) {
@@ -54,20 +57,37 @@ VertexData vertexAt(uint vertex, uint instance) {
     // Low bits of the aligned vertex offset select the stream layout.
     if ((pc.vertexBase & 4u) != 0)
         return readCustomVertex(vertex);
+    bool second = (pc.vertexBase & 8u) != 0;  // a second set of texture coordinates ends the buffer
     if ((pc.vertexBase & 2u) != 0) {
-        uint start = pc.vertexBase & ~2u;
+        uint start = pc.vertexBase & ~15u;
         uint bytes;
         buffers[pc.vertices].GetDimensions(bytes);
-        uint normals = start + ((bytes - start) / 32) * 20;
+        uint count = (bytes - start) / (second ? 40 : 32);
+        uint normals = start + count * 20;
         VertexData compact;
         compact.position = asfloat(buffers[pc.vertices].Load3(start + vertex * 20));
         compact.normal = asfloat(buffers[pc.vertices].Load3(normals + vertex * 12));
         compact.uv = asfloat(buffers[pc.vertices].Load2(start + vertex * 20 + 12));
         compact.color = float4(1, 1, 1, 1);
+        compact.uv1 = second ? asfloat(buffers[pc.vertices].Load2(start + count * 32 + vertex * 8)) : float2(0, 0);
         return compact;
     }
-    if (pc.vertexBase != 1)
-        return buffers[pc.vertices].Load<VertexData>(pc.vertexBase + vertex * 48);
+    if (pc.vertexBase != 1) {
+        uint start = pc.vertexBase & ~15u;
+        _HaniyaPackedVertex p = buffers[pc.vertices].Load<_HaniyaPackedVertex>(start + vertex * 48);
+        VertexData full;
+        full.position = p.position;
+        full.normal = p.normal;
+        full.uv = p.uv;
+        full.color = p.color;
+        full.uv1 = float2(0, 0);
+        if (second) {
+            uint bytes;
+            buffers[pc.vertices].GetDimensions(bytes);
+            full.uv1 = asfloat(buffers[pc.vertices].Load2(start + (bytes - start) / 56 * 48 + vertex * 8));
+        }
+        return full;
+    }
     // A glyph batch shares the first six indices of a canonical quad. The
     // fourth visible word identifies its rectangle; slot and pick still name the label.
     uint offset = (buffers[pc.visible].Load(instance * 16 + 12) - 1) * 32;
@@ -80,6 +100,7 @@ VertexData vertexAt(uint vertex, uint instance) {
     v.normal = float3(0, 0, 1);
     v.uv = float2(right ? uv.z : uv.x, top ? uv.w : uv.y);
     v.color = float4(1, 1, 1, 1);
+    v.uv1 = float2(0, 0);
     return v;
 }
 )";
@@ -90,7 +111,7 @@ struct VertexOut {
     float4 position : SV_Position;
     float3 world : WORLD;
     float3 normal : NORMAL;
-    float2 uv : UV;
+    float4 uvs : UV;  // both sets
     float4 color : COLOR;
     float4 instance : INSTANCE;
     nointerpolation uint material : MATERIAL;  // per instance: a draw may mix materials
@@ -99,7 +120,7 @@ struct VertexOut {
 // The ID pass needs only what the alpha mask reads, and the item's pick.
 struct IdVertexOut {
     float4 position : SV_Position;
-    float2 uv : UV;
+    float4 uvs : UV;  // both sets
     float4 color : COLOR;
     nointerpolation uint pick : PICK;
     nointerpolation uint material : MATERIAL;
@@ -108,14 +129,33 @@ struct IdVertexOut {
 // Shadow casters need only what the alpha mask reads.
 struct ShadowVertexOut {
     float4 position : SV_Position;
-    float2 uv : UV;
+    float4 uvs : UV;  // both sets
     float4 color : COLOR;
     nointerpolation uint material : MATERIAL;
 };
 
-float4 albedoOfNoMask(MaterialData m, float2 uv, float4 color) {
+// A texture's coordinates: the first set as it is, unless the material's extension says otherwise.
+float2 _haniyaUv(MaterialData m, uint which, float4 uvs) {
+    if (m.extension == 0u)
+        return uvs.xy;
+    _HaniyaTextureSlot t = buffers[pc.materials].Load<_HaniyaTextureSlot>(m.extension + 32 + which * 48);
+    float2 uv = t.set != 0u ? uvs.zw : uvs.xy;
+    return float2(dot(t.rows.xy, uv), dot(t.rows.zw, uv)) + t.offset;
+}
+
+// One of the textures only extensions have, white when it is not set.
+float4 _haniyaTexel(MaterialData m, uint which, float4 uvs) {
+    _HaniyaTextureSlot t = buffers[pc.materials].Load<_HaniyaTextureSlot>(m.extension + 32 + which * 48);
+    float2 uv = _haniyaUv(m, which, uvs);
+    if (t.texture == 0xffffffffu)
+        return float4(1, 1, 1, 1);
+    return textures[NonUniformResourceIndex(t.texture)].Sample(samplers[NonUniformResourceIndex(t.sampler)], uv);
+}
+
+float4 albedoOfNoMask(MaterialData m, float4 uvs, float4 color) {
     float4 albedo = m.baseColor * color;
     if (m.texture != 0xffffffffu) {
+        float2 uv = _haniyaUv(m, _texBase, uvs);
         float4 texel = textures[NonUniformResourceIndex(m.texture)].Sample(samplers[NonUniformResourceIndex(m.sampler)], uv);
         if ((m.flags & 2u) != 0u) {
             // Signed distance: 0.5 on the outline. Coverage ramps over about one pixel at any scale.
@@ -128,11 +168,19 @@ float4 albedoOfNoMask(MaterialData m, float2 uv, float4 color) {
     return albedo;
 }
 
+float3 _haniyaEmissive(MaterialData m, float4 uvs) {
+    float3 emissive = m.emissive.xyz;
+    if (m.emissiveTexture != 0xffffffffu)
+        emissive *= textures[NonUniformResourceIndex(m.emissiveTexture)].Sample(
+            samplers[NonUniformResourceIndex(m.emissiveSampler)], _haniyaUv(m, _texEmissive, uvs)).rgb;
+    return emissive;
+}
+
 // Recover the tangent frame from world-space derivatives, including the sign
 // of mirrored UVs and transforms. No tangent stream is required.
-float3 mappedNormal(MaterialData m, VertexOut i, float3 n) {
-    float2 dx = ddx(i.uv), dy = ddy(i.uv);
-    float3 px = ddx(i.world), py = ddy(i.world);
+float3 mappedNormal(uint texture, uint sampler, float scale, float2 uv, float3 world, float3 n) {
+    float2 dx = ddx(uv), dy = ddy(uv);
+    float3 px = ddx(world), py = ddy(world);
     float det = dx.x * dy.y - dx.y * dy.x;
     if (det * det <= 1e-10 * dot(dx, dx) * dot(dy, dy))
         return n;
@@ -143,13 +191,66 @@ float3 mappedNormal(MaterialData m, VertexOut i, float3 n) {
     float handedness = dot(b, dv);
     if (handedness * handedness <= 1e-10 * dot(du, du) * dot(dv, dv))
         return n;
-    float3 v = textures[NonUniformResourceIndex(m.normalTexture)].SampleGrad(
-        samplers[NonUniformResourceIndex(m.normalSampler)], i.uv, dx, dy).xyz * 2.0 - 1.0;
-    v.xy *= m.normalScale;
+    float3 v = textures[NonUniformResourceIndex(texture)].SampleGrad(
+        samplers[NonUniformResourceIndex(sampler)], uv, dx, dy).xyz * 2.0 - 1.0;
+    v.xy *= scale;
     // Opposing normals may cancel during minification (including UNORM rounding).
     if (dot(v, v) < 1e-4)
         return n;
     return normalize(normalize(t) * v.x + normalize(b) * (sign(handedness) * v.y) + n * v.z);
+}
+
+// Everything the material and its textures say about a pixel. The alpha mask is up to the caller.
+Surface _haniyaSurface(MaterialData m, VertexOut i, bool front) {
+    float3 geometric = normalize(i.normal);
+    float3 n = geometric;
+    if (m.normalTexture != 0xffffffffu)
+        n = mappedNormal(m.normalTexture, m.normalSampler, m.normalScale, _haniyaUv(m, _texNormal, i.uvs), i.world, n);
+    Surface s;
+    s.position = i.world;
+    s.normal = front ? n : -n;
+    s.uv = i.uvs.xy;
+    s.uv1 = i.uvs.zw;
+    s.albedo = albedoOfNoMask(m, i.uvs, i.color);
+    s.emissive = _haniyaEmissive(m, i.uvs);
+    s.material = m.params;
+    s.instance = i.instance;
+    s.metallic = m.emissive.w;
+    s.roughness = m.roughness;
+    if (m.mrTexture != 0xffffffffu) {
+        float4 mr = textures[NonUniformResourceIndex(m.mrTexture)].Sample(
+            samplers[NonUniformResourceIndex(m.mrSampler)], _haniyaUv(m, _texMetallicRoughness, i.uvs));
+        s.roughness *= mr.g;
+        s.metallic *= mr.b;
+    }
+    s.occlusion = 1.0;
+    if (m.occTexture != 0xffffffffu) {
+        float occ = textures[NonUniformResourceIndex(m.occTexture)].Sample(
+            samplers[NonUniformResourceIndex(m.occSampler)], _haniyaUv(m, _texOcclusion, i.uvs)).r;
+        s.occlusion = lerp(1.0, occ, m.occlusionStrength);
+    }
+    s.pixel = i.position.xy;
+    s.unlit = (m.flags & 1u) != 0u;
+    s.f0 = float3(0.04, 0.04, 0.04);
+    s.f90 = 1.0;
+    s.clearcoat = 0.0;
+    s.clearcoatRoughness = 0.0;
+    s.clearcoatNormal = s.normal;
+    if (m.extension != 0u) {
+        _HaniyaMaterialExtension e = buffers[pc.materials].Load<_HaniyaMaterialExtension>(m.extension);
+        s.f90 = e.f90 * _haniyaTexel(m, _texSpecular, i.uvs).a;
+        s.f0 = min(e.f0 * _haniyaTexel(m, _texSpecularColor, i.uvs).rgb, float3(1.0, 1.0, 1.0)) * s.f90;
+        if (e.clearcoat > 0.0) {
+            s.clearcoat = e.clearcoat * _haniyaTexel(m, _texClearcoat, i.uvs).r;
+            s.clearcoatRoughness = e.clearcoatRoughness * _haniyaTexel(m, _texClearcoatRoughness, i.uvs).g;
+            _HaniyaTextureSlot t = buffers[pc.materials].Load<_HaniyaTextureSlot>(m.extension + 32 + _texClearcoatNormal * 48);
+            float3 coat = geometric;
+            if (t.texture != 0xffffffffu)
+                coat = mappedNormal(t.texture, t.sampler, e.clearcoatNormalScale, _haniyaUv(m, _texClearcoatNormal, i.uvs), i.world, coat);
+            s.clearcoatNormal = front ? coat : -coat;
+        }
+    }
+    return s;
 }
 )";
 

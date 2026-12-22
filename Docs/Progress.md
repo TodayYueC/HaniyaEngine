@@ -4,6 +4,26 @@
 
 ## 重构起点与本地验证
 
+- **`M2` 第 3 波：`M2-G`、`M2-D`、`M2-E`（2026-12-22，`8d42794` 起，[Script.md](Contracts/Script.md)、[Import.md](Contracts/Import.md)、[Extensions.md](Contracts/Extensions.md)）**。上限与缺口的逐条完成情况见 [D-009](Decisions/D-009-CapabilityFirst.md)，格式状态见 [D-008](Decisions/D-008-AssetFormats.md)。
+  - **第 0 步（`8d42794`）**：着色器是否含 `discard` 在编译或加载时算一次，不再每帧扫描 SPIR-V。
+  - **`M2-G`（`45667d9`）**：单步生成 100,000 个实体约 0.21–0.25 s；TS 创建 4096×4096 RGBA8 贴图；创建并释放 1,000 张 2048×2048 贴图后，进程内存 554 → 564 MiB，显存 18 → 18 MiB；40 个材质槽渲染与拾取一致；手柄、触摸、鼠标锁定、窗口与声音控制进入录制回放，结果一致。
+  - **`M2-D`（`f252258`）**：`DataTexture`、`CanvasTexture`（含中文文字）、`renderTexture`、数学库与几何原语。轮廓校验 200,000 点 0.10 s、400,000 点 0.23 s、2,000 个孔 0.26 s。
+  - **`M2-E`**：D-008 第一批的全部格式进入同一张导入器表；同一模型由 TS 生成与由 `.glb` 导入，包围盒一致，画面逐像素相差不超过 1/255；257 MiB、2,250 万顶点、70,000 节点的 GLB 与 8192×8192 JPEG 可导入；扩展 ABI 2。
+  - **端到端**：仓库外工程打包后（`player.exe` 8.9 MB，ZIP 11.6 MB，含 8.3 MB 中文字体），`player` 实际显示 JPEG、8K JPEG、OBJ、`.glb` 与中文招牌，两块显卡截图核对；OGG 循环录音 5.46 s 无断点；2 GiB 预算下先后创建释放共 3.2 GiB 贴图，内存稳定。
+  - **验证。** `build-c4` **66/66**；`build-vk` 串行 **97/97**（RTX 4070 SUPER + UHD 770，VVL + 同步校验 0 错误 0 警告），应用级测试另外只用 UHD 770 重跑通过；WSL GCC 12.2.0 `-Werror` 检查 181 个文件通过，`HANIYA_BASE_ONLY=ON` **15/15**；`PackV2.py --verify` 通过。
+  - **性能（`RenderTrial`，`d22763e` → 本波，每场景 3 轮交替取中位数，ms）**：
+
+    | 场景 | RTX CPU | RTX GPU | UHD CPU | UHD GPU |
+    | --- | --- | --- | --- | --- |
+    | S1 | 1.105 → 1.153 | 0.303 → 0.303 | 1.586 → 1.567 | 10.036 → 10.052 |
+    | S2 | 1.233 → 1.250 | 0.406 → 0.407 | 2.171 → 1.538 | 14.724 → 14.726 |
+    | S3 | 12.560 → 11.923 | 0.146 → 0.146 | 9.004 → 9.539 | 8.166 → 8.157 |
+    | S4 | 2.068 → 2.078 | 0.407 → 0.407 | 2.743 → 2.557 | 14.696 → 14.696 |
+
+    UHD 上 S3 的 CPU 差异全部来自提取阶段。加测 8 轮，提取耗时的第 5 百分位各轮中位数为 7.38 → 7.40 ms，不到 1%，低于各轮之间的波动；GPU 无差异。
+  - **包体（Starter）**：`player.exe` 7,972,864 → 8,892,928 B（增加图片、模型与音频解码器），ZIP 4,052,204 → 4,460,863 B，仍为 28 个文件；首帧呈现 10 次交替取中位数 749 → 751 ms，无差异。
+  - **未测**：实体触摸屏与实体手柄；RTX 4070 SUPER 的垂直同步节奏（该机 FIFO 不限帧）；原生 Ubuntu 硬件 GPU；由 Blender 等工具导出的素材。
+
 - **能力优先原则与能力排期（文档，2026-12-22）**。按维护者要求新增 [D-009](Decisions/D-009-CapabilityFirst.md)：能力上限只能来自硬件、驱动、格式规范或可用内存。登记 13 项待放开的上限与各项能力缺口，新增任务 `M2-G`、`M2-H`、`M3-H`、`M4-H`，全部列为 `M6-A` 开工门禁；[D-008](Decisions/D-008-AssetFormats.md) 放宽为直接播放 MP4/WebM，并加入 PSD 与 Opus。用仓库外的临时工程实测三项：脚本内存 32 MiB 下 4096×4096 RGBA8 像素无法分配；TS 没有释放接口，第 65 张 2048×2048 贴图触发 1 GiB 上限；单步生成 30,000 个实体超出命令预算。更正 [Renderer.md](Contracts/Renderer.md)：单簇超过 31 盏灯时回退为遍历全部光源，并非丢弃。未改代码，以上能力均未实现。
 
 - **主流资产格式列入路线（文档，2026-12-22）**。按维护者要求新增 [D-008](Decisions/D-008-AssetFormats.md)：以 Godot 官方格式清单为基准（不含 `.blend`），图片、模型、音频、视频与字体格式须在 `M6` 代表项目开工前全部通过验收。新增任务 `M3-G` 与 `M4-G`，扩充 `M2-E`、`M4-C`、`M4-E` 以及 `M6-A`、`M6-E` 门禁。未改代码，v2 目前仍只支持 PNG、静态 glTF/GLB（导入库）与 WAV。
@@ -62,10 +82,10 @@
 
 | 能力域 | 实际等级 | 真实证据与缺口 |
 | --- | :---: | --- |
-| `Engine/{Base,Schema,World,Platform,Gpu,Text,Assets,Import,Content}` | **可用实现** | 零 Lua 依赖底座（含 `binding 3` 存储图像与 `useStorage`），已端到端接进 v2 独立迷你游戏 `Starter` 并通过 `build-c4` 59/59 与 `build-vk` 16/16 串行 VVL 验收 |
-| `Engine/{Render,Renderer}` | **基础实现（`M2-A/B/C` 契约已开放）** | 开放 `VertexLayout` + 局部更新、8 种像素格式/`Cube`/`2DArray`/RT/Storage、通用 `GpuBuffer`、完整 PBR 槽、管线状态、`displacementBounds`、双层 Slang、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/离屏命名 RT 与默认 HDR/AgX/Bloom/IBL/雾/LUT 氛围底座，双 GPU VVL + 同步校验零错误；`M2-D..F`（程序纹理/TS 数学几何/glTF 完整材质/预览器/`StylizedBay`）待办 |
-| v2 TypeScript 运行时与 `.d.ts` | **可用实现** | `Engine/Script/` + QuickJS-ng v0.18.0 + 单一来源严格 `.d.ts` + `Tools/BuildTs.py`（`tsc --noEmit` + `esbuild`）+ 热重载零泄漏/回滚 |
-| 项目级 C++ 原生扩展与 `Packages/` | **基础实现** | `M1-D` 纯 C11 ABI + C++20 薄包装 + 动态库加载/卸载已在 `ExtensionTests` 与 `Starter/Extensions/starter_ext` 落地；可选 `Packages/` 生态待 `M4` |
+| `Engine/{Base,Schema,World,Platform,Gpu,Text,Assets,Import,Content}` | **可用实现** | 零 Lua 依赖底座（含 `binding 3` 存储图像与 `useStorage`），已端到端接进 v2 独立迷你游戏 `Starter` 并通过 `build-c4` 66/66 与 `build-vk` 97/97 串行 VVL 验收 |
+| `Engine/{Render,Renderer}` | **基础实现（`M2-A..E`、`M2-G` 契约已开放）** | 开放 `VertexLayout` + 局部更新、8 种像素格式/`Cube`/`2DArray`/RT/Storage、通用 `GpuBuffer`、完整 PBR 槽、管线状态、`displacementBounds`、双层 Slang、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/离屏命名 RT 与默认 HDR/AgX/Bloom/IBL/雾/LUT 氛围底座，双 GPU VVL + 同步校验零错误；程序纹理、点线图元、镜像环绕、第二套 UV 与常用 glTF 材质扩展已接入；抗锯齿与阴影设置（`M2-H`）、预览器与 `StylizedBay`（`M2-F`）待办 |
+| v2 TypeScript 运行时与 `.d.ts` | **可用实现** | `Engine/Script/` + QuickJS-ng v0.18.0 + 单一来源严格 `.d.ts` + `Tools/BuildTs.py`（`tsc --noEmit` + `esbuild`）+ 热重载零泄漏/回滚；数学与几何库、`CanvasTexture`、素材加载、资源释放、手柄/触摸/窗口/声音控制与可调预算 |
+| 项目级 C++ 原生扩展与 `Packages/` | **基础实现** | `M1-D` 纯 C11 ABI + C++20 薄包装 + 动态库加载/卸载已在 `ExtensionTests` 与 `Starter/Extensions/starter_ext` 落地；ABI 2 可返回缓冲区并注册 GPU 算子与导入器；可选 `Packages/` 生态待 `M4` |
 | v2 `player` 运行、键鼠/音频/2D 原语与独立打包 | **可用实现** | Vulkan `player`、`haniya v2` 无窗口观察、`Tools/PackV2.py` 与 `Samples/Games/Starter` 全流程实测通过（见 [M1Report.md](Contracts/M1Report.md)）；原生 Ubuntu 硬件与人工可见窗口长时手测仍未测 |
 | 构建期双烘焙（几何 + Shader-to-Texture/IBL/LUT）与零开销发行包 | **未开始** | 当前 `static` 生成器仍于加载期求值，构建期剥离与双烘焙待 `M3` |
 | 统一桌面编辑器（含与 `.glb` 同构拖动） | **未开始（`M5` 后置）** | 旧 v1 编辑器已冻结 |

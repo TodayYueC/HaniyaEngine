@@ -15,9 +15,12 @@ JSValue meshObject(JSContext* ctx, const render::MeshData& mesh) {
     put("positions", mesh.positions);
     put("normals", mesh.normals);
     put("uvs", mesh.uvs);
+    put("uvs1", mesh.uvs1);
     put("colors", mesh.colors);
     put("tangents", mesh.tangents);
     put("indices", mesh.indices, JS_TYPED_ARRAY_UINT32);
+    if (mesh.topology != render::Topology::Triangles)
+        JS_SetPropertyStr(ctx, out, "topology", JS_NewString(ctx, mesh.topology == render::Topology::Lines ? "lines" : "points"));
     if (!mesh.submeshes.empty()) {
         JSValue list = JS_NewArray(ctx);
         for (std::size_t i = 0; i < mesh.submeshes.size(); ++i) {
@@ -124,7 +127,7 @@ JSValue jsTransform(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
             const auto d = unit(affine.direction({t.x, t.y, t.z}));
             t = {d.x, d.y, d.z, mirrored ? -t.w : t.w};
         }
-        if (mirrored)
+        if (mirrored && mesh.topology == render::Topology::Triangles)
             for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) std::swap(mesh.indices[i + 1], mesh.indices[i + 2]);
         return {};
     });

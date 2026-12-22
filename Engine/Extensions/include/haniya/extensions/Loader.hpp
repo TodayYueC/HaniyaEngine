@@ -1,5 +1,6 @@
 #pragma once
 // Native C++ extension dynamic library manager (M1-D). Zero OS or third-party headers appear here.
+#include <haniya/assets/Importer.hpp>
 #include <haniya/script/Types.hpp>
 #include <filesystem>
 #include <map>
@@ -7,6 +8,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace haniya::script {
+class Host;
+}
 
 namespace haniya::extensions {
 using base::Error;
@@ -23,6 +28,8 @@ struct ExtensionInfo {
     std::vector<std::string> functions;
     std::vector<std::string> operators;
     std::vector<std::string> systems;
+    std::vector<std::string> importers;
+    std::vector<std::string> gpuOperators;
 };
 
 // Owns loaded project native extension libraries. Must outlive any Simulation/Host using its callbacks;
@@ -37,7 +44,9 @@ public:
     // Loads and validates one extension relative to projectRoot. Any error leaves manager & targets untouched.
     [[nodiscard]] Status load(const std::filesystem::path& projectRoot, std::string_view relPath,
                               world::Simulation& simulation, content::Registry& registry,
-                              script::Services& services);
+                              assets::Importers& importers, script::Services& services);
+    // The host whose components native systems query. Call it before the first step.
+    void attach(script::Host& host);
 
     // Explicitly unloads all extensions in reverse load order (safe to call multiple times).
     void unloadAll();

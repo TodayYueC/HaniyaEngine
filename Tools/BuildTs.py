@@ -7,15 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from V2Common import find_ext_binary, find_ts_tool, is_safe_rel
-
-
-def find_exe(build_dir: Path, config: str, stem: str) -> Path | None:
-    ext = ".exe" if sys.platform == "win32" else ""
-    for p in (build_dir / config / f"{stem}{ext}", build_dir / f"{stem}{ext}"):
-        if p.is_file():
-            return p
-    return None
+from V2Common import find_exe, find_ext_binary, find_ts_tool, is_safe_rel
 
 
 def generate_dts(project_root: Path, manifest: dict,

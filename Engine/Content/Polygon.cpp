@@ -30,6 +30,30 @@ void walls(render::MeshData& mesh, const Ring& ring, float depth) {
 }
 }
 
+std::vector<std::uint32_t> triangulate(std::span<const base::Vec3> points) {
+    if (points.size() < 3) return {};
+    const auto axis = [&](std::size_t i, unsigned k) {
+        const auto& p = points[i];
+        return double(k == 0 ? p.x : k == 1 ? p.y : p.z);
+    };
+    // Seen along the axis that shows the most of it.
+    std::vector<Ring> best(1);
+    double most = 0;
+    for (unsigned k = 0; k < 3; ++k) {
+        Ring seen;
+        for (std::size_t i = 0; i < points.size(); ++i) seen.push_back({axis(i, (k + 1) % 3), axis(i, (k + 2) % 3)});
+        if (const double size = area(seen); std::abs(size) > std::abs(most)) {
+            most = size;
+            best[0] = std::move(seen);
+        }
+    }
+    if (most == 0 || !std::isfinite(most)) return {};
+    if (points.size() == 3) return {0, 1, 2};
+    if (most < 0)  // Earcut always answers counter-clockwise; mirrored, that is the outline's own order.
+        for (auto& p : best[0]) p[0] = -p[0];
+    return mapbox::earcut<std::uint32_t>(best);
+}
+
 Result<render::MeshData> polygon(std::span<const Contour> input, float depth) {
     if (!std::isfinite(depth) || depth < 0)
         return Error{ErrorCode::InvalidValue,"depth","expected a finite depth that is not negative"};

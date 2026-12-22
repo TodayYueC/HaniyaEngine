@@ -49,7 +49,7 @@ struct Constants {
     uint vertexBase;     // byte offset of the vertices in the mesh buffer
     uint materials;      // material buffer
     uint hasShadowMap;   // 1 when this pass reads the cascade atlas
-    uint encode;         // 1: gamma-encode the output for an 8-bit UNORM target
+    uint encode;         // 1: gamma-encode for an 8-bit UNORM target, 2: canvas; from bit 8: point size in 1/16 pixel
     uint shadowMap;      // bindless slot of the cascade atlas when hasShadowMap is set
     uint views;          // view records, or 0xffffffff when lights are not clustered
     uint view;           // this view's record
@@ -57,7 +57,8 @@ struct Constants {
 };
 [[vk::push_constant]] ConstantBuffer<Constants> pc;
 
-struct VertexData { float3 position; float3 normal; float2 uv; float4 color; };
+struct VertexData { float3 position; float3 normal; float2 uv; float4 color; float2 uv1; };
+struct _HaniyaPackedVertex { float3 position; float3 normal; float2 uv; float4 color; };  // 48 bytes in the mesh buffer
 struct InstanceData {
     float4 row0, row1, row2;       // world transform rows
     float4 normal0, normal1, normal2;  // inverse-transpose rows
@@ -78,8 +79,20 @@ struct MaterialData {
     uint occTexture, occSampler;
     uint emissiveTexture, emissiveSampler;
     uint extraBuffer, extraOffset;
-    uint pad0, pad1;
+    uint extension, pad1;  // byte offset of a MaterialExtension in the same buffer, 0 when there is none
 };
+// Followed by one TextureSlot of 48 bytes per texture of the material, in the order of texBase....
+struct _HaniyaMaterialExtension {
+    float3 f0; float f90;  // dielectric reflectance
+    float clearcoat, clearcoatRoughness, clearcoatNormalScale, pad;
+};
+struct _HaniyaTextureSlot {
+    float4 rows;    // 2x2 matrix from mesh to texture coordinates
+    float2 offset;
+    uint set, texture, sampler, pad0, pad1, pad2;
+};
+static const uint _texBase = 0, _texNormal = 1, _texMetallicRoughness = 2, _texOcclusion = 3, _texEmissive = 4,
+                  _texSpecular = 5, _texSpecularColor = 6, _texClearcoat = 7, _texClearcoatRoughness = 8, _texClearcoatNormal = 9;
 struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // info.x: texel size in world units
 struct FrameHeader {
     float4 ambient;
@@ -108,22 +121,6 @@ float linearizeDepth(float d) {
     if (e.cameraExtra.x > 0.5)
         return n + d * (f - n);
     return (n * f) / max(f - d * (f - n), 1e-6);
-}
-
-float3 _haniyaIbl(float3 n, float3 v, float3 f0, float3 diffuseColor, float roughness, float occlusion) {
-    EnvGpu e = _haniyaLoadEnv();
-    float ndv = max(dot(n, v), 1e-4);
-    float3 r = reflect(-v, n);
-    float3 fRough = f0 + (max(float3(1.0 - roughness, 1.0 - roughness, 1.0 - roughness), f0) - f0) * pow(1.0 - ndv, 5.0);
-    float3 kd = (1.0 - fRough);
-    float3 irr = cubeTextures[NonUniformResourceIndex(e.iblSlots.x)].SampleLevel(
-        samplers[NonUniformResourceIndex(e.iblSlots.w)], n, 0.0).rgb;
-    float3 pref = cubeTextures[NonUniformResourceIndex(e.iblSlots.y)].SampleLevel(
-        samplers[NonUniformResourceIndex(e.iblSlots.w)], r, saturate(roughness) * e.iblFog0.y).rgb;
-    float2 brdf = textures[NonUniformResourceIndex(e.iblSlots.z)].SampleLevel(
-        samplers[NonUniformResourceIndex(e.iblSlots.w)], float2(ndv, saturate(roughness)), 0.0).rg;
-    float3 spec = pref * (f0 * brdf.x + brdf.y);
-    return (kd * diffuseColor * irr + spec) * e.iblFog0.x * occlusion;
 }
 
 float3 _haniyaApplyBuiltinFog(float3 color, float dist, float3 worldPos) {
@@ -158,141 +155,20 @@ struct Surface {
     float2 pixel;     // render target position, for screen-space lookups
     bool unlit;       // the material asks for albedo plus emissive, without lighting
     float occlusion;  // 0..1 ambient occlusion factor
+    float2 uv1;       // second texture coordinates, zero when the mesh has none
+    float3 f0;        // dielectric reflectance facing the surface; 0.04 unless the material says otherwise
+    float f90;        // and at a grazing angle
+    float clearcoat;  // strength of a clear lacquer over the surface
+    float clearcoatRoughness;
+    float3 clearcoatNormal;
 };
-
-static const float PI = 3.14159265;
-
-float3 lightRadiance(LightData l, float3 position, out float3 direction) {
-    float kind = l.vector.w;
-    if (kind < 0.5) {
-        direction = -normalize(l.vector.xyz);
-        return l.color.rgb;
-    }
-    float3 d = l.vector.xyz - position;
-    float distance = length(d);
-    direction = d / max(distance, 1e-4);
-    float fade = saturate(1.0 - distance / max(l.color.w, 1e-4));
-    fade *= fade;
-    if (kind > 1.5)
-        fade *= smoothstep(l.spot.w, max(l.extra.x, l.spot.w + 1e-3), dot(-direction, normalize(l.spot.xyz)));
-    return l.color.rgb * fade;
-}
-
-// Fraction of light reaching atlas texel position `at` of one cascade: a box three texels wide,
-// weighted by the part of each texel it covers, so the result moves smoothly with the position.
-float cascadeLight(float2 at, float depth) {
-    float2 corner = at - 0.5;
-    int2 base = int2(floor(corner));
-    float2 part = corner - float2(base);
-    float lit = 0.0;
-    // The atlas descriptor is constant across the draw. Only texel coordinates vary.
-    [unroll] for (int dy = -1; dy <= 2; ++dy)
-        [unroll] for (int dx = -1; dx <= 2; ++dx) {
-            float wx = dx == -1 ? 1.0 - part.x : dx == 2 ? part.x : 1.0;
-            float wy = dy == -1 ? 1.0 - part.y : dy == 2 ? part.y : 1.0;
-            float stored = textures[pc.shadowMap].Load(int3(base + int2(dx, dy), 0)).r;
-            lit += depth <= stored + 1e-4 ? wx * wy : 0.0;
-        }
-    return lit / 9.0;
-}
-
-// Fraction of the shadow light reaching a point, from the first cascade that holds it, sampled a
-// texel along the normal to avoid acne. The outer tenth of a cascade blends into the next one, and
-// of the last into full light: 1 outside every cascade.
-float shadowFactor(FrameHeader header, float3 position, float3 normal) {
-    if (pc.hasShadowMap == 0)
-        return 1.0;
-    float size = float(header.shadowSize);
-    float limit = 1.0 - max(0.03, 6.0 / size);  // keeps the filter inside its part of the atlas
-    float lit = 0.0, left = 1.0;
-    for (uint c = 0; c < header.cascades; ++c) {
-        CascadeData cd = buffers[pc.frame].Load<CascadeData>(48 + c * 80);
-        float4 p = float4(position + normal * cd.info.x * 1.5, 1.0);
-        float3 clip = float3(dot(cd.row0, p), dot(cd.row1, p), dot(cd.row2, p));
-        float edge = max(abs(clip.x), abs(clip.y));
-        if (edge > limit || clip.z < 0.0 || clip.z > 1.0)
-            continue;
-        float2 at = float2((clip.x * 0.5 + 0.5 + float(c)) * size, (0.5 - clip.y * 0.5) * size);
-        float share = left * saturate((limit - edge) * 10.0);
-        lit += share * cascadeLight(at, clip.z);
-        left -= share;
-        if (left < 0.004)
-            break;
-    }
-    return lit + left;
-}
-
-// Metallic-roughness BRDF: Lambert diffuse and GGX specular with Smith visibility and Schlick
-// Fresnel. Light colour is radiance at the surface, so diffuse needs no 1/pi.
-float3 standardLighting(Surface s) {
-    FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
-    float3 n = normalize(s.normal);
-    float3 v = normalize(pc.eye.xyz - s.position);
-    float metallic = saturate(s.metallic);
-    float alpha = max(s.roughness * s.roughness, 0.002);
-    float3 f0 = lerp(float3(0.04, 0.04, 0.04), s.albedo.rgb, metallic);
-    float3 diffuseColor = s.albedo.rgb * (1.0 - metallic);
-    float nv = max(dot(n, v), 1e-4);
-    // Ambient light from IBL cubemaps when enabled, or uniform surrounding ambient.
-    EnvGpu envGpu = _haniyaLoadEnv();
-    float3 sum;
-    if (envGpu.iblSlots.x != 0xffffffffu && envGpu.iblSlots.y != 0xffffffffu && envGpu.iblSlots.z != 0xffffffffu)
-        sum = _haniyaIbl(n, v, f0, diffuseColor, s.roughness, s.occlusion);
-    else
-        sum = header.ambient.rgb * (diffuseColor + f0) * s.occlusion;
-    // Directional lights, then the point and spot lights of this pixel's cluster (or all of them).
-    uint localFirst = header.directionalCount, localCount = header.lightCount - header.directionalCount;
-    uint listAt = 0xffffffffu;
-    if (pc.views != 0xffffffffu) {
-        ViewData view = buffers[pc.views].Load<ViewData>(pc.view * 112);
-        float2 rel = (s.pixel - view.viewport.xy) / view.viewport.zw;
-        uint tx = min(uint(max(rel.x, 0.0) * float(clusterX)), clusterX - 1);
-        uint ty = min(uint(max(rel.y, 0.0) * float(clusterY)), clusterY - 1);
-        uint tz = sliceOf(view, -dot(view.row2, float4(s.position, 1.0)));
-        uint at = 4 + (view.base + (tz * clusterY + ty) * clusterX + tx) * clusterLights * 4;
-        uint count = buffers[pc.clusters].Load(at);
-        if (count < clusterLights) {
-            listAt = at;
-            localCount = count;
-        }
-    }
-    for (uint k = 0; k < header.directionalCount + localCount; ++k) {
-        uint i = k < header.directionalCount ? k
-               : listAt == 0xffffffffu ? localFirst + (k - header.directionalCount)
-               : buffers[pc.clusters].Load(listAt + 4 + (k - header.directionalCount) * 4);
-        LightData light = buffers[pc.frame].Load<LightData>(lightsOffset + i * 64);
-        float3 l;
-        float3 radiance = lightRadiance(light, s.position, l);
-        float nl = dot(n, l);
-        if (nl <= 0.0)
-            continue;
-        if (i == header.shadowLight)
-            radiance *= shadowFactor(header, s.position, n);
-        float3 h = normalize(l + v);
-        float nh = saturate(dot(n, h));
-        float a2 = alpha * alpha;
-        float denominator = nh * nh * (a2 - 1.0) + 1.0;
-        float distribution = a2 / (PI * denominator * denominator);
-        float k = alpha * 0.5;
-        float visibility = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
-        float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(v, h)), 5.0);
-        float3 specular = distribution * visibility * fresnel * PI;
-        sum += (diffuseColor * (1.0 - fresnel) + specular) * radiance * nl;
-    }
-    return sum;
-}
-
-float4 standard(Surface s) {
-    if (s.unlit)
-        return float4(s.albedo.rgb + s.emissive, s.albedo.a);
-    return float4(standardLighting(s) + s.emissive, s.albedo.a);
-}
 )";
 
 // Entry points, after the material's own code and sharedEntryHelpers.
 constexpr const char* entries = R"(
 [shader("vertex")]
-VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID) {
+VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID, out float size : SV_PointSize) {
+    size = _haniyaPointSize();
     VertexData v = vertexAt(vertex, instance);
     InstanceData t = instanceAt(instance);
     float4 p = float4(v.position, 1.0);
@@ -301,7 +177,7 @@ VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanc
     o.position = project(world);
     o.world = world;
     o.normal = float3(dot(t.normal0.xyz, v.normal), dot(t.normal1.xyz, v.normal), dot(t.normal2.xyz, v.normal));
-    o.uv = v.uv;
+    o.uvs = float4(v.uv, v.uv1);
     o.color = v.color * t.tint;
     o.instance = t.params;
     o.material = buffers[pc.visible].Load(instance * 16 + 8);
@@ -309,13 +185,14 @@ VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanc
 }
 
 [shader("vertex")]
-IdVertexOut idVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID) {
+IdVertexOut idVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID, out float size : SV_PointSize) {
+    size = _haniyaPointSize();
     VertexData v = vertexAt(vertex, instance);
     InstanceData t = instanceAt(instance);
     float4 p = float4(v.position, 1.0);
     IdVertexOut o;
     o.position = project(float3(dot(t.row0, p), dot(t.row1, p), dot(t.row2, p)));
-    o.uv = v.uv;
+    o.uvs = float4(v.uv, v.uv1);
     o.color = v.color * t.tint;
     o.pick = buffers[pc.visible].Load(instance * 16 + 4);  // picks are per frame, not resident
     o.material = buffers[pc.visible].Load(instance * 16 + 8);
@@ -323,20 +200,21 @@ IdVertexOut idVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanIns
 }
 
 [shader("vertex")]
-ShadowVertexOut shadowVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID) {
+ShadowVertexOut shadowVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID, out float size : SV_PointSize) {
+    size = _haniyaPointSize();
     VertexData v = vertexAt(vertex, instance);
     InstanceData t = instanceAt(instance);
     float4 p = float4(v.position, 1.0);
     ShadowVertexOut o;
     o.position = project(float3(dot(t.row0, p), dot(t.row1, p), dot(t.row2, p)));
-    o.uv = v.uv;
+    o.uvs = float4(v.uv, v.uv1);
     o.color = v.color * t.tint;
     o.material = buffers[pc.visible].Load(instance * 16 + 8);
     return o;
 }
 
-float4 albedoOf(MaterialData m, float2 uv, float4 color) {
-    float4 albedo = albedoOfNoMask(m, uv, color);
+float4 albedoOf(MaterialData m, float4 uvs, float4 color) {
+    float4 albedo = albedoOfNoMask(m, uvs, color);
     if (m.alphaMode == 1 && albedo.a < m.cutoff)
         discard;
     return albedo;
@@ -344,34 +222,9 @@ float4 albedoOf(MaterialData m, float2 uv, float4 color) {
 
 Surface surface(VertexOut i, bool front) {
     MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
-    float3 n = normalize(i.normal);
-    if (m.normalTexture != 0xffffffffu)
-        n = mappedNormal(m, i, n);
-    float4 albedo = albedoOf(m, i.uv, i.color);
-    Surface s;
-    s.position = i.world;
-    s.normal = front ? n : -n;
-    s.uv = i.uv;
-    s.albedo = albedo;
-    s.emissive = m.emissive.xyz;
-    if (m.emissiveTexture != 0xffffffffu)
-        s.emissive *= textures[NonUniformResourceIndex(m.emissiveTexture)].Sample(samplers[NonUniformResourceIndex(m.emissiveSampler)], i.uv).rgb;
-    s.material = m.params;
-    s.instance = i.instance;
-    s.metallic = m.emissive.w;
-    s.roughness = m.roughness;
-    if (m.mrTexture != 0xffffffffu) {
-        float4 mr = textures[NonUniformResourceIndex(m.mrTexture)].Sample(samplers[NonUniformResourceIndex(m.mrSampler)], i.uv);
-        s.roughness *= mr.g;
-        s.metallic *= mr.b;
-    }
-    s.occlusion = 1.0;
-    if (m.occTexture != 0xffffffffu) {
-        float occ = textures[NonUniformResourceIndex(m.occTexture)].Sample(samplers[NonUniformResourceIndex(m.occSampler)], i.uv).r;
-        s.occlusion = lerp(1.0, occ, m.occlusionStrength);
-    }
-    s.pixel = i.position.xy;
-    s.unlit = (m.flags & 1u) != 0u;
+    Surface s = _haniyaSurface(m, i, front);
+    if (m.alphaMode == 1 && s.albedo.a < m.cutoff)
+        discard;
     return s;
 }
 
@@ -393,11 +246,8 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
 [shader("fragment")]
 float4 unlitMain(ShadowVertexOut i) : SV_Target {
     MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
-    float4 c = albedoOf(m, i.uv, i.color);
-    float3 em = m.emissive.xyz;
-    if (m.emissiveTexture != 0xffffffffu)
-        em *= textures[NonUniformResourceIndex(m.emissiveTexture)].Sample(samplers[NonUniformResourceIndex(m.emissiveSampler)], i.uv).rgb;
-    float3 rgb = max(c.rgb + em, float3(0.0, 0.0, 0.0));
+    float4 c = albedoOf(m, i.uvs, i.color);
+    float3 rgb = max(c.rgb + _haniyaEmissive(m, i.uvs), float3(0.0, 0.0, 0.0));
     if ((pc.encode & 1u) != 0u)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, c.a);
@@ -406,12 +256,12 @@ float4 unlitMain(ShadowVertexOut i) : SV_Target {
 // Shadow casters write depth only; alpha-masked texels below the cutoff cast no shadow.
 [shader("fragment")]
 void shadowMain(ShadowVertexOut i) {
-    albedoOf(buffers[pc.materials].Load<MaterialData>(i.material * 128), i.uv, i.color);
+    albedoOf(buffers[pc.materials].Load<MaterialData>(i.material * 128), i.uvs, i.color);
 }
 
 [shader("fragment")]
 uint idMain(IdVertexOut i) : SV_Target {
-    albedoOf(buffers[pc.materials].Load<MaterialData>(i.material * 128), i.uv, i.color);
+    albedoOf(buffers[pc.materials].Load<MaterialData>(i.material * 128), i.uvs, i.color);
     return i.pick;
 }
 )";

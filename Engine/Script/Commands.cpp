@@ -2,6 +2,23 @@
 #include <cmath>
 
 namespace haniya::script {
+world::Pending spawnEntity(Instance& inst, std::string member, std::string location) {
+    auto& commands = inst.stepCtx->commands();
+    const auto token = commands.spawn();
+    inst.pendingSpawns.push_back(token);
+    ++inst.nextPendingToken;
+    if (inst.stepCtx->view().hasComponentName("core.Origin")) {
+        world::Origin origin;
+        origin.module = inst.activeModule;
+        origin.system = inst.activeSystem;
+        origin.location = std::move(location);
+        origin.tick = inst.stepCtx->tick();
+        origin.member = std::move(member);
+        commands.add<world::Origin>(token, std::move(origin));
+    }
+    return token;
+}
+
 namespace {
 
 JSValue jsSpawn(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -35,19 +52,8 @@ JSValue jsSpawn(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         }
         JS_FreeValue(ctx, m);
     }
-    auto token = inst->stepCtx->commands().spawn();
-    inst->pendingSpawns.push_back(token);
-    const std::int64_t tokenId = inst->nextPendingToken++;
-    if (inst->stepCtx->view().hasComponentName("core.Origin")) {
-        world::Origin origin;
-        origin.module = inst->activeModule;
-        origin.system = inst->activeSystem;
-        origin.location = callerLocation(ctx);
-        origin.tick = inst->stepCtx->tick();
-        origin.member = std::move(member);
-        inst->stepCtx->commands().add<world::Origin>(token, std::move(origin));
-    }
-    return packPending(ctx, tokenId);
+    (void)spawnEntity(*inst, std::move(member), callerLocation(ctx));
+    return packPending(ctx, inst->nextPendingToken - 1);
 }
 
 JSValue jsDestroy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {

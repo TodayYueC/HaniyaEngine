@@ -43,6 +43,7 @@ Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext
                 case FieldKind::Bool: mutated = sf.u8 != sf.origU8; break;
                 case FieldKind::Entity: mutated = sf.u64 != sf.origU64; break;
                 case FieldKind::String: {
+                    if (JS_IsUndefined(sf.jsArray)) break;  // Native systems do not get string columns.
                     std::int64_t len = 0;
                     JS_GetLength(ctx, sf.jsArray, &len);
                     mutated = static_cast<std::size_t>(len) != n;
@@ -78,6 +79,7 @@ Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext
                             return Error{ErrorCode::StaleHandle, fpath, "invalid entity handle (generation 0)"};
                     break;
                 case FieldKind::String:
+                    if (JS_IsUndefined(sf.jsArray)) break;
                     for (std::size_t i = 0; i < n; ++i) {
                         JSValue v = JS_GetPropertyUint32(ctx, sf.jsArray, static_cast<std::uint32_t>(i));
                         if (!JS_IsString(v)) {

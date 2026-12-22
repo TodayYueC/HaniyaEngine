@@ -37,7 +37,7 @@ endif()
 # The JavaScript half of @haniya/engine becomes byte arrays, so players need no extra files.
 set(script_library "")
 set(script_library_list "")
-foreach(name Vector Spatial Random Canvas Geometry)
+foreach(name Vector Spatial Random Canvas Geometry Asset)
   set(source "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/Lib/${name}.js")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
   file(READ "${source}" bytes HEX)
@@ -82,6 +82,8 @@ add_library(haniya_script STATIC
   Engine/Script/ResourceBuffers.cpp
   Engine/Script/RenderTexture.cpp
   Engine/Script/Content.cpp
+  Engine/Script/ModelApi.cpp
+  Engine/Script/NativeColumns.cpp
   Engine/Script/OperatorParams.cpp
   Engine/Script/Library.cpp
   Engine/Script/LibraryDts.cpp

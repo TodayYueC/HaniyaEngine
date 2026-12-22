@@ -167,6 +167,7 @@ Result<MeshData> torus(double radius, double tube, std::uint32_t segments, std::
 Status computeTangents(MeshData& mesh) {
     if (!mesh.layout.empty()) return invalid("mesh.layout", "tangents need plain positions, normals and uvs");
     if (auto error = render::validate(mesh)) return error;
+    if (mesh.topology != render::Topology::Triangles) return invalid("mesh.topology", "only triangles have tangents");
     if (mesh.uvs.empty()) return invalid("mesh.uvs", "tangents follow the texture coordinates, so uvs are needed");
     if (mesh.normals.empty())
         if (auto error = render::computeNormals(mesh)) return error;
@@ -203,12 +204,14 @@ Status computeTangents(MeshData& mesh) {
 
 Result<MeshData> merge(std::span<const MeshData> parts, bool separateSlots) {
     if (parts.empty()) return invalid("meshes", "expected at least one mesh");
-    bool uvs = false, colors = false, tangents = false, ranges = separateSlots;
+    bool uvs = false, uvs1 = false, colors = false, tangents = false, ranges = separateSlots;
     std::uint64_t vertices = 0, indices = 0;
     for (const auto& part : parts) {
         if (!part.layout.empty()) return invalid("meshes", "meshes with a custom layout cannot be merged");
         if (auto error = render::validate(part)) return *error;
+        if (part.topology != parts[0].topology) return invalid("meshes", "triangles, lines and points cannot share one mesh");
         uvs |= !part.uvs.empty();
+        uvs1 |= !part.uvs1.empty();
         colors |= !part.colors.empty();
         tangents |= !part.tangents.empty();
         ranges |= !part.submeshes.empty();
@@ -218,6 +221,7 @@ Result<MeshData> merge(std::span<const MeshData> parts, bool separateSlots) {
     if (std::max(vertices, indices) > UINT32_MAX)
         return Error{ErrorCode::OutOfRange, "meshes", "the merged mesh exceeds 32-bit indexing"};
     MeshData out;
+    out.topology = parts[0].topology;
     out.positions.reserve(vertices);
     out.normals.reserve(vertices);
     out.indices.reserve(indices);
@@ -241,9 +245,11 @@ Result<MeshData> merge(std::span<const MeshData> parts, bool separateSlots) {
         out.positions.insert(out.positions.end(), part->positions.begin(), part->positions.end());
         out.normals.insert(out.normals.end(), part->normals.begin(), part->normals.end());
         out.uvs.insert(out.uvs.end(), part->uvs.begin(), part->uvs.end());
+        out.uvs1.insert(out.uvs1.end(), part->uvs1.begin(), part->uvs1.end());
         out.colors.insert(out.colors.end(), part->colors.begin(), part->colors.end());
         out.tangents.insert(out.tangents.end(), part->tangents.begin(), part->tangents.end());
         if (uvs) out.uvs.resize(count);
+        if (uvs1) out.uvs1.resize(count);
         if (colors) out.colors.resize(count);  // White.
         for (auto index : part->indices) out.indices.push_back(vertex + index);
         if (!ranges) continue;
@@ -261,6 +267,7 @@ Result<MeshData> merge(std::span<const MeshData> parts, bool separateSlots) {
 Result<std::optional<RayHit>> raycast(const MeshData& mesh, Vec3 origin, Vec3 direction, float maxDistance, bool backFaces) {
     const double length = std::sqrt(double(direction.x) * direction.x + double(direction.y) * direction.y + double(direction.z) * direction.z);
     if (!(length > 0) || !std::isfinite(length) || !base::finite(origin)) return invalid("ray", "expected a finite origin and a direction that is not zero");
+    if (mesh.topology != render::Topology::Triangles) return invalid("mesh.topology", "rays only hit triangles");
     if (!(maxDistance > 0)) return invalid("maxDistance", "expected a positive distance");
     using D = std::array<double, 3>;
     const D o{origin.x, origin.y, origin.z}, d{direction.x / length, direction.y / length, direction.z / length};

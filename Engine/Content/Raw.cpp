@@ -31,7 +31,7 @@ template<class T> Status attribute(const Request& r, const char* name, std::size
     if (flat.size() != count * width)
         return invalid(name, "expected " + std::to_string(width) + " numbers per vertex");
     out.resize(count);
-    std::memcpy(out.data(), flat.data(), flat.size() * sizeof(float));
+    std::memcpy(static_cast<void*>(out.data()), flat.data(), flat.size() * sizeof(float));
     return {};
 }
 
@@ -42,15 +42,18 @@ Result<Value> rawMesh(const Request& r) {
     if (!numbers || numbers % 3 != 0) return invalid("positions", "expected x, y, z for every vertex");
     const auto count = numbers / 3;
     for (auto& error : {attribute(r, "positions", count, m.positions), attribute(r, "normals", count, m.normals),
-                        attribute(r, "uvs", count, m.uvs), attribute(r, "colors", count, m.colors),
+                        attribute(r, "uvs", count, m.uvs), attribute(r, "uvs1", count, m.uvs1), attribute(r, "colors", count, m.colors),
                         attribute(r, "tangents", count, m.tangents)})
         if (error) return *error;
+    m.topology = r.option("topology") == "lines" ? render::Topology::Lines : r.option("topology") == "points" ? render::Topology::Points : render::Topology::Triangles;
+    const auto per = render::indicesPer(m.topology);
     const auto plain = r.array("indices");
     for (std::size_t i = 0; i < plain.size(); ++i)
         if (plain[i] < 0 || plain[i] >= double(count) || plain[i] != std::floor(plain[i]))
             return Error{ErrorCode::OutOfRange, "indices[" + std::to_string(i) + "]", "index out of range"};
     m.indices = values<std::uint32_t>(r, "indices");
-    if (m.indices.empty() || m.indices.size() % 3 != 0) return invalid("indices", "expected three indices per triangle");
+    if (m.indices.empty() || m.indices.size() % per != 0)
+        return invalid("indices", "expected " + std::to_string(per) + (per == 1 ? " index per point" : per == 2 ? " indices per line" : " indices per triangle"));
     for (std::size_t i = 0; i < m.indices.size(); ++i)
         if (m.indices[i] >= count)
             return Error{ErrorCode::OutOfRange, "indices[" + std::to_string(i) + "]", "index out of range"};
@@ -58,8 +61,8 @@ Result<Value> rawMesh(const Request& r) {
     std::uint32_t maxSlot = 0;
     if (!submeshes.empty()) {
         if (submeshes.size() % 3 != 0) return invalid("submeshes", "expected triples of first, count, slot");
-        // Slots get a placeholder material each; more slots than triangles can never be drawn.
-        const double slotLimit = double(std::max<std::size_t>(8, m.indices.size() / 3));
+        // Slots get a placeholder material each; more slots than primitives can never be drawn.
+        const double slotLimit = double(std::max<std::size_t>(8, m.indices.size() / per));
         for (std::size_t i = 0; i < submeshes.size(); i += 3) {
             const double f = submeshes[i], c = submeshes[i+1], s = submeshes[i+2];
             if (f < 0 || c <= 0 || s < 0 || s >= slotLimit ||
@@ -111,7 +114,11 @@ Result<Value> rawImage(const Request& r) {
     t.height = std::uint32_t(h);
     t.format = format.format;
     t.filter = r.option("filter") == "nearest" ? render::Filter::Nearest : render::Filter::Linear;
-    t.wrap = r.option("wrap") == "clamp" ? render::Wrap::Clamp : render::Wrap::Repeat;
+    const auto wrap = [](std::string_view s) {
+        return s == "clamp" ? render::Wrap::Clamp : s == "mirror" ? render::Wrap::Mirror : render::Wrap::Repeat;
+    };
+    t.wrap = wrap(r.option("wrap"));
+    if (!r.option("wrapV").empty() && r.option("wrapV") != r.option("wrap")) t.wrapV = wrap(r.option("wrapV"));
     t.srgb = image.usage == Usage::Color && render::supportsSrgb(t);
     const double expected = w * h * format.channels * (format.depth / 8);
     if (const auto* bytes = r.blob("pixels")) {
@@ -149,11 +156,13 @@ void addRawOperators(Registry& registry) {
     {
         Operator op{1, {}, 0, rawMesh};
         op.outputKind = "model"; op.category = "raw";
-        op.arrayDefaults = {{"positions",{}},{"indices",{}},{"normals",{}},{"uvs",{}},{"colors",{}},{"tangents",{}},{"submeshes",{}}};
+        op.arrayDefaults = {{"positions",{}},{"indices",{}},{"normals",{}},{"uvs",{}},{"uvs1",{}},{"colors",{}},{"tangents",{}},{"submeshes",{}}};
         for (const auto& [name, unused] : op.arrayDefaults) {
             (void)unused;
             op.blobs[name] = name == "indices" || name == "submeshes" ? Element::Uint32 : Element::Float32;
         }
+        op.stringDefaults = {{"topology","triangles"}};
+        op.paramMeta["topology"] = {"What the indices describe", {}, {}, false, false, {"triangles","lines","points"}};
         op.summary = "Build a model directly from vertex and index arrays, such as the result of geometry.*.";
         op.example = "api.gen.mesh{positions={0,0,0, 1,0,0, 0,1,0}, indices={0,1,2}}";
         add("mesh", std::move(op));
@@ -161,12 +170,13 @@ void addRawOperators(Registry& registry) {
     {
         Operator op{1, {{"width",1},{"height",1},{"srgb",1}}, 0, rawImage};
         op.outputKind = "image"; op.category = "raw";
-        op.stringDefaults = {{"usage","color"},{"format","rgba8"},{"filter","linear"},{"wrap","repeat"}};
+        op.stringDefaults = {{"usage","color"},{"format","rgba8"},{"filter","linear"},{"wrap","repeat"},{"wrapV",""}};
         op.paramMeta["usage"] = {"What the channels mean", {}, {}, false, false, {"color","data","normal"}};
         op.paramMeta["format"] = {"Channel layout of pixels", {}, {}, false, false, {}};
         for (const auto& f : formats) op.paramMeta["format"].choices.emplace_back(f.name);
         op.paramMeta["filter"].choices = {"linear","nearest"};
-        op.paramMeta["wrap"].choices = {"repeat","clamp"};
+        op.paramMeta["wrap"].choices = {"repeat","clamp","mirror"};
+        op.paramMeta["wrapV"] = {"Vertical addressing, when it differs from wrap", {}, {}, false, false, {"","repeat","clamp","mirror"}};
         op.paramMeta["srgb"] = {"False for linear data, like usage data", {}, {}, false, true, {}};
         op.arrayDefaults = {{"pixels",{}}};
         op.blobs["pixels"] = Element::Bytes;

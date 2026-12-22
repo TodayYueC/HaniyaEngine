@@ -35,7 +35,7 @@ template<class T> struct Column {
      [](T& c, const Field& f, std::size_t i) { c.member = std::uint32_t(f.i32[i]); }, true}
 #define HANIYA_FLOATS(T, name, member, kind, count) \
     {name, kind, [](const T& c, Field& f, std::size_t i) { std::memcpy(&f.f32[i * count], &c.member, count * sizeof(float)); }, \
-     [](T& c, const Field& f, std::size_t i) { std::memcpy(&c.member, &f.f32[i * count], count * sizeof(float)); }}
+     [](T& c, const Field& f, std::size_t i) { std::memcpy(static_cast<void*>(&c.member), &f.f32[i * count], count * sizeof(float)); }}
 
 const std::vector<Column<render::MeshInstance>>& columnsOf(const render::MeshInstance*) {
     using T = render::MeshInstance;

@@ -21,17 +21,40 @@ bool parseCullMode(std::string_view s, render::CullMode& out) noexcept {
 
 namespace {
 
-Status parseOptionalTex(JSContext* ctx, JSValueConst obj, const char* key, render::TextureHandle& dst,
-                        std::string_view path) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
-    if (JS_IsUndefined(v) || JS_IsNull(v)) {
-        JS_FreeValue(ctx, v);
-        return {};
+// A texture handle, or { texture, uv, offset, scale, rotation } to say where it reads.
+Status parseTextureSlot(JSContext* ctx, JSValueConst v, render::MaterialTexture which, render::MaterialData& mat, const std::string& path) {
+    JSValue inner = JS_UNDEFINED;
+    render::TextureUv uv;
+    if (JS_IsObject(v)) {
+        auto e = jsOptUint32(ctx, v, "uv", uv.set, path + ".uv");
+        float offset[2]{0, 0}, scale[2]{1, 1};
+        if (!e) e = jsOptFloatArray(ctx, v, "offset", offset, 2, path + ".offset");
+        if (!e) e = jsOptFloatArray(ctx, v, "scale", scale, 2, path + ".scale");
+        if (!e) e = jsOptFloat(ctx, v, "rotation", uv.rotation, path + ".rotation");
+        if (e) return e;
+        uv.offset = {offset[0], offset[1]};
+        uv.scale = {scale[0], scale[1]};
+        inner = JS_GetPropertyStr(ctx, v, "texture");
     }
-    auto h = unpackHandle<render::TextureTag>(ctx, v, path);
-    JS_FreeValue(ctx, v);
+    auto h = unpackHandle<render::TextureTag>(ctx, JS_IsObject(v) ? inner : v, path);
+    JS_FreeValue(ctx, inner);
     if (auto* err = std::get_if<Error>(&h)) return *err;
-    dst = std::get<render::TextureHandle>(h);
+    mat.texture(which) = std::get<render::TextureHandle>(h);
+    if (uv != render::TextureUv{}) mat.uv[which] = uv;
+    return {};
+}
+
+Status parseTextureSlots(JSContext* ctx, JSValueConst obj, render::MaterialData& mat) {
+    static constexpr const char* names[render::materialTextureCount] = {
+        "baseTexture", "normalTexture", "metallicRoughnessTexture", "occlusionTexture", "emissiveTexture",
+        "specularTexture", "specularColorTexture", "clearcoatTexture", "clearcoatRoughnessTexture", "clearcoatNormalTexture"};
+    for (std::size_t i = 0; i < render::materialTextureCount; ++i) {
+        JSValue v = JS_GetPropertyStr(ctx, obj, names[i]);
+        auto e = JS_IsUndefined(v) || JS_IsNull(v) ? Status{}
+               : parseTextureSlot(ctx, v, render::MaterialTexture(i), mat, std::string("material.") + names[i]);
+        JS_FreeValue(ctx, v);
+        if (e) return e;
+    }
     return {};
 }
 
@@ -41,19 +64,23 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
     float bc[4]{mat.baseColor.r, mat.baseColor.g, mat.baseColor.b, mat.baseColor.a};
     if (auto e = jsOptFloatArray(ctx, obj, "baseColor", bc, 4, "material.baseColor")) return e;
     mat.baseColor = {bc[0], bc[1], bc[2], bc[3]};
-    if (auto e = parseOptionalTex(ctx, obj, "baseTexture", mat.baseTexture, "material.baseTexture")) return e;
-    if (auto e = parseOptionalTex(ctx, obj, "normalTexture", mat.normalTexture, "material.normalTexture")) return e;
+    if (auto e = parseTextureSlots(ctx, obj, mat)) return e;
     if (auto e = jsOptFloat(ctx, obj, "normalScale", mat.normalScale, "material.normalScale")) return e;
-    if (auto e = parseOptionalTex(ctx, obj, "metallicRoughnessTexture", mat.metallicRoughnessTexture,
-                                  "material.metallicRoughnessTexture")) return e;
-    if (auto e = parseOptionalTex(ctx, obj, "occlusionTexture", mat.occlusionTexture, "material.occlusionTexture")) return e;
     if (auto e = jsOptFloat(ctx, obj, "occlusionStrength", mat.occlusionStrength, "material.occlusionStrength")) return e;
-    if (auto e = parseOptionalTex(ctx, obj, "emissiveTexture", mat.emissiveTexture, "material.emissiveTexture")) return e;
     float em[3]{mat.emissive.x, mat.emissive.y, mat.emissive.z};
     if (auto e = jsOptFloatArray(ctx, obj, "emissive", em, 3, "material.emissive")) return e;
     mat.emissive = {em[0], em[1], em[2]};
     if (auto e = jsOptFloat(ctx, obj, "metallic", mat.metallic, "material.metallic")) return e;
     if (auto e = jsOptFloat(ctx, obj, "roughness", mat.roughness, "material.roughness")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "ior", mat.ior, "material.ior")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "specular", mat.specular, "material.specular")) return e;
+    float sc[3]{1, 1, 1};
+    if (auto e = jsOptFloatArray(ctx, obj, "specularColor", sc, 3, "material.specularColor")) return e;
+    mat.specularColor = {sc[0], sc[1], sc[2]};
+    if (auto e = jsOptFloat(ctx, obj, "clearcoat", mat.clearcoat, "material.clearcoat")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "clearcoatRoughness", mat.clearcoatRoughness, "material.clearcoatRoughness")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "clearcoatNormalScale", mat.clearcoatNormalScale, "material.clearcoatNormalScale")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "pointSize", mat.pointSize, "material.pointSize")) return e;
     if (auto e = jsOptFloat(ctx, obj, "cutoff", mat.cutoff, "material.cutoff")) return e;
     if (auto e = jsOptBool(ctx, obj, "unlit", mat.unlit, "material.unlit")) return e;
     if (auto e = jsOptBool(ctx, obj, "doubleSided", mat.doubleSided, "material.doubleSided")) return e;
@@ -151,20 +178,15 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
                     JS_FreeValue(ctx, tv);
                     if (auto* err = std::get_if<Error>(&h)) return *err;
                     tb.texture = std::get<render::TextureHandle>(h);
-                    std::string fStr, wStr;
-                    bool hasF = false, hasW = false;
+                    std::string fStr;
+                    bool hasF = false;
                     if (auto fe = jsOptString(ctx, v, "filter", fStr, p + ".filter", &hasF)) return fe;
                     if (hasF) {
                         if (fStr == "linear") tb.filter = render::Filter::Linear;
                         else if (fStr == "nearest") tb.filter = render::Filter::Nearest;
                         else return Error{ErrorCode::InvalidValue, p + ".filter", "expected 'linear' or 'nearest'"};
                     }
-                    if (auto we = jsOptString(ctx, v, "wrap", wStr, p + ".wrap", &hasW)) return we;
-                    if (hasW) {
-                        if (wStr == "repeat") tb.wrap = render::Wrap::Repeat;
-                        else if (wStr == "clamp") tb.wrap = render::Wrap::Clamp;
-                        else return Error{ErrorCode::InvalidValue, p + ".wrap", "expected 'repeat' or 'clamp'"};
-                    }
+                    if (auto we = jsOptWrap(ctx, v, tb.wrap, tb.wrapV, p + ".wrap")) return we;
                 } else {
                     return Error{ErrorCode::InvalidValue, p, "expected TextureHandle bigint or { texture, filter?, wrap? }"};
                 }

@@ -1,7 +1,9 @@
 #ifndef HANIYA_EXT_ABI_H
 #define HANIYA_EXT_ABI_H
-/* Versioned pure C11 ABI for HaniyaEngine project-level native extensions (M1-D).
-   Zero C++ STL or engine internal types cross this boundary. */
+/* Versioned pure C11 ABI for HaniyaEngine project-level native extensions.
+   No C++ or engine types cross this boundary. Memory belongs to the side that made it: the engine
+   copies what an extension hands over before the call returns, and what the engine hands over is
+   valid until the callback that received it returns. Set struct_size to sizeof of the struct. */
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,7 +19,7 @@
 extern "C" {
 #endif
 
-#define HANIYA_EXT_ABI_VERSION 1u
+#define HANIYA_EXT_ABI_VERSION 2u
 
 typedef enum HaniyaExtStatus {
     HANIYA_EXT_OK = 0,
@@ -85,7 +87,9 @@ typedef struct HaniyaValue {
     } as;
 } HaniyaValue;
 
-/* 1. TS batch native function: exposed as ext.<name> in "@haniya/engine". */
+/* 1. TS batch native function: exposed as ext.<name> in "@haniya/engine".
+   To return a TypedArray, set out to a HANIYA_ARG_BUFFER whose memory stays valid until the function
+   is called again, for example a vector in the extension's state. The engine copies it at once. */
 typedef int32_t (*HaniyaTsNativeFn)(
     void* user, const HaniyaValue* args, uint32_t argc, HaniyaValue* out, HaniyaExtError* err);
 
@@ -97,15 +101,114 @@ typedef struct HaniyaTsFnDesc {
     void* user;
 } HaniyaTsFnDesc;
 
-/* 2. Content graph native operator: exposed as gen.<name> in "@haniya/engine". */
+/* 2. Content: what operators and importers produce. Every function returns a HaniyaExtStatus; the
+   first failure also fails the operator or importer. Indices count from 0 in the order of the calls. */
+typedef enum HaniyaContentKind {
+    HANIYA_CONTENT_MODEL = 0,
+    HANIYA_CONTENT_IMAGE = 1,
+    HANIYA_CONTENT_SOUND = 2
+} HaniyaContentKind;
+
+typedef enum HaniyaPixelFormat {
+    HANIYA_PIXEL_RGBA8 = 0,
+    HANIYA_PIXEL_RGBA16F = 1,
+    HANIYA_PIXEL_RGBA32F = 2
+} HaniyaPixelFormat;
+
+typedef enum HaniyaImageUsage {
+    HANIYA_IMAGE_COLOR = 0,     /* sRGB for RGBA8, linear for the float formats. */
+    HANIYA_IMAGE_DATA = 1,
+    HANIYA_IMAGE_NORMAL = 2
+} HaniyaImageUsage;
+
+typedef enum HaniyaTopology {
+    HANIYA_TRIANGLES = 0,
+    HANIYA_LINES = 1,
+    HANIYA_POINTS = 2
+} HaniyaTopology;
+
+typedef struct HaniyaImageDesc {
+    uint32_t struct_size;
+    const char* name;           /* Optional. */
+    uint32_t width, height;
+    uint32_t format;            /* HaniyaPixelFormat */
+    uint32_t usage;             /* HaniyaImageUsage */
+    const void* pixels;         /* Rows from the top, without gaps. */
+} HaniyaImageDesc;
+
+typedef struct HaniyaMaterialDesc {
+    uint32_t struct_size;
+    const char* name;           /* Optional. */
+    float base_color[4];
+    float metallic, roughness;
+    float emissive[3];
+    uint32_t alpha;             /* 0 opaque, 1 mask, 2 blend */
+    float cutoff;
+    uint32_t double_sided, unlit;
+    /* Image indices, or -1. */
+    int32_t base_color_image, normal_image, metallic_roughness_image, occlusion_image, emissive_image;
+} HaniyaMaterialDesc;
+
+typedef struct HaniyaNodeDesc {
+    uint32_t struct_size;
+    const char* name;           /* Optional. */
+    int32_t parent;             /* An earlier node, or -1. */
+    float matrix[16];           /* Column-major, relative to the parent. */
+} HaniyaNodeDesc;
+
+typedef struct HaniyaMeshDesc {
+    uint32_t struct_size;
+    const char* name;           /* Optional. */
+    uint32_t topology;          /* HaniyaTopology */
+    uint32_t vertex_count, index_count;
+    const uint32_t* indices;
+    const float* positions;     /* xyz. The others may be NULL. */
+    const float* normals;       /* xyz; computed for triangles when NULL. */
+    const float* tangents;      /* xyzw */
+    const float* uvs;           /* xy */
+    const float* uvs1;          /* xy, the second set */
+    const float* colors;        /* rgba, linear */
+    int32_t material;           /* A material index, or -1 for a plain one. */
+    int32_t node;               /* The node that shows it, or -1 for one of its own. */
+} HaniyaMeshDesc;
+
+typedef struct HaniyaSoundDesc {
+    uint32_t struct_size;
+    uint32_t sample_rate, channels;
+    uint64_t frames;
+    const float* samples;       /* Interleaved; full scale is 1. */
+} HaniyaSoundDesc;
+
+typedef struct HaniyaContentOutput {
+    uint32_t struct_size;
+    void* ctx;
+    /* out_index may be NULL. */
+    int32_t (*image)(void* ctx, const HaniyaImageDesc* desc, uint32_t* out_index);
+    /* An image file in memory, in any format the engine or an extension reads. */
+    int32_t (*encoded_image)(void* ctx, const char* name, const void* bytes, size_t size, uint32_t usage, uint32_t* out_index);
+    int32_t (*material)(void* ctx, const HaniyaMaterialDesc* desc, uint32_t* out_index);
+    int32_t (*node)(void* ctx, const HaniyaNodeDesc* desc, uint32_t* out_index);
+    int32_t (*mesh)(void* ctx, const HaniyaMeshDesc* desc);
+    int32_t (*sound)(void* ctx, const HaniyaSoundDesc* desc);
+    /* Something that was left out or reduced, and where. Strict imports fail on it. */
+    int32_t (*loss)(void* ctx, const char* where, const char* what);
+} HaniyaContentOutput;
+
+/* 2a. Content graph operator: exposed as gen.<name>, and as geometry.<name> when it makes a model. */
 typedef struct HaniyaOpParamDesc {
     const char* name;
     double default_value;
 } HaniyaOpParamDesc;
 
+typedef struct HaniyaOpOptionDesc {
+    const char* name;
+    const char* default_value;
+    const char* const* choices; /* Optional: the accepted values, ending with NULL. */
+} HaniyaOpOptionDesc;
+
 typedef struct HaniyaOpRequest {
     uint32_t struct_size;
-    const HaniyaOpParamDesc* params;
+    const HaniyaOpParamDesc* params;    /* default_value holds the value to use. */
     uint32_t param_count;
     const char* const* option_names;
     const char* const* option_values;
@@ -116,28 +219,72 @@ typedef struct HaniyaOpRequest {
     uint32_t reserved;
 } HaniyaOpRequest;
 
-typedef struct HaniyaMeshOutput {
-    int32_t (*emit_mesh)(
-        void* out_ctx,
-        const float* positions_xyz, uint32_t vertex_count,
-        const float* normals_xyz,   /* Optional (NULL allowed). */
-        const float* uvs_xy,        /* Optional (NULL allowed). */
-        const uint32_t* indices, uint32_t index_count);
-    void* out_ctx;
-} HaniyaMeshOutput;
-
-typedef int32_t (*HaniyaOperatorEvalMeshFn)(
-    void* user, const HaniyaOpRequest* req, const HaniyaMeshOutput* out, HaniyaExtError* err);
+typedef int32_t (*HaniyaOperatorFn)(
+    void* user, const HaniyaOpRequest* req, const HaniyaContentOutput* out, HaniyaExtError* err);
 
 typedef struct HaniyaOperatorDesc {
     uint32_t struct_size;
     const char* name;
-    uint32_t version;
-    const HaniyaOpParamDesc* defaults;
-    uint32_t default_count;
-    HaniyaOperatorEvalMeshFn evaluate_mesh;
+    const char* summary;        /* Optional, for the declarations and describe. */
+    uint32_t version;           /* Change it when the same input gives another result. */
+    uint32_t output;            /* HaniyaContentKind */
+    const HaniyaOpParamDesc* params;
+    uint32_t param_count;
+    const HaniyaOpOptionDesc* options;
+    uint32_t option_count;
+    HaniyaOperatorFn evaluate;
     void* user;
 } HaniyaOperatorDesc;
+
+/* 2b. Importer: asset.texture, asset.model and asset.sound read its format like the built-in ones. */
+typedef struct HaniyaImportRequest {
+    uint32_t struct_size;
+    const char* path;           /* Of the file, relative to the project. */
+    const void* bytes;
+    size_t size;
+    uint32_t usage;             /* HaniyaImageUsage the project asked for; images only. */
+    uint32_t reserved;
+    /* A file that list_files named, relative to this one. */
+    int32_t (*read_file)(void* ctx, const char* path, HaniyaBufferView* out, HaniyaExtError* err);
+    void* ctx;
+} HaniyaImportRequest;
+
+typedef struct HaniyaImporterDesc {
+    uint32_t struct_size;
+    const char* name;
+    uint32_t version;
+    uint32_t kind;              /* HaniyaContentKind */
+    const char* const* extensions;  /* Lower case with the dot, ending with NULL. */
+    /* Whether the content is in this format whatever the file is called; nonzero for yes. Optional. */
+    int32_t (*matches)(void* user, const void* bytes, size_t size);
+    /* Names every other file this one needs, so that a change to it is noticed. Optional. */
+    int32_t (*list_files)(void* user, const void* bytes, size_t size,
+                          void (*add)(void* ctx, const char* path), void* ctx, HaniyaExtError* err);
+    int32_t (*import)(void* user, const HaniyaImportRequest* req, const HaniyaContentOutput* out, HaniyaExtError* err);
+    void* user;
+} HaniyaImporterDesc;
+
+/* 2c. GPU operator: a Slang program that ships with the extension, exposed as gpu.<name>. It has the
+   fields of a TS ShaderDesc: pass it to ctx.compileShader and use its name in passes, renderTexture
+   and materials. */
+typedef struct HaniyaGpuUniformDesc {
+    const char* name;
+    const char* type;           /* As in TS: "float", "vec3", "mat4", ... */
+} HaniyaGpuUniformDesc;
+
+typedef struct HaniyaGpuOperatorDesc {
+    uint32_t struct_size;
+    const char* name;
+    const char* code;           /* Slang */
+    const char* mode;           /* "compute", "pass", "hooks" or "raw" */
+    const HaniyaGpuUniformDesc* uniforms;
+    uint32_t uniform_count;
+    /* Names, each list ending with NULL; a NULL list is empty. */
+    const char* const* textures;
+    const char* const* buffers;
+    const char* const* storage_textures;
+    const char* const* hooks;
+} HaniyaGpuOperatorDesc;
 
 /* 3. ECS native system. */
 typedef enum HaniyaPhase {
@@ -148,15 +295,33 @@ typedef enum HaniyaPhase {
     HANIYA_PHASE_PUBLISH = 4
 } HaniyaPhase;
 
+/* Entities that have all components of a query. Columns have one element per entity (vectors have
+   2 to 4 numbers) in the order of `entities`, and hold copies: changes to components in the system's
+   writes are checked and stored when the callback returns. */
+typedef struct HaniyaBatch {
+    uint32_t struct_size;
+    uint32_t count;
+    const uint64_t* entities;
+    int32_t (*column)(void* ctx, const char* component, const char* field, HaniyaMutBufferView* out, HaniyaExtError* err);
+    void* ctx;
+} HaniyaBatch;
+
+typedef int32_t (*HaniyaBatchFn)(void* user, const HaniyaBatch* batch, HaniyaExtError* err);
+
 typedef struct HaniyaSystemCtx {
     uint32_t struct_size;
     uint64_t tick;
     float dt;
     uint32_t entity_count;
     int32_t (*set_metric)(void* ctx, const char* name, double value);
+    /* The whole column of a component made with defineComponent, without a copy, in storage order. */
     int32_t (*query_column)(
         void* ctx, const char* component, const char* field, uint32_t write,
         HaniyaMutBufferView* out_col, HaniyaExtError* err);
+    /* Like ctx.query in TS: several components at once, built-in ones such as "core.Transform" included. */
+    int32_t (*query)(
+        void* ctx, const char* const* components, uint32_t component_count,
+        HaniyaBatchFn run, void* user, HaniyaExtError* err);
     void* ctx;
 } HaniyaSystemCtx;
 
@@ -184,18 +349,26 @@ typedef struct HaniyaHostApi {
     int32_t (*register_ts_function)(void* host, const HaniyaTsFnDesc* desc, HaniyaExtError* err);
     int32_t (*register_operator)(void* host, const HaniyaOperatorDesc* desc, HaniyaExtError* err);
     int32_t (*register_system)(void* host, const HaniyaSystemDesc* desc, HaniyaExtError* err);
+    int32_t (*register_importer)(void* host, const HaniyaImporterDesc* desc, HaniyaExtError* err);
+    int32_t (*register_gpu_operator)(void* host, const HaniyaGpuOperatorDesc* desc, HaniyaExtError* err);
     void (*log)(void* host, int32_t level, const char* message);
     void* host_ctx;
 } HaniyaHostApi;
 
 typedef struct HaniyaExtensionDesc {
-    uint32_t abi_version;
     uint32_t struct_size;
     const char* name;
     const char* version;
     const char* license;
     void* state;            /* Opaque extension state passed back to unregister(state). */
 } HaniyaExtensionDesc;
+
+/* Required exported symbol: "haniya_extension_abi", returning HANIYA_EXT_ABI_VERSION. It is asked before
+   anything else is called, so an extension built for another engine is refused by name instead of
+   crashing. haniya/ext.hpp exports it; C sources write HANIYA_EXT_DECLARE_ABI once. */
+typedef uint32_t (*HaniyaExtensionAbiFn)(void);
+#define HANIYA_EXT_DECLARE_ABI \
+    HANIYA_EXT_EXPORT uint32_t haniya_extension_abi(void) { return HANIYA_EXT_ABI_VERSION; }
 
 /* Required exported symbol: "haniya_extension_register". Return HANIYA_EXT_OK (0) on success. */
 typedef int32_t (*HaniyaExtensionRegisterFn)(

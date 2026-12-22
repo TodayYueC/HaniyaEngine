@@ -47,25 +47,23 @@ void loadPool(const TypedPool& pool, const std::vector<EntityHandle>& entities, 
     }
 }
 
-// The script edits the staged column in place; the original stays aside when rows are compared later.
-JSValue wrapField(JSContext* ctx, StagedField& sf, bool keepOriginal, std::vector<JSValue>& buffers) {
-    const auto wrap = [&](auto& column, auto& original, JSTypedArrayEnum type) {
-        if (keepOriginal) original = column;
+// The script edits the staged column in place.
+JSValue wrapField(JSContext* ctx, StagedField& sf, std::vector<JSValue>& buffers) {
+    const auto wrap = [&](auto& column, JSTypedArrayEnum type) {
         return wrapTyped(ctx, column.data(), column.size() * sizeof(column[0]), type, buffers);
     };
     switch (sf.kind) {
     case FieldKind::F32: case FieldKind::Vec2: case FieldKind::Vec3: case FieldKind::Vec4:
-        return wrap(sf.f32, sf.origF32, JS_TYPED_ARRAY_FLOAT32);
-    case FieldKind::F64: return wrap(sf.f64, sf.origF64, JS_TYPED_ARRAY_FLOAT64);
-    case FieldKind::I32: return wrap(sf.i32, sf.origI32, sf.unsignedInts ? JS_TYPED_ARRAY_UINT32 : JS_TYPED_ARRAY_INT32);
-    case FieldKind::Bool: return wrap(sf.u8, sf.origU8, JS_TYPED_ARRAY_UINT8);
-    case FieldKind::Entity: return wrap(sf.u64, sf.origU64, JS_TYPED_ARRAY_BIG_UINT64);
+        return wrap(sf.f32, JS_TYPED_ARRAY_FLOAT32);
+    case FieldKind::F64: return wrap(sf.f64, JS_TYPED_ARRAY_FLOAT64);
+    case FieldKind::I32: return wrap(sf.i32, sf.unsignedInts ? JS_TYPED_ARRAY_UINT32 : JS_TYPED_ARRAY_INT32);
+    case FieldKind::Bool: return wrap(sf.u8, JS_TYPED_ARRAY_UINT8);
+    case FieldKind::Entity: return wrap(sf.u64, JS_TYPED_ARRAY_BIG_UINT64);
     case FieldKind::String: break;
     }
     JSValue arr = JS_NewArray(ctx);
     for (std::size_t i = 0; i < sf.str.size(); ++i)
         JS_SetPropertyUint32(ctx, arr, static_cast<std::uint32_t>(i), JS_NewStringLen(ctx, sf.str[i].data(), sf.str[i].size()));
-    sf.origStr = sf.str;
     sf.jsArray = JS_DupValue(ctx, arr);
     return arr;
 }
@@ -111,39 +109,19 @@ bool fieldChanged(const StagedField& f, std::size_t row) {
     return false;
 }
 
-JSValue jsQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx)
-        return throwError(ctx, Error{ErrorCode::Locked, "query", "query can only run inside a system step"});
-    if (argc < 2 || !JS_IsArray(argv[0]) || !JS_IsFunction(ctx, argv[1]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "query", "expected query(components[], callback)"});
-
-    auto& step = *inst->stepCtx;
+// Checks the declarations, finds the entities and copies their columns.
+Status stageQuery(world::StepContext& step, const std::vector<std::string>& names, std::vector<EntityHandle>& entities,
+                  std::vector<StagedComponent>& staged) {
     const auto& world = step.view();
-    std::int64_t compCount = 0;
-    JS_GetLength(ctx, argv[0], &compCount);
-    if (compCount <= 0)
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "query", "query requires at least one component"});
-
+    if (names.empty()) return Error{ErrorCode::InvalidValue, "query", "query requires at least one component"};
     std::vector<std::uint32_t> types;
     std::vector<char> writeFlags;
-    std::vector<StagedComponent> staged;
-    types.reserve(static_cast<std::size_t>(compCount));
-    writeFlags.reserve(static_cast<std::size_t>(compCount));
-    staged.reserve(static_cast<std::size_t>(compCount));
-
-    for (std::int64_t i = 0; i < compCount; ++i) {
-        JSValue elem = JS_GetPropertyUint32(ctx, argv[0], static_cast<std::uint32_t>(i));
-        const std::string name = jsCompName(ctx, elem);
-        JS_FreeValue(ctx, elem);
-        if (name.empty())
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "query", "invalid component reference"});
+    for (const auto& name : names) {
         const auto typeOpt = world.typeNamed(name);
-        if (!typeOpt)
-            return throwError(ctx, Error{ErrorCode::MissingComponent, name, "component not registered in world"});
+        if (!typeOpt) return Error{ErrorCode::MissingComponent, name, "component not registered in world"};
         const bool writable = step.declared(name, true);
         if (!writable && !step.declared(name, false))
-            return throwError(ctx, Error{ErrorCode::Undeclared, name, "component not declared in reads or writes"});
+            return Error{ErrorCode::Undeclared, name, "component not declared in reads or writes"};
         StagedComponent sc;
         sc.name = name;
         sc.type = *typeOpt;
@@ -154,15 +132,70 @@ JSValue jsQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
             sc.pool = dynamic_cast<TypedPool*>(basePool);
             if (!sc.pool) sc.core = makeCoreColumns(name);
             if (!sc.pool && !sc.core)
-                return throwError(ctx, Error{ErrorCode::Unsupported, name, "component is not queryable as typed columns"});
+                return Error{ErrorCode::Unsupported, name, "component is not queryable as typed columns"};
         }
         types.push_back(sc.type);
         writeFlags.push_back(writable ? 1 : 0);
         staged.push_back(std::move(sc));
     }
+    if (auto err = step.join(types, writeFlags, entities)) return err;
+    const std::size_t n = entities.size();
+    for (auto& sc : staged) {
+        if (!sc.isTransform) {
+            if (sc.core) sc.core->load(world, entities, sc.fields);
+            else loadPool(*sc.pool, entities, sc.fields);
+            continue;
+        }
+        auto& t = sc.transform;
+        t.pos.resize(n * 3);
+        t.rot.resize(n * 4);
+        t.scl.resize(n * 3);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto* from = world.find<world::Transform>(entities[i]);
+            std::memcpy(&t.pos[i * 3], &from->position, 3 * sizeof(float));
+            std::memcpy(&t.rot[i * 4], &from->rotation, 4 * sizeof(float));
+            std::memcpy(&t.scl[i * 3], &from->scale, 3 * sizeof(float));
+        }
+        t.origPos = t.pos;
+        t.origRot = t.rot;
+        t.origScl = t.scl;
+    }
+    return {};
+}
 
+void keepOriginals(StagedComponent& sc) {
+    if (sc.isTransform || (sc.writable && !sc.core)) return;  // The transform has them; plain pools are stored whole.
+    for (auto& f : sc.fields) {
+        f.origF32 = f.f32;
+        f.origF64 = f.f64;
+        f.origI32 = f.i32;
+        f.origU8 = f.u8;
+        f.origU64 = f.u64;
+        f.origStr = f.str;
+    }
+}
+
+JSValue jsQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    if (!inst || !inst->stepCtx)
+        return throwError(ctx, Error{ErrorCode::Locked, "query", "query can only run inside a system step"});
+    if (argc < 2 || !JS_IsArray(argv[0]) || !JS_IsFunction(ctx, argv[1]))
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "query", "expected query(components[], callback)"});
+
+    auto& step = *inst->stepCtx;
+    std::int64_t compCount = 0;
+    JS_GetLength(ctx, argv[0], &compCount);
+    std::vector<std::string> names;
+    for (std::int64_t i = 0; i < compCount; ++i) {
+        JSValue elem = JS_GetPropertyUint32(ctx, argv[0], static_cast<std::uint32_t>(i));
+        names.push_back(jsCompName(ctx, elem));
+        JS_FreeValue(ctx, elem);
+        if (names.back().empty())
+            return throwError(ctx, Error{ErrorCode::InvalidValue, "query", "invalid component reference"});
+    }
     std::vector<EntityHandle> entities;
-    if (auto err = step.join(types, writeFlags, entities)) return throwError(ctx, *err);
+    std::vector<StagedComponent> staged;
+    if (auto err = stageQuery(step, names, entities, staged)) return throwError(ctx, *err);
     const std::size_t n = entities.size();
 
     std::vector<std::uint64_t> entityIds(n);
@@ -181,27 +214,13 @@ JSValue jsQuery(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     for (auto& sc : staged) {
         JSValue viewObj = JS_NewObject(ctx);
         if (sc.isTransform) {
-            sc.transform.pos.resize(n * 3);
-            sc.transform.rot.resize(n * 4);
-            sc.transform.scl.resize(n * 3);
-            for (std::size_t i = 0; i < n; ++i) {
-                const auto* t = world.find<world::Transform>(entities[i]);
-                sc.transform.pos[i * 3] = t->position.x; sc.transform.pos[i * 3 + 1] = t->position.y; sc.transform.pos[i * 3 + 2] = t->position.z;
-                sc.transform.rot[i * 4] = t->rotation.x; sc.transform.rot[i * 4 + 1] = t->rotation.y; sc.transform.rot[i * 4 + 2] = t->rotation.z; sc.transform.rot[i * 4 + 3] = t->rotation.w;
-                sc.transform.scl[i * 3] = t->scale.x; sc.transform.scl[i * 3 + 1] = t->scale.y; sc.transform.scl[i * 3 + 2] = t->scale.z;
-            }
-            sc.transform.origPos = sc.transform.pos;
-            sc.transform.origRot = sc.transform.rot;
-            sc.transform.origScl = sc.transform.scl;
             JS_SetPropertyStr(ctx, viewObj, "position", wrapTyped(ctx, sc.transform.pos.data(), sc.transform.pos.size() * sizeof(float), JS_TYPED_ARRAY_FLOAT32, detacher.buffers));
             JS_SetPropertyStr(ctx, viewObj, "rotation", wrapTyped(ctx, sc.transform.rot.data(), sc.transform.rot.size() * sizeof(float), JS_TYPED_ARRAY_FLOAT32, detacher.buffers));
             JS_SetPropertyStr(ctx, viewObj, "scale", wrapTyped(ctx, sc.transform.scl.data(), sc.transform.scl.size() * sizeof(float), JS_TYPED_ARRAY_FLOAT32, detacher.buffers));
         } else {
-            if (sc.core) sc.core->load(world, entities, sc.fields);
-            else loadPool(*sc.pool, entities, sc.fields);
-            // Built-in components compare rows afterwards, so they keep the originals when writable too.
+            keepOriginals(sc);
             for (auto& sf : sc.fields)
-                JS_SetPropertyStr(ctx, viewObj, sf.name.c_str(), wrapField(ctx, sf, !sc.writable || sc.core, detacher.buffers));
+                JS_SetPropertyStr(ctx, viewObj, sf.name.c_str(), wrapField(ctx, sf, detacher.buffers));
         }
         const std::string sn = shortName(sc.name);
         if (shortCounts[sn] == 1 && sn != sc.name)

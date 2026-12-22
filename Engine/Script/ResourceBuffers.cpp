@@ -33,10 +33,35 @@ bool parseFilter(std::string_view s, render::Filter& out) noexcept {
     return false;
 }
 
-bool parseWrap(std::string_view s, render::Wrap& out) noexcept {
-    if (s == "repeat") { out = render::Wrap::Repeat; return true; }
-    if (s == "clamp") { out = render::Wrap::Clamp; return true; }
-    return false;
+namespace {
+bool parseWrap(JSContext* ctx, JSValueConst v, std::optional<render::Wrap>& out) {
+    if (!JS_IsString(v)) return false;
+    const auto s = jsReadString(ctx, v);
+    if (s == "repeat") out = render::Wrap::Repeat;
+    else if (s == "clamp") out = render::Wrap::Clamp;
+    else if (s == "mirror") out = render::Wrap::Mirror;
+    else return false;
+    return true;
+}
+}  // namespace
+
+Status jsOptWrap(JSContext* ctx, JSValueConst obj, std::optional<render::Wrap>& wrap, std::optional<render::Wrap>& wrapV,
+                 const std::string& path) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, "wrap");
+    bool ok = JS_IsUndefined(v);
+    if (JS_IsArray(v)) {
+        std::int64_t len = 0;
+        JS_GetLength(ctx, v, &len);
+        JSValue x = JS_GetPropertyUint32(ctx, v, 0), y = JS_GetPropertyUint32(ctx, v, 1);
+        ok = len == 2 && parseWrap(ctx, x, wrap) && parseWrap(ctx, y, wrapV);
+        JS_FreeValue(ctx, x);
+        JS_FreeValue(ctx, y);
+    } else if (!ok) {
+        ok = parseWrap(ctx, v, wrap);
+    }
+    JS_FreeValue(ctx, v);
+    if (ok) return {};
+    return Error{ErrorCode::InvalidValue, path, "expected 'repeat', 'clamp', 'mirror' or a pair of them for [u, v]"};
 }
 
 namespace {
@@ -92,11 +117,10 @@ Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& t
     if (hasFilter && !parseFilter(filter, tex.filter))
         return Error{ErrorCode::InvalidValue, "texture.filter", "expected 'linear' or 'nearest'"};
 
-    std::string wrap;
-    bool hasWrap = false;
-    if (auto e = jsOptString(ctx, obj, "wrap", wrap, "texture.wrap", &hasWrap)) return e;
-    if (hasWrap && !parseWrap(wrap, tex.wrap))
-        return Error{ErrorCode::InvalidValue, "texture.wrap", "expected 'repeat' or 'clamp'"};
+    std::optional<render::Wrap> wrap;
+    if (auto e = jsOptWrap(ctx, obj, wrap, tex.wrapV, "texture.wrap")) return e;
+    if (wrap) tex.wrap = *wrap;
+    if (auto e = jsOptional<bool>(ctx, obj, "mipmaps", tex.mipmaps, "texture.mipmaps", jsOptBool)) return e;
 
     JSValue usageVal = JS_GetPropertyStr(ctx, obj, "usage");
     if (!JS_IsUndefined(usageVal)) {
