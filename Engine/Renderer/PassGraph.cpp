@@ -323,13 +323,13 @@ base::Result<std::vector<std::string>> PassGraph::execute(gpu::CommandList& list
         return *err;
     const auto& live = std::get<std::vector<std::size_t>>(compiled);
 
-    std::vector<std::size_t> first(textures_.size(), SIZE_MAX), last(textures_.size(), 0);
+    std::vector<std::size_t> first(textures_.size(), SIZE_MAX), last(textures_.size(), 0), lastRead(textures_.size(), 0);
     for (std::size_t step = 0; step < live.size(); ++step) {
         const auto& p = passes_[live[step]];
         for (const auto& [t, a] : p.textures) {
-            (void)a;
             first[t.id] = std::min(first[t.id], step);
             last[t.id] = std::max(last[t.id], step);
+            if (isTexRead(a)) lastRead[t.id] = step;
         }
     }
 
@@ -383,6 +383,15 @@ base::Result<std::vector<std::string>> PassGraph::execute(gpu::CommandList& list
                 return *err;
             }
         }
+        // A persistent texture drawn here and sampled later in the same list needs more than its layout
+        // transition on Intel UHD 770: materials there kept sampling the previous frame's image.
+        bool sampledLater = false;
+        for (const auto& [t, a] : p.textures) {
+            if (!isTexWrite(a)) continue;
+            textures_[t.id].written = true;
+            sampledLater |= textures_[t.id].imported && a == GraphAccess::ColorWrite && lastRead[t.id] > step;
+        }
+        if (sampledLater) list.barrier();
         for (const auto& [b, a] : p.buffers) {
             if (isBufWrite(a)) dirtyBuffers.insert(b.id);
             if (isBufRead(a)) readBuffers.insert(b.id);

@@ -96,12 +96,12 @@ Status PipelineGraphBuilder::sceneViewNode(std::size_t passIndex, PassNode& node
         {out.width, out.height, gpu::Format::D32Float, gpu::DepthTarget, "offscreen depth"});
     node.textures.push_back({out.texture, GraphAccess::ColorWrite});
     node.textures.push_back({offDepth, GraphAccess::DepthWrite});
-    for (const auto* t : ctx.packed.textures)
-        if (const auto image = graph.importTexture(t->texture); image != out.texture)
-            node.textures.push_back({image, GraphAccess::Sampled});
-    node.run = [this, passIndex, out, offDepth](gpu::CommandList& l) -> Status {
+    readSceneInputs(node, out.texture);
+    // Slots after the shadow pass see its cascades; `shadowImage` is still empty before it.
+    node.run = [this, passIndex, out, offDepth, shadows = shadowImage](gpu::CommandList& l) -> Status {
+        HANIYA_TRY(shadowMap, shadowSlot(shadows));
         return ctx.drawOffscreen(l, passIndex, graph.texture(out.texture), graph.texture(offDepth), out.format,
-                                 isUnorm(out.format), noTexture);
+                                 isUnorm(out.format), shadowMap);
     };
     return {};
 }
@@ -127,6 +127,7 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
     node.run = [this, &p, entry, pipe, inColor, out, isRaw, isEffect, indirect = packed.indirectBuf](gpu::CommandList& l) -> Status {
         std::optional<std::array<float, 4>> clear;
         if (p.clearColor) clear = {p.clearColor->r, p.clearColor->g, p.clearColor->b, p.clearColor->a};
+        else if (graph.undefined(out.texture)) clear = {0, 0, 0, 0};
         std::optional<gpu::DepthAttachment> depth;
         if (p.attachSceneDepth) depth = gpu::DepthAttachment{graph.texture(depthImage), std::nullopt};
         const float texelX = 1.0f / static_cast<float>(out.width), texelY = 1.0f / static_cast<float>(out.height);

@@ -38,6 +38,9 @@ private:
     Status addScene(bool needIntermediate, bool split, bool canvasLast);
     Status addEffects(const gpu::TextureDesc& sceneDesc, bool lastIsFinal);
     Status addPost(bool hasAfterPost);
+    // Declares what drawing the scene samples; `output` may itself be a material's texture.
+    void readSceneInputs(PassNode& node, GraphTexture output);
+    Result<std::uint32_t> shadowSlot(GraphTexture image) const;
     // An explicit output texture or named target; the current scene colour otherwise.
     Result<Output> outputOf(const RenderPassDesc& p) const;
     Status computeNode(const RenderPassDesc& p, PassNode& node);

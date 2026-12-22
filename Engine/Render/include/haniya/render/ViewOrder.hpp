@@ -7,10 +7,11 @@
 
 namespace haniya::render {
 
-// Extraction already orders the first view. Only secondary 3D views need a permutation;
+// Extraction already orders the first view. Other 3D views, including ones the frame does not
+// list, need a permutation;
 // keep Frame::items intact because pick ids and resident instance slots index that order.
 inline bool needsBlendOrder(const Frame& frame, const ViewItem& view) {
-    return frame.views.size() > 1 && &view != &frame.views.front() && frame.canvasBegin - frame.blendedBegin > 1;
+    return (frame.views.empty() || &view != &frame.views.front()) && frame.canvasBegin - frame.blendedBegin > 1;
 }
 
 struct BlendIndex {

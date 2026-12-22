@@ -58,6 +58,9 @@ public:
     gpu::BufferHandle buffer(GraphBuffer b) const { return buffers_[b.id].handle; }
     const gpu::TextureDesc& textureDesc(GraphTexture t) const { return textures_[t.id].desc; }
 
+    // True while a pass runs if no earlier one wrote this transient: it holds a pooled texture's old texels.
+    bool undefined(GraphTexture t) const { return !textures_[t.id].imported && !textures_[t.id].written; }
+
     // Validates conflicts/cycles and returns live pass indices in topological execution order.
     base::Result<std::vector<std::size_t>> compile() const;
 
@@ -70,6 +73,7 @@ private:
         std::string name;
         gpu::TextureDesc desc;
         gpu::TextureHandle handle;
+        bool written = false;
     };
     struct BufferEntry {
         std::string name;
