@@ -81,14 +81,16 @@ Packages/
 ├── geometry-manifold/    # 3D 实体 CSG
 ├── geometry-xatlas/      # 自动 UV 展开
 ├── noise-fastnoise2/     # SIMD 噪声与高度场
-├── animation-gltf/       # 骨骼、蒙皮、轨道与混合
+├── animation-gltf/       # 骨骼、蒙皮、轨道与混合、状态机、IK、重定向
+├── motion/               # 补间、曲线与过场时间线，不依赖骨骼动画
+├── 2d-kit/               # 精灵动画、图集、九宫格、TileMap 与 2D 灯光
 ├── navigation-recast/    # 导航网格烘焙与寻路
 ├── ui-kit/               # 可选通用 UI 控件库
 ├── video/                # Ogg Theora、WebM 与 MP4 播放，画面输出为普通纹理（D-008）
 └── terrain-scatter/      # 地形分块、侵蚀与泊松散布
 ```
 
-- 每个包独立声明 `package.haniya`（名称、版本、兼容引擎 ABI、许可证、依赖、C++ 目标、TS 入口、是否仅构建期使用）。
+- 每个包独立声明 `package.haniya`（名称、版本、兼容引擎 ABI、许可证、依赖、C++ 目标、TS 入口、是否仅构建期使用）。运行时包必须提供 `describe` 与状态查询，供 AI 无窗口观察。
 - **按需携带**：2D 解谜游戏不引入 `physics-jolt`、`animation-gltf` 或 `terrain-scatter`，保持零体积/零内存负担。
 - **构建期专用包**（如 `geometry-manifold`、`geometry-xatlas`、`navigation-recast` 烘焙端）只进入开发与构建工具，**绝不进入最终玩家发行包**。
 - **AI 沉淀路径**：AI 在具体游戏 `src/` 或 `Extensions/` 中沉淀出的通用模块，只要补齐 `.d.ts`、退化测试与许可，即可平滑提升为 `Packages/` 包供后续游戏复用。
@@ -227,7 +229,7 @@ AI 在 Three.js 里做出高颜值细节的核心利器之一是 `CanvasTexture`
 | **程序天空与自定义氛围光** | AI 写的 20–80 行 `sky` / 环境氛围 Slang | 构建期对静态天空求值到 Cubemap → GPU 预过滤 Irradiance（漫反射）+ Prefilter GGX（镜面）IBL | 预过滤 Cubemap + IBL 贴图（可压缩） | 运行时一次采样替代整段大气散射/云层计算；**导入 `.glb` 自动融入同一套自定义光影** |
 | **风格化调色与色阶** | 静态色彩曲线、电影调色公式、卡通分阶函数 | 构建期采样烘焙为 1D Ramp 或 3D LUT（如 16³ / 32³） | 单次硬件三线性纹理查表 | 消除重复复杂色彩空间数学；支持画风热切换 |
 | **Shader 与管线** | 自定义 Slang 钩子与完整 Shader | 构建期按实际使用的宏/钩子组合全量预编译为 SPIR-V + 管线缓存元数据 | 预编译 SPIR-V，发行包不带 Slang 编译器 | 运行时 Shader 编译次数 = 0，消灭 Three.js 首次入镜卡顿 |
-| **可选静态光照** | 声明为 `static` 的局部灯与环境 | 按需烘焙球谐光照探针网格（Probes）或静态光照贴图（Lightmap） | 探针/光照贴图采样 | 仅用于静态对象；动态灯与动态角色照常实时计算 |
+| **可选静态光照**（`M3-J`） | 声明为 `static` 的局部灯与环境 | 按需烘焙球谐光照探针网格（Probes）或静态光照贴图（Lightmap） | 探针/光照贴图采样 | 仅用于静态对象；动态灯与动态角色照常实时计算 |
 | **标准 `.glb` 导出（往返）** | 任意 `static` 生成资产 | 支持将实体化后的网格 + 烘焙 PBR 贴图 + 层级导出为标准 `.glb` | 供外部工具使用 | 方便美术丢进 Blender/Substance 精修后再导回引擎 |
 
 ### 5.3 诚实边界：哪些必须实时运行？

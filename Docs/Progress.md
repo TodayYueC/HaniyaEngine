@@ -4,6 +4,8 @@
 
 ## 重构起点与本地验证
 
+- **对照完整引擎补齐路线（文档，2026-12-22）**。按维护者要求通读设计文档并对照源码与 TS 接口，把缺口登记到 [D-009](Decisions/D-009-CapabilityFirst.md)，新增任务 `M2-I`、`M3-I`、`M3-J`、`M4-I`、`M5-F`，扩充 `M3-B`、`M3-E`、`M4-A`、`M4-B`、`M4-C`、`M4-E`、`M4-H`、`M5-D`、`M6-C`、`M6-E`；里程碑顺序不变。新增一条原则：每个系统交付时就要能被 AI 查询。读源码发现三处问题，未实际运行验证，均归入 `M2-I`：`player` 没有开启系统文字输入，`input.text` 收不到内容；`ctx.action` 在 `player` 中没有触发来源；TS 不能退出游戏。未改代码，以上能力均未实现。
+
 - **`M2` 第 3 波：`M2-G`、`M2-D`、`M2-E`（2026-12-22，`8d42794` 起，[Script.md](Contracts/Script.md)、[Import.md](Contracts/Import.md)、[Extensions.md](Contracts/Extensions.md)）**。上限与缺口的逐条完成情况见 [D-009](Decisions/D-009-CapabilityFirst.md)，格式状态见 [D-008](Decisions/D-008-AssetFormats.md)。
   - **第 0 步（`8d42794`）**：着色器是否含 `discard` 在编译或加载时算一次，不再每帧扫描 SPIR-V。
   - **`M2-G`（`45667d9`）**：单步生成 100,000 个实体约 0.21–0.25 s；TS 创建 4096×4096 RGBA8 贴图；创建并释放 1,000 张 2048×2048 贴图后，进程内存 554 → 564 MiB，显存 18 → 18 MiB；40 个材质槽渲染与拾取一致；手柄、触摸、鼠标锁定、窗口与声音控制进入录制回放，结果一致。
