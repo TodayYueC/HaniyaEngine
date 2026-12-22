@@ -56,6 +56,8 @@ install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.tx
 
 # G03: draws render frames with haniya_gpu; replaces the raylib FrameRenderer.
 add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/Materials.cpp
+  Engine/Renderer/FrameRecorder.cpp Engine/Renderer/SceneUpload.cpp Engine/Renderer/ViewPlan.cpp
+  Engine/Renderer/FrameUpload.cpp Engine/Renderer/SceneDraw.cpp
   Engine/Renderer/ViewMath.cpp Engine/Renderer/DeviceUpload.cpp
   Engine/Renderer/TextureUpload.cpp Engine/Renderer/MaterialPipelines.cpp Engine/Renderer/Graph.cpp
   Engine/Renderer/PassGraph.cpp Engine/Renderer/Ibl.cpp Engine/Renderer/Atmosphere.cpp

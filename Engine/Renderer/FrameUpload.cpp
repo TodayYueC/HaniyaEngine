@@ -1,0 +1,246 @@
+// Frame data on the GPU: header, lights, materials and IBL, then culling and light clusters.
+#include "Atmosphere.hpp"
+#include "FrameRecorder.hpp"
+#include "Ibl.hpp"
+#include "ViewMath.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace haniya::renderer::detail {
+
+Result<gpu::BufferHandle> FrameRecorder::transient(std::span<const std::byte> data, std::uint64_t size, std::uint32_t usage,
+                                                   const char* label) {
+    HANIYA_TRY(b, device->createBuffer({std::max<std::uint64_t>(size, 4), usage, gpu::Memory::Device, label}, data));
+    list.use(b);
+    list.release(b);
+    return b;
+}
+
+void FrameRecorder::fillHeader() {
+    const float ambient[4] = {options.ambient.x, options.ambient.y, options.ambient.z, options.time};
+    std::copy(ambient, ambient + 4, header.ambient);
+    header.pad[0] = static_cast<std::uint32_t>(frame.key.tick);
+    header.pad[1] = width;
+    header.pad[2] = height;
+    // Directional lights first, so that shading loops over them and then the cluster's list.
+    for (int pass = 0; pass < 2; ++pass)
+        for (std::uint32_t i = 0; i < frame.lights.size(); ++i)
+            if ((frame.lights[i].light.kind == render::LightKind::Directional) == (pass == 0))
+                lightOrder.push_back(i);
+    const auto directionalCount = static_cast<std::uint32_t>(
+        std::count_if(frame.lights.begin(), frame.lights.end(), [](const auto& l) { return l.light.kind == render::LightKind::Directional; }));
+    header.lightCount = static_cast<std::uint32_t>(frame.lights.size());
+    header.directionalCount = directionalCount;
+    header.shadowLight = UINT32_MAX;
+    for (std::uint32_t k = 0; k < lightOrder.size(); ++k)
+        if (lightOrder[k] == shadowLight)
+            header.shadowLight = k;
+    header.cascades = cascadeCount;
+    header.shadowSize = options.shadowSize;
+    std::copy(cascades.begin(), cascades.end(), header.cascade);
+    if (mainView && mainView->view) {
+        header.env.fogSunDir[3] = mainView->view->lens.nearPlane;
+        header.env.fogSunColor[3] = mainView->view->lens.farPlane;
+        header.env.cameraExtra[0] = mainView->view->lens.orthographic ? 1.0f : 0.0f;
+    }
+    if (useM2C && options.atmosphere) {
+        skyParams = AtmosphereState::resolveSkyParams(*options.atmosphere, frame);
+        const auto& f = options.atmosphere->fog;
+        header.env.iblFog0[2] = f.enabled ? 1.0f : 0.0f;
+        header.env.iblFog0[3] = f.density;
+        header.env.fog1[0] = f.start; header.env.fog1[1] = f.end;
+        header.env.fog1[2] = f.height; header.env.fog1[3] = f.heightFalloff;
+        header.env.fogColor[0] = f.color.x; header.env.fogColor[1] = f.color.y;
+        header.env.fogColor[2] = f.color.z; header.env.fogColor[3] = f.sunScatter;
+        header.env.fogSunDir[0] = skyParams.sunDir[0]; header.env.fogSunDir[1] = skyParams.sunDir[1]; header.env.fogSunDir[2] = skyParams.sunDir[2];
+        header.env.fogSunColor[0] = f.sunColor.x; header.env.fogSunColor[1] = f.sunColor.y; header.env.fogSunColor[2] = f.sunColor.z;
+    }
+}
+
+Status FrameRecorder::uploadFrame() {
+    if (useM2C && options.atmosphere) {
+        HANIYA_TRY(spb, transient(std::as_bytes(std::span(&skyParams, 1)), sizeof(skyParams), gpu::Storage, "sky params"));
+        skyParamsBuf = spb;
+    }
+    if (useM2C && options.atmosphere && options.atmosphere->ibl.enabled && !impl.ibl)
+        impl.ibl = std::make_unique<IblState>(*device);
+    std::vector<std::byte> frameData(sizeof(Header) + frame.lights.size() * sizeof(LightGpu));
+    std::memcpy(frameData.data(), &header, sizeof header);
+    for (std::size_t i = 0; i < lightOrder.size(); ++i) {
+        const auto& l = frame.lights[lightOrder[i]];
+        const bool directional = l.light.kind == render::LightKind::Directional;
+        const auto v = directional ? l.direction : l.position;
+        LightGpu g{{v.x, v.y, v.z, static_cast<float>(static_cast<int>(l.light.kind))},
+                   {l.light.color.x * l.light.intensity, l.light.color.y * l.light.intensity, l.light.color.z * l.light.intensity,
+                    l.light.range},
+                   {l.direction.x, l.direction.y, l.direction.z, std::cos(l.light.outer)},
+                   {std::cos(l.light.inner), 0, 0, 0}};
+        std::memcpy(frameData.data() + sizeof(Header) + i * sizeof(LightGpu), &g, sizeof g);
+    }
+
+    // Per-frame buffers belong to the list, which destroys them once it has run.
+    if (!packed.extraBytes.empty()) {
+        HANIYA_TRY(extraBuf, transient(packed.extraBytes, packed.extraBytes.size(), gpu::Storage, "frame material uniforms"));
+        const auto extraSlot = slotOf(extraBuf);
+        for (auto& g : packed.materials) g.extraBuffer = extraSlot;
+    }
+    HANIYA_TRY(materialBuffer, transient(bytesOf(packed.materials), packed.materials.size() * sizeof(MaterialGpu), gpu::Storage, "frame materials"));
+    HANIYA_TRY(frameBuffer, device->createBuffer({std::max<std::uint64_t>(frameData.size(), 4), gpu::Storage | gpu::TransferDestination, gpu::Memory::Device, "frame lights"}));
+    list.use(frameBuffer);
+    list.release(frameBuffer);
+    constants.frame = slotOf(frameBuffer);
+    constants.materials = slotOf(materialBuffer);
+    if (useM2C && options.atmosphere && options.atmosphere->ibl.enabled) {
+        HANIYA_TRY(reads, impl.ibl->prepare(graph, list, *materials, *options.atmosphere, frame, skyParams, skyParamsBuf,
+                                            activeSky, options.ambient, constants.frame, header.env, stats));
+        iblReads = std::move(reads);
+        std::memcpy(frameData.data(), &header, sizeof header);
+    }
+    if (auto up = device->upload(frameBuffer, frameData); std::holds_alternative<Error>(up))
+        return std::get<Error>(up);
+    for (const auto* mesh : meshes)
+        list.use(mesh->buffer);
+    for (const auto* t : packed.textures)
+        list.use(t->texture);
+    for (const auto* bObj : packed.buffers)
+        list.use(bObj->buffer);
+    for (const auto& b : frame.buffers)
+        if (const auto* obj = impl.objects->find(impl.cache->object(b.handle, b.version)); obj && obj->buffer)
+            list.use(obj->buffer);
+    return {};
+}
+
+Status FrameRecorder::uploadPlan(Work& w) {
+    const auto count = static_cast<std::uint32_t>(w.records.size() / 4);
+    const std::uint32_t blocks = (count + cullGroup - 1) / cullGroup;
+    auto b = std::make_unique<Renderer::Impl::Buffers>();
+    b->device = device;
+    auto allocate = [&](gpu::BufferHandle& handle, std::uint64_t bytes, const char* label,
+                        std::span<const std::byte> data = {}, std::uint32_t extra = 0) -> Status {
+        HANIYA_TRY(created, device->createBuffer({bytes, gpu::Storage | extra, gpu::Memory::Device, label}, data));
+        handle = created;
+        return {};
+    };
+    if (auto e = allocate(b->records, count * 16ull, "view records", bytesOf(w.records))) return *e;
+    if (auto e = allocate(b->batches, bytesOf(w.batches).size(), "view batches", bytesOf(w.batches))) return *e;
+    if (auto e = allocate(b->scratch, (count + blocks + 1) * 4ull, "view cull scratch")) return *e;
+    if (auto e = allocate(b->visible, count * 16ull, "view visible")) return *e;
+    if (auto e = allocate(b->args, w.batches.size() * 20ull, "view draws", {}, gpu::Indirect)) return *e;
+    if (!w.glyphs.empty())
+        if (auto e = allocate(b->glyphs, bytesOf(w.glyphs).size(), "view glyphs", bytesOf(w.glyphs))) return *e;
+    w.buffers = std::move(b);
+    return {};
+}
+
+// GPU culling: flag the records inside each view's frustum, prefix-sum them per block, then compact
+// the visible slots in draw order and write one indirect draw per batch.
+Status FrameRecorder::cull() {
+    std::vector<float> planes(std::max<std::size_t>(works.size(), 1) * 24);
+    if (options.frustumCulling)
+        for (std::size_t v = 0; v < works.size(); ++v)
+            planesOf(works[v].rows, reinterpret_cast<float(*)[4]>(planes.data() + v * 24));
+    HANIYA_TRY(planeBuffer, transient(bytesOf(planes), planes.size() * sizeof(float), gpu::Storage, "frame frustums"));
+    std::vector<CullConstants> culls;
+    for (std::size_t v = 0; v < works.size(); ++v) {
+        auto& w = works[v];
+        if (w.records.empty())
+            continue;
+        if (!w.buffers)
+            if (auto e = uploadPlan(w)) return e;
+        const auto& b = *w.buffers;
+        for (auto handle : {b.records, b.batches, b.scratch, b.visible, b.args, b.glyphs})
+            if (handle) list.use(handle);
+        w.visible = slotOf(b.visible);
+        culls.push_back({slotOf(planeBuffer), static_cast<std::uint32_t>(v), slotOf(b.records), impl.sceneSlot, slotOf(b.scratch), w.visible,
+                         slotOf(b.args), slotOf(b.batches), static_cast<std::uint32_t>(w.records.size() / 4), static_cast<std::uint32_t>(w.batches.size()), 0, 0});
+    }
+    if (culls.empty()) return {};
+    finishPhase(stats.viewsMs);
+    list.timestamp("prepare");
+    HANIYA_TRY(cullPasses, impl.cullPipelines());
+    for (int phase = 0; phase < 3; ++phase) {
+        list.setPipeline(cullPasses[phase]);
+        for (const auto& c : culls) {
+            list.pushConstants(std::as_bytes(std::span(&c, 1)));
+            const std::uint32_t blocks = (c.count + cullGroup - 1) / cullGroup;
+            ++stats.dispatches;
+            if (phase == 0)
+                list.dispatch(blocks);
+            else if (phase == 1)
+                list.dispatch(1);
+            else
+                list.dispatch(std::max(blocks, (c.batchCount + cullGroup - 1) / cullGroup));
+        }
+        list.barrier();
+    }
+    list.timestamp("cull");
+    finishPhase(stats.commandsMs);
+    return {};
+}
+
+// Clustered lighting: one view record per camera, and its cluster light lists built on the GPU.
+Status FrameRecorder::cluster() {
+    std::vector<ViewGpu> viewData;
+    std::vector<const render::ViewItem*> viewOf;
+    for (auto& w : works) {
+        if (w.shadow)
+            continue;
+        auto at = std::find(viewOf.begin(), viewOf.end(), w.view);
+        w.viewIndex = static_cast<std::uint32_t>(at - viewOf.begin());
+        if (at != viewOf.end())
+            continue;
+        viewOf.push_back(w.view);
+        const auto& lens = w.view->lens;
+        const auto inv = w.view->world.inverse().value_or(render::Affine{});
+        ViewGpu v{};
+        const float rows[3][4] = {{inv.axis[0].x, inv.axis[1].x, inv.axis[2].x, inv.origin.x},
+                                  {inv.axis[0].y, inv.axis[1].y, inv.axis[2].y, inv.origin.y},
+                                  {inv.axis[0].z, inv.axis[1].z, inv.axis[2].z, inv.origin.z}};
+        std::memcpy(v.rows, rows, sizeof rows);
+        const float t = std::tan(lens.fovY * .5f);
+        v.lens[0] = lens.orthographic ? lens.height * .5f * w.aspect : t * w.aspect;
+        v.lens[1] = lens.orthographic ? lens.height * .5f : t;
+        v.depth[0] = lens.nearPlane;
+        v.depth[1] = lens.farPlane;
+        v.depth[3] = lens.orthographic ? 1.0f : 0.0f;
+        const float viewport[4] = {static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
+                                   static_cast<float>(w.rect.height)};
+        std::copy(viewport, viewport + 4, v.viewport);
+        v.base = static_cast<std::uint32_t>(viewData.size()) * clustersPerView;
+        viewData.push_back(v);
+    }
+    const bool clustered = options.clusteredLights && !ids && !viewData.empty() && header.directionalCount < frame.lights.size();
+    constants.views = constants.clusters = noTexture;
+    const std::array<std::byte, 4> zero{};
+    if (clustered) {
+        HANIYA_TRY(views, transient(bytesOf(viewData), viewData.size() * sizeof(ViewGpu), gpu::Storage, "frame views"));
+        HANIYA_TRY(lists, transient(zero, 4 + std::uint64_t{clustersPerView} * clusterLights * 4 * viewData.size(),
+                                    gpu::Storage | gpu::TransferSource, "cluster lights"));
+        finishPhase(stats.viewsMs);
+        HANIYA_TRY(clusterPass, impl.clusterPipeline());
+        constants.views = slotOf(views);
+        list.setPipeline(clusterPass);
+        for (std::uint32_t v = 0; v < viewData.size(); ++v) {
+            const ClusterConstants c{constants.frame, constants.views, slotOf(lists), v, header.lightCount, header.directionalCount, 0, 0};
+            list.pushConstants(std::as_bytes(std::span(&c, 1)));
+            ++stats.dispatches;
+            list.dispatch((clustersPerView + 63) / 64);
+        }
+        list.barrier();
+        if (options.clusterOverflow)
+            list.copyBuffer(lists, 0, options.clusterOverflow, 0, 4);
+        constants.clusters = slotOf(lists);
+        list.timestamp("cluster");
+    } else {
+        if (options.clusterOverflow) {
+            HANIYA_TRY(empty, transient(zero, 4, gpu::TransferSource, "no cluster overflow"));
+            list.copyBuffer(empty, 0, options.clusterOverflow, 0, 4);
+        }
+        finishPhase(stats.viewsMs);
+    }
+    return {};
+}
+
+}  // namespace haniya::renderer::detail

@@ -1,0 +1,96 @@
+#pragma once
+// Records one frame: Renderer::Impl owns what outlives it, this owns what does not. The stages live
+// in ViewPlan.cpp (what each view draws), FrameUpload.cpp (frame data, culling, light clusters),
+// SceneDraw.cpp (draw calls) and FrameRecorder.cpp (order of the stages and passes).
+#include "PassGraph.hpp"
+#include "RendererInternal.hpp"
+
+#include <chrono>
+
+namespace haniya::renderer::detail {
+
+struct FrameRecorder {
+    using Work = Renderer::Impl::Work;
+    enum class Which { All, ThreeD, OpaqueOnly, TransparentOnly, Canvas, Shadow, Offscreen };
+
+    Renderer::Impl& impl;
+    const render::Frame& frame;
+    gpu::CommandList& list;
+    const gpu::TextureHandle target;
+    const Options& options;
+    const bool ids;
+    gpu::Device* const device = impl.device;
+    Materials::Impl* const materials = impl.materials;
+
+    FrameRecorder(Renderer::Impl& i, const render::Frame& f, gpu::CommandList& l, gpu::TextureHandle t, const Options& o, bool idPass)
+        : impl(i), frame(f), list(l), target(t), options(o), ids(idPass) {}
+    Result<Stats> run();
+
+private:
+    // Target and shaders.
+    gpu::TextureDesc desc;
+    std::uint32_t width = 0, height = 0;
+    std::string activeSky, activeFog;
+    std::vector<std::string> effects;
+    bool useM2C = false, hasDefaultSky = false, unlit = false;
+    bool unorm = false;  // shaders gamma-encode for the target
+    Stats stats;
+    std::vector<const GpuDevice::Impl::Object*> meshes;  // by DrawItem::meshIndex
+    PackedMaterials packed;
+    std::span<const std::uint32_t> itemSlots;
+
+    // Views to draw: the first workCount plans, some kept from the last frame.
+    std::deque<Work>& works = impl.plans[ids ? 1 : 0];
+    std::size_t workCount = 0;
+    std::vector<render::ViewItem> offscreenViews;
+    const Work* mainView = nullptr;
+    std::uint32_t shadowLight = UINT32_MAX;
+    std::array<CascadeGpu, cascadeCount> cascades{};
+
+    // Frame data on the GPU.
+    Header header{};
+    SkyParamsGpu skyParams{};
+    gpu::BufferHandle skyParamsBuf{};
+    std::vector<std::uint32_t> lightOrder;  // directional lights first
+    Constants constants{};
+    PassGraph graph;  // M2-C passes; IBL adds its own while the frame data is uploaded
+    std::vector<GraphTexture> iblReads;
+
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point phaseStart;
+    // Ends one CPU interval of Stats and starts the next at the same instant.
+    void finishPhase(double& ms);
+
+    Status prepareTarget();
+    void resolveShaders();
+    Status resolveMeshes();
+
+    Work& acquire(bool canvas, bool shadow, std::uint32_t layers, bool allowReuse, bool offscreen = false,
+                  std::size_t offscreenIdx = 0);
+    void emitView(Work& w, const render::ViewItem& view, bool canvas);
+    void emitCasters(Work& w);
+    Status planViews();
+    void planCascades();
+
+    std::uint32_t slotOf(gpu::BufferHandle b) const { return std::get<std::uint32_t>(device->bindless(b)); }
+    // A device buffer that belongs to the list, which destroys it once it has run.
+    Result<gpu::BufferHandle> transient(std::span<const std::byte> data, std::uint64_t size, std::uint32_t usage, const char* label);
+    void fillHeader();
+    Status uploadFrame();
+    Status uploadPlan(Work& w);
+    Status cull();
+    Status cluster();
+
+    // The clear colour is what an 8-bit UNORM target shows; a linear target gets it decoded.
+    std::array<float, 4> clearOf(bool linear) const;
+    Status drawSky(gpu::CommandList& l, const Work& w, gpu::Format format, bool encode);
+    // Records the chosen views into the open pass.
+    Status drawWorks(gpu::CommandList& l, Which which, gpu::Format format, bool encode, std::array<float, 4> clear,
+                     std::uint32_t shadowMap, std::size_t offscreenIdx = SIZE_MAX);
+
+    bool hasCanvas() const;
+    Result<std::vector<std::string>> recordPipeline();
+    Result<std::vector<std::string>> recordBasic();
+};
+
+}  // namespace haniya::renderer::detail

@@ -1,5 +1,5 @@
 #pragma once
-// Private GPU structures and Renderer::Impl shared by Renderer.cpp and MaterialPipelines.cpp.
+// Private GPU structures and Renderer::Impl shared by the renderer's sources.
 #include "DeviceObjects.hpp"
 #include "Graph.hpp"
 #include "Materials.hpp"
@@ -238,7 +238,5 @@ struct Renderer::Impl {
     Result<detail::PackedMaterials> packMaterials(const render::Frame& frame, std::uint32_t extraBufferSlot);
     void reconcileSlots(const render::Frame& frame);
     Result<std::span<const std::uint32_t>> updateScene(const render::Frame& frame, gpu::CommandList& list, Stats& stats);
-    Result<Stats> record(const render::Frame& frame, gpu::CommandList& list, gpu::TextureHandle target,
-                         const Options& options, bool ids);
 };
 }

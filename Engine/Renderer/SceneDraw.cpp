@@ -1,0 +1,146 @@
+// Draw calls of the planned views.
+#include "Atmosphere.hpp"
+#include "FrameRecorder.hpp"
+#include "ViewMath.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace haniya::renderer::detail {
+
+namespace {
+// A canvas item's normalised clip rectangle inside its view, in target pixels.
+Rect scissorOf(const render::DrawItem& item, const Rect& view) {
+    const float nx0 = std::clamp(item.scissor[0], 0.0f, 1.0f);
+    const float ny0 = std::clamp(item.scissor[1], 0.0f, 1.0f);
+    const float nx1 = std::clamp(item.scissor[0] + item.scissor[2], nx0, 1.0f);
+    const float ny1 = std::clamp(item.scissor[1] + item.scissor[3], ny0, 1.0f);
+    const long rx0 = view.x, ry0 = view.y;
+    const long rx1 = rx0 + static_cast<long>(view.width), ry1 = ry0 + static_cast<long>(view.height);
+    const long sx0 = std::clamp(rx0 + std::lround(nx0 * static_cast<float>(view.width)), rx0, rx1);
+    const long sy0 = std::clamp(ry0 + std::lround(ny0 * static_cast<float>(view.height)), ry0, ry1);
+    const long sx1 = std::clamp(rx0 + std::lround(nx1 * static_cast<float>(view.width)), sx0, rx1);
+    const long sy1 = std::clamp(ry0 + std::lround(ny1 * static_cast<float>(view.height)), sy0, ry1);
+    return {static_cast<std::int32_t>(sx0), static_cast<std::int32_t>(sy0),
+            static_cast<std::uint32_t>(sx1 - sx0), static_cast<std::uint32_t>(sy1 - sy0)};
+}
+}  // namespace
+
+std::array<float, 4> FrameRecorder::clearOf(bool linear) const {
+    if (ids)
+        return std::array<float, 4>{0, 0, 0, 0};
+    const auto& c = options.clear;
+    if (linear && unorm)
+        return std::array<float, 4>{std::pow(c.r, 2.2f), std::pow(c.g, 2.2f), std::pow(c.b, 2.2f), c.a};
+    return std::array<float, 4>{c.r, c.g, c.b, c.a};
+}
+
+Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, gpu::Format format, bool encode) {
+    if (!activeSky.empty()) {
+        HANIYA_TRY(skyPipe, impl.skyPipeline(activeSky, format));
+        l.setPipeline(skyPipe);
+        const auto rAxis = normalized(w.view->world.axis[0]);
+        const auto uAxis = normalized(w.view->world.axis[1]);
+        const auto fAxis = normalized(w.view->world.axis[2] * -1.0f);
+        const float tanY = w.view->lens.orthographic ? 0.0f : std::tan(w.view->lens.fovY * 0.5f);
+        SkyConstants sc{};
+        sc.right[0] = rAxis.x; sc.right[1] = rAxis.y; sc.right[2] = rAxis.z;
+        sc.up[0] = uAxis.x; sc.up[1] = uAxis.y; sc.up[2] = uAxis.z;
+        sc.forward[0] = fAxis.x; sc.forward[1] = fAxis.y; sc.forward[2] = fAxis.z;
+        sc.eye[0] = w.eye.x; sc.eye[1] = w.eye.y; sc.eye[2] = w.eye.z;
+        sc.lens[0] = tanY * w.aspect; sc.lens[1] = tanY;
+        sc.lens[2] = w.view->lens.orthographic ? 1.0f : 0.0f;
+        sc.frame = constants.frame;
+        sc.encode = encode;
+        l.pushConstants(std::as_bytes(std::span(&sc, 1)));
+        l.draw(3);
+        ++stats.drawCalls;
+        ++stats.inputTriangles;
+    } else if (hasDefaultSky && skyParamsBuf) {
+        if (!impl.atm) impl.atm = std::make_unique<AtmosphereState>(*device);
+        return impl.atm->drawDefaultSky(l, *materials, format, *w.view, w.aspect, slotOf(skyParamsBuf), encode, stats);
+    }
+    return {};
+}
+
+Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, gpu::Format format, bool encode, std::array<float, 4> clear,
+                                std::uint32_t shadowMap, std::size_t offscreenIdx) {
+    gpu::PipelineHandle current{};
+    bool clockwise = false;
+    const GpuDevice::Impl::Object* boundMesh = nullptr;
+    // Keep the descriptor index in range even if the driver prefetches it before
+    // the shader's branch. Slot zero can also be a real atlas, so use a separate flag.
+    constants.hasShadowMap = shadowMap != noTexture;
+    constants.shadowMap = constants.hasShadowMap ? shadowMap : 0;
+    for (const auto& w : works) {
+        if (which == Which::Offscreen) {
+            if (!w.offscreen || w.offscreenIndex != offscreenIdx) continue;
+        } else {
+            if (w.offscreen) continue;
+            if ((which == Which::Shadow) != w.shadow) continue;
+            if ((which == Which::ThreeD || which == Which::OpaqueOnly || which == Which::TransparentOnly) && w.canvas) continue;
+            if (which == Which::Canvas && !w.canvas) continue;
+        }
+        constants.encode = (encode ? 1u : 0u) | (w.canvas ? 2u : 0u);
+        l.setViewport(static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
+                      static_cast<float>(w.rect.height));
+        Rect currentScissor = w.rect;
+        l.setScissor(currentScissor.x, currentScissor.y, currentScissor.width, currentScissor.height);
+        if (!w.canvas && !w.shadow && which != Which::TransparentOnly) {
+            l.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
+            if (!ids && w.view && (!w.offscreen || options.pipeline.passes[w.offscreenIndex].renderSky)) {
+                if (auto e = drawSky(l, w, format, encode)) return e;
+                current = {};
+                clockwise = false;
+            }
+        }
+        std::memcpy(constants.view, w.rows, sizeof w.rows);
+        constants.eye[0] = w.eye.x;
+        constants.eye[1] = w.eye.y;
+        constants.eye[2] = w.eye.z;
+        constants.visible = w.visible;
+        constants.viewRecord = w.viewIndex;
+        for (std::size_t b = 0; b < w.batches.size(); ++b) {
+            if (which == Which::OpaqueOnly && w.kinds[b] != Kind::Opaque) continue;
+            if (which == Which::TransparentOnly && w.kinds[b] != Kind::Blended) continue;
+            const auto& item = frame.items[w.itemOf[b]];
+            const Rect wantScissor = w.canvas && item.hasScissor ? scissorOf(item, w.rect) : w.rect;
+            if (wantScissor.x != currentScissor.x || wantScissor.y != currentScissor.y ||
+                wantScissor.width != currentScissor.width || wantScissor.height != currentScissor.height) {
+                l.setScissor(wantScissor.x, wantScissor.y, wantScissor.width, wantScissor.height);
+                currentScissor = wantScissor;
+            }
+            const auto& material = frame.materials[item.materialIndex].second;
+            HANIYA_TRY(handle, impl.pipeline(impl.shaderOf(frame, item, w.kinds[b]), w.kinds[b], material, format, unlit && !w.shadow, activeFog));
+            if (handle.index != current.index || handle.generation != current.generation) {
+                l.setPipeline(handle);
+                current = handle;
+                clockwise = false;
+            }
+            // A mirrored transform turns the winding over; the front face follows it.
+            const bool mirrored = item.world.determinant() < 0;
+            if (mirrored != clockwise) {
+                l.setFrontFace(mirrored);
+                clockwise = mirrored;
+            }
+            const auto* mesh = meshes[item.meshIndex];
+            if (mesh != boundMesh) {
+                l.setIndexBuffer(mesh->buffer, 0, mesh->wideIndices);
+                boundMesh = mesh;
+            }
+            const bool glyphs = w.records[4 * w.batches[b].first + 3] != 0;
+            constants.vertices = glyphs ? slotOf(w.buffers->glyphs) : mesh->bufferSlot;
+            constants.vertexBase = glyphs ? 1u : mesh->vertexBase; // mesh offsets are 16-byte aligned
+            l.pushConstants(std::as_bytes(std::span(&constants, 1)));
+            l.drawIndexedIndirect(w.buffers->args, b * 20, 1, 20);
+            if (options.traceBatches && !w.shadow) stats.batchItems.push_back(w.itemOf[b]);
+            ++stats.drawCalls;
+            stats.inputTriangles += std::size_t(w.batches[b].indexCount / 3) * (w.batches[b].end - w.batches[b].first);
+            stats.instances += w.batches[b].end - w.batches[b].first;
+        }
+    }
+    return {};
+}
+
+}  // namespace haniya::renderer::detail

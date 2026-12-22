@@ -1,0 +1,252 @@
+// What each view draws: records (instance slots) in draw order, grouped into batches that share a
+// mesh range, material and handedness. Layers and pick filtering happen here; the frustum test
+// happens on the GPU.
+#include "CustomPasses.hpp"
+#include "FrameRecorder.hpp"
+#include "ViewMath.hpp"
+
+#include <haniya/render/ViewOrder.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <optional>
+
+namespace haniya::renderer::detail {
+using render::DrawItem;
+using render::Frame;
+
+namespace {
+// Only fold the canonical label quads. Hand-authored distance fields with arbitrary
+// topology, vertex colours or normals continue through the ordinary mesh path.
+bool glyphRun(const Frame& frame, const DrawItem& item) {
+    if (!item.canvas || !frame.materials[item.materialIndex].second.distanceField) return false;
+    const auto& m = *item.data;
+    if (!m.layout.empty()) return false;
+    if (item.first || !item.count || item.count != m.indices.size() || item.count % 6 ||
+        m.positions.size() != item.count / 6 * 4 || m.uvs.size() != m.positions.size() ||
+        m.normals.size() != m.positions.size() || !m.colors.empty()) return false;
+    for (std::uint32_t i = 0; i < item.count; i += 6) {
+        const auto v = i / 6 * 4;
+        const std::array indices{v, v + 1, v + 2, v, v + 2, v + 3};
+        if (!std::equal(indices.begin(), indices.end(), m.indices.begin() + i)) return false;
+        const auto a = m.positions[v], b = m.positions[v + 2];
+        const auto u = m.uvs[v], t = m.uvs[v + 2];
+        if (a.z != 0 || b.z != 0 || m.positions[v + 1] != render::Vec3{b.x, a.y, 0} ||
+            m.positions[v + 3] != render::Vec3{a.x, b.y, 0} ||
+            m.uvs[v + 1] != render::Vec2{t.x, u.y} || m.uvs[v + 3] != render::Vec2{u.x, t.y}) return false;
+        for (auto j = v; j < v + 4; ++j)
+            if (m.normals[j] != render::Vec3{0, 0, 1}) return false;
+    }
+    return true;
+}
+}  // namespace
+
+FrameRecorder::Work& FrameRecorder::acquire(bool canvas, bool shadow, std::uint32_t layers, bool allowReuse, bool offscreen,
+                                           std::size_t offscreenIdx) {
+    if (works.size() == workCount) works.emplace_back();
+    auto& w = works[workCount++];
+    // Shaders decide what may share a batch, so any recompilation starts over.
+    const bool reuse = allowReuse && w.layout && w.layout == frame.batchLayout && w.slots == impl.slotLayout &&
+                       w.shaders == materials->generation && w.canvas == canvas && w.shadow == shadow &&
+                       w.offscreen == offscreen && w.offscreenIndex == offscreenIdx && w.layers == layers;
+    if (!reuse) {
+        ++stats.rebuiltPlans;
+        w = Work{};
+        w.layout = frame.batchLayout;
+        w.slots = impl.slotLayout;
+        w.shaders = materials->generation;
+        w.layers = layers;
+        w.canvas = canvas;
+        w.shadow = shadow;
+        w.offscreen = offscreen;
+        w.offscreenIndex = offscreenIdx;
+    }
+    return w;
+}
+
+void FrameRecorder::emitView(Work& w, const render::ViewItem& view, bool canvas) {
+    const std::uint32_t from = canvas ? frame.canvasBegin : 0;
+    const std::uint32_t to = canvas ? static_cast<std::uint32_t>(frame.items.size()) : frame.canvasBegin;
+    w.view = &view;
+    w.aspect = static_cast<float>(w.rect.width) / static_cast<float>(w.rect.height);
+    viewRows(view, w.aspect, w.rows);
+    w.eye = view.world.origin;
+    if (!w.batches.empty()) return;
+    w.records.reserve(std::size_t(to - from) * 4);
+    auto visible = [&](const DrawItem& item) { return (item.layers & view.lens.layers) && (!ids || item.pick); };
+    auto emit = [&](std::uint32_t i, std::uint32_t end, Kind kind, auto indexOf) {
+        while (i < end) {
+            const auto source = indexOf(i++);
+            const auto& item = frame.items[source];
+            if (!visible(item)) continue;
+            const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
+            const bool glyphs = glyphRun(frame, item);
+            auto append = [&](std::uint32_t k) {
+                const auto& current = frame.items[k];
+                if (!glyphs) {
+                    w.records.insert(w.records.end(), {itemSlots[k], current.pick, current.materialIndex, 0});
+                    return;
+                }
+                const auto& m = *current.data;
+                for (std::size_t v = 0; v < m.positions.size(); v += 4) {
+                    const auto a = m.positions[v], b = m.positions[v + 2];
+                    const auto u = m.uvs[v], t = m.uvs[v + 2];
+                    w.glyphs.push_back({{a.x, a.y, b.x, b.y}, {u.x, u.y, t.x, t.y}});
+                    w.records.insert(w.records.end(), {itemSlots[k], current.pick, current.materialIndex,
+                                                      std::uint32_t(w.glyphs.size())});
+                }
+            };
+            append(source);
+            while (i < end) {
+                const auto next = indexOf(i);
+                const auto& candidate = frame.items[next];
+                if (!visible(candidate)) break;
+                if (glyphs) {
+                    if (item.material != candidate.material || !glyphRun(frame, candidate) ||
+                        item.hasScissor != candidate.hasScissor || (item.hasScissor && item.scissor != candidate.scissor) ||
+                        (item.world.determinant() < 0) != (candidate.world.determinant() < 0)) break;
+                } else if (!impl.batchable(frame, item, candidate, ids) || glyphRun(frame, candidate)) break;
+                append(next);
+                ++i;
+            }
+            w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), glyphs ? 6u : item.count, item.first});
+            w.itemOf.push_back(source);
+            w.kinds.push_back(kind);
+        }
+    };
+    const auto direct = [](std::uint32_t i) { return i; };
+    if (canvas) {
+        emit(from, to, ids ? Kind::IdsCanvas : Kind::Canvas, direct);
+    } else {
+        emit(from, frame.blendedBegin, ids ? Kind::Ids : Kind::Opaque, direct);
+        const auto kind = ids ? Kind::Ids : Kind::Blended;
+        if (render::needsBlendOrder(frame, view)) {
+            const auto order = render::blendOrderForView(frame, view);
+            emit(0, static_cast<std::uint32_t>(order.size()), kind, [&](auto i) { return order[i].index; });
+        } else {
+            emit(frame.blendedBegin, to, kind, direct);
+        }
+    }
+}
+
+Status FrameRecorder::planViews() {
+    std::vector<bool> claimedView(frame.views.size(), false);
+    if (useM2C)
+        for (const auto& p : options.pipeline.passes)
+            if (p.kind == PassKind::Graphics && p.renderScene && p.viewIndex) {
+                if (*p.viewIndex >= frame.views.size())
+                    return Error{ErrorCode::OutOfRange, "pipeline.pass." + p.name + ".viewIndex", "viewIndex exceeds frame views"};
+                claimedView[*p.viewIndex] = true;
+            }
+    auto plan = [&](bool canvas) {
+        for (std::size_t vi = 0; vi < frame.views.size(); ++vi) {
+            if (!canvas && claimedView[vi]) continue;
+            const auto& view = frame.views[vi];
+            const auto rect = pixels(view.lens, width, height);
+            if (rect.width == 0 || rect.height == 0) continue;
+            auto& w = acquire(canvas, false, view.lens.layers, canvas || !render::needsBlendOrder(frame, view));
+            w.rect = rect;
+            emitView(w, view, canvas);
+        }
+    };
+    if (options.threeD && (frame.canvasBegin || !activeSky.empty() || hasDefaultSky || !options.pipeline.empty()))
+        plan(false);
+    if (useM2C) {
+        offscreenViews.reserve(options.pipeline.passes.size());
+        for (std::size_t pi = 0; pi < options.pipeline.passes.size(); ++pi) {
+            const auto& p = options.pipeline.passes[pi];
+            if (p.kind != PassKind::Graphics || !p.renderScene) continue;
+            HANIYA_TRY(ext, offscreenPassExtent(impl, frame, options, p, width, height));
+            const render::ViewItem* vptr = nullptr;
+            if (p.camera) {
+                if (auto e = render::validate(p.camera->lens)) return *e;
+                offscreenViews.push_back({{}, p.camera->world, p.camera->lens});
+                vptr = &offscreenViews.back();
+            } else if (p.viewIndex) {
+                vptr = &frame.views[*p.viewIndex];
+            } else if (!frame.views.empty()) {
+                vptr = &frame.views[0];
+            } else {
+                return Error{ErrorCode::MissingInput, "pipeline.pass." + p.name, "renderScene pass requires a camera or frame view"};
+            }
+            auto& w = acquire(false, false, vptr->lens.layers, !render::needsBlendOrder(frame, *vptr), true, pi);
+            w.rect = {0, 0, ext.first, ext.second};
+            emitView(w, *vptr, false);
+        }
+    }
+    if (options.canvas && frame.canvasBegin < frame.items.size())
+        plan(true);
+    return {};
+}
+
+void FrameRecorder::emitCasters(Work& w) {
+    for (std::uint32_t i = 0; i < frame.blendedBegin;) {
+        const auto& item = frame.items[i];
+        if (!item.castShadows) {
+            ++i;
+            continue;
+        }
+        std::uint32_t j = i + 1;
+        const auto& matI = frame.materials[item.materialIndex].second;
+        const auto& shI = impl.shaderOf(frame, item, Kind::Shadow);
+        const bool mirI = item.world.determinant() < 0;
+        while (j < frame.blendedBegin && frame.items[j].castShadows && frame.items[j].mesh == item.mesh &&
+               frame.items[j].meshVersion == item.meshVersion && frame.items[j].first == item.first &&
+               frame.items[j].count == item.count &&
+               impl.shaderOf(frame, frame.items[j], Kind::Shadow) == shI &&
+               frame.materials[frame.items[j].materialIndex].second.polygonOffset == matI.polygonOffset &&
+               frame.materials[frame.items[j].materialIndex].second.cull == matI.cull &&
+               (!matI.cull || *matI.cull == render::CullMode::None || (frame.items[j].world.determinant() < 0) == mirI))
+            ++j;
+        const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
+        for (std::uint32_t k = i; k < j; ++k)
+            w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick, frame.items[k].materialIndex, 0});
+        w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), item.count, item.first});
+        w.itemOf.push_back(i);
+        w.kinds.push_back(Kind::Shadow);
+        i = j;
+    }
+}
+
+// Cascaded shadows for the first directional light that casts them, fitted to the first 3D view:
+// three cascades side by side in one depth atlas, drawn from the opaque casters.
+void FrameRecorder::planCascades() {
+    for (std::size_t i = 0; i < workCount && !mainView; ++i)
+        if (!works[i].canvas && !works[i].offscreen)
+            mainView = &works[i];
+    if (!ids && options.shadows && mainView && options.shadowSize > 0)
+        for (std::size_t i = 0; i < frame.lights.size(); ++i)
+            if (frame.lights[i].light.kind == render::LightKind::Directional && frame.lights[i].light.castShadows) {
+                shadowLight = static_cast<std::uint32_t>(i);
+                break;
+            }
+    if (shadowLight == UINT32_MAX) return;
+    const auto& view = *mainView->view;
+    const float aspect = mainView->aspect;
+    std::optional<render::Bounds> casters;
+    for (std::uint32_t i = 0; i < frame.blendedBegin; ++i)
+        if (frame.items[i].castShadows) {
+            const auto& b = frame.items[i].bounds;
+            if (!casters)
+                casters = b;
+            casters->low = {std::min(casters->low.x, b.low.x), std::min(casters->low.y, b.low.y), std::min(casters->low.z, b.low.z)};
+            casters->high = {std::max(casters->high.x, b.high.x), std::max(casters->high.y, b.high.y), std::max(casters->high.z, b.high.z)};
+        }
+    const float near = view.lens.nearPlane, far = std::max(near * 1.01f, std::min(view.lens.farPlane, options.shadowDistance));
+    float split = near;
+    for (std::uint32_t c = 0; c < cascadeCount; ++c) {
+        const float t = static_cast<float>(c + 1) / cascadeCount;
+        // Practical split: mostly logarithmic, partly uniform.
+        const float splitEnd = .75f * near * std::pow(far / near, t) + .25f * (near + (far - near) * t);
+        cascades[c] = fitCascade(view, aspect, split, splitEnd, frame.lights[shadowLight].direction, casters ? &*casters : nullptr,
+                                 options.shadowSize);
+        split = splitEnd;
+        auto& w = acquire(false, true, 0, true);
+        w.rect = {static_cast<std::int32_t>(c * options.shadowSize), 0, options.shadowSize, options.shadowSize};
+        std::memcpy(w.rows, cascades[c].rows, sizeof w.rows);
+        if (w.batches.empty()) emitCasters(w);
+    }
+}
+
+}  // namespace haniya::renderer::detail
