@@ -26,7 +26,8 @@ void writeModule(std::ostream& out, const char* target, const gpu::CompiledShade
         }
         out << "\n    };\n    " << target << ".entries.push_back({\"" << entry.name << "\", gpu::Stage::"
             << (entry.stage == gpu::Stage::Vertex ? "Vertex" : entry.stage == gpu::Stage::Fragment ? "Fragment" : "Compute")
-            << ", std::vector<std::uint32_t>(std::begin(words), std::end(words))});\n}\n";
+            << ", std::vector<std::uint32_t>(std::begin(words), std::end(words)), "
+            << (entry.discards ? "true" : "false") << "});\n}\n";
     }
 }
 }

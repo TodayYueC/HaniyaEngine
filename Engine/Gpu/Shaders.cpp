@@ -3,6 +3,7 @@
 #include <slang.h>
 #include <slang-com-ptr.h>
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cstring>
@@ -42,6 +43,15 @@ std::string text(slang::IBlob* blob) {
     if (!blob)
         return {};
     return std::string(static_cast<const char*>(blob->getBufferPointer()), blob->getBufferSize());
+}
+
+// OpKill, OpTerminateInvocation or OpDemoteToHelperInvocation anywhere in the module.
+bool mayDiscard(const std::vector<std::uint32_t>& words) {
+    constexpr std::uint32_t header = 5, kill = 252, terminateInvocation = 4416, demoteToHelper = 5380;
+    for (std::size_t i = header; i < words.size(); i += std::max(1u, words[i] >> 16))
+        if (const auto op = words[i] & 0xffffu; op == kill || op == terminateInvocation || op == demoteToHelper)
+            return true;
+    return false;
 }
 
 // The first OpEntryPoint name in a SPIR-V module.
@@ -320,6 +330,7 @@ base::Result<CompiledShader> ShaderCompiler::compile(std::string_view source, st
         entry.name = entryName(entry.spirv);
         if (entry.name.empty())
             entry.name = entries[i].name;
+        entry.discards = entry.stage == Stage::Fragment && mayDiscard(entry.spirv);
         out.entries.push_back(std::move(entry));
     }
     impl_->diagnostics = parseDiagnostics(all);

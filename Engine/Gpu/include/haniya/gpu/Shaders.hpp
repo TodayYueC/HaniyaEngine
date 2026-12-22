@@ -29,6 +29,7 @@ struct CompiledEntry {
     std::string name;      // the SPIR-V entry point name to pass to the pipeline
     Stage stage = Stage::Vertex;
     std::vector<std::uint32_t> spirv;
+    bool discards = false;  // a fragment entry that may leave pixels unwritten
 };
 
 struct CompiledShader {

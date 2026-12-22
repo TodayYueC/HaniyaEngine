@@ -199,6 +199,14 @@ void drawOn(Instance& instance, std::uint32_t index, ShaderCompiler& compiler) {
     CHECK(near(pixel(value(device->read(target)), 64, 5, 5), {0, 255, 0, 255}));
 }
 
+void discardFlag(ShaderCompiler& compiler) {
+    const auto shader = value(compiler.compile(
+        "[shader(\"fragment\")] float4 holes(float2 uv : TEXCOORD0) : SV_Target { if (uv.x > 0.5) discard; return 1; }\n"
+        "[shader(\"fragment\")] float4 solid() : SV_Target { return 1; }\n",
+        "discard.slang", {{"holes", Stage::Fragment}, {"solid", Stage::Fragment}}));
+    CHECK(shader.entries[0].discards && !shader.entries[1].discards);
+}
+
 void shaderErrors(ShaderCompiler& compiler) {
     std::string broken = "float4 fragmentMain() : SV_Target\n{\n    return undefinedColour;\n}\n";
     auto error = failure(compiler.compile(broken, "Materials/broken.slang", {{"fragmentMain", Stage::Fragment}}));
@@ -279,6 +287,7 @@ int main(int argc, char** argv) try {
 
     auto compiler = value(ShaderCompiler::create());
     std::cout << "slang " << compiler->version() << "\n";
+    discardFlag(*compiler);
     shaderErrors(*compiler);
 
     // Requirements no adapter meets produce a readable reason per adapter.

@@ -10,20 +10,12 @@ bool readsTarget(const RenderPassDesc& p, std::string_view target) {
     return std::any_of(p.textures.begin(), p.textures.end(), [&](const auto& t) { return t.second.target == target; });
 }
 
-bool mayDiscard(const gpu::CompiledEntry& fragment) {
-    constexpr std::uint32_t header = 5, kill = 252, terminateInvocation = 4416, demoteToHelper = 5380;
-    const auto& code = fragment.spirv;
-    for (std::size_t i = header; i < code.size(); i += code[i] >> 16)
-        if (const auto op = code[i] & 0xffffu; op == kill || op == terminateInvocation || op == demoteToHelper) return true;
-    return false;
-}
-
 // Whether the pass is sure to replace every pixel of its target.
 bool replacesTarget(const RenderPassDesc& p, const Materials::Impl::Entry& entry, bool isRaw, bool isEffect) {
     const auto& d = p.draw;
     const bool wholeTriangle = isEffect || (!d.indirectBuffer && d.vertices >= 3 && d.instances && !d.firstVertex);
     return !isRaw && wholeTriangle && p.blend == render::BlendMode::Opaque && p.cull == render::CullMode::None &&
-           !(p.attachSceneDepth && p.depthTest) && !mayDiscard(*entry.shader.find(isEffect ? "effectFragment" : "passFrag"));
+           !(p.attachSceneDepth && p.depthTest) && !entry.shader.find(isEffect ? "effectFragment" : "passFrag")->discards;
 }
 }  // namespace
 
