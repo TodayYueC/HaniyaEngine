@@ -112,11 +112,53 @@ void smoothRoughReflection(Device& device, rr::Materials& materials) {
     CHECK(peak > 60 && reversals <= 3);
 }
 
+// The disc leaves the reflections only when a light stands for that very sun: same direction and
+// colour. Otherwise nothing else in the frame would show it.
+void sunDiscInReflections(Device& device, rr::Materials& materials) {
+    Mirror scene(device, materials, .1f);
+    auto options = lit();
+    auto& sky = options.atmosphere->sky;
+    sky.mode = rr::SkyMode::RayleighMie;
+    const float disc = sky.sunIntensity;
+    rr::Stats stats;
+    const auto draw = [&](float intensity) {
+        sky.sunIntensity = intensity;
+        ++options.atmosphere->ibl.version;  // compares pictures, not cache hits
+        return scene.draw(device, options, stats);
+    };
+    const auto centre = [&](float intensity) { return pixel(draw(intensity), 128, 64, 64); };
+
+    // The sky takes its sun from the light, which gives the highlight: the disc adds nothing.
+    const auto derived = draw(disc);
+    CHECK(derived == draw(0));
+    sky.sunDirection = r::Vec3{0, 0, 1};  // the same place, but no longer that light's
+    CHECK(derived != draw(disc));
+
+    // A faint light shining elsewhere does not stand for a sun set by hand.
+    ok(scene.world.setTransform(scene.sun, {{}, haniya::base::axisAngle({1, 0, 0}, -1.5f), {1, 1, 1}}));
+    scene.world.find<r::Light>(scene.sun)->intensity = .001f;
+    sky.sunColor = r::Vec3{1, .94f, .82f};
+    const auto withLight = centre(disc), discless = centre(0);
+    CHECK(withLight[0] > discless[0] + 40);
+    sky.sunIntensity = disc;
+    scene.draw(device, options, stats);
+    CHECK(stats.iblRebuilds == 1);  // the cache follows the disc it shows
+    // A sun with only its colour set by hand is not that light's either.
+    sky.sunDirection.reset();
+    ok(scene.world.setTransform(scene.sun, {}));
+    CHECK(draw(disc) != draw(0));
+
+    ok(scene.world.destroy(scene.sun));
+    sky.sunDirection = r::Vec3{0, 0, 1};
+    CHECK(near(centre(disc), withLight, 2));
+    std::cout << "  mirrored sun: " << int(withLight[0]) << ", without its disc " << int(discless[0]) << '\n';
+}
+
 }  // namespace
 
 void runIblTests(Device& device, rr::Materials& materials) {
     std::string failed;
-    for (auto test : {customSkyKey, smoothRoughReflection})
+    for (auto test : {customSkyKey, smoothRoughReflection, sunDiscInReflections})
         try {
             test(device, materials);
         } catch (const std::exception& e) {

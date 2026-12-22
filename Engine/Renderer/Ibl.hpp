@@ -51,7 +51,8 @@ struct IblState {
     ~IblState();
 
     // Validates IBL settings, populates header.env IBL fields, and adds an "ibl" compute pass if dirty.
-    // The sun's disc is left out of the built-in sky when a directional light already stands for it.
+    // The sun's disc is left out of the built-in sky when its direction and colour both come from a
+    // directional light, which gives the highlight itself.
     // Returns the imported textures that the scene pass should declare as Sampled reads.
     Result<std::vector<GraphTexture>> prepare(
         PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials,

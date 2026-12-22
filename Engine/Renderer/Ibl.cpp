@@ -138,7 +138,8 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         }
         put(nextKey.ambient, &ambient.x);
     } else {
-        nextKey.sunIsLight = sun != frame.lights.end();
+        // Only a sun taken whole from the light is already in the picture as that light's highlight.
+        nextKey.sunIsLight = sun != frame.lights.end() && !atm.sky.sunDirection && !atm.sky.sunColor;
         nextKey.mode = atm.sky.mode;
         put(nextKey.zenith, skyParams.zenith);
         put(nextKey.horizon, skyParams.horizon);
