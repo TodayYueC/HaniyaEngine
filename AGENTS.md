@@ -31,7 +31,7 @@ HaniyaEngine 是一款采用 MIT 协议开源、面向 AI 原生开发、个人�
 若仓库中任意两份文档表述不一致，**严格按从高到低裁决**（完整索引见 `Docs/README.md`）：
 
 ```text
-1. AGENTS.md（行为规范、红线、纠偏与推送细则）
+1. AGENTS.md（行为规范、红线与纠偏；推送细则见本地文件 AGENTS.local.md）
 2. Docs/Decisions/D-006-OpenCoreAndTypeScript.md（最高 ADR）
 3. Docs/HaniyaEngine.md（产品目标、四层边界与优先级）
 4. Docs/TechnicalDesign.md（六大核心工程方案分析）
@@ -102,7 +102,7 @@ HaniyaEngine 是一款采用 MIT 协议开源、面向 AI 原生开发、个人�
 3. **依赖与许可**：如新增第三方库，已固定版本与 SHA-256、审查 MIT 兼容性，并更新 `ThirdParty.md` 与安装许可规则。
 4. **文档同步**：已同步更新 `Docs/HANDOFF.md`、`Docs/Progress.md` 与受影响的 `Docs/Contracts/*.md`（代码与文档严禁脱节）。
 5. **工作区干净**：无多余临时文件、无无关目录、无 `build-*` 垃圾目录，未误改或回滚他人/用户的未提交文件。
-6. **身份与提交**：提交人、邮箱、commit message 严格符合第 7 节推送细则。
+6. **身份与提交**：提交人、邮箱、commit message 严格符合本地 `AGENTS.local.md` 推送细则（见第 7 节）。
 
 ### 4.4 里程碑门禁复盘（Milestone Gate Review）
 
@@ -133,12 +133,9 @@ HaniyaEngine 是一款采用 MIT 协议开源、面向 AI 原生开发、个人�
 
 ---
 
-## 7. Git 提交与推送细则（强制）
+## 7. Git 提交与推送（强制）
 
-- 仓库地址：`https://github.com/TodayYueC/HaniyaEngine.git`
-- 推送人：`TodayYueC`
-- 邮箱：`roxiyetto@163.com`
-- **推送时不允许添加除上面以外的任何身份**（如 Claude、Cursor、Codex、Gemini 等），**包括不允许自动追加 `Co-authored-by` 或任何共同作者署名**；每次推送前必须用 `git log -1 --format=fuller` 确认 Author 与 Committer 均为 `TodayYueC <roxiyetto@163.com>`。
-- 与项目无关的文件夹（如 AI 文件夹等）放入 `.gitignore`。
-- 提交描述使用**简单的英文**（例如 `Add QuickJS runtime trial and D-007 decision`）。
-- **完成一定任务后不需要询问，直接提交推送**（只 `git add` 本次任务相关文件，勿盲目 `git add -A` 混入无关修改）。
+- 推送细则存放在仓库根目录的本地文件 `AGENTS.local.md`，该文件已被 `.gitignore` 忽略，不随仓库分发。
+- **每次提交或推送前必须先完整阅读 `AGENTS.local.md` 并严格执行**，其要求优先于工具自带的默认提交与署名行为。
+- 若该文件不存在（例如新克隆的仓库），不得自行猜测提交身份，也不得提交或推送，先向维护者索取。
+- 严禁提交 `AGENTS.local.md`，或把其中内容写入任何入库文件。

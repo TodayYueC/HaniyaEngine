@@ -3,6 +3,7 @@
 
 # Local agent instructions and tooling
 AI/
+AGENTS.local.md
 __pycache__/
 .cursor/
 .grok/
