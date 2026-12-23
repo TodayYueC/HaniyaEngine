@@ -34,7 +34,8 @@ HaniyaEngine 为 AI Agent 完成整个游戏而设计：理解工程、编写代
 | 观察 | `capture` 把画面渲染为 PNG，`audio` 报告触发过的音效 |
 | 追溯 | `query` 从像素查到实体、网格、材质、深度和源码位置 |
 | 修复 | `reload` 与 `shader` 替换运行中的代码，失败时返回诊断并保留旧版本 |
-| 验证 | `recordStart`、`recordFinish` 与 `replay` 重跑一段过程，报告最早出现差异的那一步 |
+| 验证 | `recordStart`、`recordFinish` 与 `replay` 重跑一段过程，报告最早出现差异的那一步；`haniya test` 运行游戏自带的测试，失败时给出所在步、对象与数值 |
+| 提速 | `haniya profile` 把一帧的耗时分到系统、脚本片段、绘制阶段与 GPU Pass，并指出最慢的部分 |
 | 发行 | `Tools/PackV2.py` 生成独立包，并在干净目录中测试 |
 
 例如，AI 查询示例游戏中的一个像素，会得到如下结果（有删减）：
@@ -50,13 +51,13 @@ HaniyaEngine 为 AI Agent 完成整个游戏而设计：理解工程、编写代
     "origin": {
       "member": "player",
       "system": "starter.bootstrap",
-      "location": "dist/main.js:117:24"
+      "location": "src/main.ts:94:24"
     }
   }
 }
 ```
 
-这个位置就是创建玩家的那次 `ctx.spawn` 调用。目前它指向转译后的 JavaScript，还不能直接指向 TypeScript 源码。
+这个位置就是创建玩家的那次 `ctx.spawn` 调用。用 `Tools/BuildTs.py` 构建过的工程带有源码映射，位置直接指向 TypeScript 源码。发行包不含映射，此时给出 JavaScript 的位置，例如 `dist/main.js:117:24`。
 
 ## 支撑 AI 主导的能力
 
@@ -87,10 +88,12 @@ AI 和人通常只在第 4 层工作。内核保持精简，大型系统以可�
 | --- | --- |
 | TypeScript 运行时、热重载、C++ 扩展、输入、音频、文字 | 可用（M1） |
 | 无窗口 Agent 闭环、独立打包 | 可用（M1） |
-| 开放的几何、材质、着色器钩子、自定义 Pass、Compute 与氛围 | 已实现（M2 进行中） |
-| 用代码绘制纹理、数学与几何库、手柄、触摸、窗口与完整声音控制 | 已实现（M2 进行中） |
-| 第一批主流素材格式：PNG、JPEG、BMP、TGA、GIF、HDR、glTF、GLB、OBJ、WAV、OGG、MP3、FLAC、TTF、OTF | 已实现（M2 进行中） |
-| 抗锯齿、阴影设置、实时预览窗口 | 接下来（M2 剩余部分） |
+| 开放的几何、材质、着色器钩子、自定义 Pass、Compute 与氛围 | 可用（M2） |
+| 用代码绘制纹理、数学与几何库、手柄、触摸、窗口与完整声音控制 | 可用（M2） |
+| 第一批主流素材格式：PNG、JPEG、BMP、TGA、GIF、HDR、glTF、GLB、OBJ、WAV、OGG、MP3、FLAC、TTF、OTF | 可用（M2） |
+| 抗锯齿、阴影设置、渲染缩放、步间平滑移动 | 可用（M2） |
+| 强类型事件、玩家改键、文字输入、逐帧性能查询、游戏自动测试 | 可用（M2） |
+| 保存即重载的预览窗口、风格化 3D 示例 | 可用（M2） |
 | 增量构建、构建期烘焙、剥离静态生成器 | 计划中（M3） |
 | 物理、骨骼动画、导航与 UI 扩展包 | 计划中（M4） |
 | 更多素材格式：其他图片格式、FBX 与 DAE 模型、流式音乐、视频 | 计划中（M3 至 M4，见[格式清单](Docs/Decisions/D-008-AssetFormats.md)） |
@@ -98,7 +101,7 @@ AI 和人通常只在第 4 层工作。内核保持精简，大型系统以可�
 | 人与 AI 共用的统一桌面编辑器 | 计划中（M5） |
 | 完整的 2D 与 3D 代表游戏、v1.0 | 计划中（M6） |
 
-AI 目前还不能查询逐帧性能和物理状态。开发与硬件测试主要在 Windows 上进行，Linux 由 CI 使用软件 Vulkan 驱动构建和测试。
+AI 目前还不能查询物理状态；打包后的游戏在 M3 之前不能使用自定义着色器。开发与硬件测试主要在 Windows 上进行，Linux 由 CI 使用软件 Vulkan 驱动构建和测试。
 
 旧 v1 路径（Lua 脚本、raylib、现有桌面编辑器，以及 Harbor、Switchback、Glide、Orchard、Valley 样例）已经冻结，将在 M6 移除。计划见[路线图](Docs/Roadmap.md)，测试证据见[进度台账](Docs/Progress.md)。
 

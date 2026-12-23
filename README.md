@@ -34,7 +34,8 @@ These steps work today, most of them through `haniya v2`, with no window or edit
 | See | `capture` renders a frame to PNG. `audio` reports the sounds that were triggered. |
 | Trace | `query` maps a pixel to its entity, mesh, material, depth and source location |
 | Fix | `reload` and `shader` swap code in the running game, or return a diagnostic and keep the old version |
-| Verify | `recordStart`, `recordFinish` and `replay` re-run a session and report the first tick that differs |
+| Verify | `recordStart`, `recordFinish` and `replay` re-run a session and report the first tick that differs. `haniya test` plays the tests of a game and names the step, object and values of a failure. |
+| Speed up | `haniya profile` splits the time of a frame into systems, script parts, draw stages and GPU passes, and names the slowest |
 | Ship | `Tools/PackV2.py` builds a standalone package and tests it in a clean folder |
 
 For example, an agent asks about one pixel of the sample game and gets this back (trimmed):
@@ -50,13 +51,13 @@ For example, an agent asks about one pixel of the sample game and gets this back
     "origin": {
       "member": "player",
       "system": "starter.bootstrap",
-      "location": "dist/main.js:117:24"
+      "location": "src/main.ts:94:24"
     }
   }
 }
 ```
 
-That location is the `ctx.spawn` call that created the player. It currently points to the transpiled JavaScript, not the TypeScript source.
+That location is the `ctx.spawn` call that created the player. It names the TypeScript source when the project was built with `Tools/BuildTs.py`, which writes source maps next to the scripts. Packages leave the maps out, so there it names the JavaScript, such as `dist/main.js:117:24`.
 
 ## What supports it
 
@@ -88,10 +89,12 @@ Agents and people normally work in layer 4. The core stays small, and larger sys
 | --- | --- |
 | TypeScript runtime, hot reload, C++ extensions, input, audio, text | Working (M1) |
 | Agent loop without a window, standalone packaging | Working (M1) |
-| Open geometry, materials, shader hooks, custom passes, compute, atmosphere | Implemented (M2, in progress) |
-| Textures drawn from code, math and geometry library, gamepad, touch, window and full sound control | Implemented (M2, in progress) |
-| Common asset formats, first set: PNG, JPEG, BMP, TGA, GIF, HDR, glTF, GLB, OBJ, WAV, OGG, MP3, FLAC, TTF, OTF | Implemented (M2, in progress) |
-| Anti-aliasing, shadow settings, live preview window | Next (rest of M2) |
+| Open geometry, materials, shader hooks, custom passes, compute, atmosphere | Working (M2) |
+| Textures drawn from code, math and geometry library, gamepad, touch, window and full sound control | Working (M2) |
+| Common asset formats, first set: PNG, JPEG, BMP, TGA, GIF, HDR, glTF, GLB, OBJ, WAV, OGG, MP3, FLAC, TTF, OTF | Working (M2) |
+| Anti-aliasing, shadow settings, render scale, smooth motion between steps | Working (M2) |
+| Typed events, key bindings the player can change, text input, per-frame performance queries, game tests | Working (M2) |
+| Live preview window with reload on save, stylized 3D sample | Working (M2) |
 | Incremental builds, build-time baking, stripping static generators | Planned (M3) |
 | Physics, skeletal animation, navigation and UI packages | Planned (M4) |
 | More asset formats: further image types, FBX and DAE models, streamed music, video | Planned (M3 to M4, [format list](Docs/Decisions/D-008-AssetFormats.md)) |
@@ -99,7 +102,7 @@ Agents and people normally work in layer 4. The core stays small, and larger sys
 | Unified desktop editor for people and AI | Planned (M5) |
 | Finished 2D and 3D reference games, v1.0 | Planned (M6) |
 
-Agents cannot yet query per-frame performance or physics state. Development and hardware testing happen mainly on Windows. Linux is built and tested in CI with a software Vulkan driver.
+Agents cannot yet query physics state, and packaged games cannot use custom shaders before M3. Development and hardware testing happen mainly on Windows. Linux is built and tested in CI with a software Vulkan driver.
 
 The older v1 path (Lua scripts, raylib, the current desktop editor and the Harbor, Switchback, Glide, Orchard and Valley samples) is frozen and will be removed in M6. See the [roadmap](Docs/Roadmap.md) for the plan and the [progress log](Docs/Progress.md) for test evidence.
 
