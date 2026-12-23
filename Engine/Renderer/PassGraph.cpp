@@ -17,7 +17,7 @@ bool isTexWrite(GraphAccess a) noexcept {
            a == GraphAccess::StorageWrite || a == GraphAccess::StorageReadWrite;
 }
 bool isTexRead(GraphAccess a) noexcept {
-    return a == GraphAccess::Sampled || a == GraphAccess::DepthRead ||
+    return a == GraphAccess::Sampled || a == GraphAccess::CopyRead || a == GraphAccess::DepthRead ||
            a == GraphAccess::StorageRead || a == GraphAccess::StorageReadWrite;
 }
 bool isTexStorage(GraphAccess a) noexcept {

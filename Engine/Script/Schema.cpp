@@ -148,6 +148,8 @@ std::string buildModuleDts(const content::Registry& registry,
     emitComponentDts(out);
     emitInputDts(out, services.actions);
     emitContextDts(out);
+    emitRayDts(out);
+    emitGpuReadDts(out);
     out << "  export type VertexAttributeFormat = \"f32\" | \"f16\" | \"u8norm\" | \"u16\" | \"u32\";\n";
     out << "  export interface VertexStreamDesc { stride: number; }\n";
     out << "  export interface VertexAttributeDesc { name: string; format: VertexAttributeFormat; components: 1 | 2 | 3 | 4; offset: number; stream?: number; }\n";

@@ -187,6 +187,11 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.net = [raw](script::NetRequest request) {
         if (raw->net_) raw->net_->ask(std::move(request));
     };
+    services.gpu = [raw](script::GpuRequest request) {
+        if (raw->callbacks_.replays) return;
+        if (raw->callbacks_.askGpu) raw->callbacks_.askGpu(std::move(request));
+        else raw->refused_.push_back({request.id, script::Arrival::Kind::Failed, "unavailable", "this run draws no pictures"});
+    };
     services.cancel = [raw](std::uint64_t id) {
         if (raw->files_) raw->files_->cancel(id);
         if (raw->net_) raw->net_->cancel(id);
@@ -393,6 +398,9 @@ Status Session::receive() {
     auto arrived = files_->take();
     for (auto& news : net_->take()) arrived.push_back(std::move(news));
     for (auto& task : host_->finishedTasks(callbacks_.waitForRequests)) arrived.push_back(std::move(task));
+    for (auto& refusal : std::exchange(refused_, {})) arrived.push_back(std::move(refusal));
+    if (callbacks_.gpuAnswers)
+        for (auto& answer : callbacks_.gpuAnswers(callbacks_.waitForRequests)) arrived.push_back(std::move(answer));
     if (callbacks_.soundLevels) {
         std::map<std::uint64_t, std::size_t> levels;
         for (const auto& [id, frames] : callbacks_.soundLevels()) {

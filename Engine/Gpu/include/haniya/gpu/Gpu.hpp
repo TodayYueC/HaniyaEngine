@@ -141,6 +141,11 @@ struct TextureDesc {
     std::uint32_t samples = 1;
 };
 
+// Part of one level and layer, which of a Tex3D is a slice of its depth. Without a size all from x and y on.
+struct TextureRegion {
+    std::uint32_t mip = 0, layer = 0, x = 0, y = 0, width = 0, height = 0;
+};
+
 enum class Filter : std::uint8_t { Nearest, Linear };
 enum class AddressMode : std::uint8_t { Repeat, Mirror, Clamp };
 
@@ -298,10 +303,10 @@ public:
     void dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1);
     void copyBuffer(BufferHandle source, std::uint64_t sourceOffset, BufferHandle destination, std::uint64_t destinationOffset,
                     std::uint64_t bytes);
-    // Graphics list, outside a pass. Copies mip 0 of a CopySource (RGBA8, R32Uint or D32Float)
-    // to offset 0 of a TransferDestination Readback buffer, tightly packed, 4 bytes per texel.
+    // Graphics list, outside a pass. Copies a region of a CopySource to offset 0 of a TransferDestination
+    // Readback buffer, tightly packed; of a depth format the depth, 4 bytes per texel.
     // No conversion or wait. Read the buffer after the submission ticket completes.
-    void copyTextureToBuffer(TextureHandle source, BufferHandle destination);
+    void copyTextureToBuffer(TextureHandle source, BufferHandle destination, const TextureRegion& region = {});
     // Declares a resource reached through its bindless index, outside a pass. The list then keeps
     // it alive, waits for its uploads, and (for a Sampled texture) makes it readable by shaders.
     void use(TextureHandle texture);

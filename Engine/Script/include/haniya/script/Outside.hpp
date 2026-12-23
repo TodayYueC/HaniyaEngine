@@ -52,6 +52,18 @@ struct NetRequest {
     double seconds = 0;           // Without a sign of the other side until it counts as gone.
 };
 
+// What only the graphics card knows, asked for in one step and answered after the next picture was drawn.
+struct GpuRequest {
+    enum class Kind : std::uint8_t { Pick, Target, Texture, Buffer };
+    std::uint64_t id{};
+    Kind kind{};
+    double x = 0, y = 0;          // Pick: pixels of the window.
+    std::string target;           // Target: see renderer::ReadRequest.
+    std::uint64_t resource{};     // Texture and Buffer: slot in the low half, generation in the high one.
+    std::uint32_t mip = 0, layer = 0, left = 0, top = 0, width = 0, height = 0;  // Without a size all of it.
+    std::uint64_t offset = 0, bytes = 0;  // Without bytes up to the end.
+};
+
 struct Arrival {
     enum class Kind : std::uint8_t { Done, Failed, News };  // News can come more than once.
     std::uint64_t id{};  // Of the request.

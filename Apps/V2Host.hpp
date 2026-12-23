@@ -1,6 +1,7 @@
 #pragma once
 // A v2 project without a window: runs it, answers the operations of `haniya v2` and draws pictures of it.
 #include "DebugLines.hpp"
+#include "GpuReads.hpp"
 #include "V2Text.hpp"
 #include "VulkanObservation.hpp"
 #include <haniya/systems/Mixer.hpp>
@@ -37,6 +38,7 @@ struct V2Host {
     } heard;
     std::unique_ptr<Scratch> scratch;  // Before the session, which writes until it ends.
     std::unique_ptr<runtime::Session> session;
+    std::unique_ptr<GpuReads> reads;  // What the game asks about its pictures.
     std::unique_ptr<VulkanObservation> observation;
     ObservedFrame image;
     std::vector<std::string> log;  // What the scripts printed; whoever reports it empties it.

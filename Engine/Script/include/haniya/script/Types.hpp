@@ -231,6 +231,7 @@ struct Services {
     // Their results come back through Host::deliver, under the id of the request.
     std::function<void(FileRequest request)> file;
     std::function<void(NetRequest request)> net;
+    std::function<void(GpuRequest request)> gpu;
     std::function<void(std::uint64_t id)> cancel;
     std::function<Status(const RumbleRequest& request)> rumble;
     // The project's action map. Without actions the names are only those that inputs were queued for.

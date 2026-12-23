@@ -45,6 +45,13 @@ gpu::Format mapPixelFormat(render::PixelFormat format) noexcept {
     return G::RGBA8Unorm;
 }
 
+render::PixelFormat pixelFormatOf(gpu::Format format) noexcept {
+    if (gpu::isDepth(format)) return render::PixelFormat::D32F;
+    for (int i = 0; i <= int(render::PixelFormat::RGBA32I); ++i)
+        if (mapPixelFormat(render::PixelFormat(i)) == format) return render::PixelFormat(i);
+    return render::PixelFormat::RGBA8;  // Its sRGB and BGRA kin.
+}
+
 std::string kindMismatch(render::TextureKind kind, render::PixelFormat format, render::TextureDimension dimension) {
     std::string out = "the shader declares '" + std::string(render::nameOf(kind)) + "', this is " + render::describe(format, dimension);
     for (const auto& [name, other] : render::names<render::TextureKind>())

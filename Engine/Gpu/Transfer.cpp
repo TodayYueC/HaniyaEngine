@@ -39,22 +39,26 @@ void uploadBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image
 }
 }
 
-void detail::copyBaseLevel(const VolkDeviceTable& vk, VkCommandBuffer cmd, const TextureObject& src, VkBuffer dst) {
+void detail::copyRegion(const VolkDeviceTable& vk, VkCommandBuffer cmd, const TextureObject& src, VkBuffer dst, const TextureRegion& region) {
+    const bool volume = src.dimension == TextureDimension::Tex3D;
     VkBufferImageCopy copy{};
     const VkImageAspectFlags aspect = isDepth(src.format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-    copy.imageSubresource = {aspect, 0, 0, 1};
-    copy.imageExtent = {src.width, src.height, 1};
+    copy.imageSubresource = {aspect, region.mip, volume ? 0 : region.layer, 1};
+    copy.imageOffset = {std::int32_t(region.x), std::int32_t(region.y), volume ? std::int32_t(region.layer) : 0};
+    copy.imageExtent = {region.width, region.height, 1};
     vk.vkCmdCopyImageToBuffer(cmd, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &copy);
+    copiedForHost(vk, cmd, dst);
+}
 
-    // Make the transfer visible to mapped host reads after the timeline wait and invalidate.
+void detail::copiedForHost(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkBuffer buffer) {
     VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
     barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
     barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
     barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
     barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.buffer = dst;
-    barrier.size = std::uint64_t{src.width} * src.height * bytesPerPixel(src.format);
+    barrier.buffer = buffer;
+    barrier.size = VK_WHOLE_SIZE;
     VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     dep.bufferMemoryBarrierCount = 1;
     dep.pBufferMemoryBarriers = &barrier;
@@ -367,7 +371,7 @@ Result<std::vector<std::uint8_t>> Device::read(TextureHandle h) {
             s.fail(stale("texture", "source texture"));
         else if (!s.error && s.reference(Kind::Texture, h.index, h.generation, "texture")) {
             s.transition(h, *t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            copyBaseLevel(d.vk, s.cmd, *t, buffer);
+            copyRegion(d.vk, s.cmd, *t, buffer, {0, 0, 0, 0, t->width, t->height});
         }
     }
     auto submitted = submit(std::move(list));

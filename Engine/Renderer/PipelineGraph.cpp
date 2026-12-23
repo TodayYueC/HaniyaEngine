@@ -51,7 +51,8 @@ Status PipelineGraphBuilder::build() {
         return std::any_of(passes.begin(), passes.end(), [&](const auto& p) { return p.slot == slot; });
     };
     const bool scaled = width != ctx.targetDesc.width || height != ctx.targetDesc.height;
-    const bool needIntermediate = useAtm || !ctx.effects.empty() || opt.antialias.any() || scaled ||
+    const bool sceneRead = std::ranges::any_of(opt.reads, [](const auto& r) { return r.target == "sceneColor"; });
+    const bool needIntermediate = useAtm || sceneRead || !ctx.effects.empty() || opt.antialias.any() || scaled ||
         std::any_of(passes.begin(), passes.end(), [&](const auto& p) {
             // Passes write linear colour, which an UNORM target cannot take without the final encode.
             return readsSceneColor(p) || readsSceneDepth(p) || isLegacyEffect(p) || (unorm && targetsSceneColor(p));
@@ -80,6 +81,7 @@ Status PipelineGraphBuilder::build() {
     if (auto e = addScene(needIntermediate, hasSlot(PassSlot::AfterOpaque), canvasLast)) return e;
     if (auto e = emitSlot(PassSlot::AfterTransparent)) return e;
     if (auto e = emitSlot(PassSlot::BeforePost)) return e;
+    addReads(true);
     const bool hasAfterPost = hasSlot(PassSlot::AfterPost), temporal = opt.threeD && opt.antialias.temporal;
     if (auto e = addEffects(sceneDesc, !useAtm && !hasAfterPost && !temporal)) return e;
     if (temporal)
@@ -99,6 +101,7 @@ Status PipelineGraphBuilder::build() {
         };
         graph.addPass(std::move(canvas));
     }
+    addReads(false);
     return {};
 }
 

@@ -103,6 +103,17 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
         return {};
     };
     callbacks.interpolation = true;
+    reads = std::make_unique<GpuReads>(*device);
+    callbacks.askGpu = [this](script::GpuRequest request) { reads->ask(std::move(request)); };
+    // Without a clock a step waits for the answers, and is drawn for them when nobody else had a picture taken of it.
+    callbacks.gpuAnswers = [this](bool wait) {
+        if (reads->waiting()) {
+            image = {};
+            ensureFrame(1, true);
+            image = {};
+        }
+        return reads->take(wait);
+    };
     callbacks.renderTexture = [this](const script::TextureJob& job, render::Resources& resources) {
         return bakeTexture(*device, *materials, resources, job.data, job.pass);
     };
@@ -159,6 +170,10 @@ void V2Host::resetObservation() {
     observation->setOverlay([this](gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame) {
         return debugLines->draw(list, target, frame);
     });
+    observation->setCompanion({[this](renderer::Options& options) { reads->before(options); },
+                               [this](renderer::Renderer& renderer, gpu::CommandList& list, const std::shared_ptr<const render::Frame>& frame, const renderer::Options& options,
+                                      renderer::Stats& stats) { return reads->after(renderer, list, frame, options, width, height, stats); },
+                               [this](gpu::Ticket ticket) { reads->submitted(ticket); }});
 }
 
 void V2Host::checkViewport() const {
@@ -212,6 +227,7 @@ Json V2Host::takeLog() {
 void V2Host::releaseDevice() {
     image = {};
     observation.reset();
+    reads.reset();
     debugLines.reset();
     materials.reset();
     (void)device->waitIdle();
@@ -221,6 +237,7 @@ void V2Host::releaseDevice() {
 void V2Host::close() {
     image = {};
     observation.reset();  // Before the resources of the session it draws.
+    reads.reset();
     session.reset();
     scratch.reset();
     debugLines->clear();

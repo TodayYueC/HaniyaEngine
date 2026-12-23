@@ -25,13 +25,12 @@ detail::AttrSlotGpu makeSlot(const render::VertexAttribute& attr, std::uint64_t 
 
 std::uint32_t mapBufferUsage(render::BufferUsage usage) noexcept {
     using U = render::BufferUsage;
-    std::uint32_t out = gpu::TransferDestination;
+    std::uint32_t out = gpu::TransferDestination | gpu::TransferSource;  // Options::reads copies out of any of them.
     if (render::hasUsage(usage, U::Vertex)) out |= gpu::Vertex;
     if (render::hasUsage(usage, U::Index)) out |= gpu::Index;
     if (render::hasUsage(usage, U::Uniform)) out |= gpu::Uniform | gpu::Storage;
     if (render::hasUsage(usage, U::Storage)) out |= gpu::Storage;
     if (render::hasUsage(usage, U::Indirect)) out |= gpu::Indirect;
-    if (render::hasUsage(usage, U::TransferSrc)) out |= gpu::TransferSource;
     if (render::hasUsage(usage, U::TransferDst)) out |= gpu::TransferDestination;
     return out;
 }

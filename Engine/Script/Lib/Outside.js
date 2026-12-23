@@ -11,7 +11,10 @@
       this.#id = id;
       this.#valueOf = valueOf;
       this.state = "waiting";
-      waiting.set(id, (...arrival) => settle(this, ...arrival));
+      if (id !== undefined) waiting.set(id, (...arrival) => settle(this, ...arrival));
+    }
+    static settled(value) {
+      return Object.assign(new Pending(), { state: "done", value });
     }
     cancel() {
       if (this.state !== "waiting") return;

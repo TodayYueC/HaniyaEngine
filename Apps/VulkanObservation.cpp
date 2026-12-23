@@ -28,6 +28,7 @@ struct VulkanObservation::Impl {
     std::function<void(renderer::Options&)> change;
     bool live = false;
     Overlay overlay;
+    Companion companion;
     gpu::TextureHandle color, ids;
     struct Slot {
         std::array<gpu::BufferHandle, 3> buffers{};
@@ -63,7 +64,8 @@ struct VulkanObservation::Impl {
         return options;
     }
 
-    render::Status record(Slot& slot, const render::Frame& frame, bool frustumCulling) {
+    render::Status record(Slot& slot, const std::shared_ptr<const render::Frame>& source, bool frustumCulling) {
+        const auto& frame = *source;
         for (auto& buffer : slot.buffers) {
             if (buffer) continue;
             auto result = device.createBuffer({std::uint64_t(width) * height * 4, gpu::TransferDestination,
@@ -86,9 +88,13 @@ struct VulkanObservation::Impl {
                 settling.antialias.restart = options.antialias.restart = false;
             }
         }
+        if (companion.before) companion.before(options);
         auto draw = renderer.draw(frame, list, color, options);
         if (auto* error = std::get_if<base::Error>(&draw)) return *error;
         slot.stats = std::get<renderer::Stats>(std::move(draw));
+        if (companion.after)
+            if (auto error = companion.after(renderer, list, source, options, slot.stats)) return error;
+        options.reads.clear();
         if (overlay)
             if (auto error = overlay(list, color, frame)) return error;
         list.copyTextureToBuffer(color, slot.buffers[0]);
@@ -104,6 +110,7 @@ struct VulkanObservation::Impl {
         auto submit = device.submit(std::move(list));
         if (auto* error = std::get_if<base::Error>(&submit)) return *error;
         slot.ticket = std::get<gpu::Ticket>(submit);
+        if (companion.submitted) companion.submitted(slot.ticket);
         return {};
     }
 };
@@ -134,6 +141,7 @@ void VulkanObservation::setRenderPipeline(renderer::RenderPipelineDesc pipeline)
 
 void VulkanObservation::setOptions(std::function<void(renderer::Options&)> change) { impl_->change = std::move(change); }
 void VulkanObservation::setLive(bool live) { impl_->live = live; }
+void VulkanObservation::setCompanion(Companion companion) { impl_->companion = std::move(companion); }
 void VulkanObservation::setOverlay(Overlay overlay) { impl_->overlay = std::move(overlay); }
 
 render::Result<MeasuredFrame> VulkanObservation::measure(const render::Frame& frame) {
@@ -176,7 +184,7 @@ render::Status VulkanObservation::enqueue(std::shared_ptr<const render::Frame> f
     for (auto& slot : d.slots) {
         if (slot.source) continue;
         if (auto error = d.cache.prepare(*frame)) return error;
-        if (auto error = d.record(slot, *frame, frustumCulling)) {
+        if (auto error = d.record(slot, frame, frustumCulling)) {
             d.cache.complete(frame->key.frame, d.resources);
             return error;
         }

@@ -85,6 +85,12 @@
 - `ctx.renderTexture` 用 Pass 着色器画一次纹理并生成 mip。当前只在开发期可用，打包后的预编译属于 `M3-D`。
 - `Vec2/3/4`、`Quat`、`Mat4`、`Ray`、`Box3`、`SeededRng`、`Curve` 与 `Scalar` 都是普通数组上的函数，结果可以直接写进组件、uniform 与网格。
 - `geometry.*` 与 `gen.*` 使用同一批生成器和参数；另有 `merge`、`transform`、`normals`、`tangents` 与 `raycast`。轮廓校验近似线性：200,000 点 0.10 s，400,000 点 0.23 s。
+- **场景射线（`M3-H`，`Engine/Render/Rays.cpp`，测试 `Rays`、`ScriptLibrary`，样例 `Samples/Basics/WindyMeadow`）**：
+  - `ctx.raycast(射线, 选项?)` 返回最近的一个三角形，`ctx.raycastAll` 返回沿途每个实体最近的一处，由近到远。结果含实体、网格、距离、位置、法线、UV、三角形、重心坐标与材质槽；
+  - 选项：`maxDistance`、`layers`、`backFaces`、`pickable`、`ignore`（实体或列表，连同它们的下级）；
+  - 在 CPU 上按真实三角形精确计算，各平台结果相同，服务端也能用。系统的 `reads` 要包含 `MeshInstance` 与 `Transform`；
+  - 本步用 `set` 或 `query` 做的改动立即生效，`spawn` 的实体从下一步起算。不知道顶点着色器移动了什么（用 `ctx.pick`），不含画布上的图形、点与线；
+  - 实测（RTX 4070 SUPER 所在的电脑）：10001 个实体中第一条射线 3.5 ms，之后每个系统的第一条约 0.6 ms，1000 条约 0.7 ms，每条之前都移动一个物体时 1000 条约 1.2 ms。网格的三角形在第一条射线靠近时排序，一百万个三角形约 0.2 秒，应在载入时先发一条。
 
 ## 9. 素材（`M2-E`）
 

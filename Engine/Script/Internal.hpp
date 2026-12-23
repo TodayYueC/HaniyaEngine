@@ -1,6 +1,7 @@
 #pragma once
 #include "SourceMap.hpp"
 #include <haniya/render/Components.hpp>
+#include <haniya/render/Rays.hpp>
 #include <haniya/script/Host.hpp>
 #include <quickjs.h>
 #include <algorithm>
@@ -232,6 +233,7 @@ struct Host::Impl {
     // What the renderer was last told to use; keeps released resources alive while it does.
     std::optional<AtmosphereDesc> atmosphere;
     RenderPipelineDesc pipeline;
+    render::RayScene rays;  // For ctx.raycast; told of every write to transforms and instances.
     std::vector<TextureJob> stepTextureJobs, textureJobs;  // Of the running step, and of committed ones.
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
@@ -444,6 +446,12 @@ void attachHostCalls(JSContext* ctx, JSValue obj);
 void attachInput(JSContext* ctx, JSValue obj);
 JSValue makeInput(JSContext* ctx, const InputState& input);
 void attachDevelopment(JSContext* ctx, JSValue obj, Instance& inst);
+// GpuApi.cpp
+void attachGpuNatives(JSContext* ctx, JSValue native);
+void emitGpuReadDts(std::ostream& out);
+// RayApi.cpp
+void attachRays(JSContext* ctx, JSValue obj);
+void emitRayDts(std::ostream& out);
 void attachTestNatives(JSContext* ctx, JSValue native, Instance& inst);
 void emitDebugDts(std::ostream& out);
 void emitTestingDts(std::ostream& out);

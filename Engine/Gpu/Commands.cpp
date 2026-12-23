@@ -558,9 +558,10 @@ void CommandList::copyBuffer(BufferHandle source, std::uint64_t sourceOffset, Bu
         return;
     VkBufferCopy region{sourceOffset, destinationOffset, bytes};
     s.device->vk.vkCmdCopyBuffer(s.cmd, src->buffer, dst->buffer, 1, &region);
+    if (dst->memory == Memory::Readback) copiedForHost(s.device->vk, s.cmd, dst->buffer);
 }
 
-void CommandList::copyTextureToBuffer(TextureHandle source, BufferHandle destination) {
+void CommandList::copyTextureToBuffer(TextureHandle source, BufferHandle destination, const TextureRegion& region) {
     auto& s = *impl_;
     if (s.error)
         return;
@@ -574,18 +575,22 @@ void CommandList::copyTextureToBuffer(TextureHandle source, BufferHandle destina
         return s.fail(stale(where, src ? "destination buffer" : "source texture"));
     if (!(src->usage & CopySource))
         return s.fail(Error{ErrorCode::InvalidValue, where, "source texture lacks CopySource usage"});
-    if (src->format != Format::RGBA8Unorm && src->format != Format::RGBA8Srgb &&
-        src->format != Format::R32Uint && src->format != Format::R32Float && !isDepth(src->format))
-        return s.fail(Error{ErrorCode::Unsupported, where, std::string("cannot copy ") + formatName(src->format)});
+    auto part = region;
+    const auto width = std::max(1u, src->width >> std::min(part.mip, 31u)), height = std::max(1u, src->height >> std::min(part.mip, 31u));
+    const auto layers = src->dimension == TextureDimension::Tex3D ? std::max(1u, src->layers >> std::min(part.mip, 31u)) : src->layers;
+    if (part.mip >= src->mips || part.layer >= layers || part.x >= width || part.y >= height || part.width > width - part.x || part.height > height - part.y)
+        return s.fail(Error{ErrorCode::OutOfRange, where, "the region lies outside the texture"});
+    if (!part.width) part.width = width - part.x;
+    if (!part.height) part.height = height - part.y;
     if (dst->memory != Memory::Readback || !(dst->usage & TransferDestination))
         return s.fail(Error{ErrorCode::InvalidValue, where, "destination must be a TransferDestination readback buffer"});
-    if (dst->size < std::uint64_t{src->width} * src->height * 4)
-        return s.fail(Error{ErrorCode::OutOfRange, where, "destination buffer is too small for the base level"});
+    if (dst->size < std::uint64_t{part.width} * part.height * (isDepth(src->format) ? 4 : bytesPerPixel(src->format)))
+        return s.fail(Error{ErrorCode::OutOfRange, where, "destination buffer is too small for the region"});
     if (!s.reference(Kind::Texture, source.index, source.generation, where) ||
         !s.reference(Kind::Buffer, destination.index, destination.generation, where))
         return;
     s.transition(source, *src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    copyBaseLevel(s.device->vk, s.cmd, *src, dst->buffer);
+    copyRegion(s.device->vk, s.cmd, *src, dst->buffer, part);
 }
 
 void CommandList::use(TextureHandle h) {

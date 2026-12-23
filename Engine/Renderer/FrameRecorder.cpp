@@ -98,7 +98,9 @@ void FrameRecorder::resolveShaders() {
             pushFallback("shader." + fogShader);
     }
     const bool smoothed = !ids && options.threeD && (options.antialias.any() || width != desc.width || height != desc.height);
-    useM2C = !ids && (options.atmosphere.has_value() || !options.pipeline.empty() || smoothed);
+    useM2C = !ids && (options.atmosphere.has_value() || !options.pipeline.empty() || smoothed ||
+                      std::ranges::any_of(options.reads, [](const ReadRequest& r) { return r.target == "sceneColor"; }));
+    stats.reads.resize(options.reads.size());
     hasDefaultSky = !ids && activeSky.empty() && options.atmosphere.has_value() && options.atmosphere->sky.mode != SkyMode::None;
     const bool plain = !ids && !useM2C && activeSky.empty() && activeFog.empty();
     unlit = plain && std::all_of(frame.materials.begin(), frame.materials.end(),
@@ -163,8 +165,13 @@ Result<Stats> FrameRecorder::run() {
 
     auto ran = useM2C ? recordPipeline() : recordBasic();
     impl.pool.endFrame();
-    if (auto* error = std::get_if<Error>(&ran)) return *error;
+    if (auto* error = std::get_if<Error>(&ran)) {
+        for (const auto& read : stats.reads)
+            if (read.buffer) (void)device->destroy(read.buffer);
+        return *error;
+    }
     if (options.depthReadback && width == desc.width && height == desc.height) list.copyTextureToBuffer(depth->texture, options.depthReadback);
+    recordReads();
     stats.passes = std::get<std::vector<std::string>>(std::move(ran));
     finishPhase(stats.commandsMs);
     return std::move(stats);

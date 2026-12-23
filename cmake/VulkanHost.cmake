@@ -64,7 +64,7 @@ if(vulkan_editor)
 endif()
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp Apps/V2Host.cpp Apps/V2HostOps.cpp Apps/V2Hear.cpp Apps/V2Profile.cpp
-    Apps/V2Test.cpp Apps/V2Build.cpp Apps/V2Edit.cpp Apps/V2Guide.cpp Apps/DebugLines.cpp)
+    Apps/V2Test.cpp Apps/V2Build.cpp Apps/V2Edit.cpp Apps/V2Guide.cpp Apps/DebugLines.cpp Apps/GpuReads.cpp)
   set(guide "${PROJECT_SOURCE_DIR}/Apps/Guide")
   haniya_embed("${PROJECT_BINARY_DIR}/generated/tool/Guide.inc" guideFiles Guide.json "${guide}/Guide.json"
     Starter/project.haniya "${guide}/Starter/project.haniya" Starter/package.json "${guide}/Starter/package.json" Starter/gitignore "${guide}/Starter/gitignore"
@@ -123,7 +123,7 @@ if(NOT vulkan_player)
   return()
 endif()
 
-add_executable(player Apps/VulkanPlayer.cpp Apps/V2VulkanPlayer.cpp Apps/V2Play.cpp Apps/V2Server.cpp Apps/PlayerHud.cpp)
+add_executable(player Apps/VulkanPlayer.cpp Apps/V2VulkanPlayer.cpp Apps/V2Play.cpp Apps/GpuReads.cpp Apps/V2Server.cpp Apps/PlayerHud.cpp)
 target_link_libraries(player PRIVATE haniya_presentation haniya_baked_materials haniya_text haniya_runtime
   haniya_sdl_audio haniya_platform SDL3::SDL3-static)
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
@@ -144,6 +144,8 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2Preview COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Preview.py"
     $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2Preview PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
+  add_test(NAME WindowReads COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/WindowReads.py" $<TARGET_FILE:haniya> ${v2_validation_args})
+  set_tests_properties(WindowReads PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
   foreach(test V2Guide NpmPackages)
     add_test(NAME ${test} COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/${test}.py" $<TARGET_FILE:haniya> ${v2_validation_args})
     set_tests_properties(${test} PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")

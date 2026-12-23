@@ -138,11 +138,13 @@ Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext
                 overlay(&t.position.x, &c.pos[i * 3], &c.origPos[i * 3], 3);
                 overlay(&t.scale.x, &c.scl[i * 3], &c.origScl[i * 3], 3);
                 if (turned) std::memcpy(&t.rotation.x, &c.rot[i * 4], 4 * sizeof(float));  // Its numbers belong together.
+                inst.host->rays.moved(entities[i]);
                 if (auto err = step.setTransform(entities[i], t)) return err;
             }
             continue;
         }
         if (sc.core) {
+            inst.host->rays.look();
             if (auto err = sc.core->commit(step)) return err;
             continue;
         }

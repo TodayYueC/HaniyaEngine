@@ -202,6 +202,85 @@ void meshes() {
     rig.step();
 }
 
+// Rays against what stands in the game, with changes of the same step; and what a run without pictures says to questions about them.
+void raysAndReads() {
+    Rig rig;
+    std::vector<script::GpuRequest> asked;
+    rig.services.gpu = [&](script::GpuRequest r) { asked.push_back(std::move(r)); };
+    rig.system(R"(
+        if (ctx.tick === 0n) {
+          const mesh = ctx.createMesh(geometry.box({ width: 2, height: 2, depth: 2 })), material = ctx.createMaterial({});
+          kept.a = ctx.spawn(); kept.b = ctx.spawn(); kept.child = ctx.spawn();
+          ctx.add(kept.a, Transform, { position: [0, 0, 0] }); ctx.add(kept.b, Transform, { position: [0, 5, 0] }); ctx.add(kept.child, Transform, { position: [0, 3, 0] });
+          for (const [e, layers] of [[kept.a, 1], [kept.b, 2], [kept.child, 4]]) ctx.add(e, MeshInstance, { mesh, material, layers });
+          ctx.setParent(kept.child, kept.b);
+          assert(ctx.raycast(Ray.of([0, 20, 0], [0, -1, 0])) === null, "spawned things come with the next step");
+          kept.texture = ctx.createTexture({ width: 3, height: 2, srgb: false, pixels: new Uint8Array(24).map((_, i) => i) });
+          kept.half = ctx.createTexture({ width: 2, height: 1, format: "rgba16f", pixels: new Uint16Array([0x3c00, 0x4000, 0, 0xc000, 0x3800, 0, 0, 0x7bff]) });
+          kept.buffer = ctx.createBuffer({ size: 12, usage: ["storage"] });
+          return;
+        }
+        const down = Ray.of([0.25, 20, 0.5], [0, -1, 0]);
+        const order = (o) => ctx.raycastAll(down, o).map((h) => h.entity === kept.a ? "a" : h.entity === kept.b ? "b" : "c").join("");
+        assert(order() === "cba", "nearest first: " + order());
+        const top = ctx.raycast(down);
+        assert(top.entity === kept.child && Math.abs(top.distance - 11) < 1e-5 && Vec3.distance(top.point, [0.25, 9, 0.5]) < 1e-5 && top.normal[1] === 1, "the child, carried by its parent");
+        assert(top.weights.length === 3 && Math.abs(top.weights[0] + top.weights[1] + top.weights[2] - 1) < 1e-6 && top.slot === 0, "weights");
+        assert(order({ layers: 3 }) === "ba" && order({ maxDistance: 15 }) === "cb" && order({ ignore: kept.b }) === "a" && order({ ignore: [kept.a, kept.child] }) === "b", "options");
+        assert(ctx.raycast(Ray.of([0.25, 20, 0.5], [0, 1, 0])) === null, "away from everything");
+        assert(ctx.raycast(Ray.of([0, 0, 0], [0, 1, 0]), { layers: 1 }) === null && ctx.raycast(Ray.of([0, 0, 0], [0, 1, 0]), { layers: 1, backFaces: true }).distance === 1, "from inside");
+        ctx.set(kept.b, Transform, { position: [0, -10, 0] });
+        assert(order() === "acb", "moved with set: " + order());
+        ctx.query([Transform, MeshInstance], (q) => { for (let i = 0; i < q.count; i++) if (q.entities[i] === kept.a) q.Transform.position[i * 3] = 50; });
+        assert(order() === "cb", "moved in a query: " + order());
+        ctx.set(kept.child, MeshInstance, { pickable: false });
+        assert(order({ pickable: true }) === "b", "pickable");
+        ctx.set(kept.b, Transform, { position: [0, 5, 0] }); ctx.set(kept.a, Transform, { position: [0, 0, 0] }); ctx.set(kept.child, MeshInstance, { pickable: true });
+
+        const refused = (run) => { try { run(); } catch (e) { return String(e); } return ""; };
+        for (const [run, why] of [[() => ctx.raycast(), "a ray"], [() => ctx.raycast({ origin: [0, 0], direction: [0, 1, 0] }), "origin"], [() => ctx.raycast(Ray.of([0, 0, 0], [0, 0, 0])), "direction"],
+            [() => ctx.raycast(down, { maxDistance: -1 }), "maxDistance"], [() => ctx.raycast(down, { ignore: [3] }), "ignore[0]"], [() => ctx.raycast(down, 5), "options"],
+            [() => ctx.readTexture(kept.texture, { x: 3 }), "outside"], [() => ctx.readTexture(kept.texture, { width: 4 }), "outside"], [() => ctx.readBuffer(kept.buffer, { offset: 12 }), "outside"],
+            [() => ctx.readTarget(5), "name of a target"], [() => ctx.pick("a", 1), "two numbers"]])
+          assert(refused(run).includes(why) || refused(run).includes("expected") && why !== "outside", why + ": " + refused(run));
+
+        const part = ctx.readTexture(kept.texture, { x: 1, y: 1 });
+        assert(part.state === "done" && part.value.width === 2 && part.value.height === 1 && [...part.value.data].join() === "16,17,18,19,20,21,22,23", "a part of what the game made");
+        const half = ctx.readTexture(kept.half).value;
+        assert(half.data instanceof Float32Array && [...half.data].join() === "1,2,0,-2,0.5,0,0,65504", "halves " + [...half.data]);
+        part.cancel();
+        if (ctx.tick === 1n) { kept.pick = ctx.pick(10, 20); kept.sky = ctx.pick(1, 1); kept.read = ctx.readTarget("picture", { width: 1, height: 1 }); kept.bytes = ctx.readBuffer(kept.buffer, { offset: 4 }); }
+        if (ctx.tick === 2n) {
+          assert(kept.pick.state === "done" && kept.pick.value.entity === kept.a && kept.pick.value.point[1] === 2.5 && kept.sky.value === null, "picked");
+          assert(kept.read.value.data[2] === 3 && kept.read.value.channels === 4, "pixels");
+          assert(kept.bytes.state === "failed" && kept.bytes.error.code === "unavailable", "no answer");
+          ctx.metric("done", 1);
+        }
+    )", {}, "const kept = {};");
+    rig.step();
+    CHECK(asked.empty());
+    rig.step();
+    CHECK(asked.size() == 4 && asked[0].kind == script::GpuRequest::Kind::Pick && asked[0].x == 10 && asked[2].target == "picture" && asked[2].width == 1 && asked[3].offset == 4);
+    const auto first = [&] {
+        world::EntityHandle e;
+        ok(rig.world.each<const render::MeshInstance>([&](world::EntityHandle h, const render::MeshInstance& m) { if (m.layers == 1) e = h; }));
+        return std::uint64_t(e.generation) << 32 | e.slot;
+    }();
+    using A = script::Arrival;
+    std::vector<A> answers{{asked[0].id, A::Kind::Done, "", "{\"entity\":\"" + std::to_string(first) + "\",\"point\":[1,2.5,3],\"distance\":4}"}, {asked[1].id, A::Kind::Done, "", "null"},
+                           {asked[2].id, A::Kind::Done, "", "{\"width\":1,\"height\":1,\"channels\":4,\"numbers\":\"Uint8\"}", std::make_shared<const script::Bytes>(script::Bytes{1, 2, 3, 4})},
+                           {asked[3].id, A::Kind::Failed, "unavailable", "this run draws no pictures"}};
+    ok(rig.host->deliver(answers));
+    rig.step();
+    CHECK(rig.host->metrics().at("done") == 1);
+
+    // Looking is reading, and has to be declared like it.
+    Rig strict;
+    ok(strict.load("defineSystem({ name: 'g.blind', reads: [Transform], run(ctx) { ctx.raycast(Ray.of([0,0,0],[0,1,0])); } });"));
+    const auto undeclared = strict.failStep();
+    CHECK(has(undeclared.path + undeclared.message, "MeshInstance"));
+}
+
 // Errors thrown inside the library name the script's line, not the library's.
 void places() {
     Rig rig;
@@ -229,6 +308,7 @@ int main() try {
     randomNumbers();
     textures();
     meshes();
+    raysAndReads();
     places();
     startup();
     std::puts("ok");

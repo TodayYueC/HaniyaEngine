@@ -54,6 +54,7 @@ private:
     Status addTemporal(bool drawnOverLater);
     Status addFinish();
     Status addDepthReadback();
+    void addReads(bool scene);  // Reads.cpp: those of the scene's colour, or of named targets.
     Status addFull(std::string name, const char* fragment, GraphTexture source, GraphTexture target, gpu::Format format, std::uint32_t w,
                    std::uint32_t h, std::uint32_t flags);
     // SceneSamples.cpp

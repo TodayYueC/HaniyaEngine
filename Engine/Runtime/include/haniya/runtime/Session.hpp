@@ -74,6 +74,10 @@ struct HostCallbacks {
     bool replays = false;  // What scripts ask for is not carried out: the recording says what came of it.
     // Remember where things were a step ago, which extract needs to show the time between steps.
     bool interpolation = false;
+    // Questions for the graphics card, and the answers that have come; with `wait` those to all questions so far.
+    // Without them, as on a server, scripts hear that they are unavailable.
+    std::function<void(script::GpuRequest)> askGpu;
+    std::function<std::vector<script::Arrival>(bool wait)> gpuAnswers;
     // Pixels of a texture drawn by a shader, in the layout of job.data.
     std::function<Result<std::vector<std::uint8_t>>(const script::TextureJob& job, render::Resources& resources)> renderTexture;
 };
@@ -186,6 +190,7 @@ private:
     script::Budget budget_;
     std::vector<systems::AudioRequest> pendingSounds_;
     std::vector<script::SoundFeed> pendingFeeds_;
+    std::vector<script::Arrival> refused_;  // Questions for a graphics card that is not there.
     std::vector<systems::AudioCue> drainedAudio_;
     std::vector<systems::SoundControl> pendingControls_, drainedControls_;
     std::unique_ptr<world::Recorder> recorder_;

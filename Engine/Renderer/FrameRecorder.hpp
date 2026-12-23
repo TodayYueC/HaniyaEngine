@@ -123,6 +123,8 @@ private:
     Status drawWorks(gpu::CommandList& l, Which which, const PassShape& pass, std::array<float, 4> clear,
                      std::uint32_t shadowMap, std::size_t offscreenIdx = SIZE_MAX);
 
+    void recordReads();  // Reads.cpp
+
     bool hasCanvas() const;
     Result<std::vector<std::string>> recordPipeline();
     Result<std::vector<std::string>> recordBasic();

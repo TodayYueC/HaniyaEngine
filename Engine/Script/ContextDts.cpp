@@ -203,6 +203,29 @@ void emitStepContextDts(std::ostream& out) {
     setParent(child: EntityId, parent: EntityId | null): void;
     parent(entity: EntityId): EntityId | null;
     children(entity: EntityId): EntityId[];
+    /**
+     * The nearest triangle of a mesh in the game that the ray meets, or null. The answer is exact and the same on every computer, also on a
+     * server; it does not know what a vertex shader moves (see pick) and leaves out what is on the canvas. Changes made with set count at
+     * once, what this step spawns from the next one on. The system needs MeshInstance and Transform among its reads. Thousands of rays a step
+     * are fine; the first one near a mesh sorts its triangles.
+     *   const ground = ctx.raycast({ origin: [x, 100, z], direction: [0, -1, 0] }, { layers: 2 });
+     */
+    raycast(ray: Ray, opts?: RaycastOptions): SceneHit | null;
+    /** The nearest hit of every entity on the way, nearest first. */
+    raycastAll(ray: Ray, opts?: RaycastOptions): SceneHit[];
+    /**
+     * What is drawn at a pixel of the window (input.mouseX, input.mouseY), or null. Exactly what is seen, moved by shaders or on the canvas, of
+     * the instances with pickable. Like the reads below it is answered with the next picture, a step or a few later, and part of recordings. Graphics
+     * cards round differently, so what must be the same for all players of a game is better decided with raycast.
+     */
+    pick(x: number, y: number): Pending<PickedPoint | null, GpuProblem>;
+    /** Pixels of a texture. Those that were loaded or came from the game are there at once, also on a server; what shaders drew follows. */
+    readTexture(texture: TextureHandle, region?: ReadRegion): Pending<ReadPixels, GpuProblem>;
+    /** Pixels of a target of the render pipeline, as the next picture leaves it; or "picture", all that is seen (a thumbnail for a save), "sceneColor",
+        linear and before the effects, or "sceneDepth", from 0 near to 1 far. */
+    readTarget(target: string, region?: ReadRegion): Pending<ReadPixels, GpuProblem>;
+    /** What compute shaders wrote into a buffer, after the next picture. */
+    readBuffer(buffer: BufferHandle, range?: { offset?: number; bytes?: number }): Pending<ArrayBuffer, GpuProblem>;
     /** False once the entity was destroyed. Everything else done with its id then throws. */
     alive(entity: EntityId): boolean;
     random(stream?: string): number;

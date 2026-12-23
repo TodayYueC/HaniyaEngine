@@ -10,7 +10,7 @@ from StylizedBay import REPO, haniya
 
 KEYS = {"EndlessMap": ["KeyW", "KeyA"], "SavedGame": ["Space", "KeyD", "KeyK"], "LiveMusic": ["KeyW", "Space"], "Together": ["KeyH", "KeyD"],
         "NoiseVolume": ["KeyD", "KeyW"], "InkCartoon": ["KeyD", "KeyW"], "LanternHall": ["KeyD", "KeyA"],
-        "MirrorPond": ["KeyD", "KeyA"]}
+        "MirrorPond": ["KeyD", "KeyA"], "WindyMeadow": ["KeyD", "Space"]}
 
 
 def main():
@@ -23,7 +23,7 @@ def main():
         assert played["passed"] and not played["failed"], played
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
-            ops = [{"op": "recordStart", "every": 1}, {"op": "step", "count": 20}, {"op": "input", "keysDown": KEYS.get(game.name, [])},
+            ops = [{"op": "recordStart", "every": 1}, {"op": "step", "count": 20}, {"op": "input", "mouse": [280, 260], "keysDown": KEYS.get(game.name, [])},
                    {"op": "step", "count": 200}, {"op": "recordFinish", "path": str(d / "run.replay")}, {"op": "replay", "path": str(d / "run.replay")}]
             (d / "request.json").write_text(json.dumps({"seed": 1, "viewport": [640, 360], "ops": ops}), encoding="utf8")
             replay = haniya(exe, "v2", *flags, game, d / "request.json")["results"][-1]

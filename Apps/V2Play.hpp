@@ -1,5 +1,6 @@
 #pragma once
 // A v2 game in a window. The player and the preview run it through this same code.
+#include "GpuReads.hpp"
 #include "V2Data.hpp"
 #include "V2Text.hpp"
 #include "V2Window.hpp"
@@ -102,6 +103,7 @@ private:
     std::unique_ptr<V2TextBridge> text_;
     std::unique_ptr<V2SdlAudio> audio_;
     std::unique_ptr<runtime::Session> session_;
+    std::unique_ptr<GpuReads> reads_;  // What the game asks about its pictures.
     std::unique_ptr<Stage> stage_;
     std::deque<Flight> flights_;
     std::optional<world::FixedClock> clock_;

@@ -63,7 +63,7 @@ add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/
   Engine/Renderer/TextureUpload.cpp Engine/Renderer/TextureFormats.cpp Engine/Renderer/MaterialPipelines.cpp Engine/Renderer/Graph.cpp
   Engine/Renderer/PassGraph.cpp Engine/Renderer/Ibl.cpp Engine/Renderer/Atmosphere.cpp
   Engine/Renderer/PassBinding.cpp Engine/Renderer/CustomPasses.cpp
-  Engine/Renderer/PipelineGraph.cpp Engine/Renderer/Smoothing.cpp Engine/Renderer/SceneSamples.cpp Engine/Renderer/Motion.cpp)
+  Engine/Renderer/PipelineGraph.cpp Engine/Renderer/Smoothing.cpp Engine/Renderer/SceneSamples.cpp Engine/Renderer/Reads.cpp Engine/Renderer/Motion.cpp)
 target_include_directories(haniya_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Renderer/include")
 target_link_libraries(haniya_renderer PUBLIC haniya_render haniya_gpu)
 

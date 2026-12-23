@@ -136,12 +136,11 @@ gpu::TextureDimension mapDimension(render::TextureDimension d) noexcept {
 
 std::uint32_t mapTextureUsage(const render::TextureData& t) noexcept {
     using U = render::TextureUsage;
-    std::uint32_t out = 0;
+    std::uint32_t out = gpu::CopySource;  // For Options::reads.
     if (render::hasUsage(t.usage, U::Sampled)) out |= gpu::Sampled;
     if (render::hasUsage(t.usage, U::RenderTarget))
         out |= (t.format == render::PixelFormat::D32F ? gpu::DepthTarget : gpu::RenderTarget);
     if (render::hasUsage(t.usage, U::Storage)) out |= gpu::StorageImage;
-    if (render::hasUsage(t.usage, U::TransferSrc)) out |= gpu::CopySource;
     if (render::hasUsage(t.usage, U::TransferDst)) out |= gpu::CopyDestination;
     if (!t.pixels.empty()) out |= gpu::CopyDestination;
     return out;

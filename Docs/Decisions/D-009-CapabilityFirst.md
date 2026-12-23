@@ -55,7 +55,7 @@
 | 调试画线、带断言的游戏自动测试 | 无 | `M2-I` 已完成 |
 | 每个命令列表的 GPU 阶段标记 | 64 个 | `M2-I` 已完成：不限 |
 | 自写顶点变换（`Raw` 着色器）、由 Compute 写入的缓冲所驱动的顶点、每步重写的网格在 TAA 下的运动 | 已完成：重写的网格自动处理，钩子用 `ctx.past`，`Raw` 写 `motion` 函数（[Renderer.md](../Contracts/Renderer.md)） | `M3-H` ✅ |
-| `sky` 与 `fog` 着色器没有自己的参数、纹理与缓冲，只能读时间、镜头、环境光与太阳 | 天气须借太阳的方向与颜色传递 | `M3-H` |
+| `sky` 与 `fog` 着色器自己的参数、纹理与缓冲 | 已完成 | `M3-H` ✅ |
 | 自定义 Pass 参与 MSAA | 已完成：`multisample: true`。`afterPost` 的 Pass 在 TAA 之后，读到的深度带抖动，描边应放在 `beforePost` | `M3-H` ✅ |
 | 同一工程的着色器之间共用代码（公共 `.slang` 模块） | `M2-F` 发现。`M3-A` 起可以 `#include "lib/x.slang"`，改动包含文件会重编用到它的着色器；引擎函数的编辑器提示与正式的模块约定未做 | `M3-H` |
 | TS 查询显卡名称、显存与最近的帧时间，据此选择默认画质 | `M2-F` 发现：只有命令行可查，脚本不知道 | `M4-H` |
@@ -88,7 +88,7 @@
 | 多渲染目标、模板、逐目标自定义混合、颜色通道、深度比较、画进立方体与 mip | 已完成（[Renderer.md](../Contracts/Renderer.md)，样例 `InkCartoon`） | `M3-H` ✅ |
 | 天空与雾的着色器有自己的参数和贴图；由游戏自己给不透明物体上色（延迟着色） | 已完成（[Renderer.md](../Contracts/Renderer.md)，样例 `LanternHall`） | `M3-H` ✅ |
 | 宽于 1 像素的线、相机的自定义投影、灯光只照指定图层 | 已完成（[Renderer.md](../Contracts/Renderer.md)，样例 `MirrorPond`） | `M3-H` ✅ |
-| 异步 GPU 读回与场景射线、拾取查询 | TS 无法使用 | `M3-H` |
+| 异步 GPU 读回与场景射线、拾取查询 | 已完成：`ctx.raycast`、`pick`、`readTarget`、`readTexture`、`readBuffer`（[Outside.md](../Contracts/Outside.md)、[Script.md](../Contracts/Script.md)，样例 `WindyMeadow`） | `M3-H` ✅ |
 | 原生 Vulkan 出口：扩展经独立的可选头文件取得设备、队列、命令缓冲与资源句柄 | 无 | `M3-H` |
 | 扩展声明所需的 Vulkan 设备扩展与功能（如硬件光线追踪），网格缓冲可用于构建加速结构 | 设备功能由引擎固定，创建后无法追加，只有原生句柄仍不能接入光线追踪 | `M3-H`；引擎自带的实时光线追踪仍在 `v1.0` 之后 |
 | 场景文件保存脚本用 `defineComponent` 声明的组件 | 已完成：组件与字段可以保存在场景中 | `M3-K` ✅ |
@@ -103,7 +103,7 @@
 | 用代码给出的样本创建声音，边播放边送入新样本 | 已完成：`gen.sound`、`ctx.createSound`、`ctx.createSoundStream`（[Outside.md](../Contracts/Outside.md)） | `M3-O` ✅ |
 | 不开窗口、不用显卡运行游戏，用作服务端 | 已完成：`haniya serve` 与 `player --server`（[Outside.md](../Contracts/Outside.md)） | `M3-O` ✅ |
 | `light` 钩子之外的环境光与反射光 | 已完成：`ambient` 钩子 | `M3-H` ✅ |
-| 自定义投影矩阵、灯光只照指定图层 | 无 | `M3-H` |
+| 自定义投影矩阵、灯光只照指定图层 | 已完成 | `M3-H` ✅ |
 | 多盏平行光同时投影、柔和阴影 | 只有一盏灯投影 | `M4-K` |
 | 实时间接光 | 无 | `M4-L`，试验达标才加入 |
 | 超高精度模型按簇连续精简（类似 Nanite） | 无 | 数据格式在 `M3-C`、`M3-E` 预留，`M4-N` 试验，达标才加入 |

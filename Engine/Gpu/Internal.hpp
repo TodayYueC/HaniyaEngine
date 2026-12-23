@@ -208,7 +208,9 @@ void imageBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image,
                   bool conservative);
 void memoryBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd);
 // Records a copy of mip 0 to a host-visible buffer and makes it readable by the host.
-void copyBaseLevel(const VolkDeviceTable& vk, VkCommandBuffer cmd, const TextureObject& src, VkBuffer dst);
+void copyRegion(const VolkDeviceTable& vk, VkCommandBuffer cmd, const TextureObject& src, VkBuffer dst, const TextureRegion& region);
+// Makes a copy visible to mapped reads by the host, after the wait for the submission and an invalidate.
+void copiedForHost(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkBuffer buffer);
 }
 
 struct Instance::Impl {

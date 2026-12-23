@@ -219,6 +219,7 @@ std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, Entity
         if (!existing) return Status{Error{ErrorCode::MissingComponent, "core.Transform", "entity does not have core.Transform"}};
         auto tr = parseTransformJs(ctx, data, *existing);
         if (auto* err = std::get_if<Error>(&tr)) return Status{*err};
+        inst.host->rays.moved(handle);
         return Status{step.setTransform(handle, std::get<world::Transform>(tr))};
     }
     if (name == "core.Canvas") {
@@ -226,6 +227,7 @@ std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, Entity
         return setCoreImpl<render::Canvas>(step, handle, name, [&](render::Canvas& c) { return patchCanvas(ctx, c, data); });
     }
     if (name == "core.MeshInstance") {
+        inst.host->rays.look();
         return setCoreImpl<render::MeshInstance>(step, handle, name,
                                                  [&](render::MeshInstance& m) -> Status {
                                                      const auto old = m;

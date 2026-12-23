@@ -21,6 +21,7 @@ struct GraphBuffer {
 
 enum class GraphAccess : std::uint8_t {
     Sampled,
+    CopyRead,  // The pass copies out of it.
     ColorWrite,
     DepthWrite,
     DepthRead,
@@ -57,6 +58,8 @@ public:
 
     gpu::TextureHandle texture(GraphTexture t) const { return textures_[t.id].handle; }
     gpu::BufferHandle buffer(GraphBuffer b) const { return buffers_[b.id].handle; }
+    // Before execute: another use the pooled texture has to allow.
+    void allow(GraphTexture t, std::uint32_t usage) { textures_[t.id].desc.usage |= usage; }
     const gpu::TextureDesc& textureDesc(GraphTexture t) const { return textures_[t.id].desc; }
 
     // While passes are added: whether it holds anything by now.

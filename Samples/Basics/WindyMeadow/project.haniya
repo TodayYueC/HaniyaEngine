@@ -1,0 +1,17 @@
+{
+  "format": 2,
+  "id": "6b1ddb0053304f60a8eed4732a973c2c",
+  "name": "Windy meadow",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "shadersDir": "Shaders",
+  "tickHz": 60,
+  "window": { "title": "Windy meadow", "width": 1280, "height": 720, "resizable": true },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft"],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"],
+    "photo": ["key:KeyP", "key:Space", "pad:south"]
+  }
+}

@@ -106,6 +106,25 @@ struct Antialias {
     bool any() const noexcept { return samples > 1 || temporal || post; }
 };
 
+// What to copy to the CPU after a draw: a target of the pipeline by its name, "sceneColor" (linear, before the effects),
+// "sceneDepth" (0 near to 1 far), "picture" (all of it, the canvas too), or a texture or buffer that shaders wrote.
+struct ReadRequest {
+    std::string target;
+    render::TextureHandle texture{};
+    gpu::TextureRegion region{};
+    render::BufferHandle buffer{};
+    std::uint64_t offset = 0, bytes = 0;  // Of the buffer; 0 bytes are all from the offset on.
+};
+// Its answer, which the caller owns: destroy the buffer after reading it.
+struct Read {
+    std::optional<Error> error;
+    gpu::BufferHandle buffer{};  // Done with the submission of the list.
+    std::uint32_t width = 0, height = 0;
+    render::PixelFormat format{};
+    bool swapped = false;  // Blue comes first; bytes() takes it back.
+    Result<std::vector<std::uint8_t>> bytes(gpu::Device& device) const;  // Once the submission is done.
+};
+
 struct Options {
     bool threeD = true, canvas = true;
     Antialias antialias;
@@ -146,6 +165,7 @@ struct Options {
     RenderPipelineDesc pipeline;
     // Optional resource store used to upload standalone LUT/pass textures & buffers not referenced by scene materials.
     const render::Resources* resources = nullptr;
+    std::vector<ReadRequest> reads;  // Answered in Stats::reads, in the same order. A failed one does not disturb the picture.
 };
 
 // Rows of a camera's view-projection matrix as every pass uses it, without the jitter of temporal antialiasing.
@@ -170,6 +190,7 @@ struct Stats {
     std::size_t rebuiltInstances{};  // CPU instance records built, including unchanged ones
     std::vector<std::uint32_t> batchItems; // first item per non-shadow indirect draw, if requested
     std::size_t rebuiltPlans{};  // views and cascades whose batches were built anew, not kept from the last frame
+    std::vector<Read> reads;
     std::size_t iblRebuilds{};  // 1 when IBL cubemaps were recomputed this draw, 0 when cached/disabled
 };
 

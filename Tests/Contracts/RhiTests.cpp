@@ -225,7 +225,7 @@ void textureReadback(Device& device, const Shaders& shaders) {
     auto local = value(device.createBuffer({size, TransferDestination, Memory::Device, "not mapped"}));
     auto wrong = value(device.createBuffer({size, TransferSource, Memory::Readback, "wrong usage"}));
     auto target = value(device.createTexture({width, height, Format::RGBA8Unorm, RenderTarget, "no copy"}));
-    auto hdr = value(device.createTexture({width, height, Format::RGBA16Float, CopySource, "unsupported"}));
+    auto hdr = value(device.createTexture({width, height, Format::RGBA16Float, CopySource, "eight bytes"}));
     auto rejected = [&](TextureHandle src, BufferHandle dst, Queue queue = Queue::Graphics) {
         auto list = device.commands(queue);
         list.copyTextureToBuffer(src, dst);
@@ -235,7 +235,12 @@ void textureReadback(Device& device, const Shaders& shaders) {
     CHECK(rejected(ids, local) == ErrorCode::InvalidValue);
     CHECK(rejected(ids, wrong) == ErrorCode::InvalidValue);
     CHECK(rejected(target, out) == ErrorCode::InvalidValue);
-    CHECK(rejected(hdr, out) == ErrorCode::Unsupported);
+    CHECK(rejected(hdr, out) == ErrorCode::OutOfRange);
+    for (const TextureRegion outside : {TextureRegion{1}, TextureRegion{0, 1}, TextureRegion{0, 0, width}, TextureRegion{0, 0, 1, 0, width}, TextureRegion{0, 0, 0, 1, 0, height}}) {
+        auto list = device.commands();
+        list.copyTextureToBuffer(ids, out, outside);
+        CHECK(codeOf(device.submit(std::move(list))) == ErrorCode::OutOfRange);
+    }
     CHECK(rejected(depth, out, Queue::Transfer) == ErrorCode::InvalidValue);
     CHECK(rejected(ids, out, Queue::Compute) == ErrorCode::InvalidValue);
     auto inside = device.commands();

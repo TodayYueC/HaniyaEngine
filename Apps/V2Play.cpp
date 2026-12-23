@@ -53,6 +53,7 @@ void V2Play::stop() {
     (void)device_->waitIdle();
     if (session_) retire();
     flights_.clear();
+    reads_.reset();
     stage_.reset();
     session_.reset();
     audio_.reset();
@@ -96,6 +97,9 @@ world::Status V2Play::start() {
     callbacks.saveBindings = [data](const std::string& json) { return data.saveControls(json); };
     callbacks.warn = [](const std::string& message) { std::fprintf(stderr, "%s\n", message.c_str()); };
     callbacks.interpolation = true;
+    reads_ = std::make_unique<GpuReads>(*device_);
+    callbacks.askGpu = [this](script::GpuRequest request) { reads_->ask(std::move(request)); };
+    callbacks.gpuAnswers = [this](bool wait) { return reads_->take(wait); };
     callbacks.setRenderSettings = [this](const script::RenderSettings& s) -> world::Status {
         settings_ = s;
         return {};
@@ -262,7 +266,10 @@ std::optional<renderer::Stats> V2Play::draw() {
     if (session_) {
         frame = this->frame();
         check(stage_->cache.prepare(*frame));
-        stats = record(commands, target, *frame);
+        auto how = options();
+        reads_->before(how);
+        stats = get(stage_->renderer.draw(*frame, commands, target, how));
+        check(reads_->after(stage_->renderer, commands, frame, how, swapchain_->width(), swapchain_->height(), stats));
     } else {
         gpu::RenderPass pass;
         pass.colors.push_back({target, std::array<float, 4>{.08f, .09f, .11f, 1}});
@@ -272,6 +279,7 @@ std::optional<renderer::Stats> V2Play::draw() {
     if (overlay) check(overlay(commands, target, frame.get()));
     gpu::Ticket ticket;
     check(swapchain_->present(std::move(commands), &ticket));
+    if (session_) reads_->submitted(ticket);
     flights_.push_back({ticket, std::move(frame)});
     return stats;
 }

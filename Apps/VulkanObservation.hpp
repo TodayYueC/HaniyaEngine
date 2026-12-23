@@ -37,6 +37,13 @@ public:
     // Drawn over every colour picture, after the frame.
     using Overlay = std::function<render::Status(gpu::CommandList&, gpu::TextureHandle target, const render::Frame&)>;
     void setOverlay(Overlay overlay);
+    // Takes part in the last draw of every picture: before it, after it in the same list, and when that is submitted.
+    struct Companion {
+        std::function<void(renderer::Options&)> before;
+        std::function<render::Status(renderer::Renderer&, gpu::CommandList&, const std::shared_ptr<const render::Frame>&, const renderer::Options&, renderer::Stats&)> after;
+        std::function<void(gpu::Ticket)> submitted;
+    };
+    void setCompanion(Companion companion);
     // Needs a device with DeviceOptions::stageTiming. Waits for the GPU.
     render::Result<MeasuredFrame> measure(const render::Frame& frame);
     render::Status enqueue(std::shared_ptr<const render::Frame>, bool frustumCulling = true);
