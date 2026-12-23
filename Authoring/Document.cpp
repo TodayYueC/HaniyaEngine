@@ -102,12 +102,23 @@ Affine transform(bool flat,const schema::Values& values) {
 Json inspect(const fs::path& directory) {
     const auto root=fs::canonical(directory);
     auto project=read(local(root,"project.haniya"));
-    check(project.at("version")==2 && project.at("scenes").is_array() &&
-          project.at("assets").is_array(),"invalid project");
-    IdentityIndex index(id<ProjectId>(project,"projectId"));
-    const auto entry=id<SceneId>(project,"entry");
+    // The manifest of a game, or the form tools wrote before both shared one.
+    const bool shared=project.contains("format");
+    check(shared ? project.at("format")==2 : project.at("version")==2,"invalid project");
+    if (shared && !project.contains("scenes")) project["scenes"]=Json::array();
+    if (shared && !project.contains("assets")) project["assets"]=Json::array();
+    check(project.at("scenes").is_array() && project.at("assets").is_array(),"invalid project");
+    IdentityIndex index(id<ProjectId>(project,shared ? "id" : "projectId"));
+    std::optional<SceneId> entry;
+    if (!shared) entry=id<SceneId>(project,"entry");
+    else if (project.contains("startScene")) entry=id<SceneId>(project,"startScene");
     const auto registry=schema::builtins();
     for (const auto& item:project.at("assets")) {
+        // Content of modules has no file; its key and member name it.
+        if (item.contains("content")) {
+            index.addAsset(id<AssetId>(item,"id"),"content:"+item.at("content").get<std::string>()+"#"+item.value("member",""));
+            continue;
+        }
         const auto path=item.at("path").get<std::string>();
         index.addAsset(id<AssetId>(item,"id"),path);
         local(root,path);
@@ -160,7 +171,7 @@ Json inspect(const fs::path& directory) {
         }
         scenes.push_back(std::move(doc));
     }
-    check(index.exists(entry),"missing entry");
+    check(!entry || index.exists(*entry),"missing entry");
     index.validate();
     return {{"project",project},{"scenes",scenes}};
 }

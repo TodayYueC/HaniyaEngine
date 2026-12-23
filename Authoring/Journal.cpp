@@ -92,8 +92,11 @@ void replace(const fs::path& path,const std::string& bytes) {
 
 void checkPair(const std::string& name,const std::string& before,const std::string& after) {
     const auto a=Json::parse(before),b=Json::parse(after);
-    const auto key=name=="project.haniya" ? "projectId":"sceneId";
-    if (a.at("version")!=2 || b.at("version")!=2 || !a.at(key).is_string() ||
+    // A manifest that games read too says "format" where the earlier form said "version".
+    const bool shared=name=="project.haniya" && a.contains("format");
+    const auto key=name!="project.haniya" ? "sceneId" : shared ? "id" : "projectId";
+    const auto version=shared ? "format" : "version";
+    if (a.at(version)!=2 || b.at(version)!=2 || !a.at(key).is_string() ||
         a.at(key)!=b.at(key)) throw std::invalid_argument("document identity changed");
     if (name!="project.haniya") {
         if (name.substr(7,32)!=a.at(key).get<std::string>() || !a.at("revision").is_number_unsigned() ||

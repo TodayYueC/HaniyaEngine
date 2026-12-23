@@ -51,8 +51,9 @@ modules = {
                       [script/"include", content/"include", render/"include", world/"include", base/"include"]),
     "haniya_extensions": ("Extensions", extensions, extensions/"include", {"haniya_script", "haniya_import", "${CMAKE_DL_LIBS}"},
                           [extensions/"include", script/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
-    "haniya_runtime": ("Runtime", runtime, runtime/"include", {"haniya_script", "haniya_extensions", "haniya_systems", "haniya_import", "nlohmann_json::nlohmann_json"},
-                       [runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
+    "haniya_runtime": ("Runtime", runtime, runtime/"include", {"haniya_script", "haniya_extensions", "haniya_systems", "haniya_import", "haniya_schema", "nlohmann_json::nlohmann_json"},
+                       [runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include",
+                        root/"Engine/Schema/include"]),  # The component descriptions of scene files.
     # M3-A: the build graph. A development tool above the runtime; nothing links it but tools and tests.
     "haniya_cook": ("Cook", cook, cook/"include", {"haniya_runtime", "nlohmann_json::nlohmann_json", "Threads::Threads"},
                     [cook/"include", runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),

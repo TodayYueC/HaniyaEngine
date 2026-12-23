@@ -13,14 +13,6 @@ std::vector<std::uint8_t> encode(const std::vector<Node>&);
 [[nodiscard]] Result<Value> decodeValue(ByteView, const std::string& path);
 [[nodiscard]] Result<std::vector<Node>> decodeNodes(ByteView, const std::string& path);
 
-// A product of a static generator as a released project keeps it.
-struct Packed {
-    std::string key;
-    std::vector<std::string> memberPath;
-    bool internal = false;    // Only an input of others.
-    std::string location;     // Where the JavaScript declared it.
-    std::shared_ptr<const Value> value;
-};
 std::vector<std::uint8_t> encode(const std::vector<Packed>&);
 [[nodiscard]] Result<std::vector<Packed>> decodePacked(ByteView, const std::string& path);
 }

@@ -1,6 +1,6 @@
 // Runs the modules of a project for the build. A static generator is answered from the cache while
 // its code, everything the code uses and the files it declares are the same.
-#include "Internal.hpp"
+#include "Observer.hpp"
 #include <haniya/base/Sha256.hpp>
 #include <haniya/content/Codec.hpp>
 #include <nlohmann/json.hpp>
@@ -38,6 +38,8 @@ std::string joined(const std::vector<std::string>& names) {
     return out;
 }
 
+}  // namespace
+
 script::BuildPlan planOf(const ModuleGraph& graph) {
     script::BuildPlan plan;
     plan.capture = cookScript("Capture.js");
@@ -54,102 +56,88 @@ script::BuildPlan planOf(const ModuleGraph& graph) {
     return plan;
 }
 
-class Observer final : public script::BuildObserver {
-public:
-    Observer(const ModuleGraph& graph, Store& store, Sources& sources, Options options, const KnownNodes& before, const Values& common, Context*& reading)
-        : graph_(graph), builder_(store, sources, [&] { options.jobs = 1; return options; }()), before_(before), common_(common), reading_(reading) {}
+Observer::Observer(const ModuleGraph& graph, Store& store, Sources& sources, Options options, const KnownNodes& before, const Values& common, Context*& reading)
+    : graph_(graph), builder_(store, sources, [&] { options.jobs = 1; return options; }()), before_(before), common_(common), reading_(reading) {}
 
-    void statement(script::Modules&, const std::string&, int) override {}
-    void finished(script::Modules&) override {}
+Result<GeneratorProduct> Observer::generate(script::Modules& modules, script::GeneratorCall& call) {
+    Node node{"generator:" + call.key, "generator", "quickjs", engineVersion()};
+    node.place = call.location;
+    node.seed = call.seed;
+    node.params = common_;
+    node.params.emplace_back("asset", call.key);
+    std::vector<std::tuple<NameId, bool, std::string>> values;  // As the generator found them.
+    describe(modules, call, node, values);
+    std::optional<GeneratorProduct> made;
+    node.run = [&](Context& context) -> Result<Made> {
+        for (const auto& file : call.files) (void)context.read(file);
+        auto* outer = std::exchange(reading_, &context);
+        auto product = call.run();
+        reading_ = outer;
+        if (auto* error = std::get_if<Error>(&product)) return *error;
+        made = std::get<GeneratorProduct>(std::move(product));
+        Made out{join(made->result, made->nodes)};
+        if (made->result.empty()) out.uncacheable = "it declares more than content";
+        for (const auto& [name, functions, text] : values)
+            if (out.uncacheable.empty() && modules.capture(name.first, name.second, functions, false).text != text)
+                out.uncacheable = "it changes the variable " + name.second + " of " + name.first;
+        return out;
+    };
+    const auto id = node.id;
+    if (auto error = builder_.run({std::move(node)}, before_)) return *error;
+    const auto& outcome = builder_.outcomes().at(id);
+    notes.push_back({id, call.location, outcome});
+    // What decides a generator decides the script too.
+    for (const auto& [name, value] : outcome.inputs) if (name.starts_with("file ")) (void)reading_->read(name.substr(5));
+    if (outcome.error) return *outcome.error;
+    if (outcome.state == State::Cancelled) return Error{ErrorCode::Exhausted, call.location, "the build was cancelled"};
+    if (made) return std::move(*made);
+    auto bytes = builder_.product(id);
+    if (auto* error = std::get_if<Error>(&bytes)) return *error;
+    auto parts = split(*std::get<0>(bytes), id);
+    if (auto* error = std::get_if<Error>(&parts)) return *error;
+    auto& [result, nodes] = std::get<0>(parts);
+    return GeneratorProduct{std::move(nodes), std::move(result)};
+}
 
-    Result<GeneratorProduct> generate(script::Modules& modules, script::GeneratorCall& call) override {
-        Node node{"generator:" + call.key, "generator", "quickjs", engineVersion()};
-        node.place = call.location;
-        node.seed = call.seed;
-        node.params = common_;
-        node.params.emplace_back("asset", call.key);
-        std::vector<std::tuple<NameId, bool, std::string>> values;  // As the generator found them.
-        describe(modules, call, node, values);
-        std::optional<GeneratorProduct> made;
-        node.run = [&](Context& context) -> Result<Made> {
-            for (const auto& file : call.files) (void)context.read(file);
-            auto* outer = std::exchange(reading_, &context);
-            auto product = call.run();
-            reading_ = outer;
-            if (auto* error = std::get_if<Error>(&product)) return *error;
-            made = std::get<GeneratorProduct>(std::move(product));
-            Made out{join(made->result, made->nodes)};
-            if (made->result.empty()) out.uncacheable = "it declares more than content";
-            for (const auto& [name, functions, text] : values)
-                if (out.uncacheable.empty() && modules.capture(name.first, name.second, functions, false).text != text)
-                    out.uncacheable = "it changes the variable " + name.second + " of " + name.first;
-            return out;
-        };
-        const auto id = node.id;
-        if (auto error = builder_.run({std::move(node)}, before_)) return *error;
-        const auto& outcome = builder_.outcomes().at(id);
-        notes.push_back({id, call.location, outcome});
-        // What decides a generator decides the script too.
-        for (const auto& [name, value] : outcome.inputs) if (name.starts_with("file ")) (void)reading_->read(name.substr(5));
-        if (outcome.error) return *outcome.error;
-        if (outcome.state == State::Cancelled) return Error{ErrorCode::Exhausted, call.location, "the build was cancelled"};
-        if (made) return std::move(*made);
-        auto bytes = builder_.product(id);
-        if (auto* error = std::get_if<Error>(&bytes)) return *error;
-        auto parts = split(*std::get<0>(bytes), id);
-        if (auto* error = std::get_if<Error>(&parts)) return *error;
-        auto& [result, nodes] = std::get<0>(parts);
-        return GeneratorProduct{std::move(nodes), std::move(result)};
+// The code that leads to the generator and everything it uses, as parameters of its node.
+void Observer::describe(script::Modules& modules, const script::GeneratorCall& call, Node& node, std::vector<std::tuple<NameId, bool, std::string>>& values) {
+    const auto place = Place::parse(call.place);
+    std::size_t index = 0;
+    const auto* statement = graph_.statementAt(place, &index);
+    if (!statement) {
+        node.uncacheable = "the place that defines it was not found in " + (place.module.empty() ? "the project" : place.module);
+        return;
     }
-
-    std::vector<GeneratorNote> notes;
-
-private:
-    // The code that leads to the generator and everything it uses, as parameters of its node.
-    void describe(script::Modules& modules, const script::GeneratorCall& call, Node& node, std::vector<std::tuple<NameId, bool, std::string>>& values) {
-        const auto place = Place::parse(call.place);
-        std::size_t index = 0;
-        const auto* statement = graph_.statementAt(place, &index);
-        if (!statement) {
-            node.uncacheable = "the place that defines it was not found in " + (place.module.empty() ? "the project" : place.module);
-            return;
-        }
-        const auto& m = graph_.modules().at(place.module);
-        const auto* around = graph_.callAt(place, index);
-        const Range& range = around ? static_cast<const Range&>(*around) : *statement;
-        node.params.emplace_back("call", brief(std::string(m.textOf(range))));
-        node.params.emplace_back("call number", std::to_string(++calls_[{place.module, range.from}]));
-        const auto closure = graph_.closure(place.module, around ? around->uses : statement->uses);
-        if (!closure.obstacle.empty()) node.uncacheable = closure.obstacle;
-        for (const auto& [module, at] : closure.statements) {
-            const auto& used = graph_.modules().at(module);
-            const auto& s = used.statements[at];
-            node.params.emplace_back("code of " + joined(s.names) + " in " + module, base::sha256(used.textOf(s)));
-        }
-        for (const auto& name : closure.variables) {
-            if (name.second == "*default*") {
-                node.uncacheable = "it uses the default export of " + name.first + ", which has no name";
-                continue;
-            }
-            const bool functions = graph_.modules().at(name.first).names.at(name.second).functions;
-            const auto value = modules.capture(name.first, name.second, functions, false);
-            if (!value.why.empty() && !value.unset) node.uncacheable = "it uses " + name.second + " of " + name.first + ", which " + value.why;
-            node.params.emplace_back("value of " + name.second + " in " + name.first, value.unset ? "not set yet" : brief(value.text));
-            values.emplace_back(name, functions, value.text);
-        }
+    const auto& m = graph_.modules().at(place.module);
+    const auto* around = graph_.callAt(place, index);
+    const Range& range = around ? static_cast<const Range&>(*around) : *statement;
+    node.params.emplace_back("call", brief(std::string(m.textOf(range))));
+    node.params.emplace_back("call number", std::to_string(++calls_[{place.module, range.from}]));
+    const auto closure = graph_.closure(place.module, around ? around->uses : statement->uses);
+    if (!closure.obstacle.empty()) node.uncacheable = closure.obstacle;
+    for (const auto& [module, at] : closure.statements) {
+        const auto& used = graph_.modules().at(module);
+        const auto& s = used.statements[at];
+        node.params.emplace_back("code of " + joined(s.names) + " in " + module, base::sha256(used.textOf(s)));
     }
+    for (const auto& name : closure.variables) {
+        if (name.second == "*default*") {
+            node.uncacheable = "it uses the default export of " + name.first + ", which has no name";
+            continue;
+        }
+        const bool functions = graph_.modules().at(name.first).names.at(name.second).functions;
+        const auto value = modules.capture(name.first, name.second, functions, false);
+        if (!value.why.empty() && !value.unset) node.uncacheable = "it uses " + name.second + " of " + name.first + ", which " + value.why;
+        node.params.emplace_back("value of " + name.second + " in " + name.first, value.unset ? "not set yet" : brief(value.text));
+        values.emplace_back(name, functions, value.text);
+    }
+}
 
-    const ModuleGraph& graph_;
-    Builder builder_;
-    const KnownNodes& before_;
-    const Values& common_;
-    Context*& reading_;
-    std::map<std::pair<std::string, std::size_t>, int> calls_;
-};
-
+namespace {
 Json programJson(const script::Program& program, const std::vector<GeneratorNote>& notes) {
-    Json out{{"declared", Json::array()}, {"reads", Json::array()}, {"generators", Json::array()}};
-    for (const auto& d : program.declared) out["declared"].push_back({int(d.kind), d.name, d.text, d.location, d.code, d.place});
+    Json out{{"declared", Json::array()}, {"reads", Json::array()}, {"generators", Json::array()}, {"functions", Json::array()}};
+    for (const auto& g : program.generators) out["functions"].push_back({g.key, int(g.lifetime), g.location, g.function});
+    for (const auto& d : program.declared) out["declared"].push_back({int(d.kind), d.name, d.text, d.location, d.code, d.place, d.from});
     for (const auto& r : program.reads) out["reads"].push_back({r.what, r.location, r.place});
     for (const auto& g : notes) out["generators"].push_back({g.id, g.place, g.outcome.key, g.outcome.product, g.outcome.bytes});
     return out;
@@ -158,8 +146,9 @@ Evaluation evaluationOf(const Json& j, std::vector<content::Node> nodes) {
     Evaluation out;
     out.program.nodes = std::move(nodes);
     for (const auto& d : j.at("declared"))
-        out.program.declared.push_back({script::Declared::Kind(d.at(0).get<int>()), d.at(1), d.at(2), d.at(3), d.at(4), d.at(5)});
+        out.program.declared.push_back({script::Declared::Kind(d.at(0).get<int>()), d.at(1), d.at(2), d.at(3), d.at(4), d.at(5), d.at(6)});
     for (const auto& r : j.at("reads")) out.program.reads.push_back({r.at(0), r.at(1), r.at(2)});
+    for (const auto& g : j.at("functions")) out.program.generators.push_back({g.at(0), content::Lifetime(g.at(1).get<int>()), g.at(2), g.at(3)});
     for (const auto& g : j.at("generators")) {
         auto& note = out.generators.emplace_back(GeneratorNote{g.at(0), g.at(1), {}});
         note.outcome.state = State::Reused;
@@ -175,8 +164,82 @@ std::string textOf(const Result<Bytes>& bytes) {
 }
 }  // namespace
 
+Values commonValues(const Opened& project, const Hosting& hosting, Sources& sources) {
+    Values common = project.libraries;
+    common.emplace_back("runtime", script::runtimeVersion());
+    common.emplace_back("fonts", brief(hosting.fonts));
+    for (const auto& [name, file] : project.manifest.fonts) common.emplace_back("font " + name, sources.read(file).digest);
+    return common;
+}
+
+Node scriptNode(const Opened& project, Sources& sources, const std::vector<std::string>& paths, const Values& common, const std::string& id) {
+    Node all{id, id, "quickjs", engineVersion()};
+    all.place = project.manifest.entry;
+    all.params = common;
+    all.params.emplace_back("entry", project.manifest.entry);
+    for (const auto& path : paths) {
+        all.params.emplace_back("module " + path, sources.read(path).digest);
+        all.inputs.push_back("module:" + path);
+    }
+    return all;
+}
+
+Result<Linked> linkModules(const std::vector<std::string>& paths, Sources& sources, Context& context) {
+    std::map<std::string, std::pair<std::string, std::string>> facts;
+    std::vector<script::Source> modules;
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        const auto text = textOf(sources.read(paths[i]).bytes);
+        facts[paths[i]] = {text, std::string(context.inputs[i]->begin(), context.inputs[i]->end())};
+        modules.push_back({paths[i], text, textOf(context.read(paths[i] + ".map"))});
+    }
+    auto linked = ModuleGraph::link(facts);
+    if (auto* error = std::get_if<Error>(&linked)) return *error;
+    return Linked{std::get<ModuleGraph>(std::move(linked)), std::move(modules)};
+}
+
+Result<script::Program> loadModules(Opened& project, const Hosting& hosting, Context*& reading, std::vector<script::Source> modules, const script::BuildPlan& plan,
+                                    script::BuildObserver& observer, const std::vector<content::Packed>& known) {
+    auto services = project.services;
+    services.measureText = hosting.measureText;
+    services.textOutline = hosting.textOutline;
+    services.readFile = [&](std::string_view path) { return readerOf(project, *reading)(path); };
+    return script::loadForBuild(*project.simulation, std::move(modules), project.manifest.entry, runtime::scriptBudget(project.manifest.limits),
+                                std::move(services), plan, observer, known);
+}
+
+namespace {
+// Static content is made once, so nothing it is made from may differ from run to run.
+Status audit(const ModuleGraph& graph, const script::Program& program) {
+    if (program.reads.empty()) return {};
+    std::vector<std::size_t> order;  // Those with names first: they say more in an error.
+    for (const bool internal : {false, true})
+        for (std::size_t i = 0; i < program.nodes.size(); ++i)
+            if (program.nodes[i].internal == internal && program.nodes[i].lifetime == content::Lifetime::Static) order.push_back(i);
+    for (const auto i : order) {
+        const auto place = Place::parse(program.declared[i].place);
+        std::size_t index = 0;
+        const auto* statement = graph.statementAt(place, &index);
+        if (!statement) continue;
+        const auto* call = graph.callAt(place, index);
+        const Range& range = call ? static_cast<const Range&>(*call) : *statement;
+        const auto closure = graph.closure(place.module, call ? call->uses : statement->uses);
+        for (const auto& read : program.reads) {
+            const auto from = Place::parse(read.place);
+            std::size_t at = 0;
+            const bool inside = from.module == place.module && range.start <= from.spot && from.spot < range.end;
+            if (!inside && !(graph.statementAt(from, &at) && closure.statements.contains({from.module, at}))) continue;
+            const auto& node = program.nodes[i];
+            return Error{ErrorCode::Undeclared, read.location, "the static asset " + (node.internal ? "of " + program.declared[i].location : "\"" + node.key + "\"") + " depends on " + read.what +
+                         ", which differs from run to run; static content is made once by the build. Use a constant or a SeededRng, or make the asset in a generator with lifetime \"load\""};
+        }
+    }
+    return {};
+}
+}  // namespace
+
 Result<Evaluation> evaluateScripts(Opened& project, const Hosting& hosting, Store& store, Sources& sources, const Options& options,
                                    Builder& builder, const KnownNodes& before) {
+    if (project.manifest.entry.empty()) return Evaluation{};
     auto listed = runtime::Session::loadSources(project.manifest);
     if (auto* error = std::get_if<Error>(&listed)) return *error;
     std::vector<std::string> paths;
@@ -197,43 +260,20 @@ Result<Evaluation> evaluateScripts(Opened& project, const Hosting& hosting, Stor
         };
     }
 
-    // All that modules can see besides their own text.
-    Values common = project.libraries;
-    common.emplace_back("runtime", script::runtimeVersion());
-    common.emplace_back("fonts", brief(hosting.fonts));
-    for (const auto& [name, file] : project.manifest.fonts) common.emplace_back("font " + name, sources.read(file).digest);
-
-    Node all{"script", "script", "quickjs", engineVersion()};
-    all.place = project.manifest.entry;
-    all.params = common;
-    all.params.emplace_back("entry", project.manifest.entry);
-    for (const auto& path : paths) {
-        all.params.emplace_back("module " + path, sources.read(path).digest);
-        all.inputs.push_back("module:" + path);
-    }
+    const auto common = commonValues(project, hosting, sources);
+    auto all = scriptNode(project, sources, paths, common, "script");
     std::vector<GeneratorNote> notes;
     all.run = [&](Context& context) -> Result<Made> {
-        std::map<std::string, std::pair<std::string, std::string>> facts;
-        std::vector<script::Source> modules;
-        for (std::size_t i = 0; i < paths.size(); ++i) {
-            const auto text = textOf(sources.read(paths[i]).bytes);
-            facts[paths[i]] = {text, std::string(context.inputs[i]->begin(), context.inputs[i]->end())};
-            modules.push_back({paths[i], text, textOf(context.read(paths[i] + ".map"))});
-        }
-        auto linked = ModuleGraph::link(facts);
+        auto linked = linkModules(paths, sources, context);
         if (auto* error = std::get_if<Error>(&linked)) return *error;
-        const auto& graph = std::get<ModuleGraph>(linked);
+        const auto& [graph, modules] = std::get<Linked>(linked);
         Context* reading = &context;
-        auto services = project.services;
-        services.measureText = hosting.measureText;
-        services.textOutline = hosting.textOutline;
-        services.readFile = [&](std::string_view path) { return readerOf(project, *reading)(path); };
         Observer observer(graph, store, sources, options, before, common, reading);
-        auto loaded = script::loadForBuild(*project.simulation, std::move(modules), project.manifest.entry, runtime::scriptBudget(project.manifest.limits),
-                                           std::move(services), planOf(graph), observer);
+        auto loaded = loadModules(project, hosting, reading, modules, planOf(graph), observer);
         notes = observer.notes;
         if (auto* error = std::get_if<Error>(&loaded)) return *error;
         const auto& program = std::get<script::Program>(loaded);
+        if (auto error = audit(graph, program)) return *error;
         Made out{join(programJson(program, notes).dump(-1, ' ', false, Json::error_handler_t::replace), program.nodes)};
         if (!program.reads.empty()) out.uncacheable = "the modules read " + program.reads[0].what + " at " + program.reads[0].location + " while loading";
         return out;

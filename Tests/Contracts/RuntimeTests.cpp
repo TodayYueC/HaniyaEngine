@@ -387,27 +387,6 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        // --list-files <project> <folder>: loads the project's modules and prints the files of the
-        // folder that they read, one per line.
-        if (argc == 4 && std::string_view(argv[1]) == "--list-files") {
-            auto folder = std::get<assets::SourceRoot>(assets::SourceRoot::open(argv[3], UINT64_MAX));
-            std::set<std::string> files;
-            runtime::HostCallbacks callbacks;
-            callbacks.readFile = [&](std::string_view path) -> base::Result<std::vector<std::uint8_t>> {
-                auto bytes = folder.read(std::string(path));
-                if (auto* e = std::get_if<base::Error>(&bytes)) return *e;
-                files.emplace(path);
-                const auto& text = std::get<std::string>(bytes);
-                return std::vector<std::uint8_t>(text.begin(), text.end());
-            };
-            auto session = runtime::Session::open(argv[2], 1, std::move(callbacks));
-            if (auto* e = std::get_if<base::Error>(&session)) {
-                std::cerr << base::codeName(e->code) << " " << e->path << ": " << e->message << "\n";
-                return 1;
-            }
-            for (const auto& file : files) std::cout << file << "\n";
-            return 0;
-        }
         const auto tmp = fs::temp_directory_path() / "haniya-runtime-tests";
         fs::remove_all(tmp);
         testManifestValidation(tmp);

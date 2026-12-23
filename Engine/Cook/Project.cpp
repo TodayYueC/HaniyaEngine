@@ -1,4 +1,5 @@
-#include "Internal.hpp"
+#include "Release.hpp"
+#include <haniya/runtime/Scene.hpp>
 #include "EngineDigest.inc"
 #include <haniya/base/Sha256.hpp>
 #include <haniya/render/Components.hpp>
@@ -57,11 +58,32 @@ std::vector<Node> shaderNodes(const Opened& project, const std::optional<ShaderT
     return out;
 }
 
+// Content of the start scene joins that of the modules.
+Status addScene(const Opened& project, script::Program& program) {
+    auto scene = runtime::startScene(project.manifest);
+    if (auto* error = std::get_if<Error>(&scene)) return *error;
+    if (!std::get<0>(scene)) return {};
+    auto nodes = runtime::sceneContent(project.manifest, *std::get<0>(scene), *project.importers);
+    if (auto* error = std::get_if<Error>(&nodes)) return *error;
+    for (auto& node : std::get<0>(nodes)) program.nodes.push_back(std::move(node));
+    return {};
+}
+
 void add(Report& report, const Builder& builder) {
     for (const auto& [id, node] : builder.nodes()) {
         const auto it = builder.outcomes().find(id);
         report.nodes.push_back({id, node.kind, node.tool, node.version, node.place, it == builder.outcomes().end() ? Outcome{} : it->second});
     }
+}
+Result<Released> release(Opened& project, const Hosting& hosting, Store& store, Sources& sources, const Options& options, Builder& builder,
+                         const KnownNodes& before, const script::Program& scripts, const script::Program& program, const BuildOptions& settings) {
+    Result<Stripped> stripped = Stripped{};
+    if (!project.manifest.entry.empty()) stripped = stripScripts(project, hosting, store, sources, options, builder, before, scripts);
+    if (auto* error = std::get_if<Error>(&stripped)) return *error;
+    const auto folder = fs::absolute(settings.out).lexically_normal();
+    auto map = settings.map;
+    if (map.empty()) map = folder, map += ".map.json";
+    return writeRelease(project, hosting, program, std::get<Stripped>(stripped), builder, sources, folder, map);
 }
 }  // namespace
 
@@ -91,6 +113,7 @@ Result<std::unique_ptr<Opened>> openProject(const fs::path& path) {
     }
     out->importers = std::make_shared<const assets::Importers>(std::move(table));
     if (auto error = importers::addOperators(out->registry, out->importers)) return *error;
+    if (auto error = runtime::addSceneOperators(out->registry)) return *error;
     out->services.registerOperators = [registry = &out->registry](content::Registry& into) -> Status {
         into = *registry;
         return {};
@@ -129,7 +152,9 @@ Result<Report> build(const fs::path& path, const Hosting& hosting, const BuildOp
     Builder builder(store, sources, options);
     auto evaluated = evaluateScripts(project, hosting, store, sources, options, builder, before);
     if (auto* error = std::get_if<Error>(&evaluated)) return *error;
-    const auto& [program, generators] = std::get<Evaluation>(evaluated);
+    const auto& [scripts, generators] = std::get<Evaluation>(evaluated);
+    auto program = scripts;
+    if (auto error = addScene(project, program)) return *error;
     std::vector<Node> nodes;
     if (auto error = contentNodes(project, program, nodes)) return *error;
     if (auto error = soundNodes(project, nodes)) return *error;
@@ -137,6 +162,12 @@ Result<Report> build(const fs::path& path, const Hosting& hosting, const BuildOp
     for (const auto& bake : hosting.bakes)
         if (auto error = bake(manifest, program, nodes)) return *error;
     if (auto error = builder.run(std::move(nodes), before)) return *error;
+    std::optional<Error> unreleased;
+    if (!settings.out.empty() && !builder.firstError() && !(settings.cancel && settings.cancel->load())) {
+        auto released = release(project, hosting, store, sources, options, builder, before, scripts, program, settings);
+        if (auto* error = std::get_if<Error>(&released)) unreleased = *error;
+        else report.released = std::get<Released>(std::move(released));
+    }
 
     add(report, builder);
     for (const auto& g : generators) {
@@ -148,6 +179,7 @@ Result<Report> build(const fs::path& path, const Hosting& hosting, const BuildOp
     std::sort(report.nodes.begin(), report.nodes.end(), [](const NodeReport& a, const NodeReport& b) { return a.id < b.id; });
     report.cancelled = settings.cancel && settings.cancel->load();
     report.error = builder.firstError();
+    if (!report.error) report.error = unreleased;
     report.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     if (auto error = store.setLast(reportName(manifest), writeReport(report)); error && !report.error) report.error = error;
     report.reclaimed = store.reclaim(report.cacheMiB << 20);

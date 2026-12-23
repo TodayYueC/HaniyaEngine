@@ -143,6 +143,31 @@ def main():
             _, picture = away.next("started")
             assert near(picture, 640, 360, red) and not near(picture, 860, 360, red), "the camera is not where it was put"
             away.finish()
+
+        # A project of scenes has no scripts to build, and starts again when a scene is saved.
+        ids = {k: k * 32 for k in "1234"}
+        place = lambda x: {"engine.Transform3D": {"version": 1, "data": {"translation": [x, 0, 0]}}}
+        scene = lambda x: json.dumps({"version": 2, "sceneId": ids["1"], "revision": 0, "objects": [
+            {"id": ids["2"], "name": "lamp", "parent": None, "components": {**place(x), "engine.Visual": {"version": 1, "data": {"asset": ids["3"]}}}},
+            {"id": ids["4"], "name": "eye", "parent": None, "components": {"engine.Transform3D": {"version": 1, "data": {"translation": [0, 0, 5]}},
+                                                                          "engine.Camera": {"version": 1, "data": {}}}}]})
+        stage = root / "stage"
+        (stage / "Scenes").mkdir(parents=True)
+        (stage / "Models").mkdir()
+        (stage / "Models/wall.obj").write_text("v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 1 2 3 4\n", encoding="utf8")
+        (stage / "Scenes/main.json").write_text(scene(-1.5), encoding="utf8")
+        (stage / "project.haniya").write_text(json.dumps({"format": 2, "id": "9" * 32, "name": "Stage", "window": {"width": 1280, "height": 720},
+            "scenes": [{"id": ids["1"], "path": "Scenes/main.json"}], "assets": [{"id": ids["3"], "path": "Models/wall.obj"}]}), encoding="utf8")
+        with Preview(exe, stage, root / "stage-pictures", 3, *extra) as run:
+            _, before = run.next("started")
+            (stage / "Scenes/main.json").write_text(scene(1.5), encoding="utf8")
+            _, after = run.next("started")
+            left, right = [[max(picture.rgb(x, 360)) for x in (440, 840)] for picture in (before, after)]
+            assert left[0] > left[1] + 40 and right[1] > right[0] + 40, f"the wall did not move: {left} {right}"
+            (stage / "Scenes/main.json").write_text(scene(1.5).replace(ids["3"], "5" * 32), encoding="utf8")
+            got, _ = run.next("error")
+            assert "lists no asset" in got["text"] and "Scenes/main.json" in got["text"], got
+            run.finish()
     print(f"V2Preview: shader {shader_ms:.0f} ms, scripts {script_ms:.0f} ms after the change was seen")
     return 0
 

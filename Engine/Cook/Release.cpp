@@ -1,0 +1,328 @@
+// Writes what a build made as a folder the game runs from, and beside it, for developers only, the
+// file that leads from there back to the TypeScript.
+#include "Release.hpp"
+#include <haniya/base/Digest.hpp>
+#include <haniya/base/Sha256.hpp>
+#include <haniya/content/Codec.hpp>
+#include <haniya/runtime/Scene.hpp>
+#include <haniya/script/Build.hpp>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <fstream>
+
+namespace haniya::cook {
+namespace fs = std::filesystem;
+namespace {
+using Json = nlohmann::json;
+constexpr const char* contentFile = "built/content.bin";
+constexpr int mapFormat = 1;
+
+std::span<const std::uint8_t> bytesOf(std::string_view text) { return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}; }
+std::string shown(const fs::path& path) {
+    const auto text = path.generic_u8string();
+    return {text.begin(), text.end()};
+}
+Status write(const fs::path& file, std::span<const std::uint8_t> bytes) {
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    std::ofstream out(file, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    if (!out.flush()) return Error{ErrorCode::MissingInput, shown(file), "cannot be written"};
+    return {};
+}
+std::string digestOf(std::string_view text) { return base::hex(base::Hasher{}.text(text).value()); }  // As Host::bindings.
+
+class Release {
+public:
+    Release(Opened& project, const Hosting& hosting, const script::Program& program, const Stripped& stripped, Builder& builder, Sources& sources)
+        : project_(project), hosting_(hosting), program_(program), stripped_(stripped), builder_(builder), sources_(sources) {}
+
+    Result<Released> run(const fs::path& folder, const fs::path& map) {
+        out_.folder = folder;
+        out_.map = map;
+        std::error_code ec;
+        if (fs::exists(folder, ec) && !fs::is_empty(folder, ec)) {
+            // Only what an earlier build wrote may go.
+            auto before = runtime::loadProject(folder);
+            const auto* manifest = std::get_if<runtime::ProjectManifest>(&before);
+            if (!manifest || !manifest->built) return Error{ErrorCode::Conflict, shown(folder), "is not empty and holds no earlier release; choose another folder"};
+        }
+        work_ = folder;
+        work_ += ".partial";
+        fs::remove_all(work_, ec);
+        auto done = make();
+        if (!done) done = verify();
+        if (!done) {
+            fs::remove_all(folder, ec);
+            fs::rename(work_, folder, ec);
+            if (ec) done = Error{ErrorCode::MissingInput, shown(folder), "cannot be replaced: " + ec.message()};
+        }
+        if (!done && !map.empty()) done = write(map, bytesOf(mapJson().dump(1, ' ', false, Json::error_handler_t::replace)));
+        if (done) {
+            fs::remove_all(work_, ec);
+            return *done;
+        }
+        for (const auto& entry : fs::recursive_directory_iterator(folder, ec))
+            if (entry.is_regular_file(ec)) ++out_.files, out_.bytes += entry.file_size(ec);
+        return std::move(out_);
+    }
+
+private:
+    Status copy(const std::string& path) {
+        if (!copied_.insert(path).second) return {};
+        const auto& file = sources_.read(path).bytes;
+        if (auto* error = std::get_if<Error>(&file)) return *error;
+        return write(work_ / fs::path(std::u8string(path.begin(), path.end())), std::get<Bytes>(file));
+    }
+    Status copyFolder(const std::string& name) {
+        std::error_code ec;
+        const auto root = project_.manifest.root / fs::path(std::u8string(name.begin(), name.end()));
+        if (fs::is_regular_file(root, ec)) return copy(name);
+        std::vector<std::string> files;
+        for (const auto& entry : fs::recursive_directory_iterator(root, ec))
+            if (entry.is_regular_file(ec)) files.push_back(name + "/" + shown(fs::relative(entry.path(), root, ec)));
+        for (const auto& file : files) if (auto error = copy(file)) return error;
+        return {};
+    }
+
+    Status make() {
+        const auto& manifest = project_.manifest;
+        for (const auto& [path, text] : stripped_.modules)
+            if (auto error = write(work_ / path, bytesOf(text))) return error;
+        auto packed = pack();
+        if (auto* error = std::get_if<Error>(&packed)) return *error;
+        const auto content = content::encode(std::get<0>(packed));
+        if (auto error = write(work_ / contentFile, content)) return error;
+        out_.contentBytes = content.size();
+        for (const auto* files : {&manifest.sounds, &manifest.fonts})
+            for (const auto& [name, path] : *files) if (auto error = copy(path)) return error;
+        for (const auto& extension : project_.extensions.loaded()) if (auto error = copy(extension.file)) return error;
+        for (const auto& path : manifest.build.include) {
+            std::error_code ec;
+            if (!fs::exists(manifest.root / fs::path(std::u8string(path.begin(), path.end())), ec)) return Error{ErrorCode::MissingInput, "build.include", path + " does not exist"};
+            if (auto error = copyFolder(path)) return error;
+        }
+        if (auto error = copyFolder(manifest.shadersDir)) return error;
+        const auto start = std::find_if(manifest.scenes.begin(), manifest.scenes.end(), [&](const auto& s) { return s.id == manifest.startScene; });
+        if (start != manifest.scenes.end())
+            if (auto error = copy(start->path)) return error;
+        const auto text = manifestJson(base::sha256(std::span<const std::uint8_t>(content))).dump(2) + "\n";
+        return write(work_ / "project.haniya", bytesOf(text));
+    }
+
+    Result<std::vector<content::Packed>> pack() {
+        std::vector<content::Packed> out;
+        for (const auto& node : program_.nodes) {
+            if (!stripped_.kept.contains(node.key) && !scene_.contains(node.key)) continue;
+            content::Packed each{node, 0, nullptr};
+            each.node.location.clear();  // The map has it.
+            const bool asset = node.op.starts_with("asset.");
+            // Sounds are small as they are in their files, and long once decoded.
+            if (node.op != "asset.sound") {
+                auto bytes = builder_.product((asset ? "import:" : "content:") + node.key);
+                if (auto* error = std::get_if<Error>(&bytes)) return *error;
+                auto value = content::decodeValue(*std::get<0>(bytes), node.key);
+                if (auto* error = std::get_if<Error>(&value)) return *error;
+                each.fingerprint = std::visit([](const auto& v) { return content::digest(v); }, std::get<0>(value));
+                each.value = std::make_shared<const content::Value>(std::get<0>(std::move(value)));
+                if (!stripped_.copied.contains(node.key)) {  // Nobody asks how it was made.
+                    auto& n = each.node;
+                    n.inputs.clear(), n.rings.clear(), n.arrays.clear(), n.blobs.clear(), n.declaredFiles.clear();
+                    if (!asset) n.params.clear(), n.options.clear();
+                }
+            }
+            ++out_.packed;
+            out.push_back(std::move(each));
+        }
+        return out;
+    }
+
+    Json manifestJson(const std::string& sha256) {
+        const auto& m = project_.manifest;
+        const auto& file = sources_.read(shown(m.manifestPath.filename())).bytes;
+        const auto& bytes = std::get<Bytes>(file);
+        auto doc = Json::parse(bytes.begin(), bytes.end());
+        if (!doc.contains("format")) {  // What authoring tools wrote before; see Session.md.
+            doc.erase("projectId");
+            doc.erase("version");
+            doc.erase("entry");
+        }
+        doc["format"] = 2;
+        doc["id"] = m.id.text();
+        doc["name"] = m.name;
+        for (const char* key : {"source", "build", "scenes", "startScene", "assets", "assetsDir"}) doc.erase(key);
+        for (const auto& s : m.scenes) {
+            if (s.id != *m.startScene) continue;
+            doc["scenes"] = Json::array({{{"id", s.id.text()}, {"path", s.path}}});
+            doc["assets"] = Json::array();
+            for (const auto& a : m.assets) {
+                if (!shown_.contains(a.id)) continue;
+                Json entry{{"id", a.id.text()}};
+                if (a.content.empty()) entry["path"] = a.path;
+                else entry["content"] = a.content;
+                if (!a.member.empty()) entry["member"] = a.member;
+                doc["assets"].push_back(std::move(entry));
+            }
+        }
+        Json modules = Json::array();
+        for (const auto& [path, text] : originals_) {
+            const auto it = stripped_.modules.find(path);
+            modules.push_back({{"path", path}, {"original", digestOf(text)}, {"text", it == stripped_.modules.end() ? "" : digestOf(it->second)}});
+        }
+        doc["built"] = {{"content", contentFile}, {"sha256", sha256}, {"modules", std::move(modules)}};
+        return doc;
+    }
+
+    // Loads the release as the game does. Files it asks for that are not there yet belong to it.
+    Status verify() {
+        auto callbacks = hosting_.session ? hosting_.session(project_.manifest) : runtime::HostCallbacks{};
+        const auto nothing = [](const auto&...) -> Status { return {}; };
+        if (!callbacks.compileShader) callbacks.compileShader = nothing;
+        if (!callbacks.setAtmosphere) callbacks.setAtmosphere = nothing;
+        if (!callbacks.setRenderPipeline) callbacks.setRenderPipeline = nothing;
+        if (!callbacks.setRenderSettings) callbacks.setRenderSettings = nothing;
+        Status failed;
+        callbacks.readFile = [&](std::string_view path) -> Result<Bytes> {
+            auto bytes = runtime::readProjectFile(work_, path, project_.limit);
+            if (!std::holds_alternative<Error>(bytes)) return bytes;
+            const auto& file = sources_.read(std::string(path)).bytes;
+            if (std::holds_alternative<Error>(file)) return bytes;
+            if (auto error = copy(std::string(path)); error && !failed) failed = error;
+            return file;
+        };
+        auto opened = runtime::Session::open(work_, 1, std::move(callbacks));
+        if (failed) return failed;
+        if (auto* error = std::get_if<Error>(&opened)) return Error{error->code, error->path, "the release does not load: " + error->message};
+        out_.work = std::get<0>(opened)->host().contentWork();
+        return {};
+    }
+
+    Json mapJson() const {
+        Json out{{"format", mapFormat}, {"project", project_.manifest.id.text()}, {"name", project_.manifest.name}, {"modules", Json::object()}, {"assets", Json::object()},
+                 {"objects", Json::object()}, {"removedModules", stripped_.removed}};
+        for (const auto& [path, text] : originals_) {
+            const auto& map = sources_.read(path + ".map").bytes;
+            Json entry{{"released", stripped_.modules.contains(path)}, {"lines", std::count(text.begin(), text.end(), '\n') + 1}};
+            if (const auto* bytes = std::get_if<Bytes>(&map))
+                if (auto parsed = Json::parse(bytes->begin(), bytes->end(), nullptr, false); parsed.is_object()) entry["map"] = std::move(parsed);
+            out["modules"][path] = std::move(entry);
+        }
+        std::map<std::string, const script::Generator*> functions;
+        for (const auto& g : program_.generators) functions.emplace(g.key, &g);
+        for (std::size_t i = 0; i < program_.nodes.size(); ++i) {
+            const auto& n = program_.nodes[i];
+            Json entry{{"op", n.op}, {"lifetime", content::lifetimeName(n.lifetime)}, {"source", n.location}, {"member", n.memberPath}, {"inputs", n.inputs},
+                       {"params", n.params}, {"options", n.options}, {"seed", std::to_string(n.seed)}, {"internal", n.internal}};
+            if (i < program_.declared.size() && program_.declared[i].kind == script::Declared::Kind::Node) entry["javascript"] = program_.declared[i].code;
+            if (const auto g = functions.find(n.key); g != functions.end()) entry["generator"] = g->second->function;
+            out["assets"][n.key] = std::move(entry);
+        }
+        for (const auto& [id, about] : objects_) out["objects"][id] = about;
+        return out;
+    }
+
+public:
+    Status prepare() {
+        auto listed = runtime::Session::loadSources(project_.manifest);
+        if (auto* error = std::get_if<Error>(&listed)) return *error;
+        if (!project_.manifest.entry.empty()) for (auto& s : std::get<0>(listed)) originals_.emplace(s.path, std::move(s.text));
+        auto scene = runtime::startScene(project_.manifest);
+        if (auto* error = std::get_if<Error>(&scene)) return *error;
+        const auto& start = std::get<0>(scene);
+        if (!start) return {};
+        auto nodes = runtime::sceneContent(project_.manifest, *start, *project_.importers);
+        if (auto* error = std::get_if<Error>(&nodes)) return *error;
+        for (const auto& node : std::get<0>(nodes)) if (!node.internal) scene_.insert(node.key);
+        for (const auto& object : start->objects) {
+            Json about{{"scene", start->path}, {"name", object.name}};
+            if (object.asset) {
+                shown_.insert(*object.asset);
+                auto shows = runtime::shownAsset(project_.manifest, *object.asset);
+                if (const auto* asset = std::get_if<runtime::ShownAsset>(&shows)) about["asset"] = asset->content, about["part"] = asset->member;
+            }
+            objects_.emplace(object.id.text(), std::move(about));
+        }
+        return {};
+    }
+
+private:
+    Opened& project_;
+    const Hosting& hosting_;
+    const script::Program& program_;
+    const Stripped& stripped_;
+    Builder& builder_;
+    Sources& sources_;
+    fs::path work_;
+    std::set<std::string> copied_, scene_;
+    std::set<base::AssetId> shown_;
+    std::map<std::string, std::string> originals_;
+    std::map<std::string, Json> objects_;
+    Released out_;
+};
+}  // namespace
+
+Result<Released> writeRelease(Opened& project, const Hosting& hosting, const script::Program& program, const Stripped& stripped, Builder& builder, Sources& sources,
+                              const fs::path& folder, const fs::path& map) {
+    Release release(project, hosting, program, stripped, builder, sources);
+    if (auto error = release.prepare()) return *error;
+    auto out = release.run(folder, map);
+    if (auto* made = std::get_if<Released>(&out)) made->removedModules = stripped.removed, made->notes = stripped.notes;
+    return out;
+}
+
+Result<std::string> trace(std::string_view map, const std::string& what) {
+    const auto doc = Json::parse(map, nullptr, false);
+    if (!doc.is_object() || doc.value("format", 0) != mapFormat) return Error{ErrorCode::Corrupt, {}, "not a map that haniya build --out wrote"};
+    const auto unknown = [&](const std::string& why) { return Error{ErrorCode::MissingInput, what, why}; };
+    const auto source = [&](const std::string& text) -> std::string {  // TypeScript when there is a source map.
+        const auto place = Place::parse(text);
+        const auto it = doc.at("modules").find(place.module);
+        if (it == doc.at("modules").end() || !it->contains("map")) return text;
+        auto found = script::sourcePlace(it->at("map").dump(), place.module, place.spot.line, place.spot.column);
+        return found.empty() ? text : found;
+    };
+    Json out{{"asked", what}};
+    if (const auto place = Place::parse(what); place.spot.line && doc.at("modules").contains(place.module)) {
+        const auto& m = doc.at("modules").at(place.module);
+        if (place.spot.line > m.at("lines").get<std::uint32_t>()) return unknown("the build added this line; it holds results of static content");
+        out["source"] = source(what);
+        out["mapped"] = m.contains("map");
+        return out.dump(2);
+    }
+    // "<object id>" or "<object id>/<member>" is what a pick says about things a scene placed.
+    auto name = what;
+    const auto slash = what.find('/');
+    if (const auto object = doc.at("objects").find(what.substr(0, slash)); object != doc.at("objects").end()) {
+        out["object"] = object.key();
+        out["scene"] = object->at("scene");
+        out["name"] = object->at("name");
+        if (!object->contains("asset")) return out.dump(2);
+        name = object->at("asset").get<std::string>();
+        const auto part = object->value("part", "");
+        if (!part.empty()) name += "/" + part;
+        if (slash != what.npos) name += what.substr(slash);
+    }
+    // The longest key that the name starts with; what follows is the part of the model.
+    const auto& assets = doc.at("assets");
+    for (auto key = name;;) {
+        if (const auto it = assets.find(key); it != assets.end()) {
+            std::vector<std::string> member = it->at("member").get<std::vector<std::string>>();
+            for (std::size_t at = key.size(); at < name.size();) {
+                const auto end = std::min(name.find('/', at + 1), name.size());
+                member.push_back(name.substr(at + 1, end - at - 1));
+                at = end;
+            }
+            out["asset"] = key;
+            out["memberRef"] = member;
+            out["source"] = it->at("source");
+            for (const char* field : {"op", "lifetime", "params", "options", "inputs", "seed"}) out[field] = it->at(field);
+            if (it->contains("generator")) out["generator"] = source(it->at("generator").get<std::string>());
+            return out.dump(2);
+        }
+        const auto cut = key.rfind('/');
+        if (cut == key.npos) break;
+        key.resize(cut);
+    }
+    return unknown("neither a place in a module, an asset nor an object of this release");
+}
+}

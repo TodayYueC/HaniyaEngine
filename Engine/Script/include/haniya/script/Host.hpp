@@ -35,6 +35,23 @@ public:
     [[nodiscard]] Status query(world::StepContext& step, const std::vector<std::string>& components,
                                const std::function<Status(const NativeBatch&)>& run);
 
+    // What content cost since the game was loaded, reloads included, by content::Lifetime.
+    struct ContentWork {
+        std::array<std::uint64_t, 3> generators{};  // Functions of defineAsset that ran.
+        std::array<std::uint64_t, 3> evaluated{};   // Nodes computed.
+        std::uint64_t packed{};                     // Products of the build in use now.
+    };
+    const ContentWork& contentWork() const noexcept;
+
+    // A model among the content and the resources that show it. Null when there is no such model.
+    struct Model {
+        std::shared_ptr<const content::Value> value;
+        const content::ModelAsset* model{};
+        std::vector<render::MeshHandle> meshes;
+        std::vector<render::MaterialHandle> materials;
+    };
+    std::optional<Model> model(const std::string& key) const;
+
     const ComponentDesc* component(std::string_view name) const;
     // Services::tests. resumeTest runs a test up to its next yield and returns what it wants, as JSON: "ops" to apply
     // now, "after" the first step, and "steps" to run, a "request" to answer, "done" or "failed". See Lib/Testing.js.

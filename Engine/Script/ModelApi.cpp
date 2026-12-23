@@ -1,11 +1,9 @@
 // ctx.model and ctx.spawnModel: content models, imported or generated, as entities.
 #include "Internal.hpp"
-#include <cmath>
+#include <haniya/script/ModelParts.hpp>
 
 namespace haniya::script {
 namespace {
-using base::Vec3;
-
 struct Loaded {
     const content::ModelAsset* model{};
     const UploadedAsset* asset{};
@@ -24,68 +22,6 @@ Result<Loaded> modelNamed(JSContext* ctx, Instance& inst, JSValueConst v, const 
     if (!out.model)
         return Error{ErrorCode::InvalidValue, out.key, "is " + std::string(content::valueKind(*product.value)) + " content, not a model"};
     return out;
-}
-
-// A transform holds rotation and scale, but not the shear a parent's uneven scale can leave in a
-// matrix. Any matrix is rotation * scale * rotation, which two nested entities can hold.
-struct Pose {
-    world::Transform outer;
-    std::optional<world::Transform> inner;
-};
-
-world::Transform turned(const std::array<Vec3, 3>& columns) {
-    return world::Transform::decompose({columns, {}}).value_or(world::Transform{});
-}
-
-Pose poseOf(const base::Affine& m) {
-    if (auto simple = world::Transform::decompose(m)) return {*simple, {}};
-    // One-sided Jacobi: turn columns against each other until all are perpendicular.
-    std::array<Vec3, 3> a = m.axis, v{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-    for (int sweep = 0; sweep < 32; ++sweep)
-        for (const auto& [p, q] : {std::pair{0, 1}, std::pair{0, 2}, std::pair{1, 2}}) {
-            const double x = dot(a[p], a[p]), y = dot(a[q], a[q]), z = dot(a[p], a[q]);
-            if (std::abs(z) <= 1e-9 * std::sqrt(x * y)) continue;
-            const double angle = .5 * std::atan2(2 * z, x - y);
-            const float c = float(std::cos(angle)), s = float(std::sin(angle));
-            for (auto* set : {&a, &v}) {
-                const auto first = (*set)[p], second = (*set)[q];
-                (*set)[p] = first * c + second * s;
-                (*set)[q] = second * c - first * s;
-            }
-        }
-    Pose pose;
-    std::array<float, 3> size{length(a[0]), length(a[1]), length(a[2])};
-    const float most = std::max({size[0], size[1], size[2]});
-    // Directions a flattened model has lost can point anywhere perpendicular to the others.
-    std::array<bool, 3> known{};
-    for (int i = 0; i < 3; ++i)
-        if ((known[i] = size[i] > most * 1e-6f)) a[i] = a[i] * (1 / size[i]);
-        else size[i] = 0;
-    for (int i = 0; i < 3; ++i) {
-        if (known[i]) continue;
-        const int j = (i + 1) % 3, k = (i + 2) % 3;
-        if (known[j] && known[k]) a[i] = cross(a[j], a[k]);
-        else {
-            const int other = known[j] ? j : known[k] ? k : -1;
-            if (other < 0) a[i] = {i == 0 ? 1.f : 0.f, i == 1 ? 1.f : 0.f, i == 2 ? 1.f : 0.f};
-            else {
-                const auto n = a[other];
-                const auto side = cross(n, std::abs(n.x) < .9f ? Vec3{1, 0, 0} : Vec3{0, 1, 0});
-                a[i] = side * (1 / length(side));
-            }
-        }
-        known[i] = true;
-    }
-    if (dot(a[0], cross(a[1], a[2])) < 0) {
-        a[0] = -a[0];
-        size[0] = -size[0];
-    }
-    // v holds a pure rotation: it started as one and was only turned.
-    pose.outer = turned(a);
-    pose.outer.position = m.origin;
-    pose.outer.scale = {size[0], size[1], size[2]};
-    pose.inner = turned({Vec3{v[0].x, v[1].x, v[2].x}, Vec3{v[0].y, v[1].y, v[2].y}, Vec3{v[0].z, v[1].z, v[2].z}});
-    return pose;
 }
 
 JSValue numbers(JSContext* ctx, std::initializer_list<float> values) {
@@ -195,14 +131,11 @@ JSValue jsSpawnModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     };
 
     const auto root = spawn({}, place, parent);
-    std::vector<Spawned> nodes;    // What scripts move.
-    std::vector<Spawned> insides;  // What children and meshes hang on; differs only for sheared nodes.
-    for (const auto& n : model->nodes) {
-        const auto pose = poseOf(n.local);
-        nodes.push_back(spawn(n.key, pose.outer, (n.parent < 0 ? root : insides[std::size_t(n.parent)]).token));
-        insides.push_back(pose.inner ? spawn(n.key + "/shear", *pose.inner, nodes.back().token) : nodes.back());
-        if (n.meshes.size() == 1) draw(insides.back(), n.meshes[0]);
-        else for (const auto mesh : n.meshes) draw(spawn(n.key + "/" + model->meshes[mesh].key, {}, insides.back().token), mesh);
+    std::vector<Spawned> parts, nodes;  // Scripts move the nodes.
+    for (const auto& part : modelParts(*model)) {
+        parts.push_back(spawn(part.name, part.local, (part.parent < 0 ? root : parts[std::size_t(part.parent)]).token));
+        if (part.isNode) nodes.push_back(parts.back());
+        if (part.mesh >= 0) draw(parts.back(), std::uint32_t(part.mesh));
         if (!charged) return JS_EXCEPTION;
     }
     if (!charged) return JS_EXCEPTION;
@@ -230,6 +163,17 @@ JSValue jsAssetHandle(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     return a.textures.empty() ? JS_NewBigUint64(ctx, 0) : packHandle(ctx, a.textures.front());
 }
 
+// ctx.sceneObject(name or id, member?)
+JSValue jsSceneObject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    if (argc < 1 || !JS_IsString(argv[0]) || (argc > 1 && !JS_IsUndefined(argv[1]) && !JS_IsString(argv[1])))
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "sceneObject", "expected the name or id of an object, and the member of its model as text"});
+    if (!inst || !inst->host->services.sceneObject) return JS_UNDEFINED;
+    const auto member = argc > 1 && JS_IsString(argv[1]) ? jsReadString(ctx, argv[1]) : std::string{};
+    const auto found = inst->host->services.sceneObject(jsReadString(ctx, argv[0]), member);
+    return found ? packEntity(ctx, *found) : JS_UNDEFINED;
+}
+
 }  // namespace
 
 void attachModelMethods(JSContext* ctx, JSValue obj) {
@@ -238,6 +182,7 @@ void attachModelMethods(JSContext* ctx, JSValue obj) {
     JS_SetPropertyStr(ctx, obj, "texture", JS_NewCFunctionMagic(ctx, jsAssetHandle, "texture", 1, JS_CFUNC_generic_magic, 2));
     JS_SetPropertyStr(ctx, obj, "model", JS_NewCFunction(ctx, jsModel, "model", 1));
     JS_SetPropertyStr(ctx, obj, "spawnModel", JS_NewCFunction(ctx, jsSpawnModel, "spawnModel", 2));
+    JS_SetPropertyStr(ctx, obj, "sceneObject", JS_NewCFunction(ctx, jsSceneObject, "sceneObject", 2));
 }
 
 }  // namespace haniya::script

@@ -4,6 +4,18 @@
 
 ## 重构起点与本地验证
 
+- **`M3-B` 场景编译与 `static` 生成器剥离（2026-12-23，[Cook.md](Contracts/Cook.md)、[Runtime.md](Contracts/Runtime.md)）**。`haniya build --out` 输出玩家运行的工程，`haniya trace` 从发行内容查回 TypeScript，`Tools/PackV2.py` 改用这份输出。
+  - **剥离**：发行输出不含静态生成器的源码或字节码，只被它们使用的模块一并去掉；加载时 `static` 生成器执行 0 次，`load` 与 `dynamic` 分别计数。StylizedBay 的 `buildings.js` 从 12,468 字节变为 219 字节。
+  - **一致性**：只有场景、场景与脚本混用、Starter、StylizedBay 四种工程，在 RTX 4070 SUPER 与 UHD 770 上剥离前后的截图逐字节相同、拾取相同，开发时的录制可在发行输出中播放。
+  - **静态审计**：时间、随机数、未声明文件与运行时状态各有行列测试；顶层读取后隔着变量传给静态资产也会被发现。
+  - **场景文件**：作者工具与游戏共用一份 `project.haniya`，人工修改在重新生成后保留；以前的作者格式仍能打开；`haniya preview` 监视场景文件。
+  - **体积**：`player.exe` 9,369,088 → 9,578,496 B，Starter ZIP 4,659,291 → 4,756,080 B。增加的部分是场景文件与静态产物的读取；`player` 不含构建器。
+  - **预览**：与 `1008d45` 交替各测三次，改着色器约 200 毫秒，改脚本约 1.0 秒，没有变慢。
+  - **修复 `M3-A` 的两处缺陷**：Windows 上多个进程共用缓存时，读取偶尔撞上另一个进程的改名而失败（`9b8006e`）；工程的顶层变量名为 `n` 时，生成器对它的改动没有被发现。
+  - **未达到**：工程自己的着色器仍不能打包（`M3-D`），`PackV2.py` 会指明文件与任务；只输出起始场景（`M3-I`）；来源只到 `defineAsset` 一级（`M5-D`）。
+  - **未测**：macOS；Linux 上带 Slang 的 `haniya build --out`（只在 CI 中编译与运行）。
+  - **测试**：`build-c4` 75/75，`build-vk` 114/114（串行，校验层与同步校验 0 错误 0 警告）；WSL（Debian 12、GCC 12）上 `-Werror` 编译通过，`Cook`、`CookProject`、`Release`、`SceneFiles` 运行通过，前三项在 ThreadSanitizer 下无告警。
+
 - **`M3-A` 统一构建图与不可变磁盘缓存（2026-12-23，[Cook.md](Contracts/Cook.md)）**。新模块 `Engine/Cook` 与命令 `haniya build`。
   - **逐条验收**：改一个生成参数只重算 4 个节点（模块、脚本声明、该生成器及其内容）；无改动时重算 0 个；循环依赖给出完整的环；取消、写入中断、进程被杀与缓存损坏后旧结果仍可用或自动重算；1 线程与 16 线程、另一个目录中的同一工程，键与产物逐字节相同；三种构建耗时见 `Cook.md`。
   - **并发**：6 个进程同时构建同一工程并随机杀死的测试通过；WSL（Debian 12、GCC 12）上 ThreadSanitizer 运行 `CookTests` 与 `CookProjectTests` 无告警，`-Werror` 编译通过。

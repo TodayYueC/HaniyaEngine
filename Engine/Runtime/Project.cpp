@@ -69,10 +69,91 @@ std::optional<Error> readBuild(const Json& doc, BuildSettings& out) {
             if (!value.is_number_unsigned() || value.get<std::uint64_t>() > (1ull << 40))
                 return Error{ErrorCode::OutOfRange, "build.cacheMiB", "expected a whole number from 0 to " + std::to_string(1ull << 40)};
             out.cacheMiB = value.get<std::uint64_t>();
+        } else if (key == "include") {
+            if (!value.is_array()) return Error{ErrorCode::InvalidValue, "build.include", "expected an array of paths"};
+            for (const auto& path : value) {
+                if (!path.is_string() || !isCleanRelativePath(path.get<std::string>()))
+                    return Error{ErrorCode::OutsideRoot, "build.include", "expected clean root-relative paths, got " + path.dump()};
+                out.include.push_back(path.get<std::string>());
+            }
         } else {
-            return Error{ErrorCode::InvalidValue, "build." + key, "unknown setting; use cache, cacheMiB"};
+            return Error{ErrorCode::InvalidValue, "build." + key, "unknown setting; use cache, cacheMiB, include"};
         }
     }
+    return std::nullopt;
+}
+// Authoring tools wrote { version: 2, projectId, entry: <scene id> } before both used one manifest.
+bool isAuthorForm(const Json& doc) {
+    return doc.is_object() && !doc.contains("format") && doc.contains("projectId") && doc.contains("version") && doc.at("version") == 2;
+}
+
+std::optional<Error> readScenes(const Json& doc, const char* start, ProjectManifest& m) {
+    const auto entries = [&](const char* list, auto&& each) -> std::optional<Error> {
+        if (!doc.contains(list)) return std::nullopt;
+        if (!doc.at(list).is_array()) return Error{ErrorCode::InvalidValue, list, "expected an array"};
+        for (std::size_t i = 0; i < doc.at(list).size(); ++i) {
+            const auto where = std::string(list) + "[" + std::to_string(i) + "]";
+            const auto& item = doc.at(list).at(i);
+            if (!item.is_object() || !item.contains("id") || !item.at("id").is_string())
+                return Error{ErrorCode::InvalidId, where + ".id", "expected nonzero 32-digit lowercase hex ID"};
+            if (auto error = each(item, item.at("id").template get<std::string>(), where)) return error;
+        }
+        return std::nullopt;
+    };
+    const auto file = [](const Json& item, const std::string& where, std::string& out) -> std::optional<Error> {
+        auto path = requireRelPath(item, "path", "", true);
+        if (auto* error = std::get_if<Error>(&path)) return Error{error->code, where + ".path", error->message};
+        out = std::get<std::string>(path);
+        return std::nullopt;
+    };
+    if (auto error = entries("scenes", [&](const Json& item, const std::string& id, const std::string& where) -> std::optional<Error> {
+            auto parsed = base::parseId<SceneId>(id, where + ".id");
+            if (auto* error = std::get_if<Error>(&parsed)) return *error;
+            SceneEntry entry{std::get<SceneId>(parsed), {}};
+            if (std::any_of(m.scenes.begin(), m.scenes.end(), [&](const SceneEntry& s) { return s.id == entry.id; }))
+                return Error{ErrorCode::Conflict, where + ".id", "used twice"};
+            if (auto error = file(item, where, entry.path)) return error;
+            m.scenes.push_back(std::move(entry));
+            return std::nullopt;
+        })) return error;
+    if (auto error = entries("assets", [&](const Json& item, const std::string& id, const std::string& where) -> std::optional<Error> {
+            auto parsed = base::parseId<AssetId>(id, where + ".id");
+            if (auto* error = std::get_if<Error>(&parsed)) return *error;
+            AssetEntry entry{std::get<AssetId>(parsed), {}, {}, {}};
+            if (std::any_of(m.assets.begin(), m.assets.end(), [&](const AssetEntry& a) { return a.id == entry.id; }))
+                return Error{ErrorCode::Conflict, where + ".id", "used twice"};
+            for (const auto& [key, dst] : {std::pair{"content", &entry.content}, std::pair{"member", &entry.member}}) {
+                if (!item.contains(key)) continue;
+                if (!item.at(key).is_string() || item.at(key).template get<std::string>().empty()) return Error{ErrorCode::InvalidValue, where + "." + key, "expected text"};
+                *dst = item.at(key).template get<std::string>();
+            }
+            if (item.contains("path") == !entry.content.empty())
+                return Error{ErrorCode::InvalidValue, where, "needs either path, a project file, or content, the key of a defineAsset"};
+            if (entry.content.empty())
+                if (auto error = file(item, where, entry.path)) return error;
+            m.assets.push_back(std::move(entry));
+            return std::nullopt;
+        })) return error;
+    if (m.scenes.empty()) return std::nullopt;
+    m.startScene = m.scenes.front().id;
+    if (!doc.contains(start)) return std::nullopt;
+    if (!doc.at(start).is_string()) return Error{ErrorCode::InvalidId, start, "expected the id of a scene"};
+    auto id = base::parseId<SceneId>(doc.at(start).get<std::string>(), start);
+    if (auto* error = std::get_if<Error>(&id)) return *error;
+    m.startScene = std::get<SceneId>(id);
+    if (std::none_of(m.scenes.begin(), m.scenes.end(), [&](const SceneEntry& s) { return s.id == *m.startScene; }))
+        return Error{ErrorCode::MissingInput, start, "no scene in scenes has this id"};
+    return std::nullopt;
+}
+std::optional<Error> readBuilt(const Json& doc, std::optional<BuiltContent>& out) {
+    if (!doc.contains("built")) return std::nullopt;
+    const auto& built = doc.at("built");
+    const auto text = [](const Json& j, const char* key) { return j.is_object() && j.contains(key) && j.at(key).is_string() ? j.at(key).get<std::string>() : std::string{}; };
+    BuiltContent b{text(built, "content"), text(built, "sha256"), {}};
+    if (!isCleanRelativePath(b.content) || b.sha256.size() != 64 || !built.contains("modules") || !built.at("modules").is_array())
+        return Error{ErrorCode::Corrupt, "built", "not written by haniya build --out"};
+    for (const auto& m : built.at("modules")) b.modules.push_back({text(m, "path"), text(m, "original"), text(m, "text")});
+    out = std::move(b);
     return std::nullopt;
 }
 }  // namespace
@@ -102,8 +183,8 @@ bool isV2Project(const fs::path& path) {
     if (std::holds_alternative<Error>(text)) return false;
     try {
         auto doc = Json::parse(std::get<std::string>(text));
-        return doc.is_object() && doc.contains("format") && doc.at("format").is_number_integer() &&
-               doc.at("format").get<int>() == 2;
+        return isAuthorForm(doc) || (doc.is_object() && doc.contains("format") && doc.at("format").is_number_integer() &&
+                                     doc.at("format").get<int>() == 2);
     } catch (...) {
         return false;
     }
@@ -127,6 +208,13 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
     }
     if (!doc.is_object())
         return Error{ErrorCode::InvalidValue, file.string(), "project manifest must be a JSON object"};
+    const bool author = isAuthorForm(doc);
+    if (author) {
+        doc["format"] = 2;
+        doc["id"] = doc.at("projectId");
+        doc.erase("version");
+        if (!doc.contains("name")) doc["name"] = "Untitled";
+    }
     if (!doc.contains("format") || !doc.at("format").is_number_integer() || doc.at("format").get<int>() != 2)
         return Error{ErrorCode::Unsupported, "format", "expected v2 project manifest with format == 2"};
 
@@ -150,9 +238,12 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
         m.version = doc.at("version").get<std::string>();
     }
 
-    auto entryRes = requireRelPath(doc, "entry", "", true);
-    if (auto* err = std::get_if<Error>(&entryRes)) return *err;
-    m.entry = std::get<std::string>(entryRes);
+    if (auto err = readScenes(doc, author ? "entry" : "startScene", m)) return *err;
+    if (!author) {
+        auto entryRes = requireRelPath(doc, "entry", "", m.scenes.empty());
+        if (auto* err = std::get_if<Error>(&entryRes)) return *err;
+        m.entry = std::get<std::string>(entryRes);
+    }
 
     auto modDirRes = requireRelPath(doc, "modulesDir", "dist", false);
     if (auto* err = std::get_if<Error>(&modDirRes)) return *err;
@@ -227,6 +318,7 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
     }
     if (auto err = readLimits(doc, m.limits)) return *err;
     if (auto err = readBuild(doc, m.build)) return *err;
+    if (auto err = readBuilt(doc, m.built)) return *err;
     auto readMap = [&](const char* key, std::map<std::string, std::string>& dst) -> std::optional<Error> {
         if (!doc.contains(key)) return std::nullopt;
         if (!doc.at(key).is_object()) return Error{ErrorCode::InvalidValue, key, "expected object map"};

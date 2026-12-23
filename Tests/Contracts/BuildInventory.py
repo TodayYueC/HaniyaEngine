@@ -10,7 +10,7 @@ import sys
 from Dependencies import modules
 
 BASE = "Base World Digest Schedule Systems Transport Render Frame IncrementalFrame OpenRender TextureQueue Assets Dependencies BuildInventory"
-COMMON = """GameAPI ScriptHost Extensions V2Runtime Cook CookProject V1GameModule Scene Simulation Collision Hierarchy Objectives Animation Replay
+COMMON = """GameAPI ScriptHost Extensions V2Runtime SceneFiles Cook CookProject Release V1GameModule Scene Simulation Collision Hierarchy Objectives Animation Replay
 ScriptState Rotation AuthorWorkflow Journal Session Overrides Generation AuthorHierarchy Identity Schema"""
 VULKAN = "Text Gpu GpuUnavailable Rhi Renderer Stage3DemoVulkan InFlight OpenRenderer DualLayerShader RenderGraph Atmosphere BakedVariants BakedDraw Presentation Observation"
 LEGACY = {

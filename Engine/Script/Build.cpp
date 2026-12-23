@@ -42,13 +42,27 @@ std::string instrumented(const BuildPlan& plan, const std::string& module, const
     const auto it = plan.modules.find(module);
     if (it == plan.modules.end()) return text;
     const auto call = [&](int next) { return ";__haniya_statement(" + std::to_string(next) + ",\"" + module + "\",__haniya_top);"; };
+    std::multimap<std::size_t, std::string> added;
+    for (const auto& stop : it->second.stops) added.emplace(stop.offset, call(stop.next));
+    // Calls are nested or apart: around the same place the outer one opens first and closes last.
+    std::map<std::size_t, std::multimap<std::size_t, std::size_t, std::greater<>>> opening, closing;
+    for (std::size_t i = 0; i < plan.sites.size(); ++i) {
+        if (plan.sites[i].module != module) continue;
+        opening[plan.sites[i].from].emplace(plan.sites[i].to, i);
+        closing[plan.sites[i].to].emplace(plan.sites[i].from, i);
+    }
+    std::map<std::size_t, std::string> inserts;
+    for (const auto& [offset, calls] : closing) for (const auto& each : calls) (void)each, inserts[offset] += "))";
+    for (const auto& [offset, code] : added) inserts[offset] += code;
+    for (const auto& [offset, calls] : opening)
+        for (const auto& [end, i] : calls) inserts[offset] += "(__haniya_enter(" + std::to_string(i) + "),__haniya_leave(" + std::to_string(i) + ",";
     std::string out;
     std::size_t at = 0;
-    for (const auto& stop : it->second.stops) {
-        out += text.substr(at, stop.offset - at) + call(stop.next);
-        at = stop.offset;
+    for (const auto& [offset, code] : inserts) {
+        out += text.substr(at, offset - at) + code;
+        at = offset;
     }
-    out += text.substr(at) + "\n" + call(-1) + "\nfunction __haniya_top(n){switch(n){";
+    out += text.substr(at) + "\n" + call(-1) + "\nfunction __haniya_top(__haniya_index){switch(__haniya_index){";
     for (std::size_t i = 0; i < it->second.names.size(); ++i) out += "case " + std::to_string(i) + ":return " + it->second.names[i] + ";";
     return out + "}}\n";
 }
@@ -60,25 +74,31 @@ public:
     ~Run() override {
         for (auto& [module, get] : tops_) JS_FreeValue(inst_.ctx, get);
         JS_FreeValue(inst_.ctx, capture_);
+        JS_FreeValue(inst_.ctx, look_);
     }
 
     Status prepare() {
         auto* ctx = inst_.ctx;
         JSValue global = JS_GetGlobalObject(ctx);
         JS_SetPropertyStr(ctx, global, "__haniya_statement", JS_NewCFunction(ctx, statement, "statement", 3));
+        JS_SetPropertyStr(ctx, global, "__haniya_enter", JS_NewCFunction(ctx, enter, "enter", 1));
+        JS_SetPropertyStr(ctx, global, "__haniya_leave", JS_NewCFunction(ctx, leave, "leave", 2));
         // The top of the module is the last frame, however deep a generator calls.
         JSValue error = JS_GetPropertyStr(ctx, global, "Error");
         JS_SetPropertyStr(ctx, error, "stackTraceLimit", JS_NewInt32(ctx, 1 << 20));
         JS_FreeValue(ctx, error);
         JS_FreeValue(ctx, global);
-        JSValue make = JS_Eval(ctx, plan_.capture.data(), plan_.capture.size(), "@haniya/engine/Capture.js", JS_EVAL_TYPE_GLOBAL);
-        JSValue digest = JS_NewCFunction(ctx, sha256, "sha256", 1);
-        capture_ = JS_IsException(make) ? JS_EXCEPTION : JS_Call(ctx, make, JS_UNDEFINED, 1, &digest);
-        JS_FreeValue(ctx, digest);
-        JS_FreeValue(ctx, make);
-        if (!JS_IsException(capture_)) return {};
-        capture_ = JS_UNDEFINED;
-        return formatException(ctx, inst_, "Capture.js");
+        for (const auto& [code, name, function] : {std::tuple{&plan_.capture, "@haniya/engine/Capture.js", &capture_}, std::tuple{&plan_.look, "@haniya/engine/Look.js", &look_}}) {
+            if (code->empty()) continue;
+            JSValue make = JS_Eval(ctx, code->data(), code->size(), name, JS_EVAL_TYPE_GLOBAL);
+            JSValue digest = JS_NewCFunction(ctx, sha256, "sha256", 1);
+            JSValue made = JS_IsException(make) ? JS_EXCEPTION : JS_Call(ctx, make, JS_UNDEFINED, 1, &digest);
+            JS_FreeValue(ctx, digest);
+            JS_FreeValue(ctx, make);
+            if (JS_IsException(made)) return formatException(ctx, inst_, name);
+            *function = made;
+        }
+        return {};
     }
 
     void declared(JSContext* ctx, Kind kind, const std::string& name) override {
@@ -95,8 +115,9 @@ public:
         } else if (kind == Kind::Node) {
             const auto& n = inst_.contentNodes.back();
             d.text = n.op + "|" + std::string(content::lifetimeName(n.lifetime));
-            // A generator that is answered from the cache does not run, so its nodes are where it is defined.
-            if (replaying_) d.location = replaying_->location, d.code = replaying_->place;
+            d.from = std::exchange(inst_.copiedFrom, {});
+            // A generator that is answered from the cache does not run, so all its nodes are where it is defined.
+            if (generating_) d.location = generating_->location, d.code = generating_->code, d.place = generating_->place;
             nodes_.push_back(std::move(d));
             return;
         }
@@ -106,15 +127,19 @@ public:
     JSValue generate(JSContext* ctx, const Generating& about, JSValueConst fn) override {
         auto audited = about;
         audited.audited = about.lifetime == content::Lifetime::Static;
+        if (!inst_.generating) program_.generators.push_back({about.key, about.lifetime, callerSource(ctx), functionPlace(ctx, fn)});
         if (!audited.audited || inst_.generating) return runGenerator(ctx, inst_, audited, fn);
         const auto base = inst_.contentNodes.size();
         const auto others = others_.size();
         JSValue made = JS_UNDEFINED;
         bool ran = false;
-        GeneratorCall call{about.key, callerSource(ctx), outerLocation(ctx), about.seed, about.files, {}};
+        GeneratorCall call{about.key, callerSource(ctx), outerLocation(ctx), callerLocation(ctx), about.seed, about.files, {}};
         call.run = [&]() -> Result<GeneratorProduct> {
             ran = true;
+            generating_ = &call;
             made = runGenerator(ctx, inst_, audited, fn);
+            generating_ = nullptr;
+            for (auto i = base; i < inst_.contentNodes.size(); ++i) inst_.contentNodes[i].location = call.location;
             if (JS_IsException(made)) return Error{ErrorCode::Script, about.key, itself};
             GeneratorProduct out;
             for (auto i = base; i < inst_.contentNodes.size(); ++i) {
@@ -128,16 +153,18 @@ public:
             if (others_.size() != others) out.nodes.clear(), out.result.clear();  // It declared more than content.
             return out;
         };
+        const auto log = inst_.log.size();
         auto product = observer_.generate(*this, call);
+        said_ += inst_.log.size() - log;
         if (ran) return made;  // Its nodes are there already, or its exception waits.
         if (auto* error = std::get_if<Error>(&product)) return throwError(ctx, *error);
         auto& [nodes, result] = std::get<GeneratorProduct>(product);
-        replaying_ = &call;
+        generating_ = &call;
         for (auto& node : nodes) {
             node.key = absolute(node.key, base);
             for (auto& input : node.inputs) input = absolute(input, base);
             if (inst_.contentKeys.contains(node.key)) {
-                replaying_ = nullptr;
+                generating_ = nullptr;
                 return throwError(ctx, Error{ErrorCode::Conflict, node.key, "duplicate content node key"});
             }
             node.location = call.location;
@@ -145,7 +172,7 @@ public:
             inst_.contentNodes.push_back(std::move(node));
             declared(ctx, Kind::Node, inst_.contentNodes.back().key);
         }
-        replaying_ = nullptr;
+        generating_ = nullptr;
         JSValue ref = JS_NewObject(ctx);
         const auto key = absolute(result, base);
         JS_SetPropertyStr(ctx, ref, "__nodeKey", JS_NewStringLen(ctx, key.data(), key.size()));
@@ -157,36 +184,77 @@ public:
     }
 
     Captured capture(const std::string& module, const std::string& name, bool functions, bool literal) override {
-        auto* ctx = inst_.ctx;
-        const auto get = tops_.find(module);
-        const auto& names = plan_.modules.at(module).names;
-        const auto at = std::find(names.begin(), names.end(), name);
-        if (get == tops_.end() || at == names.end()) return {{}, "is not known here", false};
-        JSValue index = JS_NewInt32(ctx, int(at - names.begin()));
-        JSValue value = JS_Call(ctx, get->second, JS_UNDEFINED, 1, &index);
-        if (JS_IsException(value)) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
-            return {{}, "has no value yet", true};
-        }
-        JSValue args[3]{value, JS_NewBool(ctx, literal), JS_NewBool(ctx, functions)};
-        JSValue text = JS_Call(ctx, capture_, JS_UNDEFINED, 3, args);
-        JS_FreeValue(ctx, value);
         Captured out;
-        if (JS_IsString(text)) out.text = jsReadString(ctx, text);
-        else if (JS_IsException(text)) out.why = formatException(ctx, inst_, module).message;
-        else out.why = jsReadStringProp(ctx, text, "why");
+        auto* ctx = inst_.ctx;
+        JSValue value = valueOf(module, name, out);
+        if (JS_IsUninitialized(value)) return out;
+        out = describe(value, functions, literal);
+        JS_FreeValue(ctx, value);
+        return out;
+    }
+    Captured look(const std::string& module, const std::string& name, bool functions) override {
+        Captured out;
+        auto* ctx = inst_.ctx;
+        JSValue args[2]{valueOf(module, name, out), JS_NewBool(ctx, functions)};
+        if (JS_IsUninitialized(args[0])) return out;
+        JSValue text = JS_Call(ctx, look_, JS_UNDEFINED, 2, args);
+        JS_FreeValue(ctx, args[0]);
+        if (JS_IsException(text)) out.why = formatException(ctx, inst_, module).message;
+        else out.text = jsReadString(ctx, text);
+        if (out.text.starts_with('?')) out.why = "holds something out of sight";
         JS_FreeValue(ctx, text);
         return out;
     }
+    std::size_t nodes() const override { return nodes_.size(); }
+    std::size_t others() const override { return others_.size() + inst_.log.size() - said_; }
 
     void finish() {
         observer_.finished(*this);
         program_.nodes = inst_.contentNodes;
+        program_.varies = inst_.clockInGenerator || !program_.reads.empty();
         program_.declared = std::move(nodes_);
         program_.declared.insert(program_.declared.end(), std::make_move_iterator(others_.begin()), std::make_move_iterator(others_.end()));
     }
 
 private:
+    static std::string functionPlace(JSContext* ctx, JSValueConst fn) {
+        const auto number = [&](const char* name) {
+            JSValue v = JS_GetPropertyStr(ctx, fn, name);
+            std::int32_t n = 0;
+            JS_ToInt32(ctx, &n, v);
+            JS_FreeValue(ctx, v);
+            return std::to_string(n);
+        };
+        return jsReadStringProp(ctx, fn, "fileName") + ":" + number("lineNumber") + ":" + number("columnNumber");
+    }
+    // Uninitialized when it is not known or not set yet, with the reason in `out`.
+    JSValue valueOf(const std::string& module, const std::string& name, Captured& out) {
+        auto* ctx = inst_.ctx;
+        const auto get = tops_.find(module);
+        const auto& names = plan_.modules.at(module).names;
+        const auto at = std::find(names.begin(), names.end(), name);
+        if (get == tops_.end() || at == names.end()) {
+            out.why = "is not known here";
+            return JS_UNINITIALIZED;
+        }
+        JSValue index = JS_NewInt32(ctx, int(at - names.begin()));
+        JSValue value = JS_Call(ctx, get->second, JS_UNDEFINED, 1, &index);
+        if (!JS_IsException(value)) return value;
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        out = {{}, "has no value yet", true};
+        return JS_UNINITIALIZED;
+    }
+    Captured describe(JSValueConst value, bool functions, bool literal) {
+        auto* ctx = inst_.ctx;
+        JSValueConst args[3]{value, JS_NewBool(ctx, literal), JS_NewBool(ctx, functions)};
+        JSValue text = JS_Call(ctx, capture_, JS_UNDEFINED, 3, args);
+        Captured out;
+        if (JS_IsString(text)) out.text = jsReadString(ctx, text);
+        else if (JS_IsException(text)) out.why = formatException(ctx, inst_, "Capture.js").message;
+        else out.why = jsReadStringProp(ctx, text, "why");
+        JS_FreeValue(ctx, text);
+        return out;
+    }
     static Run& self(JSContext* ctx) { return static_cast<Run&>(*static_cast<Instance*>(JS_GetContextOpaque(ctx))->build); }
     static JSValue statement(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
         auto& run = self(ctx);
@@ -196,6 +264,20 @@ private:
         if (!run.tops_.contains(module)) run.tops_.emplace(module, JS_DupValue(ctx, argv[2]));
         run.observer_.statement(run, module, next);
         return JS_UNDEFINED;
+    }
+    static JSValue enter(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
+        auto& run = self(ctx);
+        std::uint32_t site = 0;
+        JS_ToUint32(ctx, &site, argv[0]);
+        run.observer_.enter(run, site);
+        return JS_UNDEFINED;
+    }
+    static JSValue leave(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
+        auto& run = self(ctx);
+        std::uint32_t site = 0;
+        JS_ToUint32(ctx, &site, argv[0]);
+        run.observer_.leave(run, site, run.describe(argv[1], false, true));
+        return JS_DupValue(ctx, argv[1]);
     }
     static JSValue sha256(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
         std::vector<std::uint8_t> bytes;
@@ -209,14 +291,15 @@ private:
     const BuildPlan& plan_;
     Program& program_;
     std::map<std::string, JSValue> tops_;
-    JSValue capture_ = JS_UNDEFINED;
+    JSValue capture_ = JS_UNDEFINED, look_ = JS_UNDEFINED;
     std::vector<Declared> nodes_, others_;
-    const GeneratorCall* replaying_{};
+    const GeneratorCall* generating_{};
+    std::size_t said_{};  // By static generators, in characters: that is nothing the game does.
 };
 }  // namespace
 
 Result<Program> loadForBuild(Simulation& simulation, std::vector<Source> sources, const std::string& entry, const Budget& budget,
-                             Services services, const BuildPlan& plan, BuildObserver& observer, const std::vector<content::Node>& known) {
+                             Services services, const BuildPlan& plan, BuildObserver& observer, const std::vector<content::Packed>& known) {
     Host::Impl impl;
     impl.simulation = &simulation;
     impl.budget = budget;
@@ -238,10 +321,7 @@ Result<Program> loadForBuild(Simulation& simulation, std::vector<Source> sources
     if (auto err = initRuntime(inst, budget)) return *err;
     Run run(inst, observer, plan, program);
     if (auto err = run.prepare()) return *err;
-    for (const auto& node : known) {
-        inst.contentKeys.emplace(node.key, inst.contentNodes.size());
-        inst.contentNodes.push_back(node);
-    }
+    knowPacked(inst, known);
     inst.build = &run;
     if (auto err = evalModule(inst, entry)) return *err;
     inst.registering = false;

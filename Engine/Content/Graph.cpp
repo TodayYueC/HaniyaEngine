@@ -93,6 +93,11 @@ Status Product::publish(std::string key, Output& output) const {
     return Error{ErrorCode::Unsupported, std::move(key), "only image, model, sound and font products can be published to Output"};
 }
 
+void Graph::provide(std::span<const Packed> packed) {
+    for (const auto& each : packed)
+        if (each.value) provided_.emplace(each.node.key, &each);
+}
+
 Status Graph::update(const Registry& registry, std::span<const Node> nodes, std::uint64_t sessionSeed,
                      base::Tick tick, FileReader reader) {
     if (scope_.empty()) return Error{ErrorCode::InvalidValue, scope_, "expected scope"};
@@ -120,10 +125,25 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
     };
     std::map<std::string, Product> next;
     std::set<const Value*> accounted;
-    std::size_t cost = 0, evaluated = 0, cached = 0;
+    std::size_t cost = 0, evaluated = 0, cached = 0, used = 0;
+    const auto count = [&](const std::shared_ptr<const Value>& value, const std::string& where) -> Status {
+        if (!accounted.insert(value.get()).second) return {};
+        const auto bytes = std::visit([](const auto& a) { return bytesUsed(a); }, *value);
+        if (auto error = limit_.check(where, double(cost) + double(bytes))) return error;
+        cost += bytes;
+        return {};
+    };
     std::array<std::size_t, 3> byLifetime{};
     const auto evaluate = [&](const Node& node) -> Status {
         const auto where = whereIs(node);
+        if (const auto ready = provided_.find(node.key); ready != provided_.end()) {
+            const auto& [about, fingerprint, value] = *ready->second;
+            if (auto error = count(value, where)) return error;
+            next.emplace(node.key, Product{identity(scope_, node.key), base::Hasher{}.text("packed").u64(fingerprint).value(), fingerprint, node.lifetime,
+                                           node.location, value, node.memberPath, node.internal, nullptr});
+            ++used;
+            return {};
+        }
         auto checked = prepare(registry, node, where, sessionSeed);
         if (auto* error = std::get_if<Error>(&checked)) return *error;
         auto& prepared = std::get<Prepared>(checked);
@@ -187,11 +207,7 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             ++evaluated;
             ++byLifetime[std::size_t(node.lifetime)];
         }
-        if (accounted.insert(value.get()).second) {
-            const auto bytes = std::visit([](const auto& a) { return bytesUsed(a); }, *value);
-            if (auto error = limit_.check(where, double(cost) + double(bytes))) return error;
-            cost += bytes;
-        }
+        if (auto error = count(value, where)) return error;
         next.emplace(node.key, Product{identity(scope_, node.key), recipe, fingerprint, node.lifetime,
                                        node.location, std::move(value), node.memberPath, node.internal, std::move(losses)});
         return {};
@@ -210,7 +226,7 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         open.insert(root->key);
         while (!stack.empty()) {
             const auto& node = *stack.back().node;
-            if (stack.back().input == node.inputs.size()) {
+            if (stack.back().input == node.inputs.size() || provided_.contains(node.key)) {
                 if (auto error = evaluate(node)) return error;
                 open.erase(node.key);
                 stack.pop_back();
@@ -233,6 +249,7 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         }
     }
     products_.swap(next);
+    used_ = used;
     evaluated_ = evaluated;
     cached_ = cached;
     evaluatedByLifetime_ = byLifetime;

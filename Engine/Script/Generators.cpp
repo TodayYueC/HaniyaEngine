@@ -34,7 +34,10 @@ JSValue jsObserve(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
     if (!inst || !inst->registering) return JS_UNDEFINED;
     const auto what = jsReadString(ctx, argv[0]);
     if (const auto* g = inst->generating) {
-        if (!g->audited) return JS_UNDEFINED;
+        if (!g->audited) {
+            inst->clockInGenerator = true;
+            return JS_UNDEFINED;
+        }
         return throwError(ctx, refused(*g, "reads " + what, "its result is made once by the build. Use a constant or generator.seed, or declare the asset with lifetime \"load\""));
     }
     if (inst->build) inst->build->observed(ctx, what);

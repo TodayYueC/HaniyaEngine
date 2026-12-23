@@ -1,5 +1,7 @@
 #include "ActionMap.hpp"
 #include "InputCodec.hpp"
+#include <haniya/base/Sha256.hpp>
+#include <haniya/content/Codec.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <algorithm>
 #include <bit>
@@ -65,6 +67,8 @@ Session::~Session() = default;
 
 Result<std::vector<script::Source>> Session::loadSources(const ProjectManifest& manifest, bool tests) {
     std::vector<script::Source> out;
+    // Scenes alone need no script, but the game still runs on the same host.
+    if (manifest.entry.empty()) return std::vector<script::Source>{{"haniya/scene.js", ""}};
     std::error_code ec;
     const fs::path modDir = manifest.root / manifest.modulesDir;
     if (fs::is_directory(modDir, ec)) {
@@ -182,6 +186,21 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     }
     session->importers_ = std::make_shared<const assets::Importers>(std::move(importers));
     if (auto err = importers::addOperators(operators, session->importers_)) return *err;
+    if (auto err = addSceneOperators(operators)) return *err;
+    if (session->manifest_.built)
+        if (auto err = session->loadBuilt(services)) return *err;
+    auto scene = startScene(session->manifest_);
+    if (auto* err = std::get_if<Error>(&scene)) return *err;
+    session->scene_ = std::get<std::optional<Scene>>(std::move(scene));
+    if (session->scene_) {
+        if (!session->manifest_.built) {  // A release has it.
+            auto content = sceneContent(session->manifest_, *session->scene_, *session->importers_);
+            if (auto* err = std::get_if<Error>(&content)) return *err;
+            services.content = std::get<std::vector<content::Node>>(std::move(content));
+        }
+        services.extraBindings.push_back({"scene", session->scene_->path, session->scene_->digest});
+    }
+    services.sceneObject = [raw](std::string_view object, std::string_view member) { return raw->sceneEntity(object, member); };
     services.assetFormats = formatsOf(*session->importers_);
     services.registerOperators = [operators = std::move(operators)](content::Registry& reg) -> Status {
         reg = operators;
@@ -190,10 +209,11 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     if (auto err = session->loadSounds()) return *err;
 
     auto hostRes = script::Host::load(*session->simulation_, std::get<std::vector<script::Source>>(std::move(srcRes)),
-                                      session->manifest_.entry, session->budget_, std::move(services));
+                                      session->manifest_.entry.empty() ? "haniya/scene.js" : session->manifest_.entry, session->budget_, std::move(services));
     if (auto* err = std::get_if<Error>(&hostRes)) return *err;
     session->host_ = std::get<std::unique_ptr<script::Host>>(std::move(hostRes));
     session->extensions_->attach(*session->host_);
+    if (auto err = session->placeScene()) return *err;
 
     if (auto err = session->simulation_->start()) return *err;
     return session;
@@ -245,6 +265,20 @@ Result<std::vector<std::uint8_t>> Session::readFile(std::string_view rel) const 
 
 Result<std::vector<std::uint8_t>> Session::findFile(std::string_view rel) const {
     return importers::findFile(*importers_, callbacks_.readFile, rel);
+}
+
+Status Session::loadBuilt(script::Services& services) const {
+    const auto& built = *manifest_.built;
+    auto bytes = callbacks_.readFile(built.content);
+    if (auto* err = std::get_if<Error>(&bytes)) return Error{err->code, built.content, err->message};
+    const auto& data = std::get<std::vector<std::uint8_t>>(bytes);
+    if (base::sha256(std::span<const std::uint8_t>(data)) != built.sha256)
+        return Error{ErrorCode::Corrupt, built.content, "differs from what the build wrote; build the project again"};
+    auto packed = content::decodePacked(data, built.content);
+    if (auto* err = std::get_if<Error>(&packed)) return *err;
+    services.packed = std::make_shared<const std::vector<content::Packed>>(std::get<0>(std::move(packed)));
+    for (const auto& m : built.modules) services.stripped.push_back({m.path, m.original, m.text});
+    return {};
 }
 
 Status Session::loadSounds() {

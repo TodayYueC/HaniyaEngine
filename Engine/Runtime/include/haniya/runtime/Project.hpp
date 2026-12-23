@@ -13,7 +13,9 @@
 namespace haniya::runtime {
 using base::Error;
 using base::ErrorCode;
+using base::AssetId;
 using base::ProjectId;
+using base::SceneId;
 template<class T> using Result = base::Result<T>;
 
 struct WindowConfig {
@@ -38,22 +40,48 @@ struct ProjectLimits {
 struct BuildSettings {
     std::string cache;  // A folder, absolute or relative to the project. Empty is the user's shared cache.
     std::optional<std::uint64_t> cacheMiB;
+    std::vector<std::string> include;  // Files and folders a release needs besides those the build finds.
 };
 
+struct SceneEntry {
+    SceneId id;
+    std::string path;
+};
+// What scene files call by an id: a file, or content that modules declare with defineAsset. With
+// `member` only that part of a model.
+struct AssetEntry {
+    AssetId id;
+    std::string path, content, member;
+};
+
+// The "built" object, which `haniya build --out` writes: static content is made already.
+struct BuiltContent {
+    std::string content;  // The file with the products.
+    std::string sha256;
+    struct Module { std::string path, original, text; };  // Digests; an empty text means the module is gone.
+    std::vector<Module> modules;
+};
+
+// One manifest for authoring tools and the game. The game starts with the modules of `entry`, with a
+// scene, or with both.
 struct ProjectManifest {
     std::uint32_t format = 2;
     ProjectId id;
     std::string name{};
     std::string version = "0.1.0";
-    std::string entry{};
+    std::string entry{};  // Empty when scenes are all there is.
     std::string source{};
     std::uint32_t tickHz = 60;
     WindowConfig window{};
     ProjectLimits limits{};
     BuildSettings build{};
+    std::optional<BuiltContent> built{};
     std::string modulesDir = "dist";
     std::string shadersDir = "Shaders";
     std::string assetsDir = "Assets";
+    std::vector<SceneEntry> scenes{};
+    std::optional<SceneId> startScene{};  // Set whenever there are scenes.
+    std::vector<AssetEntry> assets{};
     std::map<std::string, std::string> fonts{};
     std::map<std::string, std::string> sounds{};
     std::vector<std::string> extensions{};

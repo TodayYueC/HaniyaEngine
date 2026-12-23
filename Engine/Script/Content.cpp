@@ -2,6 +2,14 @@
 #include <set>
 
 namespace haniya::script {
+void knowPacked(Instance& inst, std::span<const content::Packed> packed) {
+    for (const auto& each : packed) {
+        inst.contentKeys.emplace(each.node.key, inst.contentNodes.size());
+        inst.contentNodes.push_back(each.node);
+    }
+    inst.packedNodes = inst.contentNodes.size();
+}
+
 std::string assetKeyOf(JSContext* ctx, JSValueConst v) {
     if (JS_IsString(v)) return jsReadString(ctx, v);
     if (JS_IsObject(v)) return jsReadStringProp(ctx, v, "__nodeKey");
@@ -134,8 +142,15 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
         if (auto err = applyOpts(argv[argIdx])) return throwError(ctx, *err);
     }
 
-    if (node.key.empty()) node.key = "__n" + std::to_string(inst->contentNodes.size());
-    else if (hasNodeKey(*inst, node.key))
+    if (node.key.empty()) {
+        auto number = inst->contentNodes.size();
+        do node.key = "__n" + std::to_string(number++);
+        while (inst->packedNodes && hasNodeKey(*inst, node.key));
+    } else if (const auto it = inst->contentKeys.find(node.key); it != inst->contentKeys.end() && it->second < inst->packedNodes &&
+               opName.starts_with("asset.") && inst->contentNodes[it->second].op == opName && inst->contentNodes[it->second].options == node.options &&
+               inst->contentNodes[it->second].params == node.params) {
+        return makeNodeRef(ctx, node.key, opName);  // The build has loaded this file.
+    } else if (hasNodeKey(*inst, node.key))
         return throwError(ctx, Error{ErrorCode::Conflict, node.key, "duplicate content node key"});
     if (node.memberPath.empty() && !node.internal) node.memberPath.push_back(node.key);
     const std::string key = node.key;
@@ -195,6 +210,7 @@ JSValue jsDefineAsset(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         } else JS_FreeValue(ctx, mProp);
     }
     const std::string op = copy.op;
+    inst->copiedFrom = srcKey;
     addNode(ctx, *inst, std::move(copy));
     return makeNodeRef(ctx, key, op);
 }
@@ -237,6 +253,7 @@ JSValue jsGroupAdd(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
     copy.internal = false;
     copy.memberPath = std::move(fullPath);
     const std::string op = copy.op;
+    inst->copiedFrom = srcKey;
     addNode(ctx, *inst, std::move(copy));
     return makeNodeRef(ctx, joined, op);
 }
@@ -332,6 +349,7 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
     const auto* previous = replaced ? &replaced->uploadedAssets : nullptr;
     inst.contentGraph = std::make_unique<content::Graph>(inst.entry, contentLimit(inst));
     if (replaced && replaced->contentGraph) inst.contentGraph->reuse(*replaced->contentGraph);
+    if (inst.host->services.packed) inst.contentGraph->provide(*inst.host->services.packed);
     if (auto err = inst.contentGraph->update(inst.host->registry, inst.contentNodes,
                                              inst.host->simulation->seed(), inst.host->simulation->tick(),
                                              inst.host->services.readFile))

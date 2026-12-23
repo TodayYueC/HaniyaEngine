@@ -79,6 +79,9 @@ Status contentNodes(const Opened& project, const script::Program& program, std::
         used.insert(node.inputs.begin(), node.inputs.end());
         if (!node.internal) named.emplace(node.op, &node);
     }
+    // A load asset made from a static node repeats it when the game loads.
+    for (std::size_t i = 0; i < program.nodes.size() && i < program.declared.size(); ++i)
+        if (program.declared[i].kind == script::Declared::Kind::Node && program.nodes[i].lifetime != content::Lifetime::Static) used.insert(program.declared[i].from);
     for (const auto& node : program.nodes) {
         if (node.lifetime != content::Lifetime::Static) continue;
         if (node.internal && !used.contains(node.key)) {

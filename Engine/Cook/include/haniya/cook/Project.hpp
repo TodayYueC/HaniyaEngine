@@ -2,7 +2,7 @@
 // Builds a v2 project: its scripts, static content, imported files and shaders become nodes of one
 // build graph, and only what changed is made again.
 #include <haniya/cook/Builder.hpp>
-#include <haniya/runtime/Project.hpp>
+#include <haniya/runtime/Session.hpp>
 #include <haniya/script/Build.hpp>
 
 namespace haniya::cook {
@@ -23,6 +23,8 @@ struct Hosting {
     std::string fonts;  // Tells apart what the two answer with.
     std::optional<ShaderTool> shaders;
     std::vector<Bake> bakes;
+    // What a game of the project runs with, for loading a release once before it is done.
+    std::function<runtime::HostCallbacks(const runtime::ProjectManifest&)> session;
 };
 
 struct BuildOptions {
@@ -31,6 +33,17 @@ struct BuildOptions {
     std::string quality = "release";          // Part of every key, for hosts that build several.
     unsigned jobs = 0;                        // 0 is one per processor.
     const std::atomic<bool>* cancel = nullptr;
+    // Writes the game as it ships into this folder: results of static content, no code that made them.
+    std::filesystem::path out{};
+    std::filesystem::path map{};              // For developers, from the release back to its sources. Beside `out` unless given.
+};
+
+struct Released {
+    std::filesystem::path folder, map;
+    std::size_t files{}, packed{};            // Static assets with their results.
+    std::uint64_t bytes{}, contentBytes{};
+    std::vector<std::string> removedModules{}, notes{};
+    script::Host::ContentWork work{};         // What loading it cost: no static generators.
 };
 
 struct NodeReport {
@@ -48,6 +61,7 @@ struct Report {
     std::optional<Error> error{};           // The first one. Everything that does not depend on it is built.
     bool cancelled = false;
     Store::Reclaimed reclaimed{};
+    std::optional<Released> released{};
     std::size_t count(State state) const;
 };
 // For programs: a summary, then `which` nodes: "all", "changed" (all that were not reused), a kind or an id.
@@ -56,4 +70,7 @@ std::string reportJson(const Report&, const std::string& which = "changed");
 [[nodiscard]] Result<Report> build(const std::filesystem::path& project, const Hosting&, const BuildOptions& = {});
 // What the last build of the project found out, without building.
 [[nodiscard]] Result<Report> lastReport(const std::filesystem::path& project, const BuildOptions& = {});
+// Where something in a release comes from, as JSON: a place in its modules ("dist/main.js:3:9"), an asset
+// or a part of one ("tower/roof"), or an object of its scene ("<id>/window/3"). `map` is the text of Released::map.
+[[nodiscard]] Result<std::string> trace(std::string_view map, const std::string& what);
 }

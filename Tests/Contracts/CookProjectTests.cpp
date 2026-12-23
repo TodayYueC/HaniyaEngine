@@ -183,11 +183,13 @@ void uncacheable() {
 const random = new SeededRng(4);
 const counter = (() => { let n = 0; return () => ++n; })();
 let state = 1;
+let n = 1;
 const list = [1];
 class Kept { static total = 0; }
 export const a = defineAsset("random", () => gen.box({ width: 1 + random.next() }));
 export const b = defineAsset("counter", () => gen.box({ width: counter() }));
 export const c = defineAsset("state", () => gen.box({ width: ++state }));
+export const h = defineAsset("short", () => gen.box({ width: ++n }));
 export const d = defineAsset("list", () => { list.push(2); return gen.box({ width: list.length }); });
 export const e = defineAsset("class", () => gen.box({ width: ++Kept.total }));
 export const f = defineAsset("plain", () => gen.box({ width: 5 }));
@@ -200,7 +202,7 @@ export const g = defineAsset("after", () => gen.box({ width: state }));
         out << edit;
     }
     const auto second = good(f, cache.path);
-    only(second, "generator:", {"generator:random", "generator:counter", "generator:state", "generator:list", "generator:class"}, "after a comment");
+    only(second, "generator:", {"generator:random", "generator:counter", "generator:state", "generator:short", "generator:list", "generator:class"}, "after a comment");
     only(second, "content:", {}, "after a comment");
     has(second, "generator:random", "random of dist/main.js, which holds an object of class SeededRng");
     has(second, "generator:counter", "counter of dist/main.js, which holds a function made while loading");

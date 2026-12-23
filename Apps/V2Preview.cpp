@@ -41,7 +41,7 @@ public:
           play_(settings.play, v2host::require(renderer::Materials::create(*compiler_))), root_(play_.manifest().root),
           lines_(play_.device(), *compiler_), panels_(play_.device(), *compiler_, settings.play.fonts),
           scripts_(root_ / "src", {".ts"}), shaders_(root_ / play_.manifest().shadersDir, {".slang", ".shader.json"}),
-          project_(root_, {"project.haniya"}), folder_(fs::temp_directory_path() / ("haniya-preview-" + std::to_string(SDL_GetTicksNS()))),
+          project_(root_, {"project.haniya"}), scenes_(root_ / "Scenes", {".json"}), folder_(fs::temp_directory_path() / ("haniya-preview-" + std::to_string(SDL_GetTicksNS()))),
           build_(v2host::executableDirectory(), root_, folder_ / "engine.d.ts") {
         play_.extend = [this](runtime::HostCallbacks& callbacks) {
             callbacks.compileShader = [this](const script::ShaderCompileRequest& request) {
@@ -81,8 +81,7 @@ public:
         declare();
         compiler_->setFiles(v2shaders::includes(play_.manifest().shadersDir, v2shaders::projectFiles(play_.manifest())));
         for (const auto& file : v2shaders::projectShaders(play_.manifest())) compile(file);
-        build_.start();
-        buildStart_ = Clock::now();
+        rebuild();
         auto last = Clock::now(), looked = last;
         while (play_.poll([this](const platform::Event& event) { return take(event); }) && !play_.quit() && !done()) {
             const auto start = Clock::now();
@@ -161,10 +160,7 @@ private:
     }
 
     void look() {
-        if (!scripts_.changed().empty()) {
-            build_.start();
-            buildStart_ = Clock::now();
-        }
+        if (!scripts_.changed().empty()) rebuild();
         std::set<fs::path> shaders;
         const auto start = Clock::now();
         for (auto file : shaders_.changed()) {
@@ -185,10 +181,19 @@ private:
             if (!play_.session() || halted_) restart();
             else event({{"event", "reloaded"}, {"shaders", good}, {"ms", since(start)}});
         }
+        const bool scenes = !scenes_.changed().empty();  // Seen now, even when the project changed too.
         if (!project_.changed().empty()) {
             declare();
             restart();
+        } else if (scenes) {
+            restart();
         }
+    }
+
+    void rebuild() {
+        if (play_.manifest().entry.empty()) return restart();  // Scenes alone need no script.
+        build_.start();
+        buildStart_ = Clock::now();
     }
 
     void finished(const ScriptBuild::Result& built) {
@@ -294,7 +299,7 @@ private:
     fs::path root_;
     DebugLines lines_;
     TextPanels panels_;
-    FileWatch scripts_, shaders_, project_;
+    FileWatch scripts_, shaders_, project_, scenes_;
     fs::path folder_;
     ScriptBuild build_;
     Clock::time_point buildStart_, noted_;

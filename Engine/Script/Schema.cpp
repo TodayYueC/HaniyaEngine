@@ -307,6 +307,10 @@ std::string buildDescribeJson(const Host::Impl& impl) {
         {"stepMegaOps", impl.budget.interrupts / Budget::checksPerMegaOp},
         {"log", impl.budget.log}
     };
+    Json work{{"packed", impl.work.packed}};
+    for (const auto lifetime : {content::Lifetime::Static, content::Lifetime::Load, content::Lifetime::Dynamic})
+        work[std::string(content::lifetimeName(lifetime))] = {{"generators", impl.work.generators[std::size_t(lifetime)]}, {"evaluated", impl.work.evaluated[std::size_t(lifetime)]}};
+    doc["content"] = std::move(work);
     doc["modules"] = Json::array();
     doc["components"] = Json::array();
     doc["events"] = Json::array();

@@ -94,6 +94,11 @@ Registry builtins() {
     registry.add({"engine.Transform3D",1,{{"translation",Vec3{},"m"},{"rotation",Vec4{0,0,0,1}},
                                           {"scale",Vec3{1,1,1}}}});
     registry.add({"engine.Visual",1,{{"asset",std::optional<base::AssetId>{}},{"visible",true}}});
+    // Both look along local -Z with +Y up.
+    registry.add({"engine.Camera",1,{{"orthographic",false},{"fov",1.0471976,"rad"},{"height",10.0,"m"},
+                                     {"near",0.1,"m"},{"far",1000.0,"m"},{"order",0.0}}});
+    registry.add({"engine.Light",1,{{"kind",std::string("directional")},{"color",Vec3{1,1,1}},{"intensity",1.0},
+                                    {"range",10.0,"m"},{"inner",0.3,"rad"},{"outer",0.5,"rad"},{"castShadows",false}}});
     return registry;
 }
 }

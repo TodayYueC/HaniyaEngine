@@ -102,9 +102,14 @@ int runV2VulkanPlayer(int argc, char** argv) try {
 
         if (startup) {
             const auto presented = Clock::now();
-            std::printf("{\"readyMs\":%.3f,\"firstPresentMs\":%.3f}\n",
+            const auto& work = play.session()->host().contentWork();
+            const auto counts = [](const std::array<std::uint64_t, 3>& n) {
+                return "[" + std::to_string(n[0]) + "," + std::to_string(n[1]) + "," + std::to_string(n[2]) + "]";  // static, load, dynamic
+            };
+            std::printf("{\"readyMs\":%.3f,\"firstPresentMs\":%.3f,\"content\":{\"packed\":%llu,\"generators\":%s,\"evaluated\":%s}}\n",
                         std::chrono::duration<double, std::milli>(readyTime - startTime).count(),
-                        std::chrono::duration<double, std::milli>(presented - startTime).count());
+                        std::chrono::duration<double, std::milli>(presented - startTime).count(),
+                        static_cast<unsigned long long>(work.packed), counts(work.generators).c_str(), counts(work.evaluated).c_str());
         }
         if (!didResize && resizeW > 0 && resizeH > 0 && tick() >= 1) {
             play.window().setSize(resizeW, resizeH);

@@ -141,11 +141,14 @@ struct Instance {
     JSValue contextMethods = JS_UNDEFINED, inputObject = JS_UNDEFINED;
     std::vector<content::Node> contentNodes;
     std::unordered_map<std::string, std::size_t> contentKeys;  // Index into contentNodes.
+    std::size_t packedNodes{};  // The first of contentNodes: made by the build of a released project.
     std::unique_ptr<content::Graph> contentGraph;
     const Generating* generating{};
     std::array<std::uint64_t, 3> generatorCalls{};  // Functions run, by lifetime.
     JSValue restoreClocks = JS_UNDEFINED;
     BuildRun* build{};
+    bool clockInGenerator = false;  // Of load or dynamic content, which may differ from run to run.
+    std::string copiedFrom;  // The node that the one being added gives another name.
     std::map<std::string, UploadedAsset> uploadedAssets;
 
     // Runtime state during a single system step.
@@ -178,6 +181,7 @@ struct Host::Impl {
     std::optional<render::Resources::Transaction> stepTx;
     std::vector<world::Binding> assetBindings;
     std::size_t reloads{};
+    Host::ContentWork work;
     std::uint64_t nextSound{1};  // Survives reloads, so old handles never name a new sound.
     bool observerInstalled{};
     // What the renderer was last told to use; keeps released resources alive while it does.
@@ -258,6 +262,7 @@ std::string stackMessage(const Instance& inst);
 bool chargeCommand(JSContext* ctx, Instance& inst, std::size_t extra = 0);
 
 // Content.cpp
+void knowPacked(Instance& inst, std::span<const content::Packed> packed);  // Before modules load.
 void registerContentExports(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 void attachContentModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 // `previous` is the instance being replaced; what it made is reused.

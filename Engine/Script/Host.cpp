@@ -60,6 +60,7 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
         inst->maps.emplace(s.path, std::get<SourceMap>(std::move(map)));
     }
     if (auto err = initRuntime(*inst, impl.budget)) return *err;
+    if (impl.services.packed) knowPacked(*inst, *impl.services.packed);
     if (auto err = evalModule(*inst, inst->entry)) return *err;
     if (impl.services.tests)
         for (const auto& s : inst->sources)
@@ -67,10 +68,25 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
                 if (auto err = evalModule(*inst, s.path)) return *err;
     inst->registering = false;
     releaseClocks(*inst);
+    for (const auto& node : impl.services.content) {
+        if (!inst->contentKeys.emplace(node.key, inst->contentNodes.size()).second)
+            return Error{ErrorCode::Conflict, node.location, "the modules declare the content " + node.key + " too"};
+        inst->contentNodes.push_back(node);
+    }
     return inst;
 }
 
+void addWork(Host::ContentWork& work, const Instance& inst) {
+    for (std::size_t i = 0; i < 3; ++i) {
+        work.generators[i] += inst.generatorCalls[i];
+        if (inst.contentGraph) work.evaluated[i] += inst.contentGraph->evaluatedByLifetime(content::Lifetime(i));
+    }
+    work.packed = inst.contentGraph ? inst.contentGraph->provided() : 0;
+}
+
 }  // namespace
+
+const Host::ContentWork& Host::contentWork() const noexcept { return impl_->work; }
 
 void Instance::enter(world::StepContext& step, world::Phase phase, const std::string& system, const std::string& module) {
     stepCtx = &step;
@@ -164,6 +180,7 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
     if (tx) (void)tx->commit();
     for (const auto& publish : std::get<0>(fonts)) publish();
     publishSounds(*candidate, nullptr);
+    addWork(impl.work, *candidate);
     impl.active = std::move(candidate);
     auto alive = impl.alive;
     Host::Impl* implPtr = &impl;
@@ -263,6 +280,7 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
 
     auto oldActive = std::move(impl.active);
     impl.componentTypes = std::move(nextTypes);
+    addWork(impl.work, *candidate);
     impl.active = std::move(candidate);
     ++impl.reloads;
     if (impl.services.resources && oldActive) {
@@ -291,6 +309,17 @@ std::string Host::generateDtsFor(const content::Registry& registry, const Servic
     return buildDtsFor(registry, services);
 }
 
+std::optional<Host::Model> Host::model(const std::string& key) const {
+    const auto* inst = impl_->active.get();
+    if (!inst || !inst->contentGraph) return {};
+    const auto uploaded = inst->uploadedAssets.find(key);
+    if (uploaded == inst->uploadedAssets.end()) return {};
+    const auto& value = inst->contentGraph->products().at(key).value;
+    const auto* model = std::get_if<content::ModelAsset>(value.get());
+    if (!model) return {};
+    return Model{value, model, uploaded->second.meshes, uploaded->second.materials};
+}
+
 const ComponentDesc* Host::component(std::string_view name) const {
     if (!impl_->active) return nullptr;
     auto it = impl_->active->componentByName.find(std::string(name));
@@ -304,13 +333,15 @@ std::map<std::string, double> Host::metrics() const {
 std::vector<world::Binding> Host::bindings() const {
     std::vector<world::Binding> out = impl_->assetBindings;
     out.insert(out.end(), impl_->services.extraBindings.begin(), impl_->services.extraBindings.end());
-    if (impl_->active) {
-        for (const auto& s : impl_->active->sources) {
-            base::Hasher h;
-            h.text(s.text);
-            out.push_back({"module", s.path, base::hex(h.value())});
-        }
-    }
+    if (!impl_->active) return out;
+    std::map<std::string, std::string> modules;
+    for (const auto& s : impl_->active->sources) modules.emplace(s.path, base::hex(base::Hasher{}.text(s.text).value()));
+    // As long as the modules are those of the build, the game is the project it was built from.
+    const auto& stripped = impl_->services.stripped;
+    const auto same = [&](const auto& s) { const auto it = modules.find(s.path); return s.text.empty() ? it == modules.end() : it != modules.end() && it->second == s.text; };
+    if (!stripped.empty() && std::all_of(stripped.begin(), stripped.end(), same))
+        for (const auto& s : stripped) modules[s.path] = s.original;
+    for (const auto& [path, digest] : modules) out.push_back({"module", path, digest});
     std::sort(out.begin(), out.end());
     return out;
 }

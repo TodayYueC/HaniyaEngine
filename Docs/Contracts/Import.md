@@ -56,7 +56,7 @@ ctx.playSound(song, { loop: true, bus: "music" });
 
 ## 5. 打包
 
-`Tools/PackV2.py` 在无窗口下加载一遍工程，把脚本实际读取的文件都放进包里，不要求位于 `assetsDir`。脚本中有中日韩文字时自动带上 8.3 MB 的 Noto Sans SC，用 `--cjk-font always|never` 改变。
+`Tools/PackV2.py` 用 `haniya build --out` 生成发行内容（[Cook.md](Cook.md)）。静态导入的文件只以转换后的结果进包，`load` 与 `dynamic` 读取的原文件照原样进包，都不要求位于 `assetsDir`；代码在运行中才需要的其他文件写进 `build.include`。脚本或场景中有中日韩文字时自动带上 8.3 MB 的 Noto Sans SC，用 `--cjk-font always|never` 改变。
 
 ## 6. 验证
 

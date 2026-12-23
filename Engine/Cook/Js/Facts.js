@@ -52,7 +52,25 @@
     return node.type === "Identifier" ? node.name : undefined;
   };
 
-  // Names used below a node. A name that a function declares itself counts too: too many are safe, too few are not.
+  const hoisted = (node, out = []) => {  // var in blocks belongs to the function or module around them.
+    if (isFunction(node) || isClass(node)) return out;
+    if (node.type === "VariableDeclaration" && node.kind === "var") for (const d of node.declarations) bound(d.id, out);
+    for (const [, child] of children(node)) hoisted(child, out);
+    return out;
+  };
+  // Names that a block, loop or switch declares for itself.
+  const lexical = (node) => {
+    const out = [];
+    const list = node.type === "BlockStatement" || node.type === "StaticBlock" ? node.body : node.type === "SwitchStatement" ? node.cases.flatMap((c) => c.consequent)
+      : node.type === "ForStatement" ? [node.init] : node.type === "ForInStatement" || node.type === "ForOfStatement" ? [node.left] : [];
+    for (const s of list) {
+      if (s?.type === "VariableDeclaration" && s.kind !== "var") for (const d of s.declarations) bound(d.id, out);
+      if (s?.type === "FunctionDeclaration" || s?.type === "ClassDeclaration") out.push(s.id.name);
+    }
+    return out;
+  };
+
+  // Names of the outside used below a node, which members of them, and those whose values change there.
   const used = (node) => {
     const names = new Set(), members = new Map(), assigned = new Set();
     const see = (name, member) => {
@@ -60,24 +78,34 @@
       if (!members.has(name)) members.set(name, new Set());
       members.get(name).add(member);  // undefined: used as a whole.
     };
-    const visit = (at, key, parent) => {
+    const visit = (at, key, parent, own) => {
+      const local = (name) => own.some((scope) => scope.has(name));
       if (at.type === "Identifier") {
         const named = parent && ((parent.type === "MemberExpression" && key === "property" && !parent.computed) ||
           ((parent.type === "Property" || parent.type === "MethodDefinition" || parent.type === "PropertyDefinition") && key === "key" && !parent.computed && !parent.shorthand) ||
-          parent.type === "LabeledStatement" || parent.type === "BreakStatement" || parent.type === "ContinueStatement");
-        if (!named) see(at.name, parent?.type === "MemberExpression" && key === "object" && !parent.computed ? parent.property.name : undefined);
+          parent.type === "LabeledStatement" || parent.type === "BreakStatement" || parent.type === "ContinueStatement" || parent.type === "MetaProperty");
+        if (!named && !local(at.name)) see(at.name, parent?.type === "MemberExpression" && key === "object" && !parent.computed ? parent.property.name : undefined);
         return;
       }
+      let scope = [];
+      if (isFunction(at)) {
+        for (const p of at.params) bound(p, scope);
+        hoisted(at.body, scope);
+        if (at.type === "FunctionExpression" && at.id) scope.push(at.id.name);
+        if (at.type !== "ArrowFunctionExpression") scope.push("arguments");
+      } else if (at.type === "ClassExpression" && at.id) scope = [at.id.name];
+      else if (at.type === "CatchClause") bound(at.param, scope);
+      else scope = lexical(at);
+      if (scope.length) own = [...own, new Set(scope)];
       const changes = at.type === "AssignmentExpression" ? at.left : at.type === "UpdateExpression" || (at.type === "UnaryExpression" && at.operator === "delete") ? at.argument
         : (at.type === "ForInStatement" || at.type === "ForOfStatement") && at.left.type !== "VariableDeclaration" ? at.left : undefined;
       if (changes) {
         const name = root(changes);
-        if (name) assigned.add(name);
-        else for (const each of bound(changes)) assigned.add(each);
+        for (const each of name ? [name] : bound(changes)) if (!own.some((s) => s.has(each))) assigned.add(each);
       }
-      for (const [inner, child] of children(at)) visit(child, inner, at);
+      for (const [inner, child] of children(at)) visit(child, inner, at, own);
     };
-    visit(node);
+    visit(node, undefined, undefined, []);
     return { uses: [...names], assigns: [...assigned],
              members: Object.fromEntries([...members].map(([name, all]) => [name, all.has(undefined) ? null : [...all]])) };
   };
@@ -127,13 +155,6 @@
     }
     return found.length > 0;
   };
-  const hoisted = (node, out = []) => {  // var in blocks belongs to the module.
-    if (isFunction(node) || isClass(node)) return out;
-    if (node.type === "VariableDeclaration" && node.kind === "var") for (const d of node.declarations) bound(d.id, out);
-    for (const [, child] of children(node)) hoisted(child, out);
-    return out;
-  };
-
   for (const outer of tree.body) {
     const index = statements.length;
     const entry = { ...range(outer), kind: "other", names: [], quiet: false, calls: false };

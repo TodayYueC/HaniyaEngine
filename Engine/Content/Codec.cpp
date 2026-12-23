@@ -143,7 +143,10 @@ template<class S> void item(S& s, Value& v) {
     pick(s, v, kind);
 }
 template<class S> void item(S& s, Packed& p) {
-    all(s, p.key, p.memberPath, p.internal, p.location);
+    all(s, p.node, p.fingerprint);
+    bool made = p.value != nullptr;
+    all(s, made);
+    if (!made) return;
     if constexpr (S::reads) {
         Value value;
         item(s, value);

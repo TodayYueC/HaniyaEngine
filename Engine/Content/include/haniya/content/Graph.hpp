@@ -124,6 +124,14 @@ struct Product {
     std::string_view kind() const noexcept { return value ? valueKind(*value) : "unknown"; }
 };
 
+// Static content as a released project keeps it. Without a value the node is evaluated when the game
+// loads, which a compressed sound is better off with; otherwise the node only says what it is.
+struct Packed {
+    Node node;
+    std::uint64_t fingerprint{};
+    std::shared_ptr<const Value> value;
+};
+
 // One namespace per module or author object. Failed updates retain the last
 // complete set. Shared results are immutable and can outlive the graph. The limit
 // bounds the memory of all products together.
@@ -135,7 +143,10 @@ public:
                                 base::Tick tick = {}, FileReader reader = {});
     // Starts from what another graph made, so the next update repeats none of its work.
     void reuse(const Graph& other) { products_ = other.products_; }
+    // Nodes with these keys are not evaluated: this is their product. The caller keeps the list alive.
+    void provide(std::span<const Packed> packed);
     const auto& products() const { return products_; }
+    std::size_t provided() const noexcept { return used_; }  // By the last update.
     std::size_t evaluated() const noexcept { return evaluated_; }
     std::size_t cached() const noexcept { return cached_; }
     std::size_t evaluatedByLifetime(Lifetime l) const noexcept { return evaluatedByLifetime_[std::size_t(l)]; }
@@ -143,6 +154,8 @@ private:
     std::string scope_;
     ByteLimit limit_;
     std::map<std::string, Product> products_;
+    std::map<std::string_view, const Packed*> provided_;
+    std::size_t used_{};
     std::size_t evaluated_{};
     std::size_t cached_{};
     std::array<std::size_t, 3> evaluatedByLifetime_{};

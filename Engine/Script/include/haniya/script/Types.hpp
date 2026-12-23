@@ -263,6 +263,15 @@ struct Services {
     bool tests = false;  // Load *.test.js modules after the entry and keep what defineTest registers.
     std::vector<NativeFunction> nativeFunctions;
     std::vector<ShaderCompileRequest> gpuOperators;  // Slang programs of extensions, by name in gpu.
+    // Content that does not come from modules, such as the files that objects of a scene show.
+    std::vector<content::Node> content;
+    // Of a released project: the static content its build made, and which text of a module stands for
+    // which text of the project, so that recordings fit both.
+    std::shared_ptr<const std::vector<content::Packed>> packed;
+    struct Stripped { std::string path, original, text; };  // Digests as in Host::bindings.
+    std::vector<Stripped> stripped;
+    // An object of a scene file by name or id, or a member of its model.
+    std::function<std::optional<EntityHandle>(std::string_view object, std::string_view member)> sceneObject;
     std::vector<AssetFormat> assetFormats;  // What asset.* can read, for describe().
     std::vector<world::Binding> extraBindings;
 };

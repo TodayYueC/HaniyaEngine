@@ -74,6 +74,8 @@ Json V2Host::query(const Json& op) {
                 {"location", session->host().source(orig->location)}, {"tick", orig->tick.value}
             };
             if (!orig->member.empty()) hit["origin"]["member"] = orig->member;
+            if (!orig->scene.empty()) hit["origin"]["scene"] = orig->scene;
+            if (!orig->object.empty()) hit["origin"]["object"] = orig->object;
         }
         result["hit"] = std::move(hit);
     }

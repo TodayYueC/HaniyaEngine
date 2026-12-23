@@ -79,6 +79,7 @@ add_library(haniya_script STATIC
   Engine/Script/Generators.cpp
   Engine/Script/Build.cpp
   Engine/Script/ModelApi.cpp
+  Engine/Script/ModelParts.cpp
   Engine/Script/NativeColumns.cpp
   Engine/Script/OperatorParams.cpp
   Engine/Script/Library.cpp

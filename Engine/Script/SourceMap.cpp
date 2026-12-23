@@ -108,4 +108,9 @@ std::string toSource(const SourceMaps& maps, std::string text) {
     }
     return text;
 }
+std::string sourcePlace(std::string_view map, const std::string& module, std::uint32_t line, std::uint32_t column) {
+    const auto parsed = SourceMap::parse(map, module);
+    const auto* found = std::get_if<SourceMap>(&parsed);
+    return found ? found->find(line, column) : std::string{};
+}
 }  // namespace haniya::script

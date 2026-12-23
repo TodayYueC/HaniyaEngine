@@ -21,6 +21,7 @@ struct GeneratorProduct {
 struct GeneratorCall {
     std::string key, location;   // The asset, and the TypeScript that defines it.
     std::string place;           // The call at the top of a module that led here, in the JavaScript.
+    std::string code;            // The call of defineAsset itself.
     std::uint64_t seed{};
     std::vector<std::string> files;
     std::function<Result<GeneratorProduct>()> run;
@@ -35,8 +36,14 @@ struct BuildPlan {
         std::vector<std::string> names;  // Top-level variables that may be captured.
         std::vector<Stop> stops;         // By offset.
     };
+    struct Site {          // A call whose value is of interest.
+        std::string module;
+        std::size_t from{}, to{};
+    };
     std::map<std::string, Module> modules;
     std::string capture;  // The source of Capture.js.
+    std::string look;     // The source of Look.js, for Modules::look.
+    std::vector<Site> sites;
 };
 
 class Modules {  // What a BuildObserver can ask while modules load, and afterwards.
@@ -44,6 +51,10 @@ public:
     virtual ~Modules() = default;
     // `functions`: functions in it come straight from the source text. `literal`: as JavaScript.
     virtual Captured capture(const std::string& module, const std::string& name, bool functions, bool literal) = 0;
+    // Tells whether two values look alike; with `why` set they could differ out of sight.
+    virtual Captured look(const std::string& module, const std::string& name, bool functions) = 0;
+    virtual std::size_t nodes() const = 0;   // Declared so far.
+    virtual std::size_t others() const = 0;  // Components, events, systems and tests, and what was logged outside of static generators.
 };
 class BuildObserver {
 public:
@@ -53,6 +64,9 @@ public:
     // Gives the product of a static generator, by call.run() or from elsewhere.
     virtual Result<GeneratorProduct> generate(Modules&, GeneratorCall& call) = 0;
     virtual void finished(Modules&) = 0;  // All modules ran.
+    // A call of BuildPlan::sites begins, and ends with this value as JavaScript.
+    virtual void enter(Modules&, std::size_t) {}
+    virtual void leave(Modules&, std::size_t, const Captured&) {}
 };
 
 struct Declared {
@@ -63,21 +77,31 @@ struct Declared {
     std::string location;   // The TypeScript.
     std::string code;       // The JavaScript that called the engine.
     std::string place;      // The place at the top of a module that led there.
+    std::string from{};     // The node defineAsset or group.add gave a name to.
 };
 struct ClockRead {
     std::string what;       // "Date.now()"
     std::string location;   // The TypeScript.
     std::string place;      // At the top of a module.
 };
+// A function that defineAsset ran.
+struct Generator {
+    std::string key;
+    content::Lifetime lifetime{};
+    std::string location;   // The TypeScript that defines the asset.
+    std::string function;   // Where the function starts in the JavaScript.
+};
 struct Program {
     std::vector<content::Node> nodes;
     std::vector<Declared> declared;  // Nodes come first and in the order of `nodes`.
     std::vector<ClockRead> reads;    // Outside of generator functions.
+    std::vector<Generator> generators;
+    bool varies = false;             // Something read the clock or random numbers, so another run may give other values.
 };
 
 // `known` are products a release already has; modules may name them but not declare them again.
 [[nodiscard]] Result<Program> loadForBuild(Simulation&, std::vector<Source> sources, const std::string& entry, const Budget&,
-                                           Services, const BuildPlan&, BuildObserver&, const std::vector<content::Node>& known = {});
+                                           Services, const BuildPlan&, BuildObserver&, const std::vector<content::Packed>& known = {});
 
 // Runs JavaScript that belongs to a tool: `files` in order, each a script; the last one is a function
 // from a text to a text. It sees neither the engine nor any file.
@@ -85,5 +109,7 @@ struct Program {
 
 // The module an import names, seen from the module that has it. Empty when it leaves the project.
 std::string resolveImport(std::string_view importer, std::string_view specifier);
+// "src/main.ts:12:5" for a place in a module, from 1, by the text of its source map; empty when that has none.
+std::string sourcePlace(std::string_view map, const std::string& module, std::uint32_t line, std::uint32_t column);
 std::string runtimeVersion();  // Of the JavaScript engine and the part of @haniya/engine written in it.
 }

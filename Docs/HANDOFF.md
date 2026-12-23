@@ -3,8 +3,9 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A` 完成，正在做 `M3-B`；完成后停下等待第 14 轮审查
+## 当前状态：`M3-A`、`M3-B` 完成，等待第 14 轮审查
 
+- **`M3-B`**：静态生成器剥离、发行输出 `haniya build --out`、来源查询 `haniya trace`、统一工程文件与场景加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Runtime.md](Contracts/Runtime.md)。
 - **`M3-A`**：构建图、磁盘缓存与 `haniya build`，契约见 [Cook.md](Contracts/Cook.md)。
 - **窗口与截图颜色一致**（`3cab4aa`）。
 - **`M2` 的结论**：[Roadmap](Roadmap.md) 的退出样例达到；与 Three.js 相比「无核心自由度缺口」部分达到；另有未达到与未测项。全部写在 [M2Report.md](Contracts/M2Report.md)。
@@ -27,6 +28,7 @@
 
 ## 纠偏警报记录与工作区
 
+- **A1**（`M3-B`）：`Engine/Cook/Strip.cpp` 写到 578 行 → 拆出 `Watcher` 与 `Rewriter`。
 - **A1**：`Device.cpp`、`Session.cpp`、`V2Command.cpp`、`V2Host.cpp`、`SmoothingTests.cpp` 过长 → 按职责拆分后再加功能。
 - **已知风险**：
   - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；复用同一图像的临时纹理也一样；`PassGraph` 与 `Graph` 的 `execute` 已加全局内存屏障规避，成因未确认。
@@ -37,4 +39,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-按 [ImplementationPlan.md](ImplementationPlan.md) 第 4 节继续 `M3-B`。`M3-B` 完成后等待第 14 轮审查，不开始 `M3-C`、`M3-D`、`M3-G`、`M3-H`。
+`M3-B` 已完成，等待第 14 轮审查。审查通过前不开始 `M3-C`、`M3-D`、`M3-G`、`M3-H`；之后按 [ImplementationPlan.md](ImplementationPlan.md) 第 4 节继续。

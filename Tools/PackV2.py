@@ -1,5 +1,6 @@
-"""Minimal v2 standalone packager: bundles player, project, dist JS, assets, extensions, and licenses."""
+"""Packs a v2 project: the player, what `haniya build --out` makes of the project, and licenses."""
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -29,35 +30,59 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def copy_rel(src_root: Path, dst_root: Path, rel: str) -> None:
-    if not is_safe_rel(rel):
-        raise SystemExit(f"FAIL: unsafe declared project path: {rel}")
-    src = src_root / rel
-    if not src.is_file() or not src.resolve().is_relative_to(src_root.resolve()):
-        raise SystemExit(f"FAIL: missing or escaping declared project file: {rel}")
-    dst = dst_root / rel
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dst)
+def needs_shader_compiler(project_root: Path, manifest: dict, release: Path) -> str | None:
+    """Players have no shader compiler, and builds do not bake shaders of projects yet."""
+    folder = manifest.get("shadersDir", "Shaders")
+    if own := sorted((project_root / folder).glob("*.slang")) if is_safe_rel(folder) else []:
+        return ", ".join(f"{folder}/{p.name}" for p in own)
+    for js in sorted(release.rglob("*.js")):
+        if ".compileShader(" in js.read_text(encoding="utf8"):
+            return f"ctx.compileShader in {js.relative_to(release).as_posix()}"
+    return None
 
 
-def copy_read_files(project_root: Path, stage: Path, build_dir: Path, config: str) -> None:
-    """Adds files that asset.* and operators read from anywhere in the project, not only from assetsDir."""
-    runtime_tests = find_exe(build_dir, config, "RuntimeTests")
-    if not runtime_tests:
-        print(f"WARN: RuntimeTests not found in {build_dir}; only declared files and folders are packed", file=sys.stderr)
+@contextlib.contextmanager
+def with_extensions(project_root: Path, manifest: dict, ext_dirs: list[Path]):
+    """The project with its native extensions in place: itself, or a copy when they were built elsewhere."""
+    binaries = {}
+    for rel in (manifest.get("extensions") or []):
+        if not is_safe_rel(rel):
+            raise SystemExit(f"FAIL: unsafe extension path in manifest: {rel}")
+        binary = find_ext_binary(project_root, rel, ext_dirs)
+        if not binary:
+            raise SystemExit(f"FAIL: extension '{rel}' not found in {[str(d) for d in ext_dirs]}")
+        binaries[Path(rel).with_suffix(binary.suffix)] = binary
+    if all((project_root / rel).resolve() == binary.resolve() for rel, binary in binaries.items()):
+        yield project_root
         return
-    proc = subprocess.run([str(runtime_tests), "--list-files", str(stage / "project.haniya"), str(project_root)],
-                          capture_output=True, text=True, encoding="utf8", timeout=600)
-    if proc.returncode != 0:
-        raise SystemExit(f"FAIL: the project does not load:\n{proc.stdout}{proc.stderr}")
-    for rel in proc.stdout.splitlines():
-        if not (stage / rel).is_file():
-            copy_rel(project_root, stage, rel)
+    with tempfile.TemporaryDirectory(prefix="haniya-pack-project-") as td:
+        copy = Path(td) / "project"
+        shutil.copytree(project_root, copy, ignore=shutil.ignore_patterns("node_modules", ".git", ".haniya"))
+        for rel, binary in binaries.items():
+            (copy / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(binary, copy / rel)
+        yield copy
+
+
+def build_release(haniya: Path, project: Path, out: Path, map_path: Path, cache: str | None) -> dict:
+    cmd = [str(haniya), "build", "--out", str(out), "--map", str(map_path), *(["--cache", cache] if cache else []), str(project)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf8", timeout=1800)
+    try:
+        report = json.loads(proc.stdout)
+    except ValueError:
+        report = {}
+    report = report.get("result", report)
+    if proc.returncode != 0 or "released" not in report:
+        error = report.get("error")
+        if isinstance(error, dict):
+            error = f"{error['path']}: {error['message']}"
+        raise SystemExit(f"FAIL: the project does not build: {error or proc.stdout + proc.stderr}")
+    return report["released"]
 
 
 def uses_cjk(stage: Path) -> bool:
-    """Whether the modules hold Chinese, Japanese or Korean text, as characters or as \\u escapes."""
-    text = "".join(p.read_text(encoding="utf8") for p in sorted(stage.rglob("*.js")))
+    """Whether the modules or scenes hold Chinese, Japanese or Korean text, as characters or as \\u escapes."""
+    text = "".join(p.read_text(encoding="utf8") for p in sorted([*stage.rglob("*.js"), *stage.rglob("*.json")]))
     codes = [ord(c) for c in set(text)] + [int(h, 16) for h in set(re.findall(r"\\u([0-9a-fA-F]{4})", text))]
     return any(0x3000 <= c <= 0x9FFF or 0xAC00 <= c <= 0xD7AF or 0xF900 <= c <= 0xFAFF or 0xFF00 <= c <= 0xFFEF for c in codes)
 
@@ -75,7 +100,7 @@ def copy_cjk_font(stage: Path, build_dir: Path, config: str, wanted: str) -> Non
 
 def validate_stage(stage: Path, manifest: dict, repo: Path, build_dir: Path) -> None:
     player_name = "player.exe" if sys.platform == "win32" else "player"
-    for req in (player_name, "project.haniya", manifest["entry"],
+    for req in (player_name, "project.haniya", *([manifest["entry"]] if manifest.get("entry") else []),
                 "licenses/quickjs-ng.txt", "licenses/earcut.txt", "licenses/LICENSE"):
         if not (stage / req).is_file():
             raise SystemExit(f"FAIL: packed stage missing required file: {req}")
@@ -151,6 +176,8 @@ def verify_package(repo: Path, build_dir: Path, zip_path: Path) -> dict:
                 raise SystemExit(f"FAIL: packed player {label} failed (rc={proc.returncode}):\n{proc.stdout}{proc.stderr}")
             if label == "--startup":
                 startup = json.loads(proc.stdout.strip().splitlines()[-1])
+                if startup["content"]["generators"][0] or startup["content"]["evaluated"][0]:
+                    raise SystemExit(f"FAIL: the packed game makes static content: {startup['content']}")
         return startup
 
 
@@ -164,6 +191,8 @@ def main() -> int:
     ap.add_argument("--zip", help="Output ZIP path (defaults to <out>.zip)")
     ap.add_argument("--cjk-font", choices=("auto", "always", "never"), default="auto",
                     help="Pack the fallback font for Chinese, Japanese and Korean; auto looks for such text in the modules")
+    ap.add_argument("--map", help="Where the way back to the sources goes, for developers (defaults to <out>.map.json); see haniya trace")
+    ap.add_argument("--cache", help="Folder of the build cache (defaults to that of haniya build)")
     ap.add_argument("--verify", action="store_true", help="Extract to clean temp dir and verify player + NoOpenGL")
     args = ap.parse_args()
 
@@ -174,7 +203,7 @@ def main() -> int:
         raise SystemExit(f"FAIL: missing {manifest_path}")
     project_root = manifest_path.parent
     manifest = json.loads(manifest_path.read_text(encoding="utf8"))
-    if manifest.get("format") != 2:
+    if manifest.get("format") != 2 and "projectId" not in manifest:
         raise SystemExit(f"FAIL: {manifest_path} is not format 2")
 
     build_dir = Path(args.build_dir)
@@ -182,6 +211,10 @@ def main() -> int:
         build_dir = (repo / build_dir).resolve()
     out_dir = Path(args.out).resolve()
     zip_path = Path(args.zip).resolve() if args.zip else out_dir.with_suffix(".zip")
+
+    haniya = find_exe(build_dir, args.config, "haniya")
+    if not haniya:
+        raise SystemExit(f"FAIL: haniya, which builds the project, is not in {build_dir}")
 
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -193,55 +226,23 @@ def main() -> int:
     if inst.returncode != 0:
         raise SystemExit(f"FAIL: cmake --install Player failed:\n{inst.stdout}{inst.stderr}")
 
-    shutil.copy2(manifest_path, out_dir / "project.haniya")
-    entry_rel = manifest.get("entry", "")
-    modules_dir = manifest.get("modulesDir", "dist")
-    if not is_safe_rel(entry_rel) or not is_safe_rel(modules_dir):
-        raise SystemExit(f"FAIL: unsafe entry or modulesDir in manifest: {entry_rel!r}, {modules_dir!r}")
-    src_mod = project_root / modules_dir
-    if not src_mod.is_dir() or not src_mod.resolve().is_relative_to(project_root.resolve()):
-        raise SystemExit(f"FAIL: missing or escaping transpiled modulesDir: {src_mod}")
-    for js in sorted(src_mod.rglob("*.js")):
-        if js.name.endswith(".test.js"):  # Only `haniya test` loads these.
-            continue
-        rel = js.relative_to(project_root)
-        dst = out_dir / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(js, dst)
-
-    for rel in (manifest.get("sounds") or {}).values():
-        copy_rel(project_root, out_dir, rel)
-    for rel in (manifest.get("fonts") or {}).values():
-        copy_rel(project_root, out_dir, rel)
-    for opt_dir in (manifest.get("assetsDir", "Assets"), manifest.get("shadersDir", "Shaders")):
-        if not is_safe_rel(opt_dir):
-            raise SystemExit(f"FAIL: unsafe optional directory in manifest: {opt_dir}")
-        src_opt = project_root / opt_dir
-        if src_opt.exists() or src_opt.is_symlink():
-            if not src_opt.resolve().is_relative_to(project_root.resolve()):
-                raise SystemExit(f"FAIL: escaping optional directory in manifest: {opt_dir}")
-            if src_opt.is_dir():
-                shutil.copytree(src_opt, out_dir / opt_dir, dirs_exist_ok=True)
-
     ext_dirs = [Path(d).resolve() for d in args.ext_dir] + [
         build_dir / "extensions" / args.config,
         build_dir / "extensions",
         project_root / "Extensions",
     ]
-    ext_bytes = 0
-    for rel in (manifest.get("extensions") or []):
-        if not is_safe_rel(rel):
-            raise SystemExit(f"FAIL: unsafe extension path in manifest: {rel}")
-        bin_path = find_ext_binary(project_root, rel, ext_dirs)
-        if not bin_path:
-            raise SystemExit(f"FAIL: extension '{rel}' not found in {[str(d) for d in ext_dirs]}")
-        dst = out_dir / Path(rel).with_suffix(bin_path.suffix)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(bin_path, dst)
-        ext_bytes += dst.stat().st_size
+    map_path = Path(args.map).resolve() if args.map else out_dir.with_name(out_dir.name + ".map.json")
+    with with_extensions(project_root, manifest, ext_dirs) as source, tempfile.TemporaryDirectory(prefix="haniya-pack-release-") as td:
+        release = Path(td) / "release"
+        released = build_release(haniya, source, release, map_path, args.cache)
+        if shaders := needs_shader_compiler(source, manifest, release):
+            raise SystemExit(f"FAIL: {manifest['name']} has shaders of its own ({shaders}), which packed games can't use yet: "
+                             "building them into the package is task M3-D. The game runs with `haniya preview` and `haniya v2` meanwhile")
+        shutil.copytree(release, out_dir, dirs_exist_ok=True)
+    manifest = json.loads((out_dir / "project.haniya").read_text(encoding="utf8"))
+    ext_bytes = sum(p.stat().st_size for p in out_dir.rglob("*") if p.suffix in (".dll", ".so", ".dylib"))
 
     copy_cjk_font(out_dir, build_dir, args.config, args.cjk_font)
-    copy_read_files(project_root, out_dir, build_dir, args.config)
     validate_stage(out_dir, manifest, repo, build_dir)
 
     entries = []
@@ -267,6 +268,10 @@ def main() -> int:
         "unpackedBytes": unpacked_bytes,
         "zipBytes": zip_path.stat().st_size,
         "fileCount": len(entries) + 1,
+        "map": str(map_path),
+        "staticAssets": released["staticAssets"],
+        "removedModules": released["removedModules"],
+        "notes": released["notes"],
     }
     if args.verify:
         summary["startup"] = verify_package(repo, build_dir, zip_path)

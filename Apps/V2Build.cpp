@@ -81,8 +81,8 @@ std::string digestOf(const fs::path& file) {
 
 Json buildCommand(int argc, char** argv) {
     const std::string usage = "build [--cache <folder>] [--cache-size <MiB>] [--jobs <threads>] [--quality <name>] "
-                              "[--show all|changed|<kind>|<node>] [--last] <project.haniya|dir>";
-    const auto args = parse(argc, argv, usage, {"--cache", "--cache-size", "--jobs", "--quality", "--show"}, {"--last"});
+                              "[--show all|changed|<kind>|<node>] [--last] [--out <folder> [--map <file>]] <project.haniya|dir>";
+    const auto args = parse(argc, argv, usage, {"--cache", "--cache-size", "--jobs", "--quality", "--show", "--out", "--map"}, {"--last"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     const auto option = [&](const char* name, const std::string& fallback) {
         const auto it = args.options.find(name);
@@ -95,6 +95,9 @@ Json buildCommand(int argc, char** argv) {
     options.jobs = number(args, "--jobs", 0u);
     options.quality = option("--quality", options.quality);
     options.cancel = &stopped;
+    options.out = fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(option("--out", "").c_str())));
+    options.map = fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(option("--map", "").c_str())));
+    if (!options.map.empty() && options.out.empty()) throw std::invalid_argument("--map belongs to --out");
     const auto show = option("--show", "changed");
     const auto& path = args.positional[0];
     if (args.options.contains("--last")) return Json::parse(cook::reportJson(v2host::require(cook::lastReport(path, options)), show));
@@ -111,11 +114,19 @@ Json buildCommand(int argc, char** argv) {
     hosting.measureText = callbacks.measureText;
     hosting.textOutline = callbacks.textOutline;
     hosting.fonts = digestOf(sans) + digestOf(chinese) + textDigest;
+    hosting.session = [&](const runtime::ProjectManifest& m) { return text.callbacks(m); };
     if (!v2shaders::projectShaders(manifest).empty()) hosting.shaders = shaderTool(manifest);
 
     const auto before = std::signal(SIGINT, onInterrupt);
     auto report = cook::build(path, hosting, options);
     std::signal(SIGINT, before);
     return Json::parse(cook::reportJson(v2host::require(std::move(report)), show));
+}
+
+Json traceCommand(int argc, char** argv) {
+    const std::string usage = "trace <release.map.json> <dist/main.js:line:column | asset[/part] | object id[/member]>";
+    const auto args = parse(argc, argv, usage);
+    if (args.positional.size() != 2) throw std::invalid_argument(usage);
+    return Json::parse(v2host::require(cook::trace(v2host::readText(args.positional[0]), args.positional[1])));
 }
 }  // namespace haniya
