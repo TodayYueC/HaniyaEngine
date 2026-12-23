@@ -18,7 +18,7 @@ struct FrameRecorder {
         gpu::Format format;
         bool encode = false;  // shaders gamma-encode
         std::uint32_t samples = 1;
-        bool depth = true;
+        std::optional<gpu::Format> depth{};
     };
 
     Renderer::Impl& impl;

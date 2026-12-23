@@ -30,6 +30,21 @@ gpu::Blend mapBlend(render::BlendMode b) noexcept {
     return gpu::Blend::Opaque;
 }
 
+gpu::ColorState mapColorState(render::BlendMode mode, const std::optional<render::BlendState>& state, std::uint8_t channels) noexcept {
+    const auto part = [](const render::BlendPart& p) { return gpu::BlendPart{gpu::BlendFactor(p.src), gpu::BlendFactor(p.dst), gpu::BlendOp(p.op)}; };
+    auto out = state ? gpu::ColorState{part(state->color), part(state->alpha)} : gpu::colorState(mapBlend(mode));
+    out.channels = channels;
+    return out;
+}
+// The enums of render/DrawState.hpp count like those of Gpu.hpp.
+static_assert(int(render::BlendFactor::OneMinusDstAlpha) == int(gpu::BlendFactor::OneMinusDstAlpha) && int(render::BlendOp::Max) == int(gpu::BlendOp::Max) &&
+              int(render::CompareOp::Always) == int(gpu::CompareOp::Always) && int(render::StencilOp::DecrementWrap) == int(gpu::StencilOp::DecrementWrap));
+gpu::CompareOp mapCompare(render::CompareOp op) noexcept { return gpu::CompareOp(op); }
+std::optional<gpu::StencilState> mapStencil(const std::optional<render::StencilState>& s) noexcept {
+    if (!s) return {};
+    return gpu::StencilState{mapCompare(s->compare), s->reference, s->readMask, s->writeMask, gpu::StencilOp(s->fail), gpu::StencilOp(s->depthFail), gpu::StencilOp(s->pass)};
+}
+
 void writeUniform(std::byte* dst, const render::UniformValue& v) noexcept {
     using U = render::UniformType;
     if (v.type == U::Mat3) {
@@ -115,7 +130,7 @@ bool Renderer::Impl::batchable(const render::Frame& frame, const render::DrawIte
            (a.world.determinant() < 0) == (b.world.determinant() < 0) &&
            a.hasScissor == b.hasScissor && (!a.hasScissor || a.scissor == b.scissor) &&
            ma.effectiveCull() == mb.effectiveCull() &&
-           ma.effectiveBlend() == mb.effectiveBlend() &&
+           ma.effectiveBlend() == mb.effectiveBlend() && ma.pixels == mb.pixels &&
            ma.depthTest == mb.depthTest &&
            ma.effectiveDepthWrite() == mb.effectiveDepthWrite() &&
            ma.polygonOffset == mb.polygonOffset && ma.pointSize == mb.pointSize &&
@@ -125,7 +140,7 @@ bool Renderer::Impl::batchable(const render::Frame& frame, const render::DrawIte
 Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, detail::Kind kind,
                                                      const render::MaterialData& mat, gpu::Format format,
                                                      bool unlit, render::Topology topology,
-                                                     const std::string& activeFog, std::uint32_t samples, bool depthAttached) {
+                                                     const std::string& activeFog, std::uint32_t samples, std::optional<gpu::Format> depthFormat) {
     const auto& baseEntry = materials->entries.at(name);
     const bool ids = kind == detail::Kind::Ids || kind == detail::Kind::IdsCanvas;
     const bool canvas = kind == detail::Kind::Canvas || kind == detail::Kind::IdsCanvas;
@@ -146,11 +161,13 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     }
 
     const gpu::Cull cull = shadow ? (mat.cull ? detail::mapCull(*mat.cull) : gpu::Cull::None) : detail::mapCull(mat.effectiveCull());
-    const gpu::Blend blend = (ids || shadow) ? gpu::Blend::Opaque
-                           : (kind == detail::Kind::Blended || kind == detail::Kind::Canvas)
-                                 ? (mat.isBlended() ? detail::mapBlend(mat.effectiveBlend()) : gpu::Blend::Alpha)
-                                 : gpu::Blend::Opaque;
+    const bool blends = kind == detail::Kind::Blended || kind == detail::Kind::Canvas, shown = kind == detail::Kind::Opaque || blends;
+    const auto blend = !shown ? gpu::ColorState{} : detail::mapColorState(!blends ? render::BlendMode::Opaque : mat.isBlended() ? mat.effectiveBlend() : render::BlendMode::AlphaBlend,
+                                                                          mat.pixels.blend, mat.pixels.channels);
     const bool depthTest = !canvas && (ids || shadow ? true : mat.depthTest);
+    // A canvas is drawn without depth, in the order of its items; ids and shadows show the shape of things.
+    const auto compare = !depthTest ? gpu::CompareOp::Always : shown ? detail::mapCompare(mat.pixels.depthCompare) : gpu::CompareOp::LessEqual;
+    const auto stencil = shown && !canvas && depthFormat && gpu::hasStencil(*depthFormat) ? detail::mapStencil(mat.pixels.stencil) : std::nullopt;
     const bool depthWrite = !canvas && !motion && (shadow || ids ? true : mat.effectiveDepthWrite());
     // The motion pass meets its own surface in the depth image, which may hold another sample of the pixel.
     const float biasSlope = (shadow ? 1.5f : motion ? -1.0f : 0.0f) + mat.polygonOffset.factor;
@@ -160,9 +177,9 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     const bool coverage = samples > 1 && kind == detail::Kind::Opaque && mat.effectiveAlphaMode() == 1 && !isRaw;
 
     const detail::PipelineKey key{
-        name, entry->generation, static_cast<int>(kind), static_cast<int>(blend), static_cast<int>(cull),
+        name, entry->generation, static_cast<int>(kind), blend, static_cast<int>(cull),
         depthTest, depthWrite, std::bit_cast<std::uint32_t>(biasSlope), std::bit_cast<std::uint32_t>(biasConst),
-        static_cast<int>(format), unlit && !useFog, topology, fogKeyName, fogGen, samples, depthAttached, coverage,
+        static_cast<int>(format), unlit && !useFog, topology, fogKeyName, fogGen, samples, depthFormat, compare, stencil, coverage,
     };
     if (auto it = pipelines.find(key); it != pipelines.end())
         return it->second;
@@ -190,15 +207,16 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
                : topology == render::Topology::Points ? gpu::Topology::Points : gpu::Topology::Triangles;
     if (!shadow)
         d.colors = {format};
-    if (depthAttached) d.depth = gpu::Format::D32Float;
+    d.depth = depthFormat;
     d.samples = samples;
     d.alphaToCoverage = coverage;
     d.cull = cull;
     d.depthBias = biasConst;
     d.depthBiasSlope = biasSlope;
-    d.blend = blend;
+    if (!shadow) d.colorStates = {blend};
     d.depthWrite = depthWrite;
-    d.depthCompare = depthTest ? gpu::CompareOp::LessEqual : gpu::CompareOp::Always;
+    d.depthCompare = compare;
+    d.stencil = stencil;
     d.pushConstantBytes = sizeof(detail::Constants);
     d.label = "material " + (name.empty() ? std::string("standard") : name);
     HANIYA_TRY(handle, device->createPipeline(d));
@@ -206,9 +224,9 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     return handle;
 }
 
-Result<gpu::PipelineHandle> Renderer::Impl::skyPipeline(const std::string& name, gpu::Format format, std::uint32_t samples) {
+Result<gpu::PipelineHandle> Renderer::Impl::skyPipeline(const std::string& name, gpu::Format format, gpu::Format depth, std::uint32_t samples) {
     const auto& entry = materials->entries.at(name);
-    const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format), samples);
+    const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format), depth, samples);
     if (auto it = skyPipelines.find(key); it != skyPipelines.end())
         return it->second;
     for (auto it = skyPipelines.begin(); it != skyPipelines.end();) {
@@ -225,7 +243,7 @@ Result<gpu::PipelineHandle> Renderer::Impl::skyPipeline(const std::string& name,
     d.vertex = {vertex->spirv, vertex->name};
     d.fragment = {fragment->spirv, fragment->name};
     d.colors = {format};
-    d.depth = gpu::Format::D32Float;
+    d.depth = depth;
     d.samples = samples;
     d.cull = gpu::Cull::None;
     d.blend = gpu::Blend::Opaque;

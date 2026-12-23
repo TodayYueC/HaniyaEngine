@@ -45,7 +45,7 @@ std::array<float, 4> FrameRecorder::clearOf(bool linear) const {
 
 Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, const PassShape& pass) {
     if (!activeSky.empty()) {
-        HANIYA_TRY(skyPipe, impl.skyPipeline(activeSky, pass.format, pass.samples));
+        HANIYA_TRY(skyPipe, impl.skyPipeline(activeSky, pass.format, *pass.depth, pass.samples));
         l.setPipeline(skyPipe);
         const auto rAxis = normalized(w.view->world.axis[0]);
         const auto uAxis = normalized(w.view->world.axis[1]);
@@ -69,7 +69,7 @@ Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, const PassShap
         ++stats.inputTriangles;
     } else if (hasDefaultSky && skyParamsBuf) {
         if (!impl.atm) impl.atm = std::make_unique<AtmosphereState>(*device);
-        return impl.atm->drawDefaultSky(l, *materials, pass.format, pass.samples, *w.view, w.aspect, w.jitter, slotOf(skyParamsBuf), pass.encode, stats);
+        return impl.atm->drawDefaultSky(l, *materials, pass.format, *pass.depth, pass.samples, *w.view, w.aspect, w.jitter, slotOf(skyParamsBuf), pass.encode, stats);
     }
     return {};
 }
@@ -102,7 +102,7 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
         Rect currentScissor = w.rect;
         l.setScissor(currentScissor.x, currentScissor.y, currentScissor.width, currentScissor.height);
         if (!w.canvas && !w.shadow && which != Which::TransparentOnly && !motion) {
-            l.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
+            if (!w.offscreen) l.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
             if (!ids && w.view && (!w.offscreen || options.pipeline.passes[w.offscreenIndex].renderSky)) {
                 if (auto e = drawSky(l, w, pass)) return e;
                 current = {};

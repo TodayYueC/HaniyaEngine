@@ -28,7 +28,7 @@ Version unpack(std::uint32_t v);
 VkFormat toVk(Format f);
 std::optional<Format> fromVk(VkFormat f);
 VkFormat toVk(VertexFormat f);
-inline bool isDepth(Format f) { return f == Format::D32Float; }
+VkImageAspectFlags aspectsOf(Format f);
 bool hasExtension(const std::vector<VkExtensionProperties>& list, const char* name);
 inline std::uint64_t alignUp(std::uint64_t v, std::uint64_t a) { return (v + a - 1) / a * a; }
 
@@ -121,6 +121,7 @@ struct TextureObject : Tracking {
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;  // after every submitted batch
     std::uint32_t slot = NoSlot;
     std::vector<StorageView> storageViews;
+    std::vector<StorageView> targetViews;  // One level and layer each, to draw into; without slots.
     std::string label;
 };
 
@@ -202,7 +203,7 @@ struct TextureUse {
 };
 
 std::pair<VkPipelineStageFlags2, VkAccessFlags2> scope(VkImageLayout layout);
-void imageBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image, bool depth, VkImageLayout from, VkImageLayout to,
+void imageBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspects, VkImageLayout from, VkImageLayout to,
                   bool conservative);
 void memoryBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd);
 // Records a copy of mip 0 to a host-visible buffer and makes it readable by the host.
@@ -238,6 +239,7 @@ struct Device::Impl {
     std::vector<std::uint32_t> families;          // distinct families in use (concurrent sharing)
     float maxAnisotropy = 1.0f;
     bool multiDrawIndirect = false, alphaToOne = false;
+    bool independentBlend = false;
 
     // Guards the pools, object tracking, queues, garbage, the ring and the upload batch. Recording
     // threads take it shared for handle lookups; creation, destruction and submission take it
@@ -305,6 +307,8 @@ struct Device::Impl {
                            TextureDimension dimension = TextureDimension::Tex2D, std::uint32_t layers = 1,
                            std::uint32_t usage = 0);
     VkImageView createStorageView(VkImage image, Format format, TextureDimension dimension, std::uint32_t mip, std::uint32_t layer);
+    // One level and layer of a colour target, made when it is first drawn into.
+    Result<VkImageView> targetView(TextureHandle h, std::uint32_t mip, std::uint32_t layer, const std::string& where);
     void destroyTexture(const detail::TextureObject& object);
     VkSharingMode sharing(bool shared, std::uint32_t& count, const std::uint32_t*& families) const;
 

@@ -73,7 +73,7 @@ void testAtmosphereAndPipelineRoundTrip() {
             const outTex = ctx.createTexture({ width: 32, height: 32, usage: ["renderTarget", "sampled"] });
             const buf = ctx.createBuffer({ size: 64, usage: ["storage"] });
             ctx.compileShader({ name: "cs_sim", mode: "compute", storageTextures: ["imgOut"], buffers: ["pBuf"], code: "" });
-            ctx.compileShader({ name: "ps_edge", mode: "pass", textures: ["edge"], code: "" });
+            ctx.compileShader({ name: "ps_edge", mode: "pass", textures: ["edge"], outputs: { albedo: "vec4", id: "uint" }, code: "" });
             ctx.setAtmosphere({
                 hdr: true,
                 toneMap: "acesFilmic",
@@ -94,7 +94,11 @@ void testAtmosphereAndPipelineRoundTrip() {
                       clearColor: [0, 0, 1, 1], camera: { transform: { position: [0, 1, 5] }, lens: { orthographic: true, height: 4, near: 0.2, far: 100, layers: 6 } } },
                     { name: "comp", kind: "graphics", slot: "beforePost", shader: "ps_edge", after: ["sim"],
                       draw: { vertices: 6, instances: 10 }, blend: "alpha", cull: "back", depthTest: true, depthWrite: false,
-                      uniforms: { k: 0.5 }, textures: { edge: { target: "half", filter: "nearest", wrap: "clamp" } } }
+                      uniforms: { k: 0.5 }, textures: { edge: { target: "half", filter: "nearest", wrap: "clamp" } } },
+                    { name: "many", shader: "ps_edge", depthTarget: "sceneDepth", clearDepth: false, depthCompare: "greater", channels: "",
+                      stencil: { compare: "notEqual", reference: 200, readMask: 15, pass: "incrementWrap" },
+                      outputs: { albedo: { texture: outTex, mip: 0, layer: 2, clearColor: [0, 0, 0, 1], channels: "rb",
+                                           blend: { color: { src: "dstColor", dst: "zero", op: "max" } } }, id: "half" } }
                 ]
             });
         } });
@@ -109,12 +113,29 @@ void testAtmosphereAndPipelineRoundTrip() {
           "atmosphere toneMap/exposure mismatch");
     check(h.atmosphere->ibl.envSize == 64 && h.atmosphere->ibl.version == 2 && static_cast<bool>(h.atmosphere->lut.texture),
           "atmosphere ibl/lut mismatch");
-    check(h.pipelineCalls == 1 && h.pipeline.targets.size() == 1 && h.pipeline.passes.size() == 3, "pipeline counts mismatch");
+    check(h.pipelineCalls == 1 && h.pipeline.targets.size() == 1 && h.pipeline.passes.size() == 4, "pipeline counts mismatch");
     check(h.pipeline.passes[0].kind == script::PassKind::Compute && h.pipeline.passes[0].dispatch[0] == 4, "compute pass mismatch");
     check(h.pipeline.passes[1].renderScene && h.pipeline.passes[1].camera.has_value() && h.pipeline.passes[1].camera->lens.nearPlane == 0.2f,
           "offscreen pass camera mismatch");
     check(h.pipeline.passes[1].camera->lens.layers == 6u, "offscreen pass camera layers mismatch");
     check(h.pipeline.passes[2].draw.instances == 10 && h.pipeline.passes[2].blend == render::BlendMode::AlphaBlend, "graphics pass mismatch");
+    check(h.shaders[1].outputs == std::vector<render::ShaderOutput>{{"albedo", render::UniformType::Vec4}, {"id", render::UniformType::Uint}}, "shader outputs");
+    const auto& many = h.pipeline.passes[3];
+    check(many.depthName() == "sceneDepth" && many.clearDepth == false && many.pixels.depthCompare == render::CompareOp::Greater && many.pixels.channels == 0, "pass depth and channels");
+    check(many.pixels.stencil == render::StencilState{render::CompareOp::NotEqual, 200, 15, 255, render::StencilOp::Keep, render::StencilOp::Keep, render::StencilOp::IncrementWrap}, "pass stencil");
+    const auto& albedo = many.outputs.at("albedo");
+    const render::BlendPart part{render::BlendFactor::DstColor, render::BlendFactor::Zero, render::BlendOp::Max};
+    check(albedo.texture && albedo.layer == 2 && albedo.clearColor && albedo.channels == 5 && albedo.blendState == render::BlendState{part, part}, "pass output");
+    check(many.outputs.at("id").target == "half", "an output by the name of a target");
+
+    M2CHarness wrong;
+    const auto refused = wrong.runOnce(R"(
+        import { defineSystem } from "@haniya/engine";
+        defineSystem({ name: "m2c.wrong", phase: "PreGame", run(ctx) {
+            ctx.setRenderPipeline({ passes: [{ name: "p", shader: "x", stencil: { reference: 300 } }] });
+        } });
+    )");
+    check(refused && refused->message.find("0 to 255") != std::string::npos, "a stencil value that does not fit");
 
     // Reset with null.
     M2CHarness h2;

@@ -17,7 +17,7 @@ SmoothingState::~SmoothingState() {
 }
 
 Result<gpu::PipelineHandle> SmoothingState::pipeline(const Materials::Impl& materials, const char* fragment,
-                                                     std::vector<gpu::Format> colours, bool depth, std::uint32_t samples) {
+                                                     std::vector<gpu::Format> colours, std::optional<gpu::Format> depth, std::uint32_t samples) {
     const auto key = std::make_tuple(std::string(fragment), colours, depth, samples);
     if (auto it = pipelines.find(key); it != pipelines.end()) return it->second;
     const auto* vs = materials.smoothing.find("fullVertex");
@@ -27,7 +27,7 @@ Result<gpu::PipelineHandle> SmoothingState::pipeline(const Materials::Impl& mate
     d.fragment = {fs->spirv, fs->name};
     d.colors = std::move(colours);
     if (depth) {
-        d.depth = gpu::Format::D32Float;
+        d.depth = depth;
         d.depthCompare = gpu::CompareOp::Always;
         d.depthWrite = true;
     }
@@ -94,7 +94,7 @@ void PipelineGraphBuilder::addRestore(GraphTexture msColour, GraphTexture msDept
     for (const auto& p : opt.pipeline.passes) {
         if (p.slot != PassSlot::AfterOpaque) continue;
         colour |= targetsSceneColor(p);
-        depth |= p.kind == PassKind::Graphics && p.attachSceneDepth && p.depthWrite;
+        depth |= p.kind == PassKind::Graphics && p.depthName() == "sceneDepth" && p.depthWrite;
     }
     if (!colour && !depth) return;
     PassNode node;
@@ -107,7 +107,7 @@ void PipelineGraphBuilder::addRestore(GraphTexture msColour, GraphTexture msDept
     }
     node.after = barrierAfter;
     node.run = [this, msColour, msDepth, depth, source = currentColor, format = currentColorFmt](gpu::CommandList& l) -> Status {
-        HANIYA_TRY(pipe, impl.smoothing->pipeline(*impl.materials, depth ? "restoreFragment" : "copyFragment", {format}, depth, ctx.samples));
+        HANIYA_TRY(pipe, impl.smoothing->pipeline(*impl.materials, depth ? "restoreFragment" : "copyFragment", {format}, depth ? std::optional(ctx.depth.format) : std::nullopt, ctx.samples));
         SmoothingPush push;
         HANIYA_TRY(image, impl.device->bindless(graph.texture(source)));
         push.image = image;

@@ -82,7 +82,9 @@ PassOut passVert(uint id : SV_VertexID) {
     o.position = float4(corner * 2.0 - 1.0, 0.0, 1.0);
     return o;
 }
-[shader("fragment")]
+)";
+
+constexpr const char* colorEntry = R"([shader("fragment")]
 float4 passFrag(PassOut i) : SV_Target {
     _haniyaPassPixel = i.position.xy;
     _haniyaBindPass();
@@ -92,6 +94,27 @@ float4 passFrag(PassOut i) : SV_Target {
     return c;
 }
 )";
+
+// The declared outputs, widened so that a target with more channels than the shader writes gets 0, 0, 0, 1 in them.
+std::string outputsEntry(const ShaderSource& source) {
+    std::ostringstream fields, writes;
+    for (std::size_t i = 0; i < source.outputs.size(); ++i) {
+        using U = render::UniformType;
+        const auto& [name, type] = source.outputs[i];
+        const int size = type == U::Float || type == U::Int || type == U::Uint ? 1 : type == U::Vec2 || type == U::IVec2 || type == U::UVec2 ? 2 : type == U::Vec3 ? 3 : 4;
+        const std::string wide = type <= U::Vec4 ? "float4" : type <= U::IVec4 ? "int4" : "uint4";
+        fields << "    " << wide << " t" << i << " : SV_Target" << i << ";\n";
+        writes << "    t.t" << i << " = " << wide << "(o." << name << (size == 1 ? ", 0, 0, 1" : size == 2 ? ", 0, 1" : size == 3 ? ", 1" : "") << ");\n";
+    }
+    return "struct _HaniyaTargets {\n" + fields.str() + R"(};
+[shader("fragment")]
+_HaniyaTargets passFrag(PassOut i) {
+    _haniyaPassPixel = i.position.xy;
+    _haniyaBindPass();
+    Outputs o = effect(_haniyaPassPixel * float2(pc.texelX, pc.texelY));
+    _HaniyaTargets t;
+)" + writes.str() + "    return t;\n}\n";
+}
 
 // Whether the code names the function in front of a parenthesis. A mention in a comment only costs an unused input.
 bool calls(std::string_view code, std::string_view function) {
@@ -132,7 +155,7 @@ Result<Materials::Impl::Entry> compilePassOrCompute(gpu::ShaderCompiler& compile
     const char* bufDecl = source.mode == ShaderMode::Compute
                               ? "[[vk::binding(2, 0)]] RWByteAddressBuffer buffers[];\n"
                               : "[[vk::binding(2, 0)]] ByteAddressBuffer buffers[];\n";
-    std::string text = std::string(bufDecl) + passPreludeCommon + emitPassBindings(source, plan);
+    std::string text = std::string(bufDecl) + passPreludeCommon + emitPassBindings(source, plan) + outputCode(source);
     text += "#line 1 \"" + file + "\"\n";
     text += source.code;
 
@@ -143,6 +166,7 @@ Result<Materials::Impl::Entry> compilePassOrCompute(gpu::ShaderCompiler& compile
         text += "\n#line 1 \"pass-entries\"\n";
         text += undefineBindings(source);
         text += passEntries;
+        text += source.outputs.empty() ? std::string(colorEntry) : outputsEntry(source);
         points = {{"passVert", gpu::Stage::Vertex}, {"passFrag", gpu::Stage::Fragment}};
     }
 
@@ -161,6 +185,7 @@ Result<Materials::Impl::Entry> compilePassOrCompute(gpu::ShaderCompiler& compile
     e.textures = source.textures;
     e.buffers = source.buffers;
     e.storageTextures = source.storageTextures;
+    e.outputs = source.outputs;
     e.texturesOffset = plan.texturesOffset;
     e.buffersOffset = plan.buffersOffset;
     e.storageOffset = plan.storageOffset;

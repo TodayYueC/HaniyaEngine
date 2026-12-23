@@ -72,6 +72,8 @@ inline void applyShaderMeta(const nlohmann::json& meta, renderer::ShaderSource& 
     if (meta.contains("textures")) src.textures = shaderTextures(meta.at("textures"), "shader.textures");
     if (meta.contains("buffers")) src.buffers = meta.at("buffers").get<std::vector<std::string>>();
     if (meta.contains("attributes")) src.attributes = meta.at("attributes").get<std::vector<std::string>>();
+    if (meta.contains("outputs"))
+        for (const auto& [name, type] : meta.at("outputs").items()) src.outputs.push_back({name, named<render::UniformType>(type, "shader.outputs")});
     if (meta.contains("storageTextures")) src.storageTextures = shaderTextures(meta.at("storageTextures"), "shader.storageTextures");
 }
 

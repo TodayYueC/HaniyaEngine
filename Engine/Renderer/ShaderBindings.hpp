@@ -15,6 +15,8 @@ std::string uniformCode(const LayoutPlan& plan);
 std::string uniformLoads(const LayoutPlan& plan, const char* target);
 // sample_, sampleLevel_, load_, extent_, texture_, sampler_, buffer_ and storage_ for each input.
 std::string bindingCode(const ShaderSource& source, const LayoutPlan& plan, const BindingRoot& root);
+// struct Outputs, each field with its target.
+std::string outputCode(const ShaderSource& source);
 // Takes the macros away again, so that they cannot reach the engine's code that follows.
 std::string undefineBindings(const ShaderSource& source);
 }

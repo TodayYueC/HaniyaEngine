@@ -47,6 +47,7 @@ constexpr Known known[]{
     {Format::R32Sint, VK_FORMAT_R32_SINT, "r32i", 4},
     {Format::RG32Sint, VK_FORMAT_R32G32_SINT, "rg32i", 8},
     {Format::RGBA32Sint, VK_FORMAT_R32G32B32A32_SINT, "rgba32i", 16},
+    {Format::D32FloatS8, VK_FORMAT_D32_SFLOAT_S8_UINT, "d32fs8", 4},  // Of the depth alone, which is what can be read.
 };
 const Known* find(Format f) noexcept {
     for (const auto& k : known)
@@ -76,8 +77,16 @@ std::uint32_t bytesPerPixel(Format f) noexcept {
     return k ? k->bytes : 0;
 }
 
-bool isInteger(Format f) noexcept {
-    if (f == Format::R32Uint) return true;
-    return f >= Format::R8Uint && f <= Format::RGBA32Sint;
+bool isDepth(Format f) noexcept { return f == Format::D32Float || f == Format::D32FloatS8; }
+bool hasStencil(Format f) noexcept { return f == Format::D32FloatS8; }
+
+VkImageAspectFlags detail::aspectsOf(Format f) {
+    return hasStencil(f) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : isDepth(f) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
 }
+
+Numbers numbersOf(Format f) noexcept {
+    if (f >= Format::R8Sint && f <= Format::RGBA32Sint) return Numbers::Int;
+    return f == Format::R32Uint || (f >= Format::R8Uint && f < Format::R8Sint) ? Numbers::Uint : Numbers::Float;
+}
+bool isInteger(Format f) noexcept { return numbersOf(f) != Numbers::Float; }
 }

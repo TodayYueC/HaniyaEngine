@@ -1,0 +1,1 @@
+{ "mode": "hooks", "hooks": ["vertex"], "uniforms": { "pixels": "float" } }

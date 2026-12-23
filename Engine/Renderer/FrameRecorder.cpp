@@ -49,13 +49,17 @@ Status FrameRecorder::prepareTarget() {
         height = static_cast<std::uint32_t>(h);
     }
     depth = &impl.depths[ids && options.threeD && options.renderScale != 1 ? 1 : 0];
-    if (!depth->texture || depth->width != width || depth->height != height) {
+    const auto wants = [](const render::PixelState& p) { return p.stencil.has_value(); };
+    const bool stencil = std::ranges::any_of(frame.materials, [&](const auto& m) { return wants(m.second.pixels); }) ||
+                         std::ranges::any_of(options.pipeline.passes, [&](const auto& p) { return wants(p.pixels); });
+    const auto format = ids ? depth->format : stencil ? gpu::Format::D32FloatS8 : gpu::Format::D32Float;
+    if (!depth->texture || depth->width != width || depth->height != height || depth->format != format) {
         if (depth->texture)
             device->destroy(depth->texture);
         *depth = {};
-        HANIYA_TRY(created, device->createTexture({width, height, gpu::Format::D32Float,
+        HANIYA_TRY(created, device->createTexture({width, height, format,
                                                    gpu::DepthTarget | gpu::Sampled | gpu::CopySource, "renderer depth"}));
-        *depth = {created, width, height};
+        *depth = {created, width, height, format};
     }
     return {};
 }
@@ -175,7 +179,7 @@ Result<std::vector<std::string>> FrameRecorder::recordPipeline() {
         !iblReads.empty(), std::move(iblReads), &graph,
         [&](gpu::CommandList& l, gpu::TextureHandle shTex) -> Status {
             l.beginPass({{}, gpu::DepthAttachment{shTex, 1.0f}});
-            auto d = drawWorks(l, Which::Shadow, {desc.format}, {}, noTexture);
+            auto d = drawWorks(l, Which::Shadow, {desc.format, false, 1, gpu::Format::D32Float}, {}, noTexture);
             l.endPass();
             return d;
         },
@@ -187,22 +191,22 @@ Result<std::vector<std::string>> FrameRecorder::recordPipeline() {
                          gpu::DepthAttachment{to.depth, clearPass ? std::optional<float>(1.0f) : std::nullopt, to.depthResolve}});
             const Which w = (doOpaque && doTransparent) ? (inlineCanvas ? Which::All : Which::ThreeD)
                           : doOpaque ? Which::OpaqueOnly : Which::TransparentOnly;
-            auto d = drawWorks(l, w, {fmt, enc, samples}, clr, sm);
+            auto d = drawWorks(l, w, {fmt, enc, samples, depth->format}, clr, sm);
             l.endPass();
             return d;
         },
-        [&](gpu::CommandList& l, std::size_t pi, const SceneTargets& to, gpu::Format fmt, bool enc, std::uint32_t sm) -> Status {
+        [&](gpu::CommandList& l, std::size_t pi, const SceneTargets& to, gpu::Format fmt, bool enc, std::uint32_t sm, bool keepDepth) -> Status {
             const auto& p = options.pipeline.passes[pi];
             const auto clr = p.clearColor ? std::array<float, 4>{p.clearColor->r, p.clearColor->g, p.clearColor->b, p.clearColor->a}
                                           : clearOf(!enc);
-            l.beginPass({{{to.colour, clr, to.colourResolve}}, gpu::DepthAttachment{to.depth, 1.0f}});
-            auto d = drawWorks(l, Which::Offscreen, {fmt, enc, samples}, clr, sm, pi);
+            l.beginPass({{{to.colour, clr, to.colourResolve, to.mip, to.layer}}, gpu::DepthAttachment{to.depth, keepDepth ? std::nullopt : std::optional(1.0f), to.depthResolve}});
+            auto d = drawWorks(l, Which::Offscreen, {fmt, enc, to.colourResolve ? samples : 1, depth->format}, clr, sm, pi);
             l.endPass();
             return d;
         },
         [&](gpu::CommandList& l, gpu::TextureHandle colTex) -> Status {
             l.beginPass({{{colTex, std::nullopt}}, std::nullopt});
-            auto d = drawWorks(l, Which::Canvas, {desc.format, unorm, 1, false}, clearOf(false), noTexture);
+            auto d = drawWorks(l, Which::Canvas, {desc.format, unorm}, clearOf(false), noTexture);
             l.endPass();
             return d;
         },
@@ -216,7 +220,7 @@ Result<std::vector<std::string>> FrameRecorder::recordPipeline() {
     if (motionAnything)
         pctx.drawMotion = [&](gpu::CommandList& l, gpu::TextureHandle motion, gpu::TextureHandle depTex) -> Status {
             l.beginPass({{{motion, std::array<float, 4>{}}}, gpu::DepthAttachment{depTex, std::nullopt}});
-            auto d = drawWorks(l, Which::Motion, {gpu::Format::RGBA16Float}, {}, motionSlot);
+            auto d = drawWorks(l, Which::Motion, {gpu::Format::RGBA16Float, false, 1, depth->format}, {}, motionSlot);
             l.endPass();
             return d;
         };
@@ -239,7 +243,7 @@ Result<std::vector<std::string>> FrameRecorder::recordBasic() {
         sceneReads.push_back(shadowImage);
         basic.pass("shadows", {}, {shadowImage}, [&](gpu::CommandList& l) -> Status {
             l.beginPass({{}, gpu::DepthAttachment{basic[shadowImage], 1.0f}});
-            auto drawn = drawWorks(l, Which::Shadow, {desc.format}, {}, noTexture);
+            auto drawn = drawWorks(l, Which::Shadow, {desc.format, false, 1, gpu::Format::D32Float}, {}, noTexture);
             l.endPass();
             return drawn;
         });
@@ -252,7 +256,7 @@ Result<std::vector<std::string>> FrameRecorder::recordBasic() {
         }
         const auto clear = clearOf(post || !unorm);
         l.beginPass({{{basic[sceneImage], clear}}, gpu::DepthAttachment{depth->texture, 1.0f}});
-        auto drawn = drawWorks(l, post ? Which::ThreeD : Which::All, {post ? hdr.format : desc.format, !post && unorm}, clear, shadowMap);
+        auto drawn = drawWorks(l, post ? Which::ThreeD : Which::All, {post ? hdr.format : desc.format, !post && unorm, 1, depth->format}, clear, shadowMap);
         l.endPass();
         return drawn;
     });
@@ -280,7 +284,7 @@ Result<std::vector<std::string>> FrameRecorder::recordBasic() {
         if (hasCanvas())
             basic.pass("canvas", {}, {finalImage, depthImage}, [&](gpu::CommandList& l) -> Status {
                 l.beginPass({{{target, std::nullopt}}, gpu::DepthAttachment{depth->texture, std::nullopt}});
-                auto drawn = drawWorks(l, Which::Canvas, {desc.format, unorm}, clearOf(false), noTexture);
+                auto drawn = drawWorks(l, Which::Canvas, {desc.format, unorm, 1, depth->format}, clearOf(false), noTexture);
                 l.endPass();
                 return drawn;
             });

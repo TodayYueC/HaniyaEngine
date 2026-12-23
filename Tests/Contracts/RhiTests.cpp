@@ -449,7 +449,10 @@ void bindlessTextures(Device& device, const Shaders& shaders) {
     CHECK(codeOf(device.upload(target, bytes(mip0))) == ErrorCode::InvalidValue);  // no CopyDestination
     CHECK(codeOf(device.bindless(target)) == ErrorCode::InvalidValue);             // not Sampled
     CHECK(codeOf(device.createTexture({4, 4, Format::RGBA8Unorm, Sampled, "deep", 4})) == ErrorCode::OutOfRange);
-    CHECK(codeOf(device.createTexture({64, 64, Format::RGBA8Unorm, RenderTarget, "mipped", 2})) == ErrorCode::InvalidValue);
+    ok(device.destroy(value(device.createTexture({64, 64, Format::RGBA8Unorm, RenderTarget, "mipped", 2}))));
+    TextureDesc several{64, 64, Format::RGBA8Unorm, RenderTarget, "mipped samples", 2};
+    several.samples = 4;
+    CHECK(codeOf(device.createTexture(several)) == ErrorCode::InvalidValue);
     CHECK(codeOf(device.createSampler({Filter::Linear, Filter::Linear, AddressMode::Repeat, 0.5f, "bad"})) == ErrorCode::OutOfRange);
     {
         auto list = device.commands();

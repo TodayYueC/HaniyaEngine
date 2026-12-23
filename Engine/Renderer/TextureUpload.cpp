@@ -212,7 +212,7 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     desc.layers = layers;
     const bool wantMips = render::makesMipmaps(texture);
     const auto uploadFormat = expandR8 ? render::PixelFormat::RGBA8 : texture.format;
-    if (wantMips)
+    if (render::hasLevels(texture))
         desc.mips = std::bit_width(std::max({texture.width, texture.height, texture.dimension == render::TextureDimension::Tex3D ? layers : 1u}));
 
     HANIYA_TRY(handle, d.createTexture(desc));

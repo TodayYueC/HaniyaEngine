@@ -1,27 +1,21 @@
 #include "Extras.hpp"
+#include <haniya/render/Names.hpp>
 #include <algorithm>
 #include <bit>
 
 namespace haniya::importers {
 namespace {
 constexpr const char* lights[] = {"directional", "point", "spot"};
-constexpr const char* blends[] = {"opaque", "mask", "blend", "additive", "multiply", "premultiplied"};
-constexpr const char* alphas[] = {"opaque", "mask", "blend"};
-constexpr const char* culls[] = {"back", "front", "none"};
-constexpr const char* filters[] = {"linear", "nearest"};
-constexpr const char* wraps[] = {"repeat", "clamp", "mirror"};
 constexpr const char* usages[] = {"color", "data", "normal"};
-constexpr const char* pixels[] = {"rgba8", "r8", "rg8", "rgba16f", "rgba32f", "r16f", "r32f", "d32f", "rg16f", "rg32f", "rg11b10f", "rgb10a2", "r16", "rg16", "rgba16",
-    "r8ui", "rg8ui", "rgba8ui", "r16ui", "rg16ui", "rgba16ui", "r32ui", "rg32ui", "rgba32ui", "r8i", "rg8i", "rgba8i", "r16i", "rg16i", "rgba16i", "r32i", "rg32i", "rgba32i"};
-constexpr const char* dimensions[] = {"2d", "cube", "2d-array", "3d"};
 constexpr const char* attributes[] = {"f32", "f16", "u8norm", "u16", "u32"};
-struct Uniform {
-    const char* name;
-    std::size_t words;
-    char kind;  // f, i, u or b
-};
-constexpr Uniform uniforms[] = {{"float", 1, 'f'}, {"vec2", 2, 'f'}, {"vec3", 3, 'f'}, {"vec4", 4, 'f'}, {"int", 1, 'i'}, {"ivec2", 2, 'i'}, {"ivec4", 4, 'i'},
-                                {"uint", 1, 'u'}, {"uvec2", 2, 'u'}, {"uvec4", 4, 'u'}, {"bool", 1, 'b'}, {"mat3", 9, 'f'}, {"mat4", 16, 'f'}};
+// How many words a uniform has and whether they are f, i or u.
+std::pair<std::size_t, char> wordsOf(render::UniformType type) {
+    using U = render::UniformType;
+    if (type == U::Bool) return {1, 'u'};
+    const std::string_view name = render::nameOf(type);
+    const std::size_t count = type == U::Mat3 ? 9 : type == U::Mat4 ? 16 : name.back() >= '2' && name.back() <= '4' ? std::size_t(name.back() - '0') : 1;
+    return {count, type <= U::Vec4 || type >= U::Mat3 ? 'f' : type <= U::IVec4 ? 'i' : 'u'};
+}
 
 Json vec(const base::Vec3& v) { return {v.x, v.y, v.z}; }
 Json vec(const render::Color& v) { return {v.r, v.g, v.b, v.a}; }
@@ -61,8 +55,16 @@ public:
     template<class E, std::size_t N> void operator()(const char* key, const char* const (&names)[N], E& to) const {
         if (const auto* j = find(key)) to = E(word(key, names, *j));
     }
-    template<class E, std::size_t N> void operator()(const char* key, const char* const (&names)[N], std::optional<E>& to) const {
-        if (const auto* j = find(key)) to = E(word(key, names, *j));
+    // By the names of render/Names.hpp.
+    template<class E> requires std::is_enum_v<E> void operator()(const char* key, E& to) const {
+        const auto* j = find(key);
+        if (!j) return;
+        const auto found = j->is_string() ? render::named<E>(j->get_ref<const std::string&>()) : std::nullopt;
+        if (!found) wrong(key, render::expected<E>().c_str());
+        to = *found;
+    }
+    template<class T> void operator()(const char* key, std::optional<T>& to) const {
+        if (find(key)) (*this)(key, to.emplace());
     }
     float number(const std::string& key, const Json& j) const {
         if (!j.is_number()) wrong(key, "expected a number");
@@ -81,6 +83,41 @@ private:
     const Json& json_;
     std::string where_;
 };
+
+Json partOf(const render::BlendPart& p) { return {{"src", render::nameOf(p.src)}, {"dst", render::nameOf(p.dst)}, {"op", render::nameOf(p.op)}}; }
+render::BlendPart partFrom(const Reader& read, const char* key, const std::string& where) {
+    render::BlendPart out;
+    const auto* j = read.find(key);
+    if (!j) read.wrong(key, "is missing");
+    const Reader from(*j, where + "/" + key);
+    from("src", out.src), from("dst", out.dst), from("op", out.op);
+    return out;
+}
+Json pixelsOf(const render::PixelState& p) {
+    Json out{{"channels", p.channels}, {"depthCompare", render::nameOf(p.depthCompare)}};
+    if (p.blend) out["blend"] = {{"color", partOf(p.blend->color)}, {"alpha", partOf(p.blend->alpha)}};
+    if (const auto& s = p.stencil)
+        out["stencil"] = {{"compare", render::nameOf(s->compare)}, {"reference", s->reference}, {"readMask", s->readMask}, {"writeMask", s->writeMask},
+                          {"fail", render::nameOf(s->fail)}, {"depthFail", render::nameOf(s->depthFail)}, {"pass", render::nameOf(s->pass)}};
+    return out;
+}
+render::PixelState pixelsFrom(const Json& json, const std::string& where) {
+    render::PixelState out;
+    const Reader read(json, where);
+    const auto byte = [](const Reader& from, const char* key, std::uint8_t& to) { if (const auto* j = from.find(key)) to = std::uint8_t(from.whole(key, *j, 0, 255)); };
+    byte(read, "channels", out.channels), read("depthCompare", out.depthCompare);
+    if (const auto* j = read.find("blend")) {
+        const Reader from(*j, where + "/blend");
+        out.blend = {partFrom(from, "color", where), partFrom(from, "alpha", where)};
+    }
+    if (const auto* j = read.find("stencil")) {
+        const Reader from(*j, where + "/stencil");
+        auto& s = out.stencil.emplace();
+        from("compare", s.compare), byte(from, "reference", s.reference), byte(from, "readMask", s.readMask), byte(from, "writeMask", s.writeMask);
+        from("fail", s.fail), from("depthFail", s.depthFail), from("pass", s.pass);
+    }
+    return out;
+}
 }  // namespace
 
 std::optional<Json> ownExtras(const char* extras) {
@@ -175,10 +212,11 @@ Json materialExtras(const MaterialAsset& material) {
     if (!m.shader.empty()) out["shader"] = m.shader;
     if (m.params != plain.params) out["params"] = m.params;
     if (m.distanceField) out["distanceField"] = true;
-    if (m.blend) out["blend"] = blends[std::size_t(*m.blend)];
+    if (m.blend) out["blend"] = render::nameOf(*m.blend);
     if (!m.depthTest) out["depthTest"] = false;
     if (m.depthWrite) out["depthWrite"] = *m.depthWrite;
-    if (m.cull) out["cull"] = culls[std::size_t(*m.cull)];
+    if (m.cull) out["cull"] = render::nameOf(*m.cull);
+    if (m.pixels != plain.pixels) out["pixels"] = pixelsOf(m.pixels);
     if (m.polygonOffset != plain.polygonOffset) out["polygonOffset"] = {m.polygonOffset.factor, m.polygonOffset.units};
     if (m.displacementBounds != plain.displacementBounds) out["displacementBounds"] = vec(m.displacementBounds);
     if (m.pointSize != plain.pointSize) out["pointSize"] = m.pointSize;
@@ -191,23 +229,23 @@ Json materialExtras(const MaterialAsset& material) {
     if (m.occlusionStrength != 1 && !has("occlusion")) out["occlusionStrength"] = m.occlusionStrength;
     if (m.clearcoatNormalScale != 1 && !has("clearcoatNormal")) out["clearcoatNormalScale"] = m.clearcoatNormalScale;
     if (m.alpha != render::AlphaMode::Mask && m.cutoff != plain.cutoff) out["cutoff"] = m.cutoff;
-    if (m.blend) out["alpha"] = alphas[std::size_t(m.alpha)];
+    if (m.blend) out["alpha"] = render::nameOf(m.alpha);
     if (m.cull) out["doubleSided"] = m.doubleSided;
     for (const auto& [name, u] : m.uniforms) {
-        const auto& type = uniforms[std::size_t(u.type)];
+        const auto [count, kind] = wordsOf(u.type);
         Json values = Json::array();
-        for (std::size_t i = 0; i < type.words; ++i)
-            values.push_back(type.kind == 'f' ? Json(std::bit_cast<float>(u.words[i])) : type.kind == 'i' ? Json(std::int32_t(u.words[i])) : Json(u.words[i]));
-        out["uniforms"][name] = {{"type", type.name}, {"value", std::move(values)}};
+        for (std::size_t i = 0; i < count; ++i)
+            values.push_back(kind == 'f' ? Json(std::bit_cast<float>(u.words[i])) : kind == 'i' ? Json(std::int32_t(u.words[i])) : Json(u.words[i]));
+        out["uniforms"][name] = {{"type", render::nameOf(u.type)}, {"value", std::move(values)}};
     }
     for (const auto& slot : material.textures) {
         if (!slot.ofShader) continue;
         auto& to = out["textures"][slot.role] = {{"image", slot.image}};
         const auto binding = m.textures.find(slot.role);
         if (binding == m.textures.end()) continue;
-        if (binding->second.filter) to["filter"] = filters[std::size_t(*binding->second.filter)];
-        if (binding->second.wrap) to["wrap"] = wraps[std::size_t(*binding->second.wrap)];
-        if (binding->second.wrapV) to["wrapV"] = wraps[std::size_t(*binding->second.wrapV)];
+        if (binding->second.filter) to["filter"] = render::nameOf(*binding->second.filter);
+        if (binding->second.wrap) to["wrap"] = render::nameOf(*binding->second.wrap);
+        if (binding->second.wrapV) to["wrapV"] = render::nameOf(*binding->second.wrapV);
     }
     return out;
 }
@@ -216,24 +254,25 @@ void applyMaterial(const Json& json, const std::string& where, MaterialAsset& ma
     auto& m = material.data;
     const Reader read(json, where);
     read("shader", m.shader), read("params", m.params), read("distanceField", m.distanceField);
-    read("blend", blends, m.blend), read("depthTest", m.depthTest), read("cull", culls, m.cull);
-    if (bool writes = false; read.find("depthWrite")) read("depthWrite", writes), m.depthWrite = writes;
+    read("blend", m.blend), read("depthTest", m.depthTest), read("cull", m.cull);
+    read("depthWrite", m.depthWrite);
+    if (const auto* pixels = read.find("pixels")) m.pixels = pixelsFrom(*pixels, where + "/pixels");
     std::array<float, 2> offset{};
     read("polygonOffset", offset), m.polygonOffset = {offset[0], offset[1]};
     read("displacementBounds", m.displacementBounds), read("pointSize", m.pointSize), read("baseColor", m.baseColor), read("emissive", m.emissive);
     read("normalScale", m.normalScale), read("occlusionStrength", m.occlusionStrength), read("clearcoatNormalScale", m.clearcoatNormalScale);
-    read("cutoff", m.cutoff), read("alpha", alphas, m.alpha), read("doubleSided", m.doubleSided);
+    read("cutoff", m.cutoff), read("alpha", m.alpha), read("doubleSided", m.doubleSided);
     if (const auto* all = read.find("uniforms"))
         for (const auto& [name, u] : all->items()) {
             const auto at = "uniforms/" + name;
-            const auto* type = std::find_if(std::begin(uniforms), std::end(uniforms), [&](const Uniform& t) { return u.is_object() && u.contains("type") && u["type"] == t.name; });
-            if (type == std::end(uniforms) || !u.contains("value") || !u["value"].is_array() || u["value"].size() != type->words) read.wrong(at, "expected a type and its values");
             auto& to = m.uniforms[name];
-            to.type = render::UniformType(type - uniforms);
-            for (std::size_t i = 0; i < type->words; ++i) {
+            Reader(u, where + "/" + at)("type", to.type);
+            const auto [count, kind] = wordsOf(to.type);
+            if (!u.contains("type") || !u.contains("value") || !u["value"].is_array() || u["value"].size() != count) read.wrong(at, "expected a type and its values");
+            for (std::size_t i = 0; i < count; ++i) {
                 const auto& v = u["value"][i];
-                to.words[i] = type->kind == 'f' ? std::bit_cast<std::uint32_t>(read.number(at, v))
-                            : std::uint32_t(read.whole(at, v, type->kind == 'i' ? INT32_MIN : 0, type->kind == 'i' ? INT32_MAX : UINT32_MAX));
+                to.words[i] = kind == 'f' ? std::bit_cast<std::uint32_t>(read.number(at, v))
+                            : std::uint32_t(read.whole(at, v, kind == 'i' ? INT32_MIN : 0, kind == 'i' ? INT32_MAX : UINT32_MAX));
             }
         }
     if (const auto* all = read.find("textures"))
@@ -243,7 +282,7 @@ void applyMaterial(const Json& json, const std::string& where, MaterialAsset& ma
             if (!from.find("image")) from.wrong("image", "is missing");
             from("image", index);
             auto& binding = m.textures[name];
-            from("filter", filters, binding.filter), from("wrap", wraps, binding.wrap), from("wrapV", wraps, binding.wrapV);
+            from("filter", binding.filter), from("wrap", binding.wrap), from("wrapV", binding.wrapV);
             const auto [slot, usage] = image(index);
             material.textures.push_back({name, slot, usage, "rgba", true});
         }
@@ -251,11 +290,11 @@ void applyMaterial(const Json& json, const std::string& where, MaterialAsset& ma
 
 Json imageExtras(const ImageAsset& image, std::optional<std::size_t> view, std::optional<std::size_t> mips) {
     const auto& t = image.texture;
-    Json out{{"usage", usages[std::size_t(image.usage)]}, {"srgb", t.srgb}, {"filter", filters[std::size_t(t.filter)]}, {"wrap", wraps[std::size_t(t.wrap)]}};
-    if (t.wrapV) out["wrapV"] = wraps[std::size_t(*t.wrapV)];
+    Json out{{"usage", usages[std::size_t(image.usage)]}, {"srgb", t.srgb}, {"filter", render::nameOf(t.filter)}, {"wrap", render::nameOf(t.wrap)}};
+    if (t.wrapV) out["wrapV"] = render::nameOf(*t.wrapV);
     if (t.mipmaps) out["mipmaps"] = *t.mipmaps;
     if (!view) return out;
-    out["pixels"] = {{"view", *view}, {"format", pixels[std::size_t(t.format)]}, {"width", t.width}, {"height", t.height}, {"dimension", dimensions[std::size_t(t.dimension)]},
+    out["pixels"] = {{"view", *view}, {"format", render::nameOf(t.format)}, {"width", t.width}, {"height", t.height}, {"dimension", render::nameOf(t.dimension)},
                      {"layers", t.layers}, {"usage", std::uint32_t(t.usage)}, {"sourceFormat", image.sourceFormat}, {"channels", image.sourceChannels}, {"bits", image.bitDepth},
                      {"alpha", image.alpha}};
     if (mips) out["pixels"]["mips"] = *mips;
@@ -265,15 +304,15 @@ Json imageExtras(const ImageAsset& image, std::optional<std::size_t> view, std::
 void applyImage(const Json& json, const std::string& where, ImageAsset& image, const std::function<std::vector<std::uint8_t>(std::size_t)>& bytes) {
     auto& t = image.texture;
     const Reader read(json, where);
-    read("usage", usages, image.usage), read("srgb", t.srgb), read("filter", filters, t.filter), read("wrap", wraps, t.wrap);
+    read("usage", usages, image.usage), read("srgb", t.srgb), read("filter", t.filter), read("wrap", t.wrap);
     t.wrapV.reset(), t.mipmaps.reset();
-    read("wrapV", wraps, t.wrapV);
-    if (bool on = false; read.find("mipmaps")) read("mipmaps", on), t.mipmaps = on;
+    read("wrapV", t.wrapV);
+    read("mipmaps", t.mipmaps);
     const auto* raw = read.find("pixels");
     if (!raw) return;
     const Reader from(*raw, where + "/pixels");
     std::uint32_t view = 0, mips = 0, usage = 0;
-    from("view", view), from("format", pixels, t.format), from("width", t.width), from("height", t.height), from("dimension", dimensions, t.dimension);
+    from("view", view), from("format", t.format), from("width", t.width), from("height", t.height), from("dimension", t.dimension);
     from("layers", t.layers), from("usage", usage), from("sourceFormat", image.sourceFormat), from("channels", image.sourceChannels), from("bits", image.bitDepth);
     from("alpha", image.alpha);
     t.usage = render::TextureUsage(usage);

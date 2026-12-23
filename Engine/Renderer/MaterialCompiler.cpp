@@ -215,6 +215,15 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
         if (dimension != render::TextureDimension::Tex2D && dimension != render::TextureDimension::Tex3D)
             return Error{ErrorCode::InvalidValue, path, "storage texture '" + st.name + "' is one layer or face, a 2d kind, or a whole 3d texture; choose the layer where it is bound"};
     }
+    if (!s.outputs.empty() && s.mode != ShaderMode::Pass && s.mode != ShaderMode::Raw)
+        return Error{ErrorCode::InvalidValue, path, "outputs belong to pass and raw shaders"};
+    std::set<std::string> outputNames;
+    for (const auto& o : s.outputs) {
+        if (!identifier(o.name)) return Error{ErrorCode::InvalidValue, path, "output '" + o.name + "' is not an identifier"};
+        if (!outputNames.insert(o.name).second) return Error{ErrorCode::Conflict, path, "duplicate output '" + o.name + "'"};
+        if (o.type == render::UniformType::Bool || o.type >= render::UniformType::Mat3)
+            return Error{ErrorCode::InvalidValue, path, "output '" + o.name + "' must be a number or a vector"};
+    }
     std::set<std::string> attrNames;
     for (const auto& a : s.attributes) {
         if (!identifier(a)) return Error{ErrorCode::InvalidValue, path, "attribute '" + a + "' is not an identifier"};
@@ -242,7 +251,7 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
     } else {
         text = std::string(detail::lightTypes) + detail::prelude + detail::motionTypes + detail::lighting + detail::shaderLayout +
                detail::vertexPullHelpers + detail::envContextHelpers + detail::hookPrelude;
-        text += emitBindingCode(source, plan);
+        text += emitBindingCode(source, plan) + detail::outputCode(source);
         text += "#line 1 \"" + file + "\"\n";
         text += source.code;
         if (!extraFogCode.empty()) {
@@ -294,6 +303,7 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
     e.textures = source.textures;
     e.buffers = source.buffers;
     e.attributes = source.attributes;
+    e.outputs = source.outputs;
     e.texturesOffset = plan.texturesOffset;
     e.buffersOffset = plan.buffersOffset;
     e.extraBytes = plan.extraBytes;

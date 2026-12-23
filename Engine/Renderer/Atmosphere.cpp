@@ -127,9 +127,9 @@ Result<ResolvedLut> AtmosphereState::resolveLut(gpu::Device& dev, GpuDevice::Imp
     return out;
 }
 
-Result<gpu::PipelineHandle> AtmosphereState::getPipe(std::map<int, gpu::PipelineHandle>& table, Materials::Impl& materials,
-                                                     const char* fragName, gpu::Format format, bool withDepth, std::uint32_t samples) {
-    const int key = (static_cast<int>(format) * 2 + (withDepth ? 1 : 0)) * 128 + static_cast<int>(samples);
+Result<gpu::PipelineHandle> AtmosphereState::getPipe(Pipes& table, Materials::Impl& materials,
+                                                     const char* fragName, gpu::Format format, std::optional<gpu::Format> depth, std::uint32_t samples) {
+    const auto key = std::tuple{format, depth, samples};
     if (auto it = table.find(key); it != table.end())
         return it->second;
     const auto* vs = materials.atmosphere.find("fsVert");
@@ -140,8 +140,8 @@ Result<gpu::PipelineHandle> AtmosphereState::getPipe(std::map<int, gpu::Pipeline
     d.vertex = {vs->spirv, vs->name};
     d.fragment = {fs->spirv, fs->name};
     d.colors = {format};
-    if (withDepth) {
-        d.depth = gpu::Format::D32Float;
+    if (depth) {
+        d.depth = depth;
         d.depthWrite = false;
         d.depthCompare = gpu::CompareOp::Always;
     }
@@ -155,10 +155,10 @@ Result<gpu::PipelineHandle> AtmosphereState::getPipe(std::map<int, gpu::Pipeline
     return p;
 }
 
-Status AtmosphereState::drawDefaultSky(gpu::CommandList& list, Materials::Impl& materials, gpu::Format format, std::uint32_t samples,
+Status AtmosphereState::drawDefaultSky(gpu::CommandList& list, Materials::Impl& materials, gpu::Format format, gpu::Format depth, std::uint32_t samples,
                                        const render::ViewItem& view, float aspect, std::array<float, 2> jitter, std::uint32_t skyParamsSlot,
                                        bool encode, Stats& stats) {
-    HANIYA_TRY(pipe, getPipe(skyPipes, materials, "defaultSkyFrag", format, true, samples));
+    HANIYA_TRY(pipe, getPipe(skyPipes, materials, "defaultSkyFrag", format, depth, samples));
     list.setPipeline(pipe);
     const auto rAxis = normOr(view.world.axis[0], {1, 0, 0});
     const auto uAxis = normOr(view.world.axis[1], {0, 1, 0});
@@ -214,7 +214,7 @@ Result<std::string> AtmosphereState::addPostPasses(PassGraph& graph, Materials::
             node.after = chainAfter;
             node.run = [this, &graph, &materials, prev, dst = downs[i], prevW, prevH, cw, ch, i,
                         linearSamplerSlot, thr = atm.bloom.threshold, knee = atm.bloom.softKnee, &stats](gpu::CommandList& l) -> Status {
-                HANIYA_TRY(pipe, getPipe(bloomDownPipes, materials, "bloomDownFrag", gpu::Format::RGBA16Float, false));
+                HANIYA_TRY(pipe, getPipe(bloomDownPipes, materials, "bloomDownFrag", gpu::Format::RGBA16Float, {}));
                 HANIYA_TRY(srcSlot, device->bindless(graph.texture(prev)));
                 l.beginPass({{{graph.texture(dst), std::nullopt}}, std::nullopt});
                 l.setPipeline(pipe);
@@ -249,7 +249,7 @@ Result<std::string> AtmosphereState::addPostPasses(PassGraph& graph, Materials::
             node.after = chainAfter;
             node.run = [this, &graph, &materials, src = bloomResult, add = downs[i], upTex, sw, sh, cw, ch,
                         linearSamplerSlot, &stats](gpu::CommandList& l) -> Status {
-                HANIYA_TRY(pipe, getPipe(bloomUpPipes, materials, "bloomUpFrag", gpu::Format::RGBA16Float, false));
+                HANIYA_TRY(pipe, getPipe(bloomUpPipes, materials, "bloomUpFrag", gpu::Format::RGBA16Float, {}));
                 HANIYA_TRY(srcSlot, device->bindless(graph.texture(src)));
                 HANIYA_TRY(addSlot, device->bindless(graph.texture(add)));
                 l.beginPass({{{graph.texture(upTex), std::nullopt}}, std::nullopt});
@@ -279,7 +279,7 @@ Result<std::string> AtmosphereState::addPostPasses(PassGraph& graph, Materials::
     tm.after = chainAfter;
     tm.run = [this, &graph, &materials, srcColor, bloomResult, dstImage, dstFormat, curve, width, height,
               linearSamplerSlot, atm, lut, &stats](gpu::CommandList& l) -> Status {
-        HANIYA_TRY(pipe, getPipe(tonemapPipes, materials, "tonemapFrag", dstFormat, false));
+        HANIYA_TRY(pipe, getPipe(tonemapPipes, materials, "tonemapFrag", dstFormat, {}));
         HANIYA_TRY(srcSlot, device->bindless(graph.texture(srcColor)));
         std::uint32_t bloomSlot = noTexture;
         if (bloomResult) {
@@ -314,8 +314,8 @@ Result<std::string> AtmosphereState::addPostPasses(PassGraph& graph, Materials::
 }
 
 Status AtmosphereState::drawCopy(gpu::CommandList& list, Materials::Impl& materials, gpu::TextureHandle source,
-                                 gpu::Format format, bool withDepth, Curve curve, Stats& stats) {
-    HANIYA_TRY(pipe, getPipe(tonemapPipes, materials, "tonemapFrag", format, withDepth));
+                                 gpu::Format format, Curve curve, Stats& stats) {
+    HANIYA_TRY(pipe, getPipe(tonemapPipes, materials, "tonemapFrag", format, {}));
     HANIYA_TRY(slot, device->bindless(source));
     list.setPipeline(pipe);
     AtmPush pc{};
@@ -341,7 +341,7 @@ Status AtmosphereState::addBlitPass(PassGraph& graph, Materials::Impl& materials
     bl.after = afterPasses;
     bl.run = [this, &graph, &materials, srcColor, dstImage, dstFormat, curve, &stats](gpu::CommandList& l) -> Status {
         l.beginPass({{{graph.texture(dstImage), std::nullopt}}, std::nullopt});
-        if (auto e = drawCopy(l, materials, graph.texture(srcColor), dstFormat, false, curve, stats)) return e;
+        if (auto e = drawCopy(l, materials, graph.texture(srcColor), dstFormat, curve, stats)) return e;
         l.endPass();
         return {};
     };

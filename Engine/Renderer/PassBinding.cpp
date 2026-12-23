@@ -35,55 +35,42 @@ Result<gpu::PipelineHandle> CustomPassState::computePipeline(const Materials::Im
     return p;
 }
 
-Result<gpu::PipelineHandle> CustomPassState::graphicsPipeline(const Materials::Impl& materials, const RenderPassDesc& pass,
-                                                              gpu::Format colorFormat, bool hasDepth,
-                                                              bool& outIsRaw, bool& outIsEffect) {
-    outIsRaw = false;
-    outIsEffect = false;
-    const Materials::Impl::Entry* entry = nullptr;
-    if (auto it = materials.entries.find(pass.shader); it != materials.entries.end() &&
-        (it->second.mode == ShaderMode::Raw || it->second.mode == ShaderMode::Pass)) {
-        entry = &it->second;
-        outIsRaw = (it->second.mode == ShaderMode::Raw);
-    } else if (auto eit = materials.effects.find(pass.shader); eit != materials.effects.end()) {
-        entry = &eit->second;
-        outIsEffect = true;
-    } else {
-        return Error{ErrorCode::MissingInput, "pipeline.shader." + pass.shader,
-                     "graphics pass shader '" + pass.shader + "' is not compiled (expected Raw, Pass, or Effect)"};
-    }
+Result<CustomPassState::Shader> CustomPassState::graphicsShader(const Materials::Impl& materials, const std::string& name) {
+    if (auto it = materials.entries.find(name); it != materials.entries.end() && (it->second.mode == ShaderMode::Raw || it->second.mode == ShaderMode::Pass))
+        return Shader{&it->second, it->second.mode == ShaderMode::Raw, false};
+    if (auto it = materials.effects.find(name); it != materials.effects.end()) return Shader{&it->second, false, true};
+    return Error{ErrorCode::MissingInput, "pipeline.shader." + name, "graphics pass shader '" + name + "' is not compiled (expected Raw, Pass, or Effect)"};
+}
 
-    const GfxKey key{pass.shader, entry->generation, static_cast<int>(colorFormat), hasDepth,
-                     static_cast<int>(pass.blend), static_cast<int>(pass.cull), pass.depthTest, pass.depthWrite, outIsEffect};
+Result<gpu::PipelineHandle> CustomPassState::graphicsPipeline(const Materials::Impl& materials, const RenderPassDesc& pass,
+                                                              std::vector<gpu::Format> formats, std::vector<gpu::ColorState> states,
+                                                              std::optional<gpu::Format> depth) {
+    HANIYA_TRY(shader, graphicsShader(materials, pass.shader));
+    const auto stencil = depth && gpu::hasStencil(*depth) ? mapStencil(pass.pixels.stencil) : std::nullopt;
+    const auto compare = depth && pass.depthTest ? mapCompare(pass.pixels.depthCompare) : gpu::CompareOp::Always;
+    const GfxKey key{pass.shader, shader.effect, shader.entry->generation, formats, depth, states, pass.cull, pass.depthTest, pass.depthWrite, compare, stencil};
     if (auto found = graphicsPipes.find(key); found != graphicsPipes.end())
         return found->second;
-    for (auto pit = graphicsPipes.begin(); pit != graphicsPipes.end();) {
-        if (std::get<0>(pit->first) == pass.shader && std::get<1>(pit->first) != entry->generation &&
-            std::get<8>(pit->first) == outIsEffect) {
-            device->destroy(pit->second);
-            pit = graphicsPipes.erase(pit);
-        } else {
-            ++pit;
-        }
-    }
-
-    const char* vsName = outIsRaw ? "vsMain" : outIsEffect ? "effectVertex" : "passVert";
-    const char* fsName = outIsRaw ? "fsMain" : outIsEffect ? "effectFragment" : "passFrag";
-    const auto* vs = entry->shader.find(vsName);
-    const auto* fs = entry->shader.find(fsName);
+    std::erase_if(graphicsPipes, [&](const auto& old) {
+        const bool stale = old.first.name == key.name && old.first.effect == key.effect && old.first.generation != key.generation;
+        if (stale) device->destroy(old.second);
+        return stale;
+    });
+    const auto* vs = shader.entry->shader.find(shader.raw ? "vsMain" : shader.effect ? "effectVertex" : "passVert");
+    const auto* fs = shader.entry->shader.find(shader.raw ? "fsMain" : shader.effect ? "effectFragment" : "passFrag");
     if (!vs || !fs)
         return Error{ErrorCode::MissingInput, "pipeline.shader." + pass.shader, "missing vertex or fragment entry"};
-
     gpu::GraphicsPipelineDesc d;
     d.vertex = {vs->spirv, vs->name};
     d.fragment = {fs->spirv, fs->name};
-    d.colors = {colorFormat};
-    if (hasDepth) d.depth = gpu::Format::D32Float;
+    d.colors = std::move(formats);
+    d.colorStates = std::move(states);
+    d.depth = depth;
     d.cull = mapCull(pass.cull);
-    d.blend = mapBlend(pass.blend);
-    d.depthWrite = hasDepth && pass.depthWrite;
-    d.depthCompare = (hasDepth && pass.depthTest) ? gpu::CompareOp::LessEqual : gpu::CompareOp::Always;
-    d.pushConstantBytes = outIsRaw ? sizeof(Constants) : outIsEffect ? sizeof(EffectConstants) : sizeof(PassConstants);
+    d.depthWrite = depth && pass.depthWrite;
+    d.depthCompare = compare;
+    d.stencil = stencil;
+    d.pushConstantBytes = shader.raw ? sizeof(Constants) : shader.effect ? sizeof(EffectConstants) : sizeof(PassConstants);
     d.label = "pass " + pass.name;
     HANIYA_TRY(p, device->createPipeline(d));
     graphicsPipes.emplace(key, p);
@@ -148,7 +135,7 @@ Result<std::pair<std::uint32_t, std::uint32_t>> offscreenPassExtent(
     if (pass.outputTexture) {
         HANIYA_TRY(obj, resolveResourceTex(impl, frame, options, pass.outputTexture, path + ".outputTexture"));
         HANIYA_TRY(td, impl.device->describe(obj->texture));
-        return std::pair{td.width, td.height};
+        return std::pair{std::max(1u, td.width >> pass.outputMip), std::max(1u, td.height >> pass.outputMip)};
     }
     if (!pass.outputTarget.empty() && pass.outputTarget != "sceneColor") {
         for (const auto& t : options.pipeline.targets)
@@ -230,6 +217,12 @@ Result<PackedPass> packPassBindings(
                                                                              : GraphAccess::BufferRead;
         out.bufAccesses.push_back({graph.importBuffer(obj->buffer, bName), acc});
     }
+    struct Stored {
+        GraphTexture texture;
+        GraphAccess access;
+        std::uint32_t mip, layer;
+    };
+    std::vector<Stored> stored;
     for (const auto& [stName, stKind] : entry->storageTextures) {
         const auto it = pass.storageTextures.find(stName);
         if (it == pass.storageTextures.end())
@@ -247,7 +240,7 @@ Result<PackedPass> packPassBindings(
             if (!(graph.textureDesc(tit->second).usage & gpu::StorageImage))
                 return Error{ErrorCode::InvalidValue, ppath + ".storageTextures." + stName, "target lacks StorageImage usage"};
             if (auto e = suitsTarget(stKind, ref.target, ppath + ".storageTextures." + stName)) return *e;
-            out.texAccesses.push_back({tit->second, acc});
+            stored.push_back({tit->second, acc, ref.mip, ref.layer});
         } else {
             HANIYA_TRY(obj, resolveResourceTex(impl, frame, options, ref.texture, ppath + ".storageTextures." + stName));
             HANIYA_TRY(td, impl.device->describe(obj->texture));
@@ -256,8 +249,17 @@ Result<PackedPass> packPassBindings(
             // One layer or face is an ordinary 2D image.
             const auto seen = obj->dimension == render::TextureDimension::Tex3D ? obj->dimension : render::TextureDimension::Tex2D;
             if (auto e = suits(stKind, obj->format, seen, ppath + ".storageTextures." + stName)) return *e;
-            out.texAccesses.push_back({graph.importTexture(obj->texture, stName), acc});
+            stored.push_back({graph.importTexture(obj->texture, stName), acc, ref.mip, ref.layer});
         }
+    }
+    // One dispatch may fill several levels or layers of a texture, which the graph sees as a whole.
+    for (std::size_t i = 0; i < stored.size(); ++i) {
+        const auto same = [&](const Stored& s) { return s.texture == stored[i].texture; };
+        if (std::find_if(stored.begin(), stored.begin() + i, same) != stored.begin() + i) continue;
+        const auto apart = [&](const Stored& s) { return std::ranges::count_if(stored, [&](const Stored& o) { return same(o) && o.mip == s.mip && o.layer == s.layer; }) == 1; };
+        const bool several = std::ranges::count_if(stored, same) > 1;
+        if (several && std::ranges::all_of(stored, [&](const Stored& s) { return !same(s) || apart(s); })) out.texAccesses.push_back({stored[i].texture, GraphAccess::StorageReadWrite});
+        else for (const auto& s : stored) if (same(s)) out.texAccesses.push_back({s.texture, s.access});
     }
     // What the shader reads through source() and sceneDepth().
     if (entry->readsColor) out.texAccesses.push_back({curSceneColor, GraphAccess::Sampled});
@@ -294,7 +296,7 @@ Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
             defFilter = render::Filter::Nearest;
         } else if (!ref.target.empty()) {
             th = graph.texture(namedTargets.at(ref.target));
-            if (graph.textureDesc(namedTargets.at(ref.target)).format == gpu::Format::D32Float)
+            if (gpu::isDepth(graph.textureDesc(namedTargets.at(ref.target)).format))
                 defFilter = render::Filter::Nearest;
         } else {
             HANIYA_TRY(obj, resolveResourceTex(impl, frame, options, ref.texture, ppath));
@@ -303,7 +305,7 @@ Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
             defWrap = obj->wrap;
             defWrapV = obj->wrapV;
             HANIYA_TRY(td, impl.device->describe(th));
-            if (td.format == gpu::Format::D32Float) defFilter = render::Filter::Nearest;
+            if (gpu::isDepth(td.format)) defFilter = render::Filter::Nearest;
         }
         HANIYA_TRY(tSlot, impl.device->bindless(th));
         HANIYA_TRY(sSlot, impl.objects->samplerFor(ref.filter.value_or(defFilter), ref.wrap.value_or(defWrap),
@@ -347,7 +349,7 @@ Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
 }
 
 Result<std::map<std::string, GraphTexture>> registerPipelineTargets(
-    PassGraph& graph, const RenderPipelineDesc& pipeline, std::uint32_t width, std::uint32_t height) {
+    PassGraph& graph, const RenderPipelineDesc& pipeline, std::uint32_t width, std::uint32_t height, gpu::Format depth) {
     std::map<std::string, GraphTexture> namedTargets;
     for (const auto& td : pipeline.targets) {
         const std::string tpath = "pipeline.target." + td.name;
@@ -361,7 +363,7 @@ Result<std::map<std::string, GraphTexture>> registerPipelineTargets(
         if (usage == 0)
             return Error{ErrorCode::InvalidValue, tpath, "target has no usage flags"};
         HANIYA_TRY(ext, resolveTargetExtent(width, height, td.width, td.height, td.scale, tpath));
-        gpu::TextureDesc gd{ext.first, ext.second, mapPixelFormat(td.format), usage, "rt " + td.name};
+        gpu::TextureDesc gd{ext.first, ext.second, td.format == render::PixelFormat::D32F ? depth : mapPixelFormat(td.format), usage, "rt " + td.name};
         namedTargets.emplace(td.name, graph.createTexture(td.name, gd));
     }
     return namedTargets;

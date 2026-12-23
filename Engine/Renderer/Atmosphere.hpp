@@ -21,10 +21,11 @@ enum class Curve : std::uint32_t { None, Gamma22, ToSrgb, FromSrgb };
 
 struct AtmosphereState {
     gpu::Device* device = nullptr;
-    std::map<int, gpu::PipelineHandle> skyPipes;
-    std::map<int, gpu::PipelineHandle> bloomDownPipes;
-    std::map<int, gpu::PipelineHandle> bloomUpPipes;
-    std::map<int, gpu::PipelineHandle> tonemapPipes;
+    using Pipes = std::map<std::tuple<gpu::Format, std::optional<gpu::Format>, std::uint32_t>, gpu::PipelineHandle>;  // by formats and samples
+    Pipes skyPipes;
+    Pipes bloomDownPipes;
+    Pipes bloomUpPipes;
+    Pipes tonemapPipes;
 
     explicit AtmosphereState(gpu::Device& d) : device(&d) {}
     ~AtmosphereState();
@@ -34,9 +35,9 @@ struct AtmosphereState {
     static Result<ResolvedLut> resolveLut(gpu::Device& dev, GpuDevice::Impl& objects, render::DeviceCache& cache,
                                           const render::Frame& frame, const Options& options);
 
-    Result<gpu::PipelineHandle> getPipe(std::map<int, gpu::PipelineHandle>& table, Materials::Impl& materials,
-                                        const char* fragName, gpu::Format format, bool withDepth, std::uint32_t samples = 1);
-    Status drawDefaultSky(gpu::CommandList& list, Materials::Impl& materials, gpu::Format format, std::uint32_t samples,
+    Result<gpu::PipelineHandle> getPipe(Pipes& table, Materials::Impl& materials,
+                                        const char* fragName, gpu::Format format, std::optional<gpu::Format> depth, std::uint32_t samples = 1);
+    Status drawDefaultSky(gpu::CommandList& list, Materials::Impl& materials, gpu::Format format, gpu::Format depth, std::uint32_t samples,
                           const render::ViewItem& view, float aspect, std::array<float, 2> jitter, std::uint32_t skyParamsSlot,
                           bool encode, Stats& stats);
     // Adds bloom pyramid (when enabled & intensity > 0) and tonemap pass writing `dstImage`.
@@ -48,7 +49,7 @@ struct AtmosphereState {
                                       const std::vector<std::string>& afterPasses, Stats& stats);
     // Fills the open pass with the texels of a same-sized image.
     Status drawCopy(gpu::CommandList& list, Materials::Impl& materials, gpu::TextureHandle source,
-                    gpu::Format format, bool withDepth, Curve curve, Stats& stats);
+                    gpu::Format format, Curve curve, Stats& stats);
     // Simple blit pass (ToneMap::None, exposure 1, no bloom/lut) when an AfterPost pass needs to copy to finalImage.
     Status addBlitPass(PassGraph& graph, Materials::Impl& materials,
                        GraphTexture srcColor, GraphTexture dstImage, gpu::Format dstFormat,

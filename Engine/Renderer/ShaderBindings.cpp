@@ -54,6 +54,13 @@ std::string uniformCode(const LayoutPlan& plan) {
     return out.str();
 }
 
+std::string outputCode(const ShaderSource& source) {
+    std::string out = source.outputs.empty() ? "" : "struct Outputs {\n";
+    for (std::size_t i = 0; i < source.outputs.size(); ++i)
+        out += std::string("    ") + slangType(source.outputs[i].type) + " " + source.outputs[i].name + " : SV_Target" + std::to_string(i) + ";\n";
+    return source.outputs.empty() ? out : out + "};\n";
+}
+
 std::string uniformLoads(const LayoutPlan& plan, const char* target) {
     std::string out;
     for (const auto& u : plan.uniforms) out += std::string("    ") + target + "." + u.name + " = " + loadUniformExpr(u.type, u.offset) + ";\n";

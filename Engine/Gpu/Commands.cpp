@@ -11,7 +11,7 @@ using namespace detail;
 
 namespace {
 bool writable(VkImageLayout l) {
-    return l == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || l == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL || l == VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL ||
+    return l == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || l == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL || l == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL || l == VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL ||
            l == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL || l == VK_IMAGE_LAYOUT_GENERAL;
 }
 
@@ -40,7 +40,7 @@ void CommandList::Impl::transition(TextureHandle h, TextureObject& t, VkImageLay
     auto& use = textures[it->second];
     if (use.last == to && !writable(to))
         return;
-    imageBarrier(device->vk, cmd, t.image, isDepth(t.format), use.last, to, false);
+    imageBarrier(device->vk, cmd, t.image, aspectsOf(t.format), use.last, to, false);
     use.last = to;
 }
 
@@ -120,29 +120,37 @@ void CommandList::beginPass(const RenderPass& pass) {
         return s.fail(Error{ErrorCode::InvalidValue, "commands.pass", "beginPass inside an open pass"});
     if (pass.colors.empty() && !pass.depth)
         return s.fail(Error{ErrorCode::InvalidValue, "commands.pass", "a pass needs a colour or depth target"});
+    std::vector<VkImageView> views;
+    for (std::size_t i = 0; i < pass.colors.size(); ++i) {
+        const auto kept = pass.colors[i].resolve ? pass.colors[i].resolve : pass.colors[i].texture;
+        auto view = s.device->targetView(kept, pass.colors[i].mip, pass.colors[i].layer, "commands.pass.color" + std::to_string(i));
+        if (auto* e = std::get_if<Error>(&view)) return s.fail(*e);
+        views.push_back(std::get<VkImageView>(view));
+    }
     std::shared_lock guard(s.device->lock);
     std::vector<VkRenderingAttachmentInfo> colors;
     s.passColors.clear();
     s.passDepth.reset();
     std::uint32_t width = 0, height = 0;
     s.passSamples = 1;
-    auto size = [&](const TextureObject& t) -> bool {
+    auto size = [&](const TextureObject& t, std::uint32_t mip = 0) -> bool {
+        const auto w = std::max(1u, t.width >> mip), h = std::max(1u, t.height >> mip);
         if (width == 0) {
-            width = t.width;
-            height = t.height;
+            width = w;
+            height = h;
             s.passSamples = t.samples;
             return true;
         }
-        return t.width == width && t.height == height && t.samples == s.passSamples;
+        return w == width && h == height && t.samples == s.passSamples;
     };
     // Moves the single-sampled target of a resolve into place and returns its view.
-    auto resolveView = [&](TextureHandle h, const TextureObject& from, TextureUsage usage, VkImageLayout layout, const std::string& where) -> VkImageView {
+    auto resolveView = [&](TextureHandle h, const TextureObject& from, TextureUsage usage, VkImageLayout layout, const std::string& where, std::uint32_t mip = 0) -> VkImageView {
         TextureObject* t = s.device->textures.get(h);
         if (!t) {
             s.fail(stale(where, "resolve target"));
             return VK_NULL_HANDLE;
         }
-        if (from.samples == 1 || t->samples != 1 || t->format != from.format || !(t->usage & usage) || t->width != from.width || t->height != from.height) {
+        if (from.samples == 1 || t->samples != 1 || t->format != from.format || !(t->usage & usage) || std::max(1u, t->width >> mip) != from.width || std::max(1u, t->height >> mip) != from.height) {
             s.fail(Error{ErrorCode::InvalidValue, where, "a resolve needs a multisampled source and a single-sampled target of the same size and format"});
             return VK_NULL_HANDLE;
         }
@@ -159,22 +167,22 @@ void CommandList::beginPass(const RenderPass& pass) {
             return s.fail(stale(where, "colour target"));
         if (!(t->usage & RenderTarget))
             return s.fail(Error{ErrorCode::InvalidValue, where, "texture is not a render target"});
-        if (!size(*t))
+        if (!size(*t, target.resolve ? 0 : target.mip))
             return s.fail(Error{ErrorCode::InvalidValue, where, "targets differ in size or sample count"});
         if (!s.reference(Kind::Texture, target.texture.index, target.texture.generation, "commands.pass"))
             return;
         s.transition(target.texture, *t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         VkRenderingAttachmentInfo a{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        a.imageView = t->view;
+        a.imageView = target.resolve ? t->view : views[i];
         a.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         a.loadOp = target.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         if (target.clear)
             std::memcpy(a.clearValue.color.float32, target.clear->data(), sizeof(float) * 4);
         if (target.resolve) {
-            a.resolveImageView = resolveView(target.resolve, *t, RenderTarget, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, where + ".resolve");
-            if (!a.resolveImageView)
+            if (!resolveView(target.resolve, *t, RenderTarget, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, where + ".resolve", target.mip))
                 return;
+            a.resolveImageView = views[i];
             a.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
             a.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         }
@@ -192,9 +200,10 @@ void CommandList::beginPass(const RenderPass& pass) {
             return s.fail(Error{ErrorCode::InvalidValue, "commands.pass.depth", "targets differ in size or sample count"});
         if (!s.reference(Kind::Texture, pass.depth->texture.index, pass.depth->texture.generation, "commands.pass"))
             return;
-        s.transition(pass.depth->texture, *t, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+        const auto layout = hasStencil(t->format) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        s.transition(pass.depth->texture, *t, layout);
         depth.imageView = t->view;
-        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depth.imageLayout = layout;
         depth.loadOp = pass.depth->clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         depth.clearValue.depthStencil.depth = pass.depth->clear.value_or(1.0f);
@@ -213,6 +222,7 @@ void CommandList::beginPass(const RenderPass& pass) {
     info.colorAttachmentCount = static_cast<std::uint32_t>(colors.size());
     info.pColorAttachments = colors.data();
     info.pDepthAttachment = pass.depth ? &depth : nullptr;
+    info.pStencilAttachment = pass.depth && hasStencil(*s.passDepth) ? &depth : nullptr;  // Cleared, kept and resolved alike.
     auto& vk = s.device->vk;
     vk.vkCmdBeginRendering(s.cmd, &info);
     // Flip y so that +y is up in clip space, as in the engine's other back ends.
@@ -381,7 +391,7 @@ void CommandList::clearRect(std::optional<std::array<float, 4>> color, std::opti
             attachments.push_back(a);
         }
     if (depth) {
-        VkClearAttachment a{VK_IMAGE_ASPECT_DEPTH_BIT, 0, {}};
+        VkClearAttachment a{aspectsOf(*s.passDepth), 0, {}};
         a.clearValue.depthStencil.depth = *depth;
         attachments.push_back(a);
     }
@@ -555,7 +565,7 @@ void CommandList::copyTextureToBuffer(TextureHandle source, BufferHandle destina
     if (!(src->usage & CopySource))
         return s.fail(Error{ErrorCode::InvalidValue, where, "source texture lacks CopySource usage"});
     if (src->format != Format::RGBA8Unorm && src->format != Format::RGBA8Srgb &&
-        src->format != Format::R32Uint && src->format != Format::R32Float && src->format != Format::D32Float)
+        src->format != Format::R32Uint && src->format != Format::R32Float && !isDepth(src->format))
         return s.fail(Error{ErrorCode::Unsupported, where, std::string("cannot copy ") + formatName(src->format)});
     if (dst->memory != Memory::Readback || !(dst->usage & TransferDestination))
         return s.fail(Error{ErrorCode::InvalidValue, where, "destination must be a TransferDestination readback buffer"});

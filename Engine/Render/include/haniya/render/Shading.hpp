@@ -54,6 +54,13 @@ struct ShaderTexture {
 
 // A custom material: Legacy (`float4 shade(Surface s)`), Hooks (pluggable vertex/surface/light/ambient/sky/fog),
 // or Raw (full vsMain + fsMain escape hatch). Keep name/code/params first for braced-init compat.
+// What a shader writes besides or instead of one colour: float, vec2, vec4 and their int and uint kinds.
+struct ShaderOutput {
+    std::string name;
+    UniformType type = UniformType::Vec4;
+    bool operator==(const ShaderOutput&) const = default;
+};
+
 struct ShaderSource {
     std::string name, code;
     std::vector<std::string> params;
@@ -64,6 +71,7 @@ struct ShaderSource {
     std::vector<std::string> buffers;
     std::vector<std::string> attributes;
     std::vector<ShaderTexture> storageTextures;
+    std::vector<ShaderOutput> outputs;
     bool operator==(const ShaderSource&) const = default;
 };
 }

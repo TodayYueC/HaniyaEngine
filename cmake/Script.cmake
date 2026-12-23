@@ -73,6 +73,7 @@ add_library(haniya_script STATIC
   Engine/Script/ExtBindings.cpp
   Engine/Script/Resources.cpp
   Engine/Script/MaterialParse.cpp
+  Engine/Script/DrawStateParse.cpp
   Engine/Script/ShaderParse.cpp
   Engine/Script/AtmosphereParse.cpp
   Engine/Script/RenderSettings.cpp

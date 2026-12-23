@@ -12,6 +12,8 @@ FetchContent_MakeAvailable(enet)
 
 function(haniya_add_curl)  # A function, for its settings are not those of the rest.
   if(NOT WIN32)
+    # Its messages name its source files; a shipped game must not tell where it was built.
+    add_compile_options("-ffile-prefix-map=${FETCHCONTENT_BASE_DIR}/=")
     FetchContent_Declare(mbedtls
       URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
       URL_HASH SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b)

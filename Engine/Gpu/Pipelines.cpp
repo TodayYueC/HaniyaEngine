@@ -27,6 +27,23 @@ std::optional<Error> checkConstants(std::uint32_t bytes, const std::string& wher
 }
 }
 
+static VkBlendFactor factorOf(BlendFactor f) {
+    // VkBlendFactor counts the same way up to the factors of alpha, and so does this.
+    return static_cast<VkBlendFactor>(f);
+}
+
+ColorState colorState(Blend blend) noexcept {
+    using F = BlendFactor;
+    switch (blend) {
+    case Blend::Alpha: return {{F::SrcAlpha, F::OneMinusSrcAlpha}, {F::One, F::OneMinusSrcAlpha}};
+    case Blend::Premultiplied: return {{F::One, F::OneMinusSrcAlpha}, {F::One, F::OneMinusSrcAlpha}};
+    case Blend::Additive: return {{F::SrcAlpha, F::One}, {F::One, F::One}};
+    case Blend::Multiply: return {{F::DstColor, F::Zero}, {F::DstAlpha, F::Zero}};
+    case Blend::Opaque: break;
+    }
+    return {};
+}
+
 Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) {
     auto& d = *impl_;
     auto where = "pipeline." + (desc.label.empty() ? std::string("unnamed") : desc.label);
@@ -41,6 +58,14 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
             return Error{ErrorCode::InvalidValue, where, "depth format listed as a colour target"};
     if (desc.depth && !isDepth(*desc.depth))
         return Error{ErrorCode::InvalidValue, where, "depth target has a colour format"};
+    if (desc.stencil && (!desc.depth || !hasStencil(*desc.depth)))
+        return Error{ErrorCode::InvalidValue, where, "a stencil test needs a depth target with stencil"};
+    if (!desc.colorStates.empty() && desc.colorStates.size() != desc.colors.size())
+        return Error{ErrorCode::InvalidValue, where, "colour states and colours differ in number"};
+    if (!d.independentBlend && std::ranges::any_of(desc.colorStates, [&](const auto& s) { return s != desc.colorStates[0]; }))
+        return Error{ErrorCode::GpuFeature, where, d.adapter.name + " cannot blend each colour target in its own way (independentBlend)"};
+    if (desc.colors.size() > d.limits.maxColorAttachments)
+        return Error{ErrorCode::OutOfRange, where, std::to_string(desc.colors.size()) + " colour targets; " + d.adapter.name + " has " + std::to_string(d.limits.maxColorAttachments)};
     if (!std::has_single_bit(desc.samples) || !(d.adapter.sampleCounts & desc.samples))
         return Error{ErrorCode::GpuFeature, where, std::to_string(desc.samples) + " samples; " + d.adapter.name + " has " + sampleCountText(d.adapter.sampleCounts)};
     for (auto& a : desc.attributes)
@@ -100,23 +125,24 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     depth.depthTestEnable = desc.depth.has_value();
     depth.depthWriteEnable = desc.depth.has_value() && desc.depthWrite;
     depth.depthCompareOp = static_cast<VkCompareOp>(desc.depthCompare);  // CompareOp mirrors VkCompareOp
+    if (const auto& t = desc.stencil) {
+        depth.stencilTestEnable = VK_TRUE;
+        depth.front = depth.back = {static_cast<VkStencilOp>(t->fail), static_cast<VkStencilOp>(t->pass), static_cast<VkStencilOp>(t->depthFail),
+                                    static_cast<VkCompareOp>(t->compare), t->readMask, t->writeMask, t->reference};  // StencilOp mirrors VkStencilOp
+    }
     std::vector<VkPipelineColorBlendAttachmentState> blends(desc.colors.size());
-    for (auto& b : blends) {
-        b.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-        b.blendEnable = desc.blend != Blend::Opaque && !isInteger(desc.colors[static_cast<std::size_t>(&b - blends.data())]);
-        b.colorBlendOp = VK_BLEND_OP_ADD;
-        b.alphaBlendOp = VK_BLEND_OP_ADD;
-        if (desc.blend == Blend::Multiply) {
-            b.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
-            b.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-            b.srcAlphaBlendFactor = VK_BLEND_FACTOR_DST_ALPHA;
-            b.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-        } else {
-            b.srcColorBlendFactor = desc.blend == Blend::Premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
-            b.dstColorBlendFactor = desc.blend == Blend::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            b.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            b.dstAlphaBlendFactor = desc.blend == Blend::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        }
+    for (std::size_t i = 0; i < blends.size(); ++i) {
+        const auto state = desc.colorStates.empty() ? colorState(desc.blend) : desc.colorStates[i];
+        const BlendPart plain;
+        auto& b = blends[i];
+        b.colorWriteMask = state.channels;  // The bits are the same as those of VkColorComponentFlagBits.
+        b.blendEnable = (state.color != plain || state.alpha != plain) && !isInteger(desc.colors[i]);
+        b.srcColorBlendFactor = factorOf(state.color.src);
+        b.dstColorBlendFactor = factorOf(state.color.dst);
+        b.colorBlendOp = static_cast<VkBlendOp>(state.color.op);  // BlendOp mirrors VkBlendOp
+        b.srcAlphaBlendFactor = factorOf(state.alpha.src);
+        b.dstAlphaBlendFactor = factorOf(state.alpha.dst);
+        b.alphaBlendOp = static_cast<VkBlendOp>(state.alpha.op);
     }
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = static_cast<std::uint32_t>(blends.size());
@@ -132,6 +158,7 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     rendering.colorAttachmentCount = static_cast<std::uint32_t>(colorFormats.size());
     rendering.pColorAttachmentFormats = colorFormats.data();
     rendering.depthAttachmentFormat = desc.depth ? toVk(*desc.depth) : VK_FORMAT_UNDEFINED;
+    rendering.stencilAttachmentFormat = desc.depth && hasStencil(*desc.depth) ? rendering.depthAttachmentFormat : VK_FORMAT_UNDEFINED;
 
     PipelineObject object;
     object.pushConstantBytes = desc.pushConstantBytes;

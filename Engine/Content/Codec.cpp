@@ -118,12 +118,15 @@ template<class S> void item(S& s, render::UniformValue& u) {
     flat(s, u.type);
     for (auto& word : u.words) flat(s, word);
 }
+template<class S> void item(S& s, render::BlendPart& b) { all(s, b.src, b.dst, b.op); }
+template<class S> void item(S& s, render::BlendState& b) { all(s, b.color, b.alpha); }
+template<class S> void item(S& s, render::StencilState& t) { all(s, t.compare, t.reference, t.readMask, t.writeMask, t.fail, t.depthFail, t.pass); }
 template<class S> void item(S& s, render::MaterialData& m) {
     all(s, m.baseColor, m.metallic, m.roughness, m.emissive, m.alpha, m.cutoff, m.doubleSided, m.unlit, m.distanceField, m.shader);
     for (auto& p : m.params) flat(s, p);
     all(s, m.normalScale, m.occlusionStrength, m.ior, m.specular, m.specularColor, m.clearcoat, m.clearcoatRoughness,
         m.clearcoatNormalScale, m.uv, m.pointSize, m.blend, m.depthTest, m.depthWrite, m.cull, m.polygonOffset.factor,
-        m.polygonOffset.units, m.displacementBounds, m.uniforms);
+        m.polygonOffset.units, m.displacementBounds, m.uniforms, m.pixels.blend, m.pixels.channels, m.pixels.depthCompare, m.pixels.stencil);
 }
 template<class S> void item(S& s, render::TextureBinding& b) { all(s, b.filter, b.wrap, b.wrapV); }
 template<class S> void item(S& s, MaterialAsset& m) { all(s, m.key, m.name, m.data, m.data.textures, m.textures); }

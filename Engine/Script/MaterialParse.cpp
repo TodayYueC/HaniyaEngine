@@ -85,7 +85,7 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
     if (auto e = jsOptBool(ctx, obj, "doubleSided", mat.doubleSided, "material.doubleSided")) return e;
     if (auto e = jsOptFloatArray(ctx, obj, "params", mat.params.data(), 4, "material.params")) return e;
     if (auto e = jsOptName(ctx, obj, "alpha", mat.alpha, "material.alpha")) return e;
-    if (auto e = jsOptName(ctx, obj, "blend", mat.blend, "material.blend")) return e;
+    if (auto e = parsePixelState(ctx, obj, mat.blend, mat.pixels, "material")) return e;
     if (auto e = jsOptBool(ctx, obj, "depthTest", mat.depthTest, "material.depthTest")) return e;
     {
         JSValue dw = JS_GetPropertyStr(ctx, obj, "depthWrite");

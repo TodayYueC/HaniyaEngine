@@ -90,6 +90,7 @@ enum class Format : std::uint8_t {
     RG16Float, RG32Float, RG11B10Float, RGB10A2Unorm, R16Unorm, RG16Unorm, RGBA16Unorm,
     R8Uint, RG8Uint, RGBA8Uint, R16Uint, RG16Uint, RGBA16Uint, RG32Uint, RGBA32Uint,
     R8Sint, RG8Sint, RGBA8Sint, R16Sint, RG16Sint, RGBA16Sint, R32Sint, RG32Sint, RGBA32Sint,
+    D32FloatS8,
 };
 enum class VertexFormat : std::uint8_t {
     Float, Float2, Float3, Float4, UByte4Norm,
@@ -133,7 +134,7 @@ struct TextureDesc {
     Format format = Format::RGBA8Unorm;
     std::uint32_t usage = RenderTarget | CopySource;
     std::string label;
-    std::uint32_t mips = 1;  // render and depth targets have one level
+    std::uint32_t mips = 1;  // depth targets have one level and layer
     TextureDimension dimension = TextureDimension::Tex2D;
     std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, >=1 for Tex2DArray, the depth of Tex3D
     // Above 1 the texture is only a render or depth target; a pass resolves it into an ordinary one.
@@ -169,6 +170,29 @@ enum class Cull : std::uint8_t { None, Back, Front };
 enum class CompareOp : std::uint8_t { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
 // Colour blending: Alpha is src*a + dst*(1-a); Premultiplied is src + dst*(1-a); Additive is src*a + dst; Multiply is src*dst.
 enum class Blend : std::uint8_t { Opaque, Alpha, Premultiplied, Additive, Multiply };
+enum class BlendFactor : std::uint8_t {
+    Zero, One, SrcColor, OneMinusSrcColor, DstColor, OneMinusDstColor, SrcAlpha, OneMinusSrcAlpha, DstAlpha, OneMinusDstAlpha,
+};
+enum class BlendOp : std::uint8_t { Add, Subtract, ReverseSubtract, Min, Max };
+struct BlendPart {
+    BlendFactor src = BlendFactor::One, dst = BlendFactor::Zero;
+    BlendOp op = BlendOp::Add;
+    auto operator<=>(const BlendPart&) const = default;
+};
+// How one colour target takes what is drawn.
+struct ColorState {
+    BlendPart color, alpha;
+    std::uint8_t channels = 15;  // Written ones; red is bit 0.
+    auto operator<=>(const ColorState&) const = default;
+};
+ColorState colorState(Blend blend) noexcept;
+enum class StencilOp : std::uint8_t { Keep, Zero, Replace, IncrementClamp, DecrementClamp, Invert, IncrementWrap, DecrementWrap };
+struct StencilState {
+    CompareOp compare = CompareOp::Always;
+    std::uint8_t reference = 0, readMask = 255, writeMask = 255;
+    StencilOp fail = StencilOp::Keep, depthFail = StencilOp::Keep, pass = StencilOp::Keep;
+    auto operator<=>(const StencilState&) const = default;
+};
 // Points need a vertex shader that writes SV_PointSize.
 enum class Topology : std::uint8_t { Triangles, TriangleStrip, Lines, Points };
 
@@ -188,6 +212,8 @@ struct GraphicsPipelineDesc {
     Topology topology = Topology::Triangles;
     Cull cull = Cull::Back;
     Blend blend = Blend::Opaque;
+    std::vector<ColorState> colorStates;  // For each of colors, instead of blend.
+    std::optional<StencilState> stencil;  // Needs a depth format with stencil.
     bool depthWrite = true;
     CompareOp depthCompare = CompareOp::LessEqual;
     float depthBias = 0, depthBiasSlope = 0;  // constant and slope-scaled, for shadow maps
@@ -209,11 +235,12 @@ struct ColorAttachment {
     TextureHandle texture;
     std::optional<std::array<float, 4>> clear;  // empty = keep previous contents
     TextureHandle resolve{};  // takes the average of the samples when the pass ends
+    std::uint32_t mip = 0, layer = 0;  // Of the texture that is kept: resolve, if there is one.
 };
 
 struct DepthAttachment {
     TextureHandle texture;
-    std::optional<float> clear;
+    std::optional<float> clear;  // The stencil, where there is one, becomes 0 with it.
     TextureHandle resolve{};  // takes the depth of the first sample when the pass ends
 };
 
@@ -468,5 +495,10 @@ std::string sampleCountText(std::uint32_t mask);  // Adapter::sampleCounts as "1
 const char* kindName(AdapterKind kind) noexcept;
 const char* queueName(Queue queue) noexcept;
 std::uint32_t bytesPerPixel(Format format) noexcept;
+bool isDepth(Format format) noexcept;
+bool hasStencil(Format format) noexcept;
+// What a shader reads from a format or writes into it.
+enum class Numbers : std::uint8_t { Float, Int, Uint };
+Numbers numbersOf(Format format) noexcept;
 bool isInteger(Format format) noexcept;  // Read without filtering, written without blending.
 }

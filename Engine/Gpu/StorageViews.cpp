@@ -1,4 +1,4 @@
-// Bindless storage image subresource views (binding 3) and deferred texture view cleanup.
+// Views of one level and layer, to write from shaders (binding 3) or to draw into, and their cleanup.
 #include "Internal.hpp"
 
 namespace haniya::gpu {
@@ -43,6 +43,7 @@ void Device::Impl::destroyTexture(const TextureObject& object) {
             vk.vkDestroyImageView(device, sv.view, nullptr);
         freeSlot(StorageImageBinding, sv.slot);
     }
+    for (const auto& tv : object.targetViews) vk.vkDestroyImageView(device, tv.view, nullptr);
     if (object.view)
         vk.vkDestroyImageView(device, object.view, nullptr);
     if (object.allocation)
@@ -98,5 +99,35 @@ Result<std::uint32_t> Device::storageBindless(TextureHandle h, std::uint32_t mip
     d.writeStorageImage(slot, view);
     t->storageViews.push_back({mip, layer, view, slot});
     return slot;
+}
+
+Result<VkImageView> Device::Impl::targetView(TextureHandle h, std::uint32_t mip, std::uint32_t layer, const std::string& where) {
+    {
+        std::shared_lock guard(lock);
+        const auto* t = textures.get(h);
+        if (!t) return Error{ErrorCode::StaleHandle, where, "colour target is stale, foreign or already destroyed"};
+        if (mip >= t->mips || layer >= t->layers)
+            return Error{ErrorCode::OutOfRange, where, "level " + std::to_string(mip) + " and layer " + std::to_string(layer) + " of texture '" + t->label + "', which has " +
+                                                           std::to_string(t->mips) + " and " + std::to_string(t->layers)};
+        if (t->mips == 1 && t->layers == 1) return t->view;
+        for (const auto& v : t->targetViews)
+            if (v.mip == mip && v.layer == layer) return v.view;
+    }
+    std::unique_lock guard(lock);
+    auto* t = textures.get(h);
+    if (!t) return Error{ErrorCode::StaleHandle, where, "colour target is stale, foreign or already destroyed"};
+    for (const auto& v : t->targetViews)  // Another thread may have made it meanwhile.
+        if (v.mip == mip && v.layer == layer) return v.view;
+    VkImageViewUsageCreateInfo usage{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+    usage.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, &usage};
+    info.image = t->image;
+    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    info.format = toVk(t->format);
+    info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, layer, 1};
+    StorageView made{mip, layer};
+    if (const auto r = vk.vkCreateImageView(device, &info, nullptr, &made.view); r != VK_SUCCESS) return vkError(where, "vkCreateImageView", r);
+    t->targetViews.push_back(made);
+    return made.view;
 }
 }  // namespace haniya::gpu

@@ -2,6 +2,7 @@
 // Backend-independent render resources. Generated and imported content use the same descriptions
 // and the same validation. Resources are created in transactions: nothing becomes visible, and
 // nothing is left behind, unless the transaction commits.
+#include <haniya/render/DrawState.hpp>
 #include <haniya/world/World.hpp>
 #include <array>
 #include <bit>
@@ -208,8 +209,11 @@ struct TextureData {
     }
 };
 std::size_t mipBytes(std::uint32_t width, std::uint32_t height);
-// Whether uploading makes mipmaps, for textures that are only sampled, with linear filtering.
+// Whether uploading makes mipmaps: for linear filtering, where asked for or for images that are only sampled.
 bool makesMipmaps(const TextureData&) noexcept;
+inline bool writtenByGpu(const TextureData& t) noexcept { return hasUsage(t.usage, TextureUsage::Storage) || hasUsage(t.usage, TextureUsage::RenderTarget); }
+// Whether it has smaller levels at all. Without pixels, passes of the game fill them.
+bool hasLevels(const TextureData&) noexcept;
 
 inline bool expandsR8(const TextureData& t) noexcept {
     return t.format == PixelFormat::R8 &&
@@ -391,6 +395,7 @@ struct MaterialData {
     std::optional<bool> depthWrite;
     std::optional<CullMode> cull;
     PolygonOffset polygonOffset{};
+    PixelState pixels;
     Vec3 displacementBounds{};  // Conservative local-space AABB half-expansion; must be finite and >= 0.
     std::map<std::string, UniformValue, std::less<>> uniforms;
     std::map<std::string, TextureBinding, std::less<>> textures;
@@ -422,6 +427,7 @@ struct MaterialData {
         return doubleSided ? CullMode::None : CullMode::Back;
     }
     constexpr bool isBlended() const noexcept {
+        if (pixels.blend) return true;
         const auto b = effectiveBlend();
         return b == BlendMode::AlphaBlend || b == BlendMode::Additive ||
                b == BlendMode::Multiply || b == BlendMode::Premultiplied;

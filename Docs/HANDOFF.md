@@ -5,7 +5,7 @@
 
 ## 当前状态：`M3-A`、`M3-B`、`M3-K`–`M3-O` 完成，下一项 `M3-H`
 
-- **`M3-O`**：玩家文件、网络、世界状态、后台任务、代码生成的声音与不开窗口的服务端，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`、`LiveMusic`、`Together`、`NoiseVolume`）。
+- **`M3-O`**：玩家文件、网络、世界状态、后台任务、代码生成的声音与不开窗口的服务端，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`、`LiveMusic`、`Together`、`NoiseVolume`、`InkCartoon`）。
 - **`M3-N`**：`haniya` 自带 v2 说明书、`haniya new`、npm 包、约 0.6 秒的重载，契约见 [Script.md](Contracts/Script.md) 第 13、14 节，实测见 [Progress.md](Progress.md)。
 - **`M3-M`**：发行构建把脚本编译成机器码，目标达到，见 [D-011](Decisions/D-011-CompiledScripts.md)。
 - **`M3-L`**：预览窗口按 `F6` 直接编辑，契约见 [Editing.md](Contracts/Editing.md)。
@@ -51,6 +51,7 @@
   - 打包后的 `player` 不能编译自定义着色器（`StylizedBay` 因此只能用 `haniya preview` 运行），也不能用 `renderTexture` 与扩展 GPU 算子，属于 `M3-D`。
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
 - **运行测试前先完整构建** `build-vk`，否则旧的测试程序会照样通过（`6d0a68a` 的 CI 因此失败）。
+- **CI**：`45310de` 到 `7e8923d` 的失败来自 `Net` 测试写死 IPv4 地址，以及 Linux 上 Mbed TLS 把构建路径写进玩家程序，均已修复；结果以最新提交为准。
 - **常用构建目录**：`build-c4`、`build-vk`，保持 31 个，不要新增；Windows 上不要同时跑两个 MSBuild `--parallel`；测试运行期间不要改 CMake 文件。
 
 ## 连续开发指令（维护者，2026-12-23）
@@ -70,4 +71,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-H`：环境光钩子、像素格式与 3D 纹理已完成；下一步是多渲染目标、逐目标混合与模板。其余按 [ImplementationPlan.md](ImplementationPlan.md) 逐项做，每项单独提交；最后把着色器接口写进 `haniya describe shaders`（现在 AI 只能从引擎源码读到 `Surface` 的字段和钩子签名）。
+继续 `M3-H`：环境光钩子、像素格式与 3D 纹理、多渲染目标与混合、模板已完成；下一步是让场景级着色器（雾、天空与新的 `output` 钩子）使用自己的参数和贴图，并做延迟着色样例。其余按 [ImplementationPlan.md](ImplementationPlan.md) 逐项做，每项单独提交；最后把着色器接口写进 `haniya describe shaders`（现在 AI 只能从引擎源码读到 `Surface` 的字段和钩子签名）。

@@ -24,6 +24,14 @@ HANIYA_NAMES(Wrap, {"repeat", Repeat}, {"clamp", Clamp}, {"mirror", Mirror})
 HANIYA_NAMES(AlphaMode, {"opaque", Opaque}, {"mask", Mask}, {"blend", Blend})
 HANIYA_NAMES(BlendMode, {"opaque", Opaque}, {"mask", Mask}, {"alpha", AlphaBlend}, {"additive", Additive}, {"multiply", Multiply}, {"premultiplied", Premultiplied})
 HANIYA_NAMES(CullMode, {"back", Back}, {"front", Front}, {"none", None})
+HANIYA_NAMES(BlendFactor, {"zero", Zero}, {"one", One}, {"srcColor", SrcColor}, {"oneMinusSrcColor", OneMinusSrcColor}, {"dstColor", DstColor},
+             {"oneMinusDstColor", OneMinusDstColor}, {"srcAlpha", SrcAlpha}, {"oneMinusSrcAlpha", OneMinusSrcAlpha}, {"dstAlpha", DstAlpha},
+             {"oneMinusDstAlpha", OneMinusDstAlpha})
+HANIYA_NAMES(BlendOp, {"add", Add}, {"subtract", Subtract}, {"reverseSubtract", ReverseSubtract}, {"min", Min}, {"max", Max})
+HANIYA_NAMES(CompareOp, {"never", Never}, {"less", Less}, {"equal", Equal}, {"lessEqual", LessEqual}, {"greater", Greater}, {"notEqual", NotEqual},
+             {"greaterEqual", GreaterEqual}, {"always", Always})
+HANIYA_NAMES(StencilOp, {"keep", Keep}, {"zero", Zero}, {"replace", Replace}, {"increment", IncrementClamp}, {"decrement", DecrementClamp},
+             {"invert", Invert}, {"incrementWrap", IncrementWrap}, {"decrementWrap", DecrementWrap})
 HANIYA_NAMES(BufferUsage, {"uniform", Uniform}, {"storage", Storage}, {"indirect", Indirect}, {"vertex", Vertex}, {"index", Index},
              {"transferSrc", TransferSrc}, {"transferDst", TransferDst})
 HANIYA_NAMES(UniformType, {"float", Float}, {"vec2", Vec2}, {"vec3", Vec3}, {"vec4", Vec4}, {"int", Int}, {"ivec2", IVec2}, {"ivec4", IVec4},

@@ -539,6 +539,10 @@ JSValue jsUpdateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
 JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsUpdateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReplaceTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+// "blend" is a name or { color, alpha }. DrawStateParse.cpp
+Status parseBlend(JSContext* ctx, JSValueConst obj, std::optional<render::BlendMode>& mode, std::optional<render::BlendState>& state, const std::string& path);
+Status parseChannels(JSContext* ctx, JSValueConst obj, std::uint8_t& to, const std::string& path);
+Status parsePixelState(JSContext* ctx, JSValueConst obj, std::optional<render::BlendMode>& mode, render::PixelState& state, const std::string& path);
 Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData& mat, std::string* name);
 JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReplaceMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);

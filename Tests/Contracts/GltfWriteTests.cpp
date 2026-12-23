@@ -60,6 +60,9 @@ ModelAsset everything() {
     w.cull = render::CullMode::Front;
     w.polygonOffset = {-1, 2};
     w.displacementBounds = {0, 1.5f, 0};
+    w.pixels.blend = render::BlendState{{render::BlendFactor::DstColor, render::BlendFactor::OneMinusSrcAlpha, render::BlendOp::Max}, {}};
+    w.pixels.channels = 7, w.pixels.depthCompare = render::CompareOp::Greater;
+    w.pixels.stencil = render::StencilState{render::CompareOp::NotEqual, 3, 15, 240, render::StencilOp::Zero, render::StencilOp::Invert, render::StencilOp::IncrementWrap};
     w.uniforms = {{"uDepth", render::UniformValue::fromFloat(.1f)}, {"uTurn", render::UniformValue::fromMat3({1, 2, 3, 4, 5, 6, 7, 8, .9f})}, {"uCount", render::UniformValue::fromInt(-3)},
                   {"uMask", render::UniformValue::fromUint(4000000000u)}, {"uOn", render::UniformValue::fromBool(true)}};
     w.textures["heights"].filter = render::Filter::Nearest;
@@ -152,7 +155,7 @@ int main() try {
     check(ok(importers::writeGlb(back, again)) == bytes, "writing it again gives the same file");
 
     const auto said = [&](const std::string& what) { for (const auto& l : told) if ((l.where + ": " + l.what).find(what) != std::string::npos) return true; return false; };
-    for (const auto* what : {"shader water", "vertex values aPhase", "8 bits", "components", "tint", "hidden", "depth and culling", "canvas"}) check(said(what), std::string("the export tells about ") + what);
+    for (const auto* what : {"shader water", "vertex values aPhase", "8 bits", "components", "tint", "hidden", "blending, depth, stencil and culling", "canvas"}) check(said(what), std::string("the export tells about ") + what);
 
     const auto doc = documentOf(bytes);
     check(doc["nodes"][0]["name"] == "house" && doc["nodes"][1].contains("extensions") && doc["cameras"][0]["type"] == "orthographic", "other programs find names, lights and cameras");

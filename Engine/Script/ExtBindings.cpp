@@ -51,6 +51,11 @@ JSValue gpuOperator(JSContext* ctx, const ShaderCompileRequest& s) {
     JS_SetPropertyStr(ctx, out, "textures", textures(s.textures));
     JS_SetPropertyStr(ctx, out, "buffers", names(s.buffers));
     JS_SetPropertyStr(ctx, out, "storageTextures", textures(s.storageTextures));
+    if (!s.outputs.empty()) {
+        JSValue outputs = JS_NewObject(ctx);
+        for (const auto& o : s.outputs) JS_SetPropertyStr(ctx, outputs, o.name.c_str(), text(render::nameOf(o.type)));
+        JS_SetPropertyStr(ctx, out, "outputs", outputs);
+    }
     return out;
 }
 

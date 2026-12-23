@@ -203,6 +203,12 @@ int32_t registerGpuOperator(void* host, const HaniyaGpuOperatorDesc* d, HaniyaEx
     if (!textures(d->textures, out.textures) || !textures(d->storage_textures, out.storageTextures))
         return refuse(err, HANIYA_EXT_INVALID_VALUE, out.name + ": after the colon of a texture, " + render::expected<render::TextureKind>());
     out.buffers = list(d->buffers);
+    for (const auto& text : list(d->outputs)) {
+        const auto colon = text.find(':');
+        const auto type = colon == text.npos ? std::nullopt : render::named<render::UniformType>(std::string_view(text).substr(colon + 1));
+        if (!type) return refuse(err, HANIYA_EXT_INVALID_VALUE, out.name + ": an output is a name, a colon and a type, such as \"id:uint\"");
+        out.outputs.push_back({text.substr(0, colon), *type});
+    }
     self.shaders.push_back(std::move(out));
     return HANIYA_EXT_OK;
 }

@@ -52,6 +52,17 @@ struct PassStorageTexture {
     StorageAccess access = StorageAccess::ReadWrite;
 };
 
+// Where one of a shader's outputs goes: a named target, "sceneColor", or one level and layer of a texture.
+struct PassOutput {
+    std::string target;
+    TextureHandle texture;
+    std::uint32_t mip = 0, layer = 0;
+    std::optional<Color> clearColor;  // Whole numbers for a target of integers. Unset: draws over what is there.
+    BlendMode blend = BlendMode::Opaque;
+    std::optional<BlendState> blendState;
+    std::uint8_t channels = allChannels;
+};
+
 struct PassBuffer {
     BufferHandle buffer;
     BufferAccess access = BufferAccess::Read;
@@ -84,6 +95,11 @@ struct RenderPassDesc {
     // Graphics output: empty outputTarget and null outputTexture => current "sceneColor".
     std::string outputTarget;
     TextureHandle outputTexture;
+    std::uint32_t outputMip = 0, outputLayer = 0;
+    // For a shader that declares outputs, by their names, instead of the above.
+    std::map<std::string, PassOutput> outputs;
+    std::string depthTarget;  // A D32F target or "sceneDepth". Empty: none, or one of its own with renderScene.
+    std::optional<bool> clearDepth;  // Unset: with renderScene only.
     std::optional<Color> clearColor;
     // Offscreen scene rendering (for 3D monitors / reflections).
     bool renderScene = false;
@@ -94,9 +110,11 @@ struct RenderPassDesc {
     PassDraw draw;
     BlendMode blend = BlendMode::Opaque;
     CullMode cull = CullMode::None;
+    PixelState pixels;
     bool depthTest = false;
     bool depthWrite = false;
-    bool attachSceneDepth = false;
+    bool attachSceneDepth = false;  // The same as depthTarget "sceneDepth".
+    std::string_view depthName() const noexcept { return attachSceneDepth ? "sceneDepth" : std::string_view(depthTarget); }
     // Named shader bindings.
     std::map<std::string, UniformValue> uniforms;
     std::map<std::string, PassTexture> textures;

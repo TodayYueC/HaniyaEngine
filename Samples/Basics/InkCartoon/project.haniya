@@ -1,0 +1,19 @@
+{
+  "format": 2,
+  "id": "a2d0c6f35e8b4a719f6b1c4d8e7730b5",
+  "name": "Ink cartoon",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "shadersDir": "Shaders",
+  "tickHz": 60,
+  "window": { "title": "Ink cartoon", "width": 1280, "height": 720, "resizable": true },
+  "render": { "antialias": { "msaa": 4 } },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft"],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"],
+    "forward": ["key:KeyW", "key:ArrowUp", "pad:leftY"],
+    "back": ["key:KeyS", "key:ArrowDown"]
+  }
+}

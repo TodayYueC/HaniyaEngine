@@ -96,13 +96,13 @@ base::Result<std::pair<std::uint32_t, std::uint32_t>> resolveTargetExtent(
     std::uint32_t mainWidth, std::uint32_t mainHeight, std::uint32_t width, std::uint32_t height,
     float scale, std::string_view path) {
     if (scale != 0.0f) {
-        if (!std::isfinite(scale) || scale <= 0.0f || scale > 16.0f)
-            return Error{ErrorCode::OutOfRange, std::string(path), "target scale must be finite in (0, 16]"};
+        if (!std::isfinite(scale) || scale <= 0.0f)
+            return Error{ErrorCode::OutOfRange, std::string(path), "target scale must be positive"};
         if (width != 0 || height != 0)
             return Error{ErrorCode::InvalidValue, std::string(path), "target cannot specify both scale and fixed width/height"};
-        const long w = std::lround(static_cast<double>(mainWidth) * scale);
-        const long h = std::lround(static_cast<double>(mainHeight) * scale);
-        return std::pair{static_cast<std::uint32_t>(std::max(w, 1L)), static_cast<std::uint32_t>(std::max(h, 1L))};
+        const double w = std::round(mainWidth * double(scale)), h = std::round(mainHeight * double(scale));
+        if (std::max(w, h) > double(UINT32_MAX)) return Error{ErrorCode::OutOfRange, std::string(path), "target scale makes it too large"};
+        return std::pair{static_cast<std::uint32_t>(std::max(w, 1.)), static_cast<std::uint32_t>(std::max(h, 1.))};
     }
     // The upper bound is the device's and is checked when the target is created.
     if (width == 0 || height == 0)

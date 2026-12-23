@@ -135,6 +135,9 @@ static_assert(sizeof(SkyConstants) == 96 && sizeof(SkyParamsGpu) == 80 && sizeof
 void writeUniform(std::byte* dst, const render::UniformValue& v) noexcept;
 gpu::Cull mapCull(render::CullMode c) noexcept;
 gpu::Blend mapBlend(render::BlendMode b) noexcept;
+gpu::ColorState mapColorState(render::BlendMode mode, const std::optional<render::BlendState>& state, std::uint8_t channels) noexcept;
+gpu::CompareOp mapCompare(render::CompareOp op) noexcept;
+std::optional<gpu::StencilState> mapStencil(const std::optional<render::StencilState>& state) noexcept;
 
 struct IblState;
 struct AtmosphereState;
@@ -154,7 +157,7 @@ struct PipelineKey {
     std::string name;
     std::uint64_t generation{};
     int kind{};
-    int blend{};
+    gpu::ColorState blend;
     int cull{};
     bool depthTest = true;
     bool depthWrite = true;
@@ -166,7 +169,9 @@ struct PipelineKey {
     std::string fogName;
     std::uint64_t fogGeneration{};
     std::uint32_t samples = 1;
-    bool depthAttached = true;
+    std::optional<gpu::Format> depth;
+    gpu::CompareOp depthCompare{};
+    std::optional<gpu::StencilState> stencil;
     bool coverage = false;  // alpha decides which samples a masked pixel covers
     auto operator<=>(const PipelineKey&) const = default;
 };
@@ -190,12 +195,13 @@ struct Renderer::Impl {
     struct Depth {
         gpu::TextureHandle texture;
         std::uint32_t width = 0, height = 0;
+        gpu::Format format = gpu::Format::D32Float;  // With stencil only while something uses it.
     };
     std::array<Depth, 2> depths;
     std::array<gpu::PipelineHandle, 3> cullers{};
     gpu::PipelineHandle clusterer{};
     std::map<std::tuple<std::string, std::uint64_t, int>, gpu::PipelineHandle> effectPipelines;
-    std::map<std::tuple<std::string, std::uint64_t, int, std::uint32_t>, gpu::PipelineHandle> skyPipelines;
+    std::map<std::tuple<std::string, std::uint64_t, int, gpu::Format, std::uint32_t>, gpu::PipelineHandle> skyPipelines;
     gpu::SamplerHandle sampler;
     std::uint32_t samplerSlot = 0;
     std::unique_ptr<detail::TexturePool> poolStorage;
@@ -255,8 +261,8 @@ struct Renderer::Impl {
     bool batchable(const render::Frame& frame, const render::DrawItem& a, const render::DrawItem& b, bool ids) const;
     Result<gpu::PipelineHandle> pipeline(const std::string& name, detail::Kind kind, const render::MaterialData& mat,
                                          gpu::Format format, bool unlit, render::Topology topology,
-                                         const std::string& activeFog, std::uint32_t samples, bool depthAttached);
-    Result<gpu::PipelineHandle> skyPipeline(const std::string& name, gpu::Format format, std::uint32_t samples);
+                                         const std::string& activeFog, std::uint32_t samples, std::optional<gpu::Format> depthFormat);
+    Result<gpu::PipelineHandle> skyPipeline(const std::string& name, gpu::Format format, gpu::Format depth, std::uint32_t samples);
     Result<gpu::PipelineHandle> effectPipeline(const std::string& name, gpu::Format format);
     Result<gpu::PipelineHandle> clusterPipeline();
     Result<std::array<gpu::PipelineHandle, 3>> cullPipelines();

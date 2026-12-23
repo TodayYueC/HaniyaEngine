@@ -81,6 +81,7 @@ void codec() {
     m.specularColor = {.1f, .2f, .3f}, m.clearcoat = .4f, m.clearcoatRoughness = .5f, m.clearcoatNormalScale = .6f;
     m.uv[render::MaterialTexture::Normal] = {1, {.1f, .2f}, {2, 3}, .4f};
     m.pointSize = 3, m.blend = render::BlendMode::Additive, m.depthTest = false, m.depthWrite = false, m.cull = render::CullMode::Front;
+    m.pixels = {render::BlendState{{render::BlendFactor::Zero, render::BlendFactor::One}, {}}, 3, render::CompareOp::Always, render::StencilState{render::CompareOp::Less, 9}};
     m.polygonOffset = {1, 2}, m.displacementBounds = {1, 2, 3}, m.uniforms["wind"] = render::UniformValue::fromVec4(1, 2, 3, 4);
     model.materials = {material};
     c::ImageAsset image;

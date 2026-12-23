@@ -15,6 +15,7 @@ std::pair<VkPipelineStageFlags2, VkAccessFlags2> scope(VkImageLayout layout) {
     case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
         return {VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
     case VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL:
+    case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
         return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
     case VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL:  // depth resolve targets: written as colour output, whatever the aspect
@@ -31,7 +32,7 @@ std::pair<VkPipelineStageFlags2, VkAccessFlags2> scope(VkImageLayout layout) {
     }
 }
 
-void imageBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image, bool depth, VkImageLayout from, VkImageLayout to,
+void imageBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspects, VkImageLayout from, VkImageLayout to,
                   bool conservative) {
     auto [srcStage, srcAccess] = scope(from);
     auto [dstStage, dstAccess] = scope(to);
@@ -57,8 +58,7 @@ void imageBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image,
     b.newLayout = to;
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = image;
-    b.subresourceRange = {static_cast<VkImageAspectFlags>(depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0,
-                          VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    b.subresourceRange = {aspects, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
     VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     dep.imageMemoryBarrierCount = 1;
     dep.pImageMemoryBarriers = &b;
@@ -202,6 +202,7 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     features.features.samplerAnisotropy = have.features.samplerAnisotropy;
     features.features.largePoints = have.features.largePoints;
     features.features.alphaToOne = have.features.alphaToOne;
+    features.features.independentBlend = d.independentBlend = have.features.independentBlend;
     features.features.multiDrawIndirect = have.features.multiDrawIndirect;
     features.features.shaderStorageImageWriteWithoutFormat = have.features.shaderStorageImageWriteWithoutFormat;
     features.features.shaderStorageImageReadWithoutFormat = have.features.shaderStorageImageReadWithoutFormat;

@@ -49,6 +49,7 @@ struct Materials::Impl {
         std::vector<std::string> buffers;
         std::vector<std::string> attributes;
         std::vector<render::ShaderTexture> storageTextures;
+        std::vector<render::ShaderOutput> outputs;
         std::uint32_t texturesOffset = 0;
         std::uint32_t buffersOffset = 0;
         std::uint32_t storageOffset = 0;

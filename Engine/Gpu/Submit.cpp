@@ -91,7 +91,7 @@ Result<QueueValue> Device::Impl::submitLists(std::vector<std::unique_ptr<Command
             auto it = current.find(use.index);
             VkImageLayout from = it != current.end() ? it->second : t->layout;
             if (from != use.first)
-                imageBarrier(vk, g, t->image, isDepth(t->format), from, use.first, true);
+                imageBarrier(vk, g, t->image, aspectsOf(t->format), from, use.first, true);
             current[use.index] = use.last;
         }
         vk.vkEndCommandBuffer(g);

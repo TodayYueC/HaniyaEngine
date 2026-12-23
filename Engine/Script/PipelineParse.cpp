@@ -105,6 +105,40 @@ Status parsePassBindings(JSContext* ctx, JSValueConst v, RenderPassDesc& p, cons
 
 namespace {
 
+Status parseColor(JSContext* ctx, JSValueConst obj, std::optional<render::Color>& to, const std::string& path) {
+    JSValue cc = JS_GetPropertyStr(ctx, obj, "clearColor");
+    float c[4]{};
+    const bool given = !JS_IsUndefined(cc) && !JS_IsNull(cc), ok = !given || jsReadFloatArray(ctx, cc, c, 4);
+    JS_FreeValue(ctx, cc);
+    if (!ok) return Error{ErrorCode::InvalidValue, path + ".clearColor", "expected [r, g, b, a]"};
+    if (given) to = render::Color{c[0], c[1], c[2], c[3]};
+    return {};
+}
+
+// A target's name, a texture, or either with how it is drawn into.
+Status parseOutput(JSContext* ctx, JSValueConst v, render::PassOutput& out, const std::string& path) {
+    if (JS_IsString(v)) {
+        out.target = jsReadString(ctx, v);
+        return {};
+    }
+    if (JS_IsBigInt(v)) {
+        auto h = unpackHandle<render::TextureTag>(ctx, v, path);
+        if (auto* e = std::get_if<Error>(&h)) return *e;
+        out.texture = std::get<render::TextureHandle>(h);
+        return {};
+    }
+    if (!JS_IsObject(v) || JS_IsArray(v)) return Error{ErrorCode::InvalidValue, path, "expected the name of a target, a TextureHandle, or { target or texture, ... }"};
+    if (auto e = jsOptString(ctx, v, "target", out.target, path + ".target")) return e;
+    if (auto e = jsOptHandle<render::TextureTag>(ctx, v, "texture", out.texture, path + ".texture")) return e;
+    if (auto e = jsOptUint32(ctx, v, "mip", out.mip, path + ".mip")) return e;
+    if (auto e = jsOptUint32(ctx, v, "layer", out.layer, path + ".layer")) return e;
+    if (auto e = parseColor(ctx, v, out.clearColor, path)) return e;
+    std::optional<render::BlendMode> blend;
+    if (auto e = parseBlend(ctx, v, blend, out.blendState, path)) return e;
+    out.blend = blend.value_or(out.blend);
+    return parseChannels(ctx, v, out.channels, path);
+}
+
 Status parsePass(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::string& ppath) {
     if (!JS_IsObject(v) || JS_IsNull(v) || JS_IsArray(v))
         return Error{ErrorCode::InvalidValue, ppath, "expected pass object"};
@@ -135,16 +169,7 @@ Status parsePass(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::s
     }
     if (auto e = jsOptString(ctx, v, "outputTarget", p.outputTarget, ppath + ".outputTarget")) return e;
     if (auto e = jsOptHandle<render::TextureTag>(ctx, v, "outputTexture", p.outputTexture, ppath + ".outputTexture")) return e;
-    {
-        JSValue cc = JS_GetPropertyStr(ctx, v, "clearColor");
-        if (!JS_IsUndefined(cc) && !JS_IsNull(cc)) {
-            float c[4]{};
-            const bool ok = jsReadFloatArray(ctx, cc, c, 4);
-            JS_FreeValue(ctx, cc);
-            if (!ok) return Error{ErrorCode::InvalidValue, ppath + ".clearColor", "expected [r, g, b, a]"};
-            p.clearColor = render::Color{c[0], c[1], c[2], c[3]};
-        } else JS_FreeValue(ctx, cc);
-    }
+    if (auto e = parseColor(ctx, v, p.clearColor, ppath)) return e;
     if (auto e = jsOptBool(ctx, v, "renderScene", p.renderScene, ppath + ".renderScene")) return e;
     if (auto e = jsOptBool(ctx, v, "renderSky", p.renderSky, ppath + ".renderSky")) return e;
     {
@@ -192,11 +217,21 @@ Status parsePass(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::s
             return jsOptUint32(ctx, dr, "indirectStride", p.draw.indirectStride, ppath + ".draw.indirectStride");
         }))
         return e;
-    if (auto e = jsOptName(ctx, v, "blend", p.blend, ppath + ".blend")) return e;
+    std::optional<render::BlendMode> blend;
+    if (auto e = parsePixelState(ctx, v, blend, p.pixels, ppath)) return e;
+    p.blend = blend.value_or(p.blend);
     if (auto e = jsOptName(ctx, v, "cull", p.cull, ppath + ".cull")) return e;
     if (auto e = jsOptBool(ctx, v, "depthTest", p.depthTest, ppath + ".depthTest")) return e;
     if (auto e = jsOptBool(ctx, v, "depthWrite", p.depthWrite, ppath + ".depthWrite")) return e;
     if (auto e = jsOptBool(ctx, v, "attachSceneDepth", p.attachSceneDepth, ppath + ".attachSceneDepth")) return e;
+    if (auto e = jsOptUint32(ctx, v, "outputMip", p.outputMip, ppath + ".outputMip")) return e;
+    if (auto e = jsOptUint32(ctx, v, "outputLayer", p.outputLayer, ppath + ".outputLayer")) return e;
+    if (auto e = jsOptString(ctx, v, "depthTarget", p.depthTarget, ppath + ".depthTarget")) return e;
+    if (auto e = jsOptional(ctx, v, "clearDepth", p.clearDepth, ppath + ".clearDepth", jsOptBool)) return e;
+    if (auto e = parseSubObj(ctx, v, "outputs", ppath + ".outputs", [&](JSValueConst all) {
+            return forEachJsOwnProp(ctx, all, ppath + ".outputs", [&](const std::string& name, JSValueConst o) { return parseOutput(ctx, o, p.outputs[name], ppath + ".outputs." + name); });
+        }))
+        return e;
     return parsePassBindings(ctx, v, p, ppath);
 }
 

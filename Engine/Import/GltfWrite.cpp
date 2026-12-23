@@ -200,8 +200,8 @@ private:
         if (!m.shader.empty()) lose(material.key, "other programs do not run its shader " + m.shader + "; they show its colours, factors and standard textures");
         if (m.distanceField) lose(material.key, "other programs show the distances its texture stores instead of an outline");
         if (m.blend && *m.blend > render::BlendMode::AlphaBlend) lose(material.key, "other programs blend it as plain transparency");
-        if (!m.depthTest || m.depthWrite || m.polygonOffset != render::PolygonOffset{} || m.cull == render::CullMode::Front)
-            lose(material.key, "other programs do not know its depth and culling settings");
+        if (!m.depthTest || m.depthWrite || m.polygonOffset != render::PolygonOffset{} || m.cull == render::CullMode::Front || m.pixels != render::PixelState{})
+            lose(material.key, "other programs do not know its blending, depth, stencil and culling settings");
     }
 
     // Accessors of the vertices for other programs, and everything about them that only the engine reads.

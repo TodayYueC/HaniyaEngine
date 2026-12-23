@@ -112,7 +112,7 @@ std::uint64_t digest(const ModelAsset& a) {
                 h.u64(unsigned(which)).u64(uv.set).f32(uv.offset.x).f32(uv.offset.y).f32(uv.scale.x).f32(uv.scale.y).f32(uv.rotation);
         }
         if (m.blend || !m.depthTest || m.depthWrite || m.cull || m.polygonOffset != render::PolygonOffset{} || m.displacementBounds != base::Vec3{} ||
-            !m.uniforms.empty() || !m.textures.empty())
+            !m.uniforms.empty() || !m.textures.empty() || m.pixels != render::PixelState{})
             h.text("state/1").text(encoded(SurfaceAsset{m, {}}));
         h.u64(mat.textures.size());
         for (const auto& slot : mat.textures) {

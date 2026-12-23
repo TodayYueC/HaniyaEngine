@@ -105,10 +105,8 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
         return Error{ErrorCode::OutOfRange, where, "3D texture '" + desc.label + "' depth out of range"};
     if (volume && (depth || (desc.usage & RenderTarget)))
         return Error{ErrorCode::InvalidValue, "texture.usage", "3D texture '" + desc.label + "' can only be sampled, copied or written as a storage image"};
-    if ((desc.usage & (RenderTarget | DepthTarget)) && desc.layers != 1)
-        return Error{ErrorCode::InvalidValue, "texture.usage", "render target '" + desc.label + "' must have one layer"};
-    if ((desc.usage & (RenderTarget | DepthTarget)) && desc.mips != 1)
-        return Error{ErrorCode::InvalidValue, "texture.usage", "render target '" + desc.label + "' must have one mip level"};
+    if (((desc.usage & DepthTarget) || desc.samples > 1) && (desc.layers != 1 || desc.mips != 1))
+        return Error{ErrorCode::InvalidValue, "texture.usage", "depth or multisampled target '" + desc.label + "' must have one layer and one mip level"};
     if (!std::has_single_bit(desc.samples) || !(d.adapter.sampleCounts & desc.samples))
         return Error{ErrorCode::GpuFeature, "texture.samples", "texture '" + desc.label + "' asks for " + std::to_string(desc.samples) +
                                                                    " samples; " + d.adapter.name + " has " + sampleCountText(d.adapter.sampleCounts)};

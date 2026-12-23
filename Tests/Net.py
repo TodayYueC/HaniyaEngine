@@ -117,6 +117,7 @@ def free_port(kind):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf8")
     server = Servers(("127.0.0.1", 0), Server)
     with tempfile.TemporaryDirectory() as d:  # A certificate that nobody has vouched for.
         openssl = shutil.which("openssl")

@@ -131,7 +131,7 @@ defineSystem({ name: "links", run(ctx) {
   if (host.peers.length === 2 && !full) full = net.join("127.0.0.1:$HOST");
   if (a?.state === "open" && sent < 300) { a.send(JSON.stringify(sent++)); a.send(new Uint32Array([sent]), { reliable: false }); }
   for (const e of host.receive()) {
-    if (e.type === "joined") { say("joined " + e.peer.id + " " + e.peer.address.startsWith("127.0.0.1:")); }
+    if (e.type === "joined") { say("joined " + e.peer.id + " " + /^(127\.0\.0\.1|\[::1\]):\d+$/.test(e.peer.address)); /* localhost may be either */ }
     else if (e.type === "left") { say("left " + e.peer.id + " " + e.reason + " " + e.peer.connected); e.peer.send("nobody"); }
     else if (typeof e.data === "string") {
       if (Number(e.data) !== next++) console.log("OUT OF ORDER " + e.data);

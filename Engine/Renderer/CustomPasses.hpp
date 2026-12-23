@@ -17,8 +17,19 @@ namespace haniya::renderer::detail {
 struct CustomPassState {
     gpu::Device* device = nullptr;
     std::map<std::pair<std::string, std::uint64_t>, gpu::PipelineHandle> computePipes;
-    // Key: (name, generation, format, hasDepth, blend, cull, depthTest, depthWrite, isEffect)
-    using GfxKey = std::tuple<std::string, std::uint64_t, int, bool, int, int, bool, bool, bool>;
+    struct GfxKey {
+        std::string name;
+        bool effect = false;
+        std::uint64_t generation = 0;
+        std::vector<gpu::Format> formats;
+        std::optional<gpu::Format> depth;
+        std::vector<gpu::ColorState> states;
+        render::CullMode cull{};
+        bool depthTest = false, depthWrite = false;
+        gpu::CompareOp compare{};
+        std::optional<gpu::StencilState> stencil;
+        auto operator<=>(const GfxKey&) const = default;
+    };
     std::map<GfxKey, gpu::PipelineHandle> graphicsPipes;
 
     explicit CustomPassState(gpu::Device& d) : device(&d) {}
@@ -26,7 +37,14 @@ struct CustomPassState {
 
     Result<gpu::PipelineHandle> computePipeline(const Materials::Impl& materials, const std::string& name);
     Result<gpu::PipelineHandle> graphicsPipeline(const Materials::Impl& materials, const RenderPassDesc& pass,
-                                                 gpu::Format colorFormat, bool hasDepth, bool& outIsRaw, bool& outIsEffect);
+                                                 std::vector<gpu::Format> formats, std::vector<gpu::ColorState> states,
+                                                 std::optional<gpu::Format> depth);
+    // The entry of a graphics pass and whether it is Raw or a legacy effect.
+    struct Shader {
+        const Materials::Impl::Entry* entry = nullptr;
+        bool raw = false, effect = false;
+    };
+    static Result<Shader> graphicsShader(const Materials::Impl& materials, const std::string& name);
 };
 
 struct PackedPass {
@@ -38,6 +56,7 @@ struct PackedPass {
 // Where the scene is drawn: straight into the images, or into multisampled ones resolved into them.
 struct SceneTargets {
     gpu::TextureHandle colour, depth, colourResolve, depthResolve;
+    std::uint32_t mip = 0, layer = 0;  // of the colour that is kept
 };
 
 struct PipelineRunContext {
@@ -64,7 +83,7 @@ struct PipelineRunContext {
     std::function<Status(gpu::CommandList&, gpu::TextureHandle)> drawShadows;
     // (list, targets, format, encode, opaque, transparent, inlineCanvas, shadowMap)
     std::function<Status(gpu::CommandList&, const SceneTargets&, gpu::Format, bool, bool, bool, bool, std::uint32_t)> drawScene;
-    std::function<Status(gpu::CommandList&, std::size_t, const SceneTargets&, gpu::Format, bool, std::uint32_t)> drawOffscreen;
+    std::function<Status(gpu::CommandList&, std::size_t, const SceneTargets&, gpu::Format, bool, std::uint32_t, bool keepDepth)> drawOffscreen;
     std::function<Status(gpu::CommandList&, gpu::TextureHandle)> drawCanvas;
     std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle)> drawMotion;  // empty when cameras and depth explain all motion
     const std::vector<TemporalView>& temporalViews;
@@ -101,7 +120,7 @@ Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
     GraphTexture depthImage, bool isRaw);
 
 Result<std::map<std::string, GraphTexture>> registerPipelineTargets(
-    PassGraph& graph, const RenderPipelineDesc& pipeline, std::uint32_t width, std::uint32_t height);
+    PassGraph& graph, const RenderPipelineDesc& pipeline, std::uint32_t width, std::uint32_t height, gpu::Format depth);
 
 Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, PipelineRunContext& ctx);
 

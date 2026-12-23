@@ -253,6 +253,15 @@ JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
     if (auto e = parseShaderTextures(ctx, argv[0], "textures", req.textures, "shader.textures")) return throwError(ctx, *e);
     if (auto e = parseStringArray(ctx, argv[0], "buffers", req.buffers, "shader.buffers")) return throwError(ctx, *e);
     if (auto e = parseStringArray(ctx, argv[0], "attributes", req.attributes, "shader.attributes")) return throwError(ctx, *e);
+    if (auto e = parseSubObj(ctx, argv[0], "outputs", "shader.outputs", [&](JSValueConst all) {
+            return forEachJsOwnProp(ctx, all, "shader.outputs", [&](const std::string& name, JSValueConst v) -> Status {
+                const auto type = render::named<render::UniformType>(jsReadString(ctx, v));
+                if (!type) return Error{ErrorCode::InvalidValue, "shader.outputs." + name, "expected a type such as 'vec4' or 'uint'"};
+                req.outputs.push_back({name, *type});
+                return {};
+            });
+        }))
+        return throwError(ctx, *e);
     if (auto e = parseShaderTextures(ctx, argv[0], "storageTextures", req.storageTextures, "shader.storageTextures")) return throwError(ctx, *e);
     if (auto e = inst->host->services.compileShader(req)) return throwError(ctx, *e);
     return JS_UNDEFINED;

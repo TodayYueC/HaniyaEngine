@@ -285,6 +285,7 @@ typedef struct HaniyaGpuOperatorDesc {
     const char* const* buffers;
     const char* const* storage_textures;
     const char* const* hooks;
+    const char* const* outputs; /* What a pass or raw shader writes, each with its type: "albedo:vec4", "id:uint". */
 } HaniyaGpuOperatorDesc;
 
 /* 3. ECS native system. */

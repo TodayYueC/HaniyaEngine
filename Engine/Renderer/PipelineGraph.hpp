@@ -33,7 +33,9 @@ private:
     struct Output {
         GraphTexture texture;
         gpu::Format format{};
-        std::uint32_t width = 0, height = 0;
+        std::uint32_t width = 0, height = 0, mip = 0, layer = 0;
+        gpu::ColorState state;
+        std::optional<render::Color> clear;
     };
     bool isLegacyEffect(const RenderPassDesc& p) const;
     // Named in its textures, or read by its shader through source() and sceneDepth().
@@ -58,6 +60,12 @@ private:
     Result<std::uint32_t> shadowSlot(GraphTexture image) const;
     // An explicit output texture or named target; the current scene colour otherwise.
     Result<Output> outputOf(const RenderPassDesc& p) const;
+    Result<Output> outputOf(const render::PassOutput& o, const std::string& path) const;
+    // What the shader writes, in its order: its declared outputs, or the one colour.
+    Result<std::vector<Output>> outputsOf(const RenderPassDesc& p, const Materials::Impl::Entry& entry) const;
+    // The depth the pass names, checked against the size of what it draws; empty when it names none.
+    Result<GraphTexture> depthOf(const RenderPassDesc& p, const Output& beside) const;
+    std::optional<std::array<float, 4>> clearOf(const Output& out) const;
     Status computeNode(const RenderPassDesc& p, PassNode& node);
     Status sceneViewNode(std::size_t passIndex, PassNode& node);
     Status graphicsNode(const RenderPassDesc& p, PassNode& node);

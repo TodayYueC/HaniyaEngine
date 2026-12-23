@@ -20,6 +20,10 @@ Status validatePasses(const RenderPipelineDesc& pipeline, const std::array<std::
             for (int i = 0; i < 3; ++i)
                 if (p.dispatch[i] == 0 || p.dispatch[i] > limits[i])
                     return Error{ErrorCode::OutOfRange, path + ".dispatch", "dispatch dimensions out of range"};
+        if (p.renderScene && (p.pixels != render::PixelState{} || p.blend != render::BlendMode::Opaque || !p.outputs.empty()))
+            return Error{ErrorCode::InvalidValue, path, "blend, channels, depthCompare, stencil and outputs belong to passes with a shader; in the scene each material has its own"};
+        if (p.attachSceneDepth && !p.depthTarget.empty() && p.depthTarget != "sceneDepth")
+            return Error{ErrorCode::InvalidValue, path + ".depthTarget", "attachSceneDepth already names the depth of the scene"};
     }
     return {};
 }
@@ -30,7 +34,7 @@ Status PipelineGraphBuilder::build() {
     const bool useAtm = opt.atmosphere.has_value();
     finalImage = graph.importTexture(ctx.target, "final");
     depthImage = graph.importTexture(ctx.depth.texture, "sceneDepth");
-    HANIYA_TRY(targets, registerPipelineTargets(graph, opt.pipeline, width, height));
+    HANIYA_TRY(targets, registerPipelineTargets(graph, opt.pipeline, width, height, ctx.depth.format));
     namedTargets = std::move(targets);
     if (auto e = validatePasses(opt.pipeline, impl.device->dispatchLimits())) return e;
 
@@ -140,7 +144,7 @@ Status PipelineGraphBuilder::addScene(bool needIntermediate, bool split, bool ca
             node.textures.push_back({msDepth, GraphAccess::DepthWrite});
         } else {
             msColour = multisampled(node, "sceneSamples", currentColorFmt, gpu::RenderTarget, width, height);
-            msDepth = multisampled(node, "depthSamples", gpu::Format::D32Float, gpu::DepthTarget, width, height);
+            msDepth = multisampled(node, "depthSamples", ctx.depth.format, gpu::DepthTarget, width, height);
         }
         readSceneInputs(node, {});
         node.after = barrierAfter;

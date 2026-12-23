@@ -79,11 +79,14 @@ void emitGpuDts(std::ostream& out, const std::vector<ShaderCompileRequest>& oper
             out << " };";
         };
         out << "    readonly " << tsPropName(s.name) << ": ShaderDesc & { readonly name: \"" << s.name << "\"; readonly mode: \"" << render::nameOf(s.mode) << "\";";
-        if (!s.uniforms.empty()) {
-            out << " readonly uniforms: {";
-            for (const auto& u : s.uniforms) out << " readonly " << tsPropName(u.name) << ": \"" << render::nameOf(u.type) << "\";";
+        const auto typed = [&](const char* field, const auto& list) {
+            if (list.empty()) return;
+            out << " readonly " << field << ": {";
+            for (const auto& t : list) out << " readonly " << tsPropName(t.name) << ": \"" << render::nameOf(t.type) << "\";";
             out << " };";
-        }
+        };
+        typed("uniforms", s.uniforms);
+        typed("outputs", s.outputs);
         names("hooks", shaderHookNames(s.hooks));
         textures("textures", s.textures);
         names("buffers", s.buffers);

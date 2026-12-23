@@ -176,6 +176,16 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export interface BufferDesc { name?: string; size?: number; data?: ArrayBufferView; usage: readonly BufferUsageFlag[]; }\n";
     out << "  export type BlendMode = " << render::nameUnion<render::BlendMode>() << ";\n";
     out << "  export type CullMode = " << render::nameUnion<render::CullMode>() << ";\n";
+    out << "  export type BlendFactor = " << render::nameUnion<render::BlendFactor>() << ";\n";
+    out << "  export type BlendOp = " << render::nameUnion<render::BlendOp>() << ";\n";
+    out << "  /** source * src (op) target * dst; op is \"add\" by default, \"min\" and \"max\" leave the factors out. */\n";
+    out << "  export interface BlendPart { src: BlendFactor; dst: BlendFactor; op?: BlendOp; }\n";
+    out << "  /** alpha is like color by default. */\n";
+    out << "  export type BlendInput = BlendMode | { color: BlendPart; alpha?: BlendPart; };\n";
+    out << "  export type CompareName = " << render::nameUnion<render::CompareOp>() << ";\n";
+    out << "  export type StencilOp = " << render::nameUnion<render::StencilOp>() << ";\n";
+    out << "  /** A number from 0 to 255 at each pixel, 0 at the start of a frame. Draws where (reference & readMask) compare (stored & readMask) and then changes it: fail where that is not so, depthFail behind something, pass where it draws. */\n";
+    out << "  export interface StencilDesc { compare?: CompareName; reference?: number; readMask?: number; writeMask?: number; fail?: StencilOp; depthFail?: StencilOp; pass?: StencilOp; }\n";
     out << "  export interface PolygonOffsetDesc { factor?: number; units?: number; }\n";
     out << "  export type UniformTypeName = " << render::nameUnion<render::UniformType>() << ";\n";
     out << "  export type UniformValueInput = number | boolean | readonly number[]\n";
@@ -195,8 +205,9 @@ std::string buildModuleDts(const content::Registry& registry,
    */
 )";
     out << "  /** [\"ramp\"], or { sky: \"cube\", noise: \"3d\", ids: \"uint2d\" } where a texture is not an ordinary one. Then sample_sky takes a direction, sample_noise a float3, load_ids gives uint4. */\n";
+    out << "  export type ShaderOutputType = \"float\" | \"vec2\" | \"vec4\" | \"int\" | \"ivec2\" | \"ivec4\" | \"uint\" | \"uvec2\" | \"uvec4\";\n";
     out << "  export type ShaderTextures = readonly string[] | Record<string, TextureKind>;\n";
-    out << "  export interface ShaderDesc { name: string; code: string; params?: readonly string[]; mode?: ShaderModeName; hooks?: readonly ShaderHookName[]; uniforms?: Record<string, UniformTypeName>; textures?: ShaderTextures; buffers?: readonly string[]; attributes?: readonly string[]; storageTextures?: ShaderTextures; }\n";
+    out << "  export interface ShaderDesc { name: string; code: string; params?: readonly string[]; mode?: ShaderModeName; hooks?: readonly ShaderHookName[]; uniforms?: Record<string, UniformTypeName>; textures?: ShaderTextures; buffers?: readonly string[]; attributes?: readonly string[]; storageTextures?: ShaderTextures; outputs?: Record<string, ShaderOutputType>; }\n";
     out << R"(  /** Where a material texture reads: uv = offset + rotation(scale * uv). uv picks the mesh's uvs (0) or uvs1 (1); rotation is in radians. */
   export interface MaterialTextureDesc { texture: TextureHandle; uv?: 0 | 1; offset?: [number, number]; scale?: [number, number]; rotation?: number; }
   export type MaterialTextureInput = TextureHandle | MaterialTextureDesc | null;
@@ -221,7 +232,12 @@ std::string buildModuleDts(const content::Registry& registry,
     /** Pixels, for meshes made of points. */
     pointSize?: number;
     unlit?: boolean; doubleSided?: boolean; alpha?: "opaque" | "mask" | "blend"; cutoff?: number;
-    blend?: BlendMode; depthTest?: boolean; depthWrite?: boolean; cull?: CullMode; polygonOffset?: PolygonOffsetDesc;
+    blend?: BlendInput; depthTest?: boolean; depthWrite?: boolean; cull?: CullMode; polygonOffset?: PolygonOffsetDesc;
+    /** Channels that are written, "rgba" by default; "" draws nothing but depth and stencil. */
+    channels?: string;
+    /** "lessEqual" by default; "greater" shows only what is hidden. */
+    depthCompare?: CompareName;
+    stencil?: StencilDesc;
     displacementBounds?: [number, number, number]; params?: [number, number, number, number];
     shader?: string; uniforms?: Record<string, UniformValueInput>; textures?: Record<string, TextureBindingInput>; buffers?: Record<string, BufferHandle>;
   }
@@ -387,10 +403,11 @@ std::string buildDescribeJson(const Host::Impl& impl, const Host::Compiled& comp
     };
     doc["gpuOperators"] = Json::array();
     for (const auto& s : impl.services.gpuOperators) {
-        Json uniforms = Json::object();
+        Json uniforms = Json::object(), outputs = Json::object();
         for (const auto& u : s.uniforms) uniforms[u.name] = render::nameOf(u.type);
+        for (const auto& o : s.outputs) outputs[o.name] = render::nameOf(o.type);
         doc["gpuOperators"].push_back({{"name", s.name}, {"mode", render::nameOf(s.mode)}, {"uniforms", std::move(uniforms)},
-                                       {"textures", kinds(s.textures)}, {"buffers", s.buffers}, {"storageTextures", kinds(s.storageTextures)}});
+                                       {"textures", kinds(s.textures)}, {"buffers", s.buffers}, {"storageTextures", kinds(s.storageTextures)}, {"outputs", std::move(outputs)}});
     }
     return doc.dump();
 }

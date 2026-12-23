@@ -275,10 +275,11 @@ static bool canHaveMipmaps(PixelFormat format) noexcept {
 }
 
 bool makesMipmaps(const TextureData& t) noexcept {
-    return t.mipmaps.value_or(t.format == PixelFormat::RGBA8 && t.dimension == TextureDimension::Tex2D) && canHaveMipmaps(t.format) &&
-           t.filter == Filter::Linear && !t.append.previous && !t.pixels.empty() &&
-           !hasUsage(t.usage, TextureUsage::Storage) && !hasUsage(t.usage, TextureUsage::RenderTarget);
+    const bool usual = t.format == PixelFormat::RGBA8 && t.dimension == TextureDimension::Tex2D && !writtenByGpu(t);
+    return t.mipmaps.value_or(usual) && canHaveMipmaps(t.format) && t.filter == Filter::Linear && !t.append.previous && !t.pixels.empty();
 }
+
+bool hasLevels(const TextureData& t) noexcept { return makesMipmaps(t) || (t.mipmaps.value_or(false) && t.pixels.empty() && writtenByGpu(t)); }
 
 std::size_t mipBytes(std::uint32_t width, std::uint32_t height) {
     std::size_t total = 0;
@@ -333,7 +334,7 @@ Status validate(const TextureData& t) {
     if (t.wrap > Wrap::Mirror || (t.wrapV && *t.wrapV > Wrap::Mirror)) return invalid("texture.wrap", "unknown texture wrap");
     if (t.srgb && !supportsSrgb(t))
         return invalid("texture.srgb", "sRGB is only supported for RGBA8 (without Storage) and 2D sampled R8 textures with pixel data");
-    if (t.mipmaps.value_or(false) && !canHaveMipmaps(t.format))
+    if (t.mipmaps.value_or(false) && !canHaveMipmaps(t.format) && !hasLevels(t))
         return invalid("texture.mipmaps", "are not made for integer, packed and depth formats");
     if (!t.mipPixels.empty() && (t.format != PixelFormat::RGBA8 || t.dimension != TextureDimension::Tex2D ||
                                  t.filter != Filter::Linear || t.pixels.empty() ||
@@ -376,6 +377,7 @@ Status validate(const MaterialData& m) {
         return invalid("material.displacement_bounds", "must be finite and non-negative");
     if (m.blend && static_cast<std::uint8_t>(*m.blend) > static_cast<std::uint8_t>(BlendMode::Premultiplied))
         return invalid("material.blend", "unknown blend mode");
+    if (m.pixels.channels > allChannels) return invalid("material.channels", "a channel is red, green, blue or alpha");
     if (m.cull && static_cast<std::uint8_t>(*m.cull) > static_cast<std::uint8_t>(CullMode::None))
         return invalid("material.cull", "unknown cull mode");
     for (const auto& [k, v] : m.uniforms) {
