@@ -3,7 +3,7 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A`、`M3-B` 完成，第 14 轮审查的三个问题已修复，等待第 15 轮审查
+## 当前状态：`M3-A`、`M3-B` 完成，正在做 `M3-K`
 
 - **`M3-B`**：静态生成器剥离、发行输出 `haniya build --out`、来源查询 `haniya trace`、统一工程文件与场景加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Runtime.md](Contracts/Runtime.md)。
 - **`M3-A`**：构建图、磁盘缓存与 `haniya build`，契约见 [Cook.md](Contracts/Cook.md)。
@@ -43,6 +43,21 @@
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
 - **常用构建目录**：`build-c4`、`build-vk`，保持 31 个，不要新增；Windows 上不要同时跑两个 MSBuild `--parallel`；测试运行期间不要改 CMake 文件。
 
+## 连续开发指令（维护者，2026-12-23）
+
+维护者要求连续完成 `M3`–`M6` 全部任务和终审游戏 `M6-F`，中途不等待审查、不询问。文档中“等待审查”“由维护者确认”的停点一律取消，按北极星、[D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 7 节与 11 条红线自行决定，理由写进文档。顺序：
+
+- `M3-K→L→M→N→O→H→C→D→G→E→F`
+- `M4-A→J→B→C→E→I→M→K→N→L→O→D→G→H→F`
+- `M5-A→B→C→D→F→E`
+- `M6-A→B→C→D→F→E`
+
+只在 `M3-F`、`M4-F`、`M5-E`、`M6-E` 做全量验证、写阶段报告并要求 CI 通过。换三种思路仍解决不了的，记入下面的阻塞清单，先做别的，每个阶段结束前回来再试。
+
+**阻塞清单**：无。
+
+**待维护者处理**：无。
+
 ## 下一位 Agent 的第一条具体动作
 
-`M3-B` 与第 14 轮审查修复已完成，等待第 15 轮审查；在此之前不开始后续任务。审查通过后从 `M3-K` 开始，不先做 `M3-C`、`M3-D`、`M3-G`、`M3-H`。
+第 14 轮审查的三个问题已在 `2357901` 修复，2026-12-23 用 `StylizedBay` 实测确认：目录结尾带斜杠、文件被占用、脚本出错时旧发行版逐字节不变，中文 Windows 上的系统错误正常显示。接着做 `M3-K`。
