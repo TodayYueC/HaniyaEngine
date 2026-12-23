@@ -25,7 +25,8 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   Installations for other systems than Windows include `licenses/mbedtls.txt`.
 * [ENet 2.7.3](https://github.com/zpl-c/enet/tree/v2.7.3), the zpl-c fork with IPv6:
   MIT, Lee Salzman, Vladyslav Hrytsenko and Dominik Madarasz. One header, for reliable and
-  unreliable messages over UDP. Pinned by SHA-256 in `cmake/Net.cmake`.
+  unreliable messages over UDP. Pinned by SHA-256 in `cmake/Net.cmake`, which changes one condition: packets
+  with `ENET_PACKET_FLAG_UNTHROTTLED` are not thrown away when the network gets slower.
   Tools, Editor, Player and Game installations include `licenses/enet.txt`.
 * [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0):
   MIT, Niels Lohmann and contributors. Scene and command serialization.

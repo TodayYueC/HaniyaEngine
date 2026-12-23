@@ -1,7 +1,8 @@
 """A UDP relay that behaves like a bad connection: every packet comes later, some never come, some overtake others.
-As a program: python Tests/BadNetwork.py <port to listen on> <port of the host> [--delay 0.05] [--jitter 0.01] [--loss 0.02]"""
+As a program: python Tests/BadNetwork.py <port to listen on> <port of the host> [--delay 0.05] [--jitter 0.01] [--loss 0.02] [--swell 0]"""
 import argparse
 import heapq
+import math
 import random
 import select
 import socket
@@ -9,10 +10,11 @@ import time
 
 
 class BadNetwork:
-    """delay is in seconds for one way; loss is the share of packets that vanish, each way."""
+    """delay is in seconds for one way; loss is the share of packets that vanish, each way. swell is further delay that
+    comes and goes every three seconds, as when others use the same line."""
 
-    def __init__(self, target, port=0, delay=0.05, jitter=0.01, loss=0.02, seed=1):
-        self.target, self.delay, self.jitter, self.loss = target, delay, jitter, loss
+    def __init__(self, target, port=0, delay=0.05, jitter=0.01, loss=0.02, swell=0.0, seed=1):
+        self.target, self.delay, self.jitter, self.loss, self.swell = target, delay, jitter, loss, swell
         self.random = random.Random(seed)
         self.front = self.open(port)
         self.port = self.front.getsockname()[1]
@@ -34,7 +36,8 @@ class BadNetwork:
             return
         self.passed += 1
         self.count += 1
-        due = time.perf_counter() + self.delay + self.random.uniform(-self.jitter, self.jitter)
+        now = time.perf_counter()
+        due = now + self.delay + self.swell * (0.5 - 0.5 * math.cos(now * 2 * math.pi / 3)) + self.random.uniform(-self.jitter, self.jitter)
         heapq.heappush(self.waiting, (due, self.count, sock, to, data))
 
     def run(self):
@@ -65,5 +68,6 @@ if __name__ == "__main__":
     p.add_argument("--delay", type=float, default=0.05)
     p.add_argument("--jitter", type=float, default=0.01)
     p.add_argument("--loss", type=float, default=0.02)
+    p.add_argument("--swell", type=float, default=0)
     a = p.parse_args()
-    BadNetwork(a.host, a.listen, a.delay, a.jitter, a.loss).run()
+    BadNetwork(a.host, a.listen, a.delay, a.jitter, a.loss, a.swell).run()

@@ -130,7 +130,7 @@ def main():
         pretending = Servers(("127.0.0.1", 0), Server)
         pretending.socket = secure.wrap_socket(pretending.socket, server_side=True)
         host = free_port(socket.SOCK_DGRAM)
-        bad = BadNetwork(host, delay=0.05, jitter=0.02, loss=0.05)
+        bad = BadNetwork(host, delay=0.05, jitter=0.02, loss=0.05, swell=0.06)
         for each in (server.serve_forever, pretending.serve_forever, bad.run):
             threading.Thread(target=each, daemon=True).start()
         ports = [server.server_address[1], free_port(socket.SOCK_STREAM), host, bad.port, pretending.server_address[1]]
