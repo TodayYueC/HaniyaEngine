@@ -5,6 +5,8 @@
 #include "V2Command.hpp"
 #include "V2Host.hpp"
 #include <haniya/base/Paths.hpp>
+#include <haniya/render/Names.hpp>
+#include <haniya/renderer/ShaderReference.hpp>
 #include <fstream>
 #include <random>
 
@@ -13,19 +15,43 @@ namespace {
 using Json = nlohmann::json;
 namespace fs = std::filesystem;
 
+Json guideFile(std::string_view wanted) {
+    for (const auto& [name, code, size] : guideFiles)
+        if (name == wanted) return Json::parse(code, code + size);
+    throw std::logic_error("the guide is missing");
+}
 const Json& guide() {
-    static const Json all = [] {
-        for (const auto& [name, code, size] : guideFiles)
-            if (std::string_view(name) == "Guide.json") return Json::parse(code, code + size);
-        throw std::logic_error("the guide is missing");
-    }();
+    static const Json all = guideFile("Guide.json");
     return all;
+}
+
+template<class E> std::vector<std::string> known() {
+    std::vector<std::string> out;
+    for (const auto& [name, value] : render::names<E>()) out.emplace_back(name);
+    return out;
+}
+
+// What to write comes from the guide; what the engine offers from the code that shaders are compiled with.
+Json shaders() {
+    auto out = guideFile("Shaders.json");
+    out["kinds"] = {{"hooks", known<render::ShaderHook>()}, {"uniforms and outputs", known<render::UniformType>()}, {"textures", known<render::TextureKind>()}};
+    const auto reference = renderer::shaderReference();
+    const auto list = [](const renderer::ShaderReference::Declarations& declarations) {
+        auto texts = Json::array();
+        for (const auto& [name, text] : declarations) texts.push_back(text);
+        return texts;
+    };
+    out["types"] = list(reference.types);
+    out["functions"] = {{"hooks and raw", list(reference.materials)}, {"raw", list(reference.raw)}, {"output hook", list(reference.output)}, {"pass and compute", list(reference.passes)},
+                        {"pass and compute with #include \"haniya/scene.slang\"", list(reference.scene)}};
+    return out;
 }
 
 Json describe(int argc, char** argv) {
     if (argc > 3) throw std::invalid_argument(usageOf("describe"));
     const auto& commands = guide().at("commands");
     if (argc == 3) {
+        if (argv[2] == std::string_view("shaders")) return shaders();
         if (const auto it = commands.find(argv[2]); it != commands.end()) return *it;
         throw std::invalid_argument("there is no command " + std::string(argv[2]) + "; " + commandNames());
     }

@@ -4,6 +4,12 @@
 
 ## 重构起点与本地验证
 
+- **`M3-H` 开放渲染能力（2026-12-24，[Renderer.md](Contracts/Renderer.md)、[Extensions.md](Contracts/Extensions.md)、[Outside.md](Contracts/Outside.md)）**。环境光钩子、更多像素格式与 3D 纹理、多渲染目标、模板与混合、`output` 钩子与延迟着色、天空与雾的输入、自定义投影、灯光图层、粗线、运动向量、Pass 的多重采样、射线与拾取、GPU 读回、扩展的原生 Vulkan 出口、`haniya describe shaders`。
+  - **样例**：`InkCartoon`（纯色卡通）、`LanternHall`（延迟着色）、`NoiseVolume`（3D 噪声体积）、`MirrorPond`（倒影）、`WindyMeadow`（射线与读回）、`HardwareRays`（扩展用引擎网格建立加速结构并追踪光线）。
+  - **不支持光线追踪的显卡**：扩展没有备用办法时，启动即报错并写出缺少的每个扩展与功能；有备用办法时照常运行。扩展没有声明时，设备与缓冲用途不变，`StylizedBay` 等三张画面逐字节相同。
+  - **测试**：相关的 34 项在开启校验层的 RTX 4070 SUPER 上通过；`NativeExtension` 另在 UHD 770 上通过。
+  - **未测**：Linux 真实显卡、RTX 以外的光线追踪显卡、关闭这些能力时的帧时间对照（留到 `M3-F`）。
+
 - **`M3-O` 玩家文件、网络、世界状态、后台任务与声音（2026-12-24，[Outside.md](Contracts/Outside.md)）**。
   - **网络**：`Samples/Basics/Together` 以三个进程运行（`haniya serve` 与两名玩家），线路单程延迟 50 毫秒、丢包 5%；一名玩家断线 6.5 秒后回来，得分保留，三方结果相同，录制回放一致。单项测试中 300 条可靠消息双向按序到齐。HTTPS 在 Windows 上取得真实网站，在 Linux 上用自签名证书验证“不受信任则拒绝、受信任则连上”。
   - **服务端**：`haniya serve` 空转时约占一个核心的 1%，内存 152 MB。

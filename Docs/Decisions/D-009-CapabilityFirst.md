@@ -57,7 +57,7 @@
 | 自写顶点变换（`Raw` 着色器）、由 Compute 写入的缓冲所驱动的顶点、每步重写的网格在 TAA 下的运动 | 已完成：重写的网格自动处理，钩子用 `ctx.past`，`Raw` 写 `motion` 函数（[Renderer.md](../Contracts/Renderer.md)） | `M3-H` ✅ |
 | `sky` 与 `fog` 着色器自己的参数、纹理与缓冲 | 已完成 | `M3-H` ✅ |
 | 自定义 Pass 参与 MSAA | 已完成：`multisample: true`。`afterPost` 的 Pass 在 TAA 之后，读到的深度带抖动，描边应放在 `beforePost` | `M3-H` ✅ |
-| 同一工程的着色器之间共用代码（公共 `.slang` 模块） | `M2-F` 发现。`M3-A` 起可以 `#include "lib/x.slang"`，改动包含文件会重编用到它的着色器；引擎函数的编辑器提示与正式的模块约定未做 | `M3-H` |
+| 同一工程的着色器之间共用代码（公共 `.slang` 模块） | 已完成：放在 `Shaders` 的子目录，用 `#include "lib/x.slang"`；改动会重编用到它的着色器 | `M3-H` ✅ |
 | TS 查询显卡名称、显存与最近的帧时间，据此选择默认画质 | `M2-F` 发现：只有命令行可查，脚本不知道 | `M4-H` |
 | 矩形面光源 | 无 | `M4-H` |
 | 3D 空间音频 | 只有左右声像 | `M4-E` |

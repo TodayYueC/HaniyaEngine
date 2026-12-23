@@ -51,6 +51,16 @@ def main():
     assert found and all("capsule" in each for each in found) and sum(map(len, found)) < 4000
     assert "no declaration" in call("dts", "--find", "nothing like this", good=False)["error"]
 
+    # Shaders: what the guide says about files is what the program reads, and every hook there is has its place.
+    shaders = call("describe", "shaders")
+    code = (ROOT / "Apps/V2Shaders.hpp").read_text(encoding="utf8")
+    assert set(shaders["beside"]) | {"params"} == set(re.findall(r'meta.contains\("(\w+)"\)', code))
+    assert set(shaders["hooks"]) == set(shaders["kinds"]["hooks"]), shaders["kinds"]
+    named = "\n".join(shaders["types"])
+    assert "struct Surface {" in named and "uint layers;" in named and "// towards the camera" in named and "_haniya" not in named
+    assert any("float3 worldPosition(float2 uv, float depth);" in f for f in shaders["functions"]['pass and compute with #include "haniya/scene.slang"'])
+    assert len(json.dumps(shaders)) < 30000
+
     with tempfile.TemporaryDirectory(prefix="haniya guide 向导 ") as d:
         root = Path(d)
         game = root / "Mein Spiel \"1\"" if sys.platform != "win32" else root / "我的 Game"
@@ -73,7 +83,18 @@ def main():
         (game / "Shaders/water.slang").write_text("void surface(inout Surface s, SurfaceContext ctx) { s.albedo = float4(0, 0, 1, 1); }\n", encoding="utf8")
         said = call("v2", *flags, game, request_of(root, {"ops": [{"op": "step"}]}), good=False)
         assert "Shaders/water.slang:1:" in said["error"] and "no water.shader.json" in said["error"], said
+        (game / "Shaders/water.shader.json").write_text('{"mode": "hooks", "hooks": ["surface"], "uniform": {}}', encoding="utf8")
+        said = call("v2", *flags, game, request_of(root, {"ops": [{"op": "step"}]}), good=False)
+        assert "Shaders/water.shader.json" in said["error"] and 'unknown field "uniform"' in said["error"], said
         (game / "Shaders/water.shader.json").write_text('{"mode": "hooks", "hooks": ["surface"]}', encoding="utf8")
+        # Every example of the guide compiles, one with code from a shared file.
+        (game / "Shaders/lib").mkdir()
+        (game / "Shaders/lib/shared.slang").write_text("#pragma once\nfloat half(float v) { return v * 0.5; }\n", encoding="utf8")
+        examples = {**shaders["hooks"], **{kind: shaders[kind] for kind in ("pass", "compute", "raw")}}
+        for name, about in examples.items():
+            extra = '#include "lib/shared.slang"\n' if name == "surface" else ""
+            (game / f"Shaders/guide_{name}.slang").write_text(extra + about["example"], encoding="utf8")
+            (game / f"Shaders/guide_{name}.shader.json").write_text(json.dumps(about["beside"]), encoding="utf8")
         first = ["recordStart"]
         last = ["recordFinish", "replay"]  # The pictures come from settings that are tried in between.
         names = first + [n for n in v2["operations"] if n not in first + last] + last

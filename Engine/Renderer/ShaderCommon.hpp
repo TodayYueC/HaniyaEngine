@@ -12,8 +12,8 @@ struct EnvContext {
     float3 eye;
     float2 viewport;
     float3 ambient;
-    float3 sunDir;
-    float3 sunColor;
+    float3 sunDir;    // towards the first directional light; up without one
+    float3 sunColor;  // times its intensity; black without one
 };
 
 EnvContext makeEnvContext() {
@@ -39,6 +39,7 @@ EnvContext makeEnvContext() {
 
 // Shared by Legacy, Hooks, and Raw before user code (after shaderLayout).
 constexpr const char* vertexPullHelpers = R"(
+// From the world to clip space, for SV_Position.
 float4 project(float3 world) {
     float4 w = float4(world, 1.0);
     return float4(dot(pc.viewRow0, w), dot(pc.viewRow1, w), dot(pc.viewRow2, w), dot(pc.viewRow3, w));
@@ -47,9 +48,10 @@ float4 project(float3 world) {
 // For SV_PointSize; only meshes made of points use it.
 float _haniyaPointSize() { return max(float(pc.encode >> 8), 16.0) / 16.0; }
 
-// The indirect draw's first instance points into the visible list, so the Vulkan instance index
-// (which includes it) addresses the slot directly.
+// What the world says of an instance; `instance` is SV_VulkanInstanceID.
 InstanceData instanceAt(uint instance) {
+    // The indirect draw's first instance points into the visible list, so the Vulkan instance index
+    // (which includes it) addresses the slot directly.
     uint slot = buffers[pc.visible].Load(instance * 16);
     InstanceData t = buffers[pc.instances].Load<InstanceData>(slot * 176);
     _haniyaPastInstance(slot, t);
@@ -107,6 +109,7 @@ VertexData _haniyaVertexAt(uint vertex, uint instance) {
     return v;
 }
 
+// A vertex of the mesh that is drawn; `vertex` is SV_VertexID.
 VertexData vertexAt(uint vertex, uint instance) {
     VertexData v = _haniyaVertexAt(vertex, instance);
     _haniyaPastVertex(vertex, v.position);

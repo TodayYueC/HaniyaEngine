@@ -101,5 +101,5 @@ haniya preview MyGame
 - **单步超过几毫秒的计算放进 `defineTask`**，如生成地形、寻路，否则画面会停顿。
 - **3D 游戏中的文字与界面**用第二台相机：`lens: { orthographic: true, height: 720, layers: 2, order: 1 }`，放在 `z = 10`；界面物体加 `Canvas` 组件，图层设为 2，主相机的 `layers` 设为 1。例子见 `Samples/Basics/SavedGame`。
 - **不要改写内置函数**（如 `Math.sin`、数组的迭代器），否则发行版的脚本退回解释执行。改写 `Math.random` 没有影响。
-- **改画风先用着色器钩子**（`vertex`、`surface`、`light`、`sky`、`fog`、`effect`），阴影、实例化、剔除与拾取自动保留；不够用时再写完整着色器、自定义 Pass 或 Compute。
+- **改画风先用着色器钩子**（`vertex`、`surface`、`light`、`sky`、`fog`、`effect`），阴影、实例化、剔除与拾取自动保留；不够用时再写完整着色器、自定义 Pass 或 Compute。写法、例子与可用的全部类型和函数见 `haniya describe shaders`。
 - **热重载失败时旧版本继续运行**，报错给出 TypeScript 的文件与行列。

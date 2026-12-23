@@ -77,6 +77,17 @@ inline void applyShaderMeta(const nlohmann::json& meta, renderer::ShaderSource& 
     if (meta.contains("storageTextures")) src.storageTextures = shaderTextures(meta.at("storageTextures"), "shader.storageTextures");
 }
 
+// A name nobody reads would look as if it had been understood.
+inline void applyShaderFile(const std::string& text, renderer::ShaderSource& src) {
+    const auto meta = nlohmann::json::parse(text);
+    if (!meta.is_object()) throw std::invalid_argument("expected an object such as {\"mode\": \"pass\"}");
+    constexpr std::string_view known[]{"mode", "hooks", "params", "uniforms", "textures", "buffers", "attributes", "outputs", "storageTextures"};
+    for (const auto& [name, value] : meta.items())
+        if (std::ranges::find(known, name) == std::end(known))
+            throw std::invalid_argument("unknown field \"" + name + "\"; there are mode, hooks, uniforms, textures, buffers, attributes, outputs and storageTextures, see haniya describe shaders");
+    applyShaderMeta(meta, src);
+}
+
 inline renderer::ShaderSource jsonToShaderSource(const nlohmann::json& op, const std::filesystem::path& root) {
     renderer::ShaderSource src;
     src.name = op.at("name").get<std::string>();
@@ -94,7 +105,7 @@ inline renderer::ShaderSource jsonToShaderSource(const nlohmann::json& op, const
         const auto beside = std::filesystem::path(full).replace_extension(".shader.json");
         std::error_code ec;
         if (std::filesystem::is_regular_file(beside, ec) && !op.contains("mode") && !op.contains("hooks"))
-            applyShaderMeta(nlohmann::json::parse(readFileText(beside)), src);
+            applyShaderFile(readFileText(beside), src);
     } else {
         throw std::invalid_argument("shader op requires 'code' or 'path'");
     }
@@ -142,7 +153,7 @@ inline base::Result<renderer::ShaderSource> projectShader(const std::string& fil
         return *error;
     }
     try {
-        applyShaderMeta(nlohmann::json::parse(std::get<std::string>(meta)), src);
+        applyShaderFile(std::get<std::string>(meta), src);
     } catch (const std::exception& e) {
         return base::Error{base::ErrorCode::InvalidValue, sidecar, e.what()};
     }
@@ -170,7 +181,8 @@ inline world::Status compileProjectShader(const runtime::ProjectManifest& manife
     if (!error) return {};
     std::error_code ec;
     if (const auto beside = std::filesystem::path(path).replace_extension(".shader.json"); !std::filesystem::exists(beside, ec))
-        error->message += "\nThere is no " + base::pathText(beside.filename()) + " beside it, which says what kind of shader this is, such as {\"mode\": \"hooks\", \"hooks\": [\"surface\"]}";
+        error->message += "\nThere is no " + base::pathText(beside.filename()) + " beside it, which says what kind of shader this is, such as {\"mode\": \"hooks\", \"hooks\": [\"surface\"]}. "
+                          "Code that other shaders include belongs in a folder below, such as Shaders/lib";
     return placed(std::move(*error), file);
 }
 

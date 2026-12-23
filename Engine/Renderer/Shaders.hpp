@@ -59,7 +59,7 @@ struct Constants {
 };
 [[vk::push_constant]] ConstantBuffer<Constants> pc;
 
-struct VertexData { float3 position; float3 normal; float2 uv; float4 color; float2 uv1; };
+struct VertexData { float3 position; float3 normal; float2 uv; float4 color; float2 uv1; };  // in the space of the mesh
 struct _HaniyaPackedVertex { float3 position; float3 normal; float2 uv; float4 color; };  // 48 bytes in the mesh buffer
 struct InstanceData {
     float4 row0, row1, row2;       // world transform rows
@@ -115,6 +115,7 @@ EnvGpu _haniyaLoadEnv() {
     return buffers[pc.frame].Load<EnvGpu>(envOffset);
 }
 
+// The distance along the line of sight that a depth of the main camera's picture stands for.
 float linearizeDepth(float d) {
     EnvGpu e = _haniyaLoadEnv();
     float n = e.fogSunDir.w;

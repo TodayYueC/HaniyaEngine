@@ -66,7 +66,7 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp Apps/V2Host.cpp Apps/V2HostOps.cpp Apps/V2Hear.cpp Apps/V2Profile.cpp
     Apps/V2Test.cpp Apps/V2Build.cpp Apps/V2Edit.cpp Apps/V2Guide.cpp Apps/DebugLines.cpp Apps/GpuReads.cpp)
   set(guide "${PROJECT_SOURCE_DIR}/Apps/Guide")
-  haniya_embed("${PROJECT_BINARY_DIR}/generated/tool/Guide.inc" guideFiles Guide.json "${guide}/Guide.json"
+  haniya_embed("${PROJECT_BINARY_DIR}/generated/tool/Guide.inc" guideFiles Guide.json "${guide}/Guide.json" Shaders.json "${guide}/Shaders.json"
     Starter/project.haniya "${guide}/Starter/project.haniya" Starter/package.json "${guide}/Starter/package.json" Starter/gitignore "${guide}/Starter/gitignore"
     Starter/src/main.ts "${guide}/Starter/src/main.ts" Starter/src/main.test.ts "${guide}/Starter/src/main.test.ts")
   haniya_source_digest("${PROJECT_BINARY_DIR}/generated/tool/RendererDigest.inc" rendererDigest "${PROJECT_SOURCE_DIR}/Engine/Gpu/*"

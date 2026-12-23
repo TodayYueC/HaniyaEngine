@@ -225,6 +225,7 @@ float3 _haniyaDirect(Surface s, _HaniyaBrdf b, FrameHeader header, float3 sum) {
     return sum;
 }
 
+// All light of the scene on the surface: every lamp with its shadow, and the surroundings. Without what the surface emits.
 float3 standardLighting(Surface s) {
     FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
     _HaniyaBrdf b = _haniyaBrdf(s);

@@ -5,6 +5,7 @@
 namespace haniya::renderer::detail {
 
 constexpr const char* hookPrelude = R"(
+// In the space of the mesh; the instance places it in the world afterwards.
 struct VertexInput {
     float3 position;
     float3 normal;
@@ -15,14 +16,14 @@ struct VertexInput {
     float2 uv1;
 };
 struct DrawContext {
-    float time;
+    float time;       // seconds of the simulation
     uint tick;
-    uint material;
+    uint material;    // for the functions of the inputs that take one; a hook does not need it
     uint instance;
-    float4x4 model;
-    float3 eye;
-    float2 viewport;
-    float4 instanceParams;
+    float4x4 model;   // from the mesh to the world: mul(ctx.model, float4(v.position, 1))
+    float3 eye;       // of the camera, in the world
+    float2 viewport;  // pixels
+    float4 instanceParams;  // MeshInstance.params
     bool past;  // the hook runs once more for where things were in the previous frame
 };
 struct SurfaceContext {
@@ -32,10 +33,10 @@ struct SurfaceContext {
     float3 eye;
     float2 viewport;
     bool frontFace;
-    float3 viewDir;
+    float3 viewDir;   // towards the camera
 };
 struct LightContext {
-    float3 viewDir;
+    float3 viewDir;   // towards the camera
     float3 eye;
     float time;
     uint tick;
@@ -52,6 +53,7 @@ struct AmbientContext {
     float3 ambient;  // The uniform ambient light.
 };
 
+// For bindMaterial() and for the functions of the inputs that take a material.
 uint materialOf(uint instance) { return buffers[pc.visible].Load(instance * 16 + 8); }
 uint pickOf(uint instance) { return buffers[pc.visible].Load(instance * 16 + 4); }
 

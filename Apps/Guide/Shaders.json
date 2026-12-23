@@ -1,0 +1,92 @@
+{
+  "files": {
+    "Shaders/water.slang": "A shader named \"water\", in Slang. MeshInstance materials, passes and setAtmosphere name it so.",
+    "Shaders/water.shader.json": "What kind it is and which inputs it has; see beside. TypeScript gives the inputs their values under the same names: createMaterial({ shader: \"water\", uniforms: {...}, textures: {...}, buffers: {...} }), or the same fields of a pass.",
+    "Shaders/lib/noise.slang": "Code that shaders share lies in folders below: #include \"lib/noise.slang\", with the path from the file that includes. Files directly in Shaders are shaders of their own. Begin a shared file with #pragma once.",
+    "errors": "Name file, line and column, also in included files. haniya preview compiles again whatever a saved file changes; with an error the last working shader stays."
+  },
+  "beside": {
+    "mode": "hooks (functions that change part of what the engine does), pass (a picture from pictures), compute, or raw (vertex and fragment shader of your own)",
+    "hooks": "the functions a hooks shader has",
+    "uniforms": "{ \"speed\": \"float\" } is u.speed",
+    "textures": "[\"ramp\"], or { \"sky\": \"cube\" } where one is no ordinary picture",
+    "buffers": "[\"wake\"]; made by ctx.createBuffer",
+    "storageTextures": "written by a compute shader; named as textures are",
+    "attributes": "vertex attributes of the mesh, by the names that createMesh gave them; for the vertex hook and raw shaders",
+    "outputs": "{ \"color\": \"vec4\", \"id\": \"uint\" } makes struct Outputs, which the shader returns; for pass, raw and the output hook"
+  },
+  "inputs": {
+    "u.<uniform>": "its value; bool is a uint",
+    "sample_<texture>(uv)": "filtered; uv is float2, float3 for cubes, arrays (layer in z) and 3d. In compute shaders, mip 0",
+    "sampleLevel_<texture>(uv, mip)": "",
+    "sampleGrad_<texture>(uv, dx, dy)": "",
+    "load_<texture>(texel, mip = 0)": "one texel by whole numbers, without filter; the way to read u and int kinds",
+    "extent_<texture>(mip = 0)": "size in texels",
+    "texture_<texture>, sampler_<texture>": "the Slang objects themselves",
+    "buffer_<buffer>": "a ByteAddressBuffer: .Load(byte), .Load4(byte), .Load<T>(byte); in compute shaders also .Store and .InterlockedAdd",
+    "storage_<storageTexture>": "a RWTexture2D or RWTexture3D: storage_out[texel] = value",
+    "attr_<attribute>(vertex)": "float4; attrUint_<attribute>(vertex) is uint4. vertex is v.vertexId in the vertex hook"
+  },
+  "hooks": {
+    "vertex": {
+      "write": "void vertex(inout VertexInput v, DrawContext ctx)",
+      "does": "Moves vertices, in the space of the mesh. Shadows, picking and motion follow by themselves. When it moves them out of the mesh, set displacementBounds of the MeshInstance.",
+      "beside": { "mode": "hooks", "hooks": ["vertex"], "uniforms": { "strength": "float" } },
+      "example": "void vertex(inout VertexInput v, DrawContext ctx) {\n    float3 world = mul(ctx.model, float4(v.position, 1.0)).xyz;\n    v.position.x += sin(ctx.time * 2.0 + world.z) * u.strength * v.position.y;\n}\n"
+    },
+    "surface": {
+      "write": "void surface(inout Surface s, SurfaceContext ctx)",
+      "does": "Changes what is lit. s comes filled with what the material and its textures say.",
+      "beside": { "mode": "hooks", "hooks": ["surface"], "uniforms": { "snow": "float" }, "textures": ["grain"] },
+      "example": "void surface(inout Surface s, SurfaceContext ctx) {\n    float white = smoothstep(0.6, 0.8, s.normal.y) * u.snow;\n    s.albedo.rgb = lerp(s.albedo.rgb * sample_grain(s.position.xz * 0.2).r, float3(0.9, 0.93, 1.0), white);\n    s.roughness = lerp(s.roughness, 0.4, white);\n}\n"
+    },
+    "light": {
+      "write": "float3 light(Surface s, LightSample l, LightContext ctx)",
+      "does": "What one light adds. Called for each that reaches the surface. l.radiance does not contain the shadow: multiply by l.shadow.",
+      "beside": { "mode": "hooks", "hooks": ["light", "ambient"] },
+      "example": "float3 light(Surface s, LightSample l, LightContext ctx) {\n    float lit = step(0.3, dot(s.normal, l.direction) * l.shadow);\n    return s.albedo.rgb * l.radiance * lit / 3.14159;\n}\nfloat3 ambient(Surface s, AmbientContext ctx) { return s.albedo.rgb * sampleIrradiance(float3(0, 1, 0), ctx) * 0.8; }\n"
+    },
+    "ambient": {
+      "write": "float3 ambient(Surface s, AmbientContext ctx)",
+      "does": "The light from all around, reflections included, instead of the engine's. Lights stay as they are.",
+      "beside": { "mode": "hooks", "hooks": ["ambient"] },
+      "example": "float3 ambient(Surface s, AmbientContext ctx) {\n    float3 seen = sampleEnvironment(reflect(-ctx.viewDir, s.normal), 0.05, ctx);\n    return lerp(standardAmbient(s, ctx), seen, 0.3);\n}\n"
+    },
+    "sky": {
+      "write": "float3 sky(float3 dir, EnvContext env)",
+      "does": "The colour in a direction. Used with setAtmosphere({ sky: { shader: \"<name>\" } }), which also lights the scene with it. Alone in its file; it knows neither Surface nor lights beyond env.sunDir.",
+      "beside": { "mode": "hooks", "hooks": ["sky"], "uniforms": { "high": "vec3" } },
+      "example": "float3 sky(float3 dir, EnvContext env) {\n    float3 low = float3(0.8, 0.6, 0.5);\n    return lerp(low, u.high, saturate(dir.y)) + env.sunColor * pow(saturate(dot(dir, env.sunDir)), 400.0);\n}\n"
+    },
+    "fog": {
+      "write": "float3 fog(float3 color, float distance, float3 position, EnvContext env)",
+      "does": "What is seen of a lit colour through the air. With setAtmosphere({ fog: { shader: \"<name>\" } }) for the whole scene, or as a hook of one material.",
+      "beside": { "mode": "hooks", "hooks": ["fog"], "uniforms": { "tint": "vec3" } },
+      "example": "float3 fog(float3 color, float distance, float3 position, EnvContext env) {\n    float amount = (1.0 - exp(-distance * 0.02)) * exp(-max(position.y, 0.0) * 0.3);\n    return lerp(color, u.tint, amount);\n}\n"
+    },
+    "output": {
+      "write": "Outputs output(Surface s, SurfaceContext ctx), or float4 without declared outputs",
+      "does": "What a pass with renderScene keeps of every surface, whatever its material, such as normals for lighting done later. The other hooks of the materials still run.",
+      "beside": { "mode": "hooks", "hooks": ["output"], "outputs": { "color": "vec4", "normal": "vec4" } },
+      "example": "Outputs output(Surface s, SurfaceContext ctx) {\n    Outputs o;\n    o.color = float4(shadedColor(s), s.albedo.a);\n    o.normal = float4(s.normal, s.roughness);\n    return o;\n}\n"
+    }
+  },
+  "pass": {
+    "write": "float4 effect(float2 uv), or Outputs effect(float2 uv) with declared outputs",
+    "does": "Each pixel of a picture from other pictures: ctx.setRenderPipeline({ passes: [{ name, shader: \"<name>\", ... }] }). uv (0, 0) is the upper left corner. Colours are linear.",
+    "beside": { "mode": "pass", "uniforms": { "ink": "vec3" } },
+    "example": "#include \"haniya/scene.slang\"\nfloat4 effect(float2 uv) {\n    float here = linearizeDepth(sceneDepth(uv)), beside = linearizeDepth(sceneDepth(uv + texel()));\n    float line = smoothstep(0.05, 0.2, abs(here - beside) / here);\n    float high = worldPosition(uv, sceneDepth(uv)).y;\n    return float4(lerp(source(uv).rgb, u.ink, high > 0.0 ? line : 0.0), 1.0);\n}\n"
+  },
+  "compute": {
+    "write": "[shader(\"compute\")] [numthreads(x, y, z)] void csMain(uint3 id : SV_DispatchThreadID)",
+    "does": "Any calculation: a pass with kind \"compute\" and groups [x, y, z]. Call bindPass() before the first use of an input.",
+    "beside": { "mode": "compute", "uniforms": { "pull": "float" }, "buffers": ["dots"], "storageTextures": ["picture"] },
+    "example": "[shader(\"compute\")]\n[numthreads(64, 1, 1)]\nvoid csMain(uint3 id : SV_DispatchThreadID) {\n    bindPass();\n    float4 dot = asfloat(buffer_dots.Load4(id.x * 16));\n    dot.y -= u.pull;\n    buffer_dots.Store4(id.x * 16, asuint(dot));\n    storage_picture[uint2(id.x % 64, id.x / 64)] = float4(dot.xyz, 1.0);\n}\n"
+  },
+  "raw": {
+    "write": "[shader(\"vertex\")] vsMain and [shader(\"fragment\")] fsMain, with structures of your own between them",
+    "does": "Everything by hand, for materials and for passes that draw({ vertices, instances }). Call bindMaterial(materialOf(instance)) before the first use of an input, in a pass without a scene bindMaterial(0u). Shadows and picking treat a mesh as if it had the standard material. float3 motion(uint vertex, uint instance), the place of a vertex in the world, is optional and lets smoothing over time follow it.",
+    "beside": { "mode": "raw", "uniforms": { "color": "vec3" } },
+    "example": "float3 motion(uint vertex, uint instance) {\n    InstanceData t = instanceAt(instance);\n    float4 p = float4(vertexAt(vertex, instance).position, 1.0);\n    return float3(dot(t.row0, p), dot(t.row1, p), dot(t.row2, p));\n}\n[shader(\"vertex\")]\nfloat4 vsMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID) : SV_Position { return project(motion(vertex, instance)); }\n[shader(\"fragment\")]\nfloat4 fsMain(float4 at : SV_Position) : SV_Target {\n    bindMaterial(0u);\n    return float4(u.color, 1.0);\n}\n"
+  }
+}

@@ -17,10 +17,10 @@
     "dist/": "written by Tools/BuildTs.py; never edit it"
   },
   "examples": "Samples/Basics in the engine's folder has one small game for each: a save file that later versions still read, an endless map made by background tasks, music that is made up while it plays, and two to eight players on their own computers who pick apples together.",
-  "more": "haniya describe <command> says what a command takes, such as haniya describe v2",
+  "more": "haniya describe <command> says what a command takes, such as haniya describe v2. haniya describe shaders is all about writing Slang for the engine",
   "old": "haniya describe v1 is about the frozen first version (scenes with .lua scripts). New games do not use it.",
   "commands": {
-    "describe": {"usage": "describe [command]", "does": "This text, or all about one command."},
+    "describe": {"usage": "describe [command|shaders]", "does": "This text, or all about one command, or about writing shaders: the kinds, the hooks with an example each, their inputs, and every type and function that Slang code can use."},
     "new": {"usage": "new <folder> [--name <name>]", "does": "Writes a small game that runs: a scene, a player that moves, a test. The folder must be new or empty."},
     "dts": {
       "usage": "dts [--out <file.d.ts>] [--find <text>] [<project.haniya|dir>]",
