@@ -29,6 +29,34 @@ std::string environment(const char* name) {
 
 const char* folderOf(Kind kind) { return kind == Kind::Product ? "products" : kind == Kind::Result ? "results" : "inputs"; }
 
+#ifdef _WIN32
+// A process that renames a file has it open for a moment under its new name already. The C++ library
+// refuses to read it then, and replaces a file that somebody else has just put there.
+std::shared_ptr<const Bytes> readAll(const fs::path& file) {
+    HANDLE in = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 200; ++attempt) {
+        in = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (in != INVALID_HANDLE_VALUE || (GetLastError() != ERROR_SHARING_VIOLATION && GetLastError() != ERROR_ACCESS_DENIED)) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (in == INVALID_HANDLE_VALUE) return nullptr;
+    LARGE_INTEGER size{};
+    bool good = GetFileSizeEx(in, &size) != 0;
+    auto bytes = std::make_shared<Bytes>(good ? std::size_t(size.QuadPart) : 0);
+    for (std::size_t at = 0; good && at < bytes->size();) {
+        DWORD read = 0;
+        good = ReadFile(in, bytes->data() + at, DWORD(std::min<std::size_t>(bytes->size() - at, 1u << 30)), &read, nullptr) && read;
+        at += read;
+    }
+    CloseHandle(in);
+    return good ? bytes : nullptr;
+}
+bool rename(const fs::path& from, const fs::path& to, bool replace, std::error_code& ec) {
+    const bool done = MoveFileExW(from.c_str(), to.c_str(), replace ? MOVEFILE_REPLACE_EXISTING : 0) != 0;
+    ec = done ? std::error_code{} : std::error_code(int(GetLastError()), std::system_category());
+    return done;
+}
+#else
 std::shared_ptr<const Bytes> readAll(const fs::path& file) {
     std::ifstream in(file, std::ios::binary | std::ios::ate);
     if (!in) return nullptr;
@@ -37,6 +65,11 @@ std::shared_ptr<const Bytes> readAll(const fs::path& file) {
     if (!in.read(reinterpret_cast<char*>(bytes->data()), std::streamsize(bytes->size()))) return nullptr;
     return bytes;
 }
+bool rename(const fs::path& from, const fs::path& to, bool, std::error_code& ec) {
+    fs::rename(from, to, ec);  // Whoever reads the file that was there keeps reading that one.
+    return !ec;
+}
+#endif
 std::string_view view(const Bytes& bytes) { return {reinterpret_cast<const char*>(bytes.data()), bytes.size()}; }
 std::span<const std::uint8_t> span(std::string_view text) { return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}; }
 }  // namespace
@@ -128,8 +161,7 @@ Status Store::write(const fs::path& file, std::span<const std::uint8_t> bytes, b
     }
     // On Windows a reader in another process can hold a file for a moment that is to be replaced.
     for (int attempt = 0;; ++attempt) {
-        fs::rename(unfinished, file, ec);
-        if (!ec) break;
+        if (rename(unfinished, file, replace, ec)) break;
         std::error_code ignored;
         if (!replace && fs::exists(file, ignored)) {  // Somebody else was faster with the same bytes.
             fs::remove(unfinished, ignored);

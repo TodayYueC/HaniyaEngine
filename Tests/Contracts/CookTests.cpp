@@ -369,6 +369,7 @@ int child(const char* folder, int stop) {
     if (stop) nodes[std::size_t(stop)].run = [](cook::Context&) -> cook::Result<cook::Made> { std::_Exit(3); };
     auto store = take(cook::Store::open(folder));
     const auto done = bench.build(*store, nodes);
+    if (done.error) std::cerr << done.error->path << ": " << done.error->message << "\n";
     return done.count(State::Built) + done.count(State::Reused) == 60 ? 0 : 1;
 }
 void processes(const char* self) {
@@ -396,7 +397,7 @@ void processes(const char* self) {
         code = WIFEXITED(code) ? WEXITSTATUS(code) : -1;
 #endif
         // Another process may have made the node first that would have ended this one.
-        CHECK(code == 0 || (i % 2 && code == 3));
+        if (code != 0 && !(i % 2 && code == 3)) throw std::runtime_error("process " + std::to_string(i) + " ended with " + std::to_string(code));
     }
     Bench bench;
     auto store = take(cook::Store::open(folder.path));
