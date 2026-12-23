@@ -1,4 +1,7 @@
 #include "Internal.hpp"
+#include "Native/Describe.h"
+#include <array>
+#include <cassert>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -79,6 +82,13 @@ bool jsReadByteView(JSContext* ctx, JSValueConst v, std::vector<std::uint8_t>& o
     return true;
 }
 
+JSValue jsNewFloats(JSContext* ctx, std::span<const float> values) {
+    std::array<JSValue, 4> list;  // No component has longer ones.
+    assert(values.size() <= list.size());
+    for (std::size_t i = 0; i < values.size(); ++i) list[i] = JS_NewFloat64(ctx, values[i]);
+    return JS_NewArrayFrom(ctx, int(values.size()), list.data());
+}
+
 std::string jsReadString(JSContext* ctx, JSValueConst v) {
     if (!JS_IsString(v)) return {};
     const char* s = JS_ToCString(ctx, v);
@@ -100,8 +110,12 @@ std::string jsCompName(JSContext* ctx, JSValueConst v) {
     return {};
 }
 
-Status jsOptFloat(JSContext* ctx, JSValueConst obj, const char* key, float& dst, std::string_view path) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+JSValue jsGetProp(JSContext* ctx, JSValueConst obj, JsName name) {
+    return JS_GetProperty(ctx, obj, static_cast<Instance*>(JS_GetContextOpaque(ctx))->literal(name.text));
+}
+
+Status jsOptFloat(JSContext* ctx, JSValueConst obj, JsName key, float& dst, std::string_view path) {
+    JSValue v = jsGetProp(ctx, obj, key);
     if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
     double d = 0;
     const bool ok = jsReadNumber(ctx, v, d);
@@ -111,8 +125,8 @@ Status jsOptFloat(JSContext* ctx, JSValueConst obj, const char* key, float& dst,
     return {};
 }
 
-Status jsOptInt32(JSContext* ctx, JSValueConst obj, const char* key, std::int32_t& dst, std::string_view path) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+Status jsOptInt32(JSContext* ctx, JSValueConst obj, JsName key, std::int32_t& dst, std::string_view path) {
+    JSValue v = jsGetProp(ctx, obj, key);
     if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
     double d = 0;
     const bool ok = jsReadNumber(ctx, v, d) && std::floor(d) == d &&
@@ -124,8 +138,8 @@ Status jsOptInt32(JSContext* ctx, JSValueConst obj, const char* key, std::int32_
     return {};
 }
 
-Status jsOptUint32(JSContext* ctx, JSValueConst obj, const char* key, std::uint32_t& dst, std::string_view path) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+Status jsOptUint32(JSContext* ctx, JSValueConst obj, JsName key, std::uint32_t& dst, std::string_view path) {
+    JSValue v = jsGetProp(ctx, obj, key);
     if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
     double d = 0;
     const bool ok = jsReadNumber(ctx, v, d) && std::floor(d) == d &&
@@ -136,8 +150,8 @@ Status jsOptUint32(JSContext* ctx, JSValueConst obj, const char* key, std::uint3
     return {};
 }
 
-Status jsOptSize(JSContext* ctx, JSValueConst obj, const char* key, std::size_t& dst, std::string_view path) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+Status jsOptSize(JSContext* ctx, JSValueConst obj, JsName key, std::size_t& dst, std::string_view path) {
+    JSValue v = jsGetProp(ctx, obj, key);
     if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
     double d = 0;
     const bool ok = jsReadNumber(ctx, v, d) && std::floor(d) == d && d >= 0.0 && d <= 9007199254740991.0;
@@ -147,8 +161,8 @@ Status jsOptSize(JSContext* ctx, JSValueConst obj, const char* key, std::size_t&
     return {};
 }
 
-Status jsOptBool(JSContext* ctx, JSValueConst obj, const char* key, bool& dst, std::string_view path) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+Status jsOptBool(JSContext* ctx, JSValueConst obj, JsName key, bool& dst, std::string_view path) {
+    JSValue v = jsGetProp(ctx, obj, key);
     if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
     if (!JS_IsBool(v)) {
         JS_FreeValue(ctx, v);
@@ -159,9 +173,9 @@ Status jsOptBool(JSContext* ctx, JSValueConst obj, const char* key, bool& dst, s
     return {};
 }
 
-Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::string& dst, std::string_view path,
+Status jsOptString(JSContext* ctx, JSValueConst obj, JsName key, std::string& dst, std::string_view path,
                    bool* present) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    JSValue v = jsGetProp(ctx, obj, key);
     if (JS_IsUndefined(v)) {
         JS_FreeValue(ctx, v);
         if (present) *present = false;
@@ -177,8 +191,8 @@ Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::strin
     return {};
 }
 
-Status jsOptFloatArray(JSContext* ctx, JSValueConst obj, const char* key, float* dst, std::size_t count, std::string_view path) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+Status jsOptFloatArray(JSContext* ctx, JSValueConst obj, JsName key, float* dst, std::size_t count, std::string_view path) {
+    JSValue v = jsGetProp(ctx, obj, key);
     if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
     const bool ok = jsReadFloatArray(ctx, v, dst, count);
     JS_FreeValue(ctx, v);
@@ -191,17 +205,11 @@ JSValue packEntity(JSContext* ctx, EntityHandle h) {
     return JS_NewBigUint64(ctx, packed);
 }
 
-Result<std::uint64_t> unpackSeed64(JSContext* ctx, JSValueConst val, std::string_view path) {
+Result<std::uint64_t> unpackSeed64(JSContext*, JSValueConst val, std::string_view path) {
     if (!JS_IsBigInt(val))
         return Error{ErrorCode::InvalidValue, std::string(path), "expected 64-bit unsigned bigint, not number or other type"};
     std::uint64_t out = 0;
-    if (JS_ToBigUint64(ctx, &out, val) != 0)
-        return Error{ErrorCode::InvalidValue, std::string(path), "failed to convert bigint to uint64"};
-    JSValue roundtrip = JS_NewBigUint64(ctx, out);
-    const bool exact = JS_IsStrictEqual(ctx, val, roundtrip);
-    JS_FreeValue(ctx, roundtrip);
-    if (!exact)
-        return Error{ErrorCode::OutOfRange, std::string(path), "bigint must be in [0, 2^64 - 1]"};
+    if (!hnUnsigned64(val, &out)) return Error{ErrorCode::OutOfRange, std::string(path), "bigint must be in [0, 2^64 - 1]"};
     return out;
 }
 

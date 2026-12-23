@@ -39,7 +39,7 @@ i7-13700K，固定在一个性能核上，中位数，各方案校验和相同�
 
 ## 3. 没有解决的
 
-- 编译只加快脚本自己的计算。`ctx.get`、`ctx.set` 等接口的耗时在引擎的 C++ 一侧，几乎没有变化，已登记到 [D-009](D-009-CapabilityFirst.md)。批量处理仍应使用 `ctx.query`。
+- 编译只加快脚本自己的计算。`ctx.get`、`ctx.set` 等接口的耗时在引擎的 C++ 一侧，编译后几乎没有变化；`M3-O` 改为缓存名字后，解释与编译时都快了约三分之一，见 [D-009](D-009-CapabilityFirst.md)。批量处理仍应使用 `ctx.query`。
 - 脚本或代码包改写了内置函数（如 `Math.sin`、数组的迭代器）之后，编译的函数从此解释执行，结果不变。`haniya describe` 的 `compiled.stopped` 与 `haniya profile` 的结论会写明。改写 `Math.random` 不受影响。
 - 只为构建所在的平台编译。放到其他平台时解释执行并给出提示。
 - 在调用栈即将用尽的位置，`Error.prepareStackTrace` 能否再执行一次，可能与开发时不同。

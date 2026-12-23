@@ -133,8 +133,8 @@ Status readObject(JSContext* ctx, Instance& inst, JSValueConst item, content::Pl
         JS_FreeValue(ctx, v);
         return err;
     };
-    for (const auto& [name, to] : {std::pair{"parent", &out.parent}, std::pair{"mesh", &out.mesh}, std::pair{"model", &out.model}})
-        if (auto err = jsOptInt32(ctx, item, name, *to, name)) return at(err);
+    for (const auto& [name, to] : {std::pair{JsName{"parent"}, &out.parent}, std::pair{JsName{"mesh"}, &out.mesh}, std::pair{JsName{"model"}, &out.model}})
+        if (auto err = jsOptInt32(ctx, item, name, *to, name.text)) return at(err);
     if (auto err = jsOptBool(ctx, item, "visible", out.visible, "visible")) return at(err);
     if (auto err = with("transform", [&](JSValueConst v) -> Status {
             auto place = parseTransformJs(ctx, v);

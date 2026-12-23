@@ -6,23 +6,113 @@ namespace {
 
 struct Access {
     EntityHandle entity;
-    std::string component;
+    const KnownComponent* component;
 };
 
+// By its name or by what defineComponent returned. Null when the world has no such component.
+const KnownComponent* known(JSContext* ctx, Instance& inst, JSValueConst ref) {
+    JSValue text = JS_IsObject(ref) ? jsGetProp(ctx, ref, "__component") : JS_DupValue(ctx, ref);
+    const JSAtom atom = JS_IsString(text) ? JS_ValueToAtom(ctx, text) : JS_ATOM_NULL;
+    JS_FreeValue(ctx, text);
+    const auto& world = inst.stepCtx->view();
+    auto it = inst.known.find(atom);
+    if (it != inst.known.end() && world.pool(it->second.type)) {  // The index of a pool is never given to another one.
+        JS_FreeAtom(ctx, atom);
+    } else {
+        KnownComponent found{jsCompName(ctx, ref)};
+        const auto type = world.typeNamed(found.name);
+        if (!type) {
+            JS_FreeAtom(ctx, atom);
+            return nullptr;
+        }
+        found.type = *type;
+        if (const auto* pool = dynamic_cast<const TypedPool*>(world.pool(*type))) {
+            found.scripted = true;
+            for (const auto& field : pool->desc().fields) found.fields.push_back(JS_NewAtomLen(ctx, field.name.data(), field.name.size()));
+        }
+        if (it != inst.known.end()) {
+            for (const JSAtom field : it->second.fields) JS_FreeAtom(ctx, field);
+            JS_FreeAtom(ctx, atom);
+            it->second = std::move(found);
+        } else {
+            it = inst.known.emplace(atom, std::move(found)).first;
+        }
+    }
+    auto& component = it->second;
+    if (component.turn != inst.turn) {
+        component.turn = inst.turn;
+        component.reads = inst.stepCtx->declared(component.name, false);
+        component.writes = inst.stepCtx->declared(component.name, true);
+    }
+    return &component;
+}
+
 Result<Access> resolve(JSContext* ctx, Instance& inst, JSValueConst entity, JSValueConst ref, const char* op, bool write) {
-    const std::string path = std::string(op) + ".entity";
-    auto live = unpackLive(ctx, entity, inst, path);
-    if (auto* err = std::get_if<Error>(&live)) return *err;
-    const auto handle = std::get<EntityHandle>(live);
-    Access out{handle, jsCompName(ctx, ref)};
-    auto& step = *inst.stepCtx;
-    if (!step.view().hasComponentName(out.component))
-        return Error{ErrorCode::MissingComponent, out.component, "unknown component"};
-    if (!step.declared(out.component, write))
-        return Error{ErrorCode::Undeclared, out.component,
-                     write ? (step.lookingOnly() ? "a test can look at the world but not change it" : "add it to this system's writes") : "add it to this system's reads or writes"};
-    if (auto err = step.view().check(handle, out.component)) return *err;
-    return out;
+    auto live = unpackLive(ctx, entity, inst, op);
+    if (auto* err = std::get_if<Error>(&live)) {
+        err->path += ".entity";
+        return *err;
+    }
+    const auto* component = known(ctx, inst, ref);
+    if (!component) return Error{ErrorCode::MissingComponent, jsCompName(ctx, ref), "unknown component"};
+    if (!(write ? component->writes : component->reads))
+        return Error{ErrorCode::Undeclared, component->name,
+                     write ? (inst.stepCtx->lookingOnly() ? "a test can look at the world but not change it" : "add it to this system's writes") : "add it to this system's reads or writes"};
+    return Access{std::get<EntityHandle>(live), component};
+}
+
+// One field of a row, straight from its column.
+JSValue columnToJs(JSContext* ctx, const TypedPool& pool, std::size_t field, std::size_t row) {
+    const auto floats = [&](std::size_t n) { return jsNewFloats(ctx, {&pool.f32Col(field)[row * n], n}); };
+    switch (pool.desc().fields[field].kind) {
+    case FieldKind::F32: return JS_NewFloat64(ctx, pool.f32Col(field)[row]);
+    case FieldKind::F64: return JS_NewFloat64(ctx, pool.f64Col(field)[row]);
+    case FieldKind::I32: return JS_NewInt32(ctx, pool.i32Col(field)[row]);
+    case FieldKind::Bool: return JS_NewBool(ctx, pool.boolCol(field)[row] != 0);
+    case FieldKind::Vec2: return floats(2);
+    case FieldKind::Vec3: return floats(3);
+    case FieldKind::Vec4: return floats(4);
+    case FieldKind::Entity: return JS_NewBigUint64(ctx, pool.entityCol(field)[row]);
+    case FieldKind::String: return JS_NewStringLen(ctx, pool.strCol(field)[row].data(), pool.strCol(field)[row].size());
+    }
+    return JS_UNDEFINED;
+}
+
+// Values are written only when all of them are right.
+Status patchRow(JSContext* ctx, Instance& inst, const KnownComponent& component, TypedPool& pool, EntityHandle entity, JSValueConst data) {
+    JSPropertyEnum* props = nullptr;
+    std::uint32_t count = 0;
+    if (JS_GetOwnPropertyNames(ctx, &props, &count, data, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) != 0)
+        return Error{ErrorCode::InvalidValue, component.name, "cannot enumerate properties"};
+    std::vector<std::pair<std::size_t, FieldValue>> values;
+    values.reserve(count);
+    Status error;
+    for (std::uint32_t i = 0; i < count && !error; ++i) {
+        const auto field = std::size_t(std::find(component.fields.begin(), component.fields.end(), props[i].atom) - component.fields.begin());
+        const auto path = [&] {
+            const char* key = JS_AtomToCString(ctx, props[i].atom);
+            std::string out = component.name + "." + (key ? key : "?");
+            JS_FreeCString(ctx, key);
+            return out;
+        };
+        if (field == component.fields.size()) {
+            error = Error{ErrorCode::InvalidValue, path(), "component has no such field"};
+            break;
+        }
+        JSValue value = JS_GetProperty(ctx, data, props[i].atom);
+        if (!JS_IsUndefined(value)) {
+            auto parsed = jsToFieldValue(ctx, value, pool.desc().fields[field].kind, inst.host->simulation->world().id(), {});
+            if (auto* e = std::get_if<Error>(&parsed)) error = Error{e->code, path(), std::move(e->message)};
+            else values.emplace_back(field, std::get<FieldValue>(std::move(parsed)));
+        }
+        JS_FreeValue(ctx, value);
+    }
+    JS_FreePropertyEnum(ctx, props, count);
+    if (error) return error;
+    const auto row = pool.rowOf(entity.slot);
+    if (!row) return Error{ErrorCode::MissingComponent, component.name, "entity does not have this component"};
+    for (const auto& [field, value] : values) pool.writeField(*row, field, value);
+    return {};
 }
 
 JSValue valueToJs(JSContext* ctx, const FieldValue& value, FieldKind kind) {
@@ -48,51 +138,58 @@ JSValue valueToJs(JSContext* ctx, const FieldValue& value, FieldKind kind) {
     return JS_UNDEFINED;
 }
 
-JSValue jsGet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+// The step and what is asked for, or a thrown error.
+std::optional<Access> asked(JSContext* ctx, int argc, JSValueConst* argv, const char* op, int wanted, const char* expected) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "get", "outside step"});
-    if (argc < 2) return throwError(ctx, Error{ErrorCode::InvalidValue, "get", "expected (entity, component)"});
-    auto access = resolve(ctx, *inst, argv[0], argv[1], "get", false);
-    if (auto* err = std::get_if<Error>(&access)) return throwError(ctx, *err);
-    const auto& [entity, name] = std::get<Access>(access);
-    const auto& world = inst->stepCtx->view();
-    if (auto core = coreSnapshot(ctx, world, entity, name)) return *core;
-    const auto* pool = dynamic_cast<const TypedPool*>(world.pool(*world.typeNamed(name)));
-    if (!pool) return throwError(ctx, Error{ErrorCode::Unsupported, name, "component has no script representation"});
-    const auto row = pool->rowOf(entity.slot);
+    std::optional<Error> error;
+    if (!inst || !inst->stepCtx) error = Error{ErrorCode::Locked, op, "outside step"};
+    else if (argc < wanted) error = Error{ErrorCode::InvalidValue, op, expected};
+    if (!error) {
+        auto access = resolve(ctx, *inst, argv[0], argv[1], op, wanted == 3);
+        if (auto* found = std::get_if<Access>(&access)) return *found;
+        error = std::get<Error>(std::move(access));
+    }
+    throwError(ctx, *error);
+    return {};
+}
+
+JSValue jsGet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    const auto access = asked(ctx, argc, argv, "get", 2, "expected (entity, component)");
+    if (!access) return JS_EXCEPTION;
+    const auto& component = *access->component;
+    const auto& world = static_cast<Instance*>(JS_GetContextOpaque(ctx))->stepCtx->view();
+    if (!component.scripted) {
+        if (auto core = coreSnapshot(ctx, world, access->entity, component.name)) return *core;
+        return throwError(ctx, Error{ErrorCode::Unsupported, component.name, "component has no script representation"});
+    }
+    const auto& pool = static_cast<const TypedPool&>(*world.pool(component.type));
+    const auto row = pool.rowOf(access->entity.slot);
     if (!row) return JS_UNDEFINED;
-    const auto values = pool->readRow(*row);
-    return fieldsToJs(ctx, pool->desc().fields, values);
+    JSValue out = JS_NewObject(ctx);
+    for (std::size_t i = 0; i < component.fields.size(); ++i)
+        JS_DefinePropertyValue(ctx, out, component.fields[i], columnToJs(ctx, pool, i, *row), JS_PROP_C_W_E);
+    return out;
 }
 
 JSValue jsHas(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "has", "outside step"});
-    if (argc < 2) return throwError(ctx, Error{ErrorCode::InvalidValue, "has", "expected (entity, component)"});
-    auto access = resolve(ctx, *inst, argv[0], argv[1], "has", false);
-    if (auto* err = std::get_if<Error>(&access)) return throwError(ctx, *err);
-    const auto& [entity, name] = std::get<Access>(access);
-    const auto& world = inst->stepCtx->view();
-    return JS_NewBool(ctx, world.pool(*world.typeNamed(name))->contains(entity.slot));
+    const auto access = asked(ctx, argc, argv, "has", 2, "expected (entity, component)");
+    if (!access) return JS_EXCEPTION;
+    const auto& world = static_cast<Instance*>(JS_GetContextOpaque(ctx))->stepCtx->view();
+    return JS_NewBool(ctx, world.pool(access->component->type)->contains(access->entity.slot));
 }
 
 JSValue jsSet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "set", "outside step"});
-    if (argc < 3) return throwError(ctx, Error{ErrorCode::InvalidValue, "set", "expected (entity, component, data)"});
-    auto access = resolve(ctx, *inst, argv[0], argv[1], "set", true);
-    if (auto* err = std::get_if<Error>(&access)) return throwError(ctx, *err);
-    const auto& [entity, name] = std::get<Access>(access);
-    if (auto core = trySetCoreComponent(ctx, *inst, entity, name, argv[2])) return *core ? throwError(ctx, **core) : JS_UNDEFINED;
-    if (!JS_IsObject(argv[2])) return throwError(ctx, Error{ErrorCode::InvalidValue, name, "expected component data object"});
-    auto* pool = dynamic_cast<TypedPool*>(inst->stepCtx->writePool(*inst->stepCtx->view().typeNamed(name)));
-    if (!pool) return throwError(ctx, Error{ErrorCode::Unsupported, name, "component has no script representation"});
-    const auto row = pool->rowOf(entity.slot);
-    if (!row) return throwError(ctx, Error{ErrorCode::MissingComponent, name, "entity does not have this component"});
-    auto values = pool->readRow(*row);
-    if (auto err = parseFieldValues(ctx, argv[2], pool->desc().fields, values, inst->host->simulation->world().id(), name, "component"))
-        return throwError(ctx, *err);
-    pool->writeRow(*row, values);
+    const auto access = asked(ctx, argc, argv, "set", 3, "expected (entity, component, data)");
+    if (!access) return JS_EXCEPTION;
+    const auto& component = *access->component;
+    auto& inst = *static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    if (!component.scripted) {
+        if (auto core = trySetCoreComponent(ctx, inst, access->entity, component.name, argv[2])) return *core ? throwError(ctx, **core) : JS_UNDEFINED;
+        return throwError(ctx, Error{ErrorCode::Unsupported, component.name, "component has no script representation"});
+    }
+    if (!JS_IsObject(argv[2]) || JS_IsArray(argv[2])) return throwError(ctx, Error{ErrorCode::InvalidValue, component.name, "expected component data object"});
+    auto& pool = static_cast<TypedPool&>(*inst.stepCtx->writePool(component.type));
+    if (auto err = patchRow(ctx, inst, component, pool, access->entity, argv[2])) return throwError(ctx, *err);
     return JS_UNDEFINED;
 }
 

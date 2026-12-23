@@ -163,6 +163,11 @@ Instance::~Instance() {
             s.fn = JS_UNDEFINED;
         }
         for (auto& t : tests) JS_FreeValue(ctx, t.fn);
+        for (auto& [atom, component] : known) {
+            for (const JSAtom field : component.fields) JS_FreeAtom(ctx, field);
+            JS_FreeAtom(ctx, atom);
+        }
+        for (const auto& [name, atom] : literals) JS_FreeAtom(ctx, atom);
         for (auto* v : {&testDriver, &contextMethods, &inputObject, &restoreClocks}) JS_FreeValue(ctx, std::exchange(*v, JS_UNDEFINED));
         JS_FreeContext(ctx);
         ctx = nullptr;
@@ -171,6 +176,12 @@ Instance::~Instance() {
         JS_FreeRuntime(rt);
         rt = nullptr;
     }
+}
+
+JSAtom Instance::literal(const char* name) {
+    auto [it, added] = literals.try_emplace(name, JS_ATOM_NULL);
+    if (added) it->second = JS_NewAtom(ctx, name);
+    return it->second;
 }
 
 void Instance::appendLog(std::string_view line, std::size_t cap) {

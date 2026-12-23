@@ -166,18 +166,14 @@ private:
     std::vector<std::pair<EntityHandle, T>> edits_;
 };
 
-JSValue numbers(JSContext* ctx, std::initializer_list<float> values) {
-    JSValue out = JS_NewArray(ctx);
-    std::uint32_t i = 0;
-    for (const float v : values) JS_SetPropertyUint32(ctx, out, i++, JS_NewFloat64(ctx, v));
-    return out;
-}
+JSValue numbers(JSContext* ctx, std::initializer_list<float> values) { return jsNewFloats(ctx, {values.begin(), values.size()}); }
 JSValue numbers(JSContext* ctx, const std::array<float, 4>& v) { return numbers(ctx, {v[0], v[1], v[2], v[3]}); }
 
 struct Writer {
     JSContext* ctx;
     JSValue out = JS_NewObject(ctx);
-    void put(const char* name, JSValue v) { JS_SetPropertyStr(ctx, out, name, v); }
+    Instance& inst = *static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    void put(const char* name, JSValue v) { JS_DefinePropertyValue(ctx, out, inst.literal(name), v, JS_PROP_C_W_E); }
     void number(const char* name, double v) { put(name, JS_NewFloat64(ctx, v)); }
     void boolean(const char* name, bool v) { put(name, JS_NewBool(ctx, v)); }
 };

@@ -100,32 +100,33 @@ std::vector<FieldValue> TypedPool::readRow(std::size_t row) const {
 }
 
 void TypedPool::writeRow(std::size_t row, const std::vector<FieldValue>& values) {
-    for (std::size_t i = 0; i < cols_.size(); ++i) {
-        auto& col = cols_[i];
-        const auto& v = values[i];
-        switch (col.kind) {
-        case FieldKind::F32: col.f32[row] = std::get<float>(v); break;
-        case FieldKind::F64: col.f64[row] = std::get<double>(v); break;
-        case FieldKind::I32: col.i32[row] = std::get<std::int32_t>(v); break;
-        case FieldKind::Bool: col.u8[row] = std::get<bool>(v) ? 1u : 0u; break;
-        case FieldKind::Vec2: {
-            const auto a = std::get<std::array<float, 2>>(v);
-            col.f32[row * 2] = a[0]; col.f32[row * 2 + 1] = a[1];
-            break;
-        }
-        case FieldKind::Vec3: {
-            const auto a = std::get<std::array<float, 3>>(v);
-            col.f32[row * 3] = a[0]; col.f32[row * 3 + 1] = a[1]; col.f32[row * 3 + 2] = a[2];
-            break;
-        }
-        case FieldKind::Vec4: {
-            const auto a = std::get<std::array<float, 4>>(v);
-            col.f32[row * 4] = a[0]; col.f32[row * 4 + 1] = a[1]; col.f32[row * 4 + 2] = a[2]; col.f32[row * 4 + 3] = a[3];
-            break;
-        }
-        case FieldKind::Entity: col.u64[row] = std::get<std::uint64_t>(v); break;
-        case FieldKind::String: col.str[row] = std::get<std::string>(v); break;
-        }
+    for (std::size_t i = 0; i < cols_.size(); ++i) writeField(row, i, values[i]);
+}
+
+void TypedPool::writeField(std::size_t row, std::size_t field, const FieldValue& v) {
+    auto& col = cols_[field];
+    switch (col.kind) {
+    case FieldKind::F32: col.f32[row] = std::get<float>(v); break;
+    case FieldKind::F64: col.f64[row] = std::get<double>(v); break;
+    case FieldKind::I32: col.i32[row] = std::get<std::int32_t>(v); break;
+    case FieldKind::Bool: col.u8[row] = std::get<bool>(v) ? 1u : 0u; break;
+    case FieldKind::Vec2: {
+        const auto a = std::get<std::array<float, 2>>(v);
+        col.f32[row * 2] = a[0]; col.f32[row * 2 + 1] = a[1];
+        break;
+    }
+    case FieldKind::Vec3: {
+        const auto a = std::get<std::array<float, 3>>(v);
+        col.f32[row * 3] = a[0]; col.f32[row * 3 + 1] = a[1]; col.f32[row * 3 + 2] = a[2];
+        break;
+    }
+    case FieldKind::Vec4: {
+        const auto a = std::get<std::array<float, 4>>(v);
+        col.f32[row * 4] = a[0]; col.f32[row * 4 + 1] = a[1]; col.f32[row * 4 + 2] = a[2]; col.f32[row * 4 + 3] = a[3];
+        break;
+    }
+    case FieldKind::Entity: col.u64[row] = std::get<std::uint64_t>(v); break;
+    case FieldKind::String: col.str[row] = std::get<std::string>(v); break;
     }
 }
 

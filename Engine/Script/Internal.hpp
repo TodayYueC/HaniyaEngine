@@ -32,6 +32,7 @@ public:
     void insertDefault(EntityHandle handle);
     std::vector<FieldValue> readRow(std::size_t row) const;
     void writeRow(std::size_t row, const std::vector<FieldValue>& values);
+    void writeField(std::size_t row, std::size_t field, const FieldValue& value);
 
     // Column accessors indexed by field ordinal.
     std::vector<float>& f32Col(std::size_t f);
@@ -116,6 +117,16 @@ public:
     virtual Result<std::unique_ptr<BuildRun>> begin(Instance& inst) = 0;
 };
 
+// A component that ctx.get, ctx.has and ctx.set were asked for, so that asking again takes no look-up by name.
+struct KnownComponent {
+    std::string name;
+    std::uint32_t type{};
+    bool scripted = false;        // Its pool is a TypedPool.
+    std::vector<JSAtom> fields;   // Of a scripted one.
+    std::uint64_t turn{};         // The run of a system `reads` and `writes` are about.
+    bool reads = false, writes = false;
+};
+
 struct TestEntry {
     std::string name, location;
     JSValue fn = JS_UNDEFINED;
@@ -164,8 +175,13 @@ struct Instance {
     std::string copiedFrom;  // The node that the one being added gives another name.
     std::map<std::string, UploadedAsset> uploadedAssets;
 
+    std::unordered_map<JSAtom, KnownComponent> known;  // By name.
+    std::unordered_map<const char*, JSAtom> literals;  // Names written in the engine's code, by address.
+    JSAtom literal(const char* name);
+
     // Runtime state during a single system step.
     world::StepContext* stepCtx{};
+    std::uint64_t turn{};  // Counts enter.
     world::Phase activePhase{world::Phase::PreGame};
     std::string activeSystem;
     std::string activeModule;
@@ -213,26 +229,33 @@ bool jsReadNumber(JSContext* ctx, JSValueConst v, double& out);
 bool jsReadFloatArray(JSContext* ctx, JSValueConst v, float* dst, std::size_t count);
 bool jsReadNumbers(JSContext* ctx, JSValueConst v, std::vector<double>& out);  // Array or TypedArray, all finite.
 bool jsReadByteView(JSContext* ctx, JSValueConst v, std::vector<std::uint8_t>& out);
+JSValue jsNewFloats(JSContext* ctx, std::span<const float> values);  // An Array.
 JSValue jsNewTypedArray(JSContext* ctx, JSTypedArrayEnum type, const void* data, std::size_t bytes);
 std::string jsReadString(JSContext* ctx, JSValueConst v);
 std::string jsReadStringProp(JSContext* ctx, JSValueConst obj, const char* key);
 std::string jsCompName(JSContext* ctx, JSValueConst v);
-Status jsOptFloat(JSContext* ctx, JSValueConst obj, const char* key, float& dst, std::string_view path);
-Status jsOptInt32(JSContext* ctx, JSValueConst obj, const char* key, std::int32_t& dst, std::string_view path);
-Status jsOptUint32(JSContext* ctx, JSValueConst obj, const char* key, std::uint32_t& dst, std::string_view path);
-Status jsOptSize(JSContext* ctx, JSValueConst obj, const char* key, std::size_t& dst, std::string_view path);
-Status jsOptBool(JSContext* ctx, JSValueConst obj, const char* key, bool& dst, std::string_view path);
-template<class T> Status jsOptional(JSContext* ctx, JSValueConst obj, const char* key, std::optional<T>& dst, std::string_view path,
-                                    Status (*read)(JSContext*, JSValueConst, const char*, T&, std::string_view)) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+// The name of a property, written in the engine's code: looked up once.
+struct JsName {
+    const char* text;
+    template<std::size_t N> consteval JsName(const char (&name)[N]) : text(name) {}
+};
+JSValue jsGetProp(JSContext* ctx, JSValueConst obj, JsName name);
+Status jsOptFloat(JSContext* ctx, JSValueConst obj, JsName key, float& dst, std::string_view path);
+Status jsOptInt32(JSContext* ctx, JSValueConst obj, JsName key, std::int32_t& dst, std::string_view path);
+Status jsOptUint32(JSContext* ctx, JSValueConst obj, JsName key, std::uint32_t& dst, std::string_view path);
+Status jsOptSize(JSContext* ctx, JSValueConst obj, JsName key, std::size_t& dst, std::string_view path);
+Status jsOptBool(JSContext* ctx, JSValueConst obj, JsName key, bool& dst, std::string_view path);
+template<class T> Status jsOptional(JSContext* ctx, JSValueConst obj, JsName key, std::optional<T>& dst, std::string_view path,
+                                    Status (*read)(JSContext*, JSValueConst, JsName, T&, std::string_view)) {
+    JSValue v = jsGetProp(ctx, obj, key);
     const bool present = !JS_IsUndefined(v);
     JS_FreeValue(ctx, v);
     if (!present) return {};
     return read(ctx, obj, key, dst.emplace(), path);
 }
-Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::string& dst, std::string_view path,
+Status jsOptString(JSContext* ctx, JSValueConst obj, JsName key, std::string& dst, std::string_view path,
                    bool* present = nullptr);
-Status jsOptFloatArray(JSContext* ctx, JSValueConst obj, const char* key, float* dst, std::size_t count, std::string_view path);
+Status jsOptFloatArray(JSContext* ctx, JSValueConst obj, JsName key, float* dst, std::size_t count, std::string_view path);
 JSValue packEntity(JSContext* ctx, EntityHandle h);
 Result<EntityHandle> unpackEntity(JSContext* ctx, JSValueConst val, std::uint64_t worldId, std::string_view path);
 // An entity commands can name: alive, or spawned earlier in this step.

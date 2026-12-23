@@ -141,7 +141,7 @@ JSValue jsSetWindow(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
         return throwError(ctx, Error{ErrorCode::InvalidValue, "setWindow", "expected options object"});
     WindowRequest r;
     const auto o = argv[0];
-    const auto text = [](JSContext* c, JSValueConst v, const char* key, std::string& dst, std::string_view path) {
+    const auto text = [](JSContext* c, JSValueConst v, JsName key, std::string& dst, std::string_view path) {
         return jsOptString(c, v, key, dst, path);
     };
     auto e = jsOptional<bool>(ctx, o, "mouseLocked", r.mouseLocked, "setWindow.mouseLocked", jsOptBool);
@@ -177,9 +177,9 @@ JSValue jsSetTextInput(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
         if (argc < 1 || !JS_IsObject(argv[0]))
             return throwError(ctx, Error{ErrorCode::InvalidValue, "setTextInput", "expected { x, y, width, height } of the text field, or null to stop"});
         area.emplace();
-        const std::pair<const char*, float*> fields[] = {{"x", &area->x}, {"y", &area->y}, {"width", &area->width}, {"height", &area->height}, {"cursor", &area->cursor}};
+        const std::pair<JsName, float*> fields[] = {{JsName{"x"}, &area->x}, {JsName{"y"}, &area->y}, {JsName{"width"}, &area->width}, {JsName{"height"}, &area->height}, {JsName{"cursor"}, &area->cursor}};
         for (const auto& [name, value] : fields)
-            if (!e) e = jsOptFloat(ctx, argv[0], name, *value, std::string("setTextInput.") + name);
+            if (!e) e = jsOptFloat(ctx, argv[0], name, *value, std::string("setTextInput.") + name.text);
         if (!e && (area->width < 0 || area->height < 0)) e = Error{ErrorCode::OutOfRange, "setTextInput", "width and height must not be negative"};
     }
     if (!e) e = ask(static_cast<Instance*>(JS_GetContextOpaque(ctx)), "setTextInput", r);
@@ -253,10 +253,10 @@ JSValue jsRumble(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     r.gamepad = std::uint32_t(slot);
     r.seconds = -1;
     Status e;
-    const std::pair<const char*, float*> motors[] = {
-        {"low", &r.low}, {"high", &r.high}, {"leftTrigger", &r.leftTrigger}, {"rightTrigger", &r.rightTrigger}};
+    const std::pair<JsName, float*> motors[] = {
+        {JsName{"low"}, &r.low}, {JsName{"high"}, &r.high}, {JsName{"leftTrigger"}, &r.leftTrigger}, {JsName{"rightTrigger"}, &r.rightTrigger}};
     for (const auto& [name, value] : motors) {
-        const auto path = std::string("rumble.") + name;
+        const auto path = std::string("rumble.") + name.text;
         if (!e) e = jsOptFloat(ctx, argv[1], name, *value, path);
         if (!e && (*value < 0 || *value > 1)) e = Error{ErrorCode::OutOfRange, path, "must be within 0..1"};
     }

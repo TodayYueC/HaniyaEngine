@@ -100,6 +100,7 @@ const Host::ContentWork& Host::contentWork() const noexcept { return impl_->work
 
 void Instance::enter(world::StepContext& step, world::Phase phase, const std::string& system, const std::string& module) {
     stepCtx = &step;
+    ++turn;
     activePhase = phase;
     activeSystem = system;
     activeModule = module;

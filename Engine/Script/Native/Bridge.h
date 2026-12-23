@@ -371,4 +371,16 @@ static const HnApi hn_api = {
     .real2 = { js_math_atan2, js_math_pow, fmod },
 };
 
+int hnUnsigned64(JSValueConst val, uint64_t *out)
+{
+    const JSBigInt *p;
+    if (JS_VALUE_GET_TAG(val) == JS_TAG_SHORT_BIG_INT) {
+        *out = (uint64_t)(int64_t)JS_VALUE_GET_SHORT_BIG_INT(val);
+        return JS_VALUE_GET_SHORT_BIG_INT(val) >= 0;
+    }
+    p = JS_VALUE_GET_PTR(val);
+    *out = p->tab[0] | (p->len > 1 ? (uint64_t)p->tab[1] << 32 : 0);
+    return !(p->tab[p->len - 1] >> 31) && (p->len < 3 || (p->len == 3 && !p->tab[2]));
+}
+
 #include "Bind.h"

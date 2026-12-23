@@ -19,16 +19,16 @@ bool parseSkyMode(std::string_view s, SkyModeKind& out) noexcept {
     return false;
 }
 
-Status jsOptVec3(JSContext* ctx, JSValueConst obj, const char* key, render::Vec3& dst, std::string_view path) {
+Status jsOptVec3(JSContext* ctx, JSValueConst obj, JsName key, render::Vec3& dst, std::string_view path) {
     float a[3]{dst.x, dst.y, dst.z};
     if (auto e = jsOptFloatArray(ctx, obj, key, a, 3, path)) return e;
     dst = {a[0], a[1], a[2]};
     return {};
 }
 
-Status jsOptOptionalVec3(JSContext* ctx, JSValueConst obj, const char* key,
+Status jsOptOptionalVec3(JSContext* ctx, JSValueConst obj, JsName key,
                          std::optional<render::Vec3>& dst, std::string_view path) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    JSValue v = jsGetProp(ctx, obj, key);
     if (JS_IsUndefined(v) || JS_IsNull(v)) { JS_FreeValue(ctx, v); return {}; }
     float a[3]{};
     const bool ok = jsReadFloatArray(ctx, v, a, 3);
@@ -38,9 +38,9 @@ Status jsOptOptionalVec3(JSContext* ctx, JSValueConst obj, const char* key,
     return {};
 }
 
-Status parseSubObj(JSContext* ctx, JSValueConst obj, const char* key, std::string_view path,
+Status parseSubObj(JSContext* ctx, JSValueConst obj, JsName key, std::string_view path,
                    const std::function<Status(JSValueConst)>& fn) {
-    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    JSValue v = jsGetProp(ctx, obj, key);
     if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
     if (!JS_IsObject(v) || JS_IsNull(v) || JS_IsArray(v)) {
         JS_FreeValue(ctx, v);
