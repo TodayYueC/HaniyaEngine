@@ -261,6 +261,7 @@ struct FrameHeader {
     uint lightCount, shadowLight, cascades, shadowSize;
     uint directionalCount, pad0, pad1, pad2;
 };
+void _haniyaLookBack(inout float time, inout uint tick, inout float3 eye) {}
 )";
 
 constexpr const char* customSkyCubeEntry = R"(

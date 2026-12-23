@@ -72,6 +72,12 @@ void FrameRecorder::emitView(Work& w, const render::ViewItem& view, bool canvas)
     w.view = &view;
     w.aspect = static_cast<float>(w.rect.width) / static_cast<float>(w.rect.height);
     viewRows(view, w.aspect, w.rows);
+    w.jitter = {};
+    if (temporal && !canvas && !w.offscreen) {
+        w.jitter = {2 * jitterPixels[0] / static_cast<float>(w.rect.width), 2 * jitterPixels[1] / static_cast<float>(w.rect.height)};
+        for (int i = 0; i < 2; ++i)
+            for (int c = 0; c < 4; ++c) w.rows[i][c] += w.jitter[i] * w.rows[3][c];
+    }
     w.eye = view.world.origin;
     if (!w.batches.empty()) return;
     w.records.reserve(std::size_t(to - from) * 4);
@@ -140,12 +146,28 @@ Status FrameRecorder::planViews() {
                     return Error{ErrorCode::OutOfRange, "pipeline.pass." + p.name + ".viewIndex", "viewIndex exceeds frame views"};
                 claimedView[*p.viewIndex] = true;
             }
+    // A camera that sees nothing but canvas items, in front of a camera that shows the scene, belongs to the
+    // user interface: with a scene of its own it would cover that picture with sky.
+    std::vector<Rect> scenes;
+    const auto sees = [&](const render::ViewItem& view, std::size_t from, std::size_t to) {
+        return std::any_of(frame.items.begin() + std::ptrdiff_t(from), frame.items.begin() + std::ptrdiff_t(to),
+                           [&](const auto& item) { return (item.layers & view.lens.layers) != 0; });
+    };
+    const auto isOverlay = [&](const render::ViewItem& view, const Rect& rect) {
+        return std::any_of(scenes.begin(), scenes.end(), [&](const Rect& r) {
+                   return r.x <= rect.x && r.y <= rect.y && r.x + r.width >= rect.x + rect.width && r.y + r.height >= rect.y + rect.height;
+               }) && !sees(view, 0, frame.canvasBegin) && sees(view, frame.canvasBegin, frame.items.size());
+    };
     auto plan = [&](bool canvas) {
         for (std::size_t vi = 0; vi < frame.views.size(); ++vi) {
             if (!canvas && claimedView[vi]) continue;
             const auto& view = frame.views[vi];
-            const auto rect = pixels(view.lens, width, height);
+            const auto rect = canvas ? pixels(view.lens, desc.width, desc.height) : pixels(view.lens, width, height);
             if (rect.width == 0 || rect.height == 0) continue;
+            if (!canvas) {
+                if (isOverlay(view, rect)) continue;
+                scenes.push_back(rect);
+            }
             auto& w = acquire(canvas, false, view.lens.layers, canvas || !render::needsBlendOrder(frame, view));
             w.rect = rect;
             emitView(w, view, canvas);
@@ -212,18 +234,22 @@ void FrameRecorder::emitCasters(Work& w) {
 }
 
 // Cascaded shadows for the first directional light that casts them, fitted to the first 3D view:
-// three cascades side by side in one depth atlas, drawn from the opaque casters.
-void FrameRecorder::planCascades() {
+// cascades side by side in one depth atlas, drawn from the opaque casters.
+Status FrameRecorder::planCascades() {
     for (std::size_t i = 0; i < workCount && !mainView; ++i)
         if (!works[i].canvas && !works[i].offscreen)
             mainView = &works[i];
-    if (!ids && options.shadows && mainView && options.shadowSize > 0)
+    if (!ids && options.shadows && mainView && options.shadowSize > 0 && options.shadowCascades > 0)
         for (std::size_t i = 0; i < frame.lights.size(); ++i)
             if (frame.lights[i].light.kind == render::LightKind::Directional && frame.lights[i].light.castShadows) {
                 shadowLight = static_cast<std::uint32_t>(i);
                 break;
             }
-    if (shadowLight == UINT32_MAX) return;
+    if (shadowLight == UINT32_MAX) return {};
+    if (const auto limit = device->adapter().maxTextureSize; std::uint64_t{options.shadowCascades} * options.shadowSize > limit)
+        return Error{ErrorCode::OutOfRange, "renderer.shadows",
+                     std::to_string(options.shadowCascades) + " shadow cascades of " + std::to_string(options.shadowSize) +
+                         " pixels do not fit side by side in the " + std::to_string(limit) + " pixels a texture of " + device->adapter().name + " holds"};
     const auto& view = *mainView->view;
     const float aspect = mainView->aspect;
     std::optional<render::Bounds> casters;
@@ -237,18 +263,22 @@ void FrameRecorder::planCascades() {
         }
     const float near = view.lens.nearPlane, far = std::max(near * 1.01f, std::min(view.lens.farPlane, options.shadowDistance));
     float split = near;
-    for (std::uint32_t c = 0; c < cascadeCount; ++c) {
-        const float t = static_cast<float>(c + 1) / cascadeCount;
+    cascades.resize(options.shadowCascades);
+    for (std::uint32_t c = 0; c < options.shadowCascades; ++c) {
+        const float t = static_cast<float>(c + 1) / static_cast<float>(options.shadowCascades);
         // Practical split: mostly logarithmic, partly uniform.
         const float splitEnd = .75f * near * std::pow(far / near, t) + .25f * (near + (far - near) * t);
         cascades[c] = fitCascade(view, aspect, split, splitEnd, frame.lights[shadowLight].direction, casters ? &*casters : nullptr,
                                  options.shadowSize);
+        cascades[c].info[2] = options.shadowNormalBias;
+        cascades[c].info[3] = options.shadowBias;
         split = splitEnd;
         auto& w = acquire(false, true, 0, true);
         w.rect = {static_cast<std::int32_t>(c * options.shadowSize), 0, options.shadowSize, options.shadowSize};
         std::memcpy(w.rows, cascades[c].rows, sizeof w.rows);
         if (w.batches.empty()) emitCasters(w);
     }
+    return {};
 }
 
 }  // namespace haniya::renderer::detail

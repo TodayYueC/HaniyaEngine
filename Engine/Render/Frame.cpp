@@ -9,6 +9,15 @@
 #include <tuple>
 
 namespace haniya::render {
+struct Between {
+    Motion* motion = nullptr;
+    float alpha = 1;
+    const Affine* transform(const World& world, EntityHandle h) const {
+        const auto* blended = motion ? motion->at(h, alpha) : nullptr;
+        return blended ? blended : world.cachedTransform(h);
+    }
+};
+
 struct FrameWriter {
     static std::vector<DrawItem>& items(Frame& frame) {
         auto& p = frame.items.data_;
@@ -263,7 +272,7 @@ void reorder(std::vector<DrawItem>& items, std::uint32_t first, std::uint32_t la
 // The resource stamp guards submesh validity. Recheck every entity and published component
 // field: structural edits can preserve pool size and writes through pointers have no stamp.
 bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources& resources, ExtractionStats* stats,
-                  bool verifyResources) {
+                  bool verifyResources, const Between& between) {
     if (verifyResources) {
         for (std::size_t i = 0; i < old.meshes.size(); ++i)
             if (resources.version(old.meshes[i].first) != old.meshSources[i].version) return false;
@@ -286,7 +295,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
                 resources.version(prior.material) != old.materialVersions[prior.materialIndex])
                 return false;
         }
-        const auto* m = world.cachedTransform(prior.entity);
+        const auto* m = between.transform(world, prior.entity);
         if (!m) return false;
         const auto* canvas = world.find<Canvas>(prior.entity);
         if (prior.canvas != bool(canvas)) return false;
@@ -441,9 +450,17 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
     return true;
 }
 
+void markJumps(Frame& frame, Motion* motion) {
+    if (!motion || !motion->anyJumped()) return;
+    frame.cut = motion->cameraJumped();
+    for (std::uint32_t i = 0; i < frame.items.size(); ++i)
+        if (motion->jumped(frame.items[i].entity)) frame.jumps.push_back(i);
+    motion->clearJumps();
+}
+
 Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& resources, std::uint64_t frameNumber,
                                                  ExtractionStats* stats, const Frame* old, std::uint64_t tick = 0,
-                                                 bool verifyResources = false) {
+                                                 bool verifyResources = false, const Between& between = {}) {
     if (stats) *stats = {};
     if (world.locked()) return Error{ErrorCode::Locked, "frame", "extract between steps, not while the world is borrowed"};
     for (auto name : {"core.MeshInstance", "core.Light", "core.Lens"})
@@ -463,9 +480,8 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
     frame->store = resources.id();
     frame->key = {world.id(), frameNumber, tick};
     auto affine = [&](EntityHandle h) -> std::optional<Affine> {
-        auto m = world.worldTransform(h);
-        if (auto* a = std::get_if<Affine>(&m)) return *a;
-        return std::nullopt;
+        const auto* m = between.transform(world, h);
+        return m ? std::optional<Affine>(*m) : std::nullopt;
     };
     auto sorted = [&](const char* name) {
         std::vector<EntityHandle> handles;
@@ -479,6 +495,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
         const auto m = affine(h);
         if (!m) continue;
         frame->views.push_back({h, *m, *world.find<Lens>(h)});
+        if (between.motion) between.motion->lens(h, between.alpha, frame->views.back().lens);
     }
     const auto viewsStart = start();
     std::stable_sort(frame->views.begin(), frame->views.end(),
@@ -493,8 +510,10 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
     }
 
     if (old && old->skipped.empty()) {
-        if (refreshItems(*frame, *old, world, resources, stats, verifyResources))
+        if (refreshItems(*frame, *old, world, resources, stats, verifyResources, between)) {
+            markJumps(*frame, between.motion);
             return std::shared_ptr<const Frame>(std::move(frame));
+        }
         frame->items = DrawItems{};
         frame->changedItems.clear();
         frame->meshes.clear();
@@ -594,6 +613,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
     }
     assignPicksAndBatches(*frame);
     if (stats) stats->rebuiltItems = frame->items.size();
+    markJumps(*frame, between.motion);
     return std::shared_ptr<const Frame>(std::move(frame));
 }
 }
@@ -604,11 +624,12 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
 }
 
 Result<std::shared_ptr<const Frame>> FrameExtractor::extract(World& world, const Resources& resources,
-                                                             std::uint64_t number, ExtractionStats* stats, std::uint64_t tick) {
+                                                             std::uint64_t number, ExtractionStats* stats, std::uint64_t tick,
+                                                             Motion* motion, float alpha) {
     const bool reuse = previous_ && previous_->key.world == world.id() &&
                        instances_ == world.count<MeshInstance>() && previous_->store == resources.id();
     auto result = extractImpl(world, resources, number, stats, reuse ? previous_.get() : nullptr, tick,
-                              revision_ != resources.revision());
+                              revision_ != resources.revision(), {motion, alpha});
     if (auto* frame = std::get_if<std::shared_ptr<const Frame>>(&result)) {
         previous_ = *frame;
         instances_ = world.count<MeshInstance>();

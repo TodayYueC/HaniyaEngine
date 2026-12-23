@@ -4,6 +4,7 @@
 #include "Ibl.hpp"
 #include "PassGraph.hpp"
 #include "RendererInternal.hpp"
+#include "Smoothing.hpp"
 
 #include <functional>
 #include <map>
@@ -34,6 +35,11 @@ struct PackedPass {
     std::vector<std::pair<GraphBuffer, GraphAccess>> bufAccesses;
 };
 
+// Where the scene is drawn: straight into the images, or into multisampled ones resolved into them.
+struct SceneTargets {
+    gpu::TextureHandle colour, depth, colourResolve, depthResolve;
+};
+
 struct PipelineRunContext {
     const render::Frame& frame;
     gpu::CommandList& list;
@@ -56,10 +62,14 @@ struct PipelineRunContext {
     PassGraph* graph = nullptr;  // populated before IBL prepare so IBL and passes share one graph
 
     std::function<Status(gpu::CommandList&, gpu::TextureHandle)> drawShadows;
-    // (list, colour, depth, format, encode, opaque, transparent, inlineCanvas, shadowMap)
-    std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle, gpu::Format, bool, bool, bool, bool, std::uint32_t)> drawScene;
-    std::function<Status(gpu::CommandList&, std::size_t, gpu::TextureHandle, gpu::TextureHandle, gpu::Format, bool, std::uint32_t)> drawOffscreen;
-    std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle)> drawCanvas;
+    // (list, targets, format, encode, opaque, transparent, inlineCanvas, shadowMap)
+    std::function<Status(gpu::CommandList&, const SceneTargets&, gpu::Format, bool, bool, bool, bool, std::uint32_t)> drawScene;
+    std::function<Status(gpu::CommandList&, std::size_t, const SceneTargets&, gpu::Format, bool, std::uint32_t)> drawOffscreen;
+    std::function<Status(gpu::CommandList&, gpu::TextureHandle)> drawCanvas;
+    std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle)> drawMotion;  // empty when cameras and depth explain all motion
+    const std::vector<TemporalView>& temporalViews;
+    const Renderer::Impl::Depth& depth;
+    std::uint32_t samples = 1, width = 0, height = 0;  // of the 3D image
 };
 
 // 8-bit targets without hardware sRGB encoding: shaders gamma-encode for them.

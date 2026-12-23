@@ -1,0 +1,123 @@
+#include <haniya/render/Motion.hpp>
+#include <algorithm>
+#include <cmath>
+
+namespace haniya::render {
+namespace {
+using world::Affine;
+using world::Transform;
+
+Vec3 mix(Vec3 a, Vec3 b, float t) { return a + (b - a) * t; }
+float mix(float a, float b, float t) { return a + (b - a) * t; }
+}  // namespace
+
+Affine blend(const Affine& a, const Affine& b, float alpha) {
+    const auto from = Transform::decompose(a), to = Transform::decompose(b);
+    if (!from || !to || (from->scale.x < 0) != (to->scale.x < 0)) {
+        Affine out;
+        for (int i = 0; i < 3; ++i) out.axis[i] = mix(a.axis[i], b.axis[i], alpha);
+        out.origin = mix(a.origin, b.origin, alpha);
+        return out;
+    }
+    Transform t;
+    t.position = mix(from->position, to->position, alpha);
+    t.scale = mix(from->scale, to->scale, alpha);
+    const auto p = from->rotation;
+    auto q = to->rotation;
+    const float cosine = p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w;
+    const float sign = cosine < 0 ? -1.f : 1.f, angle = std::acos(std::min(cosine * sign, 1.f));
+    // Slerp keeps the speed even; below this angle its divisor vanishes and a straight blend is the same.
+    float u = 1 - alpha, v = alpha;
+    if (angle > 1e-3f) {
+        u = std::sin(u * angle) / std::sin(angle);
+        v = std::sin(v * angle) / std::sin(angle);
+    }
+    v *= sign;
+    q = {p.x * u + q.x * v, p.y * u + q.y * v, p.z * u + q.z * v, p.w * u + q.w * v};
+    const float n = base::norm(q);
+    t.rotation = {q.x / n, q.y / n, q.z / n, q.w / n};
+    return t.matrix();
+}
+
+void Motion::visit(world::World& world, EntityHandle entity, std::span<const EntityHandle> jumped) {
+    if (entity.slot >= poses_.size()) poses_.resize(std::size_t(entity.slot) + 1);
+    auto& p = poses_[entity.slot];
+    if (p.step == step_) return;
+    const auto* now = world.cachedTransform(entity);
+    if (!now) return;
+    const bool known = p.generation == entity.generation && p.step + 1 == step_;
+    p.generation = entity.generation;
+    p.step = step_;
+    if (known && *now == p.now) return;
+    bool skip = false;
+    for (std::optional<EntityHandle> at = entity; at && !jumped.empty() && !skip; at = world.parent(*at))
+        skip = std::find(jumped.begin(), jumped.end(), *at) != jumped.end();
+    if (skip && !p.jumped) {
+        p.jumped = true;
+        jumps_.push_back(entity.slot);
+    }
+    if (known && !skip) {
+        p.past = p.now;
+        p.moved = step_;
+    }
+    p.now = *now;
+}
+
+void Motion::record(world::World& world, std::span<const EntityHandle> jumped) {
+    world.updateTransforms();
+    ++step_;
+    const auto each = [&](const char* name, auto&& fn) {
+        if (const auto type = world.typeNamed(name))
+            for (const auto entity : world.pool(*type)->handles()) fn(entity);
+    };
+    each("core.MeshInstance", [&](EntityHandle e) { visit(world, e, jumped); });
+    each("core.Light", [&](EntityHandle e) { visit(world, e, jumped); });
+    each("core.Lens", [&](EntityHandle e) {
+        visit(world, e, jumped);
+        const bool jump = e.slot < poses_.size() && poses_[e.slot].jumped;
+        cameraJumped_ |= jump;
+        const auto& lens = *world.find<Lens>(e);
+        const auto it = std::find_if(cameras_.begin(), cameras_.end(), [&](const Camera& c) { return c.entity == e; });
+        if (it == cameras_.end()) {
+            cameras_.push_back({e, step_, lens, lens});
+        } else {
+            it->past = jump ? lens : it->now;
+            it->now = lens;
+            it->step = step_;
+        }
+    });
+    std::erase_if(cameras_, [&](const Camera& c) { return c.step != step_; });
+}
+
+Motion::Pose* Motion::find(EntityHandle entity) {
+    if (entity.slot >= poses_.size() || poses_[entity.slot].generation != entity.generation) return nullptr;
+    return &poses_[entity.slot];
+}
+
+const Affine* Motion::at(EntityHandle entity, float alpha) {
+    const auto* p = find(entity);
+    if (!p || p->moved != step_ || alpha >= 1) return nullptr;
+    blended_ = blend(p->past, p->now, alpha);
+    return &blended_;
+}
+
+void Motion::lens(EntityHandle camera, float alpha, Lens& lens) const {
+    const auto it = std::find_if(cameras_.begin(), cameras_.end(), [&](const Camera& c) { return c.entity == camera; });
+    if (it == cameras_.end() || alpha >= 1 || it->past.orthographic != lens.orthographic) return;
+    lens.fovY = mix(it->past.fovY, lens.fovY, alpha);
+    lens.height = mix(it->past.height, lens.height, alpha);
+    lens.nearPlane = mix(it->past.nearPlane, lens.nearPlane, alpha);
+    lens.farPlane = mix(it->past.farPlane, lens.farPlane, alpha);
+}
+
+bool Motion::jumped(EntityHandle entity) const {
+    return entity.slot < poses_.size() && poses_[entity.slot].jumped && poses_[entity.slot].generation == entity.generation;
+}
+
+void Motion::clearJumps() {
+    for (const auto slot : jumps_) poses_[slot].jumped = false;
+    jumps_.clear();
+    cameraJumped_ = false;
+}
+
+}  // namespace haniya::render

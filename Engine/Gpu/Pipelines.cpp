@@ -2,6 +2,7 @@
 #include "Internal.hpp"
 
 #include <algorithm>
+#include <bit>
 
 namespace haniya::gpu {
 using namespace detail;
@@ -40,6 +41,8 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
             return Error{ErrorCode::InvalidValue, where, "depth format listed as a colour target"};
     if (desc.depth && !isDepth(*desc.depth))
         return Error{ErrorCode::InvalidValue, where, "depth target has a colour format"};
+    if (!std::has_single_bit(desc.samples) || !(d.adapter.sampleCounts & desc.samples))
+        return Error{ErrorCode::GpuFeature, where, std::to_string(desc.samples) + " samples; " + d.adapter.name + " has " + sampleCountText(d.adapter.sampleCounts)};
     for (auto& a : desc.attributes)
         if (std::ranges::none_of(desc.bindings, [&](auto& b) { return b.binding == a.binding; }))
             return Error{ErrorCode::InvalidValue, where, "attribute " + std::to_string(a.location) + " uses undeclared binding " + std::to_string(a.binding)};
@@ -90,7 +93,9 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     raster.depthBiasConstantFactor = desc.depthBias;
     raster.depthBiasSlopeFactor = desc.depthBiasSlope;
     VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    multisample.rasterizationSamples = static_cast<VkSampleCountFlagBits>(desc.samples);
+    multisample.alphaToCoverageEnable = desc.alphaToCoverage;
+    multisample.alphaToOneEnable = desc.alphaToCoverage && d.alphaToOne;
     VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     depth.depthTestEnable = desc.depth.has_value();
     depth.depthWriteEnable = desc.depth.has_value() && desc.depthWrite;
@@ -132,6 +137,7 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     object.pushConstantBytes = desc.pushConstantBytes;
     object.colors = desc.colors;
     object.depth = desc.depth;
+    object.samples = desc.samples;
     VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rendering};
     info.stageCount = 2;
     info.pStages = shaderStages;

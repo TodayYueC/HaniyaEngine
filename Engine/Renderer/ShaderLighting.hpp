@@ -24,7 +24,7 @@ float3 lightRadiance(LightData l, float3 position, out float3 direction) {
 
 // Fraction of light reaching atlas texel position `at` of one cascade: a box three texels wide,
 // weighted by the part of each texel it covers, so the result moves smoothly with the position.
-float cascadeLight(float2 at, float depth) {
+float cascadeLight(float2 at, float depth, float bias) {
     float2 corner = at - 0.5;
     int2 base = int2(floor(corner));
     float2 part = corner - float2(base);
@@ -35,7 +35,7 @@ float cascadeLight(float2 at, float depth) {
             float wx = dx == -1 ? 1.0 - part.x : dx == 2 ? part.x : 1.0;
             float wy = dy == -1 ? 1.0 - part.y : dy == 2 ? part.y : 1.0;
             float stored = textures[pc.shadowMap].Load(int3(base + int2(dx, dy), 0)).r;
-            lit += depth <= stored + 1e-4 ? wx * wy : 0.0;
+            lit += depth <= stored + bias ? wx * wy : 0.0;
         }
     return lit / 9.0;
 }
@@ -50,15 +50,15 @@ float shadowFactor(FrameHeader header, float3 position, float3 normal) {
     float limit = 1.0 - max(0.03, 6.0 / size);  // keeps the filter inside its part of the atlas
     float lit = 0.0, left = 1.0;
     for (uint c = 0; c < header.cascades; ++c) {
-        CascadeData cd = buffers[pc.frame].Load<CascadeData>(48 + c * 80);
-        float4 p = float4(position + normal * cd.info.x * 1.5, 1.0);
+        CascadeData cd = buffers[pc.frame].Load<CascadeData>(lightsOffset + header.lightCount * 64 + c * 80);
+        float4 p = float4(position + normal * cd.info.x * cd.info.z, 1.0);
         float3 clip = float3(dot(cd.row0, p), dot(cd.row1, p), dot(cd.row2, p));
         float edge = max(abs(clip.x), abs(clip.y));
         if (edge > limit || clip.z < 0.0 || clip.z > 1.0)
             continue;
         float2 at = float2((clip.x * 0.5 + 0.5 + float(c)) * size, (0.5 - clip.y * 0.5) * size);
         float share = left * saturate((limit - edge) * 10.0);
-        lit += share * cascadeLight(at, clip.z);
+        lit += share * cascadeLight(at, clip.z, cd.info.w);
         left -= share;
         if (left < 0.004)
             break;

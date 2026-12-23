@@ -4,6 +4,7 @@
 // SceneDraw.cpp (draw calls) and FrameRecorder.cpp (order of the stages and passes).
 #include "PassGraph.hpp"
 #include "RendererInternal.hpp"
+#include "Smoothing.hpp"
 
 #include <chrono>
 
@@ -11,7 +12,14 @@ namespace haniya::renderer::detail {
 
 struct FrameRecorder {
     using Work = Renderer::Impl::Work;
-    enum class Which { All, ThreeD, OpaqueOnly, TransparentOnly, Canvas, Shadow, Offscreen };
+    enum class Which { All, ThreeD, OpaqueOnly, TransparentOnly, Canvas, Shadow, Offscreen, Motion };
+    // The open pass that draw calls go into.
+    struct PassShape {
+        gpu::Format format;
+        bool encode = false;  // shaders gamma-encode
+        std::uint32_t samples = 1;
+        bool depth = true;
+    };
 
     Renderer::Impl& impl;
     const render::Frame& frame;
@@ -29,7 +37,11 @@ struct FrameRecorder {
 private:
     // Target and shaders.
     gpu::TextureDesc desc;
-    std::uint32_t width = 0, height = 0;
+    std::uint32_t width = 0, height = 0;  // of the 3D image; the canvas and ids keep the target's size
+    std::uint32_t samples = 1;
+    bool temporal = false, repeated = false;
+    std::array<float, 2> jitterPixels{};
+    Renderer::Impl::Depth* depth = nullptr;
     std::string activeSky, activeFog;
     std::vector<std::string> effects;
     bool useM2C = false, hasDefaultSky = false, unlit = false;
@@ -45,7 +57,7 @@ private:
     std::vector<render::ViewItem> offscreenViews;
     const Work* mainView = nullptr;
     std::uint32_t shadowLight = UINT32_MAX;
-    std::array<CascadeGpu, cascadeCount> cascades{};
+    std::vector<CascadeGpu> cascades;
 
     // Frame data on the GPU.
     Header header{};
@@ -55,6 +67,12 @@ private:
     Constants constants{};
     PassGraph graph;  // M2-C passes; IBL adds its own while the frame data is uploaded
     std::vector<GraphTexture> iblReads;
+    std::uint32_t canvasFrame = 0;  // like constants.frame, with the target's size
+
+    // The previous frame, for temporal accumulation.
+    std::vector<TemporalView> temporalViews;
+    std::uint32_t motionSlot = noTexture;
+    bool motionAnything = false;
 
     using Clock = std::chrono::steady_clock;
     Clock::time_point phaseStart;
@@ -70,7 +88,12 @@ private:
     void emitView(Work& w, const render::ViewItem& view, bool canvas);
     void emitCasters(Work& w);
     Status planViews();
-    void planCascades();
+    Status planCascades();
+
+    Status beginTemporal();
+    Status uploadPast();
+    Status uploadMotion();
+    bool movesOnItsOwn(const Work& w, std::size_t batch) const;
 
     std::uint32_t slotOf(gpu::BufferHandle b) const { return std::get<std::uint32_t>(device->bindless(b)); }
     // A device buffer that belongs to the list, which destroys it once it has run.
@@ -83,9 +106,9 @@ private:
 
     // The clear colour is what an 8-bit UNORM target shows; a linear target gets it decoded.
     std::array<float, 4> clearOf(bool linear) const;
-    Status drawSky(gpu::CommandList& l, const Work& w, gpu::Format format, bool encode);
+    Status drawSky(gpu::CommandList& l, const Work& w, const PassShape& pass);
     // Records the chosen views into the open pass.
-    Status drawWorks(gpu::CommandList& l, Which which, gpu::Format format, bool encode, std::array<float, 4> clear,
+    Status drawWorks(gpu::CommandList& l, Which which, const PassShape& pass, std::array<float, 4> clear,
                      std::uint32_t shadowMap, std::size_t offscreenIdx = SIZE_MAX);
 
     bool hasCanvas() const;

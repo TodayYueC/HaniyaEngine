@@ -117,7 +117,7 @@ struct TextureObject : Tracking {
     VmaAllocation allocation = nullptr;  // null for swapchain images
     Format format = Format::RGBA8Unorm;
     TextureDimension dimension = TextureDimension::Tex2D;
-    std::uint32_t width = 0, height = 0, mips = 1, layers = 1, usage = 0;
+    std::uint32_t width = 0, height = 0, mips = 1, layers = 1, samples = 1, usage = 0;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;  // after every submitted batch
     std::uint32_t slot = NoSlot;
     std::vector<StorageView> storageViews;
@@ -130,6 +130,7 @@ struct PipelineObject : Tracking {
     std::uint32_t pushConstantBytes = 0;
     std::vector<Format> colors;
     std::optional<Format> depth;
+    std::uint32_t samples = 1;
 };
 
 struct SamplerObject : Tracking {
@@ -146,8 +147,8 @@ struct CommandPool {
     std::uint32_t family = 0;
     std::vector<VkCommandBuffer> buffers;
     std::uint32_t used = 0;
-    static constexpr std::uint32_t maxMarkers = 64;
-    VkQueryPool markers = VK_NULL_HANDLE;
+    static constexpr std::uint32_t markerBlock = 64;
+    std::vector<VkQueryPool> markers;  // One more block whenever a list needs it.
     std::vector<std::string> names;
     std::uint32_t listIndex = 0;
 };
@@ -236,7 +237,7 @@ struct Device::Impl {
     std::array<std::uint8_t, 3> slotOf{0, 0, 0};  // logical Queue -> physical slot
     std::vector<std::uint32_t> families;          // distinct families in use (concurrent sharing)
     float maxAnisotropy = 1.0f;
-    bool multiDrawIndirect = false;
+    bool multiDrawIndirect = false, alphaToOne = false;
 
     // Guards the pools, object tracking, queues, garbage, the ring and the upload batch. Recording
     // threads take it shared for handle lookups; creation, destruction and submission take it
@@ -341,6 +342,7 @@ struct CommandList::Impl {
     std::uint32_t pipelineConstants = 0;
     std::vector<Format> passColors;
     std::optional<Format> passDepth;
+    std::uint32_t passSamples = 1;
     std::vector<detail::TextureUse> textures;
     std::unordered_map<std::uint32_t, std::size_t> textureAt;          // texture index -> position in textures
     std::unordered_map<std::uint64_t, std::uint32_t> refs;            // (kind << 32 | index) -> generation

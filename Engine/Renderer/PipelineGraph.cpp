@@ -29,7 +29,7 @@ Status validatePasses(const RenderPipelineDesc& pipeline, const std::array<std::
 Status PipelineGraphBuilder::build() {
     const bool useAtm = opt.atmosphere.has_value();
     finalImage = graph.importTexture(ctx.target, "final");
-    depthImage = graph.importTexture(impl.depth, "sceneDepth");
+    depthImage = graph.importTexture(ctx.depth.texture, "sceneDepth");
     HANIYA_TRY(targets, registerPipelineTargets(graph, opt.pipeline, width, height));
     namedTargets = std::move(targets);
     if (auto e = validatePasses(opt.pipeline, impl.device->dispatchLimits())) return e;
@@ -38,7 +38,8 @@ Status PipelineGraphBuilder::build() {
     const auto hasSlot = [&](PassSlot slot) {
         return std::any_of(passes.begin(), passes.end(), [&](const auto& p) { return p.slot == slot; });
     };
-    const bool needIntermediate = useAtm || !ctx.effects.empty() ||
+    const bool scaled = width != ctx.targetDesc.width || height != ctx.targetDesc.height;
+    const bool needIntermediate = useAtm || !ctx.effects.empty() || opt.antialias.any() || scaled ||
         std::any_of(passes.begin(), passes.end(), [&](const auto& p) {
             // Passes write linear colour, which an UNORM target cannot take without the final encode.
             return readsSceneColor(p) || readsSceneDepth(p) || isLegacyEffect(p) || (unorm && targetsSceneColor(p));
@@ -49,8 +50,14 @@ Status PipelineGraphBuilder::build() {
 
     // Linear colour either way; 8 bits only suffice with sRGB steps.
     const gpu::Format sceneFmt = useAtm && !opt.atmosphere->hdr ? gpu::Format::RGBA8Srgb : gpu::Format::RGBA16Float;
+    // Edge blending and resampling work on what is shown, so they need it as a texture.
+    displayImage = finalImage;
+    if (opt.threeD && (opt.antialias.post || scaled)) {
+        displayFormat = unorm ? gpu::Format::RGBA8Unorm : gpu::Format::RGBA16Float;
+        displayImage = graph.createTexture("display", {width, height, displayFormat, gpu::RenderTarget | gpu::Sampled, "display colour"});
+    }
     const gpu::TextureDesc sceneDesc{width, height, sceneFmt, gpu::RenderTarget | gpu::Sampled, "scene colour"};
-    currentColor = needIntermediate ? graph.createTexture("sceneColor", sceneDesc) : finalImage;
+    currentColor = needIntermediate ? graph.createTexture("sceneColor", sceneDesc) : displayImage;
     if (needIntermediate) currentColorFmt = sceneFmt;
     if (ctx.hasIbl && ctx.stats.iblRebuilds > 0) barrierAfter = {"ibl"};
 
@@ -61,17 +68,22 @@ Status PipelineGraphBuilder::build() {
     if (auto e = addScene(needIntermediate, hasSlot(PassSlot::AfterOpaque), canvasLast)) return e;
     if (auto e = emitSlot(PassSlot::AfterTransparent)) return e;
     if (auto e = emitSlot(PassSlot::BeforePost)) return e;
-    const bool hasAfterPost = hasSlot(PassSlot::AfterPost);
-    if (auto e = addEffects(sceneDesc, !useAtm && !hasAfterPost)) return e;
+    const bool hasAfterPost = hasSlot(PassSlot::AfterPost), temporal = opt.threeD && opt.antialias.temporal;
+    if (auto e = addEffects(sceneDesc, !useAtm && !hasAfterPost && !temporal)) return e;
+    if (temporal)
+        if (auto e = addTemporal(!useAtm && hasAfterPost)) return e;
     if (auto e = addPost(hasAfterPost)) return e;
+    if (auto e = addFinish()) return e;
+    if (scaled && opt.depthReadback)
+        if (auto e = addDepthReadback()) return e;
 
     if (ctx.hasCanvas && canvasLast) {
         PassNode canvas;
         canvas.name = "canvas";
-        canvas.textures = {{finalImage, GraphAccess::ColorWrite}, {depthImage, GraphAccess::DepthWrite}};
+        canvas.textures = {{finalImage, GraphAccess::ColorWrite}};
         canvas.after = barrierAfter;
         canvas.run = [this](gpu::CommandList& l) -> Status {
-            return ctx.drawCanvas(l, graph.texture(finalImage), graph.texture(depthImage));
+            return ctx.drawCanvas(l, graph.texture(finalImage));
         };
         graph.addPass(std::move(canvas));
     }
@@ -81,7 +93,7 @@ Status PipelineGraphBuilder::build() {
 Status PipelineGraphBuilder::addShadows() {
     if (ctx.shadowLight == UINT32_MAX) return {};
     shadowImage = graph.createTexture("shadows",
-        {cascadeCount * opt.shadowSize, opt.shadowSize, gpu::Format::D32Float, gpu::DepthTarget | gpu::Sampled, "shadow cascades"});
+        {opt.shadowCascades * opt.shadowSize, opt.shadowSize, gpu::Format::D32Float, gpu::DepthTarget | gpu::Sampled, "shadow cascades"});
     PassNode node;
     node.name = "shadows";
     node.textures = {{shadowImage, GraphAccess::DepthWrite}};
@@ -107,17 +119,37 @@ Result<std::uint32_t> PipelineGraphBuilder::shadowSlot(GraphTexture image) const
     return impl.device->bindless(graph.texture(image));
 }
 
+GraphTexture PipelineGraphBuilder::multisampled(PassNode& node, std::string name, gpu::Format format, std::uint32_t usage,
+                                                std::uint32_t w, std::uint32_t h) {
+    if (ctx.samples == 1) return {};
+    gpu::TextureDesc desc{w, h, format, usage, "scene samples"};
+    desc.samples = ctx.samples;
+    const auto image = graph.createTexture(std::move(name), desc);
+    node.textures.push_back({image, usage == gpu::DepthTarget ? GraphAccess::DepthWrite : GraphAccess::ColorWrite});
+    return image;
+}
+
 Status PipelineGraphBuilder::addScene(bool needIntermediate, bool split, bool canvasLast) {
+    GraphTexture msColour, msDepth;
     auto add = [&](std::string name, bool opaque, bool transparent) {
         PassNode node;
         node.name = name;
         node.textures = {{currentColor, GraphAccess::ColorWrite}, {depthImage, GraphAccess::DepthWrite}};
+        if (msColour) {
+            node.textures.push_back({msColour, GraphAccess::ColorWrite});
+            node.textures.push_back({msDepth, GraphAccess::DepthWrite});
+        } else {
+            msColour = multisampled(node, "sceneSamples", currentColorFmt, gpu::RenderTarget, width, height);
+            msDepth = multisampled(node, "depthSamples", gpu::Format::D32Float, gpu::DepthTarget, width, height);
+        }
         readSceneInputs(node, {});
         node.after = barrierAfter;
-        node.run = [this, colour = currentColor, format = currentColorFmt, encode = !needIntermediate && unorm, opaque, transparent,
-                    canvasLast](gpu::CommandList& l) -> Status {
+        node.run = [this, colour = currentColor, msColour, msDepth, format = currentColorFmt, encode = !needIntermediate && unorm, opaque,
+                    transparent, canvasLast](gpu::CommandList& l) -> Status {
             HANIYA_TRY(shadowMap, shadowSlot(shadowImage));
-            return ctx.drawScene(l, graph.texture(colour), graph.texture(depthImage), format, encode, opaque, transparent, !canvasLast, shadowMap);
+            const SceneTargets to = msColour ? SceneTargets{graph.texture(msColour), graph.texture(msDepth), graph.texture(colour), graph.texture(depthImage)}
+                                             : SceneTargets{graph.texture(colour), graph.texture(depthImage), {}, {}};
+            return ctx.drawScene(l, to, format, encode, opaque, transparent, !canvasLast, shadowMap);
         };
         graph.addPass(std::move(node));
         barrierAfter = {std::move(name)};
@@ -128,6 +160,7 @@ Status PipelineGraphBuilder::addScene(bool needIntermediate, bool split, bool ca
     }
     add("scene.opaque", true, false);
     if (auto e = emitSlot(PassSlot::AfterOpaque)) return e;
+    if (msColour) addRestore(msColour, msDepth);
     add("scene.transparent", false, true);
     return {};
 }
@@ -136,8 +169,8 @@ Status PipelineGraphBuilder::addEffects(const gpu::TextureDesc& sceneDesc, bool 
     for (std::size_t k = 0; k < ctx.effects.size(); ++k) {
         const bool last = lastIsFinal && k + 1 == ctx.effects.size();
         const GraphTexture src = currentColor;
-        const GraphTexture dst = last ? finalImage : graph.createTexture("effect." + std::to_string(k), sceneDesc);
-        const gpu::Format format = last ? ctx.targetDesc.format : sceneDesc.format;
+        const GraphTexture dst = last ? displayImage : graph.createTexture("effect." + std::to_string(k), sceneDesc);
+        const gpu::Format format = last ? displayFormat : sceneDesc.format;
         PassNode node;
         node.name = "effect " + ctx.effects[k];
         node.textures = {{src, GraphAccess::Sampled}, {dst, GraphAccess::ColorWrite}};
@@ -165,17 +198,17 @@ Status PipelineGraphBuilder::addEffects(const gpu::TextureDesc& sceneDesc, bool 
 
 Status PipelineGraphBuilder::addPost(bool hasAfterPost) {
     auto present = [&](bool encode) -> Status {
-        if (auto e = impl.atm->addBlitPass(graph, *impl.materials, currentColor, finalImage, ctx.targetDesc.format,
+        if (auto e = impl.atm->addBlitPass(graph, *impl.materials, currentColor, displayImage, displayFormat,
                                            encode, barrierAfter, ctx.stats))
             return e;
-        currentColor = finalImage;
-        currentColorFmt = ctx.targetDesc.format;
+        currentColor = displayImage;
+        currentColorFmt = displayFormat;
         barrierAfter = {"present"};
         return {};
     };
     if (!opt.atmosphere) {
         if (auto e = emitSlot(PassSlot::AfterPost)) return e;
-        return currentColor != finalImage ? present(unorm) : Status{};
+        return currentColor != displayImage ? present(unorm) : Status{};
     }
     HANIYA_TRY(lut, AtmosphereState::resolveLut(*impl.device, *impl.objects, *impl.cache, ctx.frame, opt));
     const auto& passes = opt.pipeline.passes;
@@ -183,21 +216,22 @@ Status PipelineGraphBuilder::addPost(bool hasAfterPost) {
         return p.slot == PassSlot::AfterPost && (readsSceneColor(p) || isLegacyEffect(p));
     });
     // Linear targets keep float precision between tone mapping and AfterPost; UNORM ones get encoded values.
-    const gpu::Format format = !sampled ? ctx.targetDesc.format : unorm ? gpu::Format::RGBA8Unorm : gpu::Format::RGBA16Float;
+    const gpu::Format format = !sampled ? displayFormat : unorm ? gpu::Format::RGBA8Unorm : gpu::Format::RGBA16Float;
     const GraphTexture toneMapped = sampled
         ? graph.createTexture("postColor", {width, height, format, gpu::RenderTarget | gpu::Sampled, "post color"})
-        : finalImage;
+        : displayImage;
     HANIYA_TRY(last, impl.atm->addPostPasses(graph, *impl.materials, width, height, currentColor, toneMapped, format,
                                              unorm, ctx.linearSamplerSlot, *opt.atmosphere, lut, barrierAfter, ctx.stats));
     currentColor = toneMapped;
     currentColorFmt = format;
     barrierAfter = {last};
     if (auto e = emitSlot(PassSlot::AfterPost)) return e;
-    return currentColor != finalImage ? present(false) : Status{};
+    return currentColor != displayImage ? present(false) : Status{};
 }
 
 Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, PipelineRunContext& ctx) {
     if (!impl.customPasses) impl.customPasses = std::make_unique<CustomPassState>(*impl.device);
+    if (!impl.smoothing) impl.smoothing = std::make_unique<SmoothingState>(*impl.device);
     if (!impl.atm) impl.atm = std::make_unique<AtmosphereState>(*impl.device);
     PipelineGraphBuilder builder(impl, ctx);
     if (auto e = builder.build()) return *e;

@@ -11,7 +11,7 @@ using namespace detail;
 
 namespace {
 bool writable(VkImageLayout l) {
-    return l == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || l == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL ||
+    return l == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || l == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL || l == VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL ||
            l == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL || l == VK_IMAGE_LAYOUT_GENERAL;
 }
 
@@ -122,13 +122,31 @@ void CommandList::beginPass(const RenderPass& pass) {
     s.passColors.clear();
     s.passDepth.reset();
     std::uint32_t width = 0, height = 0;
+    s.passSamples = 1;
     auto size = [&](const TextureObject& t) -> bool {
         if (width == 0) {
             width = t.width;
             height = t.height;
+            s.passSamples = t.samples;
             return true;
         }
-        return t.width == width && t.height == height;
+        return t.width == width && t.height == height && t.samples == s.passSamples;
+    };
+    // Moves the single-sampled target of a resolve into place and returns its view.
+    auto resolveView = [&](TextureHandle h, const TextureObject& from, TextureUsage usage, VkImageLayout layout, const std::string& where) -> VkImageView {
+        TextureObject* t = s.device->textures.get(h);
+        if (!t) {
+            s.fail(stale(where, "resolve target"));
+            return VK_NULL_HANDLE;
+        }
+        if (from.samples == 1 || t->samples != 1 || t->format != from.format || !(t->usage & usage) || t->width != from.width || t->height != from.height) {
+            s.fail(Error{ErrorCode::InvalidValue, where, "a resolve needs a multisampled source and a single-sampled target of the same size and format"});
+            return VK_NULL_HANDLE;
+        }
+        if (!s.reference(Kind::Texture, h.index, h.generation, "commands.pass"))
+            return VK_NULL_HANDLE;
+        s.transition(h, *t, layout);
+        return t->view;
     };
     for (std::size_t i = 0; i < pass.colors.size(); ++i) {
         auto& target = pass.colors[i];
@@ -139,7 +157,7 @@ void CommandList::beginPass(const RenderPass& pass) {
         if (!(t->usage & RenderTarget))
             return s.fail(Error{ErrorCode::InvalidValue, where, "texture is not a render target"});
         if (!size(*t))
-            return s.fail(Error{ErrorCode::InvalidValue, where, "targets differ in size"});
+            return s.fail(Error{ErrorCode::InvalidValue, where, "targets differ in size or sample count"});
         if (!s.reference(Kind::Texture, target.texture.index, target.texture.generation, "commands.pass"))
             return;
         s.transition(target.texture, *t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -150,6 +168,13 @@ void CommandList::beginPass(const RenderPass& pass) {
         a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         if (target.clear)
             std::memcpy(a.clearValue.color.float32, target.clear->data(), sizeof(float) * 4);
+        if (target.resolve) {
+            a.resolveImageView = resolveView(target.resolve, *t, RenderTarget, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, where + ".resolve");
+            if (!a.resolveImageView)
+                return;
+            a.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+            a.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
         colors.push_back(a);
         s.passColors.push_back(t->format);
     }
@@ -161,7 +186,7 @@ void CommandList::beginPass(const RenderPass& pass) {
         if (!(t->usage & DepthTarget))
             return s.fail(Error{ErrorCode::InvalidValue, "commands.pass.depth", "texture is not a depth target"});
         if (!size(*t))
-            return s.fail(Error{ErrorCode::InvalidValue, "commands.pass.depth", "targets differ in size"});
+            return s.fail(Error{ErrorCode::InvalidValue, "commands.pass.depth", "targets differ in size or sample count"});
         if (!s.reference(Kind::Texture, pass.depth->texture.index, pass.depth->texture.generation, "commands.pass"))
             return;
         s.transition(pass.depth->texture, *t, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
@@ -170,6 +195,13 @@ void CommandList::beginPass(const RenderPass& pass) {
         depth.loadOp = pass.depth->clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         depth.clearValue.depthStencil.depth = pass.depth->clear.value_or(1.0f);
+        if (pass.depth->resolve) {
+            depth.resolveImageView = resolveView(pass.depth->resolve, *t, DepthTarget, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, "commands.pass.depth.resolve");
+            if (!depth.resolveImageView)
+                return;
+            depth.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+            depth.resolveImageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+        }
         s.passDepth = t->format;
     }
     VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -222,6 +254,9 @@ void CommandList::setPipeline(PipelineHandle h) {
             return s.fail(Error{ErrorCode::InvalidValue, "commands.pipeline", "setPipeline outside a pass"});
         if (p->colors != s.passColors || p->depth != s.passDepth)
             return s.fail(Error{ErrorCode::InvalidValue, "commands.pipeline", "pipeline target formats do not match the pass"});
+        if (p->samples != s.passSamples)
+            return s.fail(Error{ErrorCode::InvalidValue, "commands.pipeline", "the pipeline draws " + std::to_string(p->samples) +
+                                                                                  " samples into a pass of " + std::to_string(s.passSamples)});
     }
     if (!s.reference(Kind::Pipeline, h.index, h.generation, "commands.pipeline"))
         return;
@@ -517,7 +552,7 @@ void CommandList::copyTextureToBuffer(TextureHandle source, BufferHandle destina
     if (!(src->usage & CopySource))
         return s.fail(Error{ErrorCode::InvalidValue, where, "source texture lacks CopySource usage"});
     if (src->format != Format::RGBA8Unorm && src->format != Format::RGBA8Srgb &&
-        src->format != Format::R32Uint && src->format != Format::D32Float)
+        src->format != Format::R32Uint && src->format != Format::R32Float && src->format != Format::D32Float)
         return s.fail(Error{ErrorCode::Unsupported, where, std::string("cannot copy ") + formatName(src->format)});
     if (dst->memory != Memory::Readback || !(dst->usage & TransferDestination))
         return s.fail(Error{ErrorCode::InvalidValue, where, "destination must be a TransferDestination readback buffer"});
@@ -597,18 +632,19 @@ void CommandList::timestamp(std::string_view name) {
     if (s.inPass)
         return s.fail(Error{ErrorCode::InvalidValue, "commands.timestamp", "timestamp inside a pass"});
     auto& pool = s.pool;
-    if (pool.names.size() >= pool.maxMarkers)
-        return s.fail(Error{ErrorCode::Exhausted, "commands.timestamp", "too many stage markers in this list"});
-    if (!pool.markers) {
+    const auto block = pool.names.size() / pool.markerBlock;
+    const auto index = std::uint32_t(pool.names.size() % pool.markerBlock);
+    if (block == pool.markers.size()) {
         VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        info.queryCount = pool.maxMarkers;
-        if (auto r = d.vk.vkCreateQueryPool(d.device, &info, nullptr, &pool.markers); r != VK_SUCCESS)
+        info.queryCount = pool.markerBlock;
+        VkQueryPool created = VK_NULL_HANDLE;
+        if (auto r = d.vk.vkCreateQueryPool(d.device, &info, nullptr, &created); r != VK_SUCCESS)
             return s.fail(vkError("commands.timestamp", "vkCreateQueryPool", r));
+        pool.markers.push_back(created);
     }
-    if (pool.names.empty())
-        d.vk.vkCmdResetQueryPool(s.cmd, pool.markers, 0, pool.maxMarkers);
-    d.vk.vkCmdWriteTimestamp2(s.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool.markers, std::uint32_t(pool.names.size()));
+    if (index == 0) d.vk.vkCmdResetQueryPool(s.cmd, pool.markers[block], 0, pool.markerBlock);
+    d.vk.vkCmdWriteTimestamp2(s.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool.markers[block], index);
     pool.names.emplace_back(name);
 }
 

@@ -13,6 +13,7 @@ DrawContext _haniyaMakeDrawContext(InstanceData t, uint mat, uint instance) {
     ctx.instance = instance;
     ctx.model = float4x4(t.row0, t.row1, t.row2, float4(0.0, 0.0, 0.0, 1.0));
     ctx.eye = pc.eye.xyz;
+    _haniyaLookBack(ctx.time, ctx.tick, ctx.eye);
     ctx.viewport = float2(float(header.pad1), float(header.pad2));
     ctx.instanceParams = t.params;
     return ctx;
@@ -36,9 +37,7 @@ VertexInput _haniyaEvalVertex(uint vertId, uint instId, InstanceData t, uint mat
     return vi;
 }
 
-[shader("vertex")]
-VertexOut vertexMain(uint vertId : SV_VertexID, uint instId : SV_VulkanInstanceID, out float size : SV_PointSize) {
-    size = _haniyaPointSize();
+VertexOut _haniyaVertex(uint vertId, uint instId) {
     InstanceData t = instanceAt(instId);
     uint mat = materialOf(instId);
     VertexInput vi = _haniyaEvalVertex(vertId, instId, t, mat);
@@ -53,6 +52,16 @@ VertexOut vertexMain(uint vertId : SV_VertexID, uint instId : SV_VulkanInstanceI
     o.instance = t.params;
     o.material = mat;
     return o;
+}
+
+[shader("vertex")]
+VertexOut vertexMain(uint vertId : SV_VertexID, uint instId : SV_VulkanInstanceID, out float size : SV_PointSize) {
+    size = _haniyaPointSize();
+    return _haniyaVertex(vertId, instId);
+}
+
+float3 _haniyaPosition(uint vertId, uint instId, InstanceData t) {
+    return _haniyaEvalVertex(vertId, instId, t, materialOf(instId)).position;
 }
 
 #ifdef _HANIYA_HAS_VERTEX
@@ -142,12 +151,10 @@ float3 _haniyaHookLighting(Surface s, EnvContext env) {
 }
 #endif
 
-[shader("fragment")]
-float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
+// The surface after its hook, before the alpha mask.
+Surface _haniyaHooked(MaterialData m, VertexOut i, bool front, EnvContext env) {
     _haniyaBindMaterial(i.material);
-    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
     Surface s = _haniyaSurface(m, i, front);
-    EnvContext env = makeEnvContext();
 #ifdef _HANIYA_HAS_SURFACE
     SurfaceContext sctx;
     sctx.time = env.time;
@@ -159,7 +166,17 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
     sctx.viewDir = normalize(pc.eye.xyz - s.position);
     surface(s, sctx);
 #endif
-    if (m.alphaMode == 1 && s.albedo.a < m.cutoff) discard;
+    return s;
+}
+
+float _haniyaAlpha(MaterialData m, VertexOut i, bool front) { return _haniyaHooked(m, i, front, makeEnvContext()).albedo.a; }
+
+[shader("fragment")]
+float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
+    EnvContext env = makeEnvContext();
+    Surface s = _haniyaHooked(m, i, front, env);
+    _haniyaMask(m, s.albedo.a);
     float3 rgb;
     if (s.unlit) {
         rgb = s.albedo.rgb + s.emissive;

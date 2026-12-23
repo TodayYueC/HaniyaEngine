@@ -62,6 +62,7 @@ struct Adapter {
     // Largest images the device can create, in pixels per side and array layers.
     std::uint32_t maxTextureSize = 0, maxCubeSize = 0, maxTextureLayers = 0;
     float maxPointSize = 1;  // pixels
+    std::uint32_t sampleCounts = 1;  // mask of the counts (1 | 2 | 4 ...) that work for colour and depth targets
     std::vector<std::string> missing;  // readable reasons this adapter cannot be used; empty = usable
     bool usable() const noexcept { return missing.empty(); }
 };
@@ -130,6 +131,8 @@ struct TextureDesc {
     std::uint32_t mips = 1;  // render and depth targets have one level
     TextureDimension dimension = TextureDimension::Tex2D;
     std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, >=1 for Tex2DArray
+    // Above 1 the texture is only a render or depth target; a pass resolves it into an ordinary one.
+    std::uint32_t samples = 1;
 };
 
 enum class Filter : std::uint8_t { Nearest, Linear };
@@ -185,6 +188,10 @@ struct GraphicsPipelineDesc {
     float depthBias = 0, depthBiasSlope = 0;  // constant and slope-scaled, for shadow maps
     std::uint32_t pushConstantBytes = 0;  // a multiple of 4, at most 128
     std::string label;
+    std::uint32_t samples = 1;  // of the pass targets
+    // Turns the fragment's alpha into how many samples it covers; the target then stores alpha 1
+    // where the adapter can do that.
+    bool alphaToCoverage = false;
 };
 
 struct ComputePipelineDesc {
@@ -196,11 +203,13 @@ struct ComputePipelineDesc {
 struct ColorAttachment {
     TextureHandle texture;
     std::optional<std::array<float, 4>> clear;  // empty = keep previous contents
+    TextureHandle resolve{};  // takes the average of the samples when the pass ends
 };
 
 struct DepthAttachment {
     TextureHandle texture;
     std::optional<float> clear;
+    TextureHandle resolve{};  // takes the depth of the first sample when the pass ends
 };
 
 struct RenderPass {
@@ -296,7 +305,7 @@ struct DeviceOptions {
     std::uint64_t uploadRing = 16ull << 20;  // bytes of the persistently mapped upload ring
     std::vector<std::byte> pipelineCache;    // from Device::pipelineCache; invalid data is ignored
     bool timing = false;                     // GPU timestamps around every graphics/compute submission
-    bool stageTiming = false;                // also collect up to 64 markers per command list
+    bool stageTiming = false;                // also collect the markers of command lists
 };
 
 struct StageTime {
@@ -445,6 +454,7 @@ private:
 };
 
 const char* formatName(Format format) noexcept;
+std::string sampleCountText(std::uint32_t mask);  // Adapter::sampleCounts as "1, 2, 4 or 8"
 const char* kindName(AdapterKind kind) noexcept;
 const char* queueName(Queue queue) noexcept;
 std::uint32_t bytesPerPixel(Format format) noexcept;

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <tuple>
 
 namespace haniya::renderer::detail {
 
@@ -36,9 +37,9 @@ std::array<float, 4> FrameRecorder::clearOf(bool linear) const {
     return std::array<float, 4>{c.r, c.g, c.b, c.a};
 }
 
-Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, gpu::Format format, bool encode) {
+Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, const PassShape& pass) {
     if (!activeSky.empty()) {
-        HANIYA_TRY(skyPipe, impl.skyPipeline(activeSky, format));
+        HANIYA_TRY(skyPipe, impl.skyPipeline(activeSky, pass.format, pass.samples));
         l.setPipeline(skyPipe);
         const auto rAxis = normalized(w.view->world.axis[0]);
         const auto uAxis = normalized(w.view->world.axis[1]);
@@ -48,49 +49,56 @@ Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, gpu::Format fo
         sc.right[0] = rAxis.x; sc.right[1] = rAxis.y; sc.right[2] = rAxis.z;
         sc.up[0] = uAxis.x; sc.up[1] = uAxis.y; sc.up[2] = uAxis.z;
         sc.forward[0] = fAxis.x; sc.forward[1] = fAxis.y; sc.forward[2] = fAxis.z;
+        // The projection moves by the jitter; so must the directions seen through each pixel.
+        for (int i = 0; i < 3; ++i)
+            sc.forward[i] -= sc.right[i] * (tanY * w.aspect * w.jitter[0]) + sc.up[i] * (tanY * w.jitter[1]);
         sc.eye[0] = w.eye.x; sc.eye[1] = w.eye.y; sc.eye[2] = w.eye.z;
         sc.lens[0] = tanY * w.aspect; sc.lens[1] = tanY;
         sc.lens[2] = w.view->lens.orthographic ? 1.0f : 0.0f;
         sc.frame = constants.frame;
-        sc.encode = encode;
+        sc.encode = pass.encode;
         l.pushConstants(std::as_bytes(std::span(&sc, 1)));
         l.draw(3);
         ++stats.drawCalls;
         ++stats.inputTriangles;
     } else if (hasDefaultSky && skyParamsBuf) {
         if (!impl.atm) impl.atm = std::make_unique<AtmosphereState>(*device);
-        return impl.atm->drawDefaultSky(l, *materials, format, *w.view, w.aspect, slotOf(skyParamsBuf), encode, stats);
+        return impl.atm->drawDefaultSky(l, *materials, pass.format, pass.samples, *w.view, w.aspect, w.jitter, slotOf(skyParamsBuf), pass.encode, stats);
     }
     return {};
 }
 
-Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, gpu::Format format, bool encode, std::array<float, 4> clear,
+Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShape& pass, std::array<float, 4> clear,
                                 std::uint32_t shadowMap, std::size_t offscreenIdx) {
+    const bool motion = which == Which::Motion;  // shadowMap is the motion data then
     gpu::PipelineHandle current{};
     bool clockwise = false;
     const GpuDevice::Impl::Object* boundMesh = nullptr;
     // Keep the descriptor index in range even if the driver prefetches it before
     // the shader's branch. Slot zero can also be a real atlas, so use a separate flag.
-    constants.hasShadowMap = shadowMap != noTexture;
-    constants.shadowMap = constants.hasShadowMap ? shadowMap : 0;
+    constants.hasShadowMap = !motion && shadowMap != noTexture;
+    constants.shadowMap = shadowMap != noTexture ? shadowMap : 0;
+    const auto lit = std::pair{constants.frame, constants.clusters};
     for (const auto& w : works) {
         if (which == Which::Offscreen) {
             if (!w.offscreen || w.offscreenIndex != offscreenIdx) continue;
         } else {
             if (w.offscreen) continue;
             if ((which == Which::Shadow) != w.shadow) continue;
-            if ((which == Which::ThreeD || which == Which::OpaqueOnly || which == Which::TransparentOnly) && w.canvas) continue;
+            if ((which == Which::ThreeD || which == Which::OpaqueOnly || which == Which::TransparentOnly || motion) && w.canvas) continue;
             if (which == Which::Canvas && !w.canvas) continue;
         }
-        constants.encode = (encode ? 1u : 0u) | (w.canvas ? 2u : 0u);
+        constants.encode = (pass.encode ? 1u : 0u) | (w.canvas ? 2u : 0u);
+        if (motion) constants.clusters = w.motionIndex;
+        constants.frame = w.canvas ? canvasFrame : lit.first;
         l.setViewport(static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
                       static_cast<float>(w.rect.height));
         Rect currentScissor = w.rect;
         l.setScissor(currentScissor.x, currentScissor.y, currentScissor.width, currentScissor.height);
-        if (!w.canvas && !w.shadow && which != Which::TransparentOnly) {
+        if (!w.canvas && !w.shadow && which != Which::TransparentOnly && !motion) {
             l.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
             if (!ids && w.view && (!w.offscreen || options.pipeline.passes[w.offscreenIndex].renderSky)) {
-                if (auto e = drawSky(l, w, format, encode)) return e;
+                if (auto e = drawSky(l, w, pass)) return e;
                 current = {};
                 clockwise = false;
             }
@@ -104,6 +112,7 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, gpu::Format fo
         for (std::size_t b = 0; b < w.batches.size(); ++b) {
             if (which == Which::OpaqueOnly && w.kinds[b] != Kind::Opaque) continue;
             if (which == Which::TransparentOnly && w.kinds[b] != Kind::Blended) continue;
+            if (motion && !movesOnItsOwn(w, b)) continue;
             const auto& item = frame.items[w.itemOf[b]];
             const Rect wantScissor = w.canvas && item.hasScissor ? scissorOf(item, w.rect) : w.rect;
             if (wantScissor.x != currentScissor.x || wantScissor.y != currentScissor.y ||
@@ -113,8 +122,9 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, gpu::Format fo
             }
             const auto& material = frame.materials[item.materialIndex].second;
             const auto* mesh = meshes[item.meshIndex];
-            HANIYA_TRY(handle, impl.pipeline(impl.shaderOf(frame, item, w.kinds[b]), w.kinds[b], material, format, unlit && !w.shadow,
-                                                mesh->topology, activeFog));
+            const auto kind = motion ? Kind::Motion : w.kinds[b];
+            HANIYA_TRY(handle, impl.pipeline(impl.shaderOf(frame, item, kind), kind, material, pass.format, unlit && !w.shadow,
+                                             mesh->topology, activeFog, pass.samples, pass.depth));
             if (handle.index != current.index || handle.generation != current.generation) {
                 l.setPipeline(handle);
                 current = handle;
@@ -134,17 +144,20 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, gpu::Format fo
             constants.vertices = glyphs ? slotOf(w.buffers->glyphs) : mesh->bufferSlot;
             constants.vertexBase = glyphs ? 1u : mesh->vertexBase; // mesh offsets are 16-byte aligned
             const bool points = mesh->topology == render::Topology::Points;
-            constants.encode = (constants.encode & 0xffu) |
+            // The same rule as the pipeline's: only a mask of a multisampled pass becomes coverage.
+            const bool coverage = pass.samples > 1 && kind == Kind::Opaque && material.effectiveAlphaMode() == 1;
+            constants.encode = (constants.encode & 3u) | (coverage ? 4u : 0u) |
                 (points ? std::uint32_t(std::min(material.pointSize, device->adapter().maxPointSize) * 16) << 8 : 0u);
             l.pushConstants(std::as_bytes(std::span(&constants, 1)));
             l.drawIndexedIndirect(w.buffers->args, b * 20, 1, 20);
-            if (options.traceBatches && !w.shadow) stats.batchItems.push_back(w.itemOf[b]);
+            if (options.traceBatches && !w.shadow && !motion) stats.batchItems.push_back(w.itemOf[b]);
             ++stats.drawCalls;
             if (mesh->topology == render::Topology::Triangles)
                 stats.inputTriangles += std::size_t(w.batches[b].indexCount / 3) * (w.batches[b].end - w.batches[b].first);
             stats.instances += w.batches[b].end - w.batches[b].first;
         }
     }
+    std::tie(constants.frame, constants.clusters) = lit;
     return {};
 }
 

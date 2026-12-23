@@ -221,6 +221,8 @@ Adapter describe(const VolkInstanceTable& vki, VkPhysicalDevice pd, std::uint32_
     a.maxTextureSize = props.properties.limits.maxImageDimension2D;
     a.maxCubeSize = props.properties.limits.maxImageDimensionCube;
     a.maxTextureLayers = props.properties.limits.maxImageArrayLayers;
+    // VkSampleCountFlags uses the count itself as its bit.
+    a.sampleCounts = props.properties.limits.framebufferColorSampleCounts & props.properties.limits.framebufferDepthSampleCounts;
     VkPhysicalDeviceFeatures basic{};
     vki.vkGetPhysicalDeviceFeatures(pd, &basic);
     a.maxPointSize = basic.largePoints ? props.properties.limits.pointSizeRange[1] : 1.0f;
@@ -440,5 +442,13 @@ Result<std::unique_ptr<Device>> Instance::createDevice(const DeviceOptions& opti
     if (options.uploadRing < (1u << 20) || options.uploadRing > (1ull << 32))
         return Error{ErrorCode::OutOfRange, "gpu.uploadRing", "the upload ring must be between 1 MiB and 4 GiB"};
     return makeDevice(*impl_, *chosen, options);
+}
+// "1, 2, 4 or 8"
+std::string sampleCountText(std::uint32_t mask) {
+    std::string text;
+    for (std::uint32_t bit = 1; bit <= mask; bit <<= 1)
+        if (mask & bit)
+            text += (text.empty() ? "" : (mask >> 1) < bit ? " or " : ", ") + std::to_string(bit);
+    return text;
 }
 }

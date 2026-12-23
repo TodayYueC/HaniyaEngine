@@ -22,8 +22,9 @@ Renderer::Impl::~Impl() {
         device->destroy(p);
     if (sampler)
         device->destroy(sampler);
-    if (depth)
-        device->destroy(depth);
+    for (auto& d : depths)
+        if (d.texture)
+            device->destroy(d.texture);
     if (scene)
         device->destroy(scene);
 }

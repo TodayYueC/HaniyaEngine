@@ -18,7 +18,7 @@
 
 namespace haniya::renderer {
 namespace detail {
-enum class Kind { Opaque, Blended, Canvas, Ids, IdsCanvas, Shadow };
+enum class Kind { Opaque, Blended, Canvas, Ids, IdsCanvas, Shadow, Motion };
 
 struct Glyph {
     float rect[4], uv[4];
@@ -56,10 +56,9 @@ struct MaterialExtensionGpu {
     float clearcoat, clearcoatRoughness, clearcoatNormalScale, pad;
     TextureSlotGpu slots[render::materialTextureCount];
 };
-constexpr std::uint32_t cascadeCount = 3;
 struct CascadeGpu {
     float rows[4][4];
-    float info[4];
+    float info[4];  // texel size in world units, radius, normal bias in texels, depth bias
 };
 struct EnvGpu {
     std::uint32_t iblSlots[4]{noTexture, noTexture, noTexture, 0};  // irradiance, prefilter, brdfLut, sampler
@@ -74,8 +73,8 @@ struct Header {
     float ambient[4];  // xyz = ambient, w = time
     std::uint32_t lightCount, shadowLight, cascades, shadowSize;
     std::uint32_t directionalCount, pad[3];  // pad[0]=tick, pad[1]=width, pad[2]=height
-    CascadeGpu cascade[cascadeCount];
     EnvGpu env;
+    // lightCount LightGpu follow, then `cascades` CascadeGpu.
 };
 struct SkyParamsGpu {
     float zenith[4];   // rgb, w = sunIntensity
@@ -129,8 +128,8 @@ struct CullConstants {
 };
 constexpr std::uint32_t cullGroup = 256;
 static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128 && sizeof(MaterialExtensionGpu) == 4 * sizeof(MaterialGpu));
-static_assert(offsetof(Header, cascade) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112);
-static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 400 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
+static_assert(offsetof(Header, env) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112);
+static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 160 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
 static_assert(sizeof(SkyConstants) == 96 && sizeof(SkyParamsGpu) == 80 && sizeof(PassConstants) == 64);
 
 void writeUniform(std::byte* dst, const render::UniformValue& v) noexcept;
@@ -140,6 +139,7 @@ gpu::Blend mapBlend(render::BlendMode b) noexcept;
 struct IblState;
 struct AtmosphereState;
 struct CustomPassState;
+struct SmoothingState;
 
 struct Rect {
     std::int32_t x = 0, y = 0;
@@ -165,6 +165,9 @@ struct PipelineKey {
     render::Topology topology{};
     std::string fogName;
     std::uint64_t fogGeneration{};
+    std::uint32_t samples = 1;
+    bool depthAttached = true;
+    bool coverage = false;  // alpha decides which samples a masked pixel covers
     auto operator<=>(const PipelineKey&) const = default;
 };
 
@@ -183,12 +186,16 @@ struct Renderer::Impl {
     render::DeviceCache* cache{};
     Materials::Impl* materials{};
     std::map<detail::PipelineKey, gpu::PipelineHandle> pipelines;
-    gpu::TextureHandle depth;
-    std::uint32_t depthWidth = 0, depthHeight = 0;
+    // The scene's depth; pick ids need a second one while the 3D image has another size.
+    struct Depth {
+        gpu::TextureHandle texture;
+        std::uint32_t width = 0, height = 0;
+    };
+    std::array<Depth, 2> depths;
     std::array<gpu::PipelineHandle, 3> cullers{};
     gpu::PipelineHandle clusterer{};
     std::map<std::tuple<std::string, std::uint64_t, int>, gpu::PipelineHandle> effectPipelines;
-    std::map<std::tuple<std::string, std::uint64_t, int>, gpu::PipelineHandle> skyPipelines;
+    std::map<std::tuple<std::string, std::uint64_t, int, std::uint32_t>, gpu::PipelineHandle> skyPipelines;
     gpu::SamplerHandle sampler;
     std::uint32_t samplerSlot = 0;
     std::unique_ptr<detail::TexturePool> poolStorage;
@@ -196,6 +203,7 @@ struct Renderer::Impl {
     std::unique_ptr<detail::IblState> ibl;
     std::unique_ptr<detail::AtmosphereState> atm;
     std::unique_ptr<detail::CustomPassState> customPasses;
+    std::unique_ptr<detail::SmoothingState> smoothing;
 
     gpu::BufferHandle scene;
     std::uint32_t sceneSlot = 0, sceneCapacity = 0;
@@ -203,6 +211,7 @@ struct Renderer::Impl {
     using SlotKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
     std::vector<SlotKey> layout;
     std::vector<std::uint32_t> orderedSlots, changedSlots;
+    std::vector<std::uint32_t> newSlots;  // given to an item by the last updateScene
     std::uint64_t residentSnapshot{};
     std::shared_ptr<const std::atomic<gpu::SubmissionState>> pendingScene;
     std::uint64_t slotLayout{};
@@ -224,13 +233,14 @@ struct Renderer::Impl {
         float aspect = 1;
         detail::Rect rect;
         float rows[4][4]{};
+        std::array<float, 2> jitter{};  // already in rows; clip space
         render::Vec3 eye{};
         std::vector<std::uint32_t> records;
         std::vector<detail::BatchGpu> batches;
         std::vector<std::uint32_t> itemOf;
         std::vector<detail::Kind> kinds;
         std::vector<detail::Glyph> glyphs;
-        std::uint32_t visible{}, viewIndex{}, layers{};
+        std::uint32_t visible{}, viewIndex{}, motionIndex{}, layers{};
         std::uint64_t layout{}, slots{}, shaders{};  // what the batches were built from
         std::unique_ptr<Buffers> buffers;
     };
@@ -245,8 +255,8 @@ struct Renderer::Impl {
     bool batchable(const render::Frame& frame, const render::DrawItem& a, const render::DrawItem& b, bool ids) const;
     Result<gpu::PipelineHandle> pipeline(const std::string& name, detail::Kind kind, const render::MaterialData& mat,
                                          gpu::Format format, bool unlit, render::Topology topology,
-                                         const std::string& activeFog);
-    Result<gpu::PipelineHandle> skyPipeline(const std::string& name, gpu::Format format);
+                                         const std::string& activeFog, std::uint32_t samples, bool depthAttached);
+    Result<gpu::PipelineHandle> skyPipeline(const std::string& name, gpu::Format format, std::uint32_t samples);
     Result<gpu::PipelineHandle> effectPipeline(const std::string& name, gpu::Format format);
     Result<gpu::PipelineHandle> clusterPipeline();
     Result<std::array<gpu::PipelineHandle, 3>> cullPipelines();

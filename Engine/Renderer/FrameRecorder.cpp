@@ -3,6 +3,8 @@
 #include "CustomPasses.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 
 namespace haniya::renderer::detail {
 
@@ -31,15 +33,29 @@ Status FrameRecorder::prepareTarget() {
     width = desc.width;
     height = desc.height;
     unorm = isUnorm(desc.format);
-    if (!impl.depth || impl.depthWidth != width || impl.depthHeight != height) {
-        if (impl.depth)
-            device->destroy(impl.depth);
-        impl.depth = {};
+    if (!ids && options.threeD) {
+        const auto& adapter = device->adapter();
+        samples = options.antialias.samples;
+        if (!std::has_single_bit(samples) || !(adapter.sampleCounts & samples))
+            return Error{ErrorCode::GpuFeature, "renderer.antialias.samples", std::to_string(samples) + " samples; " + adapter.name +
+                                                                                  " has " + gpu::sampleCountText(adapter.sampleCounts)};
+        temporal = options.antialias.temporal;
+        const double w = std::max(1., std::round(double(width) * options.renderScale)), h = std::max(1., std::round(double(height) * options.renderScale));
+        if (!(options.renderScale > 0) || !(std::max(w, h) <= adapter.maxTextureSize))
+            return Error{ErrorCode::OutOfRange, "renderer.renderScale",
+                         "render scale " + std::to_string(options.renderScale) + " must be positive and keep the image within " +
+                             std::to_string(adapter.maxTextureSize) + " pixels"};
+        width = static_cast<std::uint32_t>(w);
+        height = static_cast<std::uint32_t>(h);
+    }
+    depth = &impl.depths[ids && options.threeD && options.renderScale != 1 ? 1 : 0];
+    if (!depth->texture || depth->width != width || depth->height != height) {
+        if (depth->texture)
+            device->destroy(depth->texture);
+        *depth = {};
         HANIYA_TRY(created, device->createTexture({width, height, gpu::Format::D32Float,
                                                    gpu::DepthTarget | gpu::Sampled | gpu::CopySource, "renderer depth"}));
-        impl.depth = created;
-        impl.depthWidth = width;
-        impl.depthHeight = height;
+        *depth = {created, width, height};
     }
     return {};
 }
@@ -57,22 +73,28 @@ void FrameRecorder::resolveShaders() {
                 (it->second.mode == ShaderMode::Hooks && hasHook(it->second.hooks, ShaderHook::Sky)))
                 pushFallback("shader." + material.shader);
         }
-    if (!ids && !options.skyShader.empty()) {
-        const auto it = materials->entries.find(options.skyShader);
-        if (it != materials->entries.end() && it->second.mode == ShaderMode::Hooks && hasHook(it->second.hooks, ShaderHook::Sky))
-            activeSky = options.skyShader;
-        else
-            pushFallback("shader." + options.skyShader);
+    std::string skyShader = options.skyShader, fogShader = options.fogShader;
+    if (options.atmosphere) {
+        if (skyShader.empty()) skyShader = options.atmosphere->sky.shader;
+        if (fogShader.empty() && options.atmosphere->fog.enabled) fogShader = options.atmosphere->fog.shader;
     }
-    if (!ids && !options.fogShader.empty()) {
-        const auto it = materials->entries.find(options.fogShader);
+    if (!ids && !skyShader.empty()) {
+        const auto it = materials->entries.find(skyShader);
+        if (it != materials->entries.end() && it->second.mode == ShaderMode::Hooks && hasHook(it->second.hooks, ShaderHook::Sky))
+            activeSky = skyShader;
+        else
+            pushFallback("shader." + skyShader);
+    }
+    if (!ids && !fogShader.empty()) {
+        const auto it = materials->entries.find(fogShader);
         if (it != materials->entries.end() && it->second.mode == ShaderMode::Hooks &&
             hasHook(it->second.hooks, ShaderHook::Fog) && it->second.extraBytes == 0 && materials->fogCompiler)
-            activeFog = options.fogShader;
+            activeFog = fogShader;
         else
-            pushFallback("shader." + options.fogShader);
+            pushFallback("shader." + fogShader);
     }
-    useM2C = !ids && (options.atmosphere.has_value() || !options.pipeline.empty());
+    const bool smoothed = !ids && options.threeD && (options.antialias.any() || width != desc.width || height != desc.height);
+    useM2C = !ids && (options.atmosphere.has_value() || !options.pipeline.empty() || smoothed);
     hasDefaultSky = !ids && activeSky.empty() && options.atmosphere.has_value() && options.atmosphere->sky.mode != SkyMode::None;
     const bool plain = !ids && !useM2C && activeSky.empty() && activeFog.empty();
     unlit = plain && std::all_of(frame.materials.begin(), frame.materials.end(),
@@ -119,18 +141,25 @@ Result<Stats> FrameRecorder::run() {
     finishPhase(stats.residentMs);
     list.timestamp("resident");
 
+    if (temporal) {
+        if (auto e = beginTemporal()) return *e;
+    } else if (!ids && impl.smoothing) {
+        impl.smoothing->forget();
+    }
     if (auto e = planViews()) return *e;
-    planCascades();
+    if (auto e = planCascades()) return *e;
     works.resize(workCount);
     fillHeader();
     if (auto e = uploadFrame()) return *e;
+    if (temporal)
+        if (auto e = uploadMotion()) return *e;
     if (auto e = cull()) return *e;
     if (auto e = cluster()) return *e;
 
     auto ran = useM2C ? recordPipeline() : recordBasic();
     impl.pool.endFrame();
     if (auto* error = std::get_if<Error>(&ran)) return *error;
-    if (options.depthReadback) list.copyTextureToBuffer(impl.depth, options.depthReadback);
+    if (options.depthReadback && width == desc.width && height == desc.height) list.copyTextureToBuffer(depth->texture, options.depthReadback);
     stats.passes = std::get<std::vector<std::string>>(std::move(ran));
     finishPhase(stats.commandsMs);
     return std::move(stats);
@@ -145,39 +174,51 @@ Result<std::vector<std::string>> FrameRecorder::recordPipeline() {
         !iblReads.empty(), std::move(iblReads), &graph,
         [&](gpu::CommandList& l, gpu::TextureHandle shTex) -> Status {
             l.beginPass({{}, gpu::DepthAttachment{shTex, 1.0f}});
-            auto d = drawWorks(l, Which::Shadow, desc.format, false, {}, noTexture);
+            auto d = drawWorks(l, Which::Shadow, {desc.format}, {}, noTexture);
             l.endPass();
             return d;
         },
-        [&](gpu::CommandList& l, gpu::TextureHandle colTex, gpu::TextureHandle depTex,
-            gpu::Format fmt, bool enc, bool doOpaque, bool doTransparent, bool inlineCanvas, std::uint32_t sm) -> Status {
+        [&](gpu::CommandList& l, const SceneTargets& to, gpu::Format fmt, bool enc, bool doOpaque, bool doTransparent, bool inlineCanvas,
+            std::uint32_t sm) -> Status {
             const bool clearPass = doOpaque;
             const auto clr = clearOf(!enc);
-            l.beginPass({{{colTex, clearPass ? std::optional<std::array<float, 4>>(clr) : std::nullopt}},
-                         gpu::DepthAttachment{depTex, clearPass ? std::optional<float>(1.0f) : std::nullopt}});
+            l.beginPass({{{to.colour, clearPass ? std::optional<std::array<float, 4>>(clr) : std::nullopt, to.colourResolve}},
+                         gpu::DepthAttachment{to.depth, clearPass ? std::optional<float>(1.0f) : std::nullopt, to.depthResolve}});
             const Which w = (doOpaque && doTransparent) ? (inlineCanvas ? Which::All : Which::ThreeD)
                           : doOpaque ? Which::OpaqueOnly : Which::TransparentOnly;
-            auto d = drawWorks(l, w, fmt, enc, clr, sm);
+            auto d = drawWorks(l, w, {fmt, enc, samples}, clr, sm);
             l.endPass();
             return d;
         },
-        [&](gpu::CommandList& l, std::size_t pi, gpu::TextureHandle colTex, gpu::TextureHandle depTex,
-            gpu::Format fmt, bool enc, std::uint32_t sm) -> Status {
+        [&](gpu::CommandList& l, std::size_t pi, const SceneTargets& to, gpu::Format fmt, bool enc, std::uint32_t sm) -> Status {
             const auto& p = options.pipeline.passes[pi];
             const auto clr = p.clearColor ? std::array<float, 4>{p.clearColor->r, p.clearColor->g, p.clearColor->b, p.clearColor->a}
                                           : clearOf(!enc);
-            l.beginPass({{{colTex, clr}}, gpu::DepthAttachment{depTex, 1.0f}});
-            auto d = drawWorks(l, Which::Offscreen, fmt, enc, clr, sm, pi);
+            l.beginPass({{{to.colour, clr, to.colourResolve}}, gpu::DepthAttachment{to.depth, 1.0f}});
+            auto d = drawWorks(l, Which::Offscreen, {fmt, enc, samples}, clr, sm, pi);
             l.endPass();
             return d;
         },
-        [&](gpu::CommandList& l, gpu::TextureHandle colTex, gpu::TextureHandle depTex) -> Status {
-            l.beginPass({{{colTex, std::nullopt}}, gpu::DepthAttachment{depTex, std::nullopt}});
-            auto d = drawWorks(l, Which::Canvas, desc.format, unorm, clearOf(false), noTexture);
+        [&](gpu::CommandList& l, gpu::TextureHandle colTex) -> Status {
+            l.beginPass({{{colTex, std::nullopt}}, std::nullopt});
+            auto d = drawWorks(l, Which::Canvas, {desc.format, unorm, 1, false}, clearOf(false), noTexture);
             l.endPass();
             return d;
         },
+        {},
+        temporalViews,
+        *depth,
+        samples,
+        width,
+        height,
     };
+    if (motionAnything)
+        pctx.drawMotion = [&](gpu::CommandList& l, gpu::TextureHandle motion, gpu::TextureHandle depTex) -> Status {
+            l.beginPass({{{motion, std::array<float, 4>{}}}, gpu::DepthAttachment{depTex, std::nullopt}});
+            auto d = drawWorks(l, Which::Motion, {gpu::Format::RGBA16Float}, {}, motionSlot);
+            l.endPass();
+            return d;
+        };
     return recordPipelineGraph(impl, pctx);
 }
 
@@ -186,18 +227,18 @@ Result<std::vector<std::string>> FrameRecorder::recordBasic() {
     const bool post = !ids && options.threeD && !effects.empty();
     Graph basic;
     const auto finalImage = basic.import(target);
-    const auto depthImage = basic.import(impl.depth);
+    const auto depthImage = basic.import(depth->texture);
     const gpu::TextureDesc hdr{width, height, gpu::Format::RGBA16Float, gpu::RenderTarget | gpu::Sampled, "scene colour"};
     const auto sceneImage = post ? basic.create(hdr) : finalImage;
     std::vector<GraphTexture> sceneReads;
     GraphTexture shadowImage;
     if (shadowLight != UINT32_MAX) {
-        shadowImage = basic.create({cascadeCount * options.shadowSize, options.shadowSize, gpu::Format::D32Float,
+        shadowImage = basic.create({options.shadowCascades * options.shadowSize, options.shadowSize, gpu::Format::D32Float,
                                     gpu::DepthTarget | gpu::Sampled, "shadow cascades"});
         sceneReads.push_back(shadowImage);
         basic.pass("shadows", {}, {shadowImage}, [&](gpu::CommandList& l) -> Status {
             l.beginPass({{}, gpu::DepthAttachment{basic[shadowImage], 1.0f}});
-            auto drawn = drawWorks(l, Which::Shadow, desc.format, false, {}, noTexture);
+            auto drawn = drawWorks(l, Which::Shadow, {desc.format}, {}, noTexture);
             l.endPass();
             return drawn;
         });
@@ -209,8 +250,8 @@ Result<std::vector<std::string>> FrameRecorder::recordBasic() {
             shadowMap = slot;
         }
         const auto clear = clearOf(post);
-        l.beginPass({{{basic[sceneImage], clear}}, gpu::DepthAttachment{impl.depth, 1.0f}});
-        auto drawn = drawWorks(l, post ? Which::ThreeD : Which::All, post ? hdr.format : desc.format, !post && unorm, clear, shadowMap);
+        l.beginPass({{{basic[sceneImage], clear}}, gpu::DepthAttachment{depth->texture, 1.0f}});
+        auto drawn = drawWorks(l, post ? Which::ThreeD : Which::All, {post ? hdr.format : desc.format, !post && unorm}, clear, shadowMap);
         l.endPass();
         return drawn;
     });
@@ -237,8 +278,8 @@ Result<std::vector<std::string>> FrameRecorder::recordBasic() {
         }
         if (hasCanvas())
             basic.pass("canvas", {}, {finalImage, depthImage}, [&](gpu::CommandList& l) -> Status {
-                l.beginPass({{{target, std::nullopt}}, gpu::DepthAttachment{impl.depth, std::nullopt}});
-                auto drawn = drawWorks(l, Which::Canvas, desc.format, unorm, clearOf(false), noTexture);
+                l.beginPass({{{target, std::nullopt}}, gpu::DepthAttachment{depth->texture, std::nullopt}});
+                auto drawn = drawWorks(l, Which::Canvas, {desc.format, unorm}, clearOf(false), noTexture);
                 l.endPass();
                 return drawn;
             });

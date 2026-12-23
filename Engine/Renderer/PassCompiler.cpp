@@ -5,8 +5,11 @@
 #include "IblShaders.hpp"
 #include "ShaderCommon.hpp"
 #include "Shaders.hpp"
+#include "SmoothingShaders.hpp"
 
+#include <cctype>
 #include <sstream>
+#include <string_view>
 
 namespace haniya::renderer::detail {
 namespace {
@@ -37,7 +40,7 @@ struct EnvGpu {
 };
 
 float linearizeDepth(float d) {
-    EnvGpu e = buffers[pc.frame].Load<EnvGpu>(288);
+    EnvGpu e = buffers[pc.frame].Load<EnvGpu>(48);
     float n = e.fogSunDir.w;
     float f = e.fogSunColor.w;
     if (e.cameraExtra.x > 0.5)
@@ -88,6 +91,16 @@ float4 passFrag(PassOut i) : SV_Target {
     return c;
 }
 )";
+
+// Whether the code names the function in front of a parenthesis. A mention in a comment only costs an unused input.
+bool calls(std::string_view code, std::string_view function) {
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    for (auto at = code.find(function); at != code.npos; at = code.find(function, at + 1)) {
+        const auto end = code.find_first_not_of(" \t\r\n", at + function.size());
+        if ((at == 0 || !word(code[at - 1])) && end != code.npos && code[end] == '(') return true;
+    }
+    return false;
+}
 
 std::string emitPassBindings(const ShaderSource& src, const LayoutPlan& plan) {
     std::ostringstream out;
@@ -186,6 +199,8 @@ Result<Materials::Impl::Entry> compilePassOrCompute(gpu::ShaderCompiler& compile
     e.storageOffset = plan.storageOffset;
     e.extraBytes = plan.extraBytes;
     e.sourceCode = source.code;
+    e.readsColor = calls(source.code, "source") || calls(source.code, "sceneColorSlot");
+    e.readsDepth = calls(source.code, "sceneDepth") || calls(source.code, "sceneDepthSlot");
     return e;
 }
 
@@ -199,6 +214,10 @@ Status compileAtmosphereBuiltins(Materials::Impl& impl) {
     if (auto* err = std::get_if<Error>(&atm))
         return Error{ErrorCode::Script, "shader.atmosphere", "engine shader failed: " + err->path + ": " + err->message};
     impl.atmosphere = std::get<gpu::CompiledShader>(std::move(atm));
+    auto smoothing = impl.compiler->compile(smoothingShader, "smoothing.slang", smoothingPoints);
+    if (auto* err = std::get_if<Error>(&smoothing))
+        return Error{ErrorCode::Script, "shader.smoothing", "engine shader failed: " + err->path + ": " + err->message};
+    impl.smoothing = std::get<gpu::CompiledShader>(std::move(smoothing));
 
     Materials::Impl* self = &impl;
     impl.skyCubeCompiler = [self](const std::string& skyName) -> Result<const gpu::CompiledShader*> {

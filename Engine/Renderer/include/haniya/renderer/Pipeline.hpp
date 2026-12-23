@@ -122,6 +122,7 @@ struct BloomSettings {
 };
 
 struct FogSettings {
+    std::string shader;  // A shader with the fog hook replaces the formula. Options::fogShader has precedence.
     bool enabled = true;
     float density = 0.004f;
     float start = 25.0f;
@@ -134,6 +135,7 @@ struct FogSettings {
 };
 
 struct SkySettings {
+    std::string shader;  // A shader with the sky hook, whatever the mode. Options::skyShader has precedence.
     SkyMode mode = SkyMode::RayleighMie;
     render::Vec3 zenith{0.10f, 0.28f, 0.68f};
     render::Vec3 horizon{0.58f, 0.75f, 0.92f};

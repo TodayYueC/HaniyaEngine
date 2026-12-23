@@ -96,6 +96,9 @@ const std::string& Renderer::Impl::shaderOf(const render::Frame& frame, const re
     if (entry.mode == ShaderMode::Hooks && hasHook(entry.hooks, ShaderHook::Sky))
         return standard;
     const bool idsOrShadow = kind == detail::Kind::Ids || kind == detail::Kind::IdsCanvas || kind == detail::Kind::Shadow;
+    if (kind == detail::Kind::Motion)
+        return entry.mode == ShaderMode::Hooks && (hasHook(entry.hooks, ShaderHook::Vertex) || hasHook(entry.hooks, ShaderHook::Surface))
+                   ? shader : standard;
     if (idsOrShadow) {
         if (entry.mode == ShaderMode::Hooks && hasHook(entry.hooks, ShaderHook::Vertex))
             return shader;
@@ -122,12 +125,13 @@ bool Renderer::Impl::batchable(const render::Frame& frame, const render::DrawIte
 Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, detail::Kind kind,
                                                      const render::MaterialData& mat, gpu::Format format,
                                                      bool unlit, render::Topology topology,
-                                                     const std::string& activeFog) {
+                                                     const std::string& activeFog, std::uint32_t samples, bool depthAttached) {
     const auto& baseEntry = materials->entries.at(name);
     const bool ids = kind == detail::Kind::Ids || kind == detail::Kind::IdsCanvas;
     const bool canvas = kind == detail::Kind::Canvas || kind == detail::Kind::IdsCanvas;
     const bool shadow = kind == detail::Kind::Shadow;
-    const bool useFog = !ids && !shadow && !canvas && !activeFog.empty() &&
+    const bool motion = kind == detail::Kind::Motion;
+    const bool useFog = !ids && !shadow && !motion && !canvas && !activeFog.empty() &&
                         (name.empty() || baseEntry.mode == ShaderMode::Hooks) &&
                         !(baseEntry.mode == ShaderMode::Hooks && hasHook(baseEntry.hooks, ShaderHook::Fog)) &&
                         materials->fogCompiler != nullptr;
@@ -147,14 +151,18 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
                                  ? (mat.isBlended() ? detail::mapBlend(mat.effectiveBlend()) : gpu::Blend::Alpha)
                                  : gpu::Blend::Opaque;
     const bool depthTest = !canvas && (ids || shadow ? true : mat.depthTest);
-    const bool depthWrite = !canvas && (shadow || ids ? true : mat.effectiveDepthWrite());
-    const float biasSlope = (shadow ? 1.5f : 0.0f) + mat.polygonOffset.factor;
-    const float biasConst = (shadow ? 1.0f : 0.0f) + mat.polygonOffset.units;
+    const bool depthWrite = !canvas && !motion && (shadow || ids ? true : mat.effectiveDepthWrite());
+    // The motion pass meets its own surface in the depth image, which may hold another sample of the pixel.
+    const float biasSlope = (shadow ? 1.5f : motion ? -1.0f : 0.0f) + mat.polygonOffset.factor;
+    const float biasConst = (shadow ? 1.0f : motion ? -8.0f : 0.0f) + mat.polygonOffset.units;
+
+    const bool isRaw = entry->mode == ShaderMode::Raw && !ids && !shadow;
+    const bool coverage = samples > 1 && kind == detail::Kind::Opaque && mat.effectiveAlphaMode() == 1 && !isRaw;
 
     const detail::PipelineKey key{
         name, entry->generation, static_cast<int>(kind), static_cast<int>(blend), static_cast<int>(cull),
         depthTest, depthWrite, std::bit_cast<std::uint32_t>(biasSlope), std::bit_cast<std::uint32_t>(biasConst),
-        static_cast<int>(format), unlit && !useFog, topology, fogKeyName, fogGen,
+        static_cast<int>(format), unlit && !useFog, topology, fogKeyName, fogGen, samples, depthAttached, coverage,
     };
     if (auto it = pipelines.find(key); it != pipelines.end())
         return it->second;
@@ -169,9 +177,8 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
         }
     }
 
-    const bool isRaw = entry->mode == ShaderMode::Raw && !ids && !shadow;
-    const char* vsName = isRaw ? "vsMain" : ((shadow || (unlit && !useFog)) ? "shadowVertexMain" : ids ? "idVertexMain" : "vertexMain");
-    const char* fsName = isRaw ? "fsMain" : (shadow ? "shadowMain" : ids ? "idMain" : (unlit && !useFog) ? "unlitMain" : "fragmentMain");
+    const char* vsName = isRaw ? "vsMain" : motion ? "motionVertexMain" : ((shadow || (unlit && !useFog)) ? "shadowVertexMain" : ids ? "idVertexMain" : "vertexMain");
+    const char* fsName = isRaw ? "fsMain" : motion ? "motionMain" : (shadow ? "shadowMain" : ids ? "idMain" : (unlit && !useFog) ? "unlitMain" : "fragmentMain");
     const auto* vertex = entry->shader.find(vsName);
     const auto* fragment = entry->shader.find(fsName);
     if (isRaw && topology == render::Topology::Points && !writesPointSize(vertex->spirv))
@@ -183,7 +190,9 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
                : topology == render::Topology::Points ? gpu::Topology::Points : gpu::Topology::Triangles;
     if (!shadow)
         d.colors = {format};
-    d.depth = gpu::Format::D32Float;
+    if (depthAttached) d.depth = gpu::Format::D32Float;
+    d.samples = samples;
+    d.alphaToCoverage = coverage;
     d.cull = cull;
     d.depthBias = biasConst;
     d.depthBiasSlope = biasSlope;
@@ -197,9 +206,9 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     return handle;
 }
 
-Result<gpu::PipelineHandle> Renderer::Impl::skyPipeline(const std::string& name, gpu::Format format) {
+Result<gpu::PipelineHandle> Renderer::Impl::skyPipeline(const std::string& name, gpu::Format format, std::uint32_t samples) {
     const auto& entry = materials->entries.at(name);
-    const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format));
+    const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format), samples);
     if (auto it = skyPipelines.find(key); it != skyPipelines.end())
         return it->second;
     for (auto it = skyPipelines.begin(); it != skyPipelines.end();) {
@@ -217,6 +226,7 @@ Result<gpu::PipelineHandle> Renderer::Impl::skyPipeline(const std::string& name,
     d.fragment = {fragment->spirv, fragment->name};
     d.colors = {format};
     d.depth = gpu::Format::D32Float;
+    d.samples = samples;
     d.cull = gpu::Cull::None;
     d.blend = gpu::Blend::Opaque;
     d.depthWrite = false;

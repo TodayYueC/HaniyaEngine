@@ -14,7 +14,8 @@ inline const std::vector<gpu::EntryPoint> standardPoints{
     {"vertexMain", gpu::Stage::Vertex}, {"fragmentMain", gpu::Stage::Fragment},
     {"idVertexMain", gpu::Stage::Vertex}, {"idMain", gpu::Stage::Fragment},
     {"shadowVertexMain", gpu::Stage::Vertex}, {"shadowMain", gpu::Stage::Fragment},
-    {"unlitMain", gpu::Stage::Fragment}};
+    {"unlitMain", gpu::Stage::Fragment},
+    {"motionVertexMain", gpu::Stage::Vertex}, {"motionMain", gpu::Stage::Fragment}};
 inline const std::vector<gpu::EntryPoint> cullPoints{
     {"flagMain", gpu::Stage::Compute}, {"scanMain", gpu::Stage::Compute}, {"scatterMain", gpu::Stage::Compute}};
 inline const std::vector<gpu::EntryPoint> clusterPoints{{"clusterMain", gpu::Stage::Compute}};
@@ -25,6 +26,10 @@ inline const std::vector<gpu::EntryPoint> atmospherePoints{
     {"fsVert", gpu::Stage::Vertex}, {"defaultSkyFrag", gpu::Stage::Fragment},
     {"bloomDownFrag", gpu::Stage::Fragment}, {"bloomUpFrag", gpu::Stage::Fragment},
     {"tonemapFrag", gpu::Stage::Fragment}};
+inline const std::vector<gpu::EntryPoint> smoothingPoints{
+    {"fullVertex", gpu::Stage::Vertex}, {"temporalFragment", gpu::Stage::Fragment}, {"edgeFragment", gpu::Stage::Fragment},
+    {"resampleFragment", gpu::Stage::Fragment}, {"copyFragment", gpu::Stage::Fragment}, {"depthFragment", gpu::Stage::Fragment},
+    {"restoreFragment", gpu::Stage::Fragment}};
 }
 
 struct Materials::Impl {
@@ -48,6 +53,7 @@ struct Materials::Impl {
         std::uint32_t buffersOffset = 0;
         std::uint32_t storageOffset = 0;
         std::uint32_t extraBytes = 0;
+        bool readsColor = false, readsDepth = false;  // passes: calls source() or sceneDepth()
         std::string sourceCode;
         std::vector<std::string> legacyParams;
     };
@@ -61,6 +67,7 @@ struct Materials::Impl {
     gpu::CompiledShader clusters;
     gpu::CompiledShader ibl;
     gpu::CompiledShader atmosphere;
+    gpu::CompiledShader smoothing;
     std::map<std::string, std::pair<std::uint64_t, gpu::CompiledShader>> skyCubeVariants;
     std::function<Result<const gpu::CompiledShader*>(const std::string&)> skyCubeCompiler;
     std::uint64_t generation = 0;

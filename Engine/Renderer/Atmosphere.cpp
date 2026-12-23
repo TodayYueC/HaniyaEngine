@@ -128,8 +128,8 @@ Result<ResolvedLut> AtmosphereState::resolveLut(gpu::Device& dev, GpuDevice::Imp
 }
 
 Result<gpu::PipelineHandle> AtmosphereState::getPipe(std::map<int, gpu::PipelineHandle>& table, Materials::Impl& materials,
-                                                     const char* fragName, gpu::Format format, bool withDepth) {
-    const int key = static_cast<int>(format) * 2 + (withDepth ? 1 : 0);
+                                                     const char* fragName, gpu::Format format, bool withDepth, std::uint32_t samples) {
+    const int key = (static_cast<int>(format) * 2 + (withDepth ? 1 : 0)) * 128 + static_cast<int>(samples);
     if (auto it = table.find(key); it != table.end())
         return it->second;
     const auto* vs = materials.atmosphere.find("fsVert");
@@ -145,6 +145,7 @@ Result<gpu::PipelineHandle> AtmosphereState::getPipe(std::map<int, gpu::Pipeline
         d.depthWrite = false;
         d.depthCompare = gpu::CompareOp::Always;
     }
+    d.samples = samples;
     d.cull = gpu::Cull::None;
     d.blend = gpu::Blend::Opaque;
     d.pushConstantBytes = sizeof(AtmPush);
@@ -154,10 +155,10 @@ Result<gpu::PipelineHandle> AtmosphereState::getPipe(std::map<int, gpu::Pipeline
     return p;
 }
 
-Status AtmosphereState::drawDefaultSky(gpu::CommandList& list, Materials::Impl& materials, gpu::Format format,
-                                       const render::ViewItem& view, float aspect, std::uint32_t skyParamsSlot,
+Status AtmosphereState::drawDefaultSky(gpu::CommandList& list, Materials::Impl& materials, gpu::Format format, std::uint32_t samples,
+                                       const render::ViewItem& view, float aspect, std::array<float, 2> jitter, std::uint32_t skyParamsSlot,
                                        bool encode, Stats& stats) {
-    HANIYA_TRY(pipe, getPipe(skyPipes, materials, "defaultSkyFrag", format, true));
+    HANIYA_TRY(pipe, getPipe(skyPipes, materials, "defaultSkyFrag", format, true, samples));
     list.setPipeline(pipe);
     const auto rAxis = normOr(view.world.axis[0], {1, 0, 0});
     const auto uAxis = normOr(view.world.axis[1], {0, 1, 0});
@@ -167,6 +168,8 @@ Status AtmosphereState::drawDefaultSky(gpu::CommandList& list, Materials::Impl& 
     pc.v0[0] = rAxis.x; pc.v0[1] = rAxis.y; pc.v0[2] = rAxis.z; pc.v0[3] = tanY * aspect;
     pc.v1[0] = uAxis.x; pc.v1[1] = uAxis.y; pc.v1[2] = uAxis.z; pc.v1[3] = tanY;
     pc.v2[0] = fAxis.x; pc.v2[1] = fAxis.y; pc.v2[2] = fAxis.z;
+    for (int i = 0; i < 3; ++i)
+        pc.v2[i] -= pc.v0[i] * (tanY * aspect * jitter[0]) + pc.v1[i] * (tanY * jitter[1]);
     pc.u[0] = skyParamsSlot;
     pc.u[1] = encode ? 1u : 0u;
     list.pushConstants(std::as_bytes(std::span(&pc, 1)));

@@ -121,8 +121,26 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// Three independent ways to smooth the edges of the 3D image; everything off costs nothing.
+struct Antialias {
+    // Coverage samples per pixel of the scene passes: 1 is off, others must be in Adapter::sampleCounts.
+    // Smooths the outlines of geometry and, through its alpha, of masked materials.
+    std::uint32_t samples = 1;
+    // Accumulates jittered frames, which also settles thin lines, shading and effects before tone
+    // mapping. Moving things follow motion vectors; Frame::cut and Frame::jumps drop their history.
+    bool temporal = false;
+    // One pass after tone mapping that blends along visible edges, whatever drew them.
+    bool post = false;
+    bool restart = false;  // forget the accumulated frames before this one
+    bool any() const noexcept { return samples > 1 || temporal || post; }
+};
+
 struct Options {
     bool threeD = true, canvas = true;
+    Antialias antialias;
+    // Size of the 3D image relative to the target. It is filtered to the target's size before the
+    // canvas, which like pick ids always keeps the target's own pixels.
+    float renderScale = 1;
     // Post effects by name, applied in order to the 3D image (never to pick ids). A missing name
     // is left out and reported as `effect.<name>`. With effects the 3D image is drawn into a
     // 16-bit float target first.
@@ -130,13 +148,17 @@ struct Options {
     render::Color clear = render::defaultClear;
     render::Vec3 ambient{.25f, .25f, .28f};
     // Cascaded shadows for the first directional light with castShadows, fitted to the first 3D
-    // view up to shadowDistance; three cascades of shadowSize pixels each.
+    // view up to shadowDistance; shadowCascades maps of shadowSize pixels lie side by side in one
+    // texture, so their product is limited by the adapter's texture size.
     bool shadows = true;
     // Point and spot lights use 16 x 9 x 24 clusters. Overflowing cells shade all
     // lights in order. False forces this reference path everywhere.
     bool clusteredLights = true;
     float shadowDistance = 60;
     std::uint32_t shadowSize = 1024;
+    std::uint32_t shadowCascades = 3;
+    float shadowBias = 1e-4f;      // light-space depth, 0..1 over a cascade
+    float shadowNormalBias = 1.5f; // shadow texels along the surface normal
     bool measureCpu = false;
     // Optional 4-byte TransferDestination readback. Read only after this list is submitted.
     gpu::BufferHandle clusterOverflow{};
@@ -154,6 +176,9 @@ struct Options {
     // Optional resource store used to upload standalone LUT/pass textures & buffers not referenced by scene materials.
     const render::Resources* resources = nullptr;
 };
+
+// Rows of a camera's view-projection matrix as every pass uses it, without the jitter of temporal antialiasing.
+void viewRows(const render::ViewItem& view, float aspect, float out[4][4]);
 
 struct Stats {
     // Indirect draws recorded, and instances sent to GPU culling (after layer filtering).

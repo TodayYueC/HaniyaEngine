@@ -32,9 +32,9 @@ struct AtmosphereState {
                                           const render::Frame& frame, const Options& options);
 
     Result<gpu::PipelineHandle> getPipe(std::map<int, gpu::PipelineHandle>& table, Materials::Impl& materials,
-                                        const char* fragName, gpu::Format format, bool withDepth);
-    Status drawDefaultSky(gpu::CommandList& list, Materials::Impl& materials, gpu::Format format,
-                          const render::ViewItem& view, float aspect, std::uint32_t skyParamsSlot,
+                                        const char* fragName, gpu::Format format, bool withDepth, std::uint32_t samples = 1);
+    Status drawDefaultSky(gpu::CommandList& list, Materials::Impl& materials, gpu::Format format, std::uint32_t samples,
+                          const render::ViewItem& view, float aspect, std::array<float, 2> jitter, std::uint32_t skyParamsSlot,
                           bool encode, Stats& stats);
     // Adds bloom pyramid (when enabled & intensity > 0) and tonemap pass writing `dstImage`.
     Result<std::string> addPostPasses(PassGraph& graph, Materials::Impl& materials,

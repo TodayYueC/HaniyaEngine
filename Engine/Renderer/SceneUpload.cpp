@@ -1,5 +1,5 @@
 // The resident scene: one instance slot per drawn item, updated by copies recorded in the frame's list.
-#include "RendererInternal.hpp"
+#include "Smoothing.hpp"
 #include "ViewMath.hpp"
 
 #include <algorithm>
@@ -42,6 +42,7 @@ void Renderer::Impl::reconcileSlots(const Frame& frame) {
             slot = freeSlots.back();
             freeSlots.pop_back();
         }
+        newSlots.push_back(slot);
     }
 }
 
@@ -61,6 +62,7 @@ Result<std::span<const std::uint32_t>> Renderer::Impl::updateScene(const Frame& 
     const bool same = residentSnapshot && residentSnapshot == frame.snapshot;
     const bool delta = residentSnapshot && residentSnapshot == frame.changesFrom;
     residentSnapshot = 0; // After a failed upload retry from the complete snapshot.
+    newSlots.clear();
     if (!same && !delta) reconcileSlots(frame);
     next.resize(slotCount);
 
@@ -101,6 +103,10 @@ Result<std::span<const std::uint32_t>> Renderer::Impl::updateScene(const Frame& 
             runs.push_back({s, s + 1});
     }
     stats.uploadedInstances = changedSlots.size();
+    if (smoothing && !smoothing->views.empty()) {
+        smoothing->changed.insert(smoothing->changed.end(), changedSlots.begin(), changedSlots.end());
+        smoothing->fresh.insert(smoothing->fresh.end(), newSlots.begin(), newSlots.end());
+    }
     if (runs.empty()) {
         residentSnapshot = frame.snapshot;
         return std::span<const std::uint32_t>(orderedSlots);

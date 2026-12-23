@@ -1007,6 +1007,16 @@ void timing(Instance& instance, std::uint32_t index, const Shaders& shaders) {
         CHECK(stages[0].name == "barrier" && stages[1].name == "barrier");
     }
     CHECK(value(device->stageTimes(t))[0].name == "cells");
+    for (int pass = 0; pass < 2; ++pass) {  // More markers than one query pool holds, and the pools used again.
+        auto many = device->commands();
+        for (int i = 0; i < 200; ++i) {
+            many.barrier();
+            many.timestamp("m" + std::to_string(i));
+        }
+        const auto stages = value(device->stageTimes(ok(device->submit(std::move(many)))));
+        CHECK(stages.size() == 199 && stages.front().name == "m1" && stages.back().name == "m199");
+        for (const auto& stage : stages) CHECK(stage.milliseconds >= 0 && stage.milliseconds < 1000);
+    }
     std::cout << "  timing: 1024 draws took " << ms << " ms on the GPU\n";
 }
 }

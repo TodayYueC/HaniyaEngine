@@ -19,14 +19,22 @@ bool replacesTarget(const RenderPassDesc& p, const Materials::Impl::Entry& entry
 }
 }  // namespace
 
-bool readsSceneColor(const RenderPassDesc& p) { return readsTarget(p, "sceneColor"); }
-bool readsSceneDepth(const RenderPassDesc& p) { return readsTarget(p, "sceneDepth"); }
 bool targetsSceneColor(const RenderPassDesc& p) {
     return p.kind == PassKind::Graphics && !p.outputTexture && (p.outputTarget.empty() || p.outputTarget == "sceneColor");
 }
 
 bool PipelineGraphBuilder::isLegacyEffect(const RenderPassDesc& p) const {
     return !impl.materials->entries.contains(p.shader) && impl.materials->effects.contains(p.shader);
+}
+
+bool PipelineGraphBuilder::readsSceneColor(const RenderPassDesc& p) const {
+    const auto it = impl.materials->entries.find(p.shader);
+    return readsTarget(p, "sceneColor") || (it != impl.materials->entries.end() && it->second.readsColor);
+}
+
+bool PipelineGraphBuilder::readsSceneDepth(const RenderPassDesc& p) const {
+    const auto it = impl.materials->entries.find(p.shader);
+    return readsTarget(p, "sceneDepth") || (it != impl.materials->entries.end() && it->second.readsDepth);
 }
 
 Status PipelineGraphBuilder::emitSlot(PassSlot slot) {
@@ -82,9 +90,11 @@ Status PipelineGraphBuilder::computeNode(const RenderPassDesc& p, PassNode& node
         l.setPipeline(pipe);
         PassConstants pc{};
         pc.extraBuffer = slots.first;
-        pc.sceneColor = noTexture;
-        pc.sceneDepth = noTexture;
-        pc.sampler = ctx.linearSamplerSlot;
+        pc.sceneColor = pc.sceneDepth = noTexture;
+        if (entry.readsColor) { HANIYA_TRY(slot, impl.device->bindless(graph.texture(sc))); pc.sceneColor = slot; }
+        if (entry.readsDepth) { HANIYA_TRY(slot, impl.device->bindless(graph.texture(depthImage))); pc.sceneDepth = slot; }
+        HANIYA_TRY(sampler, impl.objects->samplerFor(entry.readsDepth ? render::Filter::Nearest : render::Filter::Linear, render::Wrap::Clamp));
+        pc.sampler = sampler;
         pc.width = width; pc.height = height;
         pc.frame = ctx.frameBufSlot;
         pc.texelX = 1.0f / static_cast<float>(width);
@@ -106,10 +116,13 @@ Status PipelineGraphBuilder::sceneViewNode(std::size_t passIndex, PassNode& node
     node.textures.push_back({offDepth, GraphAccess::DepthWrite});
     readSceneInputs(node, out.texture);
     // Slots after the shadow pass see its cascades; `shadowImage` is still empty before it.
-    node.run = [this, passIndex, out, offDepth, shadows = shadowImage](gpu::CommandList& l) -> Status {
+    const auto msColour = multisampled(node, node.name + ".samples", out.format, gpu::RenderTarget, out.width, out.height);
+    const auto msDepth = multisampled(node, node.name + ".depthSamples", gpu::Format::D32Float, gpu::DepthTarget, out.width, out.height);
+    node.run = [this, passIndex, out, offDepth, msColour, msDepth, shadows = shadowImage](gpu::CommandList& l) -> Status {
         HANIYA_TRY(shadowMap, shadowSlot(shadows));
-        return ctx.drawOffscreen(l, passIndex, graph.texture(out.texture), graph.texture(offDepth), out.format,
-                                 isUnorm(out.format), shadowMap);
+        const SceneTargets to = msColour ? SceneTargets{graph.texture(msColour), graph.texture(msDepth), graph.texture(out.texture), {}}
+                                         : SceneTargets{graph.texture(out.texture), graph.texture(offDepth), {}, {}};
+        return ctx.drawOffscreen(l, passIndex, to, out.format, isUnorm(out.format), shadowMap);
     };
     return {};
 }

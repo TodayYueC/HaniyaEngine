@@ -162,3 +162,5 @@ void planesOf(const float m[4][4], float out[6][4]) {
     }
 }
 }  // namespace haniya::renderer::detail
+
+void haniya::renderer::viewRows(const render::ViewItem& view, float aspect, float out[4][4]) { detail::viewRows(view, aspect, out); }

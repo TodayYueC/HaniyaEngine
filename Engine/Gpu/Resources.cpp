@@ -104,6 +104,11 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
         return Error{ErrorCode::InvalidValue, "texture.usage", "render target '" + desc.label + "' must have one layer"};
     if ((desc.usage & (RenderTarget | DepthTarget)) && desc.mips != 1)
         return Error{ErrorCode::InvalidValue, "texture.usage", "render target '" + desc.label + "' must have one mip level"};
+    if (!std::has_single_bit(desc.samples) || !(d.adapter.sampleCounts & desc.samples))
+        return Error{ErrorCode::GpuFeature, "texture.samples", "texture '" + desc.label + "' asks for " + std::to_string(desc.samples) +
+                                                                   " samples; " + d.adapter.name + " has " + sampleCountText(d.adapter.sampleCounts)};
+    if (desc.samples > 1 && (desc.usage & ~(RenderTarget | DepthTarget)))
+        return Error{ErrorCode::InvalidValue, "texture.usage", "multisampled texture '" + desc.label + "' can only be a render or depth target"};
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     if (desc.dimension == TextureDimension::Cube)
         info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
@@ -112,7 +117,7 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     info.extent = {desc.width, desc.height, 1};
     info.mipLevels = desc.mips;
     info.arrayLayers = desc.layers;
-    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.samples = static_cast<VkSampleCountFlagBits>(desc.samples);
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     VkFormatFeatureFlags need = 0;
     if (desc.usage & RenderTarget) { info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT; need |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT; }
@@ -137,6 +142,7 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     object.height = desc.height;
     object.mips = desc.mips;
     object.layers = desc.layers;
+    object.samples = desc.samples;
     object.usage = desc.usage;
     object.label = desc.label;
     if (VkResult r = vmaCreateImage(d.allocator, &info, &alloc, &object.image, &object.allocation, nullptr); r != VK_SUCCESS)
@@ -246,7 +252,7 @@ Result<TextureDesc> Device::describe(TextureHandle h) const {
     auto* t = impl_->textures.get(h);
     if (!t)
         return stale("texture", "texture");
-    return TextureDesc{t->width, t->height, t->format, t->usage, t->label, t->mips, t->dimension, t->layers};
+    return TextureDesc{t->width, t->height, t->format, t->usage, t->label, t->mips, t->dimension, t->layers, t->samples};
 }
 
 Result<std::uint32_t> Device::bindless(TextureHandle h) const {

@@ -59,7 +59,8 @@ Status Materials::Impl::validate() const {
         return error;
     if (auto error = validateModule("shader.ibl", ibl, detail::iblPoints))
         return error;
-    return validateModule("shader.atmosphere", atmosphere, detail::atmospherePoints);
+    if (auto e = validateModule("shader.atmosphere", atmosphere, detail::atmospherePoints)) return e;
+    return validateModule("shader.smoothing", smoothing, detail::smoothingPoints);
 }
 
 Result<std::unique_ptr<Materials>> Materials::Impl::load(std::unique_ptr<Impl> impl) {

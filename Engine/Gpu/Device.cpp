@@ -17,6 +17,8 @@ std::pair<VkPipelineStageFlags2, VkAccessFlags2> scope(VkImageLayout layout) {
     case VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL:
         return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+    case VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL:  // depth resolve targets: written as colour output, whatever the aspect
+        return {VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
     case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL: return {VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
     case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL: return {VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT};
     case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
@@ -199,10 +201,12 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
     features.features.samplerAnisotropy = have.features.samplerAnisotropy;
     features.features.largePoints = have.features.largePoints;
+    features.features.alphaToOne = have.features.alphaToOne;
     features.features.multiDrawIndirect = have.features.multiDrawIndirect;
     features.features.shaderStorageImageWriteWithoutFormat = have.features.shaderStorageImageWriteWithoutFormat;
     features.features.shaderStorageImageReadWithoutFormat = have.features.shaderStorageImageReadWithoutFormat;
     d.multiDrawIndirect = have.features.multiDrawIndirect;
+    d.alphaToOne = have.features.alphaToOne;
     d.storageImageUpdateAfterBind = have12.descriptorBindingStorageImageUpdateAfterBind == VK_TRUE;
     d.maxAnisotropy = have.features.samplerAnisotropy ? d.limits.maxSamplerAnisotropy : 1.0f;
 
@@ -386,7 +390,7 @@ Device::Impl::~Impl() {
     for (auto& s : pipelines.slots) if (s.live) vk.vkDestroyPipeline(device, s.value.pipeline, nullptr);
     for (auto& s : samplers.slots) if (s.live) vk.vkDestroySampler(device, s.value.sampler, nullptr);
     auto destroyPool = [&](CommandPool& pool) {
-        if (pool.markers) vk.vkDestroyQueryPool(device, pool.markers, nullptr);
+        for (const auto queries : pool.markers) vk.vkDestroyQueryPool(device, queries, nullptr);
         if (pool.pool) vk.vkDestroyCommandPool(device, pool.pool, nullptr);
     };
     destroyPool(batch.pool);
@@ -460,9 +464,13 @@ void Device::Impl::collect() {
                 const auto key = std::uint64_t{at.slot} << 56 | at.value;
                 if (timed.contains(key)) {
                     auto& result = stages.try_emplace(key, std::vector<StageTime>{}).first->second;
-                    std::uint64_t ticks[CommandPool::maxMarkers]{};
-                    auto status = vk.vkGetQueryPoolResults(device, pool.markers, 0, std::uint32_t(pool.names.size()),
-                                                           sizeof ticks, ticks, sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT);
+                    std::vector<std::uint64_t> ticks(pool.names.size());
+                    auto status = VK_SUCCESS;
+                    for (std::size_t from = 0; from < ticks.size() && status == VK_SUCCESS; from += CommandPool::markerBlock) {
+                        const auto count = std::min<std::size_t>(CommandPool::markerBlock, ticks.size() - from);
+                        status = vk.vkGetQueryPoolResults(device, pool.markers[from / CommandPool::markerBlock], 0, std::uint32_t(count),
+                                                          count * sizeof(ticks[0]), ticks.data() + from, sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT);
+                    }
                     if (status != VK_SUCCESS) {
                         result = vkError("gpu.stages", "vkGetQueryPoolResults", status);
                     } else if (auto* out = std::get_if<std::vector<StageTime>>(&result)) {

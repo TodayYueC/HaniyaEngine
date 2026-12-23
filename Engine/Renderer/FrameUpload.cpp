@@ -37,9 +37,8 @@ void FrameRecorder::fillHeader() {
     for (std::uint32_t k = 0; k < lightOrder.size(); ++k)
         if (lightOrder[k] == shadowLight)
             header.shadowLight = k;
-    header.cascades = cascadeCount;
+    header.cascades = static_cast<std::uint32_t>(cascades.size());
     header.shadowSize = options.shadowSize;
-    std::copy(cascades.begin(), cascades.end(), header.cascade);
     if (mainView && mainView->view) {
         header.env.fogSunDir[3] = mainView->view->lens.nearPlane;
         header.env.fogSunColor[3] = mainView->view->lens.farPlane;
@@ -66,7 +65,9 @@ Status FrameRecorder::uploadFrame() {
     }
     if (useM2C && options.atmosphere && options.atmosphere->ibl.enabled && !impl.ibl)
         impl.ibl = std::make_unique<IblState>(*device);
-    std::vector<std::byte> frameData(sizeof(Header) + frame.lights.size() * sizeof(LightGpu));
+    const auto cascadesAt = sizeof(Header) + frame.lights.size() * sizeof(LightGpu);
+    std::vector<std::byte> frameData(cascadesAt + cascades.size() * sizeof(CascadeGpu));
+    std::copy_n(bytesOf(cascades).data(), bytesOf(cascades).size(), frameData.data() + cascadesAt);
     std::memcpy(frameData.data(), &header, sizeof header);
     for (std::size_t i = 0; i < lightOrder.size(); ++i) {
         const auto& l = frame.lights[lightOrder[i]];
@@ -100,6 +101,14 @@ Status FrameRecorder::uploadFrame() {
     }
     if (auto up = device->upload(frameBuffer, frameData); std::holds_alternative<Error>(up))
         return std::get<Error>(up);
+    canvasFrame = constants.frame;
+    if (width != desc.width || height != desc.height) {
+        header.pad[1] = desc.width;
+        header.pad[2] = desc.height;
+        std::memcpy(frameData.data(), &header, sizeof header);
+        HANIYA_TRY(canvas, transient(frameData, frameData.size(), gpu::Storage, "canvas frame"));
+        canvasFrame = slotOf(canvas);
+    }
     for (const auto* mesh : meshes)
         list.use(mesh->buffer);
     for (const auto* t : packed.textures)

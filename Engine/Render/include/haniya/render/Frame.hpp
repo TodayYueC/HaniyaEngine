@@ -3,6 +3,7 @@
 // the resources, so renderers never read mutable state and an old frame can finish while the
 // world and resources move on. Picking resolves to the original instance even after batching.
 #include <haniya/render/Components.hpp>
+#include <haniya/render/Motion.hpp>
 #include <cstddef>
 #include <memory>
 
@@ -132,6 +133,10 @@ struct Frame {
     std::vector<Batch> batches;
     std::uint32_t blendedBegin{}, canvasBegin{};
     std::vector<Skipped> skipped;  // Instances that could not be drawn, with the reason.
+    // What did not move here but appeared: the views jumped to another place, or these items did.
+    // Renderers that carry something over from the previous frame leave it out for them.
+    bool cut = false;
+    std::vector<std::uint32_t> jumps;
 
     const DrawItem* item(std::uint32_t pick) const;
     // Topmost pickable surface under a view's normalized device position (-1..1, +Y up): canvas
@@ -158,8 +163,11 @@ Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& reso
 // Recheck membership on structural changes, invalidate on resource publication.
 class FrameExtractor {
 public:
+    // With a motion record the frame shows the world at `alpha` between the last two steps, and
+    // Frame::cut and Frame::jumps name what jumped since the previous extraction.
     Result<std::shared_ptr<const Frame>> extract(World& world, const Resources& resources, std::uint64_t frame,
-                                                ExtractionStats* stats = nullptr, std::uint64_t tick = 0);
+                                                ExtractionStats* stats = nullptr, std::uint64_t tick = 0,
+                                                Motion* motion = nullptr, float alpha = 1);
 private:
     std::shared_ptr<const Frame> previous_;
     std::size_t instances_{};

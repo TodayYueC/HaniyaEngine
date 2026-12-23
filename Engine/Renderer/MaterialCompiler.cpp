@@ -6,6 +6,7 @@
 #include "ShaderHooks.hpp"
 #include "ShaderLayout.hpp"
 #include "ShaderLighting.hpp"
+#include "ShaderMotion.hpp"
 #include "Shaders.hpp"
 
 #include <algorithm>
@@ -250,7 +251,7 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
         text += detail::skyEntries;
         points = {{"skyVertex", gpu::Stage::Vertex}, {"skyFragment", gpu::Stage::Fragment}};
     } else {
-        text = std::string(detail::lightTypes) + detail::prelude + detail::lighting + detail::shaderLayout +
+        text = std::string(detail::lightTypes) + detail::prelude + detail::motionTypes + detail::lighting + detail::shaderLayout +
                detail::vertexPullHelpers + detail::envContextHelpers + detail::hookPrelude;
         text += emitBindingCode(source, plan);
         text += "#line 1 \"" + file + "\"\n";
@@ -279,6 +280,12 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
                 };
             } else {
                 points = detail::materialPoints;
+            }
+            // Only what a hook can move or cut out needs its own motion pass.
+            if (hasHook(source.hooks, ShaderHook::Vertex) || hasHook(source.hooks, ShaderHook::Surface)) {
+                text += detail::motionEntries;
+                points.push_back({"motionVertexMain", gpu::Stage::Vertex});
+                points.push_back({"motionMain", gpu::Stage::Fragment});
             }
         } else {
             points = {{"vsMain", gpu::Stage::Vertex}, {"fsMain", gpu::Stage::Fragment}};
@@ -312,7 +319,7 @@ Status Materials::Impl::build(const std::string& name, std::string_view code, co
     if (!compiler)
         return Error{ErrorCode::InvalidValue, "shader." + name, "baked materials cannot compile source"};
     std::string text = effect ? std::string(detail::effectPrelude)
-                              : std::string(detail::lightTypes) + detail::prelude + detail::lighting + detail::shaderLayout + detail::vertexPullHelpers;
+                              : std::string(detail::lightTypes) + detail::prelude + detail::motionTypes + detail::lighting + detail::shaderLayout + detail::vertexPullHelpers;
     static constexpr char lanes[] = "xyzw";
     for (std::size_t i = 0; i < params.size(); ++i)
         text += "#define " + params[i] + " s.material." + lanes[i] + "\n";
@@ -327,6 +334,7 @@ Status Materials::Impl::build(const std::string& name, std::string_view code, co
     else {
         text += detail::sharedEntryHelpers;
         text += detail::entries;
+        if (name.empty()) text += detail::motionEntries;
     }
     auto points = detail::materialPoints;
     if (effect)

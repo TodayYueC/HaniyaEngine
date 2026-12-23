@@ -59,6 +59,7 @@ int main(int argc, char** argv) try {
     writeModule(out, "impl->clusters", shaders->clusters);
     writeModule(out, "impl->ibl", shaders->ibl);
     writeModule(out, "impl->atmosphere", shaders->atmosphere);
+    writeModule(out, "impl->smoothing", shaders->smoothing);
     if (!name.empty()) {
         out << "{ auto& custom = impl->entries[\"" << name << "\"]; custom.generation = ++impl->generation;\n";
         writeModule(out, "custom.shader", shaders->entries.at(name).shader);

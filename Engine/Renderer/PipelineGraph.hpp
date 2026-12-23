@@ -5,8 +5,6 @@
 
 namespace haniya::renderer::detail {
 
-bool readsSceneColor(const RenderPassDesc& p);
-bool readsSceneDepth(const RenderPassDesc& p);
 bool targetsSceneColor(const RenderPassDesc& p);
 
 // One graph build. Pass callbacks keep `this`, so the builder must outlive graph.execute().
@@ -17,9 +15,11 @@ struct PipelineGraphBuilder {
     PipelineRunContext& ctx;
     const Options& opt = ctx.options;
     PassGraph& graph = *ctx.graph;
-    const std::uint32_t width = ctx.targetDesc.width, height = ctx.targetDesc.height;
+    const std::uint32_t width = ctx.width, height = ctx.height;
     const bool unorm = isUnorm(ctx.targetDesc.format);
     GraphTexture finalImage, depthImage, shadowImage;
+    GraphTexture displayImage;  // the tone-mapped 3D image: finalImage, or an input of addFinish
+    gpu::Format displayFormat = ctx.targetDesc.format;
     std::map<std::string, GraphTexture> namedTargets;
     GraphTexture currentColor;  // what "sceneColor" names at this point of the build
     gpu::Format currentColorFmt = ctx.targetDesc.format;
@@ -36,10 +36,23 @@ private:
         std::uint32_t width = 0, height = 0;
     };
     bool isLegacyEffect(const RenderPassDesc& p) const;
+    // Named in its textures, or read by its shader through source() and sceneDepth().
+    bool readsSceneColor(const RenderPassDesc& p) const;
+    bool readsSceneDepth(const RenderPassDesc& p) const;
     Status addShadows();
     Status addScene(bool needIntermediate, bool split, bool canvasLast);
     Status addEffects(const gpu::TextureDesc& sceneDesc, bool lastIsFinal);
     Status addPost(bool hasAfterPost);
+    // Smoothing.cpp
+    Status addTemporal(bool drawnOverLater);
+    Status addFinish();
+    Status addDepthReadback();
+    Status addFull(std::string name, const char* fragment, GraphTexture source, GraphTexture target, gpu::Format format, std::uint32_t w,
+                   std::uint32_t h, std::uint32_t flags);
+    // After passes drew into the resolved scene: puts it back into the samples.
+    void addRestore(GraphTexture msColour, GraphTexture msDepth);
+    // A multisampled image the pass draws into; empty without multisampling.
+    GraphTexture multisampled(PassNode& node, std::string name, gpu::Format format, std::uint32_t usage, std::uint32_t w, std::uint32_t h);
     // Declares what drawing the scene samples; `output` may itself be a material's texture.
     void readSceneInputs(PassNode& node, GraphTexture output);
     Result<std::uint32_t> shadowSlot(GraphTexture image) const;

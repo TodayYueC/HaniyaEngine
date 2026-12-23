@@ -256,6 +256,9 @@ Result<PackedPass> packPassBindings(
             out.texAccesses.push_back({graph.importTexture(obj->texture, stName), acc});
         }
     }
+    // What the shader reads through source() and sceneDepth().
+    if (entry->readsColor) out.texAccesses.push_back({curSceneColor, GraphAccess::Sampled});
+    if (entry->readsDepth) out.texAccesses.push_back({depthImage, GraphAccess::DepthRead});
     // Also register any extra undeclared pass.textures / pass.buffers (e.g. ShaderMode::Pass reading sceneColor/sceneDepth via built-ins).
     for (const auto& [k, ref] : pass.textures) {
         if (std::find(entry->textures.begin(), entry->textures.end(), k) != entry->textures.end()) continue;

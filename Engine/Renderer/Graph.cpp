@@ -9,7 +9,7 @@ using base::ErrorCode;
 namespace {
 bool same(const gpu::TextureDesc& a, const gpu::TextureDesc& b) {
     return a.width == b.width && a.height == b.height && a.format == b.format && a.usage == b.usage && a.mips == b.mips &&
-           a.dimension == b.dimension && a.layers == b.layers;
+           a.dimension == b.dimension && a.layers == b.layers && a.samples == b.samples;
 }
 }
 

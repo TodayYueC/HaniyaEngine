@@ -22,6 +22,7 @@ EnvContext makeEnvContext() {
     ctx.time = header.ambient.w;
     ctx.tick = header.pad0;
     ctx.eye = pc.eye.xyz;
+    _haniyaLookBack(ctx.time, ctx.tick, ctx.eye);
     ctx.viewport = float2(float(header.pad1), float(header.pad2));
     ctx.ambient = header.ambient.rgb;
     if (header.directionalCount > 0) {
@@ -166,6 +167,19 @@ float4 albedoOfNoMask(MaterialData m, float4 uvs, float4 color) {
         }
     }
     return albedo;
+}
+
+// Drops what the alpha mask cuts away. When alpha is coverage, it becomes the part of the pixel
+// inside the cut, about one pixel wide.
+void _haniyaMask(MaterialData m, inout float alpha) {
+    if (m.alphaMode != 1)
+        return;
+    if ((pc.encode & 4u) != 0u) {
+        alpha = saturate((alpha - m.cutoff) / max(fwidth(alpha), 1e-4) + 0.5);
+        if (alpha <= 0.0)
+            discard;
+    } else if (alpha < m.cutoff)
+        discard;
 }
 
 float3 _haniyaEmissive(MaterialData m, float4 uvs) {

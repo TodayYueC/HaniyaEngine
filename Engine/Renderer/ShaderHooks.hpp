@@ -73,7 +73,7 @@ static uint _haniyaExtraOff = 0u;
 
 void _haniyaLoadExtraHeader(uint mat, out uint buf, out uint off) {
     uint2 hdr = buffers[pc.materials].Load2(mat * 128 + 112);
-    buf = hdr.x;
+    buf = _haniyaPast ? _haniyaView.extra : hdr.x;
     off = hdr.y;
 }
 
@@ -98,6 +98,7 @@ struct FrameHeader {
     uint lightCount, shadowLight, cascades, shadowSize;
     uint directionalCount, pad0, pad1, pad2;
 };
+void _haniyaLookBack(inout float time, inout uint tick, inout float3 eye) {}
 )";
 
 constexpr const char* skyEntries = R"(

@@ -12,8 +12,8 @@ struct LightData {
     float4 spot;    // xyz direction; w = cos(outer)
     float4 extra;   // x = cos(inner)
 };
-static const uint envOffset = 288;
-static const uint lightsOffset = 400;
+static const uint envOffset = 48;
+static const uint lightsOffset = 160;  // the cascades follow the lights
 struct ViewData {
     float4 row0, row1, row2;  // world to view
     float4 lens;              // perspective: tan(fov/2) * aspect, tan(fov/2); orthographic: half extents
@@ -49,7 +49,7 @@ struct Constants {
     uint vertexBase;     // byte offset of the vertices in the mesh buffer
     uint materials;      // material buffer
     uint hasShadowMap;   // 1 when this pass reads the cascade atlas
-    uint encode;         // 1: gamma-encode for an 8-bit UNORM target, 2: canvas; from bit 8: point size in 1/16 pixel
+    uint encode;         // 1: gamma-encode for an 8-bit UNORM target, 2: canvas, 4: alpha is coverage; from bit 8: point size in 1/16 pixel
     uint shadowMap;      // bindless slot of the cascade atlas when hasShadowMap is set
     uint views;          // view records, or 0xffffffff when lights are not clustered
     uint view;           // this view's record
@@ -93,12 +93,12 @@ struct _HaniyaTextureSlot {
 };
 static const uint _texBase = 0, _texNormal = 1, _texMetallicRoughness = 2, _texOcclusion = 3, _texEmissive = 4,
                   _texSpecular = 5, _texSpecularColor = 6, _texClearcoat = 7, _texClearcoatRoughness = 8, _texClearcoatNormal = 9;
-struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // info.x: texel size in world units
+struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // texel size in world units, radius, normal bias in texels, depth bias
 struct FrameHeader {
     float4 ambient;
     uint lightCount, shadowLight, cascades, shadowSize;
     uint directionalCount, pad0, pad1, pad2;  // directional lights come first
-    // Three 80-byte cascade records follow this 48-byte header, then 112-byte EnvGpu at offset 288.
+    // A 112-byte EnvGpu follows at envOffset, the lights at lightsOffset, then `cascades` CascadeData.
 };
 struct EnvGpu {
     uint4 iblSlots;     // irradiance, prefilter, brdfLut, sampler
@@ -166,9 +166,7 @@ struct Surface {
 
 // Entry points, after the material's own code and sharedEntryHelpers.
 constexpr const char* entries = R"(
-[shader("vertex")]
-VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID, out float size : SV_PointSize) {
-    size = _haniyaPointSize();
+VertexOut _haniyaVertex(uint vertex, uint instance) {
     VertexData v = vertexAt(vertex, instance);
     InstanceData t = instanceAt(instance);
     float4 p = float4(v.position, 1.0);
@@ -182,6 +180,15 @@ VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanc
     o.instance = t.params;
     o.material = buffers[pc.visible].Load(instance * 16 + 8);
     return o;
+}
+
+float3 _haniyaPosition(uint vertex, uint instance, InstanceData t) { return vertexAt(vertex, instance).position; }
+float _haniyaAlpha(MaterialData m, VertexOut i, bool front) { return albedoOfNoMask(m, i.uvs, i.color).a; }
+
+[shader("vertex")]
+VertexOut vertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanInstanceID, out float size : SV_PointSize) {
+    size = _haniyaPointSize();
+    return _haniyaVertex(vertex, instance);
 }
 
 [shader("vertex")]
@@ -223,8 +230,7 @@ float4 albedoOf(MaterialData m, float4 uvs, float4 color) {
 Surface surface(VertexOut i, bool front) {
     MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
     Surface s = _haniyaSurface(m, i, front);
-    if (m.alphaMode == 1 && s.albedo.a < m.cutoff)
-        discard;
+    _haniyaMask(m, s.albedo.a);
     return s;
 }
 
@@ -238,7 +244,7 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
     rgb = max(rgb, float3(0.0, 0.0, 0.0));
     if ((pc.encode & 1u) != 0u)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
-    return float4(rgb, c.a);
+    return float4(rgb, (pc.encode & 4u) != 0u ? s.albedo.a : c.a);
 }
 
 // Unlit surfaces share the shadow vertex interface: no world-space
