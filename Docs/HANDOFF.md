@@ -3,9 +3,9 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A`、`M3-B` 完成，正在做 `M3-K`
+## 当前状态：`M3-A`、`M3-B`、`M3-K` 完成，下一项 `M3-L`
 
-- **`M3-K`（进行中）**：已完成 `defineScene`、`defineMaterial`、运行时放置（`Engine/Runtime/Placement`）、热重载只改代码变动的部分、人工改动的读取与套用（含换材质、删除、组件字段、成员的复制）、发行与来源查询、构建报告中的人工改动差异与“启动时创建且不再变化”的物体；`StylizedBay` 的地图已改为静态，画面除海鸥外逐像素一致，发行版生成器运行 0 次。**还差**：写入人工改动的接口与命令、断开联系、导出 `.glb`（自定义着色器等写进 `extras` 并列出其他软件看不到的部分）、带引擎数据的 `.glb` 再导入、契约文档。
+- **`M3-K`**（`81cf44b` 与随后的提交）：静态地图、人工改动、断开联系、`.glb` 导出与 `haniya edit`，契约见 [Editing.md](Contracts/Editing.md)，实测见 [Progress.md](Progress.md)。未测：导出的 `.glb` 在其他软件中打开；图形类测试与 Linux 留到 `M3-F`。
 - **`M3-B`**：静态生成器剥离、发行输出 `haniya build --out`、来源查询 `haniya trace`、统一工程文件与场景加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Runtime.md](Contracts/Runtime.md)。
 - **`M3-A`**：构建图、磁盘缓存与 `haniya build`，契约见 [Cook.md](Contracts/Cook.md)。
 - **窗口与截图颜色一致**（`3cab4aa`）。
@@ -36,6 +36,7 @@
 ## 纠偏警报记录与工作区
 
 - **A1**（`M3-B`）：`Engine/Cook/Strip.cpp` 写到 578 行 → 拆出 `Watcher` 与 `Rewriter`。
+- **A1**（`M3-K`）：`Gltf.cpp` 与 `Placement.cpp` 过长 → 拆出 `GltfMesh`、`Extras`、`PlacedParts`、`PlacedFields`、`PlacedQueries`、`Take`。
 - **A1**：`Device.cpp`、`Session.cpp`、`V2Command.cpp`、`V2Host.cpp`、`SmoothingTests.cpp` 过长 → 按职责拆分后再加功能。
 - **已知风险**：
   - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；复用同一图像的临时纹理也一样；`PassGraph` 与 `Graph` 的 `execute` 已加全局内存屏障规避，成因未确认。
@@ -61,4 +62,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-K` 尚缺的部分（见上）。编辑接口放在新模块 `Engine/Operations`（[Architecture.md](Architecture.md) A02 的 `Operations`），命令行、预览窗口与以后的编辑器共用；断开联系复用 `.glb` 导出，不另造格式。
+做 `M3-L`：在 `haniya preview`（`Apps/` 中的预览程序）里接入 `Engine/Operations` 的 `SceneEditor`，用已有的 GPU ID 拾取选中物体，加移动、旋转、缩放的操作柄；外部文件变化用 `changedOutside` 与 `rebase` 处理。

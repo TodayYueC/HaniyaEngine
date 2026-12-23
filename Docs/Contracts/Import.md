@@ -25,7 +25,9 @@
 
 - 支持外部文件、data URI 与 GLB 内嵌缓冲区；全部分量类型、归一化与稀疏访问器；七种图元模式（条带、扇形和环展开为列表）；两套 UV；`KHR_texture_transform`；镜像环绕，横纵可以不同；`EXT_mesh_gpu_instancing`（展开为节点）。
 - 材质：全部 PBR 贴图槽、`KHR_materials_unlit`、`emissive_strength`、`ior`、`specular`、`clearcoat`，以及 `KHR_mesh_quantization`。
-- 蒙皮、动画与形变按静态导入并报告（`M4-C`）；相机、灯光与其他可选扩展报告后略过；必需但不支持的扩展直接报错。
+- 蒙皮、动画与形变按静态导入并报告（`M4-C`）；相机、灯光与其他可选扩展报告后略过（引擎自己写出的 `.glb` 除外）；必需但不支持的扩展直接报错。
+
+- **写出**：`importers::writeGlb` 把任一 `ModelAsset` 写成标准 `.glb`，引擎独有的数据放在 `extras.haniya`，再次导入时恢复；其他软件看不到的部分逐条列出。用法见 [Editing.md](Editing.md)。
 
 ## 3. OBJ 与 MTL
 

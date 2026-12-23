@@ -2,6 +2,7 @@
 // Normalized, device-free content (C02). Importers and generators write the same types through
 // the same Output, so both pass the same validation before anything reaches a device.
 #include <haniya/base/Math.hpp>
+#include <haniya/content/Object.hpp>
 #include <haniya/render/Resources.hpp>
 #include <cstdint>
 #include <map>
@@ -42,6 +43,7 @@ struct TextureSlot {
     std::uint32_t image{};
     Usage usage = Usage::Color;
     std::string channels;          // "rgba", "rgb", "g:roughness b:metallic", "r"
+    bool ofShader = false;         // The role is a texture of the material's own shader; how it is read is in MaterialData::textures.
 };
 
 std::optional<render::MaterialTexture> materialTexture(std::string_view role) noexcept;
@@ -71,6 +73,7 @@ struct NodeAsset {
     base::Affine local;
     std::vector<std::uint32_t> meshes;   // Parts of the node's source mesh, in order.
     bool mirrored{};               // Negative determinant of the accumulated transform.
+    std::optional<ObjectData> object{};  // Of a node that was an object of a scene; its look goes for all of its meshes.
 };
 
 // What normalization did, so a reader can tell source units from engine units.

@@ -219,6 +219,21 @@ std::optional<FieldValue> fieldValue(const content::SceneValue& value, FieldKind
 }
 }  // namespace
 
+Result<std::vector<FieldValue>> componentRow(const ComponentDesc& desc, const content::SceneComponent& component, const std::function<std::optional<EntityHandle>(const std::string&)>& member) {
+    const auto& fields = desc.fields;
+    std::vector<FieldValue> values;
+    for (const auto& f : fields) values.push_back(f.fallback);
+    for (const auto& [name, value] : component.fields) {
+        const auto field = std::find_if(fields.begin(), fields.end(), [&](const FieldDesc& f) { return f.name == name; });
+        const auto path = component.name + "." + name;
+        if (field == fields.end()) return Error{ErrorCode::InvalidValue, path, "component has no such field"};
+        auto made = fieldValue(value, field->kind, member);
+        if (!made) return Error{ErrorCode::InvalidValue, path, "expected " + std::string(expected(field->kind))};
+        values[std::size_t(field - fields.begin())] = std::move(*made);
+    }
+    return values;
+}
+
 Status eachElement(JSContext* ctx, JSValueConst list, const std::function<Status(std::uint32_t, JSValueConst)>& fn) {
     if (!JS_IsArray(list)) return Error{ErrorCode::InvalidValue, {}, "expected a list"};
     std::int64_t count = 0;
@@ -264,20 +279,20 @@ Status Host::setComponent(EntityHandle entity, const content::SceneComponent& co
     const auto type = impl_->componentTypes.find(component.name);
     auto* pool = type == impl_->componentTypes.end() ? nullptr : dynamic_cast<TypedPool*>(world.mutablePool(type->second));
     if (!pool) return Error{ErrorCode::MissingComponent, component.name, "the modules define no such component"};
-    const auto& fields = pool->desc().fields;
-    std::vector<FieldValue> values;
-    for (const auto& f : fields) values.push_back(f.fallback);
-    for (const auto& [name, value] : component.fields) {
-        const auto field = std::find_if(fields.begin(), fields.end(), [&](const FieldDesc& f) { return f.name == name; });
-        const auto path = component.name + "." + name;
-        if (field == fields.end()) return Error{ErrorCode::InvalidValue, path, "component has no such field"};
-        auto made = fieldValue(value, field->kind, member);
-        if (!made) return Error{ErrorCode::InvalidValue, path, "expected " + std::string(expected(field->kind))};
-        values[std::size_t(field - fields.begin())] = std::move(*made);
-    }
-    if (const auto row = pool->rowOf(entity.slot)) pool->writeRow(*row, values);
+    auto row = componentRow(pool->desc(), component, member);
+    if (auto* error = std::get_if<Error>(&row)) return *error;
+    const auto& values = std::get<std::vector<FieldValue>>(row);
+    if (const auto at = pool->rowOf(entity.slot)) pool->writeRow(*at, values);
     else pool->insertRow(entity, values);
     return {};
+}
+
+bool Host::setSceneContent(std::vector<content::Node> nodes, std::vector<world::Binding> bindings) {
+    auto& services = impl_->services;
+    services.extraBindings = std::move(bindings);
+    if (content::encode(nodes) == content::encode(services.content)) return false;
+    services.content = std::move(nodes);
+    return true;
 }
 
 void Host::removeComponent(EntityHandle entity, const std::string& name) {

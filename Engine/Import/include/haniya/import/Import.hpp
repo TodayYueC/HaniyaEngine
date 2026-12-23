@@ -52,6 +52,11 @@ std::vector<std::string> references(const assets::Importers&, std::string_view p
 [[nodiscard]] content::Status importFile(assets::SourceRoot&, std::string_view path, const Settings&, content::Output&);
 [[nodiscard]] Result<Value> loadFile(assets::SourceRoot&, std::string_view path, assets::Kind kind, const Settings& = {});
 
+// A model as one .glb file. Every program reads what glTF 2.0 and its common extensions describe; what only
+// the engine knows (shaders, components, vertex layouts and so on) is in "extras", from which asset.model
+// makes the same model again. `losses` lists what other programs will not show.
+[[nodiscard]] Result<std::vector<std::uint8_t>> writeGlb(const content::ModelAsset&, std::vector<Loss>& losses);
+
 // Adds asset.texture, asset.model, asset.sound and asset.font, which read any format in the table.
 [[nodiscard]] content::Status addOperators(content::Registry&, std::shared_ptr<const assets::Importers> table);
 

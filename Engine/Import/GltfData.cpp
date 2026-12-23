@@ -203,6 +203,14 @@ GltfData::File GltfData::image(const cgltf_image& image) {
     return file;
 }
 
+std::vector<std::uint8_t> GltfData::view(std::size_t index, const std::string& where) const {
+    if (index >= data_->buffer_views_count) fail(ErrorCode::OutOfRange, where, "buffer view " + std::to_string(index) + " does not exist");
+    const auto& v = data_->buffer_views[index];
+    afford(settings_, where, double(v.size));
+    const auto* from = cgltf_buffer_view_data(&v);
+    return {from, from + v.size};
+}
+
 std::string GltfData::key(const char* kind, std::size_t index) const {
     const auto it = keys_.find({kind, index});
     require(it != keys_.end(), at(kind, index), "subresource index differs from the dependency scan");

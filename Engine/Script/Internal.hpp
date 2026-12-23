@@ -283,6 +283,8 @@ void attachContentNatives(JSContext* ctx, JSValue native);
 
 // SceneApi.cpp
 void attachSceneNatives(JSContext* ctx, JSValue native);
+// A row of a component with the values a scene or a model gives it; `member` finds other objects of the same one.
+Result<std::vector<FieldValue>> componentRow(const ComponentDesc&, const content::SceneComponent&, const std::function<std::optional<EntityHandle>(const std::string&)>& member);
 Status eachElement(JSContext* ctx, JSValueConst list, const std::function<Status(std::uint32_t, JSValueConst)>& fn);
 void emitSceneDts(std::ostream& out);
 // Hands fonts and sounds to the host. Fonts can fail; what publishSounds does cannot.

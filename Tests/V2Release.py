@@ -79,7 +79,7 @@ def compare(exe, flags, gpus, project, release, trace, d, inputs):
                 place = there["origin"].pop("location")
                 if place not in traced and place.startswith("dist/"):
                     traced[place] = haniya(exe, "trace", trace, place)["source"]
-                if not place and here["origin"]["location"].startswith("src/"):  # An object of defineScene.
+                if not place and here["origin"]["location"]:  # An object of defineScene.
                     place = f"{here['origin']['object']}/{here['origin']['member']}"
                     if place not in traced:
                         traced[place] = haniya(exe, "trace", trace, place)["source"]

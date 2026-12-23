@@ -42,7 +42,7 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
 * [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15): MIT, Johannes
   Kuhlmann and contributors, including the MIT JSON parser by Serge A. Zaitsev.
 * [stb](https://github.com/nothings/stb/tree/f0569113c93ad095470c54bf34a17b36646bbbb5):
-  stb_image, MIT option, Sean Barrett and contributors.
+  stb_image and stb_image_write, MIT option, Sean Barrett and contributors.
 * [stb_vorbis 1.25](https://github.com/nothings/stb/blob/142a31d651b375e93e1c43db82b1c9b49d59c126/stb_vorbis.c):
   MIT option, Sean Barrett and contributors. One unmodified file from a later stb commit (2026-12-07, `dev` branch),
   pinned by its own SHA-256, because the pinned stb archive still holds 1.22, whose header parser

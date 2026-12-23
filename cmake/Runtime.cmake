@@ -6,6 +6,8 @@ add_library(haniya_runtime STATIC
   Engine/Runtime/Placement.cpp
   Engine/Runtime/PlacedParts.cpp
   Engine/Runtime/PlacedFields.cpp
+  Engine/Runtime/PlacedQueries.cpp
+  Engine/Runtime/Take.cpp
   Engine/Runtime/SessionReplay.cpp
   Engine/Runtime/ActionMap.cpp
   Engine/Runtime/InputCodec.cpp

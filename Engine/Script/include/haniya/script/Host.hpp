@@ -51,6 +51,15 @@ public:
         std::vector<render::MaterialHandle> materials;
     };
     std::optional<Model> model(const std::string& key) const;
+    std::shared_ptr<const content::Value> content(const std::string& key) const;  // Null when there is none.
+    // The content a resource was made from: a model and which of its meshes or materials, or a material.
+    struct Made {
+        std::string key;
+        std::size_t index = 0;
+        std::shared_ptr<const content::Value> value;
+    };
+    std::optional<Made> sourceOf(render::MeshHandle) const;
+    std::optional<Made> sourceOf(render::MaterialHandle) const;
 
     // What defineScene declared, by key.
     struct SceneContent {
@@ -62,6 +71,8 @@ public:
     // Gives an entity a component of the modules, or other values for it. `member` finds objects of the same scene.
     [[nodiscard]] Status setComponent(EntityHandle, const content::SceneComponent&, const std::function<std::optional<EntityHandle>(const std::string&)>& member);
     void removeComponent(EntityHandle, const std::string& name);
+    // Services::content and extraBindings for another state of the scene. True when modules have to be loaded anew for it.
+    [[nodiscard]] bool setSceneContent(std::vector<content::Node>, std::vector<world::Binding>);
 
     const ComponentDesc* component(std::string_view name) const;
     // Services::tests. resumeTest runs a test up to its next yield and returns what it wants, as JSON: "ops" to apply

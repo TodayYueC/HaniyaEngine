@@ -1,5 +1,7 @@
 #include <haniya/content/Content.hpp>
+#include <haniya/content/Codec.hpp>
 #include <haniya/content/Geometry.hpp>
+#include <haniya/content/Graph.hpp>
 #include <haniya/base/Digest.hpp>
 #include <haniya/render/Components.hpp>
 
@@ -13,12 +15,18 @@ void bytes(base::Hasher& h, const std::vector<std::uint8_t>& data) {
     h.u64(data.size());
     if (!data.empty()) h.text({reinterpret_cast<const char*>(data.data()), data.size()});
 }
+// Every field, for parts that few assets have.
+std::string encoded(Value value) {
+    const auto data = encode(std::move(value));
+    return {data.begin(), data.end()};
+}
 void image(base::Hasher& h, const ImageAsset& a) {
     const auto& t = a.texture;
     h.text(usageName(a.usage)).text(a.sourceFormat).u64(a.sourceChannels).u64(a.bitDepth).boolean(a.alpha);
     h.u64(t.width).u64(t.height).u64(unsigned(t.format)).boolean(t.srgb).u64(unsigned(t.filter)).u64(unsigned(t.wrap));
     if (t.mipmaps) h.text("mipmaps/1").boolean(*t.mipmaps);
     if (t.wrapV) h.text("wrapV/1").u64(unsigned(*t.wrapV));
+    if (t.dimension != render::TextureDimension::Tex2D) h.text("layers/1").u64(unsigned(t.dimension)).u64(t.layers);
     bytes(h,t.pixels);
     bytes(h,t.mipPixels);
 }
@@ -54,6 +62,7 @@ std::uint64_t digest(const ModelAsset& a) {
         for (auto axis : n.local.axis) hashValue(h,axis);
         hashValue(h,n.local.origin);
         vector(h,n.meshes);
+        if (n.object) h.text("object/1").text(encoded(ModelAsset{{{"object", {}, -1, {}, {}, false, n.object}}, {}, {}, {}, {}}));
     }
     h.u64(a.meshes.size());
     for (const auto& part : a.meshes) {
@@ -76,6 +85,11 @@ std::uint64_t digest(const ModelAsset& a) {
             for (auto uv : mesh.uvs1) h.f32(uv.x).f32(uv.y);
         }
         if (mesh.topology != render::Topology::Triangles) h.text("topology/1").u64(unsigned(mesh.topology));
+        if (!mesh.layout.empty()) {
+            h.text("layout/1").u64(mesh.vertexCount).u64(mesh.layout.streams.size());
+            for (std::size_t i = 0; i < mesh.layout.streams.size(); ++i) h.u64(mesh.layout.streams[i].stride), bytes(h, mesh.vertexStreams[i]);
+            for (const auto& each : mesh.layout.attributes) h.text(each.name).u64(unsigned(each.format)).u64(each.components).u64(each.offset).u64(each.stream);
+        }
         vector(h,mesh.indices);
         h.u64(mesh.submeshes.size());
         for (auto range : mesh.submeshes) h.u64(range.first).u64(range.count).u64(range.slot);
@@ -97,9 +111,12 @@ std::uint64_t digest(const ModelAsset& a) {
             for (const auto& [which, uv] : m.uv)
                 h.u64(unsigned(which)).u64(uv.set).f32(uv.offset.x).f32(uv.offset.y).f32(uv.scale.x).f32(uv.scale.y).f32(uv.rotation);
         }
+        if (m.blend || !m.depthTest || m.depthWrite || m.cull || m.polygonOffset != render::PolygonOffset{} || m.displacementBounds != base::Vec3{} ||
+            !m.uniforms.empty() || !m.textures.empty())
+            h.text("state/1").text(encoded(SurfaceAsset{m, {}}));
         h.u64(mat.textures.size());
         for (const auto& slot : mat.textures) {
-            const auto uv = m.uv.find(*materialTexture(slot.role));
+            const auto uv = slot.ofShader ? m.uv.end() : m.uv.find(*materialTexture(slot.role));
             h.text(slot.role).u64(slot.image).text(usageName(slot.usage)).text(slot.channels).u64(uv == m.uv.end() ? 0 : uv->second.set);
         }
     }

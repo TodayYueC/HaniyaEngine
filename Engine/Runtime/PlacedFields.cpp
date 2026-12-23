@@ -74,6 +74,18 @@ Value fallback(const script::FieldDesc& f) {
     }, f.fallback);
 }
 
+// "material" is what all slots wear, "material/2" what one does. Empty is the mesh's own.
+std::optional<schema::Value> materialOf(const Part& part, std::string_view slot) {
+    if (!part.mesh) return {};
+    if (part.materials.empty()) return schema::Value{std::string{}};
+    if (slot.empty()) {
+        const bool one = std::all_of(part.materials.begin(), part.materials.end(), [&](const auto& m) { return m == part.materials[0]; });
+        return schema::Value{one ? part.materials[0] : std::string{}};
+    }
+    const auto at = std::stoul(std::string(slot));
+    return schema::Value{part.materials.size() == 1 ? part.materials[0] : at < part.materials.size() ? part.materials[at] : std::string{}};
+}
+
 // "Health/points" of the component "Health"; names of components may have a "/" themselves.
 struct ComponentField {
     std::string component, field;
@@ -141,6 +153,7 @@ std::optional<Value> fieldOf(const Part& part, const std::string& field, const s
     if (field == "visible") return Value{!part.hidden};
     if (field == "deleted") return Value{false};
     if (field == "tint") return part.mesh ? std::optional{Value{schema::Vec4{part.mesh->tint.r, part.mesh->tint.g, part.mesh->tint.b, part.mesh->tint.a}}} : std::nullopt;
+    if (field.starts_with("material")) return materialOf(part, field.size() > 9 ? std::string_view(field).substr(9) : std::string_view{});
     if (field.starts_with("component:")) return componentField(part, split(field.substr(10), host), host);
     return {};
 }

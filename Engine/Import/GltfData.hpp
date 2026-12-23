@@ -21,6 +21,7 @@ public:
         std::string_view bytes;
     };
     File image(const cgltf_image&);
+    std::vector<std::uint8_t> view(std::size_t index, const std::string& where) const;  // The bytes of a buffer view.
     std::string key(const char* kind, std::size_t index) const;
 
 private:

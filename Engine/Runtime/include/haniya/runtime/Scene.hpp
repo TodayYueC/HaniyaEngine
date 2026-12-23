@@ -43,7 +43,8 @@ struct Scene {
     std::string digest;
     std::vector<SceneObject> objects{}; // Parents first, otherwise in the order of the file.
     std::map<MemberKey, std::vector<MemberEdit>> edits{};
-    std::set<MemberKey> extracted{};    // Objects of their own by now.
+    // Members that are objects of their own now, with everything below them, and those objects.
+    std::map<MemberKey, ObjectId> extracted{};
 };
 // How a change by hand stands to what the code says now.
 struct EditState {
@@ -54,6 +55,34 @@ struct EditState {
     enum class State { Applied, CodeChanged, Gone } state = State::Applied;
     std::string location;               // Of the object in the code, when it is known.
     std::string why;                    // For Gone.
+};
+
+// A field of a member: what the code or the file says, and what holds with the changes by hand.
+struct FieldState {
+    std::optional<schema::Value> code, now;  // None when the member has no such field.
+    std::string location;
+};
+bool sameValue(const schema::Value&, const schema::Value&);  // Numbers may differ by what a file loses.
+struct PlacedMember {
+    std::string name, location;  // The name is empty for the object itself.
+    world::Transform local;
+    bool moves = true;           // False for what only hangs on its node.
+    bool mesh = false, light = false, lens = false, visible = true;
+    std::vector<std::string> components;
+};
+struct PlacedThing {
+    ObjectId id;
+    std::string name, content, only;  // `only` is the member of the content it shows, for copies.
+    bool automatic = false;           // A map of modules that the scene file does not mention.
+    std::vector<PlacedMember> members;
+};
+
+// Something of a scene as a model of its own: how code, files and changes by hand have it before the
+// first step. `place` is where it stands in the object it was taken from.
+struct Taken {
+    content::ModelAsset model;
+    world::Transform place;
+    std::vector<content::Loss> losses;
 };
 
 // The object that stands for a map of modules when no object of the scene file shows it.

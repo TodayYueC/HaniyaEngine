@@ -26,6 +26,8 @@ haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 
 | `shader` | `Shaders/` 顶层的一个 `.slang` | 源码、`.shader.json`、`#include` 与 `import` 到的文件、Slang 版本、渲染器源码摘要 |
 | `bake` | 留给后续任务的入口：`Hosting::bakes` 里的函数可加入以其他产物为输入的节点。本任务不含具体烘焙 | 由节点给出 |
 
+`defineScene` 的地图与 `defineMaterial` 的材质也是 `static` 内容，人工改动在加载时叠加，见 [Editing.md](Editing.md)。
+
 只有 `static` 内容进入构建，场景文件引用的模型与图片也在内；`load` 与 `dynamic` 在运行时求值。规则与运行时的内容图共用 `content::prepare` / `readFiles` / `evaluate`，没有第二套实现。
 
 **生成器的键。** 键由通向它的顶层调用的文本、该调用用到的全部顶层声明（跨模块，逐条取文本摘要）、这些声明里变量当时的值、种子、资产键与声明的文件组成。改动没有被它用到的代码不影响它。以下情况无法判断结果是否相同，生成器每次都执行，`reason` 写明是哪个变量：值里有类实例（如模块顶层的 `SeededRng`）或加载时产生的闭包；生成器改动了模块变量；使用 `globalThis`、`eval`、`Function`；用到的函数或类在声明后被加了属性或改了成员；没有名字的 `export default`。执行得到相同内容时，后面的 `content` 节点仍会命中。

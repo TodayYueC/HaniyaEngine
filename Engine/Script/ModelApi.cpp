@@ -123,8 +123,13 @@ JSValue jsSpawnModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
         if (under) commands.setParent(s.token, under);
         return s;
     };
-    const auto draw = [&](const Spawned& s, std::uint32_t mesh) {
+    const auto draw = [&](const Spawned& s, std::uint32_t mesh, const std::optional<content::ObjectData>& own, bool hide) {
         auto instance = look;
+        if (own) {
+            instance.tint = own->tint, instance.params = own->params, instance.layers = own->layers;
+            instance.castShadows = own->castShadows && look.castShadows, instance.pickable = own->pickable && look.pickable;
+        }
+        if (hide) instance.layers = 0;
         instance.mesh = asset->meshes[mesh];
         for (std::size_t i = 0; i < model->meshes[mesh].materials.size(); ++i) instance.materials[i] = asset->materials[model->meshes[mesh].materials[i]];
         commands.add<render::MeshInstance>(s.token, std::move(instance));
@@ -132,11 +137,39 @@ JSValue jsSpawnModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
 
     const auto root = spawn({}, place, parent);
     std::vector<Spawned> parts, nodes;  // Scripts move the nodes.
+    std::vector<char> hidden;
     for (const auto& part : modelParts(*model)) {
         parts.push_back(spawn(part.name, part.local, (part.parent < 0 ? root : parts[std::size_t(part.parent)]).token));
-        if (part.isNode) nodes.push_back(parts.back());
-        if (part.mesh >= 0) draw(parts.back(), std::uint32_t(part.mesh));
+        const auto& node = model->nodes[std::size_t(part.node)];
+        if (part.isNode) {
+            nodes.push_back(parts.back());
+            hidden.push_back((node.object && !node.object->visible) || (node.parent >= 0 && hidden[std::size_t(node.parent)]));
+        }
+        if (part.mesh >= 0) draw(parts.back(), std::uint32_t(part.mesh), node.object, hidden.back());
         if (!charged) return JS_EXCEPTION;
+    }
+    // What the nodes had as objects of a scene, once all of them can be referred to.
+    const auto nodeOf = [&](const std::string& key) -> std::optional<EntityHandle> {
+        for (std::size_t i = 0; i < nodes.size(); ++i) if (model->nodes[i].key == key) return nodes[i].id;
+        return {};
+    };
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto& own = model->nodes[i].object;
+        if (!own) continue;
+        const auto& to = nodes[i].token;
+        if (own->light && !hidden[i]) commands.add<render::Light>(to, render::Light(*own->light));
+        if (own->lens) commands.add<render::Lens>(to, render::Lens(*own->lens));
+        if (own->canvas) commands.add<render::Canvas>(to, render::Canvas(*own->canvas));
+        for (const auto& c : own->components) {
+            const auto desc = inst->componentByName.find(c.name);
+            const auto type = inst->host->componentTypes.find(c.name);
+            if (desc == inst->componentByName.end() || type == inst->host->componentTypes.end())
+                return throwError(ctx, Error{ErrorCode::MissingComponent, model->nodes[i].key + ": " + c.name, "the modules define no such component"});
+            charged = charged && chargeCommand(ctx, *inst);
+            auto row = componentRow(inst->components[desc->second], c, nodeOf);
+            if (auto* err = std::get_if<Error>(&row)) return throwError(ctx, *err);
+            commands.addPayload(to, type->second, makeAddTypedPayload(type->second, std::get<std::vector<FieldValue>>(std::move(row))));
+        }
     }
     if (!charged) return JS_EXCEPTION;
     JSValue out = JS_NewObject(ctx);

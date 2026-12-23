@@ -1,13 +1,11 @@
 #pragma once
 // Scenes and materials as content: what modules declare with defineScene and defineMaterial, and what
 // a released game loads instead of running them. Both name the content they show by its key.
-#include <haniya/render/Components.hpp>
+#include <haniya/content/Object.hpp>
 #include <haniya/render/Resources.hpp>
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <variant>
 #include <vector>
 
 namespace haniya::content {
@@ -26,34 +24,13 @@ struct SurfaceAsset {
     bool operator==(const SurfaceAsset&) const = default;
 };
 
-// Another object of the same scene, for fields that hold an entity. An empty key is no entity.
-struct SceneMember {
-    std::string key;
-    bool operator==(const SceneMember&) const = default;
-};
-using SceneValue = std::variant<bool, double, std::string, std::vector<double>, SceneMember>;
-// A component that modules declare with defineComponent; fields left out have their defaults.
-struct SceneComponent {
-    std::string name;
-    std::map<std::string, SceneValue> fields;
-    bool operator==(const SceneComponent&) const = default;
-};
-
-struct PlacedObject {
+struct PlacedObject : ObjectData {
     std::string key;           // Its own name behind those of the groups it is in: "village/house0".
     std::int32_t parent = -1;  // Parents come first.
     world::Transform local{};
     std::int32_t model = -1;   // All of a model as children, or the first mesh of one on the object itself.
     std::int32_t mesh = -1;    // These and materials are indices into SceneAsset::assets.
     std::vector<std::uint32_t> materials{};  // By slot; for a model one that everything in it wears.
-    render::Color tint{};
-    std::array<float, 4> params{};
-    std::uint32_t layers = 1;
-    bool castShadows = true, pickable = true, visible = true;
-    std::optional<render::Light> light{};
-    std::optional<render::Lens> lens{};
-    std::optional<render::Canvas> canvas{};
-    std::vector<SceneComponent> components{};
     std::string location{};    // The TypeScript that placed it; empty in a release.
 
     bool operator==(const PlacedObject&) const noexcept;
@@ -64,9 +41,6 @@ struct SceneAsset {
     bool automatic = true;            // In the world from the first step on, unless a scene file shows it.
     bool operator==(const SceneAsset&) const = default;
 };
-bool same(const std::optional<render::Light>&, const std::optional<render::Light>&) noexcept;
-bool same(const std::optional<render::Lens>&, const std::optional<render::Lens>&) noexcept;
-bool same(const std::optional<render::Canvas>&, const std::optional<render::Canvas>&) noexcept;
 // Whether nothing but the place in the source is different.
 bool same(const PlacedObject&, const PlacedObject&) noexcept;
 

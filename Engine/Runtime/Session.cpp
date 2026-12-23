@@ -401,6 +401,34 @@ std::optional<world::EntityHandle> Session::sceneEntity(std::string_view object,
     return placement_ ? placement_->find(object, member) : std::nullopt;
 }
 
+Result<Taken> Session::take(std::string_view object, std::string_view member) { return placement_->take(object, member); }
+Result<FieldState> Session::field(std::string_view object, std::string_view member, const std::string& name) { return placement_->field(object, member, name); }
+Result<PlacedThing> Session::thing(std::string_view object) const { return placement_->thing(object); }
+Result<world::Transform> Session::placeOf(std::string_view object, std::string_view member) { return placement_->placeOf(object, member); }
+Result<std::vector<PlacedThing>> Session::placed() { return placement_->placed(); }
+
+Status Session::changeScene(std::optional<Scene> scene, std::vector<AssetEntry> assets) {
+    const auto show = [this] {
+        std::vector<content::Node> nodes;
+        std::vector<world::Binding> bindings;
+        if (scene_) {
+            auto content = sceneContent(manifest_, *scene_, *importers_);
+            if (auto* err = std::get_if<Error>(&content)) return Status{*err};
+            nodes = std::get<std::vector<content::Node>>(std::move(content));
+            bindings.push_back({"scene", scene_->path, scene_->digest});
+        }
+        if (host_->setSceneContent(std::move(nodes), std::move(bindings))) return reload();
+        return placement_->follow();
+    };
+    std::swap(scene_, scene);
+    std::swap(manifest_.assets, assets);
+    auto error = show();
+    if (!error) return {};
+    std::swap(scene_, scene);
+    std::swap(manifest_.assets, assets);
+    if (auto again = show()) return again;
+    return error;
+}
 const std::vector<EditState>& Session::edits() const noexcept { return placement_->edits(); }
 
 std::vector<systems::AudioCue> Session::drainAudio() {

@@ -55,7 +55,7 @@ MyGame/
 `src/main.ts`：
 
 ```ts
-import { Lens, Light, MeshInstance, Quat, Transform, defineAsset, defineComponent, defineSystem, f32, gen, geometry } from "@haniya/engine";
+import { Quat, Transform, defineAsset, defineComponent, defineMaterial, defineScene, defineSystem, f32, gen, geometry } from "@haniya/engine";
 
 // 模型：默认 static，haniya build 提前算好，不进入玩家的运行过程。
 const tower = defineAsset("tower", () => gen.mesh(geometry.merge([
@@ -67,35 +67,23 @@ const ball = defineAsset("ball", () => gen.sphere({ radius: 0.6 }));
 
 const Player = defineComponent("game.Player", { speed: f32(6) });
 
-// 摆放：目前在游戏开始时执行；M3-K 起可以写成静态地图，构建时固化。
+// 材质与地图：构建时执行一次，玩家直接加载。每个物体都能单独移动、换材质、删除，重跑代码后改动还在。
+const stone = defineMaterial("stone", { baseColor: [0.55, 0.6, 0.7, 1], roughness: 0.8 });
+const grass = defineMaterial("grass", { baseColor: [0.3, 0.5, 0.25, 1], roughness: 1 });
+const gold = defineMaterial("gold", { baseColor: [1, 0.7, 0.2, 1], metallic: 1, roughness: 0.3 });
+
+defineScene("yard", (scene) => {
+  scene.add("ground", { mesh: ground, material: grass });
+  const towers = scene.add("towers", { position: [0, 2, -8] });
+  for (let i = 0; i < 5; i++) towers.add(`tower${i}`, { mesh: tower, material: stone, position: [(i - 2) * 5, 0, 0] });
+  scene.add("player", { mesh: ball, material: gold, position: [0, 0.7, 0] }).with(Player);
+  scene.add("camera", { lens: {}, position: [0, 7, 14], rotation: Quat.fromAxisAngle([1, 0, 0], -0.4) });
+  scene.add("sun", { light: { kind: "directional", intensity: 1, castShadows: true }, rotation: Quat.fromAxisAngle([1, 0.4, 0], -0.9) });
+});
+
 defineSystem({
-  name: "game.start", phase: "Begin", writes: [Transform, MeshInstance, Lens, Light, Player],
-  run(ctx) {
-    if (ctx.tick !== 0n) return;
-    ctx.setAtmosphere({});
-    const stone = ctx.createMaterial({ name: "stone", baseColor: [0.55, 0.6, 0.7, 1], roughness: 0.8 });
-    const grass = ctx.createMaterial({ name: "grass", baseColor: [0.3, 0.5, 0.25, 1], roughness: 1 });
-    const gold = ctx.createMaterial({ name: "gold", baseColor: [1, 0.7, 0.2, 1], metallic: 1, roughness: 0.3 });
-
-    const floor = ctx.spawn({ member: "ground" });
-    ctx.add(floor, MeshInstance, { mesh: ctx.mesh(ground), material: grass });
-    for (let i = 0; i < 5; i++) {
-      const id = ctx.spawn({ member: ["tower", String(i)] });
-      ctx.setTransform(id, { position: [(i - 2) * 5, 2, -8] });
-      ctx.add(id, MeshInstance, { mesh: ctx.mesh(tower), material: stone });
-    }
-    const player = ctx.spawn({ member: "player" });
-    ctx.setTransform(player, { position: [0, 0.7, 0] });
-    ctx.add(player, MeshInstance, { mesh: ctx.mesh(ball), material: gold });
-    ctx.add(player, Player);
-
-    const camera = ctx.spawn({ member: "camera" });
-    ctx.setTransform(camera, { position: [0, 7, 14], rotation: Quat.fromAxisAngle([1, 0, 0], -0.4) });
-    ctx.add(camera, Lens, {});
-    const sun = ctx.spawn({ member: "sun" });
-    ctx.setTransform(sun, { rotation: Quat.fromAxisAngle([1, 0.4, 0], -0.9) });
-    ctx.add(sun, Light, { kind: "directional", intensity: 1, castShadows: true });
-  },
+  name: "game.start", phase: "Begin",
+  run(ctx) { if (ctx.tick === 0n) ctx.setAtmosphere({}); },
 });
 
 // 玩法：每个固定步执行一次。
@@ -124,6 +112,7 @@ defineSystem({
 | 运行游戏自带的测试 | `haniya test <工程>` |
 | 查出一帧中最慢的部分 | `haniya profile <工程>` |
 | 固化静态内容，输出玩家运行的工程 | `haniya build <工程> --out <目录>` |
+| 不开窗口修改场景，列出或撤回人工改动，导出 `.glb` | `haniya edit <工程> <请求>`，见 [Editing.md](Contracts/Editing.md) |
 | 从发行内容查回源码 | `haniya trace <来源表> <位置或资产>` |
 | 打包成独立游戏 | `python Tools/PackV2.py <工程> --build-dir build-vk --out <目录> --verify` |
 
@@ -134,7 +123,7 @@ defineSystem({
 | 内容 | 写法 | 玩家运行时 |
 | --- | --- | --- |
 | 模型、贴图、声音等固定内容 | `defineAsset`，默认 `static` | 直接加载，不运行生成代码 |
-| 固定的地图 | 现在：在开始时用 `ctx.spawn` 摆放，或写场景文件。`M3-K` 起：用代码写静态场景 | `M3-K` 起直接加载，每个物体都能单独编辑 |
+| 固定的地图 | `defineScene`，用循环、函数与分组摆放；也可以写场景文件，两者可混用 | 直接加载，不运行摆放代码；每个物体都能单独编辑，脚本仍能用 `ctx.sceneObject` 找到并修改 |
 | 每局不同的内容 | `defineAsset` 的 `lifetime: "load"` | 开局时生成一次 |
 | 敌人、子弹等临时出现的物体 | 系统中的 `ctx.spawn` | 运行时创建，模型仍是提前做好的 |
 

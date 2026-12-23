@@ -91,7 +91,7 @@ Json test(int argc, char** argv) {
 
 bool isV2Command(int argc, char** argv) {
     const std::string_view command = argc > 1 ? argv[1] : "";
-    if (command == "v2" || command == "test" || command == "build" || command == "trace") return true;
+    if (command == "v2" || command == "test" || command == "build" || command == "trace" || command == "edit") return true;
     if (command != "profile" && command != "preview") return false;  // Shared with v1 scenes: the project decides.
     return std::any_of(argv + 2, argv + argc, [](const char* arg) { return arg[0] != '-' && runtime::isV2Project(arg); });
 }
@@ -107,6 +107,7 @@ Json v2Command(int argc, char** argv) {
     }
     if (command == "build") return buildCommand(argc, argv);
     if (command == "trace") return traceCommand(argc, argv);
+    if (command == "edit") return editCommand(argc, argv);
     return command == "test" ? test(argc, argv) : command == "profile" ? profile(argc, argv) : operations(argc, argv);
 }
 

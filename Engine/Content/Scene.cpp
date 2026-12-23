@@ -50,6 +50,7 @@ Result<Value> scene(const Request& request) {
                 return wrong(object.key + ".material", scene.assets.at(material) + " is " + std::string(kindOf(material)) + " content, not a material");
         if (object.mesh < 0) continue;
         const auto& model = std::get<ModelAsset>(*request.inputs[std::size_t(object.mesh)]);
+        if (model.meshes.empty()) return wrong(object.key, scene.assets.at(std::size_t(object.mesh)) + " has no mesh");
         const auto slots = model.meshes.front().materials.size();
         if (object.materials.size() > slots && object.materials.size() > 1)
             return wrong(object.key + ".materials", "gives " + std::to_string(object.materials.size()) + " materials to a mesh with " + std::to_string(slots) + " slots");
@@ -69,10 +70,13 @@ bool same(const std::optional<render::Lens>& x, const std::optional<render::Lens
 bool same(const std::optional<render::Canvas>& x, const std::optional<render::Canvas>& y) noexcept {
     return x.has_value() == y.has_value() && (!x || (x->layer == y->layer && x->order == y->order && x->clip == y->clip && x->scissor == y->scissor));
 }
+bool ObjectData::operator==(const ObjectData& o) const noexcept {
+    return tint == o.tint && params == o.params && layers == o.layers && castShadows == o.castShadows && pickable == o.pickable && visible == o.visible &&
+           same(light, o.light) && same(lens, o.lens) && same(canvas, o.canvas) && components == o.components;
+}
 bool same(const PlacedObject& a, const PlacedObject& b) noexcept {
     return a.key == b.key && a.parent == b.parent && a.local == b.local && a.model == b.model && a.mesh == b.mesh && a.materials == b.materials &&
-           a.tint == b.tint && a.params == b.params && a.layers == b.layers && a.castShadows == b.castShadows && a.pickable == b.pickable &&
-           a.visible == b.visible && same(a.light, b.light) && same(a.lens, b.lens) && same(a.canvas, b.canvas) && a.components == b.components;
+           static_cast<const ObjectData&>(a) == static_cast<const ObjectData&>(b);
 }
 bool PlacedObject::operator==(const PlacedObject& o) const noexcept { return same(*this, o) && location == o.location; }
 
@@ -85,6 +89,14 @@ Status validate(const SurfaceAsset& a) {
     }
     if (!a.data.buffers.empty()) return wrong("material.buffers", "buffers belong to a running game; give them in a step, with ctx.replaceMaterial(material, { from: material, buffers })", ErrorCode::Unsupported);
     return render::validate(filled(a.data, a.textures));
+}
+
+Status validate(const ObjectData& o) {
+    if (o.light) if (auto error = render::validate(*o.light)) return error;
+    if (o.lens) if (auto error = render::validate(*o.lens)) return error;
+    std::set<std::string_view> names;
+    for (const auto& c : o.components) if (c.name.empty() || !names.insert(c.name).second) return wrong("components", "has " + c.name + " twice", ErrorCode::Conflict);
+    return {};
 }
 
 Status validate(const SceneAsset& a) {
@@ -104,10 +116,7 @@ Status validate(const SceneAsset& a) {
         for (const auto index : o.materials) if (index >= a.assets.size()) return wrong(o.key, "wears content that is not listed", ErrorCode::OutOfRange);
         if (o.model >= 0 && o.materials.size() > 1) return wrong(o.key + ".materials", "a model takes one material for all of it");
         if (!o.materials.empty() && o.model < 0 && o.mesh < 0) return wrong(o.key + ".material", "there is no mesh to wear it");
-        if (o.light) if (auto error = render::validate(*o.light)) return wrong(o.key + ": " + error->path, error->message, error->code);
-        if (o.lens) if (auto error = render::validate(*o.lens)) return wrong(o.key + ": " + error->path, error->message, error->code);
-        std::set<std::string_view> names;
-        for (const auto& c : o.components) if (c.name.empty() || !names.insert(c.name).second) return wrong(o.key, "has " + c.name + " twice", ErrorCode::Conflict);
+        if (auto error = validate(static_cast<const ObjectData&>(o))) return wrong(o.key + ": " + error->path, error->message, error->code);
     }
     for (const auto& o : a.objects)
         for (const auto& c : o.components)

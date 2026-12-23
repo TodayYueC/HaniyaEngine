@@ -115,6 +115,17 @@ public:
     std::optional<world::EntityHandle> sceneEntity(std::string_view object, std::string_view member = {}) const;
     // Everything the scene file holds of changes by hand, and how the code stands to it now.
     const std::vector<EditState>& edits() const noexcept;
+    // An object of the scene (by id or name) or a member of it with everything below it, as a model. Not in releases.
+    [[nodiscard]] Result<Taken> take(std::string_view object, std::string_view member = {});
+    // For editing, not in releases either. Fields are those of MemberEdit.
+    [[nodiscard]] Result<FieldState> field(std::string_view object, std::string_view member, const std::string& name);
+    // One object, without its members, by id, name or the map it shows; and where a member stands in the space of the object's parent.
+    [[nodiscard]] Result<PlacedThing> thing(std::string_view object) const;
+    [[nodiscard]] Result<world::Transform> placeOf(std::string_view object, std::string_view member);
+    [[nodiscard]] Result<std::vector<PlacedThing>> placed();  // Everything the scene and maps of modules place.
+    // Shows another state of the scene, with the assets it names. What did not change stays as the game left it.
+    // After an error everything is as before.
+    [[nodiscard]] Status changeScene(std::optional<Scene> scene, std::vector<AssetEntry> assets);
     static Result<std::string> dumpDts(const std::filesystem::path& projectPath);
 
 private:

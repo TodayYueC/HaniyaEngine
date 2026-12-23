@@ -30,23 +30,7 @@ Placement::Shown& Placement::add(SceneObject object, std::string content, std::s
 }
 
 Status Placement::place() {
-    if (scene_) {
-        std::int32_t order = 0;
-        for (const auto& object : scene_->objects) {
-            ShownAsset asset;
-            const auto where = scene_->path + ": object \"" + object.name + "\"";
-            if (object.asset) {
-                auto found = shownAsset(manifest_, *object.asset);
-                if (auto* error = std::get_if<Error>(&found)) return Error{error->code, where, error->message};
-                asset = std::get<ShownAsset>(std::move(found));
-            }
-            auto& shown = add(object, asset.content, asset.member, scene_->path);
-            if (object.asset) shown.order = order++;
-            if (auto error = placeAll(shown)) return error;
-        }
-        // Scripts find a map by what defineScene returned, too. (Ids and names in the file come first.)
-        for (const auto& shown : shown_) if (!shown->content.empty() && shown->only.empty()) names_.try_emplace(shown->content, shown.get());
-    }
+    if (auto error = sceneObjects()) return error;
     if (auto error = newMaps(false)) return error;
     if (auto error = give()) return error;
     unusedEdits();
@@ -54,11 +38,53 @@ Status Placement::place() {
     return {};
 }
 
+// Objects of the scene file: new ones are placed, others take over what the file says about them now.
+Status Placement::sceneObjects() {
+    names_.clear();
+    if (!scene_) return {};
+    std::int32_t order = 0;
+    for (const auto& object : scene_->objects) {
+        ShownAsset asset;
+        const auto where = scene_->path + ": object \"" + object.name + "\"";
+        if (object.asset) {
+            auto found = shownAsset(manifest_, *object.asset);
+            if (auto* error = std::get_if<Error>(&found)) return Error{error->code, where, error->message};
+            asset = std::get<ShownAsset>(std::move(found));
+        }
+        const auto same = std::find_if(shown_.begin(), shown_.end(), [&](const auto& s) { return s->object.id == object.id; });
+        if (same == shown_.end()) {
+            auto& shown = add(object, asset.content, asset.member, scene_->path);
+            if (object.asset) shown.order = order++;
+            if (auto error = placeAll(shown)) return error;
+            continue;
+        }
+        auto& shown = **same;
+        const bool moved = shown.object.parent != object.parent;
+        shown.object = object;
+        shown.content = std::move(asset.content), shown.only = std::move(asset.member), shown.location = scene_->path;
+        if (object.asset) shown.order = order++;
+        names_.try_emplace(object.id.text(), &shown);
+        names_.try_emplace(object.name, &shown);
+        const auto root = shown.entities.at({});
+        if (moved && world_.alive(root)) {
+            if (auto error = world_.setParent(root, object.parent ? std::optional{names_.at(object.parent->text())->entities.at({})} : std::nullopt, false)) return error;
+        }
+        if (auto error = update(shown)) return error;
+    }
+    // Scripts find a map by what defineScene returned, too. (Ids and names in the file come first.)
+    for (const auto& shown : shown_) if (!shown->content.empty() && shown->only.empty() && names_.contains(shown->object.id.text())) names_.try_emplace(shown->content, shown.get());
+    return {};
+}
+
 Status Placement::newMaps(bool started) {
     for (const auto& map : host_.scenes()) {
+        const auto id = mapObject(map.key);
+        // An object with the id of the map stands for it, also when it shows a file since it was detached.
+        const auto stands = std::find_if(shown_.begin(), shown_.end(), [&](const auto& s) { return s->object.id == id; });
         const auto shows = [&](const auto& shown) { return shown->content == map.key && shown->only.empty(); };
-        if (!map.scene->automatic || std::any_of(shown_.begin(), shown_.end(), shows)) continue;
-        SceneObject object{mapObject(map.key)};
+        if (stands != shown_.end()) names_.try_emplace(map.key, stands->get());
+        if (!map.scene->automatic || stands != shown_.end() || std::any_of(shown_.begin(), shown_.end(), shows)) continue;
+        SceneObject object{id};
         object.name = map.key;
         auto& shown = add(std::move(object), map.key, {}, map.location);
         if (auto error = placeAll(shown)) return error;
@@ -68,10 +94,10 @@ Status Placement::newMaps(bool started) {
 }
 
 Status Placement::placeAll(Shown& shown) {
-    auto made = partsOf(shown);
+    auto made = edited(shown);
     if (auto* error = std::get_if<Error>(&made)) return *error;
     auto parts = std::get<std::vector<Part>>(std::move(made));
-    if (auto error = edit(parts, shown)) return error;
+    hide(parts);
     shown.entities.reserve(parts.size());
     for (std::size_t i = 0; i < parts.size(); ++i) if (auto error = spawn(shown, parts, i)) return error;
     for (const auto& part : parts) giveLater(shown, nullptr, part);
@@ -83,16 +109,29 @@ Status Placement::follow() {
     edits_.clear();
     used_.clear();
     gifts_.clear();
+    if (auto error = sceneObjects()) return error;
     const auto maps = host_.scenes();
     for (auto it = shown_.begin(); it != shown_.end();) {
         auto& shown = **it;
-        const auto automatic = shown.object.id == mapObject(shown.content) && !shown.object.asset;
-        if (automatic && std::none_of(maps.begin(), maps.end(), [&](const auto& m) { return m.key == shown.content && m.scene->automatic; })) {
+        if (names_.contains(shown.object.id.text())) {  // One of the scene file.
+            ++it;
+            continue;
+        }
+        const auto map = std::find_if(maps.begin(), maps.end(), [&](const auto& m) { return m.scene->automatic && mapObject(m.key) == shown.object.id; });
+        const auto elsewhere = [&](const auto& s) { return s.get() != &shown && s->content == map->key && s->only.empty(); };
+        if (map == maps.end() || std::any_of(shown_.begin(), shown_.end(), elsewhere)) {
             if (const auto root = shown.entities.at({}); world_.alive(root)) if (auto error = world_.destroy(root)) return error;
-            std::erase_if(names_, [&](const auto& name) { return name.second == &shown; });
             it = shown_.erase(it);
             continue;
         }
+        SceneObject object{shown.object.id};
+        object.name = map->key;
+        const bool moved = shown.object.parent.has_value();
+        shown.object = std::move(object);
+        shown.content = map->key, shown.only.clear(), shown.location = map->location;
+        if (moved && world_.alive(shown.entities.at({}))) if (auto error = world_.setParent(shown.entities.at({}), std::nullopt, false)) return error;
+        names_.try_emplace(shown.object.id.text(), &shown);
+        names_.try_emplace(shown.object.name, &shown);
         if (auto error = update(shown)) return error;
         ++it;
     }
@@ -103,10 +142,10 @@ Status Placement::follow() {
 }
 
 Status Placement::update(Shown& shown) {
-    auto made = partsOf(shown);
+    auto made = edited(shown);
     if (auto* error = std::get_if<Error>(&made)) return *error;
     auto parts = std::get<std::vector<Part>>(std::move(made));
-    if (auto error = edit(parts, shown)) return error;
+    hide(parts);
     std::unordered_map<std::string_view, std::size_t> before, now;
     for (std::size_t i = 0; i < shown.parts.size(); ++i) before.emplace(shown.parts[i].member, i);
     for (std::size_t i = 0; i < parts.size(); ++i) now.emplace(parts[i].member, i);
@@ -211,6 +250,7 @@ Status Placement::give() {
             // A copy of a part refers to what was copied with it, and otherwise to the map it is from.
             const auto own = shown->entities.find(key == shown->only ? std::string{} : key);
             if (own != shown->entities.end() && world_.alive(own->second)) return own->second;
+            if (const auto moved = find(shown->object.id.text(), key)) return moved;
             if (!shown->only.empty()) if (const auto other = find(shown->content, key)) return other;
             warn(location + ": " + where + " refers to " + key + ", which is not there");
             return {};
@@ -291,7 +331,17 @@ std::optional<world::EntityHandle> Placement::find(std::string_view object, std:
     const auto shown = names_.find(object);
     if (shown == names_.end()) return {};
     const auto it = shown->second->entities.find(std::string(member));
-    if (it == shown->second->entities.end() || !world_.alive(it->second)) return {};
-    return it->second;
+    if (it != shown->second->entities.end()) return world_.alive(it->second) ? std::optional{it->second} : std::nullopt;
+    if (const auto node = shown->second->entities.find("node/" + std::string(member)); node != shown->second->entities.end()) return world_.alive(node->second) ? std::optional{node->second} : std::nullopt;
+    if (!scene_) return {};
+    // What was detached from the code answers to the name it had there.
+    const auto& id = shown->second->object.id;
+    for (auto e = scene_->extracted.lower_bound({id, {}}); e != scene_->extracted.end() && e->first.first == id; ++e) {
+        const auto& was = e->first.second;
+        if (!member.starts_with(was) || (member.size() > was.size() && member[was.size()] != '/')) continue;
+        const auto group = was.rfind('/');
+        return find(e->second.text(), "node/" + std::string(member.substr(group == was.npos ? 0 : group + 1)));
+    }
+    return {};
 }
 }

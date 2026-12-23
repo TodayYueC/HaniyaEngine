@@ -10,5 +10,7 @@ nlohmann::json previewCommand(int argc, char** argv);
 nlohmann::json buildCommand(int argc, char** argv);
 // From a release back to its TypeScript, with the map that build --out wrote.
 nlohmann::json traceCommand(int argc, char** argv);
+// Changes to the scene of a project, as the preview window makes them.
+nlohmann::json editCommand(int argc, char** argv);
 bool isV2Command(int argc, char** argv);
 }

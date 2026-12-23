@@ -28,14 +28,15 @@
 
 ## 场景文件
 
-场景文件就是作者工具保存的文件，格式见 [Schema.md](Schema.md) 与 [Overrides.md](Overrides.md)。运行时只读，不改写。
+场景文件就是作者工具保存的文件，格式见 [Schema.md](Schema.md) 与 [Overrides.md](Overrides.md)。运行时只读，由 [Editing.md](Editing.md) 的接口修改。
 
 - 对象成为实体，`core.Origin` 记录场景 id、对象 id 与成员；`haniya v2` 的 `query` 在 `origin.scene`、`origin.object`、`origin.member` 中给出。
-- 运行时认识 `engine.Transform3D`、`engine.Transform2D`、`engine.Visual`、`engine.Camera`、`engine.Light`。其他组件报错；脚本组件请用 `ctx.sceneObject` 取得实体后在代码中添加。
+- 运行时认识 `engine.Transform3D`、`engine.Transform2D`、`engine.Visual`、`engine.Camera`、`engine.Light`。其他组件报错；脚本用 `defineComponent` 声明的组件以人工改动 `component:<名字>` 保存。
 - 导入模型、脚本生成的内容和图片都经同一套内容图与 `spawnModel` 的同一段代码成为实体，没有另外的渲染路径。图片是一张不受光照的矩形；在 3D 对象上 100 像素为 1 米。
 - 2D 对象使用像素坐标，x 向右、y 向下、角度顺时针，画在画布上。
 - 只有场景的工程缺少相机或光源时补一个默认的；有脚本时由脚本决定。
-- 人工修改（`translation`、`rotation`、`scale`、`tint`、`visible`）总是优先于生成器的新结果。生成器改了同一个值，或成员已不存在时，记一条警告，文件里的修改保留。已提取的成员不再重复显示。
+- `defineScene` 的地图不必写进场景文件就会放进世界，`place: false` 除外；有了人工改动后，由同名的场景对象代表它。热重载只更新代码变动的物体。
+- 人工修改（位置、旋转、缩放、染色、显隐、材质、组件、删除）总是优先于生成器的新结果。生成器改了同一个值，或成员已不存在时，记一条警告，文件里的修改保留。已提取的成员不再重复显示。
 - 起始场景在第 0 步之前放好，脚本的第一步就能看到。
 - `haniya preview` 会监视 `Scenes/*.json`，保存后重新开始。
 

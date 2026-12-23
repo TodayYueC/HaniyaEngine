@@ -1,6 +1,7 @@
 // glTF 2.0 and GLB to normalized models: hierarchy, every PBR texture slot, all primitive modes,
 // instancing and the common material extensions. Skins and animations are imported at rest (M4-C).
-#include "GltfData.hpp"
+#include "Extras.hpp"
+#include "GltfMesh.hpp"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -19,7 +20,8 @@ struct Builder {
     ModelAsset model{};
     std::map<std::pair<const cgltf_texture*, Usage>, std::uint32_t> images{};
     std::vector<std::vector<std::uint32_t>> parts{};
-    double used = 0;  // Bytes decoded so far.
+    bool ours = false;  // Written by writeGlb and by nobody since, so what the engine says about its parts holds.
+    double used = 0;    // Bytes decoded so far.
     std::optional<std::uint32_t> fallback{};
 
     void spend(const std::string& where, double bytes) {
@@ -28,14 +30,19 @@ struct Builder {
     }
 
     void extensions() {
+        ours = data->asset.generator && data->asset.generator == std::string_view(generator);
         const auto known = [](const char* name) { return std::find(std::begin(understood), std::end(understood), std::string_view(name)) != std::end(understood); };
         for (auto name : std::span(data->extensions_required, data->extensions_required_count))
             if (!known(name)) fail(ErrorCode::Unsupported, "extensionsRequired", std::string(name) + " is required by the file but not supported");
+        // The engine's own lights and cameras come from what it wrote beside them.
+        const auto own = [&](auto has) { return std::size_t(std::count_if(data->nodes, data->nodes + data->nodes_count, [&](const cgltf_node& n) { return has(n) && ownExtras(n.extras.data); })); };
+        const bool lights = data->lights_count > own([](const cgltf_node& n) { return n.light != nullptr; });
+        const auto cameras = data->cameras_count - std::min(data->cameras_count, own([](const cgltf_node& n) { return n.camera != nullptr; }));
         for (auto name : std::span(data->extensions_used, data->extensions_used_count))
-            if (!known(name)) losses.push_back({"extensionsUsed", "optional extension not used: " + std::string(name)});
+            if (!known(name) && (lights || std::string_view(name) != "KHR_lights_punctual")) losses.push_back({"extensionsUsed", "optional extension not used: " + std::string(name)});
         if (data->animations_count)
             losses.push_back({"animations", std::to_string(data->animations_count) + " animation(s) left out; the model is imported at rest (planned for M4-C)"});
-        if (data->cameras_count) losses.push_back({"cameras", std::to_string(data->cameras_count) + " camera(s) left out (planned for M3-G)"});
+        if (cameras) losses.push_back({"cameras", std::to_string(cameras) + " camera(s) left out (planned for M3-G)"});
         if (data->skins_count) losses.push_back({"skins", "skinning left out; meshes keep their rest pose (planned for M4-C)"});
     }
 
@@ -50,8 +57,12 @@ struct Builder {
         one.limit.bytes -= std::min(one.limit.bytes, std::size_t(used));
         auto decoded = readEmbedded(source, file.path, file.bytes, field, one, losses);
         auto& t = decoded.texture;
+        auto own = ownExtras(texture.image->extras.data);
+        if (own && !ours) own->erase("pixels");
+        if (own) applyImage(*own, field, decoded, [&](std::size_t view) { return data.view(view, field); });
         spend(field, double(t.bytes()));
-        if (const auto* s = texture.sampler) {
+        if (own) {
+        } else if (const auto* s = texture.sampler) {
             const auto wrap = [](cgltf_wrap_mode mode) {
                 return mode == cgltf_wrap_mode_clamp_to_edge ? render::Wrap::Clamp : mode == cgltf_wrap_mode_mirrored_repeat ? render::Wrap::Mirror : render::Wrap::Repeat;
             };
@@ -134,6 +145,13 @@ struct Builder {
                 texture(mat, c.clearcoat_normal_texture, "clearcoatNormal", Usage::Normal, "rgb");
                 if (c.clearcoat_normal_texture.texture) out.clearcoatNormalScale = c.clearcoat_normal_texture.scale;
             }
+            auto own = ownExtras(m.extras.data);
+            if (own && !ours && own->erase("textures")) losses.push_back({mat.key, "another program saved the file, so the textures of its shader " + own->value("shader", "") + " are not known any more"});
+            if (own) applyMaterial(*own, mat.key, mat, [&](std::size_t texture) {
+                if (texture >= data->textures_count) fail(ErrorCode::OutOfRange, mat.key, "texture " + std::to_string(texture) + " does not exist");
+                const auto at = image(data->textures[texture], Usage::Data, mat.key);
+                return std::pair{at, model.images[at].usage};
+            });
             model.materials.push_back(std::move(mat));
         }
     }
@@ -153,106 +171,19 @@ struct Builder {
     std::optional<std::uint32_t> flat{};
     std::map<std::uint32_t, std::uint32_t> flattened{};  // Materials of lines and points without normals.
 
-    // Strips, loops and fans become plain lists.
-    static std::vector<std::uint32_t> list(const std::vector<std::uint32_t>& in, cgltf_primitive_type type, const std::string& where) {
-        std::vector<std::uint32_t> out;
-        const auto n = in.size();
-        const auto need = [&](std::size_t least, std::size_t multiple) {
-            require(n >= least && n % multiple == 0, where, "the index count does not fit the primitive mode");
-        };
-        switch (type) {
-        case cgltf_primitive_type_triangles: need(3, 3); return in;
-        case cgltf_primitive_type_lines: need(2, 2); return in;
-        case cgltf_primitive_type_points: return in;
-        case cgltf_primitive_type_line_strip:
-        case cgltf_primitive_type_line_loop:
-            need(2, 1);
-            for (std::size_t i = 1; i < n; ++i) out.insert(out.end(), {in[i - 1], in[i]});
-            if (type == cgltf_primitive_type_line_loop) out.insert(out.end(), {in[n - 1], in[0]});
-            return out;
-        case cgltf_primitive_type_triangle_strip:
-            need(3, 1);
-            for (std::size_t i = 0; i + 2 < n; ++i) out.insert(out.end(), {in[i], in[i + 1 + i % 2], in[i + 2 - i % 2]});
-            return out;
-        case cgltf_primitive_type_triangle_fan:
-            need(3, 1);
-            for (std::size_t i = 1; i + 1 < n; ++i) out.insert(out.end(), {in[i], in[i + 1], in[0]});
-            return out;
-        default: fail(ErrorCode::Corrupt, where, "unknown primitive mode");
-        }
-    }
-
     void mesh(std::size_t index) {
         const auto& src = data->meshes[index];
         const auto key = data.key("mesh", index);
         require(src.primitives_count > 0, key, "empty mesh");
+        // cgltf keeps no text of the extras of meshes, only where it is.
+        if (const auto own = ours && src.extras.end_offset ? ownExtras(std::string(data->json + src.extras.start_offset, data->json + src.extras.end_offset).c_str()) : std::nullopt) return ownMesh(src, *own, key, index);
         for (std::size_t j = 0; j < src.primitives_count; ++j) {
             const auto& p = src.primitives[j];
             MeshAsset part;
             part.key = j ? key + "/primitive/" + std::to_string(j) : key;
             if (src.name) part.name = src.name;
-            require(!p.has_draco_mesh_compression, part.key, "Draco compression is not supported (planned for M3-G)", ErrorCode::Unsupported);
-            const auto* positions = cgltf_find_accessor(&p, cgltf_attribute_type_position, 0);
-            require(positions && positions->type == cgltf_type_vec3, part.key, "missing VEC3 POSITION");
-            require(positions->count < UINT32_MAX, part.key, "more vertices than 32-bit indices can name", ErrorCode::OutOfRange);
-            if (p.targets_count) losses.push_back({part.key, "morph targets left out (planned for M4-C)"});
-            auto& mesh = part.data;
-            const auto count = positions->count;
-            mesh.topology = p.type == cgltf_primitive_type_points ? render::Topology::Points
-                          : p.type == cgltf_primitive_type_lines || p.type == cgltf_primitive_type_line_loop || p.type == cgltf_primitive_type_line_strip
-                          ? render::Topology::Lines : render::Topology::Triangles;
-            for (const auto& a : std::span(p.attributes, p.attributes_count)) {
-                const auto name = std::string(a.name ? a.name : "");
-                const bool uv = a.type == cgltf_attribute_type_texcoord && a.index < 2;
-                const bool used_ = uv || (!a.index && (a.type == cgltf_attribute_type_color || a.type == cgltf_attribute_type_position ||
-                                                       a.type == cgltf_attribute_type_normal || a.type == cgltf_attribute_type_tangent));
-                if (!used_) {
-                    if (a.type != cgltf_attribute_type_joints && a.type != cgltf_attribute_type_weights) losses.push_back({part.key, "unused attribute " + name});
-                    continue;
-                }
-                require(a.data && a.data->count == count, part.key, "attributes differ in length");
-                const auto width = cgltf_num_components(a.data->type);
-                const auto where = part.key + "/" + name;
-                spend(where, double(count) * double(width) * 4);
-                const auto v = data.floats(*a.data, uv ? 2 : a.type == cgltf_attribute_type_color ? (width == 3 ? 3 : 4) : a.type == cgltf_attribute_type_tangent ? 4 : 3, where);
-                if (uv) {
-                    auto& to = a.index ? mesh.uvs1 : mesh.uvs;
-                    to.resize(count);
-                    for (std::size_t i = 0; i < count; ++i) to[i] = {v[i * 2], v[i * 2 + 1]};
-                } else if (a.type == cgltf_attribute_type_color) {
-                    mesh.colors.resize(count);
-                    for (std::size_t i = 0; i < count; ++i) mesh.colors[i] = {v[i * width], v[i * width + 1], v[i * width + 2], width == 4 ? v[i * width + 3] : 1};
-                } else if (a.type == cgltf_attribute_type_tangent) {
-                    mesh.tangents.resize(count);
-                    for (std::size_t i = 0; i < count; ++i) mesh.tangents[i] = {v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3] < 0 ? -1.f : 1.f};
-                } else {
-                    auto& to = a.type == cgltf_attribute_type_position ? mesh.positions : mesh.normals;
-                    to.resize(count);
-                    for (std::size_t i = 0; i < count; ++i) to[i] = {v[i * 3], v[i * 3 + 1], v[i * 3 + 2]};
-                }
-            }
-            std::vector<std::uint32_t> order;
-            if (p.indices) {
-                order = data.indices(*p.indices, part.key + "/indices");
-            } else {
-                order.resize(count);
-                for (std::size_t i = 0; i < count; ++i) order[i] = std::uint32_t(i);
-            }
-            for (const auto v : order) require(v < count, part.key, "index outside vertex array");
-            mesh.indices = list(order, p.type, part.key + "/indices");
-            spend(part.key, double(mesh.indices.size()) * 4);
-            // Quantized normals and tangents are only nearly unit length.
-            for (auto& n : mesh.normals) {
-                const float size = base::length(n);
-                n = size > 0 ? n * (1 / size) : base::Vec3{0, 1, 0};
-            }
-            for (auto& t : mesh.tangents) {
-                const float size = std::sqrt(t.x * t.x + t.y * t.y + t.z * t.z);
-                t = size > 0 ? render::Vec4{t.x / size, t.y / size, t.z / size, t.w} : render::Vec4{1, 0, 0, t.w};
-            }
-            const bool lit = !mesh.normals.empty() || mesh.topology == render::Topology::Triangles;
-            if (mesh.normals.empty())
-                if (auto error = render::computeNormals(mesh)) throw *error;
+            const bool lit = readPrimitive(data, p, part.key, [this](const std::string& where, double bytes) { spend(where, bytes); }, losses, part.data);
+            const auto& mesh = part.data;
             auto slot = p.material ? std::uint32_t(p.material - data->materials) : plain(!lit);
             if (p.material && !lit && !model.materials[slot].data.unlit) {
                 // glTF draws lines and points without normals in their plain colour.
@@ -271,6 +202,32 @@ struct Builder {
                 const bool second = uv != model.materials[slot].data.uv.end() && uv->second.set == 1;
                 if ((second ? mesh.uvs1 : mesh.uvs).empty())
                     fail(ErrorCode::Corrupt, part.key, "the material's " + bound.role + " texture needs TEXCOORD_" + (second ? "1" : "0"));
+            }
+            parts[index].push_back(std::uint32_t(model.meshes.size()));
+            model.meshes.push_back(std::move(part));
+        }
+    }
+
+    // A mesh the engine wrote: the parts of a node, each with its submeshes and vertices as they were.
+    void ownMesh(const cgltf_mesh& src, const Json& own, const std::string& key, std::size_t index) {
+        const auto list = own.find("parts");
+        require(list != own.end() && list->is_array(), key + "/extras/haniya/parts", "expected an array");
+        std::size_t next = 0;
+        for (std::size_t j = 0; j < list->size(); ++j) {
+            MeshAsset part;
+            part.key = j ? key + "/primitive/" + std::to_string(j) : key;
+            if (src.name) part.name = src.name;
+            const auto extras = meshFrom((*list)[j], key);
+            const auto count = std::max<std::size_t>(extras.slots.size(), 1);
+            require(count <= src.primitives_count - next, key + "/extras/haniya/parts", "names more primitives than there are");
+            const auto primitives = std::span(src.primitives + next, count);
+            next += count;
+            readParts(data, primitives, extras, part.key, [this](const std::string& where, double bytes) { spend(where, bytes); }, losses, part.data);
+            for (std::size_t i = 0; i < count; ++i) {
+                const std::size_t slot = extras.slots.empty() ? 0 : extras.slots[i];
+                require(slot < 65536 && primitives[i].material, part.key, "a primitive has no material");
+                part.materials.resize(std::max(part.materials.size(), slot + 1), std::uint32_t(primitives[i].material - data->materials));
+                part.materials[slot] = std::uint32_t(primitives[i].material - data->materials);
             }
             parts[index].push_back(std::uint32_t(model.meshes.size()));
             model.meshes.push_back(std::move(part));
@@ -330,8 +287,18 @@ struct Builder {
             if (n->name) node.name = n->name;
             require(!seen[index], node.key, "node referenced more than once");
             seen[index] = true;
-            if (n->camera) losses.push_back({node.key, "camera left out"});
-            if (n->light) losses.push_back({node.key, "light left out"});
+            if (const auto own = ownExtras(n->extras.data)) {
+                node.object = objectFrom(*own, node.key, [&](std::size_t at) -> std::string {
+                    if (!ours) {
+                        losses.push_back({node.key, "another program saved the file, so a component does not know the object it named any more"});
+                        return {};
+                    }
+                    if (at >= data->nodes_count) fail(ErrorCode::OutOfRange, node.key, "node " + std::to_string(at) + " does not exist");
+                    return data.key("node", at);
+                });
+            }
+            if (n->camera && !node.object) losses.push_back({node.key, "camera left out"});
+            if (n->light && !node.object) losses.push_back({node.key, "light left out"});
             float matrix[16];
             cgltf_node_transform_local(n, matrix);
             require(matrix[3] == 0 && matrix[7] == 0 && matrix[11] == 0 && matrix[15] == 1 &&

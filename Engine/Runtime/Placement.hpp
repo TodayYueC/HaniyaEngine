@@ -30,11 +30,16 @@ class Placement {
 public:
     Placement(world::World&, render::Resources&, script::Host&, const ProjectManifest&, const std::optional<Scene>&, std::function<void(const std::string&)> warn);
     [[nodiscard]] Status place();
-    // After modules were loaded anew: changes what the code changed and leaves everything else, also
-    // what the game did since.
+    // After modules were loaded anew or the scene is another one: changes what the code and the file
+    // changed and leaves everything else, also what the game did since.
     [[nodiscard]] Status follow();
     std::optional<world::EntityHandle> find(std::string_view object, std::string_view member) const;
     const std::vector<EditState>& edits() const noexcept { return edits_; }
+    [[nodiscard]] Result<FieldState> field(std::string_view object, std::string_view member, const std::string& name);
+    [[nodiscard]] Result<PlacedThing> thing(std::string_view object) const;
+    [[nodiscard]] Result<world::Transform> placeOf(std::string_view object, std::string_view member);
+    [[nodiscard]] Result<std::vector<PlacedThing>> placed();
+    [[nodiscard]] Result<Taken> take(std::string_view object, std::string_view member);
 
 private:
     using Members = std::unordered_map<std::string, world::EntityHandle>;
@@ -53,7 +58,10 @@ private:
     [[nodiscard]] Status addModel(std::vector<Part>&, std::int32_t under, const std::string& prefix, const script::Host::Model&, const render::MeshInstance& look,
                                   const std::vector<std::string>& materials, bool meters) const;
     [[nodiscard]] Status wear(render::MeshInstance&, const std::vector<std::string>& materials) const;
+    [[nodiscard]] PlacedThing about(const Shown&) const;
     [[nodiscard]] Status edit(std::vector<Part>&, const Shown&);
+    [[nodiscard]] Result<std::vector<Part>> edited(const Shown&);  // As it is meant to be before the game starts.
+    static void hide(std::vector<Part>&);  // What is not visible, with everything below it.
     [[nodiscard]] Status apply(Part&, const Part& code, const MemberEdit&, EditState&) const;
     [[nodiscard]] Status placeAll(Shown&);
     [[nodiscard]] Status update(Shown&);
@@ -62,6 +70,7 @@ private:
     // Components may hold other objects, so they wait until everything exists.
     void giveLater(Shown&, const Part* before, const Part& now);
     [[nodiscard]] Status give();
+    [[nodiscard]] Status sceneObjects();
     [[nodiscard]] Status newMaps(bool started);  // Those that no object of the scene file shows.
     void unusedEdits();
     [[nodiscard]] Status addDefaults();

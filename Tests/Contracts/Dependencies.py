@@ -11,6 +11,7 @@ script = root/"Engine/Script"
 extensions = root/"Engine/Extensions"
 runtime = root/"Engine/Runtime"
 cook = root/"Engine/Cook"
+operations = root/"Engine/Operations"
 render = root/"Engine/Render"
 assets = root/"Engine/Assets"
 content = root/"Engine/Content"
@@ -23,7 +24,7 @@ text = root/"Engine/Text"
 modules = {
     "haniya_content": ("Content", content, content/"include", {"haniya_render"},
                        [content/"include", render/"include", world/"include", base/"include"]),
-    "haniya_import": ("Import", importers, importers/"include", {"haniya_assets", "haniya_content", "haniya_codecs"},
+    "haniya_import": ("Import", importers, importers/"include", {"haniya_assets", "haniya_content", "haniya_codecs", "nlohmann_json::nlohmann_json"},
                       [importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
     "haniya_base": ("Base", base, base/"include", set(), [base/"include"]),
     "haniya_world": ("World", world, world/"include", {"haniya_base"}, [world/"include", base/"include"]),
@@ -54,6 +55,10 @@ modules = {
     "haniya_runtime": ("Runtime", runtime, runtime/"include", {"haniya_script", "haniya_extensions", "haniya_systems", "haniya_import", "haniya_schema", "nlohmann_json::nlohmann_json"},
                        [runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include",
                         root/"Engine/Schema/include"]),  # The component descriptions of scene files.
+    # M3-K: changes to scenes, for commands, the preview and editors. Nothing links it but tools and tests.
+    "haniya_scene_operations": ("Operations", operations, operations/"include", {"haniya_runtime", "haniya_authoring", "nlohmann_json::nlohmann_json"},
+                          [operations/"include", runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include",
+                           root/"Engine/Schema/include", root/"Authoring/include"]),
     # M3-A: the build graph. A development tool above the runtime; nothing links it but tools and tests.
     "haniya_cook": ("Cook", cook, cook/"include", {"haniya_runtime", "nlohmann_json::nlohmann_json", "Threads::Threads"},
                     [cook/"include", runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
@@ -65,9 +70,10 @@ external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Script": {"quickjs.h", "nlohmann/json.hpp", "windows.h", "pthread.h", "sys/resource.h"},  # the thread's real stack size
             "Extensions": {"windows.h", "dlfcn.h"},
             "Runtime": {"nlohmann/json.hpp", "windows.h", "unistd.h"},  # installed memory
+            "Operations": {"nlohmann/json.hpp"},
             "Cook": {"nlohmann/json.hpp", "windows.h", "fcntl.h", "sys/file.h", "unistd.h"},  # file locks between processes
             "Content": {"mapbox/earcut.hpp"},
-            "Import": {"stb_image.h", "stb_vorbis.c", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h"},
+            "Import": {"nlohmann/json.hpp", "stb_image_write.h", "stb_image.h", "stb_vorbis.c", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
             "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftoutln.h", "freetype/ftmodapi.h", "hb.h"},
             "Gpu": {"dlfcn.h", "volk.h", "vk_mem_alloc.h", "SDL3/SDL_vulkan.h", "slang.h", "slang-com-ptr.h", "tracy/Tracy.hpp"}}

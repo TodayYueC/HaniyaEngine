@@ -112,7 +112,7 @@ template<class S> void item(S& s, render::TextureData& t) {
     all(s, t.width, t.height, t.format, t.srgb, t.filter, t.wrap, t.wrapV, t.mipmaps, t.pixels, t.mipPixels, t.dimension, t.layers, t.usage);
 }
 template<class S> void item(S& s, ImageAsset& a) { all(s, a.texture, a.usage, a.sourceFormat, a.sourceChannels, a.bitDepth, a.alpha); }
-template<class S> void item(S& s, TextureSlot& t) { all(s, t.role, t.image, t.usage, t.channels); }
+template<class S> void item(S& s, TextureSlot& t) { all(s, t.role, t.image, t.usage, t.channels, t.ofShader); }
 template<class S> void item(S& s, render::TextureUv& t) { all(s, t.set, t.offset, t.scale, t.rotation); }
 template<class S> void item(S& s, render::UniformValue& u) {
     flat(s, u.type);
@@ -125,23 +125,14 @@ template<class S> void item(S& s, render::MaterialData& m) {
         m.clearcoatNormalScale, m.uv, m.pointSize, m.blend, m.depthTest, m.depthWrite, m.cull, m.polygonOffset.factor,
         m.polygonOffset.units, m.displacementBounds, m.uniforms);
 }
-template<class S> void item(S& s, MaterialAsset& m) { all(s, m.key, m.name, m.data, m.textures); }
+template<class S> void item(S& s, render::TextureBinding& b) { all(s, b.filter, b.wrap, b.wrapV); }
+template<class S> void item(S& s, MaterialAsset& m) { all(s, m.key, m.name, m.data, m.data.textures, m.textures); }
 template<class S> void item(S& s, render::VertexAttribute& a) { all(s, a.name, a.format, a.components, a.offset, a.stream); }
 template<class S> void item(S& s, render::MeshData& m) {
     all(s, m.positions, m.normals, m.uvs, m.uvs1, m.colors, m.tangents, m.indices, m.submeshes, m.layout.streams, m.layout.attributes,
         m.vertexStreams, m.topology, m.vertexCount);
 }
 template<class S> void item(S& s, MeshAsset& m) { all(s, m.key, m.name, m.data, m.materials); }
-template<class S> void item(S& s, NodeAsset& n) { all(s, n.key, n.name, n.parent, n.local, n.meshes, n.mirrored); }
-template<class S> void item(S& s, ModelFacts& f) { all(s, f.units, f.scale, f.up, f.front, f.axisConversion, f.origin, f.offset, f.bounds); }
-template<class S> void item(S& s, ModelAsset& m) { all(s, m.nodes, m.meshes, m.materials, m.images, m.facts); }
-template<class S> void item(S& s, ContourSet& c) { all(s, c.rings, c.closed); }
-template<class S> void item(S& s, SoundAsset& a) { all(s, a.sampleRate, a.channels, a.frames, a.seconds, a.sourceFormat, a.loop, a.samples); }
-template<class S> void item(S& s, FontAsset& f) { all(s, f.bytes, f.face, f.faces, f.sourceFormat, f.family); }
-template<class S> void item(S& s, world::Transform& t) { all(s, t.position, t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w, t.scale); }
-template<class S> void item(S& s, render::TextureBinding& b) { all(s, b.filter, b.wrap, b.wrapV); }
-template<class S> void item(S& s, SurfaceTexture& t) { all(s, t.name, t.ofShader, t.image); }
-template<class S> void item(S& s, SurfaceAsset& a) { all(s, a.data, a.data.textures, a.textures); }
 template<class S> void item(S& s, render::Light& l) { all(s, l.kind, l.color, l.intensity, l.range, l.inner, l.outer, l.castShadows); }
 template<class S, std::size_t N> void item(S& s, std::array<float, N>& v) { for (auto& each : v) flat(s, each); }
 template<class S> void item(S& s, render::Lens& l) { all(s, l.orthographic, l.fovY, l.height, l.nearPlane, l.farPlane, l.layers, l.viewport, l.order); }
@@ -149,9 +140,20 @@ template<class S> void item(S& s, render::Canvas& c) { all(s, c.layer, c.order, 
 template<class S> void item(S& s, SceneMember& m) { item(s, m.key); }
 template<class S> void item(S& s, SceneValue& v) { variant(s, v); }
 template<class S> void item(S& s, SceneComponent& c) { all(s, c.name, c.fields); }
+template<class S> void item(S& s, ObjectData& o) {
+    all(s, o.tint, o.params, o.layers, o.castShadows, o.pickable, o.visible, o.light, o.lens, o.canvas, o.components);
+}
+template<class S> void item(S& s, NodeAsset& n) { all(s, n.key, n.name, n.parent, n.local, n.meshes, n.mirrored, n.object); }
+template<class S> void item(S& s, ModelFacts& f) { all(s, f.units, f.scale, f.up, f.front, f.axisConversion, f.origin, f.offset, f.bounds); }
+template<class S> void item(S& s, ModelAsset& m) { all(s, m.nodes, m.meshes, m.materials, m.images, m.facts); }
+template<class S> void item(S& s, ContourSet& c) { all(s, c.rings, c.closed); }
+template<class S> void item(S& s, SoundAsset& a) { all(s, a.sampleRate, a.channels, a.frames, a.seconds, a.sourceFormat, a.loop, a.samples); }
+template<class S> void item(S& s, FontAsset& f) { all(s, f.bytes, f.face, f.faces, f.sourceFormat, f.family); }
+template<class S> void item(S& s, world::Transform& t) { all(s, t.position, t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w, t.scale); }
+template<class S> void item(S& s, SurfaceTexture& t) { all(s, t.name, t.ofShader, t.image); }
+template<class S> void item(S& s, SurfaceAsset& a) { all(s, a.data, a.data.textures, a.textures); }
 template<class S> void item(S& s, PlacedObject& o) {
-    all(s, o.key, o.parent, o.local, o.model, o.mesh, o.materials, o.tint, o.params, o.layers, o.castShadows, o.pickable, o.visible, o.light, o.lens,
-        o.canvas, o.components, o.location);
+    all(s, o.key, o.parent, o.local, o.model, o.mesh, o.materials, static_cast<ObjectData&>(o), o.location);
 }
 template<class S> void item(S& s, SceneAsset& a) { all(s, a.assets, a.objects, a.automatic); }
 template<class S> void item(S& s, Node& n) {

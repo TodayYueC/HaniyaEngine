@@ -5,24 +5,6 @@
 #include <stdexcept>
 
 namespace haniya::runtime {
-namespace {
-std::string text(const schema::Value& v) {
-    if (const auto* s = std::get_if<std::string>(&v)) return *s;
-    return {};
-}
-// "material" is what all slots wear, "material/2" what one does. Empty is the mesh's own.
-std::optional<schema::Value> materialOf(const Part& part, std::string_view slot) {
-    if (!part.mesh) return {};
-    if (part.materials.empty()) return schema::Value{std::string{}};
-    if (slot.empty()) {
-        const bool one = std::all_of(part.materials.begin(), part.materials.end(), [&](const auto& m) { return m == part.materials[0]; });
-        return schema::Value{one ? part.materials[0] : std::string{}};
-    }
-    const auto at = std::stoul(std::string(slot));
-    return schema::Value{part.materials.size() == 1 ? part.materials[0] : at < part.materials.size() ? part.materials[at] : std::string{}};
-}
-}  // namespace
-
 Status Placement::wear(render::MeshInstance& mesh, const std::vector<std::string>& materials) const {
     if (materials.empty()) return {};
     const auto slots = std::max<std::size_t>(mesh.materials.size(), 1);
@@ -48,9 +30,25 @@ Status Placement::addModel(std::vector<Part>& out, std::int32_t under, const std
         part.moves = each.isNode;
         part.local = each.local;
         part.location = out[std::size_t(under)].location;
+        if (const auto& own = model.model->nodes[std::size_t(each.node)].object; own && each.isNode) {
+            part.hidden = !own->visible;
+            part.light = own->light, part.lens = own->lens, part.canvas = own->canvas;
+            part.components = own->components;
+            for (auto& c : part.components)
+                for (auto& [field, value] : c.fields)
+                    if (auto* member = std::get_if<content::SceneMember>(&value); member && !member->key.empty()) member->key = name(member->key);
+        }
         if (each.parent < 0 && meters && model.model->facts.units == "pixel") part.local.scale = part.local.scale * .01f;
         if (each.mesh >= 0) {
             part.mesh = look;
+            if (const auto& own = model.model->nodes[std::size_t(each.node)].object) {
+                // What it was when it was taken out of a scene, unless the object that shows it says otherwise.
+                const render::MeshInstance plain;
+                if (look.tint == plain.tint) part.mesh->tint = own->tint;
+                if (look.params == plain.params) part.mesh->params = own->params;
+                if (look.layers == plain.layers) part.mesh->layers = own->layers;
+                part.mesh->castShadows = own->castShadows && look.castShadows, part.mesh->pickable = own->pickable && look.pickable;
+            }
             part.mesh->mesh = model.meshes[std::size_t(each.mesh)];
             const auto& own = model.model->meshes[std::size_t(each.mesh)].materials;
             for (std::size_t slot = 0; slot < own.size(); ++slot) part.mesh->materials[slot] = model.materials[own[slot]];
@@ -116,16 +114,15 @@ Result<std::vector<Part>> Placement::partsOf(const Shown& shown) const {
     } else {
         const auto maps = host_.scenes();
         const auto map = std::find_if(maps.begin(), maps.end(), [&](const auto& m) { return m.key == shown.content; });
+        if (map == maps.end() && (object.id == mapObject(shown.content) || !shown.only.empty())) {  // Only what a person did with it is left.
+            warn(where + " stands for " + (shown.only.empty() ? "" : shown.only + " of ") + "the scene " + shown.content + ", which no module defines any more, so it is empty");
+            return out;
+        }
         if (map == maps.end()) return Error{ErrorCode::MissingInput, where + " engine.Visual.asset", "no model or scene named " + shown.content + " is defined"};
         if (auto error = addMap(out, shown, *map->scene)) return *error;
     }
     if (!shown.only.empty()) {
-        // The object stands where the member stood, with everything below it, unless the member was taken
-        // out of a model alone.
-        const bool alone = scene_ && std::any_of(scene_->extracted.begin(), scene_->extracted.end(), [&](const MemberKey& key) {
-            const auto from = names_.find(key.first.text());
-            return key.second == shown.only && from != names_.end() && from->second->content == shown.content;
-        });
+        // The object stands where the member stood, with everything below it.
         std::vector<Part> kept{std::move(out[0])};
         std::vector<std::int32_t> index(out.size(), -1);
         for (std::size_t i = 1; i < out.size(); ++i) {
@@ -140,7 +137,7 @@ Result<std::vector<Part>> Placement::partsOf(const Shown& shown) const {
                 if (out[i].lens) to.lens = out[i].lens;
                 to.components = std::move(out[i].components);
                 index[i] = 0;
-            } else if (out[i].parent > 0 && index[std::size_t(out[i].parent)] >= 0 && (!alone || out[i].owner == shown.only)) {
+            } else if (out[i].parent > 0 && index[std::size_t(out[i].parent)] >= 0) {
                 index[i] = std::int32_t(kept.size());
                 out[i].parent = index[std::size_t(out[i].parent)];
                 kept.push_back(std::move(out[i]));
@@ -161,7 +158,7 @@ Status Placement::apply(Part& part, const Part& code, const MemberEdit& change, 
     };
     const bool material = change.field.starts_with("material");
     const auto slot = change.field.size() > 9 ? std::string_view(change.field).substr(9) : std::string_view{};
-    state.code = material ? materialOf(code, slot) : fieldOf(code, change.field, host_);
+    state.code = fieldOf(code, change.field, host_);
     // A field of a component that was added by hand has what the component starts with.
     if (!state.code && !material) state.code = fieldOf(part, change.field, host_);
     if (!state.code) return gone("it has no " + change.field);
@@ -197,11 +194,11 @@ Status Placement::edit(std::vector<Part>& parts, const Shown& shown) {
         const auto first = scene_->edits.lower_bound({id, {}});
         const bool any = first != scene_->edits.end() && first->first.first == id;
         const auto extracted = scene_->extracted.lower_bound({id, {}});
-        const bool taken = extracted != scene_->extracted.end() && extracted->first == id;
+        const bool taken = extracted != scene_->extracted.end() && extracted->first.first == id;
         for (std::size_t i = 0; (any || taken) && i < parts.size(); ++i) {
             const MemberKey key{id, parts[i].owner};
             if (parts[i].owner.empty()) continue;
-            if (shown.only.empty() && scene_->extracted.contains(key)) parts[i].mesh.reset(), used_.insert(key);
+            if (scene_->extracted.contains(key)) gone[i] = 1, used_.insert(key);
             const auto edits = scene_->edits.find(key);
             if (edits == scene_->edits.end()) continue;
             const auto code = parts[i];
@@ -229,23 +226,36 @@ Status Placement::edit(std::vector<Part>& parts, const Shown& shown) {
             if (parts[i].lens) if (auto error = render::validate(*parts[i].lens)) return Error{error->code, scene_->path + ": " + shown.object.name + "/" + key.second, error->path + ": " + error->message};
         }
     }
+    // What hangs on something deleted goes with it.
     std::vector<std::int32_t> index(parts.size());
     std::vector<Part> kept;
     for (std::size_t i = 0; i < parts.size(); ++i) {
         auto& part = parts[i];
         const auto parent = i ? std::size_t(part.parent) : 0;
         if (i && gone[parent]) gone[i] = 1;
-        if (i && !gone[i] && kept[std::size_t(index[parent])].hidden) part.hidden = true;
         if (gone[i]) continue;
-        if (part.hidden) {
-            if (part.mesh) part.mesh->layers = 0;
-            part.light.reset();
-        }
         index[i] = std::int32_t(kept.size());
         if (i) part.parent = index[parent];
         kept.push_back(std::move(part));
     }
     parts = std::move(kept);
     return {};
+}
+
+void Placement::hide(std::vector<Part>& parts) {
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        auto& part = parts[i];
+        if (i && parts[std::size_t(part.parent)].hidden) part.hidden = true;
+        if (!part.hidden) continue;
+        if (part.mesh) part.mesh->layers = 0;
+        part.light.reset();
+    }
+}
+
+Result<std::vector<Part>> Placement::edited(const Shown& shown) {
+    auto made = partsOf(shown);
+    if (auto* parts = std::get_if<std::vector<Part>>(&made))
+        if (auto error = edit(*parts, shown)) return *error;
+    return made;
 }
 }

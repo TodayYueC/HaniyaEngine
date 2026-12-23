@@ -323,6 +323,27 @@ std::optional<Host::Model> Host::model(const std::string& key) const {
     return Model{value, model, uploaded->second.meshes, uploaded->second.materials};
 }
 
+std::shared_ptr<const content::Value> Host::content(const std::string& key) const {
+    const auto* inst = impl_->active.get();
+    if (!inst || !inst->contentGraph) return {};
+    const auto product = inst->contentGraph->products().find(key);
+    return product == inst->contentGraph->products().end() ? nullptr : product->second.value;
+}
+
+namespace {
+template<class T> std::optional<Host::Made> madeFrom(const Instance* inst, T handle, std::vector<T> UploadedAsset::*list) {
+    if (!inst || !inst->contentGraph) return {};
+    for (const auto& [key, asset] : inst->uploadedAssets) {
+        const auto& all = asset.*list;
+        const auto it = std::find(all.begin(), all.end(), handle);
+        if (it != all.end()) return Host::Made{key, std::size_t(it - all.begin()), inst->contentGraph->products().at(key).value};
+    }
+    return {};
+}
+}  // namespace
+std::optional<Host::Made> Host::sourceOf(render::MeshHandle handle) const { return madeFrom(impl_->active.get(), handle, &UploadedAsset::meshes); }
+std::optional<Host::Made> Host::sourceOf(render::MaterialHandle handle) const { return madeFrom(impl_->active.get(), handle, &UploadedAsset::materials); }
+
 const ComponentDesc* Host::component(std::string_view name) const {
     if (!impl_->active) return nullptr;
     auto it = impl_->active->componentByName.find(std::string(name));

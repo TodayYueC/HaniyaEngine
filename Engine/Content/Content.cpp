@@ -39,7 +39,8 @@ Status validate(const ImageAsset& image) {
 }
 
 Status validate(const ModelAsset& model) {
-    if (model.nodes.empty() || model.meshes.empty()) return invalid("nodes", "expected a drawable hierarchy");
+    const bool drawable = !model.meshes.empty() || std::any_of(model.nodes.begin(), model.nodes.end(), [](const NodeAsset& n) { return n.object.has_value(); });
+    if (!drawable) return invalid("nodes", "expected a drawable hierarchy");
     std::set<std::string> keys;
     auto key = [&](const std::string& k, const std::string& where) -> Status {
         if (k.empty()) return invalid(where, "empty key");
@@ -57,12 +58,12 @@ Status validate(const ModelAsset& model) {
         for (std::size_t t = 0; t < render::materialTextureCount; ++t)
             if (material.data.texture(render::MaterialTexture(t)))
                 return invalid(where, "content must reference images by slot, not live handles");
-        std::set<std::string> roles;
+        std::set<std::pair<bool, std::string>> roles;
         for (const auto& slot : material.textures) {
             if (slot.image >= model.images.size())
                 return Error{ErrorCode::OutOfRange, where + "/" + slot.role, "image " + std::to_string(slot.image) + " does not exist"};
-            if (!materialTexture(slot.role)) return invalid(where + "/" + slot.role, "unknown texture role");
-            if (!roles.insert(slot.role).second || slot.usage != model.images[slot.image].usage)
+            if (!slot.ofShader && !materialTexture(slot.role)) return invalid(where + "/" + slot.role, "unknown texture role");
+            if (!roles.emplace(slot.ofShader, slot.role).second || slot.usage != model.images[slot.image].usage)
                 return invalid(where + "/" + slot.role, "invalid or duplicate texture binding");
         }
     }
@@ -88,6 +89,13 @@ Status validate(const ModelAsset& model) {
         if (!node.local.finite()) return invalid(where + "/local", "transform is not finite");
         for (const auto mesh : node.meshes)
             if (mesh >= model.meshes.size()) return Error{ErrorCode::OutOfRange, where + "/meshes", "mesh " + std::to_string(mesh) + " does not exist"};
+        if (!node.object) continue;
+        if (auto error = prefixed(validate(*node.object), where + "/")) return error;
+        for (const auto& c : node.object->components)
+            for (const auto& [field, value] : c.fields)
+                if (const auto* member = std::get_if<SceneMember>(&value); member && !member->key.empty() &&
+                    std::none_of(model.nodes.begin(), model.nodes.end(), [&](const NodeAsset& n) { return n.key == member->key; }))
+                    return Error{ErrorCode::MissingInput, where + "/" + c.name + "/" + field, "no node of the model is named " + member->key};
     }
     return {};
 }
@@ -129,8 +137,9 @@ Status normalize(ModelAsset& model, float scale, std::string_view origin) {
         if (!transform.finite()) return invalid(node.key, "non-finite world transform");
         world.push_back(transform);
         for (auto index : node.meshes) {
-            for (auto position : model.meshes[index].data.positions) {
-                const auto p = transform.point(position);
+            const auto& mesh = model.meshes[index].data;
+            for (std::uint32_t v = 0, count = render::vertexCount(mesh); v < count; ++v) {
+                const auto p = transform.point(render::vertexPosition(mesh, v));
                 if (!base::finite(p)) return invalid(node.key, "non-finite transformed position");
                 if (first) bounds = {p, p};
                 first = false;
@@ -141,7 +150,7 @@ Status normalize(ModelAsset& model, float scale, std::string_view origin) {
             }
         }
     }
-    if (first) return invalid("nodes", "no node draws a mesh");
+    if (first && !model.meshes.empty()) return invalid("nodes", "no node draws a mesh");
     base::Vec3 offset{};
     if (origin != "source") offset = -(bounds.low * .5f + bounds.high * .5f);
     if (origin == "bottom") offset.y = -bounds.low.y;
@@ -204,7 +213,10 @@ void Collector::dependency(std::string path) {
 
 render::MaterialData bound(const MaterialAsset& material, std::span<const render::TextureHandle> textures) {
     auto data = material.data;
-    for (const auto& slot : material.textures) data.texture(*materialTexture(slot.role)) = textures[slot.image];
+    for (const auto& slot : material.textures) {
+        if (slot.ofShader) data.textures[slot.role].texture = textures[slot.image];
+        else data.texture(*materialTexture(slot.role)) = textures[slot.image];
+    }
     return data;
 }
 

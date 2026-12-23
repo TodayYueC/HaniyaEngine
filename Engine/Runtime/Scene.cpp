@@ -236,9 +236,10 @@ Result<Scene> parseScene(std::string_view text, const std::string& path) {
         const auto& extractions = need(overrides, "extractions", "overrides");
         for (std::size_t i = 0; i < extractions.size(); ++i) {
             const auto where = "overrides.extractions[" + std::to_string(i) + "]";
-            if (!known(idOf<ObjectId>(need(extractions[i], "object", where), where + ".object")))
+            const auto object = idOf<ObjectId>(need(extractions[i], "object", where), where + ".object");
+            if (!known(object))
                 throw Wrong{where + ".object", "no object of this scene has this id", ErrorCode::MissingInput};
-            out.extracted.insert(memberOf(extractions[i], where));
+            out.extracted.emplace(memberOf(extractions[i], where), object);
         }
         return out;
     } catch (const Wrong& wrong) {
