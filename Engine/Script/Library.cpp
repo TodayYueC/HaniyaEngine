@@ -6,7 +6,7 @@
 namespace haniya::script {
 namespace {
 constexpr const char* exports[] = {"Scalar", "Vec2", "Vec3", "Vec4", "Quat", "Mat4", "Ray", "Box3",
-                                   "SeededRng", "Curve", "DataTexture", "CanvasTexture", "geometry", "asset"};
+                                   "SeededRng", "Curve", "DataTexture", "CanvasTexture", "geometry", "asset", "defineTest"};
 }
 
 void registerLibraryExports(JSContext* ctx, JSModuleDef* mod) {
@@ -17,6 +17,7 @@ int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
     JSValue args[2]{JS_NewObject(ctx), JS_NewObject(ctx)};
     attachCanvasNatives(ctx, args[0]);
     attachGeometryNatives(ctx, args[0], inst);
+    attachTestNatives(ctx, args[0], inst);
     for (const char* op : {"asset.texture", "asset.model", "asset.sound", "asset.font"})
         JS_SetPropertyStr(ctx, args[0], op, operatorFunction(ctx, op));
     bool ok = true;

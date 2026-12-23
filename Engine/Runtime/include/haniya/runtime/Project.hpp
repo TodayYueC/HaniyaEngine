@@ -2,6 +2,7 @@
 // v2 project manifest (project.haniya, format 2). Zero third-party types appear here.
 #include <haniya/base/Id.hpp>
 #include <haniya/base/Result.hpp>
+#include <haniya/script/Input.hpp>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -49,6 +50,7 @@ struct ProjectManifest {
     std::map<std::string, std::string> fonts{};
     std::map<std::string, std::string> sounds{};
     std::vector<std::string> extensions{};
+    std::map<std::string, std::vector<script::ActionBinding>> actions{};
     std::filesystem::path root{};
     std::filesystem::path manifestPath{};
 };

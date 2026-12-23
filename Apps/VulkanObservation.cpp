@@ -1,5 +1,6 @@
 #include "VulkanObservation.hpp"
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <stdexcept>
 
@@ -13,6 +14,7 @@ template<class T> T require(base::Result<T> result) {
 }
 
 struct VulkanObservation::Impl {
+    static constexpr int settledFrames = 16;  // one round of the jitter pattern
     gpu::Device& device;
     render::Resources& resources;
     renderer::GpuDevice objects;
@@ -23,6 +25,9 @@ struct VulkanObservation::Impl {
     float time = 0.0f;
     std::optional<renderer::Atmosphere> atmosphere;
     renderer::RenderPipelineDesc pipeline;
+    std::function<void(renderer::Options&)> change;
+    bool live = false;
+    Overlay overlay;
     gpu::TextureHandle color, ids;
     struct Slot {
         std::array<gpu::BufferHandle, 3> buffers{};
@@ -46,6 +51,18 @@ struct VulkanObservation::Impl {
         if (ids) device.destroy(ids);
     }
 
+    renderer::Options baseOptions() const {
+        renderer::Options options;
+        if (change) change(options);
+        options.skyShader = skyShader;
+        options.fogShader = fogShader;
+        options.time = time;
+        options.atmosphere = atmosphere;
+        options.pipeline = pipeline;
+        options.resources = &resources;
+        return options;
+    }
+
     render::Status record(Slot& slot, const render::Frame& frame, bool frustumCulling) {
         for (auto& buffer : slot.buffers) {
             if (buffer) continue;
@@ -55,19 +72,25 @@ struct VulkanObservation::Impl {
             buffer = std::get<gpu::BufferHandle>(result);
         }
         auto list = device.commands();
-        renderer::Options options;
+        auto options = baseOptions();
         options.frustumCulling = frustumCulling;
         options.traceBatches = true;
         options.depthReadback = slot.buffers[2];
-        options.skyShader = skyShader;
-        options.fogShader = fogShader;
-        options.time = time;
-        options.atmosphere = atmosphere;
-        options.pipeline = pipeline;
-        options.resources = &resources;
+        options.antialias.restart = !live;
+        if (options.antialias.temporal && !live) {
+            auto settling = options;
+            settling.depthReadback = {};
+            settling.traceBatches = false;
+            for (int i = 1; i < settledFrames; ++i) {
+                if (auto drawn = renderer.draw(frame, list, color, settling); auto* error = std::get_if<base::Error>(&drawn)) return *error;
+                settling.antialias.restart = options.antialias.restart = false;
+            }
+        }
         auto draw = renderer.draw(frame, list, color, options);
         if (auto* error = std::get_if<base::Error>(&draw)) return *error;
         slot.stats = std::get<renderer::Stats>(std::move(draw));
+        if (overlay)
+            if (auto error = overlay(list, color, frame)) return error;
         list.copyTextureToBuffer(color, slot.buffers[0]);
         options.depthReadback = {};
         options.traceBatches = false;
@@ -107,6 +130,43 @@ void VulkanObservation::setAtmosphere(std::optional<renderer::Atmosphere> atmosp
 
 void VulkanObservation::setRenderPipeline(renderer::RenderPipelineDesc pipeline) {
     impl_->pipeline = std::move(pipeline);
+}
+
+void VulkanObservation::setOptions(std::function<void(renderer::Options&)> change) { impl_->change = std::move(change); }
+void VulkanObservation::setLive(bool live) { impl_->live = live; }
+void VulkanObservation::setOverlay(Overlay overlay) { impl_->overlay = std::move(overlay); }
+
+render::Result<MeasuredFrame> VulkanObservation::measure(const render::Frame& frame) {
+    using Clock = std::chrono::steady_clock;
+    auto& d = *impl_;
+    MeasuredFrame out;
+    const auto start = Clock::now();
+    if (auto error = d.cache.prepare(frame)) return *error;
+    auto list = d.device.commands();
+    auto options = d.baseOptions();
+    options.measureCpu = true;
+    auto draw = d.renderer.draw(frame, list, d.color, options);
+    gpu::Ticket ticket;
+    render::Status error;
+    if (auto* e = std::get_if<base::Error>(&draw)) {
+        error = *e;
+    } else {
+        out.stats = std::get<renderer::Stats>(std::move(draw));
+        auto submit = d.device.submit(std::move(list));
+        if (auto* failed = std::get_if<base::Error>(&submit)) error = *failed;
+        else ticket = std::get<gpu::Ticket>(submit);
+    }
+    out.recordMs = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    if (!error) error = d.device.wait(ticket);
+    d.cache.complete(frame.key.frame, d.resources);
+    if (error) return *error;
+    auto total = d.device.gpuTime(ticket);
+    if (auto* e = std::get_if<base::Error>(&total)) return *e;
+    out.gpuMs = std::get<double>(total);
+    auto stages = d.device.stageTimes(ticket);
+    if (auto* e = std::get_if<base::Error>(&stages)) return *e;
+    out.passes = std::get<std::vector<gpu::StageTime>>(std::move(stages));
+    return out;
 }
 
 render::Status VulkanObservation::enqueue(std::shared_ptr<const render::Frame> frame, bool frustumCulling) {

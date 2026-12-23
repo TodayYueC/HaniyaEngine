@@ -146,6 +146,10 @@ std::string encodeInputState(const script::InputState& in) {
     appendBits(out, "mp", in.mousePressed);
     appendBits(out, "mr", in.mouseReleased);
     if (!in.text.empty()) out += ";txt=" + hexBytes(in.text);
+    if (in.textInput) out += ";ti=1";
+    if (in.composition)
+        out += ";ime=" + std::to_string(in.composition->cursor) + "," + std::to_string(in.composition->length) + "," + hexBytes(in.composition->text);
+    if (in.clipboard) out += ";clip=" + hexBytes(*in.clipboard);
     // Left out while unused, so recordings made before these existed stay byte for byte valid.
     if (in.mouseLocked) out += ";ml=1";
     if (in.fullscreen) out += ";fs=1";
@@ -196,6 +200,13 @@ Result<script::InputState> decodeInputState(std::string_view s) {
             else if (k == "txt") ok = parseHexBytes(v, in.text);
             else if (k == "ml") in.mouseLocked = ok = v == "1";
             else if (k == "fs") in.fullscreen = ok = v == "1";
+            else if (k == "ti") in.textInput = ok = v == "1";
+            else if (k == "ime") {
+                const auto part = split(v);
+                auto& c = in.composition.emplace();
+                ok = part.size() == 3 && parseInt(part[0], c.cursor) && parseInt(part[1], c.length) && parseHexBytes(part[2], c.text);
+            }
+            else if (k == "clip") ok = parseHexBytes(v, in.clipboard.emplace());
             else if (k == "pad") ok = parsePad(v, in);
             else if (k == "touch") ok = parseTouch(v, in);
             else ok = false;
@@ -205,5 +216,40 @@ Result<script::InputState> decodeInputState(std::string_view s) {
         pos = semi + 1;
     }
     return in;
+}
+
+std::string encodeSystemInfo(const script::SystemInfo& in) {
+    std::string out = "lang=" + hexBytes(in.language) + ";at=" + std::to_string(in.display) + ";msaa=";
+    for (std::size_t i = 0; i < in.sampleCounts.size(); ++i) out += (i ? "," : "") + std::to_string(in.sampleCounts[i]);
+    for (const auto& d : in.displays)
+        out += ";display=" + hexBytes(d.name) + "," + std::to_string(d.x) + "," + std::to_string(d.y) + "," + std::to_string(d.width) + "," +
+               std::to_string(d.height) + "," + hexFloat(d.refreshRate) + "," + hexFloat(d.scale);
+    return out;
+}
+
+Result<script::SystemInfo> decodeSystemInfo(std::string_view s) {
+    script::SystemInfo out;
+    for (std::size_t pos = 0; pos < s.size();) {
+        const auto semi = std::min(s.find(';', pos), s.size());
+        const auto item = s.substr(pos, semi - pos);
+        pos = semi + 1;
+        const auto eq = std::min(item.find('='), item.size());
+        const auto k = item.substr(0, eq), v = item.substr(std::min(eq + 1, item.size()));
+        bool ok = false;
+        if (k == "lang") ok = parseHexBytes(v, out.language);
+        else if (k == "at") ok = parseInt(v, out.display);
+        else if (k == "msaa") {
+            out.sampleCounts.clear();
+            ok = true;
+            for (const auto n : split(v)) ok = parseInt(n, out.sampleCounts.emplace_back()) && ok;
+        } else if (k == "display") {
+            const auto part = split(v);
+            auto& d = out.displays.emplace_back();
+            ok = part.size() == 7 && parseHexBytes(part[0], d.name) && parseInt(part[1], d.x) && parseInt(part[2], d.y) && parseInt(part[3], d.width) &&
+                 parseInt(part[4], d.height) && parseHexFloat(part[5], d.refreshRate) && parseHexFloat(part[6], d.scale);
+        }
+        if (!ok) return Error{ErrorCode::Corrupt, "replay.input.system." + std::string(k), "invalid encoded system information"};
+    }
+    return out;
 }
 }  // namespace haniya::runtime

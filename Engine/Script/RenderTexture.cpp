@@ -27,7 +27,7 @@ JSValue jsRenderTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
             return throwError(ctx, Error{ErrorCode::InvalidValue, "renderTexture.textures." + key,
                                          "expected a TextureHandle; '" + texture.target + "' only exists while a frame is drawn"});
     job.pass.name = name.empty() ? "renderTexture" : name;
-    job.location = callerLocation(ctx);
+    job.location = callerSource(ctx);
 
     // Until the pixels arrive the texture is an empty target of the right size.
     auto shell = job.data;

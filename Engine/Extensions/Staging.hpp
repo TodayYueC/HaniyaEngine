@@ -31,6 +31,7 @@ struct Staging {
     std::vector<world::System> systems;
     std::vector<std::unique_ptr<assets::Importer>> formats;
     std::vector<script::ShaderCompileRequest> shaders;
+    std::vector<script::ComponentDesc> events;
 
     HaniyaHostApi api();
 };
@@ -38,6 +39,10 @@ struct Staging {
 // Bridge.cpp
 int32_t registerFunction(void* host, const HaniyaTsFnDesc*, HaniyaExtError*);
 int32_t registerSystem(void* host, const HaniyaSystemDesc*, HaniyaExtError*);
+// Events.cpp
+int32_t registerEvent(void* host, const HaniyaEventDesc*, HaniyaExtError*);
+int32_t emitEvent(world::StepContext& step, const char* event, const HaniyaNamedValue* fields, uint32_t count, HaniyaExtError*);
+int32_t readEvents(world::StepContext& step, const char* event, HaniyaEventFn run, void* user, HaniyaExtError*);
 // Contents.cpp
 int32_t registerOperator(void* host, const HaniyaOperatorDesc*, HaniyaExtError*);
 int32_t registerImporter(void* host, const HaniyaImporterDesc*, HaniyaExtError*);

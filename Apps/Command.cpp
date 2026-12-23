@@ -116,17 +116,15 @@ static Json run(int argc, char** argv, const DesktopCommands* desktop) {
         capabilities["display"]["moduleObservation"] = bool(desktop && desktop->module);
         capabilities["display"]["v2Observation"] = bool(desktop && desktop->v2);
         if (desktop && desktop->module) capabilities["commands"].push_back("module project request.json");
-        if (desktop && desktop->v2) capabilities["commands"].push_back("v2 project request.json");
+        if (desktop && desktop->v2) for (const char* line : {"v2 project request.json", "test project [name]", "profile project"}) capabilities["commands"].push_back(line);
         return capabilities;
     }
     if (cmd == "module") {
         if (!desktop || !desktop->module) throw std::invalid_argument("module: project observation unavailable in this build");
         return desktop->module(argc,argv);
     }
-    if (cmd == "v2") {
-        if (!desktop || !desktop->v2) throw std::invalid_argument("v2: project observation unavailable in this build");
-        return desktop->v2(argc,argv);
-    }
+    if (desktop && desktop->v2 && desktop->isV2(argc,argv)) return desktop->v2(argc,argv);
+    if (cmd == "v2" || cmd == "test") throw std::invalid_argument(std::string(cmd)+": project observation unavailable in this build");
     const bool editor = cmd=="edit" || cmd=="editor-shot" || cmd=="studio" || cmd=="feedback" ||
                         cmd=="projects" || cmd=="projects-shot";
     const bool render = cmd=="profile" || cmd=="capture" || cmd=="observe" || cmd=="pick";
@@ -229,9 +227,11 @@ static Json run(int argc, char** argv, const DesktopCommands* desktop) {
 
 int commandMain(int argc, char** argv, const DesktopCommands* desktop) try {
     auto result = run(argc,argv,desktop);
-    const bool failed = argc > 1 && std::string_view(argv[1])=="check" && !result.at("passed").get<bool>();
+    const std::string_view command = argc > 1 ? argv[1] : "";
+    const bool tests = command == "test";
+    const bool failed = (command == "check" && !result.at("passed").get<bool>()) || (tests && result.at("failed").get<int>());
     Json response = {{"ok",!failed},{"result",std::move(result)}};
-    if (failed) response["error"] = "scene checks failed";
+    if (failed) response["error"] = tests ? "tests failed" : "scene checks failed";
     std::cout << response.dump() << '\n';
     return failed ? 2 : 0;
 } catch (const std::exception& error) {

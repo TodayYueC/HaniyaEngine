@@ -26,6 +26,7 @@ struct BloomDesc {
 };
 
 struct FogDesc {
+    std::string shader;  // A compiled shader with the "fog" hook instead of the built-in formula.
     bool enabled = true;
     float density = 0.004f;
     float start = 25.0f;
@@ -38,6 +39,7 @@ struct FogDesc {
 };
 
 struct SkyDesc {
+    std::string shader;  // A compiled shader with the "sky" hook; it also lights the scene through ibl.
     SkyModeKind mode = SkyModeKind::RayleighMie;
     render::Vec3 zenith{0.10f, 0.28f, 0.68f};
     render::Vec3 horizon{0.58f, 0.75f, 0.92f};
@@ -163,6 +165,21 @@ struct RenderPipelineDesc {
     std::vector<RenderTargetDesc> targets;
     std::vector<RenderPassDesc> passes;
     bool empty() const noexcept { return targets.empty() && passes.empty(); }
+};
+
+// How the 3D image is drawn, apart from what is in it.
+struct RenderSettings {
+    std::uint32_t msaa = 1;
+    bool taa = false, fxaa = false;
+    float renderScale = 1;
+    render::Vec3 ambient{.25f, .25f, .28f};
+    struct Shadows {
+        bool enabled = true;
+        float distance = 60;
+        std::uint32_t cascades = 3, resolution = 1024;
+        float bias = 1e-4f, normalBias = 1.5f;
+    } shadows;
+    bool interpolate = true;
 };
 
 }  // namespace haniya::script

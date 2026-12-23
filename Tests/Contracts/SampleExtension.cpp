@@ -9,6 +9,7 @@ namespace {
 
 struct SampleState {
     std::string markerPath;
+    uint64_t echoWho{};
     int ticksRun = 0;
     std::vector<float> ramp;
 };
@@ -137,6 +138,22 @@ int32_t sysTick(void* user, const HaniyaSystemCtx* ctx, HaniyaExtError* err) {
             return int32_t(HANIYA_EXT_OK);
         }, err); rc2 != HANIYA_EXT_OK)
         return rc2;
+    // Each pulse comes back as an echo that TypeScript sends.
+    const float at[3] = {1, 2, 3};
+    if (auto rc3 = haniya::ext::emit(ctx, "demo.Pulse", {{"strength", haniya::ext::makeF64(ctx->tick + 0.5)}, {"n", haniya::ext::makeF64(-4)},
+                                                         {"on", haniya::ext::makeBool(true)}, {"who", haniya::ext::makeU64(st->echoWho)},
+                                                         {"label", haniya::ext::makeString("pulse")},
+                                                         {"at", haniya::ext::makeBuffer(std::span<const float>(at))}}, err);
+        rc3 != HANIYA_EXT_OK)
+        return rc3;
+    if (ctx->emit(ctx->ctx, "demo.Echo", nullptr, 0, nullptr) != HANIYA_EXT_UNDECLARED) return haniya::ext::fail(err, HANIYA_EXT_ERROR, "undeclared emit");
+    if (auto rc4 = haniya::ext::events(ctx, "demo.Echo", [&](const haniya::ext::Event& event) {
+            const auto text = event["text"];
+            st->echoWho = event["who"].as.u64;
+            if (std::string_view(text.as.str.ptr, text.as.str.len) == "pulse") ctx->set_metric(ctx->ctx, "ext.echo", event["strength"].as.f64);
+            return int32_t(HANIYA_EXT_OK);
+        }, err); rc4 != HANIYA_EXT_OK)
+        return rc4;
     ctx->set_metric(ctx->ctx, "ext.ticks", static_cast<double>(st->ticksRun));
     return HANIYA_EXT_OK;
 }
@@ -204,8 +221,14 @@ HANIYA_EXT_EXPORT int32_t haniya_extension_register(
         delete st;
         return rc;
     }
-    static constexpr const char* kRW[] = {"demo.Val", "core.Transform"};
-    if (auto rc = host.registerSystem("ext.tick", HANIYA_PHASE_POST_GAME, kRW, kRW, sysTick, st, {}, {}, err);
+    static constexpr HaniyaEventField kPulse[] = {{"strength", HANIYA_FIELD_F64}, {"n", HANIYA_FIELD_I32}, {"on", HANIYA_FIELD_BOOL},
+                                                  {"who", HANIYA_FIELD_ENTITY}, {"label", HANIYA_FIELD_STRING}, {"at", HANIYA_FIELD_VEC3}};
+    static constexpr HaniyaEventField kEcho[] = {{"strength", HANIYA_FIELD_F64}, {"text", HANIYA_FIELD_STRING}, {"who", HANIYA_FIELD_ENTITY}};
+    if (auto rc = host.registerEvent("demo.Pulse", kPulse, err); rc != HANIYA_EXT_OK) { delete st; return rc; }
+    if (auto rc = host.registerEvent("demo.Echo", kEcho, err); rc != HANIYA_EXT_OK) { delete st; return rc; }
+    static constexpr const char* kReads[] = {"demo.Val", "core.Transform", "demo.Echo"};
+    static constexpr const char* kWrites[] = {"demo.Val", "core.Transform", "demo.Pulse"};
+    if (auto rc = host.registerSystem("ext.tick", HANIYA_PHASE_POST_GAME, kReads, kWrites, sysTick, st, {}, {}, err);
         rc != HANIYA_EXT_OK) {
         delete st;
         return rc;

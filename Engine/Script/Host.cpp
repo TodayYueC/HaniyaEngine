@@ -1,4 +1,4 @@
-#include "Internal.hpp"
+#include "Events.hpp"
 #include <algorithm>
 #include <set>
 
@@ -24,18 +24,12 @@ std::vector<world::System> buildWorldSystems(Host::Impl& impl, Instance& inst) {
                 return Error{ErrorCode::Locked, "script", "script host has been destroyed"};
             auto& active = *implPtr->active;
             active.resetInterrupt();
-            active.stepCtx = &stepCtx;
-            active.activePhase = active.systems[idx].desc.phase;
-            active.activeSystem = active.systems[idx].desc.name;
-            active.activeModule = active.systems[idx].desc.module;
-            active.stepCommandBytes = 0;
-            active.pendingBase = active.nextPendingToken;
-            active.pendingSpawns.clear();
+            const auto& desc = active.systems[idx].desc;
+            active.enter(stepCtx, desc.phase, desc.name, desc.module);
             JSValue ctxObj = buildStepContext(active.ctx, active);
             JSValue ret = JS_Call(active.ctx, active.systems[idx].fn, JS_UNDEFINED, 1, &ctxObj);
             JS_FreeValue(active.ctx, ctxObj);
             active.stepCtx = nullptr;
-            active.pendingSpawns.clear();
             if (JS_IsException(ret)) {
                 return formatException(active.ctx, active, active.systems[idx].desc.module);
             }
@@ -60,14 +54,34 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
         if (s.path.empty()) return Error{ErrorCode::InvalidValue, "script", "module path is empty"};
         if (!inst->sourceMap.emplace(s.path, s.text).second)
             return Error{ErrorCode::Conflict, s.path, "duplicate module path"};
+        if (s.map.empty()) continue;
+        auto map = SourceMap::parse(s.map, s.path);
+        if (auto* err = std::get_if<Error>(&map)) return *err;
+        inst->maps.emplace(s.path, std::get<SourceMap>(std::move(map)));
     }
     if (auto err = initRuntime(*inst, impl.budget)) return *err;
-    if (auto err = evalEntryModule(*inst)) return *err;
+    if (auto err = evalModule(*inst, inst->entry)) return *err;
+    if (impl.services.tests)
+        for (const auto& s : inst->sources)
+            if (s.path.ends_with(".test.js"))
+                if (auto err = evalModule(*inst, s.path)) return *err;
     inst->registering = false;
     return inst;
 }
 
 }  // namespace
+
+void Instance::enter(world::StepContext& step, world::Phase phase, const std::string& system, const std::string& module) {
+    stepCtx = &step;
+    activePhase = phase;
+    activeSystem = system;
+    activeModule = module;
+    stepCommandBytes = 0;
+    if (spawnTick != step.tick().value) {
+        spawned.clear();
+        spawnTick = step.tick().value;
+    }
+}
 
 render::Resources::Transaction* Host::Impl::ensureStepTx() {
     if (!services.resources) return nullptr;
@@ -131,8 +145,14 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
         return simulation.world().hasComponentName(name) || simulation.hasChannel(name) ||
                candidateComps.contains(std::string(name));
     };
+    auto events = prepareEvents(simulation, candidate->events, {});
+    if (auto* err = std::get_if<Error>(&events)) return *err;
     auto worldSystems = buildWorldSystems(impl, *candidate);
-    if (auto err = simulation.replaceSystems({}, std::move(worldSystems), known)) return *err;
+    if (auto err = simulation.replaceSystems({}, std::move(worldSystems), known)) {
+        undoEvents(simulation, std::get<EventChanges>(events));
+        return *err;
+    }
+    impl.ownEvents = std::move(std::get<EventChanges>(events).own);
 
     // Commit pools and resources (all fallible checks passed above).
     for (const auto& c : candidate->components) {
@@ -183,9 +203,13 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
     if (impl.active) {
         for (const auto& c : impl.active->components) oldComps.insert(c.name);
     }
+    auto events = prepareEvents(sim, candidate->events, impl.ownEvents);
+    if (auto* err = std::get_if<Error>(&events)) return *err;
+    auto& changes = std::get<EventChanges>(events);
     auto known = [&](std::string_view name) {
         const std::string s(name);
         if (candidateComps.contains(s)) return true;
+        if (changes.removed.contains(s)) return false;
         if (oldComps.contains(s)) return false;
         return sim.world().hasComponentName(name) || sim.hasChannel(name);
     };
@@ -215,7 +239,12 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
     }
 
     auto worldSystems = buildWorldSystems(impl, *candidate);
-    if (auto err = sim.replaceSystems(oldSystemNames, std::move(worldSystems), known)) return err;
+    if (auto err = sim.replaceSystems(oldSystemNames, std::move(worldSystems), known)) {
+        undoEvents(sim, changes);
+        return err;
+    }
+    applyEvents(sim, changes);
+    impl.ownEvents = std::move(changes.own);
 
     // Non-failing commit point: swap pools, commit resource tx, switch active VM, release unused assets.
     for (auto& pp : pendingPools) {
@@ -242,7 +271,17 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
     return {};
 }
 
-void Host::setInput(const InputState& input) { impl_->input = input; }
+void Host::setInput(const InputState& input) {
+    impl_->input = input;
+    if (auto* inst = impl_->active.get()) JS_FreeValue(inst->ctx, std::exchange(inst->inputObject, JS_UNDEFINED));
+}
+std::size_t Host::scriptBytes() const noexcept { return impl_->active ? impl_->active->memory.used : 0; }
+std::vector<SystemDesc> Host::systems() const {
+    std::vector<SystemDesc> out;
+    if (impl_->active)
+        for (const auto& s : impl_->active->systems) out.push_back(s.desc);
+    return out;
+}
 const InputState& Host::input() const noexcept { return impl_->input; }
 std::string Host::describe() const { return buildDescribeJson(*impl_); }
 std::string Host::generateDts() const { return buildHostDts(*impl_); }

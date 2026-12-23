@@ -8,8 +8,10 @@ void emitPipelineDts(std::ostream& out) {
     out << "  export type ToneMapName = \"agx\" | \"acesFilmic\" | \"neutral\" | \"none\";\n";
     out << "  export type SkyModeName = \"gradient\" | \"rayleighMie\" | \"none\";\n";
     out << "  export interface BloomDesc { enabled?: boolean; threshold?: number; softKnee?: number; intensity?: number; iterations?: number; }\n";
-    out << "  export interface FogDesc { enabled?: boolean; density?: number; start?: number; end?: number; height?: number; heightFalloff?: number; color?: [number, number, number]; sunScatter?: number; sunColor?: [number, number, number]; }\n";
-    out << "  export interface SkyDesc { mode?: SkyModeName; zenith?: [number, number, number]; horizon?: [number, number, number]; ground?: [number, number, number]; sunDirection?: [number, number, number] | null; sunColor?: [number, number, number] | null; sunIntensity?: number; exposure?: number; }\n";
+    out << "  /** shader: one compiled with the \"fog\" hook, instead of the built-in formula. */\n"
+           "  export interface FogDesc { enabled?: boolean; shader?: string; density?: number; start?: number; end?: number; height?: number; heightFalloff?: number; color?: [number, number, number]; sunScatter?: number; sunColor?: [number, number, number]; }\n";
+    out << "  /** shader: one compiled with the \"sky\" hook, instead of mode; it also lights the scene through ibl. */\n"
+           "  export interface SkyDesc { mode?: SkyModeName; shader?: string; zenith?: [number, number, number]; horizon?: [number, number, number]; ground?: [number, number, number]; sunDirection?: [number, number, number] | null; sunColor?: [number, number, number] | null; sunIntensity?: number; exposure?: number; }\n";
     out << "  export interface IblDesc { enabled?: boolean; intensity?: number; envSize?: number; irradianceSize?: number; prefilterSize?: number; version?: number; }\n";
     out << "  export interface LutDesc { texture?: TextureHandle | null; intensity?: number; }\n";
     out << "  export interface AtmosphereDesc { hdr?: boolean; toneMap?: ToneMapName; exposure?: number; bloom?: BloomDesc; fog?: FogDesc; sky?: SkyDesc; ibl?: IblDesc; lut?: LutDesc; }\n";

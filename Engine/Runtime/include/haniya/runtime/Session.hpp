@@ -18,7 +18,11 @@ using world::Status;
 struct DeviceLimits {
     std::uint32_t textureSize = 16384, cubeSize = 16384, textureLayers = 2048;
     std::uint64_t memory = 0;  // Device-local bytes, 0 when unknown.
+    std::uint32_t sampleCounts = 1 | 4;  // Bit n set: n samples per pixel.
 };
+
+// Whether the device can do what the settings ask for; ctx.setRenderSettings checks this too.
+[[nodiscard]] Status checkSettings(const script::RenderSettings& settings, const DeviceLimits& device);
 
 struct HostCallbacks {
     DeviceLimits device;
@@ -37,9 +41,21 @@ struct HostCallbacks {
     std::function<void(const systems::SoundControl&)> onSoundControl;
     std::function<Status(const script::WindowRequest&)> setWindow;
     std::function<Status(const script::RumbleRequest&)> rumble;
+    // What saveBindings stored when the game ran before, and where to keep it now: the controls the player chose, as JSON.
+    std::string savedBindings;
+    std::function<Status(const std::string& json)> saveBindings;
+    // Something the game can go on without, for the log.
+    std::function<void(const std::string&)> warn;
     std::function<Status(const script::ShaderCompileRequest&)> compileShader;
     std::function<Status(const std::optional<script::AtmosphereDesc>&)> setAtmosphere;
     std::function<Status(const script::RenderPipelineDesc&)> setRenderPipeline;
+    std::function<Status(const script::RenderSettings&)> setRenderSettings;
+    // Development only; see the same names in script::Services.
+    std::function<void(std::span<const script::DebugLine>)> debugLines;
+    std::function<void(std::string_view system, std::string_view part, double milliseconds)> partTime;
+    bool tests = false;
+    // Remember where things were a step ago, which extract needs to show the time between steps.
+    bool interpolation = false;
     // Pixels of a texture drawn by a shader, in the layout of job.data.
     std::function<Result<std::vector<std::uint8_t>>(const script::TextureJob& job, render::Resources& resources)> renderTexture;
 };
@@ -47,6 +63,8 @@ struct HostCallbacks {
 // Project limits with the engine's choice filled in for everything left open.
 script::Budget scriptBudget(const ProjectLimits& limits);
 render::Limits resourceLimits(const ProjectLimits& limits, const DeviceLimits& device);
+
+class ActionMap;
 
 class Session {
 public:
@@ -72,7 +90,10 @@ public:
     const script::InputState& input() const noexcept;
 
     [[nodiscard]] Result<world::StepReport> step();
-    [[nodiscard]] Result<std::shared_ptr<const render::Frame>> extract(std::uint64_t frameNumber);
+    // The world at `alpha` between the last two steps; 1 is its present state. Below 1 needs HostCallbacks::interpolation.
+    [[nodiscard]] Result<std::shared_ptr<const render::Frame>> extract(std::uint64_t frameNumber, float alpha = 1);
+    // This step's movement of an entity, and of all below it, is shown at once.
+    void skipInterpolation(world::EntityHandle entity) { jumped_.push_back(entity); }
     [[nodiscard]] Status reload(std::optional<std::vector<script::Source>> overrideSources = std::nullopt);
 
     std::vector<systems::AudioCue> drainAudio();
@@ -82,7 +103,8 @@ public:
     [[nodiscard]] Result<world::Recording> recordFinish();
     [[nodiscard]] Result<world::ReplayReport> verifyReplay(const world::Recording& recording, HostCallbacks callbacks = {}) const;
 
-    static Result<std::vector<script::Source>> loadSources(const ProjectManifest& manifest);
+    // *.test.js modules belong to `haniya test` alone.
+    static Result<std::vector<script::Source>> loadSources(const ProjectManifest& manifest, bool tests = false);
     static Result<std::string> dumpDts(const std::filesystem::path& projectPath);
 
 private:
@@ -90,6 +112,8 @@ private:
     Result<std::vector<std::uint8_t>> readFile(std::string_view path) const;  // Below the project root.
     Result<std::vector<std::uint8_t>> findFile(std::string_view path) const;  // The extension may be missing.
     [[nodiscard]] Status loadSounds();  // Those of the manifest.
+    void restoreBindings();
+    void recordInput();
     [[nodiscard]] Status syncLabels();
     [[nodiscard]] Status renderTextures();  // Carries out ctx.renderTexture calls of the last step.
 
@@ -102,13 +126,16 @@ private:
     std::unique_ptr<world::Simulation> simulation_;
     std::unique_ptr<script::Host> host_;
     render::FrameExtractor extractor_;
+    render::Motion motion_;
+    std::vector<world::EntityHandle> jumped_;
     systems::AudioQueue audioQueue_;
     HostCallbacks callbacks_;
+    std::unique_ptr<ActionMap> actionMap_;
     script::Budget budget_;
     std::vector<systems::AudioRequest> pendingSounds_;
     std::vector<systems::AudioCue> drainedAudio_;
     std::vector<systems::SoundControl> pendingControls_, drainedControls_;
     std::unique_ptr<world::Recorder> recorder_;
-    std::optional<std::string> lastRecordedInput_;
+    std::optional<std::string> lastRecordedInput_, lastRecordedSystem_;
 };
 }

@@ -299,6 +299,8 @@ public:
     [[nodiscard]] Result<Affine> worldTransform(EntityHandle handle);
     void updateTransforms();
     // Borrow after updateTransforms. Never exposes a stale transform; invalidated by writes.
+    // The handle that create() returns after `index` further calls, as long as nothing is destroyed first.
+    EntityHandle upcoming(std::size_t index) const noexcept;
     const Affine* cachedTransform(EntityHandle h) const noexcept {
         return alive(h) && !slots_[h.slot].dirty ? &slots_[h.slot].world : nullptr;
     }

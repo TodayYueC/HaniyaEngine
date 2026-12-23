@@ -63,8 +63,9 @@ inline void apply(const Json& op, script::InputState& in, bool& hasMouse) {
         if (op.contains("keysDown")) {
             std::array<std::uint8_t, script::InputState::keyCount> next{};
             for (const auto& k : op.at("keysDown")) {
-                if (!k.is_number_integer()) throw std::invalid_argument("keysDown expects integer scancodes");
-                const auto code = k.get<std::int64_t>();
+                const auto named = k.is_string() ? script::keyNamed(k.get<std::string>()) : std::nullopt;
+                if (!named && !k.is_number_integer()) throw std::invalid_argument("keysDown expects scancodes or names such as \"KeyW\", not " + k.dump());
+                const auto code = named ? std::int64_t(*named) : k.get<std::int64_t>();
                 if (code < 0 || code >= static_cast<std::int64_t>(script::InputState::keyCount))
                     throw std::invalid_argument("scancode out of range");
                 next[static_cast<std::size_t>(code)] = 1;
@@ -102,7 +103,16 @@ inline void apply(const Json& op, script::InputState& in, bool& hasMouse) {
             in.wheelX += op.at("wheel").at(0).get<float>();
             in.wheelY += op.at("wheel").at(1).get<float>();
         }
-        if (op.contains("text")) in.text += op.at("text").get<std::string>();
+        if (op.contains("text")) {
+            in.text += op.at("text").get<std::string>();
+            in.composition.reset();
+        }
+        if (op.contains("composition")) {
+            const auto& c = op.at("composition");
+            in.composition.reset();
+            if (!c.is_null()) in.composition = script::Composition{c.at("text").get<std::string>(), c.value("cursor", 0u), c.value("length", 0u)};
+        }
+        if (op.contains("language")) in.system.language = op.at("language").get<std::string>();
         if (op.contains("gamepads")) gamepads(op.at("gamepads"), in);
         if (op.contains("touches")) touches(op.at("touches"), in);
     }
@@ -118,6 +128,13 @@ inline void merge(Json& window, const script::WindowRequest& r) {
     put("title", r.title);
     put("width", r.width);
     put("height", r.height);
+    if (r.textInput) {
+        window["textInput"] = nullptr;
+        if (const auto& a = *r.textInput)
+            window["textInput"] = {{"x", a->x}, {"y", a->y}, {"width", a->width}, {"height", a->height}, {"cursor", a->cursor}};
+    }
+    put("clipboard", r.clipboard);
+    if (r.quit) window["quit"] = true;
 }
 
 // Ids are strings because they are 64-bit.

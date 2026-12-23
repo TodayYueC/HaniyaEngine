@@ -9,22 +9,19 @@ struct Access {
     std::string component;
 };
 
-// Reads and writes need a committed entity: a pending spawn has no components until the step ends.
 Result<Access> resolve(JSContext* ctx, Instance& inst, JSValueConst entity, JSValueConst ref, const char* op, bool write) {
     const std::string path = std::string(op) + ".entity";
-    auto target = unpackTarget(ctx, entity, inst, path);
-    if (auto* err = std::get_if<Error>(&target)) return *err;
-    const auto* handle = std::get_if<EntityHandle>(&std::get<world::Target>(target));
-    if (!handle)
-        return Error{ErrorCode::StaleHandle, path, std::string(op) + " requires a committed entity, not a pending spawn"};
-    Access out{*handle, jsCompName(ctx, ref)};
+    auto live = unpackLive(ctx, entity, inst, path);
+    if (auto* err = std::get_if<Error>(&live)) return *err;
+    const auto handle = std::get<EntityHandle>(live);
+    Access out{handle, jsCompName(ctx, ref)};
     auto& step = *inst.stepCtx;
     if (!step.view().hasComponentName(out.component))
         return Error{ErrorCode::MissingComponent, out.component, "unknown component"};
     if (!step.declared(out.component, write))
         return Error{ErrorCode::Undeclared, out.component,
-                     write ? "add it to this system's writes" : "add it to this system's reads or writes"};
-    if (auto err = step.view().check(*handle, out.component)) return *err;
+                     write ? (step.lookingOnly() ? "a test can look at the world but not change it" : "add it to this system's writes") : "add it to this system's reads or writes"};
+    if (auto err = step.view().check(handle, out.component)) return *err;
     return out;
 }
 
@@ -65,10 +62,7 @@ JSValue jsGet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     const auto row = pool->rowOf(entity.slot);
     if (!row) return JS_UNDEFINED;
     const auto values = pool->readRow(*row);
-    JSValue out = JS_NewObject(ctx);
-    for (std::size_t i = 0; i < values.size(); ++i)
-        JS_SetPropertyStr(ctx, out, pool->desc().fields[i].name.c_str(), valueToJs(ctx, values[i], pool->desc().fields[i].kind));
-    return out;
+    return fieldsToJs(ctx, pool->desc().fields, values);
 }
 
 JSValue jsHas(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -96,24 +90,32 @@ JSValue jsSet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     const auto row = pool->rowOf(entity.slot);
     if (!row) return throwError(ctx, Error{ErrorCode::MissingComponent, name, "entity does not have this component"});
     auto values = pool->readRow(*row);
-    const auto& fields = pool->desc().fields;
-    if (auto err = forEachJsOwnProp(ctx, argv[2], name, [&](const std::string& key, JSValueConst value) -> Status {
-            for (std::size_t i = 0; i < fields.size(); ++i) {
-                if (fields[i].name != key) continue;
-                if (JS_IsUndefined(value)) return {};
-                auto parsed = jsToFieldValue(ctx, value, fields[i].kind, inst->host->simulation->world().id(), name + "." + key);
-                if (auto* e = std::get_if<Error>(&parsed)) return *e;
-                values[i] = std::get<FieldValue>(std::move(parsed));
-                return {};
-            }
-            return Error{ErrorCode::InvalidValue, name + "." + key, "component has no such field"};
-        }))
+    if (auto err = parseFieldValues(ctx, argv[2], pool->desc().fields, values, inst->host->simulation->world().id(), name, "component"))
         return throwError(ctx, *err);
     pool->writeRow(*row, values);
     return JS_UNDEFINED;
 }
 
 }  // namespace
+
+JSValue fieldsToJs(JSContext* ctx, const std::vector<FieldDesc>& fields, const std::vector<FieldValue>& values) {
+    JSValue out = JS_NewObject(ctx);
+    for (std::size_t i = 0; i < values.size(); ++i) JS_SetPropertyStr(ctx, out, fields[i].name.c_str(), valueToJs(ctx, values[i], fields[i].kind));
+    return out;
+}
+
+Status parseFieldValues(JSContext* ctx, JSValueConst obj, const std::vector<FieldDesc>& fields, std::vector<FieldValue>& values,
+                        std::uint64_t worldId, const std::string& name, std::string_view what) {
+    return forEachJsOwnProp(ctx, obj, name, [&](const std::string& key, JSValueConst value) -> Status {
+        const auto field = std::find_if(fields.begin(), fields.end(), [&](const FieldDesc& f) { return f.name == key; });
+        if (field == fields.end()) return Error{ErrorCode::InvalidValue, name + "." + key, std::string(what) + " has no such field"};
+        if (JS_IsUndefined(value)) return {};
+        auto parsed = jsToFieldValue(ctx, value, field->kind, worldId, name + "." + key);
+        if (auto* e = std::get_if<Error>(&parsed)) return *e;
+        values[std::size_t(field - fields.begin())] = std::get<FieldValue>(std::move(parsed));
+        return {};
+    });
+}
 
 void attachComponentAccess(JSContext* ctx, JSValue obj) {
     JS_SetPropertyStr(ctx, obj, "get", JS_NewCFunction(ctx, jsGet, "get", 2));

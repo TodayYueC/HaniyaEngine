@@ -8,6 +8,7 @@ struct DesktopCommands {
     CoverageReader coverage;
     nlohmann::json (*module)(int argc, char** argv) = nullptr;
     nlohmann::json (*v2)(int argc, char** argv) = nullptr;
+    bool (*isV2)(int argc, char** argv) = nullptr;
 };
 
 int commandMain(int argc, char** argv, const DesktopCommands* desktop = nullptr);

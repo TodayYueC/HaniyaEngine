@@ -1,4 +1,5 @@
 #include <haniya/runtime/Project.hpp>
+#include "ActionMap.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <fstream>
@@ -218,6 +219,11 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
     };
     if (auto err = readMap("fonts", m.fonts)) return *err;
     if (auto err = readMap("sounds", m.sounds)) return *err;
+    if (doc.contains("actions")) {
+        auto actions = parseBindings(doc.at("actions").dump(), "actions");
+        if (auto* err = std::get_if<Error>(&actions)) return *err;
+        m.actions = std::get<ActionMap::Map>(std::move(actions));
+    }
 
     if (doc.contains("extensions")) {
         if (!doc.at("extensions").is_array())
@@ -233,8 +239,6 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
         }
     }
 
-    if (!fs::is_regular_file(m.root / m.entry, ec))
-        return Error{ErrorCode::MissingInput, m.entry, "entry JS module does not exist"};
     return m;
 }
 }  // namespace haniya::runtime

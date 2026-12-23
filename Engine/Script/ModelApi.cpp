@@ -178,15 +178,11 @@ JSValue jsSpawnModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     }
 
     const auto location = callerLocation(ctx);
-    struct Spawned {
-        world::Pending token;
-        std::int64_t id;
-    };
     auto& commands = inst->stepCtx->commands();
     bool charged = true;
     const auto spawn = [&](const std::string& name, const world::Transform& t, std::optional<world::Target> under) {
         charged = charged && chargeCommand(ctx, *inst);
-        const Spawned s{spawnEntity(*inst, name.empty() ? member : member + "/" + name, location), inst->nextPendingToken - 1};
+        const auto s = spawnEntity(*inst, name.empty() ? member : member + "/" + name, location);
         commands.setTransform(s.token, t);
         if (under) commands.setParent(s.token, under);
         return s;
@@ -211,11 +207,11 @@ JSValue jsSpawnModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     }
     if (!charged) return JS_EXCEPTION;
     JSValue out = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, out, "root", packPending(ctx, root.id));
-    JS_SetPropertyStr(ctx, out, "nodes", array(ctx, nodes, [&](std::size_t i) { return packPending(ctx, nodes[i].id); }));
+    JS_SetPropertyStr(ctx, out, "root", packEntity(ctx, root.id));
+    JS_SetPropertyStr(ctx, out, "nodes", array(ctx, nodes, [&](std::size_t i) { return packEntity(ctx, nodes[i].id); }));
     JSValue named = JS_NewObjectProto(ctx, JS_NULL);
     for (std::size_t i = nodes.size(); i-- > 0;)  // The first node with a name wins.
-        if (const auto& name = model->nodes[i].name; !name.empty()) JS_SetPropertyStr(ctx, named, name.c_str(), packPending(ctx, nodes[i].id));
+        if (const auto& name = model->nodes[i].name; !name.empty()) JS_SetPropertyStr(ctx, named, name.c_str(), packEntity(ctx, nodes[i].id));
     JS_SetPropertyStr(ctx, out, "named", named);
     return out;
 }

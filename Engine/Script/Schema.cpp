@@ -133,10 +133,13 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  };\n";
     out << "  export type ShortName<N extends string> = N extends `${string}.${infer R}` ? ShortName<R> : N;\n";
     out << "  export type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends ((k: infer I) => void) ? I : never;\n";
-    out << "  export function defineComponent<const N extends string, const S extends ComponentSchema>(name: N, schema: S): ComponentRef<N, S>;\n\n";
+    out << "  export function defineComponent<const N extends string, const S extends ComponentSchema>(name: N, schema: S): ComponentRef<N, S>;\n";
+    out << "  export type AnyEventRef = EventRef<string, ComponentSchema>;\n";
+    emitEventsDts(out);
 
     emitLibraryDts(out);
     emitComponentDts(out);
+    emitInputDts(out, services.actions);
     emitContextDts(out);
     out << "  export type VertexAttributeFormat = \"f32\" | \"f16\" | \"u8norm\" | \"u16\" | \"u32\";\n";
     out << "  export interface VertexStreamDesc { stride: number; }\n";
@@ -210,14 +213,17 @@ std::string buildModuleDts(const content::Registry& registry,
   }
 )";
     emitPipelineDts(out);
+    emitRenderSettingsDts(out);
+    emitDebugDts(out);
     emitStepContextDts(out);
     out << "  export interface SystemDesc {\n";
     out << "    name: string; phase?: Phase;\n";
-    out << "    reads?: readonly (AnyComponentRef | string)[]; writes?: readonly (AnyComponentRef | string)[];\n";
+    out << "    reads?: readonly (AnyComponentRef | AnyEventRef | string)[]; writes?: readonly (AnyComponentRef | AnyEventRef | string)[];\n";
     out << "    after?: readonly string[]; before?: readonly string[];\n";
     out << "    run(ctx: StepContext): void;\n";
     out << "  }\n";
     out << "  export function defineSystem(desc: SystemDesc): void;\n\n";
+    emitTestingDts(out);
 
     out << "  export interface ContentNode { readonly key: string; readonly op: string; }\n";
     out << "  export interface AssetOptions { lifetime?: Lifetime; seed?: Seed64; member?: string[]; }\n";
@@ -282,6 +288,7 @@ std::string buildDescribeJson(const Host::Impl& impl) {
     };
     doc["modules"] = Json::array();
     doc["components"] = Json::array();
+    doc["events"] = Json::array();
     doc["systems"] = Json::array();
     doc["generators"] = Json::array();
     if (impl.active) {
@@ -293,9 +300,15 @@ std::string buildDescribeJson(const Host::Impl& impl) {
             }
             doc["components"].push_back({{"name", c.name}, {"module", c.module}, {"fields", std::move(fields)}});
         }
+        for (const auto& event : impl.active->events) {
+            Json fields = Json::array();
+            for (const auto& f : event.fields) fields.push_back({{"name", f.name}, {"kind", kindName(f.kind)}});
+            doc["events"].push_back({{"name", event.name}, {"module", event.module}, {"fields", std::move(fields)},
+                                     {"native", !impl.ownEvents.contains(event.name)}});
+        }
         for (const auto& s : impl.active->systems) {
             doc["systems"].push_back({
-                {"name", s.desc.name}, {"module", s.desc.module},
+                {"name", s.desc.name}, {"module", s.desc.module}, {"location", s.desc.location},
                 {"phase", world::phaseName(s.desc.phase)},
                 {"reads", s.desc.reads}, {"writes", s.desc.writes},
                 {"after", s.desc.after}, {"before", s.desc.before}

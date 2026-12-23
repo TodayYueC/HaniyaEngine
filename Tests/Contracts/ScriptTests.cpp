@@ -183,39 +183,69 @@ defineSystem({
     check(err != nullptr && err->code == ErrorCode::InvalidValue, "raw number rejected for entity");
 }
 
-void testHierarchyAndPendingExpiry() {
+void testSpawnIdsLast() {
     world::World w;
     world::Simulation sim(w);
+    // The id names the entity in the step that spawns it, in other systems of that step, in components,
+    // in later steps, and after unrelated entities came and went.
     const std::string code = R"(
-import { defineSystem, Transform } from "@haniya/engine";
-let savedPending = null;
+import { defineComponent, defineSystem, entity, Transform } from "@haniya/engine";
+const Link = defineComponent("game.Link", { target: entity() });
+let parent = null, child = null, old = null;
+const messageOf = (fn) => { try { fn(); return ""; } catch (e) { return String(e); } };
 defineSystem({
-  name: "game.hier",
-  reads: [Transform],
-  writes: [Transform],
+  name: "game.first",
+  reads: [Transform, Link], writes: [Transform, Link],
   run(ctx) {
     if (ctx.tick === 0n) {
-      const p = ctx.spawn();
-      const c = ctx.spawn();
-      savedPending = p;
-      ctx.setTransform(p, { position: [1, 2, 3] });
-      ctx.setParent(c, p);
-    } else if (ctx.tick === 1n) {
-      ctx.spawn(); // fresh spawn on tick 1 must NOT alias savedPending from tick 0!
-      ctx.destroy(savedPending);
+      old = ctx.spawn();
+      parent = ctx.spawn();
+      child = ctx.spawn();
+      ctx.setTransform(parent, { position: [1, 2, 3] });
+      ctx.setParent(child, parent);
+      ctx.add(child, Link, { target: parent });
+      ctx.metric("early", messageOf(() => ctx.get(parent, Transform)).includes("spawned in this step") ? 1 : 0);
+      ctx.metric("aliveAtOnce", ctx.alive(parent) ? 1 : 0);
+      return;
     }
+    if (ctx.tick === 1n) {
+      ctx.metric("x", ctx.get(parent, Transform).position[0]);
+      ctx.metric("linked", ctx.get(child, Link).target === parent ? 1 : 0);
+      ctx.metric("parent", ctx.parent(child) === parent ? 1 : 0);
+      let found = 0n;
+      ctx.query([Link], (q) => { found = q.entities[0]; });
+      ctx.metric("queried", found === child ? 1 : 0);
+      ctx.destroy(old);
+      for (let i = 0; i < 3; ++i) ctx.add(ctx.spawn(), Link, { target: child });
+      return;
+    }
+    ctx.metric("still", ctx.get(parent, Transform).position[2]);
+    ctx.metric("dead", ctx.alive(old) ? 0 : 1);
+    ctx.metric("told", messageOf(() => ctx.setTransform(old, {})).includes("was destroyed") ? 1 : 0);
+    if (ctx.tick === 3n) ctx.destroy(old);
   },
+});
+defineSystem({
+  name: "game.second", after: ["game.first"], reads: [Transform], writes: [Transform],
+  run(ctx) { if (ctx.tick === 0n) ctx.setTransform(child, { position: [0, 7, 0] }); },
 });
 )";
     auto host = ok(Host::load(sim, {{"main.js", code}}, "main.js"));
     check(!sim.start(), "start");
     ok(sim.step());
-    check(w.size() == 2, "2 entities created");
-    auto p = w.live(0), c = w.live(1);
+    check(w.size() == 3, "3 entities created");
+    auto p = w.live(1), c = w.live(2);
     check(p && c && w.parent(*c) == p, "parent-child set");
+    check(std::get<world::Affine>(w.worldTransform(*c)).origin.y == 9, "another system of the same step used the id");
+    ok(sim.step());
+    ok(sim.step());
+    for (const char* name : {"early", "aliveAtOnce", "x", "linked", "parent", "queried", "dead", "told"})
+        check(host->metrics().at(name) == 1, name);
+    check(host->metrics().at("still") == 3, "id kept over three steps");
     auto res = sim.step();
     auto* err = std::get_if<Error>(&res);
-    check(err != nullptr && err->code == ErrorCode::StaleHandle, "expired pending token rejected");
+    check(err != nullptr && err->code == ErrorCode::StaleHandle, "id of a destroyed entity rejected");
+    check(err->message.find("main.js:") != std::string::npos || err->path.find("main.js:") != std::string::npos, "with its place in the source");
 }
 
 void testImportsAndCircularImport() {
@@ -383,7 +413,7 @@ int main(int argc, char** argv) {
         testAllNineFieldKindsAndBatch();
         testTenThousandBatchAndHighGenHandle();
         testRawNumberEntityRejected();
-        testHierarchyAndPendingExpiry();
+        testSpawnIdsLast();
         testImportsAndCircularImport();
         testUnauthorizedWriteAndNaN();
         testSyntaxReloadAndBudgets();

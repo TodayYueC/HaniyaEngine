@@ -36,6 +36,15 @@ public:
                                const std::function<Status(const NativeBatch&)>& run);
 
     const ComponentDesc* component(std::string_view name) const;
+    // Services::tests. resumeTest runs a test up to its next yield and returns what it wants, as JSON: "ops" to apply
+    // now, "after" the first step, and "steps" to run, a "request" to answer, "done" or "failed". See Lib/Testing.js.
+    // Names the TypeScript instead of the transpiled module wherever `text` holds a place such as "dist/main.js:3:9".
+    std::string source(std::string text) const;
+    std::vector<TestInfo> tests() const;
+    [[nodiscard]] Result<std::string> resumeTest(std::size_t test, std::string_view answer = "null", bool fresh = false);
+    std::size_t scriptBytes() const noexcept;  // In use by the script heap.
+    std::vector<SystemDesc> systems() const;
+
     // Textures that committed steps asked shaders to draw, in order. The caller supplies the pixels.
     std::vector<TextureJob> drainTextureJobs();
     std::map<std::string, double> metrics() const;

@@ -61,7 +61,10 @@ void testManifestValidation(const fs::path& tmp) {
 
     // Missing entry
     writeFile(dir / "missing.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"X","entry":"dist/nope.js"})");
-    check(std::holds_alternative<base::Error>(runtime::loadProject(dir / "missing.haniya")), "rejects missing entry");
+    // The manifest alone is fine, so that tools can read it before the first build; the game does not open.
+    check(std::holds_alternative<runtime::ProjectManifest>(runtime::loadProject(dir / "missing.haniya")), "reads a project that is not built yet");
+    const auto unbuilt = runtime::Session::open(dir / "missing.haniya", 1);
+    check(std::holds_alternative<base::Error>(unbuilt) && std::get<base::Error>(unbuilt).code == base::ErrorCode::MissingInput, "rejects missing entry");
 
     // Valid manifest (with extensions array)
     writeFile(dir / "project.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"Ok","entry":"dist/main.js","tickHz":60,"extensions":["Extensions/demo"]})");
@@ -263,6 +266,64 @@ defineSystem({
     check(s->drainSoundControls().size() == 4, "sound controls are observable");
 }
 
+// Render settings are checked where the script sets them, and neither they nor pictures between steps
+// touch the simulation.
+void testRenderSettings(const fs::path& tmp) {
+    const auto dir = tmp / "settings";
+    writeFile(dir / "project.haniya", R"({"format":2,"id":"55555555555555555555555555555556","name":"Settings","entry":"dist/main.js"})");
+    writeFile(dir / "dist/main.js", R"(
+import { defineSystem, MeshInstance, Transform } from "@haniya/engine";
+let id = 0n;
+const refused = (ctx, settings, text) => {
+  try { ctx.setRenderSettings(settings); } catch (e) { if ((e.__haniyaPath + e.message).includes(text)) return 1; throw e; }
+  return 0;
+};
+defineSystem({
+  name: "s.step", reads: [Transform], writes: [Transform, MeshInstance],
+  run(ctx) {
+    if (ctx.tick === 0n) {
+      const mesh = ctx.createMesh({ positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2] });
+      id = ctx.spawn();
+      ctx.add(id, MeshInstance, { mesh, material: ctx.createMaterial({}) });
+      ctx.metric("refused",
+        refused(ctx, { antialias: { msaa: 3 } }, "this GPU has 1, 2, 4") + refused(ctx, { antialias: { msaa: 16 } }, "msaa") +
+        refused(ctx, { shadows: { cascades: 8, resolution: 4096 } }, "16384") + refused(ctx, { renderScale: 0 }, "renderScale") +
+        refused(ctx, { shadow: {} }, "unknown setting") + refused(ctx, { antialias: { taa: 1 } }, "boolean") +
+        refused(ctx, { ambient: [1, 2] }, "ambient") + refused(ctx, 4, "null for the defaults"));
+      ctx.setRenderSettings({ antialias: { msaa: 2, taa: true }, renderScale: 0.75, ambient: [0.1, 0.2, 0.3],
+                              shadows: { distance: 20, cascades: 2, resolution: 2048, bias: 0.001 }, interpolate: false });
+    }
+    if (ctx.tick === 2n) ctx.setRenderSettings(null);
+    ctx.metric("msaa", ctx.input.msaa.length);
+    ctx.setTransform(id, { position: [Number(ctx.tick) * 10, 0, 0] });
+    if (ctx.tick === 3n) ctx.skipInterpolation(id);
+  },
+});
+)");
+    std::vector<script::RenderSettings> seen;
+    runtime::HostCallbacks live;
+    live.device.sampleCounts = 1 | 2 | 4;
+    live.interpolation = true;
+    live.setRenderSettings = [&](const auto& s) -> world::Status { seen.push_back(s); return {}; };
+    auto s = ok(runtime::Session::open(dir, 5, std::move(live)));
+    auto in = s->input();
+    in.system.sampleCounts = {1, 2, 4};
+    s->setInput(in);
+    check(!s->recordStart(1), "record");
+    const auto x = [&](std::uint64_t n, float alpha) { return ok(s->extract(n, alpha))->items[0].world.origin.x; };
+    for (int i = 0; i < 3; ++i) ok(s->step());
+    check(s->host().metrics().at("refused") == 8 && s->host().metrics().at("msaa") == 3, "bad settings refused");
+    check(seen.size() == 2 && seen[0].msaa == 2 && seen[0].taa && !seen[0].fxaa && seen[0].renderScale == .75f && seen[0].ambient.y == .2f &&
+          seen[0].shadows.distance == 20 && seen[0].shadows.cascades == 2 && seen[0].shadows.resolution == 2048 && seen[0].shadows.bias == .001f &&
+          seen[0].shadows.normalBias == 1.5f && !seen[0].interpolate, "settings arrive");
+    check(seen[1].msaa == 1 && !seen[1].taa && seen[1].renderScale == 1 && seen[1].interpolate, "null restores the defaults");
+    check(x(1, .25f) == 12.5f && x(2, 1) == 20, "between steps");
+    ok(s->step());
+    check(x(3, .25f) == 30, "a skipped move is shown at once");
+    const auto report = ok(s->verifyReplay(ok(world::decode(world::encode(ok(s->recordFinish()))))));
+    check(report.matches() && !report.rebound() && report.compared == 4, "settings and pictures leave the replay alone");
+}
+
 void testCanvasScissorCpuPickAndIncremental() {
     render::Resources res;
     world::World w;
@@ -354,6 +415,7 @@ int main(int argc, char** argv) {
         testSessionAndReplayHeadless(tmp);
         testProjectLimits(tmp);
         testNewInputReplay(tmp);
+        testRenderSettings(tmp);
         testCanvasScissorCpuPickAndIncremental();
         fs::remove_all(tmp);
         std::cout << "RuntimeTests: all passed\n";

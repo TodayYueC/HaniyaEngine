@@ -6,6 +6,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <deque>
 #include <map>
@@ -53,6 +54,10 @@ std::optional<std::pair<SDL_WindowID, Event>> translate(const SDL_Event& e) {
                                                         static_cast<std::uint16_t>(e.key.scancode),
                                                         e.key.down, e.key.repeat}}};
     case SDL_EVENT_TEXT_INPUT: return std::pair{e.text.windowID, Event{TextEvent{e.text.text ? e.text.text : ""}}};
+    case SDL_EVENT_TEXT_EDITING:
+        return std::pair{e.edit.windowID, Event{CompositionEvent{e.edit.text ? e.edit.text : "", std::uint32_t(std::max(e.edit.start, 0)),
+                                                                 std::uint32_t(std::max(e.edit.length, 0))}}};
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED: return std::pair{e.window.windowID, Event{DisplaysEvent{}}};
     case SDL_EVENT_MOUSE_MOTION:
         return std::pair{e.motion.windowID, Event{MouseMoveEvent{e.motion.x, e.motion.y, e.motion.xrel, e.motion.yrel}}};
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -73,14 +78,74 @@ std::optional<std::pair<SDL_WindowID, Event>> translate(const SDL_Event& e) {
         return std::pair{e.tfinger.windowID, Event{TouchEvent{e.tfinger.fingerID, phase, e.tfinger.x * float(w), e.tfinger.y * float(h),
                                                               e.tfinger.dx * float(w), e.tfinger.dy * float(h), e.tfinger.pressure}}};
     }
-    default: return std::nullopt;
+    case SDL_EVENT_LOCALE_CHANGED: return std::pair{SDL_WindowID{0}, Event{LocaleEvent{}}};
+    default:
+        if (e.type >= SDL_EVENT_DISPLAY_FIRST && e.type <= SDL_EVENT_DISPLAY_LAST) return std::pair{SDL_WindowID{0}, Event{DisplaysEvent{}}};
+        return std::nullopt;
     }
+}
+
+std::vector<SDL_DisplayID> displayIds() {
+    int count = 0;
+    std::vector<SDL_DisplayID> out;
+    if (auto* list = SDL_GetDisplays(&count)) {
+        out.assign(list, list + count);
+        SDL_free(list);
+    }
+    const auto main = std::find(out.begin(), out.end(), SDL_GetPrimaryDisplay());
+    if (main != out.end()) std::rotate(out.begin(), main, main + 1);
+    return out;
 }
 }
 
-std::optional<Error> initialize() {
+std::string clipboard() {
+    auto* text = SDL_GetClipboardText();
+    std::string out = text ? text : "";
+    SDL_free(text);
+    return out;
+}
+std::optional<Error> setClipboard(const std::string& text) {
+    if (SDL_SetClipboardText(text.c_str())) return std::nullopt;
+    return failure("SDL_SetClipboardText");
+}
+
+std::string preferredLanguage() {
+    std::string out;
+    if (auto** list = SDL_GetPreferredLocales(nullptr)) {
+        if (list[0] && list[0]->language) {
+            out = list[0]->language;
+            if (list[0]->country) out += std::string("-") + list[0]->country;
+        }
+        SDL_free(list);
+    }
+    return out;
+}
+
+std::vector<Display> displays() {
+    std::vector<Display> out;
+    for (const auto id : displayIds()) {
+        SDL_Rect area{};
+        const auto* mode = SDL_GetCurrentDisplayMode(id);
+        if (!mode || !SDL_GetDisplayBounds(id, &area)) continue;  // Unplugged since it was listed.
+        const char* name = SDL_GetDisplayName(id);
+        out.push_back({name ? name : "", area.x, area.y, std::uint32_t(area.w), std::uint32_t(area.h), mode->refresh_rate,
+                       std::max(SDL_GetDisplayContentScale(id), 0.0f)});
+    }
+    return out;
+}
+
+Result<std::string> dataFolder(const std::string& organization, const std::string& application) {
+    auto* path = SDL_GetPrefPath(organization.c_str(), application.c_str());
+    if (!path) return failure("SDL_GetPrefPath");
+    std::string out = path;
+    SDL_free(path);
+    return out;
+}
+
+std::optional<Error> initialize(bool drawsComposition) {
     if (started)
         return std::nullopt;
+    if (drawsComposition) SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
     if (!SDL_InitSubSystem(subsystems))
         return failure("SDL_InitSubSystem");
     started = true;
@@ -214,9 +279,8 @@ std::vector<Event> Window::poll() {
         auto item = translate(e);
         if (!item)
             continue;
-        if (std::holds_alternative<QuitEvent>(item->second)) {
-            for (auto& [id, queue] : pending())
-                queue.events.push_back(QuitEvent{});
+        if (!item->first) {
+            for (auto& [id, queue] : pending()) queue.events.push_back(item->second);
             continue;
         }
         if (auto it = pending().find(item->first); it != pending().end())
@@ -268,6 +332,20 @@ std::optional<Error> Window::setTextInput(bool enabled) {
     if (enabled ? SDL_StartTextInput(impl_->window) : SDL_StopTextInput(impl_->window))
         return std::nullopt;
     return failure(enabled ? "SDL_StartTextInput" : "SDL_StopTextInput");
+}
+
+std::optional<Error> Window::setTextField(const TextField& f) {
+    const SDL_Rect area{int(std::lround(f.x)), int(std::lround(f.y)), int(std::lround(f.width)), int(std::lround(f.height))};
+    if (SDL_SetTextInputArea(impl_->window, &area, int(std::lround(f.cursor)))) return std::nullopt;
+    return failure("SDL_SetTextInputArea");
+}
+
+bool Window::textInput() const { return SDL_TextInputActive(impl_->window); }
+
+std::uint32_t Window::display() const {
+    const auto ids = displayIds();
+    const auto at = std::find(ids.begin(), ids.end(), SDL_GetDisplayForWindow(impl_->window));
+    return at == ids.end() ? 0 : std::uint32_t(at - ids.begin());
 }
 
 void Window::setTitle(const std::string& title) { SDL_SetWindowTitle(impl_->window, title.c_str()); }

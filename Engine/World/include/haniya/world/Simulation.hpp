@@ -5,6 +5,7 @@
 #include <haniya/world/World.hpp>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 
 namespace haniya::world {
@@ -42,6 +43,8 @@ public:
     virtual std::size_t flip() = 0;
     // Events waiting for readers now or next tick, for state digests.
     virtual std::size_t queued() const noexcept = 0;
+    // What the digest compares; channels that can hash their events do.
+    virtual std::uint64_t fingerprint() const { return queued(); }
 
 private:
     std::string name_;
@@ -49,7 +52,7 @@ private:
 };
 
 template<class E>
-class Channel final : public ChannelBase {
+class Channel : public ChannelBase {
 public:
     using ChannelBase::ChannelBase;
     void emit(E event) { (stream() ? current_ : next_).push_back(std::move(event)); }
@@ -67,8 +70,10 @@ public:
     }
     std::size_t queued() const noexcept override { return current_.size() + next_.size(); }
 
-private:
+protected:
     std::vector<E> current_, next_;
+
+private:
     bool read_{};
 };
 }
@@ -89,6 +94,14 @@ public:
         auto* base = type < channels_.size() ? channels_[type].get() : nullptr;
         return base ? static_cast<const detail::Channel<E>*>(base)->peek() : std::span<const E>{};
     }
+    // Channels of other makers. One for the C++ type E takes the place registerEvent<E> would give it; the others
+    // are found by name only. Those can also come and go between steps, for script reloads.
+    template<class E> [[nodiscard]] Status addChannel(std::unique_ptr<detail::Channel<E>> channel) {
+        return placeChannel(detail::componentType<E>(), std::move(channel));
+    }
+    [[nodiscard]] Status addChannel(std::unique_ptr<detail::ChannelBase> channel);
+    void removeChannel(std::string_view name);  // One found by name only.
+    detail::ChannelBase* channelNamed(std::string_view name) const;
     [[nodiscard]] Status addSystem(System system);
     [[nodiscard]] Status addSystems(std::vector<System> systems);
     // Validates names and access, orders every phase and reports the full cycle on failure.
@@ -119,9 +132,18 @@ public:
     // Streams drawn from so far, by name ("system" or "system/stream").
     const std::map<std::string, Random, std::less<>>& randoms() const noexcept { return randoms_; }
     // Events queued per channel, by name.
-    std::vector<std::pair<std::string, std::size_t>> queuedEvents() const;
+    struct Queued {
+        std::string name;
+        std::size_t count{};
+        std::uint64_t fingerprint{};
+    };
+    std::vector<Queued> queuedEvents() const;
     // Called after every system that returns successfully, before the step commits. Diagnostics
     // use it to digest the state between systems. One observer; an empty function removes it.
+    // Looks at the world between steps with read access to everything. Recording structural commands is an error.
+    [[nodiscard]] Status inspect(std::string name, const std::function<Status(StepContext&)>& look);
+    // How long each system ran, in milliseconds. Without an observer no clock is read.
+    void timeSystems(std::function<void(const System&, double)> observer) { systemTimer_ = std::move(observer); }
     void observeSystems(std::function<void(const System&)> observer) { systemObserver_ = std::move(observer); }
     bool started() const noexcept { return started_; }
     const std::optional<Error>& halted() const noexcept { return halted_; }
@@ -133,6 +155,7 @@ private:
     struct Entry {
         System system;
         std::set<std::string, std::less<>> reads, writes;
+        bool readsAll = false;
     };
     Result<std::vector<std::size_t>> schedule(const std::vector<Entry>& systems, const Known& known) const;
     Result<std::pair<std::vector<Entry>, std::vector<std::size_t>>> prepare(
@@ -142,8 +165,16 @@ private:
     Status commit(const std::vector<std::pair<const Entry*, Commands>>& buffers, StepReport& report);
     Status halt(Error error);
     bool isEvent(std::string_view name) const;
-    const detail::ChannelBase* channelNamed(std::string_view name) const;
-    template<class E> Status registerChannel(std::string name, bool stream);
+    template<class E> Status registerChannel(std::string name, bool stream) {
+        return placeChannel(detail::componentType<E>(), std::make_unique<detail::Channel<E>>(std::move(name), stream));
+    }
+    Status placeChannel(std::uint32_t type, std::unique_ptr<detail::ChannelBase> channel);
+    Status checkChannel(const detail::ChannelBase& channel) const;
+    template<class Fn> void eachChannel(Fn&& fn) const {
+        for (const auto* list : {&channels_, &named_})
+            for (const auto& channel : *list)
+                if (channel) fn(*channel);
+    }
 
     Random& stream(const std::string& system, std::string_view name);
     World& world_;
@@ -151,6 +182,7 @@ private:
     std::uint64_t seed_{};
     std::map<std::string, Random, std::less<>> randoms_;
     std::function<void(const System&)> systemObserver_;
+    std::function<void(const System&, double)> systemTimer_;
     Actions actions_;
     Tick tick_{};
     bool started_{};
@@ -159,7 +191,8 @@ private:
     std::optional<Error> halted_;
     std::vector<Entry> systems_;
     std::vector<std::size_t> order_;
-    std::vector<std::unique_ptr<detail::ChannelBase>> channels_;
+    std::vector<std::unique_ptr<detail::ChannelBase>> channels_;  // By the type index of their event.
+    std::vector<std::unique_ptr<detail::ChannelBase>> named_;
 };
 
 // What a system may touch during its run. Undeclared access returns access.undeclared, the
@@ -241,8 +274,9 @@ public:
     const World& view() const noexcept { return simulation_.world_; }
     // Whether this system declared access to a name.
     bool declared(std::string_view name, bool write) const {
-        return entry_.writes.contains(name) || (!write && entry_.reads.contains(name));
+        return entry_.writes.contains(name) || (!write && (entry_.readsAll || entry_.reads.contains(name)));
     }
+    bool lookingOnly() const { return entry_.readsAll; }  // Simulation::inspect
     // Hierarchy reads count as reading core.Transform.
     std::optional<EntityHandle> parent(EntityHandle handle) {
         if (access<const Transform>()) return {};
@@ -264,6 +298,15 @@ public:
         auto* channel = this->channel<E>(false);
         return channel ? channel->read() : std::span<const E>{};
     }
+    // The channel behind an event name, for callers that know events only at run time; null after a refused access.
+    detail::ChannelBase* channelNamed(std::string_view name, bool write) {
+        auto* channel = simulation_.channelNamed(name);
+        if (!channel) {
+            deny(name, write);
+            return nullptr;
+        }
+        return check(name, write) ? nullptr : channel;
+    }
     const std::optional<Error>& violation() const noexcept { return violation_; }
 
 private:
@@ -273,7 +316,7 @@ private:
 
     Status deny(std::string_view name, bool write);
     Status check(std::string_view name, bool write) {
-        if (entry_.writes.contains(name) || (!write && entry_.reads.contains(name))) return {};
+        if (declared(name, write)) return {};
         return deny(name, write);
     }
     template<class T> Status access() {
@@ -297,18 +340,4 @@ private:
     Commands& commands_;
     std::optional<Error> violation_;
 };
-
-template<class E>
-Status Simulation::registerChannel(std::string name, bool stream) {
-    if (started_) return Error{ErrorCode::Locked, "events", "register events before start"};
-    if (name.empty()) return Error{ErrorCode::InvalidValue, "events", "event name is empty"};
-    const auto type = detail::componentType<E>();
-    if (type < channels_.size() && channels_[type])
-        return Error{ErrorCode::DuplicateComponent, name, "event type already registered as " + channels_[type]->name()};
-    if (isEvent(name) || world_.hasComponentName(name))
-        return Error{ErrorCode::DuplicateComponent, name, "name already used by a component or event"};
-    if (channels_.size() <= type) channels_.resize(std::size_t(type) + 1);
-    channels_[type] = std::make_unique<detail::Channel<E>>(std::move(name), stream);
-    return {};
-}
 }

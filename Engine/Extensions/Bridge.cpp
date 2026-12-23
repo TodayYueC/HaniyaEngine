@@ -1,4 +1,5 @@
 #include "Staging.hpp"
+#include <haniya/script/Events.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -54,7 +55,7 @@ bool plainName(const char* text) { return text && *text && !std::strpbrk(text, "
 
 HaniyaHostApi Staging::api() {
     return {HANIYA_EXT_ABI_VERSION, sizeof(HaniyaHostApi), registerFunction, registerOperator, registerSystem, registerImporter,
-            registerGpuOperator, [](void*, int32_t, const char* text) { if (text) std::fprintf(stderr, "[ext] %s\n", text); }, this};
+            registerGpuOperator, registerEvent, [](void*, int32_t, const char* text) { if (text) std::fprintf(stderr, "[ext] %s\n", text); }, this};
 }
 
 int32_t registerFunction(void* host, const HaniyaTsFnDesc* desc, HaniyaExtError* err) {
@@ -201,6 +202,12 @@ int32_t registerSystem(void* host, const HaniyaSystemDesc* desc, HaniyaExtError*
             });
             return own != HANIYA_EXT_OK ? own : error ? refuse(eBuf, codeOf(error->code), error->path + ": " + error->message) : HANIYA_EXT_OK;
         };
+        cCtx.emit = [](void* c, const char* event, const HaniyaNamedValue* fields, uint32_t count, HaniyaExtError* eBuf) -> int32_t {
+            return emitEvent(*static_cast<SysEnv*>(c)->step, event, fields, count, eBuf);
+        };
+        cCtx.events = [](void* c, const char* event, HaniyaEventFn run, void* data, HaniyaExtError* eBuf) -> int32_t {
+            return readEvents(*static_cast<SysEnv*>(c)->step, event, run, data, eBuf);
+        };
         ErrorText text;
         const int32_t rc = runPtr(user, &cCtx, &text.raw);
         if (rc != HANIYA_EXT_OK) return text.as(rc, sysName);
@@ -286,8 +293,12 @@ Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::str
     info.path = std::string(relPath);
     info.digest = lib.digest;
     for (const auto& s : staging.systems) info.systems.push_back(s.name);
+    for (auto& event : staging.events) {
+        info.events.push_back(event.name);
+        if (auto err = script::declareEvent(simulation, event.name, std::move(event.fields))) { cleanupOnFail(); return err; }
+    }
 
-    // Only adding systems can still fail; registering checked everything else.
+    // Only events and systems can still fail; registering checked everything else.
     if (!staging.systems.empty())
         if (auto err = simulation.addSystems(std::move(staging.systems))) { cleanupOnFail(); return err; }
     for (auto& [name, op] : staging.operators) {

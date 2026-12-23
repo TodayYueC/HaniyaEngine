@@ -1,6 +1,8 @@
+#include "ActionMap.hpp"
 #include "InputCodec.hpp"
 #include <haniya/runtime/Session.hpp>
 #include <algorithm>
+#include <bit>
 #include <fstream>
 #include <sstream>
 
@@ -40,13 +42,28 @@ std::vector<script::AssetFormat> formatsOf(const assets::Importers& table) {
 
 }  // namespace
 
+Status checkSettings(const script::RenderSettings& s, const DeviceLimits& device) {
+    if (!std::has_single_bit(s.msaa) || !(device.sampleCounts & s.msaa)) {
+        std::string known;
+        for (std::uint32_t n = 1; n && n <= device.sampleCounts; n <<= 1)
+            if (device.sampleCounts & n) known += (known.empty() ? "" : ", ") + std::to_string(n);
+        return Error{ErrorCode::OutOfRange, "setRenderSettings.antialias.msaa",
+                     std::to_string(s.msaa) + " samples are not available; this GPU has " + known + " (see ctx.input.msaa)"};
+    }
+    if (const auto wide = std::uint64_t(s.shadows.cascades) * s.shadows.resolution; s.shadows.enabled && wide > device.textureSize)
+        return Error{ErrorCode::OutOfRange, "setRenderSettings.shadows",
+                     "cascades * resolution is " + std::to_string(wide) + ", above the " + std::to_string(device.textureSize) +
+                         " pixels a texture of this GPU holds"};
+    return {};
+}
+
 static_assert(int(script::SoundControl::Kind::Bus) == int(systems::SoundControl::Kind::Bus) &&
               int(script::SoundControl::Kind::Set) == int(systems::SoundControl::Kind::Set));
 
 Session::Session(ProjectManifest manifest) : manifest_(std::move(manifest)) {}
 Session::~Session() = default;
 
-Result<std::vector<script::Source>> Session::loadSources(const ProjectManifest& manifest) {
+Result<std::vector<script::Source>> Session::loadSources(const ProjectManifest& manifest, bool tests) {
     std::vector<script::Source> out;
     std::error_code ec;
     const fs::path modDir = manifest.root / manifest.modulesDir;
@@ -54,7 +71,7 @@ Result<std::vector<script::Source>> Session::loadSources(const ProjectManifest& 
         std::vector<fs::path> files;
         for (const auto& entry : fs::recursive_directory_iterator(modDir, ec)) {
             if (!entry.is_regular_file(ec)) continue;
-            if (entry.path().extension() != ".js") continue;
+            if (entry.path().extension() != ".js" || (!tests && entry.path().stem().extension() == ".test")) continue;
             if (!insideRoot(manifest.root, entry.path()))
                 return Error{ErrorCode::OutsideRoot, entry.path().string(), "module escapes project root"};
             files.push_back(entry.path());
@@ -64,7 +81,13 @@ Result<std::vector<script::Source>> Session::loadSources(const ProjectManifest& 
             auto text = readText(f);
             if (auto* err = std::get_if<Error>(&text)) return *err;
             const std::string rel = fs::relative(f, manifest.root, ec).generic_string();
-            out.push_back({rel, std::get<std::string>(std::move(text))});
+            script::Source source{rel, std::get<std::string>(std::move(text))};
+            if (auto map = fs::path(f) += ".map"; fs::is_regular_file(map, ec)) {
+                auto read = readText(map);
+                if (auto* err = std::get_if<Error>(&read)) return *err;
+                source.map = std::get<std::string>(std::move(read));
+            }
+            out.push_back(std::move(source));
         }
     }
     const bool hasEntry = std::any_of(out.begin(), out.end(), [&](const script::Source& s) { return s.path == manifest.entry; });
@@ -72,6 +95,8 @@ Result<std::vector<script::Source>> Session::loadSources(const ProjectManifest& 
         const fs::path entryPath = manifest.root / manifest.entry;
         if (!insideRoot(manifest.root, entryPath))
             return Error{ErrorCode::OutsideRoot, manifest.entry, "entry escapes project root"};
+        if (!fs::is_regular_file(entryPath, ec))
+            return Error{ErrorCode::MissingInput, manifest.entry, "entry JS module does not exist; build it with Tools/BuildTs.py"};
         auto text = readText(entryPath);
         if (auto* err = std::get_if<Error>(&text)) return *err;
         out.push_back({manifest.entry, std::get<std::string>(std::move(text))});
@@ -85,13 +110,15 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     if (auto* err = std::get_if<Error>(&mRes)) return *err;
     auto manifest = std::get<ProjectManifest>(std::move(mRes));
 
-    auto srcRes = loadSources(manifest);
+    auto srcRes = loadSources(manifest, callbacks.tests);
     if (auto* err = std::get_if<Error>(&srcRes)) return *err;
 
     auto session = std::unique_ptr<Session>(new Session(std::move(manifest)));
     session->extensions_ = std::make_unique<extensions::ExtensionManager>();
     session->callbacks_ = std::move(callbacks);
     session->budget_ = budget ? *budget : scriptBudget(session->manifest_.limits);
+    session->actionMap_ = std::make_unique<ActionMap>(session->manifest_.actions);
+    if (!session->callbacks_.savedBindings.empty()) session->restoreBindings();
     session->resources_.setLimits(resourceLimits(session->manifest_.limits, session->callbacks_.device));
     session->simulation_ = std::make_unique<world::Simulation>(session->world_, 1.0f / float(session->manifest_.tickHz));
 
@@ -113,6 +140,11 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.setRenderPipeline = session->callbacks_.setRenderPipeline;
     services.renderTextures = bool(session->callbacks_.renderTexture);
     Session* raw = session.get();
+    if (session->callbacks_.setRenderSettings) services.setRenderSettings = [raw](const script::RenderSettings& s) -> Status {
+        if (auto e = checkSettings(s, raw->callbacks_.device)) return e;
+        return raw->callbacks_.setRenderSettings(s);
+    };
+    services.skipInterpolation = [raw](world::EntityHandle entity) { raw->skipInterpolation(entity); };
     services.playSound = [raw](const script::SoundPlay& s) -> Status {
         raw->pendingSounds_.push_back({s.cue, {}, s.gain, s.pan, s.id, s.rate, s.loop, s.bus, s.priority, s.fadeIn, s.startAt});
         return {};
@@ -127,6 +159,15 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.rumble = [raw](const script::RumbleRequest& r) -> Status {
         return raw->callbacks_.rumble ? raw->callbacks_.rumble(r) : Status{};
     };
+    services.actions = raw->actionMap_->names();
+    services.actionBindings = [raw](std::string_view action) { return raw->actionMap_->bindings(action); };
+    services.rebind = [raw](const std::string& action, std::optional<ActionMap::Bindings> bindings) -> Status {
+        if (auto err = raw->actionMap_->rebind(action, std::move(bindings))) return err;
+        return raw->callbacks_.saveBindings ? raw->callbacks_.saveBindings(encodeBindings(raw->actionMap_->changed())) : Status{};
+    };
+    services.debugLines = session->callbacks_.debugLines;
+    services.partTime = session->callbacks_.partTime;
+    services.tests = session->callbacks_.tests;
     services.addSound = session->callbacks_.addSound;
     services.prepareFont = session->callbacks_.prepareFont;
     if (!session->callbacks_.readFile) session->callbacks_.readFile = [raw](std::string_view rel) { return raw->readFile(rel); };
@@ -170,6 +211,7 @@ Result<std::string> Session::dumpDts(const std::filesystem::path& projectPath) {
         auto reg = content::Registry::standard();
         auto table = importers::standard();
         script::Services svc;
+        svc.actions = ActionMap(manifest.actions).names();
         for (const auto& extRel : manifest.extensions) {
             if (auto err = extMgr.load(manifest.root, extRel, sim, reg, table, svc)) return *err;
         }
@@ -238,6 +280,16 @@ Status Session::loadSounds() {
     return {};
 }
 
+// What the player changed belongs to an earlier version of the game perhaps, so parts of it may not fit any more.
+void Session::restoreBindings() {
+    const auto warn = [&](const Error& e) {
+        if (callbacks_.warn) callbacks_.warn("saved controls: " + e.path + ": " + e.message + "; the project's own are used instead");
+    };
+    auto saved = parseBindings(callbacks_.savedBindings, "bindings");
+    if (const auto* err = std::get_if<Error>(&saved)) return warn(*err);
+    for (const auto& err : actionMap_->restore(std::get<ActionMap::Map>(std::move(saved)))) warn(err);
+}
+
 void Session::setInput(const script::InputState& input) { host_->setInput(input); }
 const script::InputState& Session::input() const noexcept { return host_->input(); }
 
@@ -261,19 +313,17 @@ Status Session::renderTextures() {
 }
 
 Result<world::StepReport> Session::step() {
-    if (recorder_) {
-        std::string encoded = encodeInputState(host_->input());
-        if (!lastRecordedInput_ || *lastRecordedInput_ != encoded) {
-            recorder_->change(world::Binding{"input", "state", encoded});
-            lastRecordedInput_ = std::move(encoded);
-        }
-    }
+    if (recorder_) recordInput();
+    for (auto& [action, value] : actionMap_->update(host_->input()))
+        if (auto err = simulation_->actions().queue(simulation_->tick(), std::move(action), value)) return *err;
     pendingSounds_.clear();
     pendingControls_.clear();
+    jumped_.clear();
     auto rep = simulation_->step();
     if (auto* err = std::get_if<Error>(&rep)) return *err;
     if (auto err = syncLabels()) return *err;
     if (auto err = renderTextures()) return *err;
+    if (callbacks_.interpolation) motion_.record(world_, jumped_);
     if (recorder_) recorder_->capture();
 
     auto streamReqs = simulation_->read<systems::AudioRequest>();
@@ -296,13 +346,14 @@ Result<world::StepReport> Session::step() {
     return rep;
 }
 
-Result<std::shared_ptr<const render::Frame>> Session::extract(std::uint64_t frameNumber) {
-    return extractor_.extract(world_, resources_, frameNumber, nullptr, simulation_->tick().value);
+Result<std::shared_ptr<const render::Frame>> Session::extract(std::uint64_t frameNumber, float alpha) {
+    return extractor_.extract(world_, resources_, frameNumber, nullptr, simulation_->tick().value,
+                              callbacks_.interpolation ? &motion_ : nullptr, alpha);
 }
 
 Status Session::reload(std::optional<std::vector<script::Source>> overrideSources) {
     if (overrideSources) return host_->reload(std::move(*overrideSources), manifest_.entry);
-    auto src = loadSources(manifest_);
+    auto src = loadSources(manifest_, callbacks_.tests);
     if (auto* err = std::get_if<Error>(&src)) return *err;
     return host_->reload(std::get<std::vector<script::Source>>(std::move(src)), manifest_.entry);
 }
@@ -314,48 +365,5 @@ std::vector<systems::AudioCue> Session::drainAudio() {
 }
 
 std::vector<systems::SoundControl> Session::drainSoundControls() { return std::exchange(drainedControls_, {}); }
-
-Status Session::recordStart(std::uint64_t every) {
-    if (simulation_->tick().value != 0)
-        return Error{ErrorCode::Locked, "record", "recording must start before the first tick"};
-    recorder_ = std::make_unique<world::Recorder>(*simulation_, every);
-    lastRecordedInput_.reset();
-    return {};
-}
-
-Result<world::Recording> Session::recordFinish() {
-    if (!recorder_) return Error{ErrorCode::InvalidValue, "record", "recording is not active"};
-    auto rec = recorder_->finish(host_->bindings());
-    recorder_.reset();
-    lastRecordedInput_.reset();
-    return rec;
-}
-
-Result<world::ReplayReport> Session::verifyReplay(const world::Recording& recording, HostCallbacks callbacks) const {
-    // What a script asks of the renderer or window never changes the simulation, so a replay
-    // accepts those requests even when nothing carries them out.
-    if (!callbacks.compileShader) callbacks.compileShader = [](const auto&) -> Status { return {}; };
-    if (!callbacks.setAtmosphere) callbacks.setAtmosphere = [](const auto&) -> Status { return {}; };
-    if (!callbacks.setRenderPipeline) callbacks.setRenderPipeline = [](const auto&) -> Status { return {}; };
-    if (!callbacks.renderTexture)
-        callbacks.renderTexture = [](const script::TextureJob& job, render::Resources&) -> Result<std::vector<std::uint8_t>> {
-            return std::vector<std::uint8_t>(std::size_t(job.data.width) * job.data.height * render::bytesPerTexel(job.data.format));
-        };
-    callbacks.device = callbacks_.device;
-    auto fresh = Session::open(manifest_.manifestPath, recording.seed, std::move(callbacks), budget_);
-    if (auto* err = std::get_if<Error>(&fresh)) return *err;
-    auto& s = *std::get<std::unique_ptr<Session>>(fresh);
-    auto applyChange = [&](const world::Change& c) -> Result<world::Binding> {
-        if (c.binding.kind == "input" && c.binding.name == "state") {
-            auto decoded = decodeInputState(c.binding.value);
-            if (auto* err = std::get_if<Error>(&decoded)) return *err;
-            s.setInput(std::get<script::InputState>(decoded));
-            return c.binding;
-        }
-        return Error{ErrorCode::Unsupported, "replay.change", "unsupported recorded change: " + c.binding.kind};
-    };
-    return world::replay(recording, s.simulation(), [&] { return s.host().bindings(); }, applyChange,
-                         [&] { return s.syncLabels(); });
-}
 
 }  // namespace haniya::runtime

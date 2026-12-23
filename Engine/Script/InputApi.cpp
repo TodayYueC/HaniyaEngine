@@ -1,4 +1,4 @@
-// ctx.input, ctx.setWindow and ctx.rumble.
+// ctx.input, and what scripts ask of the window, the system and gamepads.
 #include "Internal.hpp"
 #include <cmath>
 #include <iterator>
@@ -6,21 +6,14 @@
 namespace haniya::script {
 namespace {
 
-// Bit positions match platform::GamepadButton.
-constexpr const char* buttonNames[] = {
-    "south", "east", "west", "north", "back", "guide", "start", "leftStick", "rightStick", "leftShoulder", "rightShoulder",
-    "up", "down", "left", "right", "misc1", "rightPaddle1", "leftPaddle1", "rightPaddle2", "leftPaddle2", "touchpad",
-    "misc2", "misc3", "misc4", "misc5", "misc6"};
-constexpr const char* axisNames[] = {"leftX", "leftY", "rightX", "rightY", "leftTrigger", "rightTrigger"};
 constexpr const char* cursorNames[] = {"default", "pointer", "text", "crosshair", "move", "wait", "progress",
                                        "notAllowed", "resizeX", "resizeY", "resizeNwse", "resizeNesw", "hidden"};
 
-template<std::size_t N> int indexOf(const char* const (&names)[N], std::string_view name) {
-    for (std::size_t i = 0; i < N; ++i)
-        if (name == names[i]) return int(i);
-    return -1;
+int indexOf(std::span<const char* const> names, std::string_view name) {
+    const auto it = std::find(names.begin(), names.end(), name);
+    return it == names.end() ? -1 : int(it - names.begin());
 }
-template<std::size_t N> std::string listed(const char* const (&names)[N]) {
+std::string listed(std::span<const char* const> names) {
     std::string out;
     for (const char* n : names) (out += out.empty() ? "" : ", ") += n;
     return out;
@@ -29,8 +22,15 @@ template<std::size_t N> std::string listed(const char* const (&names)[N]) {
 JSValue jsInputKey(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     std::int32_t code = -1;
-    if (!inst || argc < 1 || JS_ToInt32(ctx, &code, argv[0]) != 0 || code < 0 || code >= static_cast<int>(InputState::keyCount))
-        return JS_FALSE;
+    if (argc > 0 && JS_IsString(argv[0])) {
+        const auto name = jsReadString(ctx, argv[0]);
+        const auto known = keyNamed(name);
+        if (!known) return throwError(ctx, Error{ErrorCode::InvalidValue, "input", "unknown key '" + name + "'; names are those of KeyboardEvent.code, such as KeyW, Digit1, ArrowUp or ShiftLeft"});
+        code = std::int32_t(*known);
+    } else if (argc < 1 || JS_ToInt32(ctx, &code, argv[0]) != 0) {
+        code = -1;
+    }
+    if (!inst || code < 0 || code >= static_cast<int>(InputState::keyCount)) return JS_FALSE;
     const auto& in = inst->host->input;
     const auto v = magic == 0 ? in.keysDown[code] : magic == 1 ? in.keysPressed[code] : in.keysReleased[code];
     return JS_NewBool(ctx, v != 0);
@@ -57,9 +57,9 @@ const GamepadState* padOf(JSContext* ctx, JSValueConst data) {
 JSValue jsPadButton(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
     const auto* pad = padOf(ctx, data[0]);
     const std::string name = argc > 0 ? jsReadString(ctx, argv[0]) : std::string{};
-    const int bit = indexOf(buttonNames, name);
+    const int bit = indexOf(gamepadButtonNames(), name);
     if (bit < 0)
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "gamepad", "unknown button '" + name + "'; use " + listed(buttonNames)});
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "gamepad", "unknown button '" + name + "'; use " + listed(gamepadButtonNames())});
     if (!pad) return JS_FALSE;
     const auto mask = magic == 0 ? pad->down : magic == 1 ? pad->pressed : pad->released;
     return JS_NewBool(ctx, (mask >> bit) & 1u);
@@ -68,9 +68,9 @@ JSValue jsPadButton(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, 
 JSValue jsPadAxis(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
     const auto* pad = padOf(ctx, data[0]);
     const std::string name = argc > 0 ? jsReadString(ctx, argv[0]) : std::string{};
-    const int axis = indexOf(axisNames, name);
+    const int axis = indexOf(gamepadAxisNames(), name);
     if (axis < 0)
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "gamepad", "unknown axis '" + name + "'; use " + listed(axisNames)});
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "gamepad", "unknown axis '" + name + "'; use " + listed(gamepadAxisNames())});
     return JS_NewFloat64(ctx, pad ? pad->axes[std::size_t(axis)] : 0.0f);
 }
 
@@ -83,12 +83,11 @@ JSValue jsPadStick(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, i
     if (argc > 1 && !JS_IsUndefined(argv[1]) && (!jsReadNumber(ctx, argv[1], dead) || dead < 0 || dead >= 1))
         return throwError(ctx, Error{ErrorCode::OutOfRange, "gamepad.stick", "dead zone must be at least 0 and below 1"});
     const std::size_t first = side == "left" ? 0 : 2;
-    double x = pad ? pad->axes[first] : 0, y = pad ? pad->axes[first + 1] : 0;
-    const double length = std::hypot(x, y);
-    const double scale = length <= dead ? 0 : std::min(1.0, (length - dead) / (1 - dead)) / length;
+    const double x = pad ? pad->axes[first] : 0, y = pad ? pad->axes[first + 1] : 0;
+    const auto rest = stickOf(x, y, dead);
     JSValue out = JS_NewArray(ctx);
-    JS_SetPropertyUint32(ctx, out, 0, JS_NewFloat64(ctx, x * scale));
-    JS_SetPropertyUint32(ctx, out, 1, JS_NewFloat64(ctx, y * scale));
+    JS_SetPropertyUint32(ctx, out, 0, JS_NewFloat64(ctx, rest[0]));
+    JS_SetPropertyUint32(ctx, out, 1, JS_NewFloat64(ctx, rest[1]));
     return out;
 }
 
@@ -163,6 +162,85 @@ JSValue jsSetWindow(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
     return e ? throwError(ctx, *e) : JS_UNDEFINED;
 }
 
+// ctx.setTextInput, ctx.quit and the clipboard use the window's channel too.
+Status ask(Instance* inst, const char* op, const WindowRequest& request) {
+    if (!inst || !inst->stepCtx) return Error{ErrorCode::Locked, op, "outside step"};
+    if (!inst->host->services.setWindow) return Error{ErrorCode::Unsupported, op, "window service is not enabled"};
+    return inst->host->services.setWindow(request);
+}
+
+JSValue jsSetTextInput(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    WindowRequest r;
+    auto& area = r.textInput.emplace();
+    Status e;
+    if (argc < 1 || !JS_IsNull(argv[0])) {
+        if (argc < 1 || !JS_IsObject(argv[0]))
+            return throwError(ctx, Error{ErrorCode::InvalidValue, "setTextInput", "expected { x, y, width, height } of the text field, or null to stop"});
+        area.emplace();
+        const std::pair<const char*, float*> fields[] = {{"x", &area->x}, {"y", &area->y}, {"width", &area->width}, {"height", &area->height}, {"cursor", &area->cursor}};
+        for (const auto& [name, value] : fields)
+            if (!e) e = jsOptFloat(ctx, argv[0], name, *value, std::string("setTextInput.") + name);
+        if (!e && (area->width < 0 || area->height < 0)) e = Error{ErrorCode::OutOfRange, "setTextInput", "width and height must not be negative"};
+    }
+    if (!e) e = ask(static_cast<Instance*>(JS_GetContextOpaque(ctx)), "setTextInput", r);
+    return e ? throwError(ctx, *e) : JS_UNDEFINED;
+}
+
+JSValue jsSetClipboard(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsString(argv[0])) return throwError(ctx, Error{ErrorCode::InvalidValue, "setClipboard", "expected text"});
+    WindowRequest r;
+    r.clipboard = jsReadString(ctx, argv[0]);
+    const auto e = ask(static_cast<Instance*>(JS_GetContextOpaque(ctx)), "setClipboard", r);
+    return e ? throwError(ctx, *e) : JS_UNDEFINED;
+}
+
+JSValue jsRequestClipboard(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    WindowRequest r;
+    r.requestClipboard = true;
+    const auto e = ask(static_cast<Instance*>(JS_GetContextOpaque(ctx)), "requestClipboard", r);
+    return e ? throwError(ctx, *e) : JS_UNDEFINED;
+}
+
+JSValue jsQuit(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    WindowRequest r;
+    r.quit = true;
+    const auto e = ask(static_cast<Instance*>(JS_GetContextOpaque(ctx)), "quit", r);
+    return e ? throwError(ctx, *e) : JS_UNDEFINED;
+}
+
+// The control the player just used, for "press a key" screens.
+std::string lastInput(const InputState& in, bool& negative) {
+    negative = false;
+    for (std::size_t i = 0; i < in.keysPressed.size(); ++i)
+        if (in.keysPressed[i]) return "key:" + keyName(std::uint32_t(i));
+    for (std::size_t i = 0; i < mouseButtonNames().size(); ++i)
+        if (in.mousePressed[i + 1]) return std::string("mouse:") + mouseButtonNames()[i];
+    for (const auto& pad : in.gamepads) {
+        for (std::size_t i = 0; i < gamepadButtonNames().size(); ++i)
+            if ((pad.pressed >> i) & 1u) return std::string("pad:") + gamepadButtonNames()[i];
+        for (std::size_t i = 0; i < pad.axes.size(); ++i) {
+            if (std::abs(pad.axes[i]) < 0.6f) continue;
+            negative = pad.axes[i] < 0;
+            return std::string("pad:") + gamepadAxisNames()[i];
+        }
+    }
+    return {};
+}
+
+JSValue displayList(JSContext* ctx, const SystemInfo& system) {
+    JSValue list = JS_NewArray(ctx);
+    std::uint32_t count = 0;
+    for (const auto& d : system.displays) {
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "name", JS_NewStringLen(ctx, d.name.data(), d.name.size()));
+        const std::pair<const char*, double> numbers[] = {{"x", d.x}, {"y", d.y}, {"width", d.width}, {"height", d.height}, {"refreshRate", d.refreshRate}, {"scale", d.scale}};
+        for (const auto& [name, value] : numbers) JS_SetPropertyStr(ctx, o, name, JS_NewFloat64(ctx, value));
+        JS_SetPropertyStr(ctx, o, "current", JS_NewBool(ctx, count == system.display));
+        JS_SetPropertyUint32(ctx, list, count++, o);
+    }
+    return list;
+}
+
 JSValue jsRumble(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "rumble", "outside step"});
@@ -190,8 +268,7 @@ JSValue jsRumble(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 }  // namespace
 
-void attachInput(JSContext* ctx, JSValue obj, Instance& inst) {
-    const auto& in = inst.host->input;
+JSValue makeInput(JSContext* ctx, const InputState& in) {
     JSValue o = JS_NewObject(ctx);
     const auto number = [&](const char* name, double v) { JS_SetPropertyStr(ctx, o, name, JS_NewFloat64(ctx, v)); };
     const auto boolean = [&](const char* name, bool v) { JS_SetPropertyStr(ctx, o, name, JS_NewBool(ctx, v)); };
@@ -212,7 +289,35 @@ void attachInput(JSContext* ctx, JSValue obj, Instance& inst) {
     number("wheelY", in.wheelY);
     boolean("mouseLocked", in.mouseLocked);
     boolean("fullscreen", in.fullscreen);
-    JS_SetPropertyStr(ctx, o, "text", JS_NewStringLen(ctx, in.text.data(), in.text.size()));
+    const auto text = [&](const char* name, const std::string* v) {
+        JS_SetPropertyStr(ctx, o, name, v ? JS_NewStringLen(ctx, v->data(), v->size()) : JS_NULL);
+    };
+    text("text", &in.text);
+    boolean("textInput", in.textInput);
+    JSValue composition = JS_NULL;
+    if (in.composition) {
+        composition = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, composition, "text", JS_NewStringLen(ctx, in.composition->text.data(), in.composition->text.size()));
+        JS_SetPropertyStr(ctx, composition, "cursor", JS_NewUint32(ctx, in.composition->cursor));
+        JS_SetPropertyStr(ctx, composition, "length", JS_NewUint32(ctx, in.composition->length));
+    }
+    JS_SetPropertyStr(ctx, o, "composition", composition);
+    text("clipboard", in.clipboard ? &*in.clipboard : nullptr);
+    text("language", &in.system.language);
+    JS_SetPropertyStr(ctx, o, "displays", displayList(ctx, in.system));
+    bool negative = false;
+    const auto last = lastInput(in, negative);
+    if (negative) {
+        JSValue half = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, half, "input", JS_NewStringLen(ctx, last.data(), last.size()));
+        JS_SetPropertyStr(ctx, half, "scale", JS_NewInt32(ctx, -1));
+        JS_SetPropertyStr(ctx, o, "lastInput", half);
+    } else {
+        text("lastInput", last.empty() ? nullptr : &last);
+    }
+    JSValue msaa = JS_NewArray(ctx);
+    for (std::size_t i = 0; i < in.system.sampleCounts.size(); ++i) JS_SetPropertyUint32(ctx, msaa, std::uint32_t(i), JS_NewUint32(ctx, in.system.sampleCounts[i]));
+    JS_SetPropertyStr(ctx, o, "msaa", msaa);
     JS_SetPropertyStr(ctx, o, "gamepads", gamepadList(ctx, in));
     JS_SetPropertyStr(ctx, o, "touches", touchList(ctx, in));
     method("keyDown", jsInputKey, 0);
@@ -221,8 +326,15 @@ void attachInput(JSContext* ctx, JSValue obj, Instance& inst) {
     method("mouseDown", jsInputMouse, 0);
     method("mousePressed", jsInputMouse, 1);
     method("mouseReleased", jsInputMouse, 2);
-    JS_SetPropertyStr(ctx, obj, "input", o);
+    return o;
+}
+
+void attachInput(JSContext* ctx, JSValue obj) {
     JS_SetPropertyStr(ctx, obj, "setWindow", JS_NewCFunction(ctx, jsSetWindow, "setWindow", 1));
+    JS_SetPropertyStr(ctx, obj, "setTextInput", JS_NewCFunction(ctx, jsSetTextInput, "setTextInput", 1));
+    JS_SetPropertyStr(ctx, obj, "setClipboard", JS_NewCFunction(ctx, jsSetClipboard, "setClipboard", 1));
+    JS_SetPropertyStr(ctx, obj, "requestClipboard", JS_NewCFunction(ctx, jsRequestClipboard, "requestClipboard", 0));
+    JS_SetPropertyStr(ctx, obj, "quit", JS_NewCFunction(ctx, jsQuit, "quit", 0));
     JS_SetPropertyStr(ctx, obj, "rumble", JS_NewCFunction(ctx, jsRumble, "rumble", 2));
 }
 

@@ -2,6 +2,7 @@
 // v2 TypeScript host public value types. Zero JS runtime, JSON, SDL, or Vulkan types appear here.
 #include <haniya/content/Graph.hpp>
 #include <haniya/render/Resources.hpp>
+#include <haniya/script/Input.hpp>
 #include <haniya/script/PipelineTypes.hpp>
 #include <haniya/world/Replay.hpp>
 #include <haniya/world/Simulation.hpp>
@@ -73,6 +74,7 @@ struct ComponentDesc {
 struct SystemDesc {
     std::string name;
     std::string module;
+    std::string location;  // Of the defineSystem call, "file:line:column".
     world::Phase phase = world::Phase::PreGame;
     std::vector<std::string> reads, writes, after, before;
 };
@@ -80,6 +82,7 @@ struct SystemDesc {
 struct Source {
     std::string path;  // Clean POSIX relative path, e.g. "main.js" or "sub/helper.js".
     std::string text;
+    std::string map{};  // Its source map, if there is one; errors then name the TypeScript.
 };
 
 // Runaway guards, all adjustable under "limits" in project.haniya.
@@ -91,80 +94,6 @@ struct Budget {
     std::uint32_t loadInterrupts = 2'000'000;   // limits.scriptLoadMegaOps: evaluating all modules.
     std::uint32_t interrupts = 200'000;         // limits.scriptStepMegaOps: one system run.
     std::size_t log = 1u << 20;                 // Captured console bytes.
-};
-
-// Axis order: left x, left y, right x, right y, left trigger, right trigger. Buttons are bits in
-// platform::GamepadButton order.
-struct GamepadState {
-    static constexpr std::size_t axisCount = 6;
-    bool connected = false;
-    std::string name;
-    std::array<float, axisCount> axes{};
-    std::uint32_t down{}, pressed{}, released{};
-    bool operator==(const GamepadState&) const = default;
-};
-
-struct TouchState {
-    enum class Phase : std::uint8_t { Began, Moved, Held, Ended };
-    std::uint64_t id{};
-    float x{}, y{}, dx{}, dy{}, pressure = 1;
-    Phase phase = Phase::Began;
-    bool lifted = false;  // Ended within the step it began; reported as Ended in the next one.
-    bool operator==(const TouchState&) const = default;
-};
-
-struct InputState {
-    static constexpr std::size_t keyCount = 512;
-    static constexpr std::size_t mouseButtonCount = 8;
-
-    std::array<std::uint8_t, keyCount> keysDown{};
-    std::array<std::uint8_t, keyCount> keysPressed{};
-    std::array<std::uint8_t, keyCount> keysReleased{};
-    std::array<std::uint8_t, mouseButtonCount> mouseDown{};
-    std::array<std::uint8_t, mouseButtonCount> mousePressed{};
-    std::array<std::uint8_t, mouseButtonCount> mouseReleased{};
-    float mouseX{}, mouseY{}, mouseDx{}, mouseDy{};
-    float wheelX{}, wheelY{};
-    std::uint32_t width{1280}, height{720};
-    std::uint32_t logicalWidth{1280}, logicalHeight{720};
-    float dpiScale{1.0f};
-    bool focused{true};
-    std::string text;
-    bool mouseLocked{false}, fullscreen{false};
-    std::vector<GamepadState> gamepads;  // By slot; an empty slot is not connected.
-    std::vector<TouchState> touches;
-
-    void beginStep() noexcept {
-        keysPressed.fill(0);
-        keysReleased.fill(0);
-        mousePressed.fill(0);
-        mouseReleased.fill(0);
-        mouseDx = mouseDy = wheelX = wheelY = 0;
-        text.clear();
-        for (auto& pad : gamepads) pad.pressed = pad.released = 0;
-        std::erase_if(touches, [](const TouchState& t) { return t.phase == TouchState::Phase::Ended; });
-        for (auto& t : touches) {
-            t.dx = t.dy = 0;
-            t.phase = t.lifted ? TouchState::Phase::Ended : TouchState::Phase::Held;
-        }
-    }
-
-    void clearOnFocusLost() noexcept {
-        keysDown.fill(0);
-        keysPressed.fill(0);
-        keysReleased.fill(0);
-        mouseDown.fill(0);
-        mousePressed.fill(0);
-        mouseReleased.fill(0);
-        mouseDx = mouseDy = wheelX = wheelY = 0;
-        text.clear();
-        for (auto& pad : gamepads) {
-            pad.axes.fill(0);
-            pad.down = pad.pressed = pad.released = 0;
-        }
-        touches.clear();
-        focused = false;
-    }
 };
 
 struct TextStyle {
@@ -217,20 +146,6 @@ struct SoundControl {
     std::optional<float> gain, pan, rate;
     std::optional<bool> loop, paused;
     float fade = 0;
-};
-
-// What a script asks of the window; unset values stay as they are.
-struct WindowRequest {
-    std::optional<bool> mouseLocked, fullscreen, vsync;
-    std::optional<std::string> cursor;  // platform::cursorNamed
-    std::optional<float> maxFps;
-    std::optional<std::string> title;
-    std::optional<std::uint32_t> width, height;
-};
-struct RumbleRequest {
-    std::uint32_t gamepad{};
-    float low{}, high{}, leftTrigger{}, rightTrigger{};
-    float seconds{};
 };
 
 enum class NativeDType : std::uint8_t { F32 = 0, F64 = 1, I32 = 2, U32 = 3, U8 = 4, U64 = 5 };
@@ -308,6 +223,13 @@ struct AssetFormat {
     std::vector<std::string> extensions;
 };
 
+struct DebugLine {
+    render::Vec3 from, to;
+    render::Color color{1, 1, 1, 1};
+    float seconds = 0;  // Beyond the step it is drawn in.
+};
+struct TestInfo { std::string name, location; };
+
 struct Services {
     render::Resources* resources = nullptr;
     std::function<Result<render::ModelData>(std::string_view path)> importModel;
@@ -324,10 +246,21 @@ struct Services {
     std::function<Result<std::function<void()>>(const std::string& key, const content::FontAsset&)> prepareFont;
     std::function<Status(const WindowRequest& request)> setWindow;
     std::function<Status(const RumbleRequest& request)> rumble;
+    // The project's action map. Without actions the names are only those that inputs were queued for.
+    std::vector<std::string> actions;
+    std::function<Result<std::vector<ActionBinding>>(std::string_view action)> actionBindings;
+    std::function<Status(const std::string& action, std::optional<std::vector<ActionBinding>> bindings)> rebind;
     std::function<Status(const ShaderCompileRequest& req)> compileShader;
     std::function<Status(const std::optional<AtmosphereDesc>& desc)> setAtmosphere;
     std::function<Status(const RenderPipelineDesc& desc)> setRenderPipeline;
+    std::function<Status(const RenderSettings& settings)> setRenderSettings;
+    // The entity, with all below it, jumps in this step instead of moving there evenly.
+    std::function<void(EntityHandle entity)> skipInterpolation;
     bool renderTextures = false;  // Whether someone carries out Host::drainTextureJobs().
+    // Development only: without them ctx.debug and ctx.measure cost nothing and tests are left out.
+    std::function<void(std::span<const DebugLine>)> debugLines;
+    std::function<void(std::string_view system, std::string_view part, double milliseconds)> partTime;
+    bool tests = false;  // Load *.test.js modules after the entry and keep what defineTest registers.
     std::vector<NativeFunction> nativeFunctions;
     std::vector<ShaderCompileRequest> gpuOperators;  // Slang programs of extensions, by name in gpu.
     std::vector<AssetFormat> assetFormats;  // What asset.* can read, for describe().

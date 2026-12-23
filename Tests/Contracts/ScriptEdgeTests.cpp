@@ -123,7 +123,7 @@ void testStrictBoundaryErrors() {
     check(e10.code == ErrorCode::Locked, "createMesh in Publish rejected");
 
     auto e11 = expectStepFail(R"(import { defineSystem } from "@haniya/engine"; defineSystem({ name: "g.s", run(ctx) { ctx.destroy(-9223372036854775808n); } });)", svc);
-    check(e11.code == ErrorCode::StaleHandle, "INT64_MIN token rejected without UB");
+    check(e11.code == ErrorCode::OutOfRange, "a negative number is no entity id");
 
     // i32 overflow rejected at defineComponent.
     {

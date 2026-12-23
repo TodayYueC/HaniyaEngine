@@ -73,6 +73,7 @@ Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
 
     if (auto e = parseSubObj(ctx, obj, "fog", "atmosphere.fog", [&](JSValueConst f) -> Status {
             if (auto r = jsOptBool(ctx, f, "enabled", a.fog.enabled, "atmosphere.fog.enabled")) return r;
+            if (auto r = jsOptString(ctx, f, "shader", a.fog.shader, "atmosphere.fog.shader")) return r;
             if (auto r = jsOptFloat(ctx, f, "density", a.fog.density, "atmosphere.fog.density")) return r;
             if (auto r = jsOptFloat(ctx, f, "start", a.fog.start, "atmosphere.fog.start")) return r;
             if (auto r = jsOptFloat(ctx, f, "end", a.fog.end, "atmosphere.fog.end")) return r;
@@ -88,6 +89,7 @@ Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
             std::string m;
             bool hasM = false;
             if (auto r = jsOptString(ctx, s, "mode", m, "atmosphere.sky.mode", &hasM)) return r;
+            if (auto r = jsOptString(ctx, s, "shader", a.sky.shader, "atmosphere.sky.shader")) return r;
             if (hasM && !parseSkyMode(m, a.sky.mode))
                 return Error{ErrorCode::InvalidValue, "atmosphere.sky.mode", "expected 'gradient', 'rayleighMie', or 'none'"};
             if (auto r = jsOptVec3(ctx, s, "zenith", a.sky.zenith, "atmosphere.sky.zenith")) return r;

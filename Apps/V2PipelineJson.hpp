@@ -3,6 +3,7 @@
 #include "V2Pipeline.hpp"
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <stdexcept>
@@ -26,6 +27,37 @@ inline render::Vec3 reqVec3(const nlohmann::json& j, const char* key, render::Ve
     if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
         throw std::invalid_argument(std::string(key) + " must be finite");
     return v;
+}
+
+// The same names as RenderSettings in TypeScript.
+inline script::RenderSettings jsonToSettings(const nlohmann::json& j) {
+    script::RenderSettings s;
+    const auto known = [](const nlohmann::json& o, std::initializer_list<std::string_view> names) {
+        for (const auto& [key, value] : o.items())
+            if (std::find(names.begin(), names.end(), key) == names.end()) throw std::invalid_argument("unknown setting '" + key + "'");
+    };
+    known(j, {"antialias", "renderScale", "shadows", "ambient", "interpolate"});
+    s.renderScale = reqFinite(j, "renderScale", s.renderScale);
+    s.ambient = reqVec3(j, "ambient", s.ambient);
+    s.interpolate = j.value("interpolate", s.interpolate);
+    if (j.contains("antialias")) {
+        const auto& a = j.at("antialias");
+        known(a, {"msaa", "taa", "fxaa"});
+        s.msaa = a.value("msaa", s.msaa);
+        s.taa = a.value("taa", s.taa);
+        s.fxaa = a.value("fxaa", s.fxaa);
+    }
+    if (j.contains("shadows")) {
+        const auto& v = j.at("shadows");
+        known(v, {"enabled", "distance", "cascades", "resolution", "bias", "normalBias"});
+        s.shadows.enabled = v.value("enabled", s.shadows.enabled);
+        s.shadows.distance = reqFinite(v, "distance", s.shadows.distance);
+        s.shadows.cascades = v.value("cascades", s.shadows.cascades);
+        s.shadows.resolution = v.value("resolution", s.shadows.resolution);
+        s.shadows.bias = reqFinite(v, "bias", s.shadows.bias);
+        s.shadows.normalBias = reqFinite(v, "normalBias", s.shadows.normalBias);
+    }
+    return s;
 }
 
 template<class Tag>
@@ -70,6 +102,7 @@ inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
     if (j.contains("fog")) {
         const auto& f = j.at("fog");
         if (f.contains("enabled")) a.fog.enabled = f.at("enabled").get<bool>();
+        a.fog.shader = f.value("shader", a.fog.shader);
         a.fog.density = reqFinite(f, "density", a.fog.density);
         a.fog.start = reqFinite(f, "start", a.fog.start);
         a.fog.end = reqFinite(f, "end", a.fog.end);
@@ -88,6 +121,7 @@ inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
             else if (m == "none") a.sky.mode = renderer::SkyMode::None;
             else throw std::invalid_argument("unknown sky.mode '" + m + "'");
         }
+        a.sky.shader = s.value("shader", a.sky.shader);
         a.sky.zenith = reqVec3(s, "zenith", a.sky.zenith);
         a.sky.horizon = reqVec3(s, "horizon", a.sky.horizon);
         a.sky.ground = reqVec3(s, "ground", a.sky.ground);

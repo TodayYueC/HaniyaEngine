@@ -1,5 +1,6 @@
 #include <haniya/world/Simulation.hpp>
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <cmath>
 
@@ -30,6 +31,8 @@ std::string_view phaseName(Phase phase) noexcept {
 }
 
 Status StepContext::deny(std::string_view name, bool write) {
+    if (write && entry_.readsAll)
+        return violation_ = Error{ErrorCode::Locked, entry_.system.name, "can look at the world but not change it: write of " + std::string(name)};
     Error error{ErrorCode::Undeclared, std::string(name),
                 std::string(write ? "write" : "read") + " of " + std::string(name) + " is not declared by system " +
                     entry_.system.name};
@@ -54,18 +57,45 @@ Random& Simulation::stream(const std::string& system, std::string_view name) {
     return it->second;
 }
 
-std::vector<std::pair<std::string, std::size_t>> Simulation::queuedEvents() const {
-    std::vector<std::pair<std::string, std::size_t>> out;
-    for (const auto& channel : channels_)
-        if (channel) out.emplace_back(channel->name(), channel->queued());
-    std::sort(out.begin(), out.end());
+std::vector<Simulation::Queued> Simulation::queuedEvents() const {
+    std::vector<Queued> out;
+    eachChannel([&](const detail::ChannelBase& c) { out.push_back({c.name(), c.queued(), c.fingerprint()}); });
+    std::sort(out.begin(), out.end(), [](const Queued& a, const Queued& b) { return a.name < b.name; });
     return out;
 }
 
-const detail::ChannelBase* Simulation::channelNamed(std::string_view name) const {
-    for (const auto& channel : channels_)
-        if (channel && channel->name() == name) return channel.get();
-    return nullptr;
+detail::ChannelBase* Simulation::channelNamed(std::string_view name) const {
+    detail::ChannelBase* found = nullptr;
+    eachChannel([&](detail::ChannelBase& c) { if (c.name() == name) found = &c; });
+    return found;
+}
+
+Status Simulation::checkChannel(const detail::ChannelBase& channel) const {
+    if (channel.name().empty()) return Error{ErrorCode::InvalidValue, "events", "event name is empty"};
+    if (isEvent(channel.name()) || world_.hasComponentName(channel.name()))
+        return Error{ErrorCode::DuplicateComponent, channel.name(), "name already used by a component or event"};
+    return {};
+}
+
+Status Simulation::placeChannel(std::uint32_t type, std::unique_ptr<detail::ChannelBase> channel) {
+    if (started_) return Error{ErrorCode::Locked, "events", "register events before start"};
+    if (type < channels_.size() && channels_[type])
+        return Error{ErrorCode::DuplicateComponent, channel->name(), "event type already registered as " + channels_[type]->name()};
+    if (auto error = checkChannel(*channel)) return error;
+    if (channels_.size() <= type) channels_.resize(std::size_t(type) + 1);
+    channels_[type] = std::move(channel);
+    return {};
+}
+
+Status Simulation::addChannel(std::unique_ptr<detail::ChannelBase> channel) {
+    if (stepping_) return Error{ErrorCode::Locked, channel->name(), "events cannot be added during a step"};
+    if (auto error = checkChannel(*channel)) return error;
+    named_.push_back(std::move(channel));
+    return {};
+}
+
+void Simulation::removeChannel(std::string_view name) {
+    std::erase_if(named_, [&](const auto& channel) { return channel->name() == name; });
 }
 
 bool Simulation::isEvent(std::string_view name) const { return channelNamed(name) != nullptr; }
@@ -298,6 +328,8 @@ Status Simulation::run(Entry& entry, Commands& commands, StepReport&) {
     {
         World::Freeze freeze(world_);
         StepContext context(*this, entry, commands);
+        using Clock = std::chrono::steady_clock;
+        const auto start = systemTimer_ ? Clock::now() : Clock::time_point{};
         try {
             result = entry.system.run(context);
         } catch (const std::exception& exception) {
@@ -305,6 +337,7 @@ Status Simulation::run(Entry& entry, Commands& commands, StepReport&) {
         } catch (...) {
             result = Error{ErrorCode::Unknown, "", "unknown exception"};
         }
+        if (systemTimer_) systemTimer_(entry.system, std::chrono::duration<double, std::milli>(Clock::now() - start).count());
         violation = context.violation();
     }
     if (!result && violation) result = violation;
@@ -320,6 +353,22 @@ Status Simulation::run(Entry& entry, Commands& commands, StepReport&) {
     return halt(std::move(error));
 }
 
+Status Simulation::inspect(std::string name, const std::function<Status(StepContext&)>& look) {
+    if (stepping_) return Error{ErrorCode::Locked, name, "only between steps"};
+    Entry entry;
+    entry.system.name = std::move(name);
+    entry.system.phase = Phase::Publish;
+    entry.readsAll = true;
+    std::uint32_t spawned = 0;
+    Commands commands(nextGroup.fetch_add(1, std::memory_order_relaxed), &spawned);
+    World::Freeze freeze(world_);
+    StepContext context(*this, entry, commands);
+    if (auto error = look(context)) return error;
+    if (context.violation()) return context.violation();
+    if (commands.size()) return Error{ErrorCode::Locked, entry.system.name, "can look at the world but not change it"};
+    return {};
+}
+
 Result<StepReport> Simulation::step() {
     if (halted_) return *halted_;
     if (!started_) return Error{ErrorCode::Locked, "simulation", "call start before step"};
@@ -332,9 +381,9 @@ Result<StepReport> Simulation::step() {
     StepReport report;
     report.tick = tick_;
     actions_.sample(tick_);
-    for (auto& channel : channels_)
-        if (channel)
-            if (auto expired = channel->flip()) report.expired.emplace_back(channel->name(), expired);
+    eachChannel([&](detail::ChannelBase& channel) {
+        if (const auto expired = channel.flip()) report.expired.emplace_back(channel.name(), expired);
+    });
 
     const auto group = nextGroup.fetch_add(1, std::memory_order_relaxed);
     std::uint32_t spawned = 0;
@@ -491,7 +540,16 @@ Status Simulation::commit(const std::vector<std::pair<const Entry*, Commands>>& 
     }
 
     // Validation succeeded, so every call below is expected to pass.
+    // Spawns come first, so the handles World::upcoming named while the systems ran are the ones made here.
     std::vector<EntityHandle> created(spawnCount);
+    for (auto& handle : created) {
+        auto made = world_.create();
+        if (auto* error = std::get_if<Error>(&made)) {
+            error->path = "commit." + error->path;
+            return halt(*error);
+        }
+        handle = std::get<EntityHandle>(made);
+    }
     auto handleOf = [&](const Target& target) {
         if (const auto* handle = std::get_if<EntityHandle>(&target)) return *handle;
         return created[std::get<Pending>(target).index];
@@ -500,12 +558,7 @@ Status Simulation::commit(const std::vector<std::pair<const Entry*, Commands>>& 
         for (const auto& command : commands.list()) {
             Status status;
             switch (command.kind) {
-            case Commands::Kind::Spawn: {
-                auto made = world_.create();
-                if (auto* error = std::get_if<Error>(&made)) status = *error;
-                else created[std::get<Pending>(command.target).index] = std::get<EntityHandle>(made);
-                break;
-            }
+            case Commands::Kind::Spawn: break;
             case Commands::Kind::Destroy: status = world_.destroy(handleOf(command.target)); break;
             case Commands::Kind::Add:
             case Commands::Kind::Remove: status = command.payload->apply(world_, handleOf(command.target)); break;

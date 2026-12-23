@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstring>
+#include <initializer_list>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -121,6 +122,13 @@ inline HaniyaValue makeU64(uint64_t v) noexcept {
     return out;
 }
 
+inline HaniyaValue makeString(std::string_view v) noexcept {
+    HaniyaValue out{};
+    out.kind = HANIYA_ARG_STRING;
+    out.as.str = {v.data(), v.size()};
+    return out;
+}
+
 // For out: a TypedArray in TS. `data` must stay valid until the function is called again.
 template<class T>
 inline HaniyaValue makeBuffer(std::span<const T> data) noexcept {
@@ -128,6 +136,28 @@ inline HaniyaValue makeBuffer(std::span<const T> data) noexcept {
     out.kind = HANIYA_ARG_BUFFER;
     out.as.buf = {data.data(), data.size(), static_cast<uint32_t>(dtypeOf<T>()), 0};
     return out;
+}
+
+// emit(ctx, "game.Hit", {{"points", makeF64(5)}, {"who", makeU64(entity)}}, err)
+inline int32_t emit(const HaniyaSystemCtx* ctx, const char* event, std::initializer_list<HaniyaNamedValue> fields, HaniyaExtError* err) {
+    return ctx->emit(ctx->ctx, event, fields.begin(), static_cast<uint32_t>(fields.size()), err);
+}
+// One received event: event["points"].as.f64
+struct Event {
+    std::span<const HaniyaNamedValue> fields;
+    HaniyaValue operator[](std::string_view name) const noexcept {
+        for (const auto& f : fields)
+            if (name == f.name) return f.value;
+        return {};
+    }
+};
+// Runs run(event) for each event of the previous step.
+template<class Run> requires std::invocable<Run&, const Event&>
+int32_t events(const HaniyaSystemCtx* ctx, const char* event, Run&& run, HaniyaExtError* err) {
+    return ctx->events(ctx->ctx, event,
+                       [](void* user, const HaniyaNamedValue* fields, uint32_t count, HaniyaExtError*) -> int32_t {
+                           return (*static_cast<std::remove_reference_t<Run>*>(user))(Event{{fields, count}});
+                       }, &run, err);
 }
 
 // Runs run(batch) for the entities that have all components; see HaniyaBatch.
@@ -170,6 +200,11 @@ public:
                              params.data(), static_cast<uint32_t>(params.size()),
                              options.data(), static_cast<uint32_t>(options.size()), fn, user};
         return api_->register_operator(api_->host_ctx, &d, err);
+    }
+
+    int32_t registerEvent(const char* name, std::span<const HaniyaEventField> fields, HaniyaExtError* err = nullptr) const noexcept {
+        HaniyaEventDesc d{sizeof(HaniyaEventDesc), name, fields.data(), static_cast<uint32_t>(fields.size())};
+        return api_->register_event(api_->host_ctx, &d, err);
     }
 
     // Fills in struct_size.

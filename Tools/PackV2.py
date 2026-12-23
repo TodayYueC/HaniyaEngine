@@ -202,6 +202,8 @@ def main() -> int:
     if not src_mod.is_dir() or not src_mod.resolve().is_relative_to(project_root.resolve()):
         raise SystemExit(f"FAIL: missing or escaping transpiled modulesDir: {src_mod}")
     for js in sorted(src_mod.rglob("*.js")):
+        if js.name.endswith(".test.js"):  # Only `haniya test` loads these.
+            continue
         rel = js.relative_to(project_root)
         dst = out_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)

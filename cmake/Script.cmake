@@ -37,7 +37,7 @@ endif()
 # The JavaScript half of @haniya/engine becomes byte arrays, so players need no extra files.
 set(script_library "")
 set(script_library_list "")
-foreach(name Vector Spatial Random Canvas Geometry Asset)
+foreach(name Vector Spatial Random Canvas Geometry Asset Testing)
   set(source "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/Lib/${name}.js")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
   file(READ "${source}" bytes HEX)
@@ -62,6 +62,7 @@ add_library(haniya_script STATIC
   Engine/Script/Limits.cpp
   Engine/Script/CoreColumns.cpp
   Engine/Script/ComponentAccess.cpp
+  Engine/Script/Events.cpp
   Engine/Script/Release.cpp
   Engine/Script/Query.cpp
   Engine/Script/QueryCommit.cpp
@@ -70,12 +71,18 @@ add_library(haniya_script STATIC
   Engine/Script/Commands.cpp
   Engine/Script/HostCalls.cpp
   Engine/Script/InputApi.cpp
+  Engine/Script/InputNames.cpp
+  Engine/Script/ActionApi.cpp
+  Engine/Script/DevApi.cpp
+  Engine/Script/Testing.cpp
+  Engine/Script/SourceMap.cpp
   Engine/Script/SoundApi.cpp
   Engine/Script/ExtBindings.cpp
   Engine/Script/Resources.cpp
   Engine/Script/MaterialParse.cpp
   Engine/Script/ShaderParse.cpp
   Engine/Script/AtmosphereParse.cpp
+  Engine/Script/RenderSettings.cpp
   Engine/Script/PipelineParse.cpp
   Engine/Script/PipelineDts.cpp
   Engine/Script/ResourceMeshes.cpp
@@ -105,6 +112,12 @@ if(BUILD_TESTING)
   add_executable(ScriptTests Tests/Contracts/ScriptTests.cpp Tests/Contracts/ScriptEdgeTests.cpp Tests/Contracts/ScriptM2Tests.cpp Tests/Contracts/ScriptM2CTests.cpp)
   target_link_libraries(ScriptTests PRIVATE haniya_script nlohmann_json::nlohmann_json)
   add_test(NAME ScriptHost COMMAND ScriptTests)
+  add_executable(ScriptEventTests Tests/Contracts/ScriptEventTests.cpp)
+  target_link_libraries(ScriptEventTests PRIVATE haniya_script)
+  add_test(NAME ScriptEvents COMMAND ScriptEventTests)
+  add_executable(DevelopTests Tests/Contracts/DevelopTests.cpp)
+  target_link_libraries(DevelopTests PRIVATE haniya_script)
+  add_test(NAME Develop COMMAND DevelopTests)
   add_executable(ScriptLimitsTests Tests/Contracts/ScriptLimitsTests.cpp)
   target_link_libraries(ScriptLimitsTests PRIVATE haniya_script)
   add_test(NAME ScriptLimits COMMAND ScriptLimitsTests)

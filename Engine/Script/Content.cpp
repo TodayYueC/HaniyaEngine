@@ -77,7 +77,7 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
 
     content::Node node;
     node.op = opName;
-    node.location = callerLocation(ctx);
+    node.location = callerSource(ctx);
     node.internal = true;
 
     int argIdx = 0;

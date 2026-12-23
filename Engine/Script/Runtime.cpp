@@ -1,6 +1,7 @@
 #include "Internal.hpp"
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace haniya::script {
 namespace {
@@ -144,6 +145,8 @@ JSValue jsConsoleLog(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
 int initEngineModule(JSContext* ctx, JSModuleDef* mod) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     attachCoreModule(ctx, mod, *inst);
+    attachEventModule(ctx, mod);
+    attachInputModule(ctx, mod);
     attachContentModule(ctx, mod, *inst);
     attachExtModule(ctx, mod, *inst);
     return attachLibrary(ctx, mod, *inst);
@@ -157,6 +160,8 @@ Instance::~Instance() {
             if (!JS_IsUndefined(s.fn)) JS_FreeValue(ctx, s.fn);
             s.fn = JS_UNDEFINED;
         }
+        for (auto& t : tests) JS_FreeValue(ctx, t.fn);
+        for (auto* v : {&testDriver, &contextMethods, &inputObject}) JS_FreeValue(ctx, std::exchange(*v, JS_UNDEFINED));
         JS_FreeContext(ctx);
         ctx = nullptr;
     }
@@ -191,11 +196,31 @@ Status initRuntime(Instance& inst, const Budget& budget) {
     JSModuleDef* mod = JS_NewCModule(inst.ctx, "@haniya/engine", initEngineModule);
     if (!mod) return Error{ErrorCode::Script, "@haniya/engine", "failed to register @haniya/engine module"};
     registerCoreExports(inst.ctx, mod);
+    registerEventExports(inst.ctx, mod);
+    registerInputExports(inst.ctx, mod);
     registerContentExports(inst.ctx, mod, inst);
     registerExtExports(inst.ctx, mod);
     registerLibraryExports(inst.ctx, mod);
     return {};
 }
+
+namespace {
+// The first frame in the project's own code; the engine's library calls on its behalf.
+std::string placeIn(std::string_view stack) {
+    for (std::size_t at = 0; at < stack.size();) {
+        const auto end = std::min(stack.find('\n', at), stack.size());
+        const auto frame = stack.substr(at, end - at);
+        at = end + 1;
+        const auto open = frame.find('('), close = frame.find(')', open == std::string_view::npos ? 0 : open);
+        std::string_view place;
+        if (open != std::string_view::npos && close != std::string_view::npos) place = frame.substr(open + 1, close - open - 1);
+        else if (const auto word = frame.find("at "); word != std::string_view::npos) place = frame.substr(word + 3);
+        while (!place.empty() && (place.back() == '\r' || place.back() == ' ')) place.remove_suffix(1);
+        if (!place.empty() && place != "native" && !place.starts_with("@haniya/engine")) return std::string(place);
+    }
+    return {};
+}
+}  // namespace
 
 Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackPath) {
     JSValue ex = JS_GetException(ctx);
@@ -227,21 +252,9 @@ Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackP
     if (!loc.empty() && ln > 0) {
         path = loc + ":" + std::to_string(ln);
         if (cn > 0) path += ":" + std::to_string(cn);
-    } else if (path == fallbackPath) {
-        // The first frame in the project's own code; the engine's library calls on its behalf.
-        for (std::size_t at = 0; at < stackText.size();) {
-            const auto end = std::min(stackText.find('\n', at), stackText.size());
-            const std::string_view frame = std::string_view(stackText).substr(at, end - at);
-            at = end + 1;
-            const auto open = frame.find('('), close = frame.find(')', open == std::string_view::npos ? 0 : open);
-            std::string_view place;
-            if (open != std::string_view::npos && close != std::string_view::npos) place = frame.substr(open + 1, close - open - 1);
-            else if (const auto word = frame.find("at "); word != std::string_view::npos) place = frame.substr(word + 3);
-            while (!place.empty() && (place.back() == '\r' || place.back() == ' ')) place.remove_suffix(1);
-            if (place.empty() || place == "native" || place.starts_with("@haniya/engine")) continue;
-            path = std::string(place);
-            break;
-        }
+    } else if (const auto place = placeIn(stackText); !place.empty()) {
+        if (path == fallbackPath) path = place;
+        else text += " (at " + place + ")";  // The path already names the call and its argument.
     }
 
     ErrorCode code = ErrorCode::Script;
@@ -268,7 +281,7 @@ Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackP
         else if (customCode == "input.missing") code = ErrorCode::MissingInput;
         else if (customCode == "schedule.conflict") code = ErrorCode::Conflict;
     }
-    return Error{code, std::move(path), std::move(text)};
+    return Error{code, toSource(inst.maps, std::move(path)), toSource(inst.maps, std::move(text))};
 }
 
 std::string callerLocation(JSContext* ctx) {
@@ -302,6 +315,10 @@ std::string callerLocation(JSContext* ctx) {
     return result;
 }
 
+std::string callerSource(JSContext* ctx) {
+    return toSource(static_cast<Instance*>(JS_GetContextOpaque(ctx))->maps, callerLocation(ctx));
+}
+
 JSValue throwError(JSContext* ctx, const Error& err) {
     JSValue e = JS_NewError(ctx);
     JS_SetPropertyStr(ctx, e, "message", JS_NewStringLen(ctx, err.message.data(), err.message.size()));
@@ -311,21 +328,21 @@ JSValue throwError(JSContext* ctx, const Error& err) {
     return JS_Throw(ctx, e);
 }
 
-Status evalEntryModule(Instance& inst) {
-    auto it = inst.sourceMap.find(inst.entry);
+Status evalModule(Instance& inst, const std::string& entry) {
+    auto it = inst.sourceMap.find(entry);
     if (it == inst.sourceMap.end())
-        return Error{ErrorCode::MissingInput, inst.entry, "entry module not found"};
+        return Error{ErrorCode::MissingInput, entry, "entry module not found"};
     inst.resetInterrupt();
-    inst.currentModule = inst.entry;
-    JSValue func = JS_Eval(inst.ctx, it->second.data(), it->second.size(), inst.entry.c_str(),
+    inst.currentModule = entry;
+    JSValue func = JS_Eval(inst.ctx, it->second.data(), it->second.size(), entry.c_str(),
                            JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
-    if (JS_IsException(func)) return formatException(inst.ctx, inst, inst.entry);
+    if (JS_IsException(func)) return formatException(inst.ctx, inst, entry);
     if (JS_ResolveModule(inst.ctx, func) < 0) {
         JS_FreeValue(inst.ctx, func);
-        return formatException(inst.ctx, inst, inst.entry);
+        return formatException(inst.ctx, inst, entry);
     }
     JSValue res = JS_EvalFunction(inst.ctx, func);
-    if (JS_IsException(res)) return formatException(inst.ctx, inst, inst.entry);
+    if (JS_IsException(res)) return formatException(inst.ctx, inst, entry);
     if (JS_IsPromise(res)) {
         JSContext* pending{};
         while (JS_ExecutePendingJob(inst.rt, &pending) > 0) {}
@@ -334,11 +351,11 @@ Status evalEntryModule(Instance& inst) {
             JSValue reason = JS_PromiseResult(inst.ctx, res);
             JS_FreeValue(inst.ctx, res);
             JS_Throw(inst.ctx, reason);
-            return formatException(inst.ctx, inst, inst.entry);
+            return formatException(inst.ctx, inst, entry);
         }
         if (pState == JS_PROMISE_PENDING) {
             JS_FreeValue(inst.ctx, res);
-            return Error{ErrorCode::Unsupported, inst.entry, "top-level unresolved await is not supported in script modules"};
+            return Error{ErrorCode::Unsupported, entry, "top-level unresolved await is not supported in script modules"};
         }
     }
     JS_FreeValue(inst.ctx, res);

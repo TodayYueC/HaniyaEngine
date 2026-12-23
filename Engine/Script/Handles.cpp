@@ -191,10 +191,6 @@ JSValue packEntity(JSContext* ctx, EntityHandle h) {
     return JS_NewBigUint64(ctx, packed);
 }
 
-JSValue packPending(JSContext* ctx, std::int64_t tokenId) {
-    return JS_NewBigInt64(ctx, -tokenId);
-}
-
 Result<std::uint64_t> unpackSeed64(JSContext* ctx, JSValueConst val, std::string_view path) {
     if (!JS_IsBigInt(val))
         return Error{ErrorCode::InvalidValue, std::string(path), "expected 64-bit unsigned bigint, not number or other type"};
@@ -222,29 +218,23 @@ Result<EntityHandle> unpackEntity(JSContext* ctx, JSValueConst val, std::uint64_
 }
 
 Result<world::Target> unpackTarget(JSContext* ctx, JSValueConst val, Instance& inst, std::string_view path) {
-    if (!JS_IsBigInt(val))
-        return Error{ErrorCode::InvalidValue, std::string(path), "expected EntityId bigint, not number or other type"};
-    std::int64_t signedVal = 0;
-    if (JS_ToBigInt64(ctx, &signedVal, val) == 0 && signedVal < 0) {
-        if (signedVal == std::numeric_limits<std::int64_t>::min())
-            return Error{ErrorCode::StaleHandle, std::string(path), "invalid pending entity token"};
-        JSValue roundtrip = JS_NewBigInt64(ctx, signedVal);
-        const bool exact = JS_IsStrictEqual(ctx, val, roundtrip);
-        JS_FreeValue(ctx, roundtrip);
-        if (!exact)
-            return Error{ErrorCode::StaleHandle, std::string(path), "invalid pending entity token"};
-        const std::int64_t tokenId = -signedVal;
-        if (tokenId < inst.pendingBase ||
-            static_cast<std::size_t>(tokenId - inst.pendingBase) >= inst.pendingSpawns.size())
-            return Error{ErrorCode::StaleHandle, std::string(path), "pending entity token expired or out of step"};
-        return world::Target{inst.pendingSpawns[static_cast<std::size_t>(tokenId - inst.pendingBase)]};
-    }
-    auto handle = unpackEntity(ctx, val, inst.host->simulation->world().id(), path);
+    const auto& world = inst.host->simulation->world();
+    auto handle = unpackEntity(ctx, val, world.id(), path);
     if (auto* err = std::get_if<Error>(&handle)) return *err;
     const auto h = std::get<EntityHandle>(handle);
-    if (!h.valid())
-        return Error{ErrorCode::StaleHandle, std::string(path), "null entity handle"};
-    return world::Target{h};
+    if (world.alive(h)) return world::Target{h};
+    const auto packed = std::uint64_t(h.generation) << 32 | h.slot;
+    if (auto it = inst.spawned.find(packed); it != inst.spawned.end()) return world::Target{it->second};
+    return Error{ErrorCode::StaleHandle, std::string(path),
+                 h.valid() ? "entity " + std::to_string(packed) + " was destroyed" : "null entity handle"};
+}
+
+Result<EntityHandle> unpackLive(JSContext* ctx, JSValueConst val, Instance& inst, std::string_view path) {
+    auto target = unpackTarget(ctx, val, inst, path);
+    if (auto* err = std::get_if<Error>(&target)) return *err;
+    if (const auto* handle = std::get_if<EntityHandle>(&std::get<world::Target>(target))) return *handle;
+    return Error{ErrorCode::StaleHandle, std::string(path),
+                 "the entity was spawned in this step and exists from its end on; until then only commands such as add can name it"};
 }
 
 }  // namespace haniya::script

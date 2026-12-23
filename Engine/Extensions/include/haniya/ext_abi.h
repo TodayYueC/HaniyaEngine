@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define HANIYA_EXT_ABI_VERSION 2u
+#define HANIYA_EXT_ABI_VERSION 3u
 
 typedef enum HaniyaExtStatus {
     HANIYA_EXT_OK = 0,
@@ -306,6 +306,40 @@ typedef struct HaniyaBatch {
     void* ctx;
 } HaniyaBatch;
 
+/* 3a. Events: messages between systems, shared with TypeScript (defineEvent) and other extensions by name.
+   A system emits the events in its writes and receives those in its reads one step later. */
+typedef enum HaniyaFieldType {  /* As in TS; the value that carries it. */
+    HANIYA_FIELD_F32 = 0,       /* HANIYA_ARG_F64 */
+    HANIYA_FIELD_F64 = 1,       /* HANIYA_ARG_F64 */
+    HANIYA_FIELD_I32 = 2,       /* HANIYA_ARG_F64 */
+    HANIYA_FIELD_BOOL = 3,      /* HANIYA_ARG_BOOL */
+    HANIYA_FIELD_VEC2 = 4,      /* HANIYA_ARG_BUFFER of 2 to 4 F32 */
+    HANIYA_FIELD_VEC3 = 5,
+    HANIYA_FIELD_VEC4 = 6,
+    HANIYA_FIELD_ENTITY = 7,    /* HANIYA_ARG_U64 */
+    HANIYA_FIELD_STRING = 8     /* HANIYA_ARG_STRING */
+} HaniyaFieldType;
+
+typedef struct HaniyaEventField {
+    const char* name;
+    uint32_t type;              /* HaniyaFieldType */
+} HaniyaEventField;
+
+/* An event that exists already, from another extension, must have the same fields. */
+typedef struct HaniyaEventDesc {
+    uint32_t struct_size;
+    const char* name;
+    const HaniyaEventField* fields;
+    uint32_t field_count;
+} HaniyaEventDesc;
+
+typedef struct HaniyaNamedValue {
+    const char* name;
+    HaniyaValue value;
+} HaniyaNamedValue;
+
+typedef int32_t (*HaniyaEventFn)(void* user, const HaniyaNamedValue* fields, uint32_t count, HaniyaExtError* err);
+
 typedef int32_t (*HaniyaBatchFn)(void* user, const HaniyaBatch* batch, HaniyaExtError* err);
 
 typedef struct HaniyaSystemCtx {
@@ -322,6 +356,10 @@ typedef struct HaniyaSystemCtx {
     int32_t (*query)(
         void* ctx, const char* const* components, uint32_t component_count,
         HaniyaBatchFn run, void* user, HaniyaExtError* err);
+    /* Fields left out are 0, false or empty, or have the default that defineEvent gave them. */
+    int32_t (*emit)(void* ctx, const char* event, const HaniyaNamedValue* fields, uint32_t count, HaniyaExtError* err);
+    /* Calls run for each event of the previous step, in the order they were emitted, with all fields sorted by name. */
+    int32_t (*events)(void* ctx, const char* event, HaniyaEventFn run, void* user, HaniyaExtError* err);
     void* ctx;
 } HaniyaSystemCtx;
 
@@ -351,6 +389,7 @@ typedef struct HaniyaHostApi {
     int32_t (*register_system)(void* host, const HaniyaSystemDesc* desc, HaniyaExtError* err);
     int32_t (*register_importer)(void* host, const HaniyaImporterDesc* desc, HaniyaExtError* err);
     int32_t (*register_gpu_operator)(void* host, const HaniyaGpuOperatorDesc* desc, HaniyaExtError* err);
+    int32_t (*register_event)(void* host, const HaniyaEventDesc* desc, HaniyaExtError* err);
     void (*log)(void* host, int32_t level, const char* message);
     void* host_ctx;
 } HaniyaHostApi;

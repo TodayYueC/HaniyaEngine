@@ -45,11 +45,16 @@ void testSampleExtensionEndToEnd(const fs::path& tmp, const fs::path& sampleLib)
     // Escape backslashes for JS string literal.
     std::string markerJs = marker.generic_string();
     writeFile(dir / "dist/main.js",
-              "import { asset, defineComponent, defineSystem, defineAsset, gen, gpu, ext, f32 } from \"@haniya/engine\";\n"
+              "import { asset, defineComponent, defineSystem, defineEvent, defineAsset, gen, gpu, ext, f32, f64, i32, bool, vec3, entity, str } from \"@haniya/engine\";\n"
               "const Val = defineComponent(\"demo.Val\", { x: f32(0) });\n"
               "const q = defineAsset(\"quad\", gen.ext_quad({ width: 4, height: 2 }));\n"
               "const stripes = defineAsset(\"stripes\", gen.ext_stripes({ direction: \"vertical\" }));\n"
               "const tri = asset.model(\"Assets/one.tri\", { scale: 2 });\n"
+              "const Pulse = defineEvent(\"demo.Pulse\", { strength: f64(), n: i32(), on: bool(), who: entity(), label: str(), at: vec3() });\n"
+              "const Echo = defineEvent(\"demo.Echo\", { strength: f64(), text: str(), who: entity() });\n"
+              "defineSystem({ name: \"demo.echo\", reads: [Pulse], writes: [Echo], run(ctx) {\n"
+              "  for (const p of ctx.events(Pulse)) { if (p.n === -4 && p.on && p.at[2] === 3) ctx.emit(Echo, { strength: p.strength, text: p.label }); }\n"
+              "} });\n"
               "let init = false;\n"
               "defineSystem({\n"
               "  name: \"demo.run\", phase: \"PreGame\", reads: [\"core.Transform\"], writes: [Val],\n"
@@ -117,6 +122,7 @@ void testSampleExtensionEndToEnd(const fs::path& tmp, const fs::path& sampleLib)
         check(std::abs(m.at("sum") - 22.0) < 1e-5, "ext.scaleAdd return sum == (2.5+4.5+6.5+8.5)=22");
         check(std::abs(m.at("arr3") - 8.5) < 1e-5, "ext.scaleAdd mutated Float32Array in place");
         check(std::abs(m.at("valX") - 11.0) < 1e-5, "ext.tick mutated demo.Val.x via query_column");
+        check(session->extensions().metrics().at("ext.echo") == 0.5, "an event went to TypeScript and its answer came back");
         check(session->extensions().metrics().at("ext.ticks") == 3.0, "ext.tick set_metric");
 
         auto rec = ok(session->recordFinish());
@@ -210,7 +216,7 @@ void testNegativeExtensionCases(const fs::path& tmp, const fs::path& badAbi, con
     extensions::ExtensionManager mgr;
 
     auto e1 = mgr.load(dir, pAbi, sim, reg, table, svc);
-    check(e1.has_value() && e1->code == base::ErrorCode::Unsupported && e1->message.find("ABI 101") != std::string::npos &&
+    check(e1.has_value() && e1->code == base::ErrorCode::Unsupported && e1->message.find("ABI 102") != std::string::npos &&
           e1->message.find("rebuild") != std::string::npos, "a newer ABI is refused by number before anything is called");
     auto old = mgr.load(dir, copyExt(oldAbi, "old_abi"), sim, reg, table, svc);
     check(old.has_value() && old->code == base::ErrorCode::Unsupported && old->message.find("rebuild") != std::string::npos,

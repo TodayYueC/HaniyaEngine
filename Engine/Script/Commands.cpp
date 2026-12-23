@@ -2,11 +2,11 @@
 #include <cmath>
 
 namespace haniya::script {
-world::Pending spawnEntity(Instance& inst, std::string member, std::string location) {
+Spawned spawnEntity(Instance& inst, std::string member, std::string location) {
     auto& commands = inst.stepCtx->commands();
     const auto token = commands.spawn();
-    inst.pendingSpawns.push_back(token);
-    ++inst.nextPendingToken;
+    const auto id = inst.host->simulation->world().upcoming(token.index);
+    inst.spawned.emplace(std::uint64_t(id.generation) << 32 | id.slot, token);
     if (inst.stepCtx->view().hasComponentName("core.Origin")) {
         world::Origin origin;
         origin.module = inst.activeModule;
@@ -16,7 +16,7 @@ world::Pending spawnEntity(Instance& inst, std::string member, std::string locat
         origin.member = std::move(member);
         commands.add<world::Origin>(token, std::move(origin));
     }
-    return token;
+    return {token, id};
 }
 
 namespace {
@@ -52,8 +52,7 @@ JSValue jsSpawn(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         }
         JS_FreeValue(ctx, m);
     }
-    (void)spawnEntity(*inst, std::move(member), callerLocation(ctx));
-    return packPending(ctx, inst->nextPendingToken - 1);
+    return packEntity(ctx, spawnEntity(*inst, std::move(member), callerLocation(ctx)).id);
 }
 
 JSValue jsDestroy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -161,7 +160,7 @@ JSValue jsParent(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "parent", "outside step"});
     if (argc < 1) return throwError(ctx, Error{ErrorCode::InvalidValue, "parent", "expected EntityId"});
-    auto h = unpackEntity(ctx, argv[0], inst->host->simulation->world().id(), "parent");
+    auto h = unpackLive(ctx, argv[0], *inst, "parent");
     if (auto* err = std::get_if<Error>(&h)) return throwError(ctx, *err);
     auto p = inst->stepCtx->parent(std::get<EntityHandle>(h));
     if (inst->stepCtx->violation()) return throwError(ctx, *inst->stepCtx->violation());
@@ -172,7 +171,7 @@ JSValue jsChildren(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "children", "outside step"});
     if (argc < 1) return throwError(ctx, Error{ErrorCode::InvalidValue, "children", "expected EntityId"});
-    auto h = unpackEntity(ctx, argv[0], inst->host->simulation->world().id(), "children");
+    auto h = unpackLive(ctx, argv[0], *inst, "children");
     if (auto* err = std::get_if<Error>(&h)) return throwError(ctx, *err);
     auto list = inst->stepCtx->children(std::get<EntityHandle>(h));
     if (inst->stepCtx->violation()) return throwError(ctx, *inst->stepCtx->violation());
@@ -188,7 +187,8 @@ JSValue jsAlive(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return throwError(ctx, Error{ErrorCode::InvalidValue, "alive", "expected EntityId"});
     auto h = unpackEntity(ctx, argv[0], inst->host->simulation->world().id(), "alive");
     if (auto* err = std::get_if<Error>(&h)) return throwError(ctx, *err);
-    return JS_NewBool(ctx, inst->stepCtx->alive(std::get<EntityHandle>(h)));
+    const auto handle = std::get<EntityHandle>(h);
+    return JS_NewBool(ctx, inst->stepCtx->alive(handle) || inst->spawned.contains(std::uint64_t(handle.generation) << 32 | handle.slot));
 }
 
 JSValue jsRandom(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -202,21 +202,6 @@ JSValue jsRandom(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_NewFloat64(ctx, inst->stepCtx->random(stream).uniform());
 }
 
-JSValue jsAction(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "action", "outside step"});
-    if (argc < 1 || !JS_IsString(argv[0])) return throwError(ctx, Error{ErrorCode::InvalidValue, "action", "expected action name string"});
-    return JS_NewFloat64(ctx, inst->stepCtx->actions().value(jsReadString(ctx, argv[0])));
-}
-
-JSValue jsActionPressed(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "actionPressed", "outside step"});
-    if (argc < 1 || !JS_IsString(argv[0]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "actionPressed", "expected action name string"});
-    return JS_NewBool(ctx, inst->stepCtx->actions().pressed(jsReadString(ctx, argv[0])));
-}
-
 JSValue jsMetric(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || argc < 2 || !JS_IsString(argv[0])) return throwError(ctx, Error{ErrorCode::InvalidValue, "metric", "expected (name, number)"});
@@ -228,10 +213,8 @@ JSValue jsMetric(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 }  // namespace
 
-JSValue buildStepContext(JSContext* ctx, Instance& inst) {
+static JSValue contextMethods(JSContext* ctx, Instance& inst) {
     JSValue obj = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, obj, "tick", JS_NewBigUint64(ctx, inst.stepCtx->tick().value));
-    JS_SetPropertyStr(ctx, obj, "dt", JS_NewFloat64(ctx, inst.stepCtx->dt()));
     JS_SetPropertyStr(ctx, obj, "query", JS_NewCFunction(ctx, jsQuery, "query", 2));
     JS_SetPropertyStr(ctx, obj, "spawn", JS_NewCFunction(ctx, jsSpawn, "spawn", 1));
     JS_SetPropertyStr(ctx, obj, "destroy", JS_NewCFunction(ctx, jsDestroy, "destroy", 1));
@@ -243,15 +226,27 @@ JSValue buildStepContext(JSContext* ctx, Instance& inst) {
     JS_SetPropertyStr(ctx, obj, "children", JS_NewCFunction(ctx, jsChildren, "children", 1));
     JS_SetPropertyStr(ctx, obj, "alive", JS_NewCFunction(ctx, jsAlive, "alive", 1));
     JS_SetPropertyStr(ctx, obj, "random", JS_NewCFunction(ctx, jsRandom, "random", 1));
-    JS_SetPropertyStr(ctx, obj, "action", JS_NewCFunction(ctx, jsAction, "action", 1));
-    JS_SetPropertyStr(ctx, obj, "actionPressed", JS_NewCFunction(ctx, jsActionPressed, "actionPressed", 1));
     JS_SetPropertyStr(ctx, obj, "metric", JS_NewCFunction(ctx, jsMetric, "metric", 2));
 
-    attachInput(ctx, obj, inst);
+    attachInput(ctx, obj);
+    attachActions(ctx, obj);
     attachSound(ctx, obj);
     attachComponentAccess(ctx, obj);
+    attachEvents(ctx, obj);
     attachHostCalls(ctx, obj);
+    attachRenderSettings(ctx, obj);
     attachResourceMethods(ctx, obj, inst);
+    attachDevelopment(ctx, obj, inst);
+    return obj;
+}
+
+JSValue buildStepContext(JSContext* ctx, Instance& inst) {
+    if (JS_IsUndefined(inst.contextMethods)) inst.contextMethods = contextMethods(ctx, inst);
+    if (JS_IsUndefined(inst.inputObject)) inst.inputObject = makeInput(ctx, inst.host->input);
+    JSValue obj = JS_NewObjectProto(ctx, inst.contextMethods);
+    JS_SetPropertyStr(ctx, obj, "tick", JS_NewBigUint64(ctx, inst.stepCtx->tick().value));
+    JS_SetPropertyStr(ctx, obj, "dt", JS_NewFloat64(ctx, inst.stepCtx->dt()));
+    JS_SetPropertyStr(ctx, obj, "input", JS_DupValue(ctx, inst.inputObject));
     return obj;
 }
 

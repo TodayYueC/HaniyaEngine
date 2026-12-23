@@ -8,6 +8,7 @@ namespace haniya {
 
 struct V2InputPoll {
     bool quit = false;
+    bool system = false;  // Call syncSystem.
     bool resized = false;
 };
 
@@ -19,6 +20,15 @@ inline void syncWindowMetrics(script::InputState& state, const platform::Window&
     state.dpiScale = window.displayScale();
     state.mouseLocked = window.mouseLocked();
     state.fullscreen = window.fullscreen();
+    state.textInput = window.textInput();
+}
+
+// Asked again only when the system says that something changed.
+inline void syncSystem(script::InputState& state, const platform::Window& window) {
+    state.system.language = platform::preferredLanguage();
+    state.system.displays.clear();
+    for (auto& d : platform::displays()) state.system.displays.push_back({std::move(d.name), d.x, d.y, d.width, d.height, d.refreshRate, d.scale});
+    state.system.display = window.display();
 }
 
 inline void applyGamepad(script::InputState& state, const platform::GamepadEvent& e) {
@@ -106,6 +116,12 @@ inline V2InputPoll applyPlatformEvent(script::InputState& state, const platform:
         state.wheelY += w->y;
     } else if (const auto* t = std::get_if<platform::TextEvent>(&event)) {
         state.text += t->utf8;
+        state.composition.reset();
+    } else if (const auto* c = std::get_if<platform::CompositionEvent>(&event)) {
+        if (c->utf8.empty()) state.composition.reset();
+        else state.composition = script::Composition{c->utf8, c->cursor, c->length};
+    } else if (std::holds_alternative<platform::DisplaysEvent>(event) || std::holds_alternative<platform::LocaleEvent>(event)) {
+        out.system = true;
     } else if (const auto* gp = std::get_if<platform::GamepadEvent>(&event)) {
         applyGamepad(state, *gp);
     } else if (const auto* ga = std::get_if<platform::GamepadAxisEvent>(&event)) {

@@ -27,7 +27,7 @@ struct ExtensionInfo {
     std::string digest;
     std::vector<std::string> functions;
     std::vector<std::string> operators;
-    std::vector<std::string> systems;
+    std::vector<std::string> systems, events;
     std::vector<std::string> importers;
     std::vector<std::string> gpuOperators;
 };

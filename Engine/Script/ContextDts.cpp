@@ -51,9 +51,7 @@ void emitComponentDts(std::ostream& out) {
 }
 
 void emitContextDts(std::ostream& out) {
-    out << R"(  export type GamepadAxis = "leftX" | "leftY" | "rightX" | "rightY" | "leftTrigger" | "rightTrigger";
-  export type GamepadButton = "south" | "east" | "west" | "north" | "back" | "guide" | "start" | "leftStick" | "rightStick" | "leftShoulder" | "rightShoulder" | "up" | "down" | "left" | "right" | "misc1" | "rightPaddle1" | "leftPaddle1" | "rightPaddle2" | "leftPaddle2" | "touchpad" | "misc2" | "misc3" | "misc4" | "misc5" | "misc6";
-  /** A connected controller. index stays the same while it is connected and is reused after it leaves. */
+    out << R"(  /** A connected controller. index stays the same while it is connected and is reused after it leaves. */
   export interface Gamepad {
     readonly index: number; readonly name: string;
     /** Sticks -1..1 with +y pointing down, triggers 0..1, without a dead zone. */
@@ -70,11 +68,25 @@ void emitContextDts(std::ostream& out) {
     readonly dpiScale: number; readonly focused: boolean;
     readonly mouseX: number; readonly mouseY: number;
     readonly mouseDx: number; readonly mouseDy: number;
-    readonly wheelX: number; readonly wheelY: number; readonly text: string;
+    readonly wheelX: number; readonly wheelY: number;
+    /** What was typed in this step, while setTextInput is on. Keys keep reporting as well. */
+    readonly text: string; readonly textInput: boolean;
+    /** Text an input method is still composing; draw it at the text cursor. cursor and length count characters and mark the selected part. */
+    readonly composition: { readonly text: string; readonly cursor: number; readonly length: number } | null;
+    /** The answer to requestClipboard, for one step; null otherwise. */
+    readonly clipboard: string | null;
+    /** The key, button or axis that was just used, in the form rebind takes, for "press a key" screens; null otherwise. */
+    readonly lastInput: ActionBinding | null;
+    /** The language the user set in the system, such as "zh-CN" or "en-US"; empty when it is not known. */
+    readonly language: string;
+    /** Position and size in window units on the desktop; the first is the main display and current has the window. */
+    readonly displays: readonly { readonly name: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly refreshRate: number; readonly scale: number; readonly current: boolean }[];
     /** What the window is really doing, which can lag behind or differ from setWindow. */
     readonly mouseLocked: boolean; readonly fullscreen: boolean;
     readonly gamepads: readonly Gamepad[]; readonly touches: readonly TouchPoint[];
-    keyDown(scancode: number): boolean; keyPressed(scancode: number): boolean; keyReleased(scancode: number): boolean;
+    /** The sample counts RenderSettings.antialias.msaa accepts on this GPU, 1 (off) included. */
+    readonly msaa: readonly number[];
+    keyDown(key: KeyName | number): boolean; keyPressed(key: KeyName | number): boolean; keyReleased(key: KeyName | number): boolean;
     mouseDown(button: number): boolean; mousePressed(button: number): boolean; mouseReleased(button: number): boolean;
   }
   export type CursorStyle = "default" | "pointer" | "text" | "crosshair" | "move" | "wait" | "progress" | "notAllowed" | "resizeX" | "resizeY" | "resizeNwse" | "resizeNesw" | "hidden";
@@ -128,6 +140,8 @@ void emitStepContextDts(std::ostream& out) {
         one), over whatever set or a nested query stored meanwhile; unchanged values are left alone. One invalid
         value keeps all of it out. */
     query<const T extends readonly [QueryableRef, ...QueryableRef[]]>(components: T, fn: (batch: QueryBatch<T>) => void): void;
+    /** The id is final: keep it in variables or components and use it in later steps. The entity itself appears at
+        the end of this step; until then only commands (add, setTransform, setParent, setLabel, destroy...) can name it. */
     spawn(opts?: { member?: string | string[] }): EntityId;
     destroy(entity: EntityId): void;
     add(entity: EntityId, component: TransformRef, data?: TransformData): void;
@@ -136,8 +150,8 @@ void emitStepContextDts(std::ostream& out) {
     add(entity: EntityId, component: LightRef, data?: LightData): void;
     add(entity: EntityId, component: LensRef, data?: LensData): void;
     add<N extends string, S extends ComponentSchema>(entity: EntityId, component: ComponentRef<N, S>, data?: ComponentInit<S>): void;
-    /** Changes only the given fields, at once: get and later systems of this step see it. Needs a committed entity,
-        not one spawned in this step. For Transform see also setTransform. */
+    /** Changes only the given fields, at once: get and later systems of this step see it. Not for
+        an entity spawned in this step. For Transform see also setTransform. */
     set(entity: EntityId, component: TransformRef, data: TransformData): void;
     set(entity: EntityId, component: MeshInstanceRef, data: MeshInstancePatch): void;
     set(entity: EntityId, component: CanvasRef, data: CanvasData): void;
@@ -151,6 +165,10 @@ void emitStepContextDts(std::ostream& out) {
     get(entity: EntityId, component: LightRef): LightState | undefined;
     get(entity: EntityId, component: LensRef): LensState | undefined;
     get<N extends string, S extends ComponentSchema>(entity: EntityId, component: ComponentRef<N, S>): ComponentState<S> | undefined;
+    /** Sends an event; systems that read it get it in the next step. Fields left out have their defaults. */
+    emit<N extends string, S extends ComponentSchema>(event: EventRef<N, S>, data?: ComponentInit<S>): void;
+    /** What was emitted during the previous step, in the order it was emitted: systems run in the same order every time. */
+    events<N extends string, S extends ComponentSchema>(event: EventRef<N, S>): readonly ComponentState<S>[];
     has(entity: EntityId, component: AnyComponentRef): boolean;
     remove(entity: EntityId, component: AnyComponentRef): void;
     /** Replaces the whole transform at the end of the step (before Publish systems), over every set or query of this
@@ -160,9 +178,15 @@ void emitStepContextDts(std::ostream& out) {
     setParent(child: EntityId, parent: EntityId | null): void;
     parent(entity: EntityId): EntityId | null;
     children(entity: EntityId): EntityId[];
+    /** False once the entity was destroyed. Everything else done with its id then throws. */
     alive(entity: EntityId): boolean;
     random(stream?: string): number;
-    action(name: string): number; actionPressed(name: string): boolean;
+    /** The value of an action from "actions" in project.haniya, 0 at rest; pressed and released are true in the step it leaves or reaches 0. */
+    action(name: ActionName): number; actionPressed(name: ActionName): boolean; actionReleased(name: ActionName): boolean;
+    /** What drives an action now: the project's bindings, or those the player chose. */
+    actionBindings(name: ActionName): ActionBinding[];
+    /** Changes the controls of an action from the next step on and keeps them for the next start; null returns to the project's own. */
+    rebind(name: ActionName, bindings: readonly ActionBinding[] | null): void;
     metric(name: string, value: number): void;
     measureText(text: string, style?: TextStyle): TextMetrics;
     setLabel(entity: EntityId, desc: LabelDesc): void;
@@ -175,6 +199,14 @@ void emitStepContextDts(std::ostream& out) {
     /** Every sound plays through one bus and then through "master". A bus exists once it is named. */
     setBus(bus: string, opts: BusOptions): void;
     setWindow(opts: WindowOptions): void;
+    /** Turns text entry on for a field at this place (window units, like the mouse) or off with null. Input methods show their
+        candidates next to it: call it again when the field moves; cursor is the text cursor's distance from x. */
+    setTextInput(field: { x: number; y: number; width: number; height: number; cursor?: number } | null): void;
+    setClipboard(text: string): void;
+    /** The text arrives in ctx.input.clipboard in the next step. */
+    requestClipboard(): void;
+    /** Ends the game after this step. */
+    quit(): void;
     rumble(gamepad: number, opts: RumbleOptions): void;
     createMesh(desc: MeshDesc): MeshHandle;
     updateMesh(handle: MeshHandle, patch: MeshUpdateDesc): void;
@@ -199,6 +231,15 @@ void emitStepContextDts(std::ostream& out) {
     compileShader(desc: ShaderDesc): void;
     setAtmosphere(desc: AtmosphereDesc | null): void;
     setRenderPipeline(desc: RenderPipelineDesc | null): void;
+    /** Antialiasing, render scale, shadows and ambient light; null for the defaults. */
+    setRenderSettings(settings: RenderSettings | null): void;
+    /** Shows this step's movement of an entity and all below it at once instead of evenly between steps, for teleports.
+        For a camera it is a cut: nothing of the previous picture is reused. */
+    skipInterpolation(entity: EntityId): void;
+    /** Lines for looking at positions, sizes and paths while developing. */
+    readonly debug: DebugDraw;
+    /** Runs the function and returns what it returns. `haniya profile` lists the time under this name, inside its system. */
+    measure<T>(name: string, run: () => T): T;
     /** The first mesh, material or texture of an asset, by key or by what gen.*, asset.* or defineAsset returned; 0n when it has none. */
     mesh(asset: string | ContentNode): MeshHandle; material(asset: string | ContentNode): MaterialHandle; texture(asset: string | ContentNode): TextureHandle;
     /** Everything a model asset holds. */

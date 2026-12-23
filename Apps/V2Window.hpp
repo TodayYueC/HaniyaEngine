@@ -5,6 +5,7 @@
 #include <haniya/script/Types.hpp>
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
+#include <cstdio>
 
 namespace haniya {
 
@@ -24,8 +25,11 @@ private:
     std::uint64_t period_{}, next_{};
 };
 
+// What the main loop answers after the step.
+struct LoopRequests { bool quit = false, clipboard = false; };
+
 inline world::Status applyWindowRequest(const script::WindowRequest& request, platform::Window& window,
-                                        gpu::Swapchain& swapchain, FramePacer& pacer) {
+                                        gpu::Swapchain& swapchain, FramePacer& pacer, LoopRequests& loop) {
     if (request.title) window.setTitle(*request.title);
     if (request.fullscreen && *request.fullscreen != window.fullscreen())
         if (auto error = window.setFullscreen(*request.fullscreen)) return error;
@@ -36,6 +40,17 @@ inline world::Status applyWindowRequest(const script::WindowRequest& request, pl
         if (auto error = window.setCursor(*request.cursor)) return error;
     if (request.vsync) swapchain.setVsync(*request.vsync);
     if (request.maxFps) pacer.limit(*request.maxFps);
+    if (request.textInput) {
+        if (const auto& area = *request.textInput)
+            if (auto error = window.setTextField({area->x, area->y, area->width, area->height, area->cursor})) return error;
+        if (window.textInput() != request.textInput->has_value())
+            if (auto error = window.setTextInput(request.textInput->has_value())) return error;
+    }
+    // Another program can hold the clipboard; the game goes on without it.
+    if (request.clipboard)
+        if (auto error = platform::setClipboard(*request.clipboard)) std::fprintf(stderr, "clipboard: %s\n", error->message.c_str());
+    loop.clipboard |= request.requestClipboard;
+    loop.quit |= request.quit;
     return {};
 }
 

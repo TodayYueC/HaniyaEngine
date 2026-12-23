@@ -133,6 +133,11 @@ Result<EntityHandle> World::create() {
     return handleOf(slot);
 }
 
+EntityHandle World::upcoming(std::size_t index) const noexcept {
+    if (index >= free_.size()) return {id_, static_cast<std::uint32_t>(slots_.size() + (index - free_.size())), 1};
+    return handleOf(free_[free_.size() - 1 - index]);
+}
+
 Status World::destroy(EntityHandle handle) {
     if (auto error = check(handle)) return error;
     if (auto error = structural("destroy")) return error;

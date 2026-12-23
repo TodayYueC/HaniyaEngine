@@ -37,13 +37,6 @@ FieldValue defaultForKind(FieldKind kind) {
     return 0.0f;
 }
 
-JSValue makeCompRef(JSContext* ctx, const std::string& name) {
-    JSValue o = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, o, "__component", JS_NewStringLen(ctx, name.data(), name.size()));
-    JS_SetPropertyStr(ctx, o, "name", JS_NewStringLen(ctx, name.data(), name.size()));
-    return o;
-}
-
 JSValue jsDefineComponent(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->registering)
@@ -53,49 +46,14 @@ JSValue jsDefineComponent(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     const std::string name = jsReadString(ctx, argv[0]);
     if (name.empty() || name.starts_with("core."))
         return throwError(ctx, Error{ErrorCode::InvalidValue, name, "invalid component name"});
-    if (inst->componentByName.contains(name))
+    if (inst->componentByName.contains(name) ||
+        std::any_of(inst->events.begin(), inst->events.end(), [&](const ComponentDesc& e) { return e.name == name; }))
         return throwError(ctx, Error{ErrorCode::DuplicateComponent, name, "component already defined"});
 
-    ComponentDesc desc{name, inst->currentModule, {}};
-    JSPropertyEnum* props = nullptr;
-    std::uint32_t propCount = 0;
-    if (JS_GetOwnPropertyNames(ctx, &props, &propCount, argv[1], JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0)
-        return JS_EXCEPTION;
-    for (std::uint32_t i = 0; i < propCount; ++i) {
-        const char* kstr = JS_AtomToCString(ctx, props[i].atom);
-        std::string fname = kstr ? kstr : "";
-        if (kstr) JS_FreeCString(ctx, kstr);
-        JSValue fval = JS_GetProperty(ctx, argv[1], props[i].atom);
-        JSValue kprop = JS_GetPropertyStr(ctx, fval, "__kind");
-        JSValue dprop = JS_GetPropertyStr(ctx, fval, "__default");
-        std::int32_t ki = -1;
-        const bool okKind = JS_IsNumber(kprop) && JS_ToInt32(ctx, &ki, kprop) == 0 && ki >= 0 && ki <= static_cast<int>(FieldKind::String);
-        JS_FreeValue(ctx, kprop);
-        JS_FreeValue(ctx, fval);
-        if (!okKind) {
-            JS_FreeValue(ctx, dprop);
-            JS_FreePropertyEnum(ctx, props, propCount);
-            return throwError(ctx, Error{ErrorCode::InvalidValue, name + "." + fname, "expected field builder"});
-        }
-        const auto kind = static_cast<FieldKind>(ki);
-        FieldValue def = defaultForKind(kind);
-        if (!JS_IsUndefined(dprop)) {
-            auto parsed = jsToFieldValue(ctx, dprop, kind, inst->host->simulation->world().id(), name + "." + fname);
-            JS_FreeValue(ctx, dprop);
-            if (auto* err = std::get_if<Error>(&parsed)) {
-                JS_FreePropertyEnum(ctx, props, propCount);
-                return throwError(ctx, *err);
-            }
-            def = std::get<FieldValue>(std::move(parsed));
-        } else {
-            JS_FreeValue(ctx, dprop);
-        }
-        desc.fields.push_back({std::move(fname), kind, std::move(def)});
-    }
-    JS_FreePropertyEnum(ctx, props, propCount);
-    std::sort(desc.fields.begin(), desc.fields.end(), [](const FieldDesc& a, const FieldDesc& b) { return a.name < b.name; });
+    auto fields = parseFields(ctx, *inst, name, argv[1]);
+    if (auto* err = std::get_if<Error>(&fields)) return throwError(ctx, *err);
     inst->componentByName[name] = inst->components.size();
-    inst->components.push_back(std::move(desc));
+    inst->components.push_back({name, inst->currentModule, std::get<0>(std::move(fields))});
     return makeCompRef(ctx, name);
 }
 
@@ -152,6 +110,7 @@ JSValue jsDefineSystem(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     SystemEntry entry;
     entry.desc.name = name;
     entry.desc.module = inst->currentModule;
+    entry.desc.location = callerSource(ctx);
     entry.desc.phase = phase;
     if (!readNameList(ctx, argv[0], "reads", entry.desc.reads) ||
         !readNameList(ctx, argv[0], "writes", entry.desc.writes) ||
@@ -166,6 +125,39 @@ JSValue jsDefineSystem(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
 }
 
 }  // namespace
+
+JSValue makeCompRef(JSContext* ctx, const std::string& name) {
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "__component", JS_NewStringLen(ctx, name.data(), name.size()));
+    JS_SetPropertyStr(ctx, o, "name", JS_NewStringLen(ctx, name.data(), name.size()));
+    return o;
+}
+
+Result<std::vector<FieldDesc>> parseFields(JSContext* ctx, Instance& inst, const std::string& owner, JSValueConst schema) {
+    std::vector<FieldDesc> out;
+    if (auto err = forEachJsOwnProp(ctx, schema, owner, [&](const std::string& name, JSValueConst builder) -> Status {
+            JSValue kprop = JS_GetPropertyStr(ctx, builder, "__kind");
+            std::int32_t ki = -1;
+            const bool okKind = JS_IsNumber(kprop) && JS_ToInt32(ctx, &ki, kprop) == 0 && ki >= 0 && ki <= static_cast<int>(FieldKind::String);
+            JS_FreeValue(ctx, kprop);
+            const auto path = owner + "." + name;
+            if (!okKind) return Error{ErrorCode::InvalidValue, path, "expected field builder"};
+            const auto kind = static_cast<FieldKind>(ki);
+            FieldValue fallback = defaultForKind(kind);
+            JSValue dprop = JS_GetPropertyStr(ctx, builder, "__default");
+            if (!JS_IsUndefined(dprop)) {
+                auto parsed = jsToFieldValue(ctx, dprop, kind, inst.host->simulation->world().id(), path);
+                JS_FreeValue(ctx, dprop);
+                if (auto* e = std::get_if<Error>(&parsed)) return *e;
+                fallback = std::get<FieldValue>(std::move(parsed));
+            }
+            out.push_back({name, kind, std::move(fallback)});
+            return {};
+        }))
+        return *err;
+    std::sort(out.begin(), out.end(), [](const FieldDesc& a, const FieldDesc& b) { return a.name < b.name; });
+    return out;
+}
 
 Result<FieldValue> jsToFieldValue(JSContext* ctx, JSValueConst val, FieldKind kind, std::uint64_t worldId, std::string_view path) {
     switch (kind) {

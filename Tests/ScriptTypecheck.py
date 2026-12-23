@@ -154,6 +154,27 @@ def main():
         )
         assert library.returncode == 0, f"M2-D TS failed:\n{library.stdout}\n{library.stderr}"
 
+        # 1d. M2-H and M2-I: render settings, events, actions, text input, debug drawing and tests.
+        develop = run_case(
+            'import { defineSystem, defineComponent, defineEvent, defineTest, Transform, Key, f32, str, vec3, entity,\n'
+            '  type EntityId, type KeyName, type ActionBinding } from "@haniya/engine";\n'
+            'const Hero = defineComponent("game.Hero", { speed: f32(3) }); const Hit = defineEvent("game.Hit", { power: f32(1), at: vec3(), who: entity(), tag: str("") });\n'
+            'let hero: EntityId | undefined;\n'
+            'defineSystem({ name: "g.all", reads: [Hit, Hero, Transform], writes: [Hit, Transform], run(ctx) {\n'
+            '  hero ??= ctx.spawn(); ctx.emit(Hit, { power: 2, who: hero }); for (const hit of ctx.events(Hit)) { const p: number = hit.power + hit.at[1]; ctx.metric(hit.tag, p); }\n'
+            '  ctx.setRenderSettings({ antialias: { taa: true, msaa: 4 }, renderScale: 0.75 }); ctx.skipInterpolation(hero);\n'
+            '  const key: KeyName = "KeyW"; if (ctx.input.keyPressed(key) || ctx.input.keyDown(Key.Space) || ctx.actionPressed("jump")) ctx.metric("a", ctx.action("right"));\n'
+            '  const list: readonly ActionBinding[] = ctx.actionBindings("jump"); if (list.length === 0) ctx.rebind("jump", ["key:Space", "pad:south"]); ctx.rebind("jump", null);\n'
+            '  ctx.setTextInput({ x: 1, y: 2, width: 100, height: 20 }); ctx.setTextInput(null); ctx.setClipboard(ctx.input.composition?.text ?? ctx.input.language);\n'
+            '  ctx.debug.box([0, 0, 0], [1, 1, 1], { color: [1, 0, 0], seconds: 2 }); const n: number = ctx.measure("part", () => 3); if (n > 3) ctx.quit();\n'
+            '} });\n'
+            'defineTest("walks", function* (t) {\n'
+            '  yield 2; const e = t.find("hero"); t.hold("key:KeyD"); yield; t.check(e, Hero, { speed: 3 }, 0.1); t.near(t.get(e, Transform)!.position, [1, 0, 0], 0.01);\n'
+            '  const picked = yield { op: "query", x: 1, y: 2 }; t.equal(picked, { hit: null }); yield* t.until((ctx) => ctx.tick > 9n, 20, "tick 10");\n'
+            '});\n'
+        )
+        assert develop.returncode == 0, f"M2-H/M2-I TS failed:\n{develop.stdout}\n{develop.stderr}"
+
         # 2. Negative cases: each must be caught by tsc with expected error code and line.
         negatives = [
             ("raw number as EntityId",
@@ -214,6 +235,18 @@ def main():
              'import { defineSystem } from "@haniya/engine";\n'
              'defineSystem({ name: "g.bad", run(ctx) {\n  ctx.setRenderPipeline({ passes: [{ name: "a", outputTexture: 42 }] });\n} });\n',
              "TS2322", "(3,"),
+            ("wrong type in an event",
+             'import { defineEvent, defineSystem, f32 } from "@haniya/engine";\nconst Hit = defineEvent("g.Hit", { power: f32(1) });\n'
+             'defineSystem({ name: "g.bad", writes: [Hit], run(ctx) { ctx.emit(Hit, { power: "much" }); } });\n',
+             "TS2322", "(3,"),
+            ("misspelt key",
+             'import { defineSystem } from "@haniya/engine";\n'
+             'defineSystem({ name: "g.bad", run(ctx) { ctx.input.keyDown("KeyWW"); } });\n',
+             "TS2345", "(2,"),
+            ("misspelt field in a test",
+             'import { defineComponent, defineTest, f32 } from "@haniya/engine";\nconst Hero = defineComponent("g.Hero", { x: f32(0) });\n'
+             'defineTest("t", function* (t) { yield; t.check(t.find("hero"), Hero, { y: 1 }); });\n',
+             "TS2353", "(3,"),
             ("invalid toneMap literal",
              'import { defineSystem } from "@haniya/engine";\n'
              'defineSystem({ name: "g.bad", run(ctx) {\n  ctx.setAtmosphere({ toneMap: "filmic" });\n} });\n',

@@ -1,4 +1,5 @@
 #pragma once
+#include "SourceMap.hpp"
 #include <haniya/render/Components.hpp>
 #include <haniya/script/Host.hpp>
 #include <quickjs.h>
@@ -86,6 +87,11 @@ struct ScriptMemory {
     std::size_t refused{};  // Size of the last allocation that did not fit.
 };
 
+struct TestEntry {
+    std::string name, location;
+    JSValue fn = JS_UNDEFINED;
+};
+
 struct Instance {
     Host::Impl* host{};
     ScriptMemory memory;  // Outlives rt.
@@ -93,6 +99,7 @@ struct Instance {
     JSContext* ctx{};
     std::vector<Source> sources;
     std::map<std::string, std::string> sourceMap;
+    SourceMaps maps;  // To TypeScript, for the modules that have one.
     std::string entry;
     std::string currentModule;
 
@@ -108,7 +115,12 @@ struct Instance {
     bool registering{true};
     std::vector<ComponentDesc> components;
     std::map<std::string, std::size_t> componentByName;
+    std::vector<ComponentDesc> events;
     std::vector<SystemEntry> systems;
+    std::vector<TestEntry> tests;
+    JSValue testDriver = JS_UNDEFINED;
+    // What all steps share: the methods of ctx, and ctx.input until the next setInput.
+    JSValue contextMethods = JS_UNDEFINED, inputObject = JS_UNDEFINED;
     std::vector<content::Node> contentNodes;
     std::unordered_map<std::string, std::size_t> contentKeys;  // Index into contentNodes.
     std::unique_ptr<content::Graph> contentGraph;
@@ -120,13 +132,14 @@ struct Instance {
     std::string activeSystem;
     std::string activeModule;
     std::size_t stepCommandBytes{};
-    std::int64_t nextPendingToken{1};
-    std::int64_t pendingBase{1};
-    std::vector<world::Pending> pendingSpawns;
+    // Entities spawned in the step of spawnTick, by packed id; until its commit commands name them by token.
+    std::unordered_map<std::uint64_t, world::Pending> spawned;
+    std::uint64_t spawnTick{};
     std::map<std::string, double> metrics;
     std::string log;
 
     ~Instance();
+    void enter(world::StepContext& step, world::Phase phase, const std::string& system, const std::string& module);
     void resetInterrupt() noexcept { interruptChecks = 0; interruptHit = false; }
     void appendLog(std::string_view line, std::size_t cap);
 };
@@ -139,6 +152,7 @@ struct Host::Impl {
     InputState input;
     std::unique_ptr<Instance> active;
     std::map<std::string, std::uint32_t> componentTypes;  // component name -> World type index
+    std::set<std::string> ownEvents;                       // Those only the modules define.
     std::optional<render::Resources::Transaction> stepTx;
     std::vector<world::Binding> assetBindings;
     std::size_t reloads{};
@@ -181,9 +195,11 @@ Status jsOptString(JSContext* ctx, JSValueConst obj, const char* key, std::strin
                    bool* present = nullptr);
 Status jsOptFloatArray(JSContext* ctx, JSValueConst obj, const char* key, float* dst, std::size_t count, std::string_view path);
 JSValue packEntity(JSContext* ctx, EntityHandle h);
-JSValue packPending(JSContext* ctx, std::int64_t tokenId);
 Result<EntityHandle> unpackEntity(JSContext* ctx, JSValueConst val, std::uint64_t worldId, std::string_view path);
+// An entity commands can name: alive, or spawned earlier in this step.
 Result<world::Target> unpackTarget(JSContext* ctx, JSValueConst val, Instance& inst, std::string_view path);
+// An entity that exists already, for everything that looks at it.
+Result<EntityHandle> unpackLive(JSContext* ctx, JSValueConst val, Instance& inst, std::string_view path);
 Result<std::uint64_t> unpackSeed64(JSContext* ctx, JSValueConst val, std::string_view path);
 template<class Tag>
 JSValue packHandle(JSContext* ctx, render::Handle<Tag> h) {
@@ -204,9 +220,10 @@ Result<render::Handle<Tag>> unpackHandle(JSContext* ctx, JSValueConst val, std::
 
 // Runtime.cpp
 Status initRuntime(Instance& inst, const Budget& budget);
-Status evalEntryModule(Instance& inst);
+Status evalModule(Instance& inst, const std::string& path);
 Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackPath);
-std::string callerLocation(JSContext* ctx);
+std::string callerLocation(JSContext* ctx);  // In the JavaScript, which is what worlds and replays store.
+std::string callerSource(JSContext* ctx);    // In the TypeScript where a source map is known.
 JSValue throwError(JSContext* ctx, const Error& err);
 
 // Limits.cpp
@@ -249,6 +266,9 @@ std::string operatorParamsDts(const content::Operator& op);
 
 // Register.cpp & CoreComponents.cpp & Commands.cpp & HostCalls.cpp
 void registerCoreExports(JSContext* ctx, JSModuleDef* mod);
+JSValue makeCompRef(JSContext* ctx, const std::string& name);  // What defineComponent and defineEvent return.
+// The schema of a component or event: field builders by name, sorted.
+Result<std::vector<FieldDesc>> parseFields(JSContext* ctx, Instance& inst, const std::string& owner, JSValueConst schema);
 void attachCoreModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v, const world::Transform& base = {});
 std::optional<Status> tryAddCoreComponent(JSContext* ctx, Instance& inst, world::Commands& cmds, world::Target tgt,
@@ -257,12 +277,34 @@ std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, Entity
                                           std::string_view name, JSValueConst data);
 bool tryRemoveCoreComponent(world::Commands& cmds, world::Target tgt, std::string_view name);
 Status parseTextStyle(JSContext* ctx, JSValueConst obj, TextStyle& style, std::string_view prefix);
-// Records where the entity comes from; its token id is nextPendingToken - 1.
-world::Pending spawnEntity(Instance& inst, std::string member, std::string location);
+// Records where the entity comes from. Its id is final: it names the entity in later steps too.
+struct Spawned {
+    world::Pending token;
+    EntityHandle id;
+};
+Spawned spawnEntity(Instance& inst, std::string member, std::string location);
 void attachHostCalls(JSContext* ctx, JSValue obj);
-void attachInput(JSContext* ctx, JSValue obj, Instance& inst);
+void attachInput(JSContext* ctx, JSValue obj);
+JSValue makeInput(JSContext* ctx, const InputState& input);
+void attachDevelopment(JSContext* ctx, JSValue obj, Instance& inst);
+void attachTestNatives(JSContext* ctx, JSValue native, Instance& inst);
+void emitDebugDts(std::ostream& out);
+void emitTestingDts(std::ostream& out);
+void attachActions(JSContext* ctx, JSValue obj);
+void registerInputExports(JSContext* ctx, JSModuleDef* mod);
+void attachInputModule(JSContext* ctx, JSModuleDef* mod);
+void emitInputDts(std::ostream& out, const std::vector<std::string>& actions);
 void attachSound(JSContext* ctx, JSValue obj);
 void attachComponentAccess(JSContext* ctx, JSValue obj);
+JSValue fieldsToJs(JSContext* ctx, const std::vector<FieldDesc>& fields, const std::vector<FieldValue>& values);
+// Overwrites the values of the fields that obj has; `what` names the owner in errors, as in "component has no such field".
+Status parseFieldValues(JSContext* ctx, JSValueConst obj, const std::vector<FieldDesc>& fields, std::vector<FieldValue>& values,
+                        std::uint64_t worldId, const std::string& name, std::string_view what);
+void registerEventExports(JSContext* ctx, JSModuleDef* mod);
+void attachEventModule(JSContext* ctx, JSModuleDef* mod);
+void attachEvents(JSContext* ctx, JSValue obj);
+void emitEventsDts(std::ostream& out);
+void attachRenderSettings(JSContext* ctx, JSValue obj);
 void attachReleaseMethods(JSContext* ctx, JSValue obj);
 JSValue buildStepContext(JSContext* ctx, Instance& inst);
 Result<FieldValue> jsToFieldValue(JSContext* ctx, JSValueConst val, FieldKind kind, std::uint64_t worldId, std::string_view path);
@@ -362,6 +404,7 @@ void emitComponentDts(std::ostream& out);
 void emitContextDts(std::ostream& out);
 void emitStepContextDts(std::ostream& out);
 void emitPipelineDts(std::ostream& out);
+void emitRenderSettingsDts(std::ostream& out);
 std::string buildBuiltinDts(const content::Registry& registry);
 std::string buildDtsFor(const content::Registry& registry, const Services& services);
 std::string buildHostDts(const Host::Impl& impl);

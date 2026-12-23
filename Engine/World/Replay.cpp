@@ -183,7 +183,7 @@ StateDigest digest(const Simulation& simulation) {
         hashValue(h, random);
         d.parts.push_back({"random:" + name, std::size_t(random.draws()), h.value(), true});
     }
-    for (const auto& [name, count] : simulation.queuedEvents()) d.parts.push_back({"event:" + name, count, count, true});
+    for (const auto& [name, count, hash] : simulation.queuedEvents()) d.parts.push_back({"event:" + name, count, hash, true});
     seal(d);
     return d;
 }
