@@ -151,6 +151,12 @@
     fromCamera: (camera, lens, x, y, aspect) => {
       const u = 2 * x - 1, v = 1 - 2 * y;
       const rotation = camera.rotation ?? [0, 0, 0, 1], position = camera.position ?? [0, 0, 0];
+      if (lens.projection) {
+        // The line through two depths, from the plane of the eye on.
+        const back = Mat4.invert(lens.projection), a = Mat4.transformPoint(back, [u, v, 0.25]), b = Mat4.transformPoint(back, [u, v, 0.5]);
+        const along = Vec3.scale(Vec3.sub(b, a), 1 / (a[2] - b[2]));
+        return Ray.of(Vec3.add(position, Quat.rotate(rotation, Vec3.addScaled(a, along, a[2]))), Quat.rotate(rotation, along));
+      }
       if (lens.orthographic) {
         const half = (lens.height ?? 10) / 2;
         return { origin: Vec3.add(position, Quat.rotate(rotation, [u * half * aspect, v * half, 0])), direction: Quat.rotate(rotation, [0, 0, -1]) };

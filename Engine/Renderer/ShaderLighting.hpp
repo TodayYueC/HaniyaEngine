@@ -25,7 +25,7 @@ float3 lightRadiance(LightData l, float3 position, out float3 direction) {
     float fade = saturate(1.0 - distance / max(l.color.w, 1e-4));
     fade *= fade;
     if (kind > 1.5)
-        fade *= smoothstep(l.spot.w, max(l.extra.x, l.spot.w + 1e-3), dot(-direction, normalize(l.spot.xyz)));
+        fade *= smoothstep(l.spot.w, max(l.inner, l.spot.w + 1e-3), dot(-direction, normalize(l.spot.xyz)));
     return l.color.rgb * fade;
 }
 
@@ -88,7 +88,7 @@ float _haniyaSchlick(float x) { return pow(1.0 - x, 5.0); }
 _HaniyaBrdf _haniyaBrdf(Surface s) {
     _HaniyaBrdf b;
     b.n = normalize(s.normal);
-    b.v = normalize(pc.eye.xyz - s.position);
+    b.v = _haniyaToEye(s.position);
     float metallic = saturate(s.metallic);
     b.alpha = max(s.roughness * s.roughness, 0.002);
     b.f0 = lerp(s.f0, s.albedo.rgb, metallic);
@@ -160,6 +160,8 @@ _HaniyaLights _haniyaLightsOf(Surface s, FrameHeader header) {
     lights.listAt = 0xffffffffu;
     if (pc.views != 0xffffffffu) {
         ViewData view = buffers[pc.views].Load<ViewData>(pc.view * 112);
+        if (view.lens.x == 0.0)
+            return lights;
         float2 rel = (s.pixel - view.viewport.xy) / view.viewport.zw;
         uint tx = min(uint(max(rel.x, 0.0) * float(clusterX)), clusterX - 1);
         uint ty = min(uint(max(rel.y, 0.0) * float(clusterY)), clusterY - 1);
@@ -178,9 +180,17 @@ uint _haniyaLightIndex(_HaniyaLights lights, uint k) {
     return k < lights.directional || lights.listAt == 0xffffffffu ? k : buffers[pc.clusters].Load(lights.listAt + 4 + (k - lights.directional) * 4);
 }
 
+// The kind of a light that does not reach the layers of a surface.
+static const uint _haniyaElsewhere = 0xffffffffu;
+
 LightSample _haniyaLight(FrameHeader header, uint index, Surface s, float3 normal) {
     LightData light = buffers[pc.frame].Load<LightData>(lightsOffset + index * 64);
-    LightSample l;
+    LightSample l = (LightSample)0;
+    if ((light.layers & s.layers) == 0u) {
+        l.direction = normal;
+        l.kind = _haniyaElsewhere;
+        return l;
+    }
     l.radiance = lightRadiance(light, s.position, l.direction);
     l.shadow = index == header.shadowLight ? shadowFactor(header, s.position, normal) : 1.0;
     l.kind = uint(light.vector.w + 0.5);
@@ -188,6 +198,7 @@ LightSample _haniyaLight(FrameHeader header, uint index, Surface s, float3 norma
 }
 
 // The lights that may reach a surface, for lighting it by hand: for (uint i = 0; i < lightCount(s); ++i) lightAt(s, i).
+// One that does not reach the layers of the surface has no radiance.
 uint lightCount(Surface s) { return _haniyaLightsOf(s, buffers[pc.frame].Load<FrameHeader>(0)).count; }
 LightSample lightAt(Surface s, uint i) {
     FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
@@ -200,6 +211,8 @@ float3 _haniyaDirect(Surface s, _HaniyaBrdf b, FrameHeader header, float3 sum) {
     for (uint k = 0; k < lights.count; ++k) {
         uint i = _haniyaLightIndex(lights, k);
         LightData light = buffers[pc.frame].Load<LightData>(lightsOffset + i * 64);
+        if ((light.layers & s.layers) == 0u)
+            continue;
         float3 l;
         float3 radiance = lightRadiance(light, s.position, l);
         float nl = dot(b.n, l);
@@ -259,6 +272,7 @@ Surface surfaceAt(float3 position, float3 normal, float3 albedo, float metallic,
     s.occlusion = 1.0;
     s.f0 = float3(0.04, 0.04, 0.04);
     s.f90 = 1.0;
+    s.layers = 0xffffffffu;
     if (pc.views != 0xffffffffu) {
         float4 viewport = buffers[pc.views].Load<ViewData>(pc.view * 112).viewport, w = float4(position, 1.0);
         s.pixel = viewport.xy + (float2(dot(pc.viewRow0, w), dot(pc.viewRow1, w)) / dot(pc.viewRow3, w) * float2(0.5, -0.5) + 0.5) * viewport.zw;
@@ -270,7 +284,7 @@ Surface surfaceAt(float3 position, float3 normal, float3 albedo, float metallic,
 float3 _haniyaEmitted(Surface s) {
     if (s.clearcoat <= 0.0)
         return s.emissive;
-    float nv = max(dot(s.clearcoatNormal, normalize(pc.eye.xyz - s.position)), 1e-4);
+    float nv = max(dot(s.clearcoatNormal, _haniyaToEye(s.position)), 1e-4);
     return s.emissive * (1.0 - s.clearcoat * (0.04 + 0.96 * _haniyaSchlick(nv)));
 }
 

@@ -17,12 +17,12 @@ std::string withPorts(std::string code) {
 }
 
 // Steps in real time until the game says so.
-std::string play(Game& game, double seconds = 40) {
+std::string play(Game& game, double seconds = 40, int pause = 4) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
     while (std::chrono::steady_clock::now() < end) {
         ok(game.session->step());
         if (game.session->host().log().find("FINISHED") != std::string::npos) return game.session->host().log();
-        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        std::this_thread::sleep_for(std::chrono::milliseconds(pause));
     }
     throw std::runtime_error("the game did not finish:\n" + game.session->host().log());
 }
@@ -144,7 +144,7 @@ defineSystem({ name: "links", run(ctx) {
   for (const m of b?.receive() ?? []) say("b heard " + m);
   for (const [name, c] of Object.entries({ taken, nobody, full })) if (c?.state === "closed") say(name + " " + c.error?.code);
   if (back === 300 && large && said.has("a heard all") && said.has("b heard all") && full?.state === "closed" && nobody.state === "closed") {
-    if (!end) { end = 1; say(`large ${large} loose ${loose > 60 && loose < 300} ping ${a.ping > 0.06 && a.ping < 0.4} peers ${host.peers.length}`); a.close(); host.peers[1].close(); }
+    if (!end) { end = 1; say(`large ${large} loose ${loose > 150 && loose < 300 ? true : loose} ping ${a.ping > 0.06 && a.ping < 0.4} peers ${host.peers.length}`); a.close(); host.peers[1].close(); }
     if (end === 1 && a.state === "closed" && b.state === "closed" && host.peers.length === 0) { end = 2; say(`a ${a.error} b ${b.error}`); host.close(); }
     if (end === 2 && host.state === "closed") say("FINISHED");
   }
@@ -154,7 +154,7 @@ defineSystem({ name: "links", run(ctx) {
 void testLinks(const fs::path& tmp) {
     Game game(tmp / "links", withPorts(links), tmp / "user", false);
     check(!game.session->recordStart(), "records");
-    const auto log = play(game);
+    const auto log = play(game, 40, 16);  // At the pace of a game: messages sent closer together overtake each other more often.
     std::cout << log;
     for (const char* bad : {"OUT OF ORDER", "BROKEN", "OLDER"}) check(log.find(bad) == log.npos, log);
     for (const char* part : {"port true true", "joined 1 true", "joined 2 true", "taken denied", "nobody unreachable", "full full", "large 400000 loose true ping true peers 2",

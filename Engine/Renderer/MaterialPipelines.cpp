@@ -133,7 +133,7 @@ bool Renderer::Impl::batchable(const render::Frame& frame, const render::DrawIte
            ma.effectiveBlend() == mb.effectiveBlend() && ma.pixels == mb.pixels &&
            ma.depthTest == mb.depthTest &&
            ma.effectiveDepthWrite() == mb.effectiveDepthWrite() &&
-           ma.polygonOffset == mb.polygonOffset && ma.pointSize == mb.pointSize &&
+           ma.polygonOffset == mb.polygonOffset && ma.pointSize == mb.pointSize && ma.lineWidth == mb.lineWidth &&
            shaderOf(frame, a, kind) == shaderOf(frame, b, kind);
 }
 

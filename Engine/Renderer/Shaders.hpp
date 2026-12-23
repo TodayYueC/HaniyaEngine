@@ -10,13 +10,15 @@ struct LightData {
     float4 vector;  // direction (directional) or position; w = kind (0 directional, 1 point, 2 spot)
     float4 color;   // linear colour times intensity; w = range
     float4 spot;    // xyz direction; w = cos(outer)
-    float4 extra;   // x = cos(inner)
+    float inner;    // cos
+    uint layers;    // of the instances it reaches
+    float2 pad;
 };
 static const uint fogInputsAt = 148, skyInputsAt = 152;
 static const uint lightsOffset = 160;  // the cascades follow the lights
 struct ViewData {
     float4 row0, row1, row2;  // world to view
-    float4 lens;              // perspective: tan(fov/2) * aspect, tan(fov/2); orthographic: half extents
+    float4 lens;              // half extents and centre, perspective at distance 1; 0 where the picture is no such rectangle
     float4 depth;             // near, far, unused, 1 if orthographic
     float4 viewport;          // pixels: x, y, width, height
     uint base, pad0, pad1, pad2;
@@ -41,7 +43,7 @@ constexpr const char* prelude = R"(
 // Per view and per draw; rows of the view-projection matrix keep the layout explicit.
 struct Constants {
     float4 viewRow0, viewRow1, viewRow2, viewRow3;
-    float4 eye;          // xyz camera position
+    float4 eye;          // xyz camera position, w = 1 when all lines of sight are parallel
     uint frame;          // frame buffer: header and lights
     uint instances;      // resident instance buffer, by slot
     uint visible;        // this view's visible records (slot, pick); indexed by the instance index
@@ -64,7 +66,7 @@ struct InstanceData {
     float4 normal0, normal1, normal2;  // inverse-transpose rows
     float4 tint;
     float4 params;
-    uint pad0, pad1, pad2, pad3;
+    uint layers, pad1, pad2, pad3;
     float4 low, high;  // world bounds
 };
 struct MaterialData {
@@ -132,6 +134,11 @@ struct FrameHeader {
     uint directionalCount, pad0, pad1, pad2;  // directional lights come first
     // A 112-byte EnvGpu follows at envOffset, the lights at lightsOffset, then `cascades` CascadeData.
 };
+// The direction from a point towards the camera. Without perspective it is the same everywhere, against growing depth.
+float3 _haniyaToEye(float3 position) {
+    return pc.eye.w > 0.5 ? -normalize(pc.viewRow2.xyz) : normalize(pc.eye.xyz - position);
+}
+
 float3 _haniyaApplyBuiltinFog(float3 color, float dist, float3 worldPos) {
     EnvGpu e = _haniyaLoadEnv();
     if (e.iblFog0.z < 0.5)
@@ -144,7 +151,7 @@ float3 _haniyaApplyBuiltinFog(float3 color, float dist, float3 worldPos) {
     float distF = dens > 0.0 ? saturate(1.0 - exp(-d * dens)) : saturate(d / max(e.fog1.y - startD, 1e-4));
     float heightF = exp(-max(0.0, worldPos.y - e.fog1.z) * max(e.fog1.w, 0.0));
     float f = saturate(distF * heightF);
-    float3 viewDir = normalize(worldPos - pc.eye.xyz);
+    float3 viewDir = -_haniyaToEye(worldPos);
     float sunAmt = pow(saturate(dot(viewDir, normalize(e.fogSunDir.xyz))), 8.0) * e.fogColor.w;
     float3 fc = lerp(e.fogColor.rgb, e.fogSunColor.rgb, saturate(sunAmt));
     return lerp(color, fc, f);
@@ -170,6 +177,7 @@ struct Surface {
     float clearcoat;  // strength of a clear lacquer over the surface
     float clearcoatRoughness;
     float3 clearcoatNormal;
+    uint layers;      // of the instance; lights with other layers do not reach it
 };
 )";
 
@@ -187,7 +195,7 @@ VertexOut _haniyaVertex(uint vertex, uint instance) {
     o.uvs = float4(v.uv, v.uv1);
     o.color = v.color * t.tint;
     o.instance = t.params;
-    o.material = buffers[pc.visible].Load(instance * 16 + 8);
+    o.ids = uint2(buffers[pc.visible].Load(instance * 16 + 8), t.layers);
     return o;
 }
 
@@ -237,7 +245,7 @@ float4 albedoOf(MaterialData m, float4 uvs, float4 color) {
 }
 
 Surface surface(VertexOut i, bool front) {
-    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.ids.x * 128);
     Surface s = _haniyaSurface(m, i, front);
     _haniyaMask(m, s.albedo.a);
     return s;
@@ -434,11 +442,12 @@ void clusterMain(uint3 id : SV_DispatchThreadID) {
     float y1 = 1.0 - 2.0 * float(ty) / float(clusterY), y0 = 1.0 - 2.0 * float(ty + 1) / float(clusterY);
     float3 low, high;
     if (ortho) {
-        low = float3(x0 * v.lens.x, y0 * v.lens.y, -d1);
-        high = float3(x1 * v.lens.x, y1 * v.lens.y, -d0);
+        low = float3(x0 * v.lens.x + v.lens.z, y0 * v.lens.y + v.lens.w, -d1);
+        high = float3(x1 * v.lens.x + v.lens.z, y1 * v.lens.y + v.lens.w, -d0);
     } else {
-        low = float3(min(x0 * v.lens.x * d0, x0 * v.lens.x * d1), min(y0 * v.lens.y * d0, y0 * v.lens.y * d1), -d1);
-        high = float3(max(x1 * v.lens.x * d0, x1 * v.lens.x * d1), max(y1 * v.lens.y * d0, y1 * v.lens.y * d1), -d0);
+        float2 a = float2(x0, y0) * v.lens.xy + v.lens.zw, b = float2(x1, y1) * v.lens.xy + v.lens.zw;
+        low = float3(min(a * d0, a * d1), -d1);
+        high = float3(max(b * d0, b * d1), -d0);
     }
     uint at = 4 + (v.base + cluster) * clusterLights * 4;
     uint count = 0;

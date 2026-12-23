@@ -28,7 +28,7 @@ struct Instance {
     float normals[3][4];
     float tint[4];
     float params[4];
-    std::uint32_t pad[4];
+    std::uint32_t layers, pad[3];
     float low[4], high[4];  // world bounds, for culling
 };
 struct MaterialGpu {
@@ -109,7 +109,10 @@ struct ClusterConstants {
     std::uint32_t frame, views, clusters, view, lightCount, directionalCount, pad0, pad1;
 };
 struct LightGpu {
-    float vector[4], color[4], spot[4], extra[4];
+    float vector[4], color[4], spot[4];
+    float inner;
+    std::uint32_t layers;
+    float pad[2];
 };
 struct Constants {
     float view[4][4];

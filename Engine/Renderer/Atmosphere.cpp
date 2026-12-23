@@ -1,4 +1,5 @@
 #include "Atmosphere.hpp"
+#include "ViewMath.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -160,16 +161,11 @@ Status AtmosphereState::drawDefaultSky(gpu::CommandList& list, Materials::Impl& 
                                        bool encode, Stats& stats) {
     HANIYA_TRY(pipe, getPipe(skyPipes, materials, "defaultSkyFrag", format, depth, samples));
     list.setPipeline(pipe);
-    const auto rAxis = normOr(view.world.axis[0], {1, 0, 0});
-    const auto uAxis = normOr(view.world.axis[1], {0, 1, 0});
-    const auto fAxis = normOr({-view.world.axis[2].x, -view.world.axis[2].y, -view.world.axis[2].z}, {0, 0, -1});
-    const float tanY = view.lens.orthographic ? 0.0f : std::tan(view.lens.fovY * 0.5f);
+    const auto rays = skyRays(view, aspect, jitter);
     AtmPush pc{};
-    pc.v0[0] = rAxis.x; pc.v0[1] = rAxis.y; pc.v0[2] = rAxis.z; pc.v0[3] = tanY * aspect;
-    pc.v1[0] = uAxis.x; pc.v1[1] = uAxis.y; pc.v1[2] = uAxis.z; pc.v1[3] = tanY;
-    pc.v2[0] = fAxis.x; pc.v2[1] = fAxis.y; pc.v2[2] = fAxis.z;
-    for (int i = 0; i < 3; ++i)
-        pc.v2[i] -= pc.v0[i] * (tanY * aspect * jitter[0]) + pc.v1[i] * (tanY * jitter[1]);
+    pc.v0[0] = rays.right.x; pc.v0[1] = rays.right.y; pc.v0[2] = rays.right.z; pc.v0[3] = rays.x;
+    pc.v1[0] = rays.up.x; pc.v1[1] = rays.up.y; pc.v1[2] = rays.up.z; pc.v1[3] = rays.y;
+    pc.v2[0] = rays.forward.x; pc.v2[1] = rays.forward.y; pc.v2[2] = rays.forward.z;
     pc.u[0] = skyParamsSlot;
     pc.u[1] = encode ? 1u : 0u;
     list.pushConstants(std::as_bytes(std::span(&pc, 1)));

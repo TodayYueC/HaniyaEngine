@@ -192,6 +192,15 @@ void linesAndPoints(Rig& rig) {
     rig.draw();
     CHECK(near(rig.at(32, 31), white) && rig.id(32, 31) == 1 && rig.lit() >= 47 && rig.lit() <= 49);
     rig.clear();
+    flat.lineWidth = 4;
+    rig.add(line, flat);
+    rig.draw();
+    const int wide = int(std::min(4.f, rig.dev.adapter().maxLineWidth));
+    CHECK(rig.lit() >= wide * 47 && rig.lit() <= wide * 49);
+    rig.clear();
+    flat.lineWidth = .5f;
+    CHECK(r::validate(flat).has_value());
+    flat.lineWidth = 1;
 
     r::MeshData points;
     points.topology = r::Topology::Points;

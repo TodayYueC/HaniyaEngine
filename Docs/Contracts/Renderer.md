@@ -287,6 +287,13 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
   - `setRenderPipeline({ scene: "transparent" })` 让引擎只画背景与半透明部分，不透明部分由 Pass 画：先在 `beforeOpaque` 写好 `sceneDepth`，再在 `afterOpaque` 上色。还可取 `opaque` 与 `none`；
   - 全屏与计算着色器写 `#include "haniya/scene.slang"` 后，可以用 `worldPosition(uv, depth)`、`screenPosition(world)`、`cameraPosition()`、`surfaceAt(位置, 法线, 颜色, 金属度, 粗糙度)`、`standardLighting(s)`、`standardAmbient(s)`、`lightCount(s)`、`lightAt(s, i)`、`standardLight(s, l)`、`sampleEnvironment`、`sampleIrradiance` 与 `applyFog(颜色, 位置)`，阴影、分簇光源与 IBL 都包含在内。相机默认是主相机，也可由 `camera` 或 `viewIndex` 指定；阴影从 `beforeOpaque` 起可用。钩子与 `raw` 着色器自带这些光照函数，引入该文件没有影响，因此同一份 `.slang` 可以共用。用这些函数做的延迟着色与引擎直接画出的画面逐通道相差不超过 1；
   - 与主画面同尺寸、同相机的 `renderScene` Pass 在时间抗锯齿下使用同样的抖动。
+- **自定义投影、灯光图层与粗线（`M3-H`，测试 `LensLight`、`MaterialFeatures`，样例 `MirrorPond`）**：
+  - `Lens.projection` 是从视图空间到裁剪空间的 4×4 矩阵，按列存放，与 `Mat4.perspective` 的结果相同（x 向右、y 向上、深度 0..1），代替 `fovY`、`height` 与画面宽高比；`near`、`far` 仍说明它覆盖的距离，供分簇与阴影使用。写 `null` 恢复原来的方式。主相机与 Pass 的相机都可以用；
+  - 可以做偏向一侧的视锥（大屏拼接、分块截图）、贴着镜面或水面的倾斜近平面等。拾取、剔除、天空方向、阴影级联、运动向量与 `Ray.fromCamera` 都按矩阵计算。矩阵必须是有限数且可逆，否则报错；
+  - 画面不是视图空间中正放的矩形时（例如带剪切），光源不走分簇，逐盏计算，结果相同但较慢；
+  - 正交相机的视线方向处处相同，高光与反射按这个方向计算；
+  - `Light.layers`：灯只照与它有共同图层的物体，也只有这些物体投下它的影子。默认全部。`Surface.layers` 是当前物体的图层；`lightAt` 对照不到的灯给出 0 辐射；
+  - 材质的 `lineWidth` 以像素为单位，用于线图元，最大值由显卡决定（`Adapter::maxLineWidth`）。超过时按最大值画，并写进截图结果的 `limits`（点的 `pointSize` 也一样）。
 - **高颜值默认氛围底座（`Atmosphere.{hpp,cpp}` / `Ibl.{hpp,cpp}` / `AtmosphereShaders.hpp` / `IblShaders.hpp`）**：
   - `Options::atmosphere` 为 `std::optional<Atmosphere>`（默认 `std::nullopt`，保持与既有渲染路径及 85 项基线测试 100% 兼容）；启用后走线性 `RGBA16F` HDR → 可选默认程序天空（`Gradient`/`RayleighMie`）或自定义 `skyShader` → 主场景（IBL + 距离/高度雾）→ `AfterTransparent`/`BeforePost` 自定义 Pass → 半分辨率起步降/升采样 Bloom 金字塔（关闭或 `intensity <= 0` 时零 Pass 开销）→ 色调映射（`AgX`/`ACESFilmic`/`Neutral`/`None`）+ 曝光 + 可选 1D（`N×1`）/3D 横向 strip（`N²×N`，如 `1024×32`）线性 LUT（非法尺寸或 sRGB 格式 fail-fast 报错）+ sRGB/gamma 编码 → `AfterPost` → `canvas`（UI 始终在色调映射后渲染，不受雾与 Bloom 影响）；四种色调映射均输出线性值，编码只做一次；`AfterPost` 采样 `sceneColor` 时，线性目标（sRGB/浮点格式）的中间纹理为 `RGBA16F`，仅 `UNORM` 目标为 `RGBA8`；未启用氛围时，只要存在 `AfterOpaque` 及之后任一插槽的 Pass，`canvas` 同样移到所有 Pass 之后单独绘制；氛围参数在录制开始时统一校验（非有限值、负的 `ibl.intensity`/`fog.sunScatter` 等返回 `ErrorCode::InvalidValue`，`ibl.intensity == 0` 合法并关闭 IBL）；
   - IBL（Cubemap → 漫反射 Irradiance → 多级粗糙度 Prefilter GGX + 首次缓存 `128×128` BRDF LUT）支持默认程序天空与自定义 `ShaderHook::Sky`，按天空真正读取的内容缓存，由 `Stats::iblRebuilds` 报告重算：内置天空取解析后的天空参数；自定义 `sky` 取着色器代次、环境光与第一盏平行光的方向和颜色×强度，忽略它读不到的 `Atmosphere::sky`。自定义 `sky` 读取 `env.time` 时 IBL 不会自动重算，需要反射跟上时递增 `ibl.version`；两者都含分辨率与 `ibl.version`，自动接入 `standardLighting` 与 `sampleEnvironment` / `_haniyaHookLighting`；环境 Cubemap 带完整 mip 链，卷积按每个样本的概率密度选 mip，小而亮的光源得到平滑高光而不是散落亮点；内置天空的太阳方向与颜色都取自场景平行光（`sunDirection`、`sunColor` 均未设置）时，太阳圆盘不进入 IBL，避免同一个太阳计两次；显式设置了任何一项，圆盘就保留在反射里；
@@ -297,7 +304,7 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 ## M2-G / M2-D / M2-E 扩展
 
 - **discard 只查一次**：着色器是否含 `discard` 在编译或加载时记录，不再每帧扫描 SPIR-V。
-- **图元**：线与点走同一套实例化、剔除、阴影与 GPU ID 拾取；点大小取材质的 `pointSize`，线宽 1 像素。
+- **图元**：线与点走同一套实例化、剔除、阴影与 GPU ID 拾取；点大小取材质的 `pointSize`，线宽取 `lineWidth`，默认都是 1 像素。
 - **材质扩展记录**：UV 变换、第二套 UV、ior、specular 与 clearcoat 放在材质缓冲末尾，只有用到的材质才有这份记录；默认材质的数据与画面不变。
 - **采样**：横纵环绕可以不同，支持镜像；`RGBA16F` 与 `RGBA32F` 等浮点纹理同样生成 mip。
 - **Shader-to-Texture**：`ctx.renderTexture` 在步末用 Pass 着色器绘制一次并读回为普通纹理。

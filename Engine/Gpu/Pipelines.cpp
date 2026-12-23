@@ -147,9 +147,10 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = static_cast<std::uint32_t>(blends.size());
     blend.pAttachments = blends.data();
-    VkDynamicState dynamics[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_FRONT_FACE};
+    VkDynamicState dynamics[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_LINE_WIDTH};
+    const bool lines = desc.topology == Topology::Lines;
     VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dynamic.dynamicStateCount = 3;
+    dynamic.dynamicStateCount = lines ? 4 : 3;
     dynamic.pDynamicStates = dynamics;
     std::vector<VkFormat> colorFormats;
     for (Format f : desc.colors)
@@ -165,6 +166,7 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     object.colors = desc.colors;
     object.depth = desc.depth;
     object.samples = desc.samples;
+    object.lines = lines;
     VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rendering};
     info.stageCount = 2;
     info.pStages = shaderStages;

@@ -366,6 +366,7 @@ Status validate(const MaterialData& m) {
     if (!unit(m.clearcoatRoughness)) return Error{ErrorCode::OutOfRange, "material.clearcoat_roughness", "must be within 0..1"};
     if (!std::isfinite(m.clearcoatNormalScale)) return invalid("material.clearcoat_normal_scale", "must be finite");
     if (!std::isfinite(m.pointSize) || m.pointSize < 1) return Error{ErrorCode::OutOfRange, "material.point_size", "must be at least 1 pixel"};
+    if (!std::isfinite(m.lineWidth) || m.lineWidth < 1) return Error{ErrorCode::OutOfRange, "material.line_width", "must be at least 1 pixel"};
     for (const auto& [which, uv] : m.uv) {
         if (std::size_t(which) >= materialTextureCount) return invalid("material.uv", "unknown texture");
         if (uv.set > 1) return Error{ErrorCode::OutOfRange, "material.uv", "a mesh has texture coordinate sets 0 and 1"};

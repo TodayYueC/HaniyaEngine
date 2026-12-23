@@ -125,11 +125,13 @@ const Affine* Motion::at(EntityHandle entity, float alpha) {
 
 void Motion::lens(EntityHandle camera, float alpha, Lens& lens) const {
     const auto it = std::find_if(cameras_.begin(), cameras_.end(), [&](const Camera& c) { return c.entity == camera; });
-    if (it == cameras_.end() || alpha >= 1 || it->past.orthographic != lens.orthographic) return;
+    if (it == cameras_.end() || alpha >= 1 || it->past.orthographic != lens.orthographic || it->past.projection.has_value() != lens.projection.has_value()) return;
     lens.fovY = mix(it->past.fovY, lens.fovY, alpha);
     lens.height = mix(it->past.height, lens.height, alpha);
     lens.nearPlane = mix(it->past.nearPlane, lens.nearPlane, alpha);
     lens.farPlane = mix(it->past.farPlane, lens.farPlane, alpha);
+    if (lens.projection)
+        for (std::size_t i = 0; i < 16; ++i) (*lens.projection)[i] = mix((*it->past.projection)[i], (*lens.projection)[i], alpha);
 }
 
 bool Motion::jumped(EntityHandle entity) const {

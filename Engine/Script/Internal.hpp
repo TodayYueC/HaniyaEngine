@@ -425,6 +425,7 @@ void attachCoreModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v, const world::Transform& base = {});
 Status patchMeshInstance(JSContext* ctx, render::MeshInstance& mi, JSValueConst data, bool requireMesh);
 Status patchLight(JSContext* ctx, render::Light& light, JSValueConst data);
+Status patchProjection(JSContext* ctx, JSValueConst lens, std::optional<std::array<float, 16>>& to, const std::string& path);
 Status patchLens(JSContext* ctx, render::Lens& lens, JSValueConst data);
 Status patchCanvas(JSContext* ctx, render::Canvas& c, JSValueConst data);
 std::optional<Status> tryAddCoreComponent(JSContext* ctx, Instance& inst, world::Commands& cmds, world::Target tgt,

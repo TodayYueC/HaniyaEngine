@@ -80,6 +80,7 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
     if (auto e = jsOptFloat(ctx, obj, "clearcoatRoughness", mat.clearcoatRoughness, "material.clearcoatRoughness")) return e;
     if (auto e = jsOptFloat(ctx, obj, "clearcoatNormalScale", mat.clearcoatNormalScale, "material.clearcoatNormalScale")) return e;
     if (auto e = jsOptFloat(ctx, obj, "pointSize", mat.pointSize, "material.pointSize")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "lineWidth", mat.lineWidth, "material.lineWidth")) return e;
     if (auto e = jsOptFloat(ctx, obj, "cutoff", mat.cutoff, "material.cutoff")) return e;
     if (auto e = jsOptBool(ctx, obj, "unlit", mat.unlit, "material.unlit")) return e;
     if (auto e = jsOptBool(ctx, obj, "doubleSided", mat.doubleSided, "material.doubleSided")) return e;

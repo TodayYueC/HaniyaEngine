@@ -52,6 +52,11 @@ void math() {
         const corner = Ray.fromCamera({ position: [0,0,0] }, { fovY: Math.PI / 2 }, 1, 0, 2);
         near(corner.direction, Vec3.normalize([2,1,-1]), "camera ray");
         near(Ray.fromCamera({ position: [1,0,0] }, { orthographic: true, height: 4 }, 0, .5, 1).origin, [-1,0,0], "orthographic ray");
+        for (const [lens, own] of [[{ fovY: 0.9 }, Mat4.perspective(0.9, 1.5, 0.1, 50)], [{ orthographic: true, height: 6 }, Mat4.orthographic(9, 6, 1, 20)]]) {
+          const place = { position: [1,2,3], rotation: Quat.fromEuler(.3, .7, 0) };
+          const usual = Ray.fromCamera(place, lens, .2, .9, 1.5), given = Ray.fromCamera(place, { projection: own }, .2, .9, 1);
+          near(given.origin, usual.origin, "the origin with a matrix"); near(given.direction, usual.direction, "the direction with a matrix");
+        }
 
         const box = Box3.fromPoints(new Float32Array([0,0,0, 1,2,3, -1,0,0]));
         near(Box3.size(box), [2,2,3], "size");

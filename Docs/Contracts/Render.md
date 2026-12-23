@@ -23,7 +23,7 @@
 
 **材质**。`MaterialData` 为开放金属度–粗糙度 PBR + 双层着色绑定：
 - 完整 PBR 贴图槽：`baseColor`/`baseTexture`、`normalTexture` + `normalScale`、`metallic`/`roughness`/`metallicRoughnessTexture`、`occlusionTexture` + `occlusionStrength`（0..1）、`emissive`/`emissiveTexture`；
-- `uv`：按贴图槽选择 UV 套、偏移、缩放与旋转；`ior`、`specular`/`specularColor`、`clearcoat`/`clearcoatRoughness` 及对应贴图；`pointSize` 为点图元的像素大小；取默认值时不占用额外的材质数据，画面与旧版一致；
+- `uv`：按贴图槽选择 UV 套、偏移、缩放与旋转；`ior`、`specular`/`specularColor`、`clearcoat`/`clearcoatRoughness` 及对应贴图；`pointSize`、`lineWidth` 为点与线图元的像素大小；取默认值时不占用额外的材质数据，画面与旧版一致；
 - 管线状态：兼容既有 `alpha`/`doubleSided`，并开放可选 `blend`（`Opaque`/`Mask`/`AlphaBlend`/`Additive`/`Multiply`/`Premultiplied`）、`depthTest`、可选 `depthWrite`、可选 `cull`（`Back`/`Front`/`None`）、`polygonOffset`（`factor`, `units`）、`pixels`（自定义混合、写入通道、深度比较与模板，见 [Renderer.md](Renderer.md)）以及 `cutoff`/`unlit`/`distanceField`；
 - 保守位移包围盒扩张：`displacementBounds`（`Vec3`，有限且非负），提取帧与增量刷新时按局部 `±displacementBounds` 扩张 AABB，供视锥剔除与阴影拟合；
 - 命名绑定：兼容既有 `shader`/`params`（`float[4]`），并开放 `uniforms`（任意数量命名 `UniformValue`，支持 `Float`/`Vec2`/`Vec3`/`Vec4`/`Int`/`IVec2`/`IVec4`/`Uint`/`UVec2`/`UVec4`/`Bool`/`Mat3`/`Mat4`，矩阵按行主序打包）、`textures`（命名 `TextureBinding`，支持独立 `filter`/`wrap` 覆盖）与 `buffers`（命名只读 SSBO `BufferHandle`）。
@@ -50,8 +50,8 @@
 
 - **`core.MeshInstance`**：网格句柄、每个材质槽的材质、色调（实例唯一的颜色差异）、层掩码、是否投射阴影、是否可拾取，以及 4 个每实例着色器参数。
 - **`core.Canvas`**：把同实体的实例放入 2D 画布通道，带画布层和层内顺序（R08）。
-- **`core.Light`**：平行光、点光或聚光；线性颜色、强度、范围，以及聚光的内外半角。
-- **`core.Lens`**：透视或正交投影；垂直视角、正交高度、近远平面、可见层掩码、目标内的视口和绘制顺序。
+- **`core.Light`**：平行光、点光或聚光；线性颜色、强度、范围、聚光的内外半角，以及照哪些图层（`layers`，默认全部）。
+- **`core.Lens`**：透视、正交或自定义矩阵投影（`projection`，见 [Renderer.md](Renderer.md)）；垂直视角、正交高度、近远平面、可见层掩码、目标内的视口和绘制顺序。
 
 `validate(instance, resources)` 要求网格存活，且网格用到的每个材质槽都有存活材质，错误路径如 `core.MeshInstance.materials[2]`。灯光要求非负颜色和强度、点光与聚光范围大于 0、`0 <= inner <= outer < pi/2`。镜头要求 `0 < near < far`、至少看见一层，并且视口是 0–1 内的非空矩形。实例和材质参数必须有限。
 

@@ -62,7 +62,7 @@ MotionOut motionVertexMain(uint vertex : SV_VertexID, uint instance : SV_VulkanI
 // How far the surface moved in uv, its previous view distance (0: it was not there), and 1.
 [shader("fragment")]
 float4 motionMain(MotionOut i, bool front : SV_IsFrontFace) : SV_Target {
-    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.surface.material * 128);
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.surface.ids.x * 128);
     float alpha = _haniyaAlpha(m, i.surface, front);
     // Faint surfaces leave the motion of what shines through them.
     if ((m.alphaMode == 1 && alpha < m.cutoff) || (m.alphaMode == 2 && alpha < 0.5))

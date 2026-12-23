@@ -112,7 +112,7 @@ struct BufferDelta {
 };
 
 // Triangles are the default. Lines take two indices each, points one; both are drawn one pixel wide
-// unless the material sets pointSize.
+// unless the material sets pointSize or lineWidth.
 enum class Topology : std::uint8_t { Triangles, Lines, Points };
 constexpr std::uint32_t indicesPer(Topology t) noexcept {
     return t == Topology::Triangles ? 3u : t == Topology::Lines ? 2u : 1u;
@@ -388,7 +388,7 @@ struct MaterialData {
     float clearcoat = 0, clearcoatRoughness = 0, clearcoatNormalScale = 1;
     TextureHandle clearcoatTexture, clearcoatRoughnessTexture, clearcoatNormalTexture;
     std::map<MaterialTexture, TextureUv> uv;  // Only textures that do not read the first set as it is.
-    float pointSize = 1;                      // Pixels, for meshes made of points.
+    float pointSize = 1, lineWidth = 1;       // Pixels, for meshes made of points and of lines.
 
     std::optional<BlendMode> blend;
     bool depthTest = true;

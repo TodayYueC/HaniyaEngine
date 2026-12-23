@@ -198,6 +198,7 @@ Status parsePass(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::s
                     if (auto x = jsOptFloat(ctx, lo, "height", cam.lens.height, ppath + ".camera.lens.height")) return x;
                     if (auto x = jsOptFloat(ctx, lo, "near", cam.lens.nearPlane, ppath + ".camera.lens.near")) return x;
                     if (auto x = jsOptFloat(ctx, lo, "far", cam.lens.farPlane, ppath + ".camera.lens.far")) return x;
+                    if (auto x = patchProjection(ctx, lo, cam.lens.projection, ppath + ".camera.lens.projection")) return x;
                     return jsOptUint32(ctx, lo, "layers", cam.lens.layers, ppath + ".camera.lens.layers");
                 }))
                 return r;

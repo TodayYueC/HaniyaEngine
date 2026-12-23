@@ -74,6 +74,7 @@ const std::vector<Column<render::Light>>& columnsOf(const render::Light*) {
          }},
         HANIYA_FLOATS(T, "color", color, FieldKind::Vec3, 3), HANIYA_F32(T, "intensity", intensity), HANIYA_F32(T, "range", range),
         HANIYA_F32(T, "inner", inner), HANIYA_F32(T, "outer", outer), HANIYA_BOOL(T, "castShadows", castShadows),
+        HANIYA_U32(T, "layers", layers),
     };
     return list;
 }
@@ -215,6 +216,7 @@ JSValue toObject(JSContext* ctx, const render::Light& l) {
     w.number("inner", l.inner);
     w.number("outer", l.outer);
     w.boolean("castShadows", l.castShadows);
+    w.number("layers", l.layers);
     return w.out;
 }
 JSValue toObject(JSContext* ctx, const render::Lens& l) {
@@ -227,6 +229,7 @@ JSValue toObject(JSContext* ctx, const render::Lens& l) {
     w.number("order", l.order);
     w.number("layers", l.layers);
     w.put("viewport", numbers(ctx, l.viewport));
+    w.put("projection", l.projection ? jsNewFloats(ctx, {l.projection->data(), 16}) : JS_NULL);
     return w.out;
 }
 template<class T> std::optional<JSValue> snapshot(JSContext* ctx, const world::World& world, EntityHandle h) {

@@ -132,6 +132,7 @@ struct PipelineObject : Tracking {
     std::vector<Format> colors;
     std::optional<Format> depth;
     std::uint32_t samples = 1;
+    bool lines = false;
 };
 
 struct SamplerObject : Tracking {

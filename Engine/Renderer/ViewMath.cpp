@@ -1,5 +1,7 @@
 #include "ViewMath.hpp"
 
+#include <haniya/render/Projection.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -24,6 +26,10 @@ CascadeGpu fitCascade(const render::ViewItem& view, float aspect, float near, fl
     std::array<render::Vec3, 8> corners;
     for (int k = 0; k < 8; ++k) {
         const float d = k < 4 ? near : far;
+        if (view.lens.projection) {
+            corners[k] = view.world.point(render::seenAt(view.lens, aspect, k & 1 ? 1.f : -1.f, k & 2 ? 1.f : -1.f, d));
+            continue;
+        }
         float hh, hw;
         if (view.lens.orthographic) {
             hh = view.lens.height * .5f;
@@ -84,46 +90,8 @@ Rect pixels(const render::Lens& lens, std::uint32_t w, std::uint32_t h) {
 }
 
 // Rows of projection * view for Vulkan clip space (depth 0..1, +y up before the flipped viewport).
-void invert(const float in[4][4], double out[4][4]) {
-    double a[4][8]{};
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) a[r][c] = in[r][c];
-        a[r][4 + r] = 1;
-    }
-    for (int c = 0; c < 4; ++c) {
-        int pivot = c;
-        for (int r = c + 1; r < 4; ++r)
-            if (std::abs(a[r][c]) > std::abs(a[pivot][c])) pivot = r;
-        std::swap(a[c], a[pivot]);
-        const double d = a[c][c];
-        for (double& v : a[c]) v /= d;
-        for (int r = 0; r < 4; ++r)
-            if (r != c)
-                for (int k = 7; k >= c; --k) a[r][k] -= a[r][c] * a[c][k];
-    }
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) out[r][c] = a[r][4 + c];
-}
-
 void viewRows(const render::ViewItem& view, float aspect, float out[4][4]) {
-    const auto& lens = view.lens;
-    const float n = lens.nearPlane, f = lens.farPlane;
-    float p[4][4]{};
-    if (lens.orthographic) {
-        const float hh = lens.height * .5f, hw = hh * aspect;
-        p[0][0] = 1 / hw;
-        p[1][1] = 1 / hh;
-        p[2][2] = 1 / (n - f);
-        p[2][3] = n / (n - f);
-        p[3][3] = 1;
-    } else {
-        const float t = 1 / std::tan(lens.fovY * .5f);
-        p[0][0] = t / aspect;
-        p[1][1] = t;
-        p[2][2] = f / (n - f);
-        p[2][3] = n * f / (n - f);
-        p[3][2] = -1;
-    }
+    const auto p = render::projectionOf(view.lens, aspect);
     const auto inv = view.world.inverse().value_or(render::Affine{});
     const float v[4][4] = {{inv.axis[0].x, inv.axis[1].x, inv.axis[2].x, inv.origin.x},
                            {inv.axis[0].y, inv.axis[1].y, inv.axis[2].y, inv.origin.y},
@@ -133,7 +101,7 @@ void viewRows(const render::ViewItem& view, float aspect, float out[4][4]) {
         for (int c = 0; c < 4; ++c) {
             float sum = 0;
             for (int k = 0; k < 4; ++k)
-                sum += p[r][k] * v[k][c];
+                sum += p[r * 4 + k] * v[k][c];
             out[r][c] = sum;
         }
 }
@@ -164,11 +132,31 @@ Instance instanceOf(const render::DrawItem& item) {
     const float tint[4] = {item.tint.r, item.tint.g, item.tint.b, item.tint.a};
     std::copy(tint, tint + 4, o.tint);
     std::copy(item.params.begin(), item.params.end(), o.params);
+    o.layers = item.layers;
     const float low[4] = {item.bounds.low.x, item.bounds.low.y, item.bounds.low.z, 0};
     const float high[4] = {item.bounds.high.x, item.bounds.high.y, item.bounds.high.z, 0};
     std::copy(low, low + 4, o.low);
     std::copy(high, high + 4, o.high);
     return o;
+}
+
+SkyRays skyRays(const render::ViewItem& view, float aspect, std::array<float, 2> jitter) {
+    SkyRays out;
+    if (view.lens.projection && !render::isParallel(view.lens)) {
+        const auto ray = [&](float x, float y) { return view.world.direction(render::seenAt(view.lens, aspect, x - jitter[0], y - jitter[1], 1)); };
+        out.forward = ray(0, 0);
+        out.right = ray(1, 0) - out.forward;
+        out.up = ray(0, 1) - out.forward;
+        return out;
+    }
+    out.right = normalized(view.world.axis[0]);
+    out.up = normalized(view.world.axis[1]);
+    out.forward = normalized(view.world.axis[2] * -1.0f);
+    out.y = render::isParallel(view.lens) ? 0.0f : std::tan(view.lens.fovY * 0.5f);
+    out.x = out.y * aspect;
+    // The projection moves by the jitter; so must the directions seen through each pixel.
+    out.forward = out.forward - (out.right * (out.x * jitter[0]) + out.up * (out.y * jitter[1]));
+    return out;
 }
 
 // Clip-space planes (x, y, z) . p + w >= 0 of a view: left, right, bottom, top, near (z >= 0), far.

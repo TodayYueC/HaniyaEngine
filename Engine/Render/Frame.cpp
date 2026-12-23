@@ -1,3 +1,4 @@
+#include <haniya/render/Projection.hpp>
 #include <haniya/render/Frame.hpp>
 #include <algorithm>
 #include <atomic>
@@ -89,7 +90,12 @@ std::optional<Ray> rayOf(const Frame& frame, std::size_t view, float x, float y,
     if (view >= frame.views.size() || !std::isfinite(x) || !std::isfinite(y) || !(aspect > 0)) return {};
     const auto& v = frame.views[view];
     Vec3 origin{}, direction{0, 0, -1};
-    if (v.lens.orthographic) {
+    if (v.lens.projection) {
+        // Straight lines stay straight, so two points give the line of sight; it begins at the eye where there is one.
+        const auto near = seenAt(v.lens, aspect, x, y, v.lens.nearPlane), far = seenAt(v.lens, aspect, x, y, v.lens.farPlane);
+        direction = (far - near) * (1 / (v.lens.farPlane - v.lens.nearPlane));
+        origin = near - direction * v.lens.nearPlane;
+    } else if (v.lens.orthographic) {
         origin = {x * v.lens.height * .5f * aspect, y * v.lens.height * .5f, 0};
     } else {
         const float t = std::tan(v.lens.fovY * .5f);
@@ -102,7 +108,7 @@ std::optional<Ray> rayOf(const Frame& frame, std::size_t view, float x, float y,
     if (!(length > 0)) return {};
     ray.direction = d * (1 / length);
     // Perspective rays are longer than the view axis; scale near and far along the ray.
-    const float stretch = v.lens.orthographic ? 1.f : base::length(direction);
+    const float stretch = isParallel(v.lens) ? 1.f : base::length(direction);
     ray.near = v.lens.nearPlane * stretch;
     ray.far = v.lens.farPlane * stretch;
     ray.layers = v.lens.layers;

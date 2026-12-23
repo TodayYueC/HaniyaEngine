@@ -155,7 +155,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export interface CustomAttributeDesc { data: ArrayBufferView; format?: VertexAttributeFormat; components: 1 | 2 | 3 | 4; }\n";
     out << "  /** Indices [first, first + count) are drawn with MeshInstance.materials[slot]. */\n";
     out << "  export interface SubmeshDesc { first: number; count: number; slot: number; }\n";
-    out << "  /** Two indices per line, one per point. Lines are one pixel wide; MaterialDesc.pointSize sizes points. Light comes from normals, which default to +Y for both, so unlit materials suit them. */\n";
+    out << "  /** Two indices per line, one per point. MaterialDesc.lineWidth and pointSize size them. Light comes from normals, which default to +Y for both, so unlit materials suit them. */\n";
     out << "  export type MeshTopology = \"triangles\" | \"lines\" | \"points\";\n";
     out << "  /** uvs1 is a second set of texture coordinates; textures choose it with { texture, uv: 1 }. */\n";
     out << "  export interface StandardMeshDesc { name?: string; positions: Float32Array | number[]; indices: Uint32Array | Uint16Array | number[]; topology?: MeshTopology; normals?: Float32Array | number[]; uvs?: Float32Array | number[]; uvs1?: Float32Array | number[]; colors?: Float32Array | number[]; tangents?: Float32Array | number[]; submeshes?: readonly SubmeshDesc[]; attributes?: Record<string, CustomAttributeDesc>; }\n";
@@ -234,6 +234,8 @@ std::string buildModuleDts(const content::Registry& registry,
     clearcoatNormalTexture?: MaterialTextureInput; clearcoatNormalScale?: number;
     /** Pixels, for meshes made of points. */
     pointSize?: number;
+    /** Pixels, for meshes made of lines, at most what the graphics card draws (often 64, sometimes 1); a capture's "limits" says when it was less. */
+    lineWidth?: number;
     unlit?: boolean; doubleSided?: boolean; alpha?: "opaque" | "mask" | "blend"; cutoff?: number;
     blend?: BlendInput; depthTest?: boolean; depthWrite?: boolean; cull?: CullMode; polygonOffset?: PolygonOffsetDesc;
     /** Channels that are written, "rgba" by default; "" draws nothing but depth and stencil. */

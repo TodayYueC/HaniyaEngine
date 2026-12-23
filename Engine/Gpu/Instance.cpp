@@ -163,6 +163,7 @@ Adapter describe(const VolkInstanceTable& vki, VkPhysicalDevice pd, std::uint32_
     VkPhysicalDeviceFeatures basic{};
     vki.vkGetPhysicalDeviceFeatures(pd, &basic);
     a.maxPointSize = basic.largePoints ? props.properties.limits.pointSizeRange[1] : 1.0f;
+    a.maxLineWidth = basic.wideLines ? props.properties.limits.lineWidthRange[1] : 1.0f;
     a.driver = std::string(driver.driverName) + " " + driver.driverInfo;
     switch (props.properties.deviceType) {
     case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: a.kind = AdapterKind::Discrete; break;

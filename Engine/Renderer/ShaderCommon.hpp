@@ -115,7 +115,7 @@ struct VertexOut {
     float4 uvs : UV;  // both sets
     float4 color : COLOR;
     float4 instance : INSTANCE;
-    nointerpolation uint material : MATERIAL;  // per instance: a draw may mix materials
+    nointerpolation uint2 ids : IDS;  // material and layers, per instance: a draw may mix materials
 };
 
 // The ID pass needs only what the alpha mask reads, and the item's pick.
@@ -225,6 +225,7 @@ Surface _haniyaSurface(MaterialData m, VertexOut i, bool front) {
     s.normal = front ? n : -n;
     s.uv = i.uvs.xy;
     s.uv1 = i.uvs.zw;
+    s.layers = i.ids.y;
     s.albedo = albedoOfNoMask(m, i.uvs, i.color);
     s.emissive = _haniyaEmissive(m, i.uvs);
     s.material = m.params;

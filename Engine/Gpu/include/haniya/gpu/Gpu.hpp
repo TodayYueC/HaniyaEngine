@@ -61,7 +61,7 @@ struct Adapter {
     bool drawIndirectCount = false;  // drawIndexedIndirectCount is available
     // Largest images the device can create, in pixels per side and array layers.
     std::uint32_t maxTextureSize = 0, maxCubeSize = 0, maxTextureLayers = 0, maxVolumeSize = 0;
-    float maxPointSize = 1;  // pixels
+    float maxPointSize = 1, maxLineWidth = 1;  // pixels
     std::uint32_t sampleCounts = 1;  // mask of the counts (1 | 2 | 4 ...) that work for colour and depth targets
     std::vector<std::string> missing;  // readable reasons this adapter cannot be used; empty = usable
     bool usable() const noexcept { return missing.empty(); }
@@ -288,6 +288,7 @@ public:
     // Front faces wind counter-clockwise unless set otherwise (for instances with negative scale).
     // setPipeline restores counter-clockwise.
     void setFrontFace(bool clockwise);
+    void setLineWidth(float pixels);  // Up to Adapter::maxLineWidth. Every pipeline that draws lines starts with 1.
     // Arguments are VkDrawIndirectCommand / VkDrawIndexedIndirectCommand records in an Indirect
     // buffer. The Count form reads the number of draws from countBuffer, capped at maxCount.
     void drawIndirect(BufferHandle buffer, std::uint64_t offset, std::uint32_t count, std::uint32_t stride = 16);

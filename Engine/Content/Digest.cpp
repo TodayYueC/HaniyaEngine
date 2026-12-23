@@ -105,6 +105,7 @@ std::uint64_t digest(const ModelAsset& a) {
         render::hashFour(h,m.params);
         if (m.normalScale != 1 || m.occlusionStrength != 1) h.text("strength/1").f32(m.normalScale).f32(m.occlusionStrength);
         if (m.pointSize != 1) h.text("pointSize/1").f32(m.pointSize);
+        if (m.lineWidth != 1) h.text("lineWidth/1").f32(m.lineWidth);
         if (m.extended()) {
             h.text("extended/1").f32(m.ior).f32(m.specular).f32(m.clearcoat).f32(m.clearcoatRoughness).f32(m.clearcoatNormalScale);
             hashValue(h,m.specularColor);

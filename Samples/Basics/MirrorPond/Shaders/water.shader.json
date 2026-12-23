@@ -1,0 +1,1 @@
+{ "mode": "hooks", "hooks": ["surface", "light", "ambient"], "uniforms": { "deep": "vec3" }, "textures": ["mirror"] }

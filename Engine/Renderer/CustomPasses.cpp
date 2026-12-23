@@ -2,7 +2,7 @@
 #include "PipelineGraph.hpp"
 #include "ViewMath.hpp"
 
-#include <haniya/render/Components.hpp>
+#include <haniya/render/Projection.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -192,9 +192,11 @@ Result<PassViewGpu> PipelineGraphBuilder::viewOf(const RenderPassDesc& p, std::u
         if (auto e = render::validate(p.camera->lens)) return *e;
         viewRows({{}, p.camera->world, p.camera->lens}, static_cast<float>(w) / static_cast<float>(h), out.rows);
         eye = p.camera->world.origin;
+        out.eye[3] = render::isParallel(p.camera->lens) ? 1.0f : 0.0f;
     } else if (seen) {
         std::memcpy(out.rows, seen->rows, sizeof out.rows);
         eye = seen->eye;
+        out.eye[3] = render::isParallel(seen->view->lens) ? 1.0f : 0.0f;
         out.views = ctx.scene.views;
         out.clusters = ctx.scene.clusters;
         out.viewRecord = seen->viewIndex;
@@ -207,10 +209,10 @@ Result<PassViewGpu> PipelineGraphBuilder::viewOf(const RenderPassDesc& p, std::u
         out.rows[0][0] = out.rows[1][1] = out.rows[2][2] = out.rows[3][3] = 1.0f;
     }
     out.eye[0] = eye.x; out.eye[1] = eye.y; out.eye[2] = eye.z;
-    double back[4][4];
-    invert(out.rows, back);
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) out.back[r][c] = static_cast<float>(back[r][c]);
+    render::Matrix4 rows;
+    std::memcpy(rows.data(), out.rows, sizeof rows);
+    const auto back = render::inverse(rows);
+    for (int i = 0; i < 16; ++i) out.back[i / 4][i % 4] = static_cast<float>(back[i]);
     return out;
 }
 

@@ -4,6 +4,7 @@
 #include <haniya/render/MaterialSlots.hpp>
 #include <haniya/render/Resources.hpp>
 #include <array>
+#include <optional>
 
 namespace haniya::render {
 using world::EntityHandle;
@@ -37,6 +38,7 @@ struct Light {
     float range = 10;          // Point and spot only.
     float inner = .3f, outer = .5f;  // Spot half-angles in radians.
     bool castShadows = false;
+    std::uint32_t layers = ~0u;  // Lights the instances that share one of these, whose shadows it casts.
 };
 
 struct Lens {
@@ -49,6 +51,9 @@ struct Lens {
     // order, then entity slot, so several cameras can share one target.
     std::array<float, 4> viewport{0, 0, 1, 1};
     std::int32_t order = 0;
+    // Instead of fovY, height and the target's width to height: the matrix from view to clip space, column after column, for
+    // frusta to one side, tilted near planes and the like. nearPlane and farPlane still say which distances it covers.
+    std::optional<std::array<float, 16>> projection;
 };
 
 // Registers core.MeshInstance, core.Light, core.Lens and core.Canvas.
@@ -76,11 +81,15 @@ inline void hashValue(base::Hasher& h, const Light& l) noexcept {
     h.u64(std::uint64_t(l.kind));
     hashValue(h, l.color);
     h.f32(l.intensity).f32(l.range).f32(l.inner).f32(l.outer).boolean(l.castShadows);
+    if (l.layers != ~0u) h.u64(l.layers);
 }
 inline void hashValue(base::Hasher& h, const Lens& l) noexcept {
     h.boolean(l.orthographic).f32(l.fovY).f32(l.height).f32(l.nearPlane).f32(l.farPlane).u64(l.layers);
     hashFour(h, l.viewport);
     h.i64(l.order);
+    // Only when it is set, so that older digests still match.
+    if (l.projection)
+        for (const float x : *l.projection) h.f32(x);
 }
 
 Status install(World& world);

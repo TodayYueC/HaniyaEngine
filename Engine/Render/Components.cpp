@@ -1,4 +1,7 @@
 #include <haniya/render/Components.hpp>
+#include <haniya/render/Projection.hpp>
+
+#include <algorithm>
 #include <cmath>
 
 namespace haniya::render {
@@ -42,6 +45,8 @@ Status validate(const Lens& l) {
         return Error{ErrorCode::OutOfRange, l.orthographic ? "core.Lens.height" : "core.Lens.fov",
                      l.orthographic ? "must be above 0" : "must be within 0..pi"};
     if (!l.layers) return Error{ErrorCode::InvalidValue, "core.Lens.layers", "sees no layer"};
+    if (l.projection && !(std::ranges::all_of(*l.projection, [](float x) { return std::isfinite(x); }) && hasInverse(*l.projection)))
+        return Error{ErrorCode::InvalidValue, "core.Lens.projection", "must be finite and have an inverse"};
     const auto& v = l.viewport;
     if (!(v[0] >= 0 && v[1] >= 0 && v[2] > 0 && v[3] > 0 && v[0] + v[2] <= 1.0001f && v[1] + v[3] <= 1.0001f))
         return Error{ErrorCode::OutOfRange, "core.Lens.viewport", "must be a non-empty rectangle inside 0..1"};

@@ -108,6 +108,7 @@ void SceneEditing::enter(const render::Frame& frame) {
     lens_ = seen.lens;
     lens_.viewport = {0, 0, 1, 1};
     lens_.layers = ~0u;
+    lens_.projection.reset();  // It belongs to the place and the window it was made for.
     fly_.start(seen.world);
     pan_ = seen.world.origin;
     play_.canvas = lens_.orthographic;  // What is over a 3D view is no part of the scene and would be in the way.

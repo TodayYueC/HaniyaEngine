@@ -5,6 +5,8 @@
 #include "Ibl.hpp"
 #include "ViewMath.hpp"
 
+#include <haniya/render/Projection.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -43,7 +45,7 @@ void FrameRecorder::fillHeader() {
     if (mainView && mainView->view) {
         header.env.fogSunDir[3] = mainView->view->lens.nearPlane;
         header.env.fogSunColor[3] = mainView->view->lens.farPlane;
-        header.env.orthographic = mainView->view->lens.orthographic ? 1.0f : 0.0f;
+        header.env.orthographic = render::isParallel(mainView->view->lens) ? 1.0f : 0.0f;
     }
     if (useM2C && options.atmosphere) {
         skyParams = AtmosphereState::resolveSkyParams(*options.atmosphere, frame);
@@ -114,7 +116,7 @@ Status FrameRecorder::uploadFrame() {
                    {l.light.color.x * l.light.intensity, l.light.color.y * l.light.intensity, l.light.color.z * l.light.intensity,
                     l.light.range},
                    {l.direction.x, l.direction.y, l.direction.z, std::cos(l.light.outer)},
-                   {std::cos(l.light.inner), 0, 0, 0}};
+                   std::cos(l.light.inner), l.light.layers, {}};
         std::memcpy(frameData.data() + sizeof(Header) + i * sizeof(LightGpu), &g, sizeof g);
     }
 
@@ -245,12 +247,20 @@ Status FrameRecorder::cluster() {
                                   {inv.axis[0].y, inv.axis[1].y, inv.axis[2].y, inv.origin.y},
                                   {inv.axis[0].z, inv.axis[1].z, inv.axis[2].z, inv.origin.z}};
         std::memcpy(v.rows, rows, sizeof rows);
-        const float t = std::tan(lens.fovY * .5f);
-        v.lens[0] = lens.orthographic ? lens.height * .5f * w.aspect : t * w.aspect;
-        v.lens[1] = lens.orthographic ? lens.height * .5f : t;
+        // Tiles of the picture are boxes in view space for every matrix that only scales and moves across the axis.
+        const auto p = render::projectionOf(lens, w.aspect);
+        const bool parallel = render::isParallel(lens);
+        const int middle = parallel ? 3 : 2;
+        const bool upright = p[0] > 0 && p[5] > 0 && !p[1] && !p[4] && !p[5 - middle] && !p[9 - middle];
+        const bool plain = !p[12] && !p[13] && p[14] == (parallel ? 0.f : -1.f) && p[15] == (parallel ? 1.f : 0.f);
+        if (upright && plain) {
+            const float side = parallel ? -1.f : 1.f;
+            v.lens[0] = 1 / p[0], v.lens[1] = 1 / p[5];
+            v.lens[2] = side * p[middle] / p[0], v.lens[3] = side * p[4 + middle] / p[5];
+        }
         v.depth[0] = lens.nearPlane;
         v.depth[1] = lens.farPlane;
-        v.depth[3] = lens.orthographic ? 1.0f : 0.0f;
+        v.depth[3] = parallel ? 1.0f : 0.0f;
         const float viewport[4] = {static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
                                    static_cast<float>(w.rect.height)};
         std::copy(viewport, viewport + 4, v.viewport);

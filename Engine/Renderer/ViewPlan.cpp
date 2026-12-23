@@ -216,9 +216,10 @@ Status FrameRecorder::planViews() {
 }
 
 void FrameRecorder::emitCasters(Work& w) {
+    const auto casts = [&, layers = frame.lights[shadowLight].light.layers](const render::DrawItem& item) { return item.castShadows && (item.layers & layers); };
     for (std::uint32_t i = 0; i < frame.blendedBegin;) {
         const auto& item = frame.items[i];
-        if (!item.castShadows) {
+        if (!casts(item)) {
             ++i;
             continue;
         }
@@ -226,12 +227,13 @@ void FrameRecorder::emitCasters(Work& w) {
         const auto& matI = frame.materials[item.materialIndex].second;
         const auto& shI = impl.shaderOf(frame, item, Kind::Shadow);
         const bool mirI = item.world.determinant() < 0;
-        while (j < frame.blendedBegin && frame.items[j].castShadows && frame.items[j].mesh == item.mesh &&
+        while (j < frame.blendedBegin && casts(frame.items[j]) && frame.items[j].mesh == item.mesh &&
                frame.items[j].meshVersion == item.meshVersion && frame.items[j].first == item.first &&
                frame.items[j].count == item.count &&
                impl.shaderOf(frame, frame.items[j], Kind::Shadow) == shI &&
                frame.materials[frame.items[j].materialIndex].second.polygonOffset == matI.polygonOffset &&
                frame.materials[frame.items[j].materialIndex].second.pointSize == matI.pointSize &&
+               frame.materials[frame.items[j].materialIndex].second.lineWidth == matI.lineWidth &&
                frame.materials[frame.items[j].materialIndex].second.cull == matI.cull &&
                (!matI.cull || *matI.cull == render::CullMode::None || (frame.items[j].world.determinant() < 0) == mirI))
             ++j;
@@ -266,7 +268,7 @@ Status FrameRecorder::planCascades() {
     const float aspect = mainView->aspect;
     std::optional<render::Bounds> casters;
     for (std::uint32_t i = 0; i < frame.blendedBegin; ++i)
-        if (frame.items[i].castShadows) {
+        if (frame.items[i].castShadows && (frame.items[i].layers & frame.lights[shadowLight].light.layers)) {
             const auto& b = frame.items[i].bounds;
             if (!casters)
                 casters = b;

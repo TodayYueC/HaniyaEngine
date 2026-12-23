@@ -74,6 +74,17 @@ Status patchMeshInstance(JSContext* ctx, render::MeshInstance& mi, JSValueConst 
     return {};
 }
 
+// Sixteen numbers, or null to go back to fovY or height.
+Status patchProjection(JSContext* ctx, JSValueConst lens, std::optional<std::array<float, 16>>& to, const std::string& path) {
+    JSValue v = JS_GetPropertyStr(ctx, lens, "projection");
+    std::array<float, 16> m{};
+    const bool given = !JS_IsUndefined(v), none = JS_IsNull(v), ok = !given || none || jsReadFloatArray(ctx, v, m.data(), 16);
+    JS_FreeValue(ctx, v);
+    if (!ok) return Error{ErrorCode::InvalidValue, path, "expected the 16 numbers of a Mat4, or null"};
+    if (given) to = none ? std::nullopt : std::optional(m);
+    return {};
+}
+
 Status patchLens(JSContext* ctx, render::Lens& lens, JSValueConst data) {
     if (JS_IsUndefined(data)) return render::validate(lens);
     if (!JS_IsObject(data)) return Error{ErrorCode::InvalidValue, "core.Lens", "expected Lens object"};
@@ -85,6 +96,7 @@ Status patchLens(JSContext* ctx, render::Lens& lens, JSValueConst data) {
     if (auto e = jsOptInt32(ctx, data, "order", lens.order, "core.Lens.order")) return e;
     if (auto e = jsOptUint32(ctx, data, "layers", lens.layers, "core.Lens.layers")) return e;
     if (auto e = jsOptFloatArray(ctx, data, "viewport", lens.viewport.data(), 4, "core.Lens.viewport")) return e;
+    if (auto e = patchProjection(ctx, data, lens.projection, "core.Lens.projection")) return e;
     return render::validate(lens);
 }
 
@@ -112,6 +124,7 @@ Status patchLight(JSContext* ctx, render::Light& light, JSValueConst data) {
     if (auto e = jsOptFloat(ctx, data, "inner", light.inner, "core.Light.inner")) return e;
     if (auto e = jsOptFloat(ctx, data, "outer", light.outer, "core.Light.outer")) return e;
     if (auto e = jsOptBool(ctx, data, "castShadows", light.castShadows, "core.Light.castShadows")) return e;
+    if (auto e = jsOptUint32(ctx, data, "layers", light.layers, "core.Light.layers")) return e;
     return render::validate(light);
 }
 

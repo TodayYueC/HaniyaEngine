@@ -160,6 +160,7 @@ struct Stats {
     // Material shaders drawn with the standard material, and effects left out, because they are
     // not compiled. The picture stays complete; callers show these names.
     std::vector<std::string> fallbacks;
+    std::vector<std::string> limits;  // What the graphics card draws smaller than asked for.
     std::vector<std::string> passes;  // render graph passes that ran, in order
     // Disjoint CPU wall times (zero unless measureCpu). Excludes target, mesh and material
     // preparation before updateScene, local teardown on return and submission.

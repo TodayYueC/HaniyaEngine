@@ -1,0 +1,17 @@
+{
+  "format": 2,
+  "id": "9d2f6c0b7a5e4c1390be47d1a83f5c26",
+  "name": "Mirror pond",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "shadersDir": "Shaders",
+  "tickHz": 60,
+  "window": { "title": "Mirror pond", "width": 1280, "height": 720, "resizable": true },
+  "render": { "antialias": { "samples": 4 } },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft"],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"]
+  }
+}

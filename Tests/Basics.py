@@ -9,7 +9,8 @@ import tempfile
 from StylizedBay import REPO, haniya
 
 KEYS = {"EndlessMap": ["KeyW", "KeyA"], "SavedGame": ["Space", "KeyD", "KeyK"], "LiveMusic": ["KeyW", "Space"], "Together": ["KeyH", "KeyD"],
-        "NoiseVolume": ["KeyD", "KeyW"], "InkCartoon": ["KeyD", "KeyW"], "LanternHall": ["KeyD", "KeyA"]}
+        "NoiseVolume": ["KeyD", "KeyW"], "InkCartoon": ["KeyD", "KeyW"], "LanternHall": ["KeyD", "KeyA"],
+        "MirrorPond": ["KeyD", "KeyA"]}
 
 
 def main():

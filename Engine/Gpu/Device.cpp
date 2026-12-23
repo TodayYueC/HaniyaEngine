@@ -201,6 +201,7 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
     features.features.samplerAnisotropy = have.features.samplerAnisotropy;
     features.features.largePoints = have.features.largePoints;
+    features.features.wideLines = have.features.wideLines;
     features.features.alphaToOne = have.features.alphaToOne;
     features.features.independentBlend = d.independentBlend = have.features.independentBlend;
     features.features.multiDrawIndirect = have.features.multiDrawIndirect;

@@ -50,7 +50,7 @@ VertexOut _haniyaVertex(uint vertId, uint instId) {
     o.uvs = float4(vi.uv, vi.uv1);
     o.color = vi.color * t.tint;
     o.instance = t.params;
-    o.material = mat;
+    o.ids = uint2(mat, t.layers);
     return o;
 }
 
@@ -144,6 +144,8 @@ float3 _haniyaHookLighting(Surface s, EnvContext env) {
     _HaniyaLights lights = _haniyaLightsOf(s, header);
     for (uint k = 0; k < lights.count; ++k) {
         LightSample ls = _haniyaLight(header, _haniyaLightIndex(lights, k), s, b.n);
+        if (ls.kind == _haniyaElsewhere)
+            continue;
         sum += light(s, ls, lctx);
     }
     return sum;
@@ -158,16 +160,16 @@ SurfaceContext _haniyaSurfaceContext(Surface s, uint material, bool front, EnvCo
     sctx.eye = pc.eye.xyz;
     sctx.viewport = env.viewport;
     sctx.frontFace = front;
-    sctx.viewDir = normalize(pc.eye.xyz - s.position);
+    sctx.viewDir = _haniyaToEye(s.position);
     return sctx;
 }
 
 // The surface after its hook, before the alpha mask.
 Surface _haniyaHooked(MaterialData m, VertexOut i, bool front, EnvContext env) {
-    _haniyaBindMaterial(i.material);
+    _haniyaBindMaterial(i.ids.x);
     Surface s = _haniyaSurface(m, i, front);
 #ifdef _HANIYA_HAS_SURFACE
-    surface(s, _haniyaSurfaceContext(s, i.material, front, env));
+    surface(s, _haniyaSurfaceContext(s, i.ids.x, front, env));
 #endif
     return s;
 }
@@ -197,7 +199,7 @@ float3 _haniyaShaded(Surface s, EnvContext env) {
 #ifndef _HANIYA_OUTPUT
 [shader("fragment")]
 float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
-    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.ids.x * 128);
     EnvContext env = makeEnvContext();
     Surface s = _haniyaHooked(m, i, front, env);
     _haniyaMask(m, s.albedo.a);
@@ -217,12 +219,12 @@ float3 shadedColor(Surface s) { return _haniyaShaded(s, makeEnvContext()); }
 constexpr const char* outputEntry = R"(
 [shader("fragment")]
 _HANIYA_OUTPUT outputMain(VertexOut i, bool front : SV_IsFrontFace) _HANIYA_OUTPUT_SEMANTIC {
-    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.ids.x * 128);
     EnvContext env = makeEnvContext();
     Surface s = _haniyaHooked(m, i, front, env);
     _haniyaMask(m, s.albedo.a);
     _haniyaOutput::_haniyaBind();
-    return _HANIYA_WIDEN(_haniyaOutput::output(s, _haniyaSurfaceContext(s, i.material, front, env)));
+    return _HANIYA_WIDEN(_haniyaOutput::output(s, _haniyaSurfaceContext(s, i.ids.x, front, env)));
 }
 )";
 

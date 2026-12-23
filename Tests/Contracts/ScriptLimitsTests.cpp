@@ -225,7 +225,7 @@ void readingComponents() {
         ctx.setTransform(g.e, { position: [1, 2, 3] });
         ctx.add(g.e, MeshInstance, { mesh: g.mesh, materials: g.mats, tint: [1, 0.5, 0.25, 1], params: [1, 2, 3, 4], layers: 5, pickable: false });
         ctx.add(g.e, Canvas, { layer: 2, order: -1, scissor: [0, 0, 0.5, 1] });
-        ctx.add(g.e, Light, { kind: "spot", color: [1, 0.5, 0], intensity: 3, range: 9 });
+        ctx.add(g.e, Light, { kind: "spot", color: [1, 0.5, 0], intensity: 3, range: 9, layers: 6 });
         ctx.add(g.e, Lens, { fovY: 0.75, near: 0.5, far: 50, order: 3 });
         ctx.add(g.e, Stats, { hp: 7, at: [1, 1, 1] });
         return;
@@ -239,14 +239,16 @@ void readingComponents() {
         const c = ctx.get(g.e, Canvas);
         assert(c.layer === 2 && c.order === -1 && c.scissor[2] === 0.5, "canvas");
         const l = ctx.get(g.e, Light);
-        assert(l.kind === "spot" && l.intensity === 3 && l.range === 9 && l.color[1] === 0.5, "light");
+        assert(l.kind === "spot" && l.intensity === 3 && l.range === 9 && l.color[1] === 0.5 && l.layers === 6, "light");
         const lens = ctx.get(g.e, Lens);
-        assert(lens.fovY === 0.75 && lens.near === 0.5 && lens.far === 50 && lens.order === 3 && lens.orthographic === false, "lens");
+        assert(lens.fovY === 0.75 && lens.near === 0.5 && lens.far === 50 && lens.order === 3 && lens.orthographic === false && lens.projection === null, "lens");
+        ctx.set(g.e, Lens, { projection: Mat4.perspective(1, 2, 0.5, 50) });
         assert(ctx.has(g.e, Light) && ctx.has(g.e, Canvas), "present");
         const s = ctx.get(g.e, Stats);
         assert(s.hp === 7 && s.at[0] === 1 && s.alive === true, "custom");
         ctx.set(g.e, Stats, { hp: 9 });
         ctx.set(g.e, Light, { intensity: 4 });
+        ctx.set(g.e, Light, { layers: 2 });
         ctx.query([MeshInstance, Light, Lens, Canvas], (q) => {
           assert(q.count === 1 && q.Light.kind[0] === "spot" && q.Lens.order[0] === 3 && q.Canvas.layer[0] === 2, "columns");
           q.MeshInstance.tint[0] = 0.125;
@@ -261,7 +263,13 @@ void readingComponents() {
       const l = ctx.get(g.e, Light);
       assert(l.intensity === 4 && l.kind === "spot", "light patch");
       assert(ctx.get(g.e, MeshInstance).tint[0] === 0.125 && ctx.get(g.e, MeshInstance).materials.length === 2, "column write");
-      assert(ctx.get(g.e, Lens).far === 60, "lens column");)",
+      assert(ctx.get(g.e, Lens).far === 60, "lens column");
+      const p = ctx.get(g.e, Lens).projection;
+      assert(p.length === 16 && p[11] === -1 && Math.abs(p[5] - 2 * p[0]) < 1e-6 && l.layers === 2, "projection and layers");
+      const refused = (projection) => { try { ctx.set(g.e, Lens, { projection }); } catch (e) { return String(e); } return ""; };
+      assert(refused([1, 2]).includes("16 numbers") && refused(new Array(16).fill(0)).includes("inverse"), "a matrix that shows nothing");
+      ctx.set(g.e, Lens, { projection: null });
+      assert(ctx.get(g.e, Lens).projection === null, "without a matrix again");)",
                {}, "const Stats = defineComponent('g.Stats', { hp: f32(1), at: vec3([0, 0, 0]), alive: bool(true) });\n", ", Stats");
     for (int i = 0; i < 3; ++i) rig.step();
 }

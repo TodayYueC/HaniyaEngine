@@ -140,11 +140,13 @@ Json objectExtras(const ObjectData& o, const std::function<std::size_t(const std
         const auto& l = *o.light;
         out["light"] = {{"kind", lights[std::size_t(l.kind)]}, {"color", vec(l.color)}, {"intensity", l.intensity}, {"range", l.range},
                         {"inner", l.inner}, {"outer", l.outer}, {"castShadows", l.castShadows}};
+        if (l.layers != render::Light{}.layers) out["light"]["layers"] = l.layers;
     }
     if (o.lens) {
         const auto& l = *o.lens;
         out["lens"] = {{"orthographic", l.orthographic}, {"fovY", l.fovY}, {"height", l.height}, {"near", l.nearPlane}, {"far", l.farPlane},
                        {"layers", l.layers}, {"viewport", l.viewport}, {"order", l.order}};
+        if (l.projection) out["lens"]["projection"] = *l.projection;
     }
     if (o.canvas) {
         out["canvas"] = {{"layer", o.canvas->layer}, {"order", o.canvas->order}};
@@ -170,13 +172,14 @@ ObjectData objectFrom(const Json& json, const std::string& where, const std::fun
         const Reader from(*light, where + "/light");
         auto& l = out.light.emplace();
         from("kind", lights, l.kind), from("color", l.color), from("intensity", l.intensity), from("range", l.range);
-        from("inner", l.inner), from("outer", l.outer), from("castShadows", l.castShadows);
+        from("inner", l.inner), from("outer", l.outer), from("castShadows", l.castShadows), from("layers", l.layers);
     }
     if (const auto* lens = read.find("lens")) {
         const Reader from(*lens, where + "/lens");
         auto& l = out.lens.emplace();
         from("orthographic", l.orthographic), from("fovY", l.fovY), from("height", l.height), from("near", l.nearPlane), from("far", l.farPlane);
         from("layers", l.layers), from("viewport", l.viewport), from("order", l.order);
+        if (from.find("projection")) from("projection", l.projection.emplace());
     }
     if (const auto* canvas = read.find("canvas")) {
         const Reader from(*canvas, where + "/canvas");
@@ -220,6 +223,7 @@ Json materialExtras(const MaterialAsset& material) {
     if (m.polygonOffset != plain.polygonOffset) out["polygonOffset"] = {m.polygonOffset.factor, m.polygonOffset.units};
     if (m.displacementBounds != plain.displacementBounds) out["displacementBounds"] = vec(m.displacementBounds);
     if (m.pointSize != plain.pointSize) out["pointSize"] = m.pointSize;
+    if (m.lineWidth != plain.lineWidth) out["lineWidth"] = m.lineWidth;
     // Other programs see these brought into the range glTF allows, or not at all without their texture.
     const auto& c = m.baseColor;
     if (std::max({c.r, c.g, c.b, c.a}) > 1 || std::min({c.r, c.g, c.b, c.a}) < 0) out["baseColor"] = vec(c);
@@ -259,7 +263,7 @@ void applyMaterial(const Json& json, const std::string& where, MaterialAsset& ma
     if (const auto* pixels = read.find("pixels")) m.pixels = pixelsFrom(*pixels, where + "/pixels");
     std::array<float, 2> offset{};
     read("polygonOffset", offset), m.polygonOffset = {offset[0], offset[1]};
-    read("displacementBounds", m.displacementBounds), read("pointSize", m.pointSize), read("baseColor", m.baseColor), read("emissive", m.emissive);
+    read("displacementBounds", m.displacementBounds), read("pointSize", m.pointSize), read("lineWidth", m.lineWidth), read("baseColor", m.baseColor), read("emissive", m.emissive);
     read("normalScale", m.normalScale), read("occlusionStrength", m.occlusionStrength), read("clearcoatNormalScale", m.clearcoatNormalScale);
     read("cutoff", m.cutoff), read("alpha", m.alpha), read("doubleSided", m.doubleSided);
     if (const auto* all = read.find("uniforms"))

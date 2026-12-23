@@ -29,6 +29,7 @@ Json frameMeta(const ObservedFrame& img) {
         {"viewport", {img.width, img.height}},
         {"iblRebuilds", img.stats.iblRebuilds},
         {"fallbacks", img.stats.fallbacks},
+        {"limits", img.stats.limits},
         {"skipped", std::move(skipped)},
     };
 }

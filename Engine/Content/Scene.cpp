@@ -61,11 +61,11 @@ Result<Value> scene(const Request& request) {
 
 bool same(const std::optional<render::Light>& x, const std::optional<render::Light>& y) noexcept {
     return x.has_value() == y.has_value() && (!x || (x->kind == y->kind && x->color == y->color && x->intensity == y->intensity && x->range == y->range &&
-                                                     x->inner == y->inner && x->outer == y->outer && x->castShadows == y->castShadows));
+                                                     x->inner == y->inner && x->outer == y->outer && x->castShadows == y->castShadows && x->layers == y->layers));
 }
 bool same(const std::optional<render::Lens>& x, const std::optional<render::Lens>& y) noexcept {
     return x.has_value() == y.has_value() && (!x || (x->orthographic == y->orthographic && x->fovY == y->fovY && x->height == y->height && x->nearPlane == y->nearPlane &&
-                                                     x->farPlane == y->farPlane && x->layers == y->layers && x->viewport == y->viewport && x->order == y->order));
+                                                     x->farPlane == y->farPlane && x->layers == y->layers && x->viewport == y->viewport && x->order == y->order && x->projection == y->projection));
 }
 bool same(const std::optional<render::Canvas>& x, const std::optional<render::Canvas>& y) noexcept {
     return x.has_value() == y.has_value() && (!x || (x->layer == y->layer && x->order == y->order && x->clip == y->clip && x->scissor == y->scissor));

@@ -276,6 +276,7 @@ void CommandList::setPipeline(PipelineHandle h) {
     s.device->vk.vkCmdBindPipeline(s.cmd, p->compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS, p->pipeline);
     if (!p->compute)
         s.device->vk.vkCmdSetFrontFace(s.cmd, VK_FRONT_FACE_COUNTER_CLOCKWISE);
+        if (p->lines) s.device->vk.vkCmdSetLineWidth(s.cmd, 1.0f);
     s.hasPipeline = true;
     s.computePipeline = p->compute;
     s.pipelineConstants = p->pushConstantBytes;
@@ -408,6 +409,15 @@ void CommandList::setFrontFace(bool clockwise) {
     if (!s.inPass || !s.hasPipeline || s.computePipeline)
         return s.fail(Error{ErrorCode::InvalidValue, "commands.frontFace", "setFrontFace needs a graphics pipeline inside a pass"});
     s.device->vk.vkCmdSetFrontFace(s.cmd, clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE);
+}
+
+void CommandList::setLineWidth(float pixels) {
+    auto& s = *impl_;
+    if (s.error)
+        return;
+    if (!s.inPass || !s.hasPipeline || s.computePipeline)
+        return s.fail(Error{ErrorCode::InvalidValue, "commands.lineWidth", "setLineWidth needs a graphics pipeline inside a pass"});
+    s.device->vk.vkCmdSetLineWidth(s.cmd, pixels);
 }
 
 void CommandList::release(BufferHandle h) {

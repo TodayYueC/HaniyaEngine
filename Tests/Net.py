@@ -97,6 +97,7 @@ class Server(BaseHTTPRequestHandler):
 
 
 class Servers(ThreadingHTTPServer):
+    request_queue_size = 128  # The game asks for a dozen things at once; Windows refuses what does not fit.
     daemon_threads = True
 
     def get_request(self):

@@ -4,9 +4,12 @@
 #include "FrameRecorder.hpp"
 #include "ViewMath.hpp"
 
+#include <haniya/render/Projection.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <sstream>
 #include <tuple>
 
 namespace haniya::renderer::detail {
@@ -47,20 +50,13 @@ Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, const PassShap
     if (!activeSky.empty()) {
         HANIYA_TRY(skyPipe, impl.skyPipeline(activeSky, pass.format, *pass.depth, pass.samples));
         l.setPipeline(skyPipe);
-        const auto rAxis = normalized(w.view->world.axis[0]);
-        const auto uAxis = normalized(w.view->world.axis[1]);
-        const auto fAxis = normalized(w.view->world.axis[2] * -1.0f);
-        const float tanY = w.view->lens.orthographic ? 0.0f : std::tan(w.view->lens.fovY * 0.5f);
+        const auto rays = skyRays(*w.view, w.aspect, w.jitter);
         SkyConstants sc{};
-        sc.right[0] = rAxis.x; sc.right[1] = rAxis.y; sc.right[2] = rAxis.z;
-        sc.up[0] = uAxis.x; sc.up[1] = uAxis.y; sc.up[2] = uAxis.z;
-        sc.forward[0] = fAxis.x; sc.forward[1] = fAxis.y; sc.forward[2] = fAxis.z;
-        // The projection moves by the jitter; so must the directions seen through each pixel.
-        for (int i = 0; i < 3; ++i)
-            sc.forward[i] -= sc.right[i] * (tanY * w.aspect * w.jitter[0]) + sc.up[i] * (tanY * w.jitter[1]);
+        sc.right[0] = rays.right.x; sc.right[1] = rays.right.y; sc.right[2] = rays.right.z;
+        sc.up[0] = rays.up.x; sc.up[1] = rays.up.y; sc.up[2] = rays.up.z;
+        sc.forward[0] = rays.forward.x; sc.forward[1] = rays.forward.y; sc.forward[2] = rays.forward.z;
         sc.eye[0] = w.eye.x; sc.eye[1] = w.eye.y; sc.eye[2] = w.eye.z;
-        sc.lens[0] = tanY * w.aspect; sc.lens[1] = tanY;
-        sc.lens[2] = w.view->lens.orthographic ? 1.0f : 0.0f;
+        sc.lens[0] = rays.x; sc.lens[1] = rays.y;
         sc.frame = constants.frame;
         sc.encode = pass.encode;
         l.pushConstants(std::as_bytes(std::span(&sc, 1)));
@@ -76,6 +72,12 @@ Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, const PassShap
 
 Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShape& pass, std::array<float, 4> clear,
                                 std::uint32_t shadowMap, std::size_t offscreenIdx) {
+    const auto limited = [&](const char* what, float wanted, float most) {
+        if (wanted <= most) return;
+        std::ostringstream note;
+        note << what << ' ' << wanted << " is drawn as " << most << ", the most of " << device->adapter().name;
+        if (std::ranges::find(stats.limits, note.str()) == stats.limits.end()) stats.limits.push_back(note.str());
+    };
     const bool motion = which == Which::Motion;  // shadowMap is the motion data then
     gpu::PipelineHandle current{};
     bool clockwise = false;
@@ -113,6 +115,7 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
         constants.eye[0] = w.eye.x;
         constants.eye[1] = w.eye.y;
         constants.eye[2] = w.eye.z;
+        constants.eye[3] = !w.shadow && render::isParallel(w.view->lens) ? 1.0f : 0.0f;
         constants.visible = w.visible;
         constants.viewRecord = w.viewIndex;
         for (std::size_t b = 0; b < w.batches.size(); ++b) {
@@ -159,6 +162,11 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
             constants.vertices = glyphs ? slotOf(w.buffers->glyphs) : mesh->bufferSlot;
             constants.vertexBase = glyphs ? 1u : mesh->vertexBase; // mesh offsets are 16-byte aligned
             const bool points = mesh->topology == render::Topology::Points;
+            if (points) limited("pointSize", material.pointSize, device->adapter().maxPointSize);
+            if (mesh->topology == render::Topology::Lines) {
+                limited("lineWidth", material.lineWidth, device->adapter().maxLineWidth);
+                l.setLineWidth(std::min(material.lineWidth, device->adapter().maxLineWidth));
+            }
             // The same rule as the pipeline's: only a mask of a multisampled pass becomes coverage.
             const bool coverage = pass.samples > 1 && kind == Kind::Opaque && material.effectiveAlphaMode() == 1;
             constants.encode = (constants.encode & 3u) | (coverage ? 4u : 0u) |

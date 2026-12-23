@@ -125,7 +125,7 @@ template<class S> void item(S& s, render::MaterialData& m) {
     all(s, m.baseColor, m.metallic, m.roughness, m.emissive, m.alpha, m.cutoff, m.doubleSided, m.unlit, m.distanceField, m.shader);
     for (auto& p : m.params) flat(s, p);
     all(s, m.normalScale, m.occlusionStrength, m.ior, m.specular, m.specularColor, m.clearcoat, m.clearcoatRoughness,
-        m.clearcoatNormalScale, m.uv, m.pointSize, m.blend, m.depthTest, m.depthWrite, m.cull, m.polygonOffset.factor,
+        m.clearcoatNormalScale, m.uv, m.pointSize, m.lineWidth, m.blend, m.depthTest, m.depthWrite, m.cull, m.polygonOffset.factor,
         m.polygonOffset.units, m.displacementBounds, m.uniforms, m.pixels.blend, m.pixels.channels, m.pixels.depthCompare, m.pixels.stencil);
 }
 template<class S> void item(S& s, render::TextureBinding& b) { all(s, b.filter, b.wrap, b.wrapV); }
@@ -136,9 +136,9 @@ template<class S> void item(S& s, render::MeshData& m) {
         m.vertexStreams, m.topology, m.vertexCount);
 }
 template<class S> void item(S& s, MeshAsset& m) { all(s, m.key, m.name, m.data, m.materials); }
-template<class S> void item(S& s, render::Light& l) { all(s, l.kind, l.color, l.intensity, l.range, l.inner, l.outer, l.castShadows); }
+template<class S> void item(S& s, render::Light& l) { all(s, l.kind, l.color, l.intensity, l.range, l.inner, l.outer, l.castShadows, l.layers); }
 template<class S, std::size_t N> void item(S& s, std::array<float, N>& v) { for (auto& each : v) flat(s, each); }
-template<class S> void item(S& s, render::Lens& l) { all(s, l.orthographic, l.fovY, l.height, l.nearPlane, l.farPlane, l.layers, l.viewport, l.order); }
+template<class S> void item(S& s, render::Lens& l) { all(s, l.orthographic, l.fovY, l.height, l.nearPlane, l.farPlane, l.layers, l.viewport, l.order, l.projection); }
 template<class S> void item(S& s, render::Canvas& c) { all(s, c.layer, c.order, c.clip, c.scissor); }
 template<class S> void item(S& s, SceneMember& m) { item(s, m.key); }
 template<class S> void item(S& s, SceneValue& v) { variant(s, v); }

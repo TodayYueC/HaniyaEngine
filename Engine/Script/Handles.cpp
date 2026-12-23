@@ -83,7 +83,7 @@ bool jsReadByteView(JSContext* ctx, JSValueConst v, std::vector<std::uint8_t>& o
 }
 
 JSValue jsNewFloats(JSContext* ctx, std::span<const float> values) {
-    std::array<JSValue, 4> list;  // No component has longer ones.
+    std::array<JSValue, 16> list;  // A matrix is the longest that a component has.
     assert(values.size() <= list.size());
     for (std::size_t i = 0; i < values.size(); ++i) list[i] = JS_NewFloat64(ctx, values[i]);
     return JS_NewArrayFrom(ctx, int(values.size()), list.data());

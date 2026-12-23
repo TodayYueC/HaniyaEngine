@@ -4,6 +4,8 @@
 #include "Smoothing.hpp"
 #include "ViewMath.hpp"
 
+#include <haniya/render/Projection.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -16,12 +18,13 @@ std::uint64_t keyOf(render::MaterialHandle h) { return std::uint64_t(h.generatio
 
 // rows(past) * inverse(rows(now)), so that a pixel and its depth name a point of the previous frame.
 void reproject(const float now[4][4], const float past[4][4], float out[4][4]) {
-    double back[4][4];
-    invert(now, back);
+    render::Matrix4 rows;
+    std::memcpy(rows.data(), now, sizeof rows);
+    const auto back = render::inverse(rows);
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c) {
             double sum = 0;
-            for (int k = 0; k < 4; ++k) sum += past[r][k] * back[k][c];
+            for (int k = 0; k < 4; ++k) sum += past[r][k] * back[k * 4 + c];
             out[r][c] = static_cast<float>(sum);
         }
 }
@@ -161,13 +164,13 @@ Status FrameRecorder::uploadMotion() {
         m.extra = pastExtra;
         m.near = lens.nearPlane;
         m.far = lens.farPlane;
-        m.orthographic = lens.orthographic;
+        m.orthographic = render::isParallel(lens);
         w.motionIndex = static_cast<std::uint32_t>(data.size());
         data.push_back(m);
 
         TemporalView view{w.rect, {}};
         reproject(now.rows, before.rows, view.push.past);
-        view.push.flags = (known ? 0u : 1u) | (lens.orthographic ? 2u : 0u);
+        view.push.flags = (known ? 0u : 1u) | (render::isParallel(lens) ? 2u : 0u);
         view.push.near = lens.nearPlane;
         view.push.far = lens.farPlane;
         const float rect[4] = {static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
