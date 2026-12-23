@@ -1,5 +1,6 @@
 #pragma once
 // Helpers for compiling dual-layer Slang shaders from JSON ops, script requests, and project shader folders.
+#include <haniya/base/Paths.hpp>
 #include <haniya/renderer/Renderer.hpp>
 #include <haniya/gpu/Shaders.hpp>
 #include <haniya/runtime/Session.hpp>
@@ -30,7 +31,7 @@ inline bool insideProjectRoot(const std::filesystem::path& root, const std::file
 
 inline std::string readFileText(const std::filesystem::path& file) {
     std::ifstream in(file, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot read " + file.string());
+    if (!in) throw std::runtime_error("cannot read " + base::pathText(file));
     std::ostringstream ss;
     ss << in.rdbuf();
     return ss.str();
@@ -126,7 +127,7 @@ inline renderer::ShaderSource jsonToShaderSource(const nlohmann::json& op, const
         const auto rel = op.at("path").get<std::string>();
         if (!runtime::isCleanRelativePath(rel))
             throw std::invalid_argument("shader path escapes project root: " + rel);
-        const auto full = root / std::filesystem::path(rel);
+        const auto full = root / base::pathOf(rel);
         if (!insideProjectRoot(root, full))
             throw std::invalid_argument("shader path escapes project root: " + rel);
         src.code = readFileText(full);
@@ -141,7 +142,7 @@ inline renderer::ShaderSource jsonToShaderSource(const nlohmann::json& op, const
 inline std::vector<std::filesystem::path> projectShaders(const runtime::ProjectManifest& manifest) {
     std::vector<std::filesystem::path> files;
     std::error_code ec;
-    for (const auto& entry : std::filesystem::directory_iterator(manifest.root / manifest.shadersDir, ec))
+    for (const auto& entry : std::filesystem::directory_iterator(manifest.root / base::pathOf(manifest.shadersDir), ec))
         if (entry.is_regular_file(ec) && entry.path().extension() == ".slang") files.push_back(entry.path());
     std::sort(files.begin(), files.end());
     return files;
@@ -166,7 +167,7 @@ inline gpu::ShaderFiles includes(const std::string& folder, FileText files) {
 // Beside a .slang file, <name>.shader.json says what it is and what it takes.
 inline base::Result<renderer::ShaderSource> projectShader(const std::string& file, const FileText& files) {
     renderer::ShaderSource src;
-    src.name = std::filesystem::path(file).stem().string();
+    src.name = base::pathText(base::pathOf(file).stem());
     auto code = files(file);
     if (auto* error = std::get_if<base::Error>(&code)) return *error;
     src.code = std::get<std::string>(std::move(code));
@@ -198,7 +199,7 @@ inline base::Error placed(base::Error error, const std::string& file) {
 }
 
 inline world::Status compileProjectShader(const runtime::ProjectManifest& manifest, const std::filesystem::path& path, renderer::Materials& materials) {
-    const auto file = std::filesystem::relative(path, manifest.root).generic_string();
+    const auto file = base::pathText(std::filesystem::relative(path, manifest.root));
     const auto source = projectShader(file, projectFiles(manifest));
     if (auto* error = std::get_if<base::Error>(&source)) return *error;
     if (auto error = materials.compile(std::get<renderer::ShaderSource>(source))) return placed(std::move(*error), file);

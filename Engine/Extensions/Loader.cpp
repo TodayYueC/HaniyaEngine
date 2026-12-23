@@ -1,5 +1,6 @@
 #include "Internal.hpp"
 #include <haniya/base/Digest.hpp>
+#include <haniya/base/Paths.hpp>
 #include <fstream>
 #include <vector>
 #ifdef _WIN32
@@ -48,7 +49,7 @@ Result<fs::path> resolveLibraryPath(const fs::path& root, std::string_view relPa
     if (!isCleanRel(relPath))
         return Error{ErrorCode::OutsideRoot, std::string(relPath), "extension path must be clean and root-relative"};
     std::error_code ec;
-    const fs::path base = root / fs::path(std::string(relPath));
+    const fs::path base = root / base::pathOf(relPath);
     std::vector<fs::path> candidates;
     candidates.push_back(base);
     if (!base.has_extension()) {
@@ -71,7 +72,7 @@ Result<fs::path> resolveLibraryPath(const fs::path& root, std::string_view relPa
 
 Result<std::string> digestFile(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
-    if (!in) return Error{ErrorCode::MissingInput, file.string(), "cannot read extension binary"};
+    if (!in) return Error{ErrorCode::MissingInput, base::pathText(file), "cannot read extension binary"};
     base::Hasher h;
     char buf[8192];
     while (in) {
@@ -132,7 +133,7 @@ Result<DynamicLib> DynamicLib::open(const fs::path& projectRoot, std::string_vie
     DynamicLib lib;
     lib.path = std::string(relPath);
     std::error_code ec;
-    lib.file = fs::relative(full, fs::weakly_canonical(projectRoot, ec), ec).generic_string();
+    lib.file = base::pathText(fs::relative(full, fs::weakly_canonical(projectRoot, ec), ec));
     lib.digest = std::get<std::string>(std::move(dig));
 #ifdef _WIN32
     HMODULE mod = LoadLibraryW(full.c_str());

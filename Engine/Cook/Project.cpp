@@ -1,5 +1,6 @@
 #include "Files.hpp"
 #include "Release.hpp"
+#include <haniya/base/Paths.hpp>
 #include <haniya/runtime/Scene.hpp>
 #include "EngineDigest.inc"
 #include <haniya/base/Sha256.hpp>
@@ -42,8 +43,8 @@ fs::path cacheOf(const runtime::ProjectManifest& manifest, const BuildOptions& o
 std::vector<Node> shaderNodes(const Opened& project, const std::optional<ShaderTool>& tool, std::vector<std::string>& unbuilt) {
     std::error_code ec;
     std::set<std::string> names;
-    for (const auto& entry : fs::directory_iterator(project.manifest.root / project.manifest.shadersDir, ec))
-        if (entry.is_regular_file(ec) && entry.path().extension() == ".slang") names.insert(entry.path().filename().generic_string());
+    for (const auto& entry : fs::directory_iterator(project.manifest.root / base::pathOf(project.manifest.shadersDir), ec))
+        if (entry.is_regular_file(ec) && entry.path().extension() == ".slang") names.insert(base::pathText(entry.path().filename()));
     std::vector<Node> out;
     for (const auto& name : names) {
         const auto file = project.manifest.shadersDir + "/" + name;

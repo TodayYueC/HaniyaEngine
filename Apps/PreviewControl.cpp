@@ -43,7 +43,9 @@ std::vector<platform::Event> ControlInput::events(const nlohmann::json& request)
     };
     for (const auto& e : request.at("events")) {
         if (!e.is_object() || e.size() != 1) throw std::invalid_argument("an input event is an object with one of move, press, release, keyDown, keyUp, wheel and focus");
-        const auto& [kind, value] = *e.items().begin();
+        const auto entry = e.begin();
+        const auto& kind = entry.key();
+        const auto& value = entry.value();
         if (kind == "move") {
             const float x = value.at(0).get<float>(), y = value.at(1).get<float>();
             out.push_back(platform::MouseMoveEvent{x, y, x - x_, y - y_});

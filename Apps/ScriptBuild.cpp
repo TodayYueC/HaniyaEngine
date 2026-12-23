@@ -1,4 +1,5 @@
 #include "ScriptBuild.hpp"
+#include <haniya/base/Paths.hpp>
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
@@ -16,7 +17,7 @@ FileWatch::Files FileWatch::look() const {
     Files files;
     std::error_code ec;
     for (fs::recursive_directory_iterator it(folder_, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-        const auto name = it->path().filename().string();
+        const auto name = base::pathText(it->path().filename());
         if (std::none_of(endings_.begin(), endings_.end(), [&](const std::string& ending) { return name.ends_with(ending); })) continue;
         std::error_code gone;  // An editor may be replacing it right now.
         const Stamp stamp{it->last_write_time(gone), it->file_size(gone)};

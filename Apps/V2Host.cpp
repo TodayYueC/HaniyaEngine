@@ -6,6 +6,7 @@
 #include "TextureBaker.hpp"
 #include "V2Shaders.hpp"
 #include <haniya/base/Digest.hpp>
+#include <haniya/base/Paths.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -44,7 +45,7 @@ fs::path v2host::executableDirectory() {
 
 std::string v2host::readText(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot read " + file.string());
+    if (!in) throw std::runtime_error("cannot read " + base::pathText(file));
     std::ostringstream ss;
     ss << in.rdbuf();
     return ss.str();

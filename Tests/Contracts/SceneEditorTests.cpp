@@ -1,5 +1,6 @@
 // Changes to scenes by command: what they write, that code made anew leaves them alone, and that no
 // mistake or other program costs anybody's work.
+#include <haniya/base/Paths.hpp>
 #include <haniya/operations/SceneEditor.hpp>
 #include <nlohmann/json.hpp>
 #include <filesystem>
@@ -28,7 +29,7 @@ void put(const fs::path& p, std::string_view text) {
 }
 std::string get(const fs::path& p) {
     std::ifstream in(p, std::ios::binary);
-    check(bool(in), p.string() + " exists");
+    check(bool(in), base::pathText(p) + " exists");
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
@@ -234,14 +235,14 @@ void together(const fs::path& root) {
     check(get(twin / sceneFile(twin)) == get(root / sceneFile(root)) && get(twin / "project.haniya") == get(root / "project.haniya"), "the files are the same");
 }
 
-// A scene file can have any name; the first ones that people write by hand do.
+// A scene file can have any name, also one that no single Windows code page holds.
 void namedFile(const fs::path& root) {
     auto json = Json::parse(manifest);
     const auto id = std::string(32, '5');
-    json["scenes"] = {{{"id", id}, {"path", "Maps/\u6e2f\u53e3.json"}}};
+    json["scenes"] = {{{"id", id}, {"path", "Maps/\u6e2f\u53e3 \ud56d\uad6c.json"}}};
     put(root / "project.haniya", json.dump());
     put(root / "dist/main.js", town(4));
-    const auto file = root / "Maps" / fs::path(u8"\u6e2f\u53e3.json");
+    const auto file = root / "Maps" / fs::path(u8"\u6e2f\u53e3 \ud56d\uad6c.json");
     put(file, Json{{"version", 2}, {"sceneId", id}, {"revision", 0}, {"objects", Json::array()}}.dump());
     Desk d(root);
     d.run(set("tree", {{"visible", false}}));

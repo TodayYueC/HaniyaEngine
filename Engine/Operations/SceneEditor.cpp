@@ -1,6 +1,7 @@
 // The documents of a scene, what was done to them, and how they get to the disk.
 #include "Editor.hpp"
 #include <haniya/authoring/Journal.hpp>
+#include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
 #include <algorithm>
 #include <fstream>
@@ -13,7 +14,7 @@ namespace fs = std::filesystem;
 namespace {
 std::string readText(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
-    if (!in) fail(ErrorCode::MissingInput, file.generic_string(), "cannot be read");
+    if (!in) fail(ErrorCode::MissingInput, base::pathText(file), "cannot be read");
     return {std::istreambuf_iterator<char>(in), {}};
 }
 Json parse(const std::string& text, const std::string& name) {
@@ -36,14 +37,14 @@ void writeNew(const fs::path& file, const void* data, std::size_t size) {
         out.close();
         if (!out) {
             fs::remove(temp, ec);
-            fail(ErrorCode::InvalidValue, file.generic_string(), "cannot be written");
+            fail(ErrorCode::InvalidValue, base::pathText(file), "cannot be written");
         }
     }
     fs::rename(temp, file, ec);
     if (ec) {
         std::error_code ignored;
         fs::remove(temp, ignored);
-        fail(ErrorCode::InvalidValue, file.generic_string(), "cannot be written; another program may hold it open");
+        fail(ErrorCode::InvalidValue, base::pathText(file), "cannot be written; another program may hold it open");
     }
 }
 
@@ -55,7 +56,7 @@ std::unique_ptr<authoring::DocumentLock> lockOf(const fs::path& root) {
             lock->recover();  // Of a save that was cut off.
             return lock;
         } catch (const std::exception& e) {
-            if (tries == 40) fail(ErrorCode::Conflict, root.generic_string(), std::string("cannot be changed now, another program may be writing to it: ") + e.what());
+            if (tries == 40) fail(ErrorCode::Conflict, base::pathText(root), std::string("cannot be changed now, another program may be writing to it: ") + e.what());
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
@@ -97,8 +98,8 @@ SceneEditor::Impl::Loaded SceneEditor::Impl::load() const {
 
 Result<std::unique_ptr<SceneEditor>> SceneEditor::open(const fs::path& project) try {
     const auto manifest = take(runtime::loadProject(project));
-    if (manifest.built) fail(ErrorCode::Unsupported, project.generic_string(), "is a release; change the project and build it again");
-    if (manifest.manifestPath.filename() != "project.haniya") fail(ErrorCode::Unsupported, manifest.manifestPath.generic_string(), "only a project.haniya can be changed");
+    if (manifest.built) fail(ErrorCode::Unsupported, base::pathText(project), "is a release; change the project and build it again");
+    if (manifest.manifestPath.filename() != "project.haniya") fail(ErrorCode::Unsupported, base::pathText(manifest.manifestPath), "only a project.haniya can be changed");
     auto out = std::unique_ptr<SceneEditor>(new SceneEditor);
     auto& impl = *out->impl_;
     impl.root = fs::canonical(manifest.root);
@@ -113,7 +114,7 @@ Result<std::unique_ptr<SceneEditor>> SceneEditor::open(const fs::path& project) 
 } catch (const Error& error) {
     return error;
 } catch (const std::exception& error) {
-    return Error{ErrorCode::Corrupt, project.generic_string(), error.what()};
+    return Error{ErrorCode::Corrupt, base::pathText(project), error.what()};
 }
 
 runtime::HostCallbacks SceneEditor::withFiles(runtime::HostCallbacks callbacks) const {

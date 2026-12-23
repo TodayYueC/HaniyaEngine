@@ -1,4 +1,5 @@
 #include "SourceMap.hpp"
+#include <haniya/base/Paths.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <charconv>
@@ -29,10 +30,10 @@ base::Result<SourceMap> SourceMap::parse(std::string_view json, const std::strin
         !map["mappings"].is_string())
         return bad("expected a source map of version 3");
     SourceMap out;
-    const auto folder = std::filesystem::path(module).parent_path();
+    const auto folder = base::pathOf(module).parent_path();
     for (const auto& source : map["sources"]) {
         if (!source.is_string()) return bad("sources must be names");
-        out.sources_.push_back((folder / source.get<std::string>()).lexically_normal().generic_string());
+        out.sources_.push_back(base::pathText((folder / base::pathOf(source.get<std::string>())).lexically_normal()));
     }
     const auto mappings = map["mappings"].get<std::string>();
     out.lines_.emplace_back();

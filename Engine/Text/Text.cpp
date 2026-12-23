@@ -1,4 +1,5 @@
 #include "Library.hpp"
+#include <haniya/base/Paths.hpp>
 
 #include <freetype/ftmodapi.h>
 #include <freetype/ftoutln.h>
@@ -108,7 +109,7 @@ Result<FontId> Library::load(std::vector<std::uint8_t> data, std::string name, s
 }
 
 Result<FontId> Library::loadFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(base::pathOf(path), std::ios::binary);
     if (!in)
         return Error{ErrorCode::MissingInput, "text.font", "cannot read " + path};
     std::vector<std::uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

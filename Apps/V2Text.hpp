@@ -1,5 +1,6 @@
 #pragma once
 // Shared haniya_text bridge for v2 player and windowless observation.
+#include <haniya/base/Paths.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <haniya/text/Labels.hpp>
 #include <algorithm>
@@ -165,7 +166,7 @@ private:
 
             std::error_code ec;
             const auto load = [&](const std::filesystem::path& file, const std::string& name) -> world::Status {
-                auto res = library->loadFile(file.string());
+                auto res = library->loadFile(base::pathText(file));
                 if (auto* err = std::get_if<base::Error>(&res)) return *err;
                 order.push_back(std::get<text::FontId>(res));
                 if (!name.empty()) fonts[name] = order.back();

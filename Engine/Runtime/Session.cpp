@@ -1,6 +1,7 @@
 #include "ActionMap.hpp"
 #include "InputCodec.hpp"
 #include "Placement.hpp"
+#include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
 #include <haniya/content/Codec.hpp>
 #include <haniya/runtime/Session.hpp>
@@ -15,7 +16,7 @@ namespace fs = std::filesystem;
 
 Result<std::string> readText(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
-    if (!in) return Error{ErrorCode::MissingInput, file.string(), "cannot read file"};
+    if (!in) return Error{ErrorCode::MissingInput, base::pathText(file), "cannot read file"};
     std::ostringstream ss;
     ss << in.rdbuf();
     return ss.str();
@@ -71,21 +72,21 @@ Result<std::vector<script::Source>> Session::loadSources(const ProjectManifest& 
     // Scenes alone need no script, but the game still runs on the same host.
     if (manifest.entry.empty()) return std::vector<script::Source>{{"haniya/scene.js", ""}};
     std::error_code ec;
-    const fs::path modDir = manifest.root / manifest.modulesDir;
+    const fs::path modDir = manifest.root / base::pathOf(manifest.modulesDir);
     if (fs::is_directory(modDir, ec)) {
         std::vector<fs::path> files;
         for (const auto& entry : fs::recursive_directory_iterator(modDir, ec)) {
             if (!entry.is_regular_file(ec)) continue;
             if (entry.path().extension() != ".js" || (!tests && entry.path().stem().extension() == ".test")) continue;
             if (!insideRoot(manifest.root, entry.path()))
-                return Error{ErrorCode::OutsideRoot, entry.path().string(), "module escapes project root"};
+                return Error{ErrorCode::OutsideRoot, base::pathText(entry.path()), "module escapes project root"};
             files.push_back(entry.path());
         }
         std::sort(files.begin(), files.end());
         for (const auto& f : files) {
             auto text = readText(f);
             if (auto* err = std::get_if<Error>(&text)) return *err;
-            const std::string rel = fs::relative(f, manifest.root, ec).generic_string();
+            const std::string rel = base::pathText(fs::relative(f, manifest.root, ec));
             script::Source source{rel, std::get<std::string>(std::move(text))};
             if (auto map = fs::path(f) += ".map"; fs::is_regular_file(map, ec)) {
                 auto read = readText(map);
@@ -97,7 +98,7 @@ Result<std::vector<script::Source>> Session::loadSources(const ProjectManifest& 
     }
     const bool hasEntry = std::any_of(out.begin(), out.end(), [&](const script::Source& s) { return s.path == manifest.entry; });
     if (!hasEntry) {
-        const fs::path entryPath = manifest.root / manifest.entry;
+        const fs::path entryPath = manifest.root / base::pathOf(manifest.entry);
         if (!insideRoot(manifest.root, entryPath))
             return Error{ErrorCode::OutsideRoot, manifest.entry, "entry escapes project root"};
         if (!fs::is_regular_file(entryPath, ec))

@@ -1,3 +1,4 @@
+#include <haniya/base/Paths.hpp>
 #include <haniya/runtime/Project.hpp>
 #include "ActionMap.hpp"
 #include <nlohmann/json.hpp>
@@ -13,7 +14,7 @@ using Json = nlohmann::json;
 
 Result<std::string> readTextFile(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
-    if (!in) return Error{ErrorCode::MissingInput, file.string(), "cannot open file"};
+    if (!in) return Error{ErrorCode::MissingInput, base::pathText(file), "cannot open file"};
     std::ostringstream ss;
     ss << in.rdbuf();
     return ss.str();
@@ -195,7 +196,7 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
     fs::path file = path;
     if (fs::is_directory(file, ec)) file /= "project.haniya";
     if (!fs::is_regular_file(file, ec))
-        return Error{ErrorCode::MissingInput, file.string(), "project.haniya not found"};
+        return Error{ErrorCode::MissingInput, base::pathText(file), "project.haniya not found"};
 
     auto textRes = readTextFile(file);
     if (auto* err = std::get_if<Error>(&textRes)) return *err;
@@ -204,10 +205,10 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
     try {
         doc = Json::parse(std::get<std::string>(textRes));
     } catch (const std::exception& e) {
-        return Error{ErrorCode::Corrupt, file.string(), std::string("invalid JSON: ") + e.what()};
+        return Error{ErrorCode::Corrupt, base::pathText(file), std::string("invalid JSON: ") + e.what()};
     }
     if (!doc.is_object())
-        return Error{ErrorCode::InvalidValue, file.string(), "project manifest must be a JSON object"};
+        return Error{ErrorCode::InvalidValue, base::pathText(file), "project manifest must be a JSON object"};
     const bool author = isAuthorForm(doc);
     if (author) {
         doc["format"] = 2;

@@ -1,5 +1,6 @@
 #include "FileLock.hpp"
 #include "Files.hpp"
+#include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
 #include <haniya/cook/Store.hpp>
 #include <algorithm>
@@ -207,7 +208,7 @@ std::vector<std::string> Store::list(Kind kind, const std::string& folder) {
     std::vector<std::string> out;
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(pathOf(kind, folder), ec))
-        out.push_back(folder + "/" + entry.path().filename().string());
+        out.push_back(folder + "/" + base::pathText(entry.path().filename()));
     std::sort(out.begin(), out.end());
     return out;
 }

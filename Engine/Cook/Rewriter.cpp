@@ -1,4 +1,5 @@
 #include "Strip.hpp"
+#include <haniya/base/Paths.hpp>
 #include <algorithm>
 #include <filesystem>
 
@@ -215,7 +216,7 @@ void Rewriter::effects(const std::string& from, const std::string& module, std::
     if (stays(module)) {
         std::set<std::string> visited;
         if (!acts(module, visited)) return;
-        auto path = std::filesystem::path(module).lexically_relative(std::filesystem::path(from).parent_path()).generic_string();
+        auto path = base::pathText(base::pathOf(module).lexically_relative(base::pathOf(from).parent_path()));
         out += "import \"" + (path.starts_with(".") ? "" : std::string("./")) + path + "\";";
         return;
     }

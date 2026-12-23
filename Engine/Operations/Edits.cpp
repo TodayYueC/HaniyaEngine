@@ -1,5 +1,6 @@
 // The operations on a scene.
 #include "Editor.hpp"
+#include <haniya/base/Paths.hpp>
 #include <haniya/import/Import.hpp>
 #include <algorithm>
 #include <fstream>
@@ -324,7 +325,7 @@ Result<std::vector<content::Loss>> exportGlb(Session& session, const Target& tar
             std::ofstream out(file, std::ios::binary);
             out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
             out.close();
-            if (!out) fail(ErrorCode::InvalidValue, file.generic_string(), "cannot be written");
+            if (!out) fail(ErrorCode::InvalidValue, base::pathText(file), "cannot be written");
         })) return *error;
     return losses;
 }

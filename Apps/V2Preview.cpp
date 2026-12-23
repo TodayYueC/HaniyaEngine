@@ -13,6 +13,7 @@
 #include "V2Host.hpp"
 #include "V2Play.hpp"
 #include "V2Shaders.hpp"
+#include <haniya/base/Paths.hpp>
 #include <SDL3/SDL.h>
 #include <iostream>
 
@@ -156,7 +157,7 @@ private:
             (void)play_.draw();
             const auto name = settings_.record / (std::to_string(count_) + "-" + what.at("event").get<std::string>() + ".png");
             writePng(play_.picture(), name, int(play_.window().pixelWidth()), int(play_.window().pixelHeight()));
-            what["picture"] = name.string();
+            what["picture"] = base::pathText(name);
         }
         std::cout << what.dump() << std::endl;
     }
@@ -241,7 +242,7 @@ private:
     }
 
     bool compile(const fs::path& file) {
-        const auto name = "Shaders/" + file.filename().string();
+        const auto name = "Shaders/" + base::pathText(file.filename());
         if (auto error = v2shaders::compileProjectShader(play_.manifest(), file, play_.materials())) {
             report(name, shown(*error));
             return false;
@@ -262,11 +263,11 @@ private:
             if (file.extension() == ".json") file.replace_extension().replace_extension(".slang");
             std::error_code ec;
             if (fs::is_regular_file(file, ec)) shaders.insert(file);
-            else problems_.erase("Shaders/" + file.filename().string());
+            else problems_.erase("Shaders/" + base::pathText(file.filename()));
         }
         Json good = Json::array();
         for (const auto& file : shaders)
-            if (compile(file)) good.push_back(file.filename().string());
+            if (compile(file)) good.push_back(base::pathText(file.filename()));
         if (!good.empty()) {
             note(format("Shader reloaded in %.0f ms", since(start)));
             if (!play_.session() || halted_) restart();

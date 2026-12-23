@@ -122,6 +122,14 @@ defineSystem({
     auto rep = ok(session->verifyReplay(decoded));
     check(rep.matches() && !rep.rebound() && rep.compared == 3, "headless replay matches");
 
+    // Names that no single Windows code page holds: the project's folder, its entry and what that imports.
+    const auto named = tmp / fs::path(u8"\u6e2f\u53e3 \ud56d\uad6c");
+    const auto utf8 = [](std::u8string_view text) { return std::string(text.begin(), text.end()); };
+    writeFile(named / "project.haniya", utf8(u8R"({"format":2,"id":"22222222222222222222222222222223","name":"Named","entry":"dist/)" u8"\u5165\ud56d.js\"}"));
+    writeFile(named / fs::path(u8"dist/\u5165\ud56d.js"), utf8(u8"import { defineSystem } from '@haniya/engine'; import { speed } from './\u5de5\u5177 \ub3c4\uad6c.js'; defineSystem({ name: 'n.run', run(ctx) { ctx.metric('speed', speed); } });"));
+    writeFile(named / fs::path(u8"dist/\u5de5\u5177 \ub3c4\uad6c.js"), "export const speed = 3;");
+    ok(ok(runtime::Session::open(named, 1))->step());
+
     // Keyboard & mouse InputState changes across ticks must replay identically.
     const auto kdir = tmp / "input_replay";
     writeFile(kdir / "project.haniya", R"({"format":2,"id":"33333333333333333333333333333333","name":"KeyReplay","entry":"dist/main.js"})");
