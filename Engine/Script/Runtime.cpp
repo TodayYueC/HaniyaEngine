@@ -309,6 +309,26 @@ std::string callerLocation(JSContext* ctx) {
     return out;
 }
 
+std::string callerChain(JSContext* ctx) {
+    std::string out;
+    // Until the frames of the engine that called the project's function; those of what was called come first.
+    JSValue err = JS_NewError(ctx);
+    const auto stack = jsReadStringProp(ctx, err, "stack");
+    JS_FreeValue(ctx, err);
+    for (std::size_t at = 0; at < stack.size();) {
+        const auto end = std::min(stack.find('\n', at), stack.size());
+        const auto line = std::string_view(stack).substr(at, end - at);
+        at = end + 1;
+        const auto open = line.find('('), close = line.rfind(')');
+        const auto place = open == line.npos || close == line.npos || close <= open ? std::string_view{} : line.substr(open + 1, close - open - 1);
+        const bool engine = place.starts_with("@haniya/engine");
+        if (engine && !out.empty()) break;
+        if (engine || place == "native" || place.find(':') == place.npos) continue;
+        out += (out.empty() ? "" : " < ") + toSource(static_cast<Instance*>(JS_GetContextOpaque(ctx))->maps, std::string(place));
+    }
+    return out;
+}
+
 std::string outerLocation(JSContext* ctx) {
     std::string out;
     frames(ctx, [&](std::string_view place) { out = place; return false; });

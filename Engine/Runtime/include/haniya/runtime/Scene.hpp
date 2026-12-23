@@ -5,6 +5,7 @@
 #include <haniya/content/Graph.hpp>
 #include <haniya/render/Components.hpp>
 #include <haniya/runtime/Project.hpp>
+#include <haniya/schema/Registry.hpp>
 #include <haniya/world/World.hpp>
 #include <array>
 #include <set>
@@ -25,12 +26,14 @@ struct SceneObject {
     std::optional<render::Light> light{};
 };
 
-// What a person changed on a member of an object's model: "translation", "rotation", "scale", "tint"
-// or "visible" (1 or 0). It is used whatever the model has now; `base` is what it had at the time.
+// What a person changed on a member of an object's model or map. It is used whatever the code or the
+// file says now; `base` is what that said at the time. Fields are "translation", "rotation", "scale",
+// "tint", "visible", "deleted", "material" (the key of its content, for all slots), "material/2" (for
+// one), "component:Health" (whether it has it) and "component:Health/points" (one of its fields).
 struct MemberEdit {
     std::string field;
-    std::array<float, 4> base{}, edited{};
-    bool pinned = false;     // It is to stay even when the model changes there.
+    schema::Value base, edited;
+    bool pinned = false;     // It is to stay even when the code changes there.
 };
 using MemberKey = std::pair<ObjectId, std::string>;  // "window/3"
 
@@ -42,6 +45,19 @@ struct Scene {
     std::map<MemberKey, std::vector<MemberEdit>> edits{};
     std::set<MemberKey> extracted{};    // Objects of their own by now.
 };
+// How a change by hand stands to what the code says now.
+struct EditState {
+    ObjectId object;
+    std::string name, member, field;
+    schema::Value base, edited;
+    std::optional<schema::Value> code;  // None when nothing has the field any more.
+    enum class State { Applied, CodeChanged, Gone } state = State::Applied;
+    std::string location;               // Of the object in the code, when it is known.
+    std::string why;                    // For Gone.
+};
+
+// The object that stands for a map of modules when no object of the scene file shows it.
+[[nodiscard]] ObjectId mapObject(std::string_view contentKey);
 [[nodiscard]] Result<Scene> parseScene(std::string_view text, const std::string& path);
 
 // The scene the project starts with; none when it has no scenes.

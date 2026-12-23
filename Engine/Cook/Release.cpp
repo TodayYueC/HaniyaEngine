@@ -16,7 +16,7 @@ namespace fs = std::filesystem;
 namespace {
 using Json = nlohmann::json;
 constexpr const char* contentFile = "built/content.bin";
-constexpr int mapFormat = 1;
+constexpr int mapFormat = 2;
 
 std::span<const std::uint8_t> bytesOf(std::string_view text) { return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}; }
 Status write(const fs::path& file, std::span<const std::uint8_t> bytes) {
@@ -115,6 +115,8 @@ private:
                 if (auto* error = std::get_if<Error>(&bytes)) return *error;
                 auto value = content::decodeValue(*std::get<0>(bytes), node.key);
                 if (auto* error = std::get_if<Error>(&value)) return *error;
+                if (auto* scene = std::get_if<content::SceneAsset>(&std::get<0>(value)))
+                    for (auto& object : scene->objects) object.location.clear();
                 each.fingerprint = std::visit([](const auto& v) { return content::digest(v); }, std::get<0>(value));
                 each.value = std::make_shared<const content::Value>(std::get<0>(std::move(value)));
                 if (!stripped_.copied.contains(node.key)) {  // Nobody asks how it was made.
@@ -185,8 +187,34 @@ private:
         auto opened = runtime::Session::open(work_, 1, std::move(callbacks));
         if (failed) return failed;
         if (auto* error = std::get_if<Error>(&opened)) return Error{error->code, error->path, "the release does not load: " + error->message};
-        out_.work = std::get<0>(opened)->host().contentWork();
+        auto& session = *std::get<0>(opened);
+        out_.work = session.host().contentWork();
+        out_.edits = session.edits();
+        for (auto& edit : out_.edits) edit.location = placeOf(edit);
+        auto standing = standingObjects(session);
+        if (failed) return failed;
+        // The build has no window or device, so a game may run where this does not.
+        if (auto* error = std::get_if<Error>(&standing)) out_.notes.push_back("the first second of the game does not run in the build: " + error->path + ": " + error->message);
+        else out_.standing = std::get<0>(std::move(standing));
+        for (auto& each : out_.standing) each.location = sourceOf(each.location);
         return {};
+    }
+
+    // The TypeScript behind a place in the JavaScript, as far as there is a source map.
+    std::string sourceOf(const std::string& text) {
+        const auto place = Place::parse(text);
+        const auto* map = std::get_if<Bytes>(&sources_.read(place.module + ".map").bytes);
+        const auto found = map ? script::sourcePlace({reinterpret_cast<const char*>(map->data()), map->size()}, place.module, place.spot.line, place.spot.column) : std::string{};
+        return found.empty() ? text : found;
+    }
+    std::string placeOf(const runtime::EditState& edit) const {
+        const auto object = objects_.find(edit.object.text());
+        const auto map = object == objects_.end() ? maps_.end() : maps_.find(object->second.value("asset", ""));
+        if (map == maps_.end()) return {};
+        for (auto member = edit.member;; member.resize(member.rfind('/'))) {
+            if (const auto it = map->second.find(member); it != map->second.end()) return it->second;
+            if (member.find('/') == member.npos) return {};
+        }
     }
 
     Json mapJson() const {
@@ -210,6 +238,7 @@ private:
             out["assets"][n.key] = std::move(entry);
         }
         for (const auto& [id, about] : objects_) out["objects"][id] = about;
+        out["maps"] = maps_;
         return out;
     }
 
@@ -218,6 +247,14 @@ public:
         auto listed = runtime::Session::loadSources(project_.manifest);
         if (auto* error = std::get_if<Error>(&listed)) return *error;
         if (!project_.manifest.entry.empty()) for (auto& s : std::get<0>(listed)) originals_.emplace(s.path, std::move(s.text));
+        for (const auto& node : program_.nodes) {
+            if (node.op != "scene.map" || node.internal) continue;
+            auto value = content::decodeValue(node.blobs.at("value"), node.key);
+            if (auto* error = std::get_if<Error>(&value)) return *error;
+            auto& members = maps_[node.key];
+            for (const auto& object : std::get<content::SceneAsset>(std::get<0>(value)).objects) members.emplace(object.key, object.location);
+            objects_.emplace(runtime::mapObject(node.key).text(), Json{{"scene", ""}, {"name", node.key}, {"asset", node.key}});
+        }
         auto scene = runtime::startScene(project_.manifest);
         if (auto* error = std::get_if<Error>(&scene)) return *error;
         const auto& start = std::get<0>(scene);
@@ -232,7 +269,7 @@ public:
                 auto shows = runtime::shownAsset(project_.manifest, *object.asset);
                 if (const auto* asset = std::get_if<runtime::ShownAsset>(&shows)) about["asset"] = asset->content, about["part"] = asset->member;
             }
-            objects_.emplace(object.id.text(), std::move(about));
+            objects_.insert_or_assign(object.id.text(), std::move(about));
         }
         return {};
     }
@@ -249,6 +286,7 @@ private:
     std::set<base::AssetId> shown_;
     std::map<std::string, std::string> originals_;
     std::map<std::string, Json> objects_;
+    std::map<std::string, std::map<std::string, std::string>> maps_;  // Where the objects of scenes in modules are written.
     Released out_;
 };
 }  // namespace
@@ -258,7 +296,7 @@ Result<Released> writeRelease(Opened& project, const Hosting& hosting, const scr
     Release release(project, hosting, program, stripped, builder, sources);
     if (auto error = release.prepare()) return *error;
     auto out = release.run(folder, map);
-    if (auto* made = std::get_if<Released>(&out)) made->removedModules = stripped.removed, made->notes = stripped.notes;
+    if (auto* made = std::get_if<Released>(&out)) made->removedModules = stripped.removed, made->notes.insert(made->notes.begin(), stripped.notes.begin(), stripped.notes.end());
     return out;
 }
 
@@ -307,6 +345,13 @@ Result<std::string> trace(std::string_view map, const std::string& what) {
             out["asset"] = key;
             out["memberRef"] = member;
             out["source"] = it->at("source");
+            if (const auto placed = doc.at("maps").find(key); placed != doc.at("maps").end())
+                for (auto object = name.size() > key.size() ? name.substr(key.size() + 1) : std::string{}; !object.empty(); object.resize(object.rfind('/') == object.npos ? 0 : object.rfind('/')))
+                    if (const auto at = placed->find(object); at != placed->end()) {
+                        out["source"] = *at;
+                        out["placed"] = object;
+                        break;
+                    }
             for (const char* field : {"op", "lifetime", "params", "options", "inputs", "seed"}) out[field] = it->at(field);
             if (it->contains("generator")) out["generator"] = source(it->at("generator").get<std::string>());
             return out.dump(2);

@@ -25,7 +25,6 @@ const Float = { Drifting: 0, Following: 1, Flying: 2, Home: 3 };
 const Lantern = defineComponent("bay.Lantern", { index: i32(), state: i32(), order: i32(), time: f32(), from: vec3() });
 const Floating = defineComponent("bay.Floating", { height: f32(), yaw: f32() });
 const Gull = defineComponent("bay.Gull", { radius: f32(20), height: f32(14), speed: f32(0.3), phase: f32(), side: i32() });
-const Dress = defineComponent("bay.Dress", { look: str() });
 const Happened = defineEvent("bay.Happened", { what: str(), at: vec3(), count: i32() });
 const tell = (ctx, what, at = [0, 0, 0], count = 0) => ctx.emit(Happened, { what, at, count });
 function game(ctx) {
@@ -45,7 +44,6 @@ function each(ctx, component, fn) {
 }
 export {
   Boat,
-  Dress,
   Float,
   Floating,
   Game,

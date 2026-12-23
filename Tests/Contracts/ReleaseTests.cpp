@@ -346,6 +346,61 @@ void scenes(bool script) {
     need(found.at("asset") == "file:Art/box.gltf" && found.at("scene") == "Scenes/main.json" && found.at("name") == "Thing", "an object leads to " + found.dump());
 }
 
+// A place written with loops and groups: the release loads its objects and has no code that placed them.
+void maps() {
+    Folder f("maps"), cache("maps-cache");
+    std::string text = sceneManifest;
+    text.replace(text.find("%s"), 2, "\"entry\":\"dist/main.js\",");
+    f.write("project.haniya", text);
+    f.write("Art/box.gltf", triangle);
+    f.write("Scenes/other.json", sceneText("00000000000000000000000000000002", ""));
+    const auto town = runtime::mapObject("town").text();
+    auto scene = sceneText("00000000000000000000000000000001", "");
+    scene.insert(scene.size() - 1, R"(,"overrides":{"version":1,"extractions":[],"edits":[{"generator":")" + town + R"(","segments":["row","house2"],"field":"translation",
+"base":{"type":"vec3","value":[0,0,0]},"edited":{"type":"vec3","value":[7,0,7]},"pinned":false},{"generator":")" + town + R"(","segments":["row","house1"],"field":"material",
+"base":{"type":"string","value":"brick"},"edited":{"type":"string","value":"plaster"},"pinned":false}]})");
+    f.write("Scenes/main.json", scene);
+    f.write("dist/layout.js", "export const spacing = (i) => i * 3; // spaced out\n");
+    f.write("dist/main.js", R"(import { asset, defineComponent, defineMaterial, defineScene, defineSystem, f32, gen, geometry, MeshInstance, Transform } from "@haniya/engine";
+import { spacing } from "./layout.js";
+const Health = defineComponent("Health", { points: f32(5) });
+const stripes = gen.image({ width: 2, height: 1, pixels: new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255]) });
+const brick = defineMaterial("brick", { shader: "wall", uniforms: { uGrime: 0.5 }, baseTexture: stripes, params: [1, 2, 3, 4] });
+defineMaterial("plaster", (g) => ({ roughness: 0.25 }));
+const town = defineScene("town", (scene) => {
+  const row = scene.add("row");
+  for (let i = 0; i < 4; ++i) row.add(`house${i}`, { mesh: geometry.box({ width: 2 }), material: brick, position: [spacing(i), 0, 0] }).with(Health, { points: i });
+  scene.add("import", { model: asset.model("Art/box.gltf") });
+});
+defineSystem({ name: "s", reads: [Health], writes: [MeshInstance], run(ctx) {
+  if (ctx.tick > 0) return;
+  console.log(ctx.get(ctx.sceneObject(town, "row/house3"), Health).points, ctx.sceneObject("town", "row/house2") !== undefined);
+  for (let i = 0; i < 3; ++i) { const e = ctx.spawn(); ctx.add(e, Transform, { position: [i, 9, 0] }); ctx.add(e, MeshInstance, { mesh: ctx.mesh("town/row/house0.mesh"), material: ctx.material(brick) }); }
+} });
+)");
+    const auto report = release(f, cache);
+    const auto code = same(f, report);
+    need(!has(code, "defineScene") && !has(code, "spacing") && !has(code, "defineMaterial") && !fs::exists(report.released->folder / "dist/layout.js"), "code of the scene is in the release:\n" + code);
+    Game game(report.released->folder);
+    auto& s = *game.session;
+    const auto at = [&](const std::string& member) { return take(s.world().worldTransform(s.sceneEntity("town", member).value())).origin; };
+    need(at("row/house3").x == 9 && at("row/house2").x == 7 && at("row/house2").z == 7, "the release has other places");
+    const auto* material = s.resources().material(s.host().material("brick").value());
+    need(material && material->shader == "wall" && material->uniforms.at("uGrime") == render::UniformValue::fromFloat(.5f) && material->baseTexture && material->params[3] == 4, "a material of a shader is not whole");
+    need(s.world().find<render::MeshInstance>(*s.sceneEntity("town", "row/house1"))->materials[0] == s.host().material("plaster"), "the chosen material is not in the release");
+    const auto& edits = report.released->edits;
+    need(edits.size() == 2 && edits[0].state == runtime::EditState::State::Applied && edits[1].state == runtime::EditState::State::CodeChanged && has(edits[1].location, "main.js:9"),
+         "the build says what differs from the code" + (edits.size() == 2 ? ": " + edits[1].location : ""));
+    const auto json = Json::parse(reportJson(report)).at("released");
+    need(json.at("byHand").at("applied") == 1 && json.at("byHand").at("differFromCode")[0].at("code") == Json::array({6, 0, 0}) && json.at("createdAtStartAndNeverChanged")[0].at("count") == 3,
+         "the report has " + json.dump());
+    const auto found = Json::parse(take(trace(readFile(report.released->map), town + "/row/house2")));
+    need(found.at("asset") == "town" && has(found.at("source").get<std::string>(), "main.js:9"), "an object of a scene leads to " + found.dump());
+    // A changed line moves what is below it, and the places with it.
+    f.write("dist/main.js", "// moved\n" + readFile(f.path / "dist/main.js"));
+    need(has(release(f, cache).released->edits[1].location, "main.js:10"), "places in the source are out of date");
+}
+
 void folders() {
     Folder f("folders"), cache("folders-cache");
     f.write("project.haniya", manifest);
@@ -432,6 +487,7 @@ int main(int argc, char** argv) try {
     traces();
     scenes(false);
     scenes(true);
+    maps();
     folders();
     replaces();
     std::cout << "releases ok\n";

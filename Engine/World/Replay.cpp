@@ -121,7 +121,8 @@ void diffBindings(const std::vector<Binding>& recorded, const std::vector<Bindin
 // ---------------------------------------------------------------- origins
 
 void hashValue(base::Hasher& h, const Origin& o) noexcept {
-    h.text(o.scene).text(o.object).text(o.member).text(o.module).text(o.system).text(o.location).u64(o.tick.value);
+    // Where the source of a placed object stands is not part of the game: a release does not know it.
+    h.text(o.scene).text(o.object).text(o.member).text(o.module).text(o.system).text(o.scene.empty() ? std::string_view(o.location) : std::string_view{}).u64(o.tick.value);
 }
 
 Status installOrigins(World& world) { return world.registerComponent<Origin>("core.Origin"); }

@@ -63,6 +63,8 @@ Status parseTextureSlots(JSContext* ctx, JSValueConst obj, render::MaterialData&
     return {};
 }
 
+}  // namespace
+
 Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData& mat, std::string* name) {
     if (!JS_IsObject(obj) || JS_IsNull(obj))
         return Error{ErrorCode::InvalidValue, "material", "expected material descriptor"};
@@ -226,8 +228,6 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
     }
     return {};
 }
-
-}  // namespace
 
 JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));

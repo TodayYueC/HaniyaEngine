@@ -141,6 +141,9 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
         if (auto err = impl.services.registerOperators(impl.registry)) return *err;
     }
 
+    if (!impl.registry.operators().contains("scene.map"))
+        if (auto err = content::addSceneContent(impl.registry)) return *err;
+
     auto candRes = compileCandidate(impl, std::move(sources), std::move(entry));
     if (auto* err = std::get_if<Error>(&candRes)) return *err;
     auto candidate = std::get<std::unique_ptr<Instance>>(std::move(candRes));

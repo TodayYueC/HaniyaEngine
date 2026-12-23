@@ -66,7 +66,7 @@ script::BuildPlan planOf(const ModuleGraph& graph) {
 }
 
 Observer::Observer(const ModuleGraph& graph, Store& store, Sources& sources, Options options, const KnownNodes& before, const Values& common, Context*& reading)
-    : graph_(graph), builder_(store, sources, [&] { options.jobs = 1; return options; }()), before_(before), common_(common), reading_(reading) {}
+    : graph_(graph), builder_(store, sources, [&] { options.jobs = 1; return options; }()), sources_(sources), before_(before), common_(common), reading_(reading) {}
 
 Result<GeneratorProduct> Observer::generate(script::Modules& modules, script::GeneratorCall& call) {
     Node node{"generator:" + call.key, "generator", "quickjs", engineVersion()};
@@ -132,6 +132,11 @@ void Observer::describe(script::Modules& modules, const script::GeneratorCall& c
     for (const auto& [name, change] : sharedBefore_) {
         if (!change.value.why.empty()) node.uncacheable = name + ", which all modules share, was changed before and " + change.value.why;
         node.params.emplace_back("value of the shared " + name, brief(change.value.text));
+    }
+    if (call.places) {
+        std::set<std::string> from{place.module};
+        for (const auto& [module, at] : closure.statements) from.insert(module);
+        for (const auto& module : from) node.params.emplace_back("places in " + module, brief(sources_.read(module).digest + sources_.read(module + ".map").digest));
     }
     for (const auto& [module, at] : closure.statements) {
         const auto& used = graph_.modules().at(module);

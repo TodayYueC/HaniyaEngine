@@ -1,10 +1,10 @@
-import { Quat, SeededRng, defineAsset, gen, geometry, MeshInstance } from "@haniya/engine";
+import { MeshInstance, Quat, SeededRng, defineAsset, defineScene, gen, geometry } from "@haniya/engine";
 import * as build from "./buildings";
 import { paint } from "./color";
 import { looks } from "./look";
 import { props } from "./assets";
 import { AREA, DOCK, LIGHTHOUSE, ROCKS, groundMesh, height, noise, seaMesh, slope } from "./terrain";
-import { Dress, Floating, Gull, Layer } from "./world";
+import { Floating, Gull } from "./world";
 const shape = (key, mesh2) => defineAsset(key, () => gen.mesh(mesh2()));
 const WALLS = [paint.cream, paint.peach, paint.mint, paint.sky, paint.rose, paint.straw];
 const ROOFS = [paint.coral, paint.slate, paint.brick, paint.teal];
@@ -35,13 +35,8 @@ const mesh = {
   banner: shape("banner", () => geometry.panel({ width: 6.4, height: 1.4 })),
   board: shape("sign.board", () => geometry.box({ width: 2.24, height: 1.19, depth: 0.09 }))
 };
-function put(ctx, member, node, look, at = {}) {
-  const id = ctx.spawn({ member }), s = at.scale ?? 1;
-  ctx.setTransform(id, { position: at.position ?? [0, 0, 0], rotation: at.rotation ?? Quat.fromAxisAngle([0, 1, 0], at.yaw ?? 0), scale: typeof s === "number" ? [s, s, s] : s });
-  ctx.add(id, MeshInstance, { mesh: ctx.mesh(node), material: looks(ctx)[look], castShadows: at.shadow ?? true, tint: at.tint ?? [1, 1, 1, 1], layers: Layer.World, pickable: at.pickable ?? true });
-  ctx.add(id, Dress, { look });
-  return id;
-}
+const turned = (yaw, pitch = 0) => Quat.multiply(Quat.fromAxisAngle([0, 1, 0], yaw), Quat.fromAxisAngle([1, 0, 0], pitch));
+const place = (under, name, mesh2, look, { yaw = 0, rotation = turned(yaw), shadow = true, ...at } = {}) => under.add(name, { mesh: mesh2, material: looks[look], rotation, castShadows: shadow, ...at });
 const shore = (x, from, up) => {
   let z = from;
   while (height(x, z) < up && z > -120) z -= 0.25;
@@ -71,91 +66,94 @@ const flags = shape("bunting", () => geometry.merge([
   build.bunting([VILLAGE_PIER[0] + 3.35, 5.9, VILLAGE_PIER[2] + 0.6], [-1.5, height(-1.5, shore(-1.5, -24, 1.7)) + 5.2, shore(-1.5, -24, 1.7) - 0.6], 0.8, 10),
   build.bunting([VILLAGE_PIER[0] - 3.35, 5.9, VILLAGE_PIER[2] + 0.6], [-17.5, height(-17.5, shore(-17.5, -24, 1.7)) + 5.2, shore(-17.5, -24, 1.7) - 0.6], 0.9, 11)
 ]));
-function buildBay(ctx, beams) {
+const bay = defineScene("bay", (scene) => {
   const rng = new SeededRng("lantern bay"), taken = [[LIGHTHOUSE[0], LIGHTHOUSE[2], 7]];
   const free = (x, z, r) => taken.every(([a, b, c]) => Math.hypot(a - x, b - z) > c + r);
-  put(ctx, "ground", mesh.ground, "ground", { shadow: true });
-  put(ctx, "sea", mesh.sea, "water", { shadow: false });
-  const lampAt = (member, x, y, z, yaw) => {
-    put(ctx, member, mesh.post, "solid", { position: [x, y, z], yaw });
-    put(ctx, `${member}.glass`, mesh.postGlass, "glass", { position: [x, y, z], yaw, shadow: false });
-  };
-  const signAt = (member, node, look, position, yaw, pitch = 0) => {
-    const turned = Quat.multiply(Quat.fromAxisAngle([0, 1, 0], yaw), Quat.fromAxisAngle([1, 0, 0], pitch));
-    put(ctx, member, node, look, { position, rotation: turned, shadow: false });
-  };
+  place(scene, "ground", mesh.ground, "ground");
+  place(scene, "sea", mesh.sea, "water", { shadow: false });
+  const lampAt = (under, name, position, yaw) => place(place(under, name, mesh.post, "solid", { position, yaw }), "glass", mesh.postGlass, "glass", { shadow: false });
+  const village = scene.add("village");
   for (const [i, [x, up, which]] of PLOTS.entries()) {
     const z = shore(x, -24, up) - 3.2, y = height(x, z + 1.2), yaw = i < 2 ? 0 : rng.float(-0.16, 0.16);
-    put(ctx, `house${i}`, houses[which].solid, "solid", { position: [x, y, z], yaw });
-    put(ctx, `house${i}.windows`, houses[which].glass, "glass", { position: [x, y, z], yaw, shadow: false });
+    const house = place(village, `house${i}`, houses[which].solid, "solid", { position: [x, y, z], yaw });
+    place(house, "windows", houses[which].glass, "glass", { shadow: false });
     taken.push([x, z, 4.6]);
     if (i < 2) {
-      put(ctx, `sign${i}.board`, mesh.board, "timber", { position: [x, y + 3.5, z + 2.75], rotation: Quat.fromAxisAngle([1, 0, 0], 0.12) });
-      signAt(i ? "sign.tea" : "sign.fish", mesh.sign, i ? "tea" : "fish", [x, y + 3.5, z + 2.81], 0, 0.12);
+      place(house, "board", mesh.board, "timber", { position: [0, 3.5, 2.75], rotation: turned(0, 0.12) });
+      place(house, "sign", mesh.sign, i ? "tea" : "fish", { position: [0, 3.5, 2.81], rotation: turned(0, 0.12), shadow: false });
     }
   }
+  place(village, "bunting", flags, "cloth", { shadow: false });
   const [px, py, pz] = VILLAGE_PIER;
-  put(ctx, "pier.village", mesh.northPier, "solid", { position: VILLAGE_PIER });
+  const pier = scene.add("pier", { position: VILLAGE_PIER });
+  place(pier, "planks", mesh.northPier, "solid");
   taken.push([px, pz, 3], [px, pz - 4, 3]);
-  for (const side of [-1, 1]) put(ctx, "banner.post", mesh.post, "solid", { position: [px + side * 3.35, py - 0.6, pz + 0.6], scale: [1.5, 1.75, 1.5], yaw: side > 0 ? Math.PI : 0 });
-  put(ctx, "banner", mesh.banner, "banner", { position: [px, py + 4.1, pz + 0.62] });
-  for (const [i, z] of [5.2, 10.4, 15.6].entries()) lampAt(`pier.lamp${i}`, px + (i % 2 ? -1.35 : 1.35), py, pz + z, i % 2 ? Math.PI : 0);
+  for (const side of [-1, 1]) place(pier, side < 0 ? "banner.left" : "banner.right", mesh.post, "solid", { position: [side * 3.35, -0.6, 0.6], scale: [1.5, 1.75, 1.5], yaw: side > 0 ? Math.PI : 0 });
+  place(pier, "banner", mesh.banner, "banner", { position: [0, 4.1, 0.62] });
+  for (const [i, z] of [5.2, 10.4, 15.6].entries()) lampAt(pier, `lamp${i}`, [i % 2 ? -1.35 : 1.35, 0, z], i % 2 ? Math.PI : 0);
   const cargo = [[-0.7, 0.06, 12.9, 0.3, "crate"], [-0.65, 0.76, 12.9, 0.9, "crate"], [0.75, 0.06, 13.6, 0, "barrel"], [0.8, 0.06, 8.2, 0.5, "barrel"], [0.35, 0.06, 7.5, 1.2, "crate"], [-0.8, 0.06, 6.4, 2, "barrel"]];
-  for (const [i, [x, y, z, yaw, what]] of cargo.entries())
-    ctx.spawnModel(props[what], { member: `${what}${i}`, position: [px + x, py + y, pz + z], rotation: Quat.fromAxisAngle([0, 1, 0], yaw), layers: Layer.World });
-  put(ctx, "lighthouse", mesh.tower, "solid", { position: LIGHTHOUSE });
-  put(ctx, "lighthouse.windows", mesh.towerGlass, "glass", { position: LIGHTHOUSE, shadow: false });
-  put(ctx, "lighthouse.lamp", mesh.towerLamp, "lamp", { position: LIGHTHOUSE, shadow: false });
-  put(ctx, "pier.lighthouse", mesh.eastPier, "solid", { position: [DOCK[0] + 1.4, 0.95, DOCK[2]], yaw: Math.PI / 2 });
-  lampAt("dock.lamp0", DOCK[0] + 1.8, 0.95, DOCK[2] + 1.2, Math.PI);
-  lampAt("dock.lamp1", DOCK[0] + 9, 0.95, DOCK[2] - 1.2, Math.PI / 2);
-  put(ctx, "sign.pier.board", mesh.board, "timber", { position: [DOCK[0] + 1.75, 2.75, DOCK[2] - 0.2], yaw: -Math.PI / 2, scale: [1.02, 1.23, 1] });
-  signAt("sign.pier", mesh.towerSign, "pier", [DOCK[0] + 1.68, 2.75, DOCK[2] - 0.2], -Math.PI / 2);
-  for (const side of [-1, 1]) put(ctx, "sign.pier.post", mesh.post, "solid", { position: [DOCK[0] + 1.85, 0.9, DOCK[2] - 0.2 + side * 0.95], scale: [1, 0.72, 0.05], shadow: false });
+  for (const [i, [x, y, z, yaw, what]] of cargo.entries()) pier.add(`${what}${i}`, { model: props[what], position: [x, y, z], rotation: turned(yaw) });
+  const tower2 = place(scene, "lighthouse", mesh.tower, "solid", { position: LIGHTHOUSE });
+  place(tower2, "windows", mesh.towerGlass, "glass", { shadow: false });
+  place(tower2, "lamp", mesh.towerLamp, "lamp", { shadow: false });
+  const dock = scene.add("dock", { position: [DOCK[0], 0, DOCK[2]] });
+  place(dock, "planks", mesh.eastPier, "solid", { position: [1.4, 0.95, 0], yaw: Math.PI / 2 });
+  lampAt(dock, "lamp0", [1.8, 0.95, 1.2], Math.PI);
+  lampAt(dock, "lamp1", [9, 0.95, -1.2], Math.PI / 2);
+  place(dock, "board", mesh.board, "timber", { position: [1.75, 2.75, -0.2], yaw: -Math.PI / 2, scale: [1.02, 1.23, 1] });
+  place(dock, "sign", mesh.towerSign, "pier", { position: [1.68, 2.75, -0.2], yaw: -Math.PI / 2, shadow: false });
+  for (const side of [-1, 1]) place(dock, "sign.post", mesh.post, "solid", { position: [1.85, 0.9, -0.2 + side * 0.95], scale: [1, 0.72, 0.05], shadow: false });
+  const glow = { kind: "point", color: [1, 0.7, 0.36], intensity: 1.5, range: 9 };
+  for (const [i, position] of [[0.7, 2.3, 5.2], [-0.7, 2.3, 10.4], [0.7, 2.3, 15.6]].entries()) pier.add(`light${i}`, { position, light: glow });
+  for (const [i, position] of [[1.2, 3.2, 1.2], [9, 3.2, -0.6]].entries()) dock.add(`light${i}`, { position, light: glow });
+  const rocks = scene.add("rocks");
   for (const [i, [x, z, r]] of ROCKS.entries()) {
-    put(ctx, `rock${i}`, mesh.rocks[i % 4], "stone", { position: [x, -0.35, z], yaw: rng.float(0, 6), scale: [r, r * rng.float(0.75, 1.15), r] });
-    put(ctx, `rock${i}.side`, mesh.rocks[(i + 1) % 4], "stone", { position: [x + r * 0.8, -0.35, z + r * 0.35], yaw: rng.float(0, 6), scale: r * 0.5 });
+    place(rocks, `rock${i}`, mesh.rocks[i % 4], "stone", { position: [x, -0.35, z], yaw: rng.float(0, 6), scale: [r, r * rng.float(0.75, 1.15), r] });
+    place(rocks, `rock${i}.side`, mesh.rocks[(i + 1) % 4], "stone", { position: [x + r * 0.8, -0.35, z + r * 0.35], yaw: rng.float(0, 6), scale: r * 0.5 });
   }
-  const half = AREA / 2 - 12;
+  const half = AREA / 2 - 12, wood = scene.add("wood"), meadow = scene.add("meadow");
   for (let i = 0, planted = 0; i < 6e3 && planted < 190; i++) {
     const x = rng.float(-half, half), z = rng.float(-half, 70), h = height(x, z);
     if (h < 2.2 || h > 26 || slope(x, z) > 0.75 || !free(x, z, 1.5) || noise(x * 0.05, z * 0.05 + 7) < 0.42 - h * 0.012) continue;
     const broad = h < 9 && rng.bool(0.55), kind = broad ? mesh.trees[rng.bool(0.6) ? 0 : rng.int(1, 2)] : rng.pick(mesh.pines);
-    put(ctx, broad ? "tree" : "pine", kind, "tree", { position: [x, h - 0.15, z], yaw: rng.float(0, 6.28), scale: rng.float(0.8, 1.5) * (h > 9 ? 1.35 : 1) });
+    place(wood, broad ? "tree" : "pine", kind, "tree", { position: [x, h - 0.15, z], yaw: rng.float(0, 6.28), scale: rng.float(0.8, 1.5) * (h > 9 ? 1.35 : 1) });
     taken.push([x, z, 1.4]);
     planted++;
   }
   for (let i = 0, laid = 0; i < 3e3 && laid < 70; i++) {
     const x = rng.float(-70, 75), z = rng.float(-75, 64), h = height(x, z);
     if (h < 0.05 || h > 14 || !free(x, z, 0.6)) continue;
-    put(ctx, "stone", rng.pick(mesh.rocks), "stone", { position: [x, h - 0.05, z], yaw: rng.float(0, 6), scale: rng.float(0.2, 0.75) });
+    place(meadow, "stone", rng.pick(mesh.rocks), "stone", { position: [x, h - 0.05, z], yaw: rng.float(0, 6), scale: rng.float(0.2, 0.75) });
     laid++;
   }
   for (let i = 0, grown = 0; i < 24e3 && grown < 1500; i++) {
     const x = rng.float(-62, 75), z = rng.float(-72, 64), h = height(x, z), near = z > -62 || h < 8;
     if (h < 1.25 || h > 13 || !near || slope(x, z) > 0.55 || !free(x, z, -0.4)) continue;
     const kind = rng.bool(0.62) ? rng.int(0, 1) : rng.int(2, 4), dry = rng.float(0.85, 1.12);
-    put(ctx, "grass", mesh.grass[kind], "grass", { position: [x, h - 0.03, z], yaw: rng.float(0, 6.28), scale: rng.float(0.9, 1.45), shadow: false, tint: [dry, 1, dry, 1] });
+    place(meadow, "grass", mesh.grass[kind], "grass", { position: [x, h - 0.03, z], yaw: rng.float(0, 6.28), scale: rng.float(0.9, 1.45), shadow: false, tint: [dry, 1, dry, 1] });
     grown++;
   }
-  put(ctx, "bunting", flags, "cloth", { shadow: false });
-  for (const [i, [x, z, yaw, size]] of [[px + 3.1, pz + 8.5, 0.15, 0.92], [px - 3.2, pz + 11.5, 3, 1], [DOCK[0] + 8, DOCK[2] + 3, 1.75, 0.95]].entries()) {
-    const moored = ctx.spawnModel(props.boat, { member: `moored${i}`, position: [x, 0, z], scale: [size, size, size], layers: Layer.World });
-    ctx.add(moored.root, Floating, { height: 0.12, yaw });
-  }
+  for (const [i, [x, z, yaw, size]] of [[px + 3.1, pz + 8.5, 0.15, 0.92], [px - 3.2, pz + 11.5, 3, 1], [DOCK[0] + 8, DOCK[2] + 3, 1.75, 0.95]].entries())
+    scene.add(`moored${i}`, { model: props.boat, position: [x, 0, z], scale: size }).with(Floating, { height: 0.12, yaw });
+});
+function spawnMoving(ctx, beams) {
+  const rng = new SeededRng("gulls");
+  const put = (member, node, look, parent) => {
+    const id = ctx.spawn({ member });
+    ctx.setTransform(id, { position: [0, 0, 0] });
+    ctx.add(id, MeshInstance, { mesh: ctx.mesh(node), material: ctx.material(looks[look]), castShadows: look !== "beam", pickable: look !== "beam" });
+    if (parent) ctx.setParent(id, parent);
+    return id;
+  };
   for (let i = 0; i < 6; i++) {
-    const gull = put(ctx, "gull", mesh.gullBody, "solid"), about = { radius: rng.float(12, 34), height: rng.float(11, 19), speed: rng.float(0.16, 0.3) * (i % 2 ? -1 : 1), phase: rng.float(0, 6.28) };
+    const gull = put("gull", mesh.gullBody, "solid"), about = { radius: rng.float(12, 34), height: rng.float(11, 19), speed: rng.float(0.16, 0.3) * (i % 2 ? -1 : 1), phase: rng.float(0, 6.28) };
     ctx.add(gull, Gull, about);
-    for (const side of [-1, 1]) {
-      const wing = put(ctx, "gull.wing", mesh.gullWing, "solid", { rotation: side < 0 ? Quat.fromAxisAngle([0, 0, 1], Math.PI) : [0, 0, 0, 1] });
-      ctx.setParent(wing, gull);
-      ctx.add(wing, Gull, { ...about, side });
-    }
+    for (const side of [-1, 1]) ctx.add(put("gull.wing", mesh.gullWing, "solid", gull), Gull, { ...about, side });
   }
-  for (const i of [0, 1]) ctx.setParent(put(ctx, `beam${i}`, mesh.beam, "beam", { yaw: i * Math.PI, shadow: false, scale: 0, pickable: false }), beams);
+  for (const i of [0, 1]) put(`beam${i}`, mesh.beam, "beam", beams);
 }
 export {
   VILLAGE_PIER,
-  buildBay,
-  put
+  bay,
+  spawnMoving
 };

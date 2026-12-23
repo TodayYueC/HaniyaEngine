@@ -1,5 +1,6 @@
 #pragma once
 #include <haniya/content/Geometry.hpp>
+#include <haniya/content/Scene.hpp>
 #include <haniya/base/Id.hpp>
 #include <array>
 #include <functional>
@@ -14,7 +15,7 @@
 
 namespace haniya::content {
 enum class Lifetime { Static, Load, Dynamic };
-using Value = std::variant<ImageAsset, ModelAsset, ContourSet, SoundAsset, FontAsset>;
+using Value = std::variant<ImageAsset, ModelAsset, ContourSet, SoundAsset, FontAsset, SurfaceAsset, SceneAsset>;
 using Params = std::map<std::string, double>;
 using Options = std::map<std::string, std::string>;
 using Arrays = std::map<std::string, std::vector<double>>;

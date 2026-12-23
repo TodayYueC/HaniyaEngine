@@ -3,17 +3,19 @@ add_library(haniya_runtime STATIC
   Engine/Runtime/Project.cpp
   Engine/Runtime/Session.cpp
   Engine/Runtime/Scene.cpp
-  Engine/Runtime/ScenePlacement.cpp
+  Engine/Runtime/Placement.cpp
+  Engine/Runtime/PlacedParts.cpp
+  Engine/Runtime/PlacedFields.cpp
   Engine/Runtime/SessionReplay.cpp
   Engine/Runtime/ActionMap.cpp
   Engine/Runtime/InputCodec.cpp
   Engine/Runtime/Limits.cpp)
 target_include_directories(haniya_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Runtime/include")
-target_link_libraries(haniya_runtime PUBLIC haniya_script haniya_extensions haniya_systems haniya_import)
+target_link_libraries(haniya_runtime PUBLIC haniya_script haniya_extensions haniya_systems haniya_import haniya_schema)
 if(NOT TARGET haniya_schema)
   add_subdirectory(Engine/Schema)  # Authoring brings it otherwise.
 endif()
-target_link_libraries(haniya_runtime PRIVATE haniya_schema nlohmann_json::nlohmann_json)
+target_link_libraries(haniya_runtime PRIVATE nlohmann_json::nlohmann_json)
 if(MSVC)
   target_compile_options(haniya_runtime PRIVATE /W4 /permissive- /utf-8)
 else()
@@ -36,4 +38,10 @@ if(BUILD_TESTING)
     target_compile_options(SceneFileTests PRIVATE /W4 /permissive- /utf-8)
   endif()
   add_test(NAME SceneFiles COMMAND SceneFileTests)
+  add_executable(StaticSceneTests Tests/Contracts/StaticSceneTests.cpp)
+  target_link_libraries(StaticSceneTests PRIVATE haniya_runtime nlohmann_json::nlohmann_json)
+  if(MSVC)
+    target_compile_options(StaticSceneTests PRIVATE /W4 /permissive- /utf-8)
+  endif()
+  add_test(NAME StaticScenes COMMAND StaticSceneTests)
 endif()

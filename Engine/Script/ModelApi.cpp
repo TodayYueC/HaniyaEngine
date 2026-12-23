@@ -163,14 +163,15 @@ JSValue jsAssetHandle(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     return a.textures.empty() ? JS_NewBigUint64(ctx, 0) : packHandle(ctx, a.textures.front());
 }
 
-// ctx.sceneObject(name or id, member?)
+// ctx.sceneObject(scene, name or id, member?)
 JSValue jsSceneObject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (argc < 1 || !JS_IsString(argv[0]) || (argc > 1 && !JS_IsUndefined(argv[1]) && !JS_IsString(argv[1])))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "sceneObject", "expected the name or id of an object, and the member of its model as text"});
+    const auto object = argc ? assetKeyOf(ctx, argv[0]) : std::string{};
+    if (object.empty() || (argc > 1 && !JS_IsUndefined(argv[1]) && !JS_IsString(argv[1])))
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "sceneObject", "expected what defineScene returned or the name or id of an object, and the member of it as text"});
     if (!inst || !inst->host->services.sceneObject) return JS_UNDEFINED;
     const auto member = argc > 1 && JS_IsString(argv[1]) ? jsReadString(ctx, argv[1]) : std::string{};
-    const auto found = inst->host->services.sceneObject(jsReadString(ctx, argv[0]), member);
+    const auto found = inst->host->services.sceneObject(object, member);
     return found ? packEntity(ctx, *found) : JS_UNDEFINED;
 }
 

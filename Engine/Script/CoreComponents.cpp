@@ -3,8 +3,6 @@
 #include <cmath>
 
 namespace haniya::script {
-namespace {
-
 Status patchCanvas(JSContext* ctx, render::Canvas& c, JSValueConst data) {
     if (JS_IsUndefined(data)) return {};
     if (!JS_IsObject(data)) return Error{ErrorCode::InvalidValue, "core.Canvas", "expected Canvas object"};
@@ -117,6 +115,7 @@ Status patchLight(JSContext* ctx, render::Light& light, JSValueConst data) {
     return render::validate(light);
 }
 
+namespace {
 template<class T, class PatchFn>
 Status setCoreImpl(world::StepContext& step, EntityHandle handle, std::string_view name, PatchFn&& patch) {
     if (auto err = step.view().check(handle, name)) return err;

@@ -133,7 +133,7 @@ public:
         const auto others = others_.size();
         JSValue made = JS_UNDEFINED;
         bool ran = false;
-        GeneratorCall call{about.key, callerSource(ctx), outerLocation(ctx), callerLocation(ctx), about.seed, about.files, {}};
+        GeneratorCall call{about.key, callerSource(ctx), outerLocation(ctx), callerLocation(ctx), about.seed, about.files, about.places, {}};
         call.run = [&]() -> Result<GeneratorProduct> {
             ran = true;
             generating_ = &call;

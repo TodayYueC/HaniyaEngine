@@ -1,5 +1,6 @@
 #include <haniya/runtime/Scene.hpp>
 #include <haniya/base/Digest.hpp>
+#include <haniya/base/Sha256.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <haniya/schema/Registry.hpp>
 #include <nlohmann/json.hpp>
@@ -151,21 +152,25 @@ MemberKey memberOf(const Json& j, const std::string& where) {
     }
     return {idOf<ObjectId>(need(j, "generator", where), where + " generator"), name};
 }
-std::array<float, 4> editValue(const std::string& field, const Json& j, const std::string& where) {
-    const auto& value = need(j, "value", where);
-    std::array<float, 4> out{};
-    const auto fill = [&](const auto& from) { std::transform(from.begin(), from.end(), out.begin(), [](double v) { return float(v); }); };
-    if (field == "visible") {
-        if (!value.is_boolean()) throw Wrong{where, "expected true or false"};
-        out[0] = value.get<bool>() ? 1.f : 0.f;
-    } else if (field == "translation" || field == "scale") {
-        fill(numbers<3>(value, where));
-    } else {
-        fill(numbers<4>(value, where));
-        if (field == "rotation") {
-            const auto length = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
-            if (!(std::abs(length - 1) < 1e-4f)) throw Wrong{where, "expected a unit quaternion"};
-        }
+// The kind of value a field holds; none for fields of components, which hold what the component says.
+std::optional<Value> kindOf(const std::string& field, const std::string& where) {
+    if (field == "visible" || field == "deleted") return false;
+    if (field == "translation" || field == "scale") return schema::Vec3{};
+    if (field == "rotation" || field == "tint") return schema::Vec4{};
+    const auto slot = field.starts_with("material/") ? field.substr(9) : std::string{};
+    if (field == "material" || (!slot.empty() && slot.size() < 6 && slot.find_first_not_of("0123456789") == slot.npos)) return std::string{};
+    if (field.starts_with("component:") && field.size() > 10) return {};
+    throw Wrong{where, "the runtime applies translation, rotation, scale, tint, visible, deleted, material, material/<slot>, component:<name> and component:<name>/<field>, not " + field, ErrorCode::Unsupported};
+}
+Value editValue(const std::optional<Value>& kind, const std::string& field, const Json& j, const std::string& where) {
+    static const std::vector<std::pair<std::string, Value>> types{{"bool", false}, {"number", 0.}, {"string", std::string{}}, {"vec2", schema::Vec2{}}, {"vec3", schema::Vec3{}}, {"vec4", schema::Vec4{}}};
+    const auto& type = need(j, "type", where);
+    const auto it = std::find_if(types.begin(), types.end(), [&](const auto& t) { return type == t.first; });
+    if (it == types.end() || (kind && kind->index() != it->second.index())) throw Wrong{where + ".type", "is not a type this field can have"};
+    auto out = valueLike(it->second, need(j, "value", where), where);
+    if (field == "rotation") {
+        const auto& q = std::get<schema::Vec4>(out);
+        if (!(std::abs(std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) - 1) < 1e-4)) throw Wrong{where, "expected a unit quaternion"};
     }
     return out;
 }
@@ -222,13 +227,11 @@ Result<Scene> parseScene(std::string_view text, const std::string& path) {
             const auto member = memberOf(edits[i], where);
             const auto& field = need(edits[i], "field", where);
             const auto name = field.is_string() ? field.get<std::string>() : std::string{};
-            if (name != "translation" && name != "rotation" && name != "scale" && name != "tint" && name != "visible")
-                throw Wrong{where + ".field", "the runtime applies translation, rotation, scale, tint and visible, not " + field.dump(), ErrorCode::Unsupported};
-            if (!known(member.first)) throw Wrong{where + ".generator", "no object of this scene has this id", ErrorCode::MissingInput};
+            const auto kind = kindOf(name, where + ".field");
             const auto& pinned = need(edits[i], "pinned", where);
             if (!pinned.is_boolean()) throw Wrong{where + ".pinned", "expected true or false"};
-            out.edits[member].push_back({name, editValue(name, need(edits[i], "base", where), where + ".base"),
-                                         editValue(name, need(edits[i], "edited", where), where + ".edited"), pinned.get<bool>()});
+            out.edits[member].push_back({name, editValue(kind, name, need(edits[i], "base", where), where + ".base"),
+                                         editValue(kind, name, need(edits[i], "edited", where), where + ".edited"), pinned.get<bool>()});
         }
         const auto& extractions = need(overrides, "extractions", "overrides");
         for (std::size_t i = 0; i < extractions.size(); ++i) {
@@ -243,6 +246,10 @@ Result<Scene> parseScene(std::string_view text, const std::string& path) {
     } catch (const Json::exception& error) {
         return Error{ErrorCode::Corrupt, path, std::string("invalid JSON: ") + error.what()};
     }
+}
+
+ObjectId mapObject(std::string_view key) {
+    return *ObjectId::decode(base::sha256("haniya scene " + std::string(key)).substr(0, 32));
 }
 
 Result<std::optional<Scene>> startScene(const ProjectManifest& manifest) {
@@ -304,9 +311,10 @@ Result<std::vector<content::Node>> sceneContent(const ProjectManifest& manifest,
 }
 
 content::Status addSceneOperators(content::Registry& registry) {
+    if (auto error = content::addSceneContent(registry)) return error;
     content::Operator sprite;
     sprite.version = 1;
-    sprite.category = "asset";  // Scene files use it, modules have CanvasTexture and meshes.
+    sprite.category = "scene";  // Scene files use it, modules have CanvasTexture and meshes.
     sprite.summary = "An image as a model of one upright rectangle.";
     sprite.inputs = 1;
     sprite.inputKinds = {"image"};

@@ -21,6 +21,8 @@ std::size_t bytesUsed(const ContourSet& profile) {
 
 std::size_t bytesUsed(const SoundAsset& sound) { return sound.samples.size() * sizeof(float); }
 std::size_t bytesUsed(const FontAsset& font) { return font.bytes.size(); }
+std::size_t bytesUsed(const SurfaceAsset&) { return sizeof(SurfaceAsset); }
+std::size_t bytesUsed(const SceneAsset& scene) { return scene.objects.size() * sizeof(PlacedObject); }
 
 base::AssetId identity(std::string_view scope, std::string_view key) {
     const auto hi = base::Hasher{}.text("generator").text(scope).text(key).value();
@@ -35,6 +37,8 @@ std::string_view valueKind(const Value& value) noexcept {
     if (std::holds_alternative<ContourSet>(value)) return "profile";
     if (std::holds_alternative<SoundAsset>(value)) return "sound";
     if (std::holds_alternative<FontAsset>(value)) return "font";
+    if (std::holds_alternative<SurfaceAsset>(value)) return "material";
+    if (std::holds_alternative<SceneAsset>(value)) return "scene";
     return "unknown";
 }
 

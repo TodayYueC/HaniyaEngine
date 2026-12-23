@@ -19,8 +19,6 @@ export const Lantern = defineComponent("bay.Lantern", { index: i32(), state: i32
 /** Follows the waves, like the boats at the pier. */
 export const Floating = defineComponent("bay.Floating", { height: f32(), yaw: f32() });
 export const Gull = defineComponent("bay.Gull", { radius: f32(20), height: f32(14), speed: f32(0.3), phase: f32(), side: i32() });
-/** Which material of look.ts an entity wears; after a reload it is given the new one. */
-export const Dress = defineComponent("bay.Dress", { look: str() });
 
 /** Told to whoever wants to react: sounds, the camera and the interface. */
 export const Happened = defineEvent("bay.Happened", { what: str(), at: vec3(), count: i32() });

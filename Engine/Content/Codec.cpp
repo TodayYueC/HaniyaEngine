@@ -86,6 +86,20 @@ template<class S, class K, class V, class C> void item(S& s, std::map<K, V, C>& 
         }
     }
 }
+// The alternative numbered `kind`, from I on.
+template<std::size_t I = 0, class S, class V> void pick(S& s, V& v, std::uint8_t kind) {
+    if constexpr (I == std::variant_size_v<V>) throw Damaged{};
+    else {
+        if (kind != I) return pick<I + 1>(s, v, kind);
+        if constexpr (S::reads) v.template emplace<I>();
+        item(s, std::get<I>(v));
+    }
+}
+template<class S, class V> void variant(S& s, V& v) {
+    auto kind = std::uint8_t(v.index());
+    flat(s, kind);
+    pick(s, v, kind);
+}
 template<class S> void item(S& s, base::Vec3& v) { all(s, v.x, v.y, v.z); }
 template<class S> void item(S& s, render::Vec2& v) { all(s, v.x, v.y); }
 template<class S> void item(S& s, render::Color& v) { all(s, v.r, v.g, v.b, v.a); }
@@ -124,24 +138,27 @@ template<class S> void item(S& s, ModelAsset& m) { all(s, m.nodes, m.meshes, m.m
 template<class S> void item(S& s, ContourSet& c) { all(s, c.rings, c.closed); }
 template<class S> void item(S& s, SoundAsset& a) { all(s, a.sampleRate, a.channels, a.frames, a.seconds, a.sourceFormat, a.loop, a.samples); }
 template<class S> void item(S& s, FontAsset& f) { all(s, f.bytes, f.face, f.faces, f.sourceFormat, f.family); }
+template<class S> void item(S& s, world::Transform& t) { all(s, t.position, t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w, t.scale); }
+template<class S> void item(S& s, render::TextureBinding& b) { all(s, b.filter, b.wrap, b.wrapV); }
+template<class S> void item(S& s, SurfaceTexture& t) { all(s, t.name, t.ofShader, t.image); }
+template<class S> void item(S& s, SurfaceAsset& a) { all(s, a.data, a.data.textures, a.textures); }
+template<class S> void item(S& s, render::Light& l) { all(s, l.kind, l.color, l.intensity, l.range, l.inner, l.outer, l.castShadows); }
+template<class S, std::size_t N> void item(S& s, std::array<float, N>& v) { for (auto& each : v) flat(s, each); }
+template<class S> void item(S& s, render::Lens& l) { all(s, l.orthographic, l.fovY, l.height, l.nearPlane, l.farPlane, l.layers, l.viewport, l.order); }
+template<class S> void item(S& s, render::Canvas& c) { all(s, c.layer, c.order, c.clip, c.scissor); }
+template<class S> void item(S& s, SceneMember& m) { item(s, m.key); }
+template<class S> void item(S& s, SceneValue& v) { variant(s, v); }
+template<class S> void item(S& s, SceneComponent& c) { all(s, c.name, c.fields); }
+template<class S> void item(S& s, PlacedObject& o) {
+    all(s, o.key, o.parent, o.local, o.model, o.mesh, o.materials, o.tint, o.params, o.layers, o.castShadows, o.pickable, o.visible, o.light, o.lens,
+        o.canvas, o.components, o.location);
+}
+template<class S> void item(S& s, SceneAsset& a) { all(s, a.assets, a.objects, a.automatic); }
 template<class S> void item(S& s, Node& n) {
     all(s, n.key, n.op, n.params, n.inputs, n.lifetime, n.seed, n.location, n.rings, n.options, n.arrays, n.declaredFiles, n.memberPath,
         n.internal, n.blobs);
 }
-// The alternative numbered `kind`, from I on.
-template<class S, std::size_t I = 0> void pick(S& s, Value& v, std::uint8_t kind) {
-    if constexpr (I == std::variant_size_v<Value>) throw Damaged{};
-    else {
-        if (kind != I) return pick<S, I + 1>(s, v, kind);
-        if constexpr (S::reads) v.template emplace<I>();
-        item(s, std::get<I>(v));
-    }
-}
-template<class S> void item(S& s, Value& v) {
-    auto kind = std::uint8_t(v.index());
-    flat(s, kind);
-    pick(s, v, kind);
-}
+template<class S> void item(S& s, Value& v) { variant(s, v); }
 template<class S> void item(S& s, Packed& p) {
     all(s, p.node, p.fingerprint);
     bool made = p.value != nullptr;

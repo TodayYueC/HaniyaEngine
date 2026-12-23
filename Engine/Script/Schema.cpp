@@ -51,7 +51,7 @@ void emitOperatorsDts(std::ostringstream& out, const content::Registry& registry
     out << "  export interface NodeOptions extends AssetOptions { key?: string; }\n";
     out << "  export const gen: {\n";
     for (const auto& [name, op] : registry.operators()) {
-        if (op.category == "asset") continue;  // asset.* has its own declarations.
+        if (op.category == "asset" || op.category == "scene") continue;  // asset.* has its own declarations; scenes and materials are functions.
         if (!op.summary.empty()) out << "    /** " << op.summary << " */\n";
         std::ostringstream params;
         params << "NodeOptions";
@@ -256,6 +256,7 @@ std::string buildModuleDts(const content::Registry& registry,
     emitOperatorsDts(out, registry);
     emitGeometryDts(out, registry);
     emitAssetDts(out);
+    emitSceneDts(out);
     emitGpuDts(out, services.gpuOperators);
     out << "  export const ext: {\n";
     {
@@ -355,6 +356,7 @@ std::string buildDescribeJson(const Host::Impl& impl) {
     }
     Json ops = Json::object();
     for (const auto& [name, op] : impl.registry.operators()) {
+        if (op.category == "scene") continue;
         ops[name] = {{"version", op.version}, {"inputs", op.inputs}, {"output", op.outputKind}, {"owner", op.owner},
                      {"category", op.category}, {"summary", op.summary}, {"geometry", content::Registry::immediate(op)}};
     }

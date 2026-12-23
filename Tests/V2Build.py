@@ -96,5 +96,9 @@ with tempfile.TemporaryDirectory(prefix="haniya-build-") as folder:
     assert changed != text
     places.write_text(changed, encoding="utf8", newline="\n")
     pines = [f"{kind}:pine{i}" for kind in ("content", "generator") for i in (1, 2, 3)]
-    assert built(build(copy, folder/"one")) == sorted(["module:dist/places.js", "script", *pines])
+    # The bay is placed anew, because its code names the pines, and comes out the same.
+    before = products(build(copy, folder/"one", "--last", "--show", "all"))["content:bay"][1]
+    report = build(copy, folder/"one", "--show", "all")
+    assert built(report) == sorted(["module:dist/places.js", "script", "generator:bay", "content:bay", *pines]), built(report)
+    assert products(report)["content:bay"][1] == before
 print("v2 build ok")

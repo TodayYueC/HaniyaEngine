@@ -55,6 +55,21 @@ NodeReport nodeOf(const Json& j) {
     return n;
 }
 
+Json valueJson(const schema::Value& value) {
+    return std::visit([](const auto& v) -> Json {
+        if constexpr (std::is_same_v<std::decay_t<decltype(v)>, std::optional<base::AssetId>>) return v ? Json(v->text()) : Json();
+        else return v;
+    }, value);
+}
+Json editJson(const runtime::EditState& e) {
+    constexpr const char* states[]{"applied", "codeChanged", "gone"};
+    Json out{{"object", e.name}, {"member", e.member}, {"field", e.field}, {"state", states[int(e.state)]}, {"byHand", valueJson(e.edited)}, {"codeBefore", valueJson(e.base)}};
+    if (e.code) out["code"] = valueJson(*e.code);
+    if (!e.location.empty()) out["source"] = e.location;
+    if (!e.why.empty()) out["why"] = e.why;
+    return out;
+}
+
 Json summary(const Report& r) {
     std::map<std::string, std::array<std::size_t, 2>> kinds;
     std::uint64_t bytes = 0;
@@ -76,6 +91,18 @@ Json summary(const Report& r) {
         const auto counts = [](const auto& list) { return Json{{"static", list[0]}, {"load", list[1]}, {"dynamic", list[2]}}; };
         out["released"] = {{"folder", utf8(d.folder)}, {"map", utf8(d.map)}, {"files", d.files}, {"bytes", d.bytes}, {"staticAssets", d.packed}, {"contentBytes", d.contentBytes},
                            {"removedModules", d.removedModules}, {"notes", d.notes}, {"onLoad", {{"generators", counts(d.work.generators)}, {"evaluated", counts(d.work.evaluated)}}}};
+    }
+    if (r.released) {
+        // Every change by hand that the code does not agree with, and how many it does.
+        Json edits = Json::array();
+        std::size_t applied = 0;
+        for (const auto& e : r.released->edits)
+            if (e.state == runtime::EditState::State::Applied) ++applied;
+            else edits.push_back(editJson(e));
+        if (applied || !edits.empty()) out["released"]["byHand"] = {{"applied", applied}, {"differFromCode", std::move(edits)}};
+        Json standing = Json::array();
+        for (const auto& s : r.released->standing) standing.push_back({{"source", s.location}, {"count", s.count}});
+        if (!standing.empty()) out["released"]["createdAtStartAndNeverChanged"] = std::move(standing);
     }
     if (r.cancelled) out["cancelled"] = true;
     if (r.error) out["error"] = errorJson(*r.error);

@@ -1,5 +1,6 @@
 #include "ActionMap.hpp"
 #include "InputCodec.hpp"
+#include "Placement.hpp"
 #include <haniya/base/Sha256.hpp>
 #include <haniya/content/Codec.hpp>
 #include <haniya/runtime/Session.hpp>
@@ -213,7 +214,8 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     if (auto* err = std::get_if<Error>(&hostRes)) return *err;
     session->host_ = std::get<std::unique_ptr<script::Host>>(std::move(hostRes));
     session->extensions_->attach(*session->host_);
-    if (auto err = session->placeScene()) return *err;
+    session->placement_ = std::make_unique<Placement>(session->world_, session->resources_, *session->host_, session->manifest_, session->scene_, session->callbacks_.warn);
+    if (auto err = session->placement_->place()) return *err;
 
     if (auto err = session->simulation_->start()) return *err;
     return session;
@@ -386,11 +388,20 @@ Result<std::shared_ptr<const render::Frame>> Session::extract(std::uint64_t fram
 }
 
 Status Session::reload(std::optional<std::vector<script::Source>> overrideSources) {
-    if (overrideSources) return host_->reload(std::move(*overrideSources), manifest_.entry);
-    auto src = loadSources(manifest_, callbacks_.tests);
-    if (auto* err = std::get_if<Error>(&src)) return *err;
-    return host_->reload(std::get<std::vector<script::Source>>(std::move(src)), manifest_.entry);
+    if (!overrideSources) {
+        auto src = loadSources(manifest_, callbacks_.tests);
+        if (auto* err = std::get_if<Error>(&src)) return *err;
+        overrideSources = std::get<std::vector<script::Source>>(std::move(src));
+    }
+    if (auto err = host_->reload(std::move(*overrideSources), manifest_.entry)) return err;
+    return placement_->follow();
 }
+
+std::optional<world::EntityHandle> Session::sceneEntity(std::string_view object, std::string_view member) const {
+    return placement_ ? placement_->find(object, member) : std::nullopt;
+}
+
+const std::vector<EditState>& Session::edits() const noexcept { return placement_->edits(); }
 
 std::vector<systems::AudioCue> Session::drainAudio() {
     std::vector<systems::AudioCue> out;

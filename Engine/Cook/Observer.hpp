@@ -25,6 +25,7 @@ private:
     void describe(script::Modules&, const script::GeneratorCall&, Node&, std::vector<std::tuple<NameId, bool, std::string>>& values);
 
     Builder builder_;
+    Sources& sources_;
     const KnownNodes& before_;
     const Values& common_;
     Context*& reading_;

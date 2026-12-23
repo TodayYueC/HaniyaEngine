@@ -69,6 +69,7 @@ Result<std::vector<std::uint8_t>> readProjectFile(const std::filesystem::path& r
 render::Limits resourceLimits(const ProjectLimits& limits, const DeviceLimits& device);
 
 class ActionMap;
+class Placement;
 
 class Session {
 public:
@@ -112,20 +113,15 @@ public:
     // The scene the project started with, and what stands for its objects and the members of their models.
     const std::optional<Scene>& scene() const noexcept { return scene_; }
     std::optional<world::EntityHandle> sceneEntity(std::string_view object, std::string_view member = {}) const;
+    // Everything the scene file holds of changes by hand, and how the code stands to it now.
+    const std::vector<EditState>& edits() const noexcept;
     static Result<std::string> dumpDts(const std::filesystem::path& projectPath);
 
 private:
     explicit Session(ProjectManifest manifest);
     Result<std::vector<std::uint8_t>> readFile(std::string_view path) const;  // Below the project root.
     Result<std::vector<std::uint8_t>> findFile(std::string_view path) const;  // The extension may be missing.
-    using MakeEntity = std::function<Result<world::EntityHandle>(const SceneObject&, const std::string& member, const world::Transform&,
-                                                                  std::optional<world::EntityHandle> parent)>;
     [[nodiscard]] Status loadBuilt(script::Services&) const;
-    [[nodiscard]] Status placeScene();
-    [[nodiscard]] Status placeModel(const SceneObject&, world::EntityHandle root, const script::Host::Model&, const std::string& only,
-                                    std::int32_t order, const MakeEntity&, std::set<MemberKey>& used);
-    [[nodiscard]] Status addDefaults();
-    void warn(const std::string& text) const;
     [[nodiscard]] Status loadSounds();  // Those of the manifest.
     void restoreBindings();
     void saveBindings();
@@ -154,7 +150,7 @@ private:
     std::vector<systems::SoundControl> pendingControls_, drainedControls_;
     std::unique_ptr<world::Recorder> recorder_;
     std::optional<Scene> scene_;
-    std::map<std::pair<std::string, std::string>, world::EntityHandle> sceneEntities_;  // By id or name of the object, and member.
+    std::unique_ptr<Placement> placement_;
     std::optional<std::string> lastRecordedInput_, lastRecordedSystem_;
 };
 }

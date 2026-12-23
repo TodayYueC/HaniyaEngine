@@ -52,6 +52,17 @@ public:
     };
     std::optional<Model> model(const std::string& key) const;
 
+    // What defineScene declared, by key.
+    struct SceneContent {
+        std::string key, location;
+        std::shared_ptr<const content::SceneAsset> scene;
+    };
+    std::vector<SceneContent> scenes() const;
+    std::optional<render::MaterialHandle> material(const std::string& key) const;  // Of a material, or the first of a model.
+    // Gives an entity a component of the modules, or other values for it. `member` finds objects of the same scene.
+    [[nodiscard]] Status setComponent(EntityHandle, const content::SceneComponent&, const std::function<std::optional<EntityHandle>(const std::string&)>& member);
+    void removeComponent(EntityHandle, const std::string& name);
+
     const ComponentDesc* component(std::string_view name) const;
     // Services::tests. resumeTest runs a test up to its next yield and returns what it wants, as JSON: "ops" to apply
     // now, "after" the first step, and "steps" to run, a "request" to answer, "done" or "failed". See Lib/Testing.js.

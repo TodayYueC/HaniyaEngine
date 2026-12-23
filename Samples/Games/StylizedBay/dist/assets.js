@@ -9,7 +9,7 @@ const picturesOf = {
   festival: picture("banner.image", banner)
 };
 const props = { boat: asset.model("Props/boat.glb"), lantern: asset.model("Props/lantern.glb"), barrel: asset.model("Props/barrel.glb"), crate: asset.model("Props/crate.glb") };
-const depths = groundTexture();
+const depths = defineAsset("ground.heights", () => gen.image({ ...groundTexture(), format: "r16f", usage: "data" }));
 export {
   depths,
   picturesOf,

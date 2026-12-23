@@ -4,19 +4,21 @@ import { START } from "./boat";
 import { Orbit, spawnCamera } from "./camera";
 import "./hud";
 import { resetLanterns, spawnLanterns } from "./lanterns";
+import { resources } from "./look";
 import { Menu } from "./menu";
-import { buildBay } from "./places";
+import { spawnMoving } from "./places";
 import { SpriteName, spawnInterfaceCamera } from "./sprites";
 import { spawnLights } from "./weather";
-import { Boat, Dress, Floating, Game, Gull, Happened, LANTERNS, Lantern, Layer, Stage, game, tell } from "./world";
+import { Boat, Floating, Game, Gull, Happened, LANTERNS, Lantern, Layer, Stage, game, tell } from "./world";
 defineSystem({
   name: "bay.build",
   phase: "Begin",
-  writes: [Transform, MeshInstance, Canvas, Light, Lens, Game, Boat, Lantern, Floating, Gull, Dress, Orbit, Menu, SpriteName],
+  writes: [Transform, MeshInstance, Canvas, Light, Lens, Game, Boat, Lantern, Floating, Gull, Orbit, Menu, SpriteName],
   run(ctx) {
     if (ctx.tick !== 0n) return;
     const { sun, lamp, beams } = spawnLights(ctx);
-    buildBay(ctx, beams);
+    resources(ctx);
+    spawnMoving(ctx, beams);
     spawnLanterns(ctx);
     const { root: boat } = ctx.spawnModel(props.boat, { member: "boat", position: START.position, rotation: Quat.fromAxisAngle([0, 1, 0], START.heading), layers: Layer.World });
     ctx.add(boat, Boat, { heading: START.heading });

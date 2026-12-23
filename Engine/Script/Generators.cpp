@@ -117,7 +117,8 @@ JSValue runGenerator(JSContext* ctx, Instance& inst, const Generating& generator
     JS_SetPropertyFunctionList(ctx, context, members, int(std::size(members)));
     JS_SetPropertyStr(ctx, context, "seed", JS_NewBigUint64(ctx, generator.seed));
     const auto* outer = std::exchange(inst.generating, &generator);
-    JSValue out = JS_Call(ctx, fn, JS_UNDEFINED, 1, &context);
+    JSValueConst args[2]{fn, context};
+    JSValue out = JS_IsUndefined(generator.through) ? JS_Call(ctx, fn, JS_UNDEFINED, 1, &context) : JS_Call(ctx, generator.through, JS_UNDEFINED, 2, args);
     inst.generating = outer;
     JS_FreeValue(ctx, context);
     return out;

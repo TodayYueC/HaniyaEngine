@@ -34,6 +34,7 @@ struct GeneratorCall {
     std::string code;            // The call of defineAsset itself.
     std::uint64_t seed{};
     std::vector<std::string> files;
+    bool places = false;         // The product holds places in the TypeScript, so it follows them.
     std::function<Result<GeneratorProduct>()> run;
 };
 

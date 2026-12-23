@@ -5,6 +5,7 @@
 
 ## 当前状态：`M3-A`、`M3-B` 完成，正在做 `M3-K`
 
+- **`M3-K`（进行中）**：已完成 `defineScene`、`defineMaterial`、运行时放置（`Engine/Runtime/Placement`）、热重载只改代码变动的部分、人工改动的读取与套用（含换材质、删除、组件字段、成员的复制）、发行与来源查询、构建报告中的人工改动差异与“启动时创建且不再变化”的物体；`StylizedBay` 的地图已改为静态，画面除海鸥外逐像素一致，发行版生成器运行 0 次。**还差**：写入人工改动的接口与命令、断开联系、导出 `.glb`（自定义着色器等写进 `extras` 并列出其他软件看不到的部分）、带引擎数据的 `.glb` 再导入、契约文档。
 - **`M3-B`**：静态生成器剥离、发行输出 `haniya build --out`、来源查询 `haniya trace`、统一工程文件与场景加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Runtime.md](Contracts/Runtime.md)。
 - **`M3-A`**：构建图、磁盘缓存与 `haniya build`，契约见 [Cook.md](Contracts/Cook.md)。
 - **窗口与截图颜色一致**（`3cab4aa`）。
@@ -60,4 +61,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-第 14 轮审查的三个问题已在 `2357901` 修复，2026-12-23 用 `StylizedBay` 实测确认：目录结尾带斜杠、文件被占用、脚本出错时旧发行版逐字节不变，中文 Windows 上的系统错误正常显示。接着做 `M3-K`。
+继续 `M3-K` 尚缺的部分（见上）。编辑接口放在新模块 `Engine/Operations`（[Architecture.md](Architecture.md) A02 的 `Operations`），命令行、预览窗口与以后的编辑器共用；断开联系复用 `.glb` 导出，不另造格式。

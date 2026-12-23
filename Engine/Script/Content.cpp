@@ -33,6 +33,8 @@ Result<std::optional<content::Lifetime>> parseLifetimeOpt(JSContext* ctx, JSValu
 
 namespace {
 
+}  // namespace
+
 JSValue makeNodeRef(JSContext* ctx, const std::string& key, const std::string& op) {
     JSValue o = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, o, "__nodeKey", JS_NewStringLen(ctx, key.data(), key.size()));
@@ -41,6 +43,7 @@ JSValue makeNodeRef(JSContext* ctx, const std::string& key, const std::string& o
     return o;
 }
 
+namespace {
 Status parseMemberPath(JSContext* ctx, JSValueConst val, std::vector<std::string>& out, std::string_view path) {
     if (!JS_IsArray(val))
         return Error{ErrorCode::InvalidValue, std::string(path), "expected string array for member"};
@@ -63,9 +66,20 @@ Status parseMemberPath(JSContext* ctx, JSValueConst val, std::vector<std::string
 
 bool hasNodeKey(const Instance& inst, const std::string& key) { return inst.contentKeys.contains(key); }
 
+}  // namespace
+
 const content::Node* findNodeByKey(const Instance& inst, const std::string& key) {
     const auto it = inst.contentKeys.find(key);
     return it == inst.contentKeys.end() ? nullptr : &inst.contentNodes[it->second];
+}
+
+namespace {
+std::string freeKey(const Instance& inst) {
+    auto number = inst.contentNodes.size();
+    std::string key;
+    do key = "__n" + std::to_string(number++);
+    while (inst.packedNodes && hasNodeKey(inst, key));
+    return key;
 }
 
 void addNode(JSContext* ctx, Instance& inst, content::Node node) {
@@ -143,9 +157,7 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
     }
 
     if (node.key.empty()) {
-        auto number = inst->contentNodes.size();
-        do node.key = "__n" + std::to_string(number++);
-        while (inst->packedNodes && hasNodeKey(*inst, node.key));
+        node.key = freeKey(*inst);
     } else if (const auto it = inst->contentKeys.find(node.key); it != inst->contentKeys.end() && it->second < inst->packedNodes &&
                opName.starts_with("asset.") && inst->contentNodes[it->second].op == opName && inst->contentNodes[it->second].options == node.options &&
                inst->contentNodes[it->second].params == node.params) {
@@ -158,7 +170,9 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
     return makeNodeRef(ctx, key, opName);
 }
 
-JSValue jsDefineAsset(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+}  // namespace
+
+JSValue defineAsset(JSContext* ctx, int argc, JSValueConst* argv, JSValueConst through, bool places) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->registering)
         return throwError(ctx, Error{ErrorCode::Locked, "defineAsset", "assets must be defined at module load"});
@@ -171,7 +185,10 @@ JSValue jsDefineAsset(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     if (JS_IsFunction(ctx, argv[1])) {
         auto generator = readGenerator(ctx, key, argc >= 3 ? argv[2] : JS_UNDEFINED);
         if (auto* err = std::get_if<Error>(&generator)) return throwError(ctx, *err);
-        const auto& about = std::get<Generating>(generator);
+        auto& about = std::get<Generating>(generator);
+        about.through = through;
+        about.places = places;
+        if (!JS_IsUndefined(through)) about.audited = about.lifetime == content::Lifetime::Static;
         target = inst->build ? inst->build->generate(ctx, about, argv[1]) : runGenerator(ctx, *inst, about, argv[1]);
         if (JS_IsException(target)) return JS_EXCEPTION;
     } else {
@@ -213,6 +230,13 @@ JSValue jsDefineAsset(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     inst->copiedFrom = srcKey;
     addNode(ctx, *inst, std::move(copy));
     return makeNodeRef(ctx, key, op);
+}
+
+namespace {
+JSValue jsDefineAsset(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) { return defineAsset(ctx, argc, argv, JS_UNDEFINED, false); }
+// defineThrough(through, key, function, options, places)
+JSValue jsDefineThrough(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return defineAsset(ctx, argc > 3 && !JS_IsUndefined(argv[3]) ? 3 : 2, argv + 1, argv[0], argc > 4 && JS_ToBool(ctx, argv[4]));
 }
 
 JSValue jsGroupAdd(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
@@ -288,6 +312,21 @@ std::uint64_t packKey(render::Handle<Tag> h) noexcept {
 
 }  // namespace
 
+JSValue declareNode(JSContext* ctx, Instance& inst, content::Node node) {
+    node.key = freeKey(inst);
+    node.internal = true;
+    node.location = callerSource(ctx);
+    if (inst.generating) node.lifetime = inst.generating->lifetime;
+    const auto key = node.key, op = node.op;
+    addNode(ctx, inst, std::move(node));
+    return makeNodeRef(ctx, key, op);
+}
+
+void attachContentNatives(JSContext* ctx, JSValue native) {
+    JS_SetPropertyStr(ctx, native, "defineAsset", JS_NewCFunction(ctx, jsDefineAsset, "defineAsset", 3));
+    JS_SetPropertyStr(ctx, native, "defineThrough", JS_NewCFunction(ctx, jsDefineThrough, "defineThrough", 5));
+}
+
 void registerContentExports(JSContext* ctx, JSModuleDef* mod, Instance&) {
     for (const char* name : {"defineAsset", "group", "gen"}) JS_AddModuleExport(ctx, mod, name);
 }
@@ -297,7 +336,7 @@ void attachContentModule(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
     JS_SetModuleExport(ctx, mod, "group", JS_NewCFunction(ctx, jsCreateGroup, "group", 1));
     JSValue genObj = JS_NewObject(ctx);
     for (const auto& [opName, op] : inst.host->registry.operators()) {
-        (void)op;
+        if (op.category == "scene") continue;
         JS_SetPropertyStr(ctx, genObj, opName.c_str(), operatorFunction(ctx, opName));
     }
     JS_SetModuleExport(ctx, mod, "gen", genObj);
@@ -343,6 +382,37 @@ void publishSounds(const Instance& inst, const Instance* previous) {
     if (inst.host->services.addSound)
         changed<content::SoundAsset>(inst, previous, inst.host->services.addSound);
 }
+
+namespace {
+// After images, which they name. What scripts changed on a material stays until its description changes.
+Status uploadSurfaces(Instance& inst, render::Resources::Transaction& tx, const Instance* replaced) {
+    for (const auto& [key, product] : inst.contentGraph->products()) {
+        const auto* surface = product.internal ? nullptr : std::get_if<content::SurfaceAsset>(product.value.get());
+        if (!surface) continue;
+        auto data = surface->data;
+        for (const auto& t : surface->textures) {
+            const auto image = inst.uploadedAssets.find(t.image);
+            if (image == inst.uploadedAssets.end() || image->second.textures.empty()) return Error{ErrorCode::MissingInput, key + "." + t.name, "no image named " + t.image + " is defined"};
+            (t.ofShader ? data.textures[t.name].texture : data.texture(*content::materialTexture(t.name))) = image->second.textures.front();
+        }
+        auto& asset = inst.uploadedAssets[key];
+        asset.key = key;
+        if (replaced) {
+            const auto before = replaced->uploadedAssets.find(key);
+            if (before != replaced->uploadedAssets.end() && before->second.materials.size() == 1 && inst.host->services.resources->material(before->second.materials[0])) {
+                asset.materials = before->second.materials;
+                if (replaced->contentGraph->products().at(key).value != product.value)
+                    if (auto err = tx.replace(asset.materials[0], std::move(data))) return err;
+                continue;
+            }
+        }
+        auto made = tx.material(std::move(data), key);
+        if (auto* err = std::get_if<Error>(&made)) return *err;
+        asset.materials.push_back(std::get<render::MaterialHandle>(made));
+    }
+    return {};
+}
+}  // namespace
 
 Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx, const Instance* replaced) {
     if (inst.contentNodes.empty()) return {};
@@ -432,7 +502,7 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
         }
         inst.uploadedAssets[key] = std::move(asset);
     }
-    return {};
+    return uploadSurfaces(inst, *tx, replaced);
 }
 
 void releaseUnusedAssets(render::Resources& res, const std::map<std::string, UploadedAsset>& oldAssets,

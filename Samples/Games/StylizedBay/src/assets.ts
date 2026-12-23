@@ -8,4 +8,4 @@ export const picturesOf = {
 };
 export const props = { boat: asset.model("Props/boat.glb"), lantern: asset.model("Props/lantern.glb"), barrel: asset.model("Props/barrel.glb"), crate: asset.model("Props/crate.glb") };
 /** Heights of the ground, for the water. */
-export const depths = groundTexture();
+export const depths = defineAsset("ground.heights", () => gen.image({ ...groundTexture(), format: "r16f", usage: "data" }));

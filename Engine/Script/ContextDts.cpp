@@ -249,8 +249,9 @@ void emitStepContextDts(std::ostream& out) {
     model(asset: string | ContentNode): ModelInfo;
     /** Makes a model's hierarchy: a root placed by the options, and below it one entity per node. */
     spawnModel(asset: string | ContentNode, opts?: SpawnModelOptions): SpawnedModel;
-    /** An object of the scene file, by name or id; with `member` a node of its model, by key. Undefined when there is none or it was destroyed. */
-    sceneObject(object: string, member?: string): EntityId | undefined;
+    /** An object of the scene file by name or id, or a scene of defineScene; with `member` something in it: "village/house0", or a node of its
+        model. Undefined when there is none or it was destroyed. */
+    sceneObject(object: string | ContentNode, member?: string): EntityId | undefined;
   }
 )";
 }

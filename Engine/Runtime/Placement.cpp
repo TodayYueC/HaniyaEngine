@@ -1,0 +1,297 @@
+#include "Placement.hpp"
+#include "PlacedFields.hpp"
+#include <haniya/script/ModelParts.hpp>
+#include <algorithm>
+#include <cmath>
+
+namespace haniya::runtime {
+namespace {
+using world::Vec3;
+
+base::Quat unit(base::Quat q) {
+    const float n = base::norm(q);
+    return {q.x / n, q.y / n, q.z / n, q.w / n};
+}
+std::string below(const std::string& prefix, const std::string& name) { return prefix.empty() ? name : name.empty() ? prefix : prefix + "/" + name; }
+}  // namespace
+
+Placement::Placement(world::World& world, render::Resources& resources, script::Host& host, const ProjectManifest& manifest, const std::optional<Scene>& scene,
+                     std::function<void(const std::string&)> warn)
+    : world_(world), resources_(resources), host_(host), manifest_(manifest), scene_(scene), warn_(std::move(warn)) {}
+
+Placement::Shown& Placement::add(SceneObject object, std::string content, std::string only, std::string location) {
+    auto& shown = *shown_.emplace_back(std::make_unique<Shown>(std::move(object)));
+    shown.content = std::move(content);
+    shown.only = std::move(only);
+    shown.location = std::move(location);
+    names_.try_emplace(shown.object.id.text(), &shown);
+    names_.try_emplace(shown.object.name, &shown);
+    return shown;
+}
+
+Status Placement::place() {
+    if (scene_) {
+        std::int32_t order = 0;
+        for (const auto& object : scene_->objects) {
+            ShownAsset asset;
+            const auto where = scene_->path + ": object \"" + object.name + "\"";
+            if (object.asset) {
+                auto found = shownAsset(manifest_, *object.asset);
+                if (auto* error = std::get_if<Error>(&found)) return Error{error->code, where, error->message};
+                asset = std::get<ShownAsset>(std::move(found));
+            }
+            auto& shown = add(object, asset.content, asset.member, scene_->path);
+            if (object.asset) shown.order = order++;
+            if (auto error = placeAll(shown)) return error;
+        }
+        // Scripts find a map by what defineScene returned, too. (Ids and names in the file come first.)
+        for (const auto& shown : shown_) if (!shown->content.empty() && shown->only.empty()) names_.try_emplace(shown->content, shown.get());
+    }
+    if (auto error = newMaps(false)) return error;
+    if (auto error = give()) return error;
+    unusedEdits();
+    if (scene_ && manifest_.entry.empty()) return addDefaults();
+    return {};
+}
+
+Status Placement::newMaps(bool started) {
+    for (const auto& map : host_.scenes()) {
+        const auto shows = [&](const auto& shown) { return shown->content == map.key && shown->only.empty(); };
+        if (!map.scene->automatic || std::any_of(shown_.begin(), shown_.end(), shows)) continue;
+        SceneObject object{mapObject(map.key)};
+        object.name = map.key;
+        auto& shown = add(std::move(object), map.key, {}, map.location);
+        if (auto error = placeAll(shown)) return error;
+        if (started) warn(map.location + ": the scene " + map.key + " is in the world now");
+    }
+    return {};
+}
+
+Status Placement::placeAll(Shown& shown) {
+    auto made = partsOf(shown);
+    if (auto* error = std::get_if<Error>(&made)) return *error;
+    auto parts = std::get<std::vector<Part>>(std::move(made));
+    if (auto error = edit(parts, shown)) return error;
+    shown.entities.reserve(parts.size());
+    for (std::size_t i = 0; i < parts.size(); ++i) if (auto error = spawn(shown, parts, i)) return error;
+    for (const auto& part : parts) giveLater(shown, nullptr, part);
+    if (!manifest_.built) shown.parts = std::move(parts);
+    return {};
+}
+
+Status Placement::follow() {
+    edits_.clear();
+    used_.clear();
+    gifts_.clear();
+    const auto maps = host_.scenes();
+    for (auto it = shown_.begin(); it != shown_.end();) {
+        auto& shown = **it;
+        const auto automatic = shown.object.id == mapObject(shown.content) && !shown.object.asset;
+        if (automatic && std::none_of(maps.begin(), maps.end(), [&](const auto& m) { return m.key == shown.content && m.scene->automatic; })) {
+            if (const auto root = shown.entities.at({}); world_.alive(root)) if (auto error = world_.destroy(root)) return error;
+            std::erase_if(names_, [&](const auto& name) { return name.second == &shown; });
+            it = shown_.erase(it);
+            continue;
+        }
+        if (auto error = update(shown)) return error;
+        ++it;
+    }
+    if (auto error = newMaps(true)) return error;
+    if (auto error = give()) return error;
+    unusedEdits();
+    return {};
+}
+
+Status Placement::update(Shown& shown) {
+    auto made = partsOf(shown);
+    if (auto* error = std::get_if<Error>(&made)) return *error;
+    auto parts = std::get<std::vector<Part>>(std::move(made));
+    if (auto error = edit(parts, shown)) return error;
+    std::unordered_map<std::string_view, std::size_t> before, now;
+    for (std::size_t i = 0; i < shown.parts.size(); ++i) before.emplace(shown.parts[i].member, i);
+    for (std::size_t i = 0; i < parts.size(); ++i) now.emplace(parts[i].member, i);
+    const auto parentOf = [](const std::vector<Part>& list, const Part& p) { return p.parent < 0 ? std::string_view{} : std::string_view(list[std::size_t(p.parent)].member); };
+    std::vector<const Part*> given(parts.size());
+    std::vector<char> touched(parts.size());
+    // Before anything is destroyed: what stays may hang on something that goes.
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const auto old = before.find(parts[i].member);
+        if (old == before.end()) continue;
+        const auto& was = shown.parts[old->second];
+        const auto entity = shown.entities.at(parts[i].member);
+        if (!world_.alive(entity)) continue;  // The game destroyed it.
+        if (const auto parent = parentOf(parts, parts[i]); i && parent != parentOf(shown.parts, was))
+            if (const auto to = shown.entities.find(std::string(parent)); to != shown.entities.end() && world_.alive(to->second))
+                if (auto error = world_.setParent(entity, to->second, false)) return error;
+        if (auto error = change(entity, was, parts[i])) return error;
+        given[i] = &was;
+        touched[i] = 1;
+    }
+    for (const auto& was : shown.parts) {
+        if (now.contains(was.member)) continue;
+        const auto entity = shown.entities.extract(was.member);
+        if (world_.alive(entity.mapped())) if (auto error = world_.destroy(entity.mapped())) return error;
+    }
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (before.contains(parts[i].member) || !world_.alive(shown.entities.at(std::string(parentOf(parts, parts[i]))))) continue;
+        if (auto error = spawn(shown, parts, i)) return error;
+        touched[i] = 1;
+    }
+    for (std::size_t i = 0; i < parts.size(); ++i) if (touched[i]) giveLater(shown, given[i], parts[i]);
+    shown.parts = std::move(parts);
+    return {};
+}
+
+Status Placement::spawn(Shown& shown, const std::vector<Part>& parts, std::size_t index) {
+    const auto& part = parts[index];
+    const auto wrong = [&](const Error& e) { return Error{e.code, part.location, below(shown.object.name, part.member) + ": " + e.path + ": " + e.message}; };
+    if (shown.entities.contains(part.member)) return wrong({ErrorCode::Conflict, "name", "an object and a node of a model beside it have the same name"});
+    std::optional<world::EntityHandle> parent;
+    if (index) parent = shown.entities.at(parts[std::size_t(part.parent)].member);
+    else if (shown.object.parent) {
+        parent = names_.at(shown.object.parent->text())->entities.at({});
+    }
+    auto made = world_.create();
+    if (auto* error = std::get_if<Error>(&made)) return wrong(*error);
+    const auto entity = std::get<world::EntityHandle>(made);
+    if (auto error = world_.setTransform(entity, part.local)) return wrong(*error);
+    if (parent) if (auto error = world_.setParent(entity, parent, false)) return wrong(*error);
+    world::Origin origin;
+    origin.scene = scene_ ? scene_->id.text() : mapObject("scene").text();
+    origin.object = shown.object.id.text();
+    origin.member = part.member;
+    origin.location = part.location;
+    if (auto error = world_.add(entity, std::move(origin))) return wrong(*error);
+    shown.entities.emplace(part.member, entity);
+    if (part.mesh) {
+        if (auto error = render::validate(*part.mesh, resources_)) return wrong(*error);
+        if (auto error = world_.add(entity, *part.mesh)) return wrong(*error);
+    }
+    if (part.light) if (auto error = world_.add(entity, *part.light)) return wrong(*error);
+    if (part.lens) if (auto error = world_.add(entity, *part.lens)) return wrong(*error);
+    if (part.canvas) if (auto error = world_.add(entity, *part.canvas)) return wrong(*error);
+    return {};
+}
+
+Status Placement::change(world::EntityHandle entity, const Part& was, const Part& now) {
+    const auto put = [&](const auto& from, const auto& to, bool equal) -> Status {
+        using T = typename std::decay_t<decltype(to)>::value_type;
+        if (equal) return {};
+        auto* has = world_.find<T>(entity);
+        if (!to) return has ? world_.remove<T>(entity) : Status{};
+        if (has) *has = *to;
+        else if (!from) return world_.add(entity, *to);  // What the game took off stays off.
+        return {};
+    };
+    if (now.mesh) if (auto error = render::validate(*now.mesh, resources_)) return Error{error->code, now.location, now.member + ": " + error->path + ": " + error->message};
+    if (!(was.local == now.local)) if (auto error = world_.setTransform(entity, now.local)) return error;
+    if (auto error = put(was.mesh, now.mesh, sameMesh(was.mesh, now.mesh))) return error;
+    if (auto error = put(was.light, now.light, content::same(was.light, now.light))) return error;
+    if (auto error = put(was.lens, now.lens, content::same(was.lens, now.lens))) return error;
+    if (auto error = put(was.canvas, now.canvas, content::same(was.canvas, now.canvas))) return error;
+    auto* origin = world_.find<world::Origin>(entity);
+    if (origin) origin->location = now.location;
+    return {};
+}
+
+void Placement::giveLater(Shown& shown, const Part* was, const Part& now) {
+    auto before = was ? was->components : std::vector<content::SceneComponent>{};
+    if (before != now.components) gifts_.push_back({&shown, now.member, now.location, std::move(before), now.components});
+}
+
+Status Placement::give() {
+    for (const auto& gift : gifts_) {
+        auto* shown = gift.shown;
+        const auto &name = gift.member, &location = gift.location;
+        const auto &before = gift.before, &now = gift.now;
+        const auto entity = shown->entities.at(name);
+        if (!world_.alive(entity)) continue;
+        const auto where = below(shown->object.name, name);
+        const auto member = [&](const std::string& key) -> std::optional<world::EntityHandle> {
+            // A copy of a part refers to what was copied with it, and otherwise to the map it is from.
+            const auto own = shown->entities.find(key == shown->only ? std::string{} : key);
+            if (own != shown->entities.end() && world_.alive(own->second)) return own->second;
+            if (!shown->only.empty()) if (const auto other = find(shown->content, key)) return other;
+            warn(location + ": " + where + " refers to " + key + ", which is not there");
+            return {};
+        };
+        for (const auto& c : before)
+            if (std::none_of(now.begin(), now.end(), [&](const auto& n) { return n.name == c.name; })) host_.removeComponent(entity, c.name);
+        for (const auto& c : now) {
+            if (std::find(before.begin(), before.end(), c) != before.end()) continue;
+            if (auto error = host_.setComponent(entity, c, member)) return Error{error->code, location, where + ": " + error->path + ": " + error->message};
+        }
+    }
+    gifts_.clear();
+    return {};
+}
+
+void Placement::unusedEdits() {
+    if (!scene_) return;
+    for (const auto& [key, edits] : scene_->edits) {
+        if (used_.contains(key)) continue;
+        const auto owner = names_.find(key.first.text());
+        const auto name = owner == names_.end() ? key.first.text() : owner->second->object.name;
+        const auto why = owner == names_.end() ? "nothing places the object " + name + " any more" : name + " has no member " + key.second + " any more";
+        warn(scene_->path + ": " + why + "; what was changed there by hand stays in the file");
+        for (const auto& e : edits) edits_.push_back({key.first, name, key.second, e.field, e.base, e.edited, {}, EditState::State::Gone, {}, why});
+    }
+}
+
+// Without modules nobody else could add a camera, so a scene that has none is shown whole.
+Status Placement::addDefaults() {
+    world_.updateTransforms();
+    Vec3 low{INFINITY, INFINITY, INFINITY}, high = low * -1.f;
+    if (auto error = world_.each<const render::MeshInstance>([&](world::EntityHandle entity, const render::MeshInstance& m) {
+            const auto* place = world_.cachedTransform(entity);
+            if (!place) return;
+            for (const auto& box : resources_.rangeBounds(m.mesh))
+                for (int corner = 0; corner < 8; ++corner) {
+                    const auto p = place->point({corner & 1 ? box.high.x : box.low.x, corner & 2 ? box.high.y : box.low.y, corner & 4 ? box.high.z : box.low.z});
+                    low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+                    high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+                }
+        })) return error;
+    const bool flat = std::all_of(scene_->objects.begin(), scene_->objects.end(), [](const SceneObject& o) { return o.flat; });
+    const auto add = [&](const world::Transform& place, auto component) -> Status {
+        auto made = world_.create();
+        if (auto* error = std::get_if<Error>(&made)) return *error;
+        const auto entity = std::get<world::EntityHandle>(made);
+        if (auto error = world_.setTransform(entity, place)) return error;
+        return world_.add(entity, std::move(component));
+    };
+    if (!flat && !world_.count<render::Light>()) {
+        render::Light sun;
+        sun.intensity = 2;
+        sun.castShadows = true;
+        if (auto error = add({{}, unit({-.4f, .3f, .15f, .85f}), {1, 1, 1}}, sun)) return error;
+    }
+    if (world_.count<render::Lens>()) return {};
+    render::Lens lens;
+    world::Transform place;
+    if (flat) {
+        lens.orthographic = true;
+        lens.height = float(manifest_.window.height);
+        place.position = {float(manifest_.window.width) / 2, -float(manifest_.window.height) / 2, 100};
+        return add(place, lens);
+    }
+    if (!(low.x <= high.x)) low = {-1, -1, -1}, high = {1, 1, 1};
+    const auto center = (low + high) * .5f;
+    const float radius = std::max(length(high - low) * .5f, 1e-3f), distance = radius / std::sin(lens.fovY / 2);
+    // From the front, a little to the right and above: 30 degrees around, 20 down.
+    const base::Quat around{0, std::sin(.2618f), 0, std::cos(.2618f)}, down{-std::sin(.17453f), 0, 0, std::cos(.17453f)};
+    place.rotation = unit(around * down);
+    place.position = center + place.matrix().axis[2] * distance;
+    lens.nearPlane = distance * .01f;
+    lens.farPlane = distance + radius * 4;
+    return add(place, lens);
+}
+
+std::optional<world::EntityHandle> Placement::find(std::string_view object, std::string_view member) const {
+    const auto shown = names_.find(object);
+    if (shown == names_.end()) return {};
+    const auto it = shown->second->entities.find(std::string(member));
+    if (it == shown->second->entities.end() || !world_.alive(it->second)) return {};
+    return it->second;
+}
+}

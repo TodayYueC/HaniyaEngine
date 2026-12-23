@@ -94,6 +94,8 @@ struct Generating {
     std::uint64_t seed{};
     std::vector<std::string> files{};  // Those it may read.
     bool audited = false;            // The clock and random numbers are errors.
+    JSValueConst through = JS_UNDEFINED;  // Called with the function and its argument instead of the function.
+    bool places = false;             // The result says where in the source its parts were made.
 };
 
 // Build.cpp implements it; there is none outside of builds.
@@ -148,6 +150,7 @@ struct Instance {
     JSValue restoreClocks = JS_UNDEFINED;
     BuildRun* build{};
     bool clockInGenerator = false;  // Of load or dynamic content, which may differ from run to run.
+    std::map<std::string, std::string> recipes, sharedContent;  // Of the scene being made: by node, and names by recipe.
     std::string copiedFrom;  // The node that the one being added gives another name.
     std::map<std::string, UploadedAsset> uploadedAssets;
 
@@ -248,6 +251,7 @@ Result<render::Handle<Tag>> unpackHandle(JSContext* ctx, JSValueConst val, std::
 Status initRuntime(Instance& inst, const Budget& budget);
 Status evalModule(Instance& inst, const std::string& path);
 Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackPath);
+std::string callerChain(JSContext* ctx);     // In the TypeScript: "src/a.ts:3:1 < src/a.ts:9:5", from the inside out, up to the engine.
 std::string callerLocation(JSContext* ctx);  // In the JavaScript, which is what worlds and replays store.
 std::string callerSource(JSContext* ctx);    // In the TypeScript where a source map is known.
 std::string outerLocation(JSContext* ctx);   // The last of the project's frames: the top of a module while modules load.
@@ -270,6 +274,17 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
 Result<std::optional<content::Lifetime>> parseLifetimeOpt(JSContext* ctx, JSValueConst obj);
 std::string assetKeyOf(JSContext* ctx, JSValueConst v);  // Of a key or a content node; empty for anything else.
 JSValue operatorFunction(JSContext* ctx, std::string_view name);
+JSValue declareNode(JSContext* ctx, Instance& inst, content::Node node);  // Without a name of its own.
+const content::Node* findNodeByKey(const Instance& inst, const std::string& key);
+JSValue makeNodeRef(JSContext* ctx, const std::string& key, const std::string& op);
+// defineAsset(key, node or function, options); `through` and `places` as in Generating.
+JSValue defineAsset(JSContext* ctx, int argc, JSValueConst* argv, JSValueConst through, bool places);
+void attachContentNatives(JSContext* ctx, JSValue native);
+
+// SceneApi.cpp
+void attachSceneNatives(JSContext* ctx, JSValue native);
+Status eachElement(JSContext* ctx, JSValueConst list, const std::function<Status(std::uint32_t, JSValueConst)>& fn);
+void emitSceneDts(std::ostream& out);
 // Hands fonts and sounds to the host. Fonts can fail; what publishSounds does cannot.
 Result<std::vector<std::function<void()>>> prepareFonts(const Instance& inst, const Instance* previous);
 void publishSounds(const Instance& inst, const Instance* previous);
@@ -307,6 +322,10 @@ JSValue makeCompRef(JSContext* ctx, const std::string& name);  // What defineCom
 Result<std::vector<FieldDesc>> parseFields(JSContext* ctx, Instance& inst, const std::string& owner, JSValueConst schema);
 void attachCoreModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 Result<world::Transform> parseTransformJs(JSContext* ctx, JSValueConst v, const world::Transform& base = {});
+Status patchMeshInstance(JSContext* ctx, render::MeshInstance& mi, JSValueConst data, bool requireMesh);
+Status patchLight(JSContext* ctx, render::Light& light, JSValueConst data);
+Status patchLens(JSContext* ctx, render::Lens& lens, JSValueConst data);
+Status patchCanvas(JSContext* ctx, render::Canvas& c, JSValueConst data);
 std::optional<Status> tryAddCoreComponent(JSContext* ctx, Instance& inst, world::Commands& cmds, world::Target tgt,
                                           std::string_view name, JSValueConst data);
 std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, EntityHandle handle,
@@ -424,6 +443,7 @@ JSValue jsUpdateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
 JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsUpdateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReplaceTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData& mat, std::string* name);
 JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReplaceMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);

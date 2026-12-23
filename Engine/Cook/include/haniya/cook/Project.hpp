@@ -38,12 +38,19 @@ struct BuildOptions {
     std::filesystem::path map{};              // For developers, from the release back to its sources. Beside `out` unless given.
 };
 
+// Meshes and lights that scripts create in the first step and leave alone after it.
+struct Standing {
+    std::string location;  // The line that creates them.
+    std::size_t count{};
+};
 struct Released {
     std::filesystem::path folder, map;
     std::size_t files{}, packed{};            // Static assets with their results.
     std::uint64_t bytes{}, contentBytes{};
     std::vector<std::string> removedModules{}, notes{};
     script::Host::ContentWork work{};         // What loading it cost: no static generators.
+    std::vector<runtime::EditState> edits{};  // Changes by hand, and what the code has there.
+    std::vector<Standing> standing{};
 };
 
 struct NodeReport {

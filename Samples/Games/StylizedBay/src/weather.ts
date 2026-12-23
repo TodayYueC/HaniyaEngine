@@ -1,9 +1,8 @@
 import { Light, MeshInstance, Quat, Scalar, Transform, Vec3, defineSystem, type RenderPassDesc, type StepContext } from "@haniya/engine";
 import { LAMP_HEIGHT } from "./buildings";
 import { MOTES, SPRAY, WAKE, resources, setGlow, setWake } from "./look";
-import { DOCK, LIGHTHOUSE } from "./terrain";
-import { VILLAGE_PIER } from "./places";
-import { Boat, Dress, Game, Gull, Stage, each, game } from "./world";
+import { LIGHTHOUSE } from "./terrain";
+import { Boat, Game, Gull, Stage, each, game } from "./world";
 import { Orbit } from "./camera";
 
 export const LAMP: Vec3 = [LIGHTHOUSE[0], LIGHTHOUSE[1] + LAMP_HEIGHT, LIGHTHOUSE[2]];
@@ -17,13 +16,6 @@ export function spawnLights(ctx: StepContext) {
   ctx.setTransform(lamp, { position: LAMP });
   ctx.add(lamp, Light, { kind: "point", color: [1, 0.75, 0.42], intensity: 0, range: 60 });
   ctx.setTransform(beams, { position: LAMP });
-  const [x, y, z] = VILLAGE_PIER;
-  const spots: Vec3[] = [[x + 0.7, y + 2.3, z + 5.2], [x - 0.7, y + 2.3, z + 10.4], [x + 0.7, y + 2.3, z + 15.6], [DOCK[0] + 1.2, 3.2, DOCK[2] + 1.2], [DOCK[0] + 9, 3.2, DOCK[2] - 0.6]];
-  for (const position of spots) {
-    const light = ctx.spawn({ member: "pier light" });
-    ctx.setTransform(light, { position });
-    ctx.add(light, Light, { kind: "point", color: [1, 0.7, 0.36], intensity: 1.5, range: 9 });
-  }
   return { sun, lamp, beams };
 }
 
@@ -51,7 +43,7 @@ function track(ctx: StepContext, x: number, z: number, heading: number, effort: 
 }
 
 defineSystem({
-  name: "bay.weather", reads: [Boat, Orbit], writes: [Game, Light, Transform, MeshInstance, Gull, Dress], after: ["bay.camera"],
+  name: "bay.weather", reads: [Boat, Orbit], writes: [Game, Light, Transform, MeshInstance, Gull], after: ["bay.camera"],
   run(ctx: StepContext) {
     const now = game(ctx);
     if (!now) return;

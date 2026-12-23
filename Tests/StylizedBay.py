@@ -45,13 +45,13 @@ def loop(exe, flags, d):
     hits = {at: r["hit"] for at, r in zip(grid, seen)}
     members = {h["origin"]["member"].split("/")[0] for h in hits.values() if h}
     print("in the picture:", sorted(members))
-    assert {"boat", "sea", "ground"} <= members, members
+    assert {"boat", "sea", "ground", "village"} <= members, members
 
     # What was picked leads to the line that made it, to its material and by that to the shader.
     sea = next(h for h in hits.values() if h and h["origin"]["member"] == "sea")
-    assert sea["material"] == "water" and sea["origin"]["system"] == "bay.build", sea
+    assert sea["material"] == "look.water" and sea["origin"]["object"] and not sea["origin"]["system"], sea
     file, line = sea["origin"]["location"].split(":")[:2]
-    assert (BAY / file).suffix in (".ts", ".js") and "spawn" in (BAY / file).read_text("utf8").splitlines()[int(line) - 1], sea
+    assert (BAY / file).suffix in (".ts", ".js") and "add(" in (BAY / file).read_text("utf8").splitlines()[int(line) - 1], sea
 
     source, side = (BAY / "Shaders/water.slang").read_text("utf8"), json.loads((BAY / "Shaders/water.shader.json").read_text("utf8"))
     change = "    s.roughness = lerp(0.12, 0.9, foam);"
@@ -72,7 +72,7 @@ def loop(exe, flags, d):
     before, now = Picture(d / "before.png"), Picture(d / "red.png")
     distance = {at: max(abs(a - b) for a, b in zip(before.rgb(*at), now.rgb(*at))) for at in grid}
     water = [distance[at] for at in grid if hits[at] and hits[at]["origin"]["member"] == "sea"]
-    rest = [distance[at] for at in grid if not hits[at] or hits[at]["origin"]["member"].split("/")[0] in ("ground", "boat", "house1", "house2")]
+    rest = [distance[at] for at in grid if not hits[at] or hits[at]["origin"]["member"].split("/")[0] in ("ground", "boat", "village")]
     print(f"changed: {sum(v > 40 for v in water)} of {len(water)} points of the sea, {sum(v > 12 for v in rest)} of {len(rest)} elsewhere")
     assert len(water) > 80 and sum(v > 40 for v in water) > 0.9 * len(water), sorted(water)
     # A little red light comes along through bloom; the interface over the sea is not counted on either side.
