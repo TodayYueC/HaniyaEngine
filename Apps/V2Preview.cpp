@@ -204,6 +204,8 @@ private:
                 const auto s = std::exchange(asked_, {});
                 const double n = std::max(s.frames, 1u);
                 out["answer"]["frames"] = {{"count", s.frames}, {"ms", s.frame / n}, {"worstMs", s.worst}, {"stepsMs", s.steps / n}, {"drawMs", s.draw / n}, {"gpuMs", play_.gpuMs()}};
+                const auto sound = play_.audio().mixer().stats();
+                out["answer"]["sound"] = {{"output", play_.audio().available()}, {"playing", sound.active}, {"ranOut", sound.starved}};
             } else if (op == "close") {
                 open = false;
             } else {

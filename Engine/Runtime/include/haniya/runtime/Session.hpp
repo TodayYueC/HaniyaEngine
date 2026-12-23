@@ -9,6 +9,7 @@
 #include <haniya/systems/Audio.hpp>
 #include <haniya/world/Replay.hpp>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 
@@ -39,6 +40,9 @@ struct HostCallbacks {
     // Fonts of asset.font; see script::Services::prepareFont.
     std::function<Result<std::function<void()>>(const std::string& name, const content::FontAsset&)> prepareFont;
     std::function<void(const systems::AudioCue&)> onAudioCue;
+    // Sounds that scripts make of samples, and the frames that are left of each open one.
+    std::function<void(script::SoundFeed)> feedSound;
+    std::function<std::vector<std::pair<std::uint64_t, std::size_t>>()> soundLevels;
     std::function<void(const systems::SoundControl&)> onSoundControl;
     std::function<Status(const script::WindowRequest&)> setWindow;
     std::function<Status(const script::RumbleRequest&)> rumble;
@@ -164,10 +168,12 @@ private:
     systems::AudioQueue audioQueue_;
     HostCallbacks callbacks_;
     std::unique_ptr<ActionMap> actionMap_;
+    std::map<std::uint64_t, std::size_t> levels_;  // What the scripts know of soundLevels.
     std::unique_ptr<UserFiles> files_;  // None in a replay, whose recording says what came of every request.
     std::optional<std::string> bindingsError_;
     script::Budget budget_;
     std::vector<systems::AudioRequest> pendingSounds_;
+    std::vector<script::SoundFeed> pendingFeeds_;
     std::vector<systems::AudioCue> drainedAudio_;
     std::vector<systems::SoundControl> pendingControls_, drainedControls_;
     std::unique_ptr<world::Recorder> recorder_;

@@ -97,7 +97,7 @@
 | 复杂玩法在 TypeScript 中的运行速度 | 解释执行，实测比 V8 慢约 20–85 倍（[D-010](D-010-RealAssetsAndNativeScripts.md) 第 3 节） | `M3-M` |
 | 导入 npm 上的纯计算代码包 | 已完成：打包进 `dist/npm/`，许可证随发行版 | `M3-N` ✅ |
 | `haniya describe`、报错提示与开发指南对应 v2 | 已完成：另有 `haniya new` 与 `haniya dts` | `M3-N` ✅ |
-| 用代码给出的样本创建声音 | TS 没有接口，只有 C++ 扩展可以 | `M3-O` |
+| 用代码给出的样本创建声音，边播放边送入新样本 | 已完成：`gen.sound`、`ctx.createSound`、`ctx.createSoundStream`（[Outside.md](../Contracts/Outside.md)） | `M3-O` ✅ |
 | 不开窗口、不用显卡运行游戏，用作服务端 | 无 | `M3-O` |
 | `light` 钩子之外的环境光与反射光 | 引擎总是先加上环境光与 IBL，自定义画风不能去掉或改写 | `M3-H` |
 | 自定义投影矩阵、灯光只照指定图层 | 无 | `M3-H` |

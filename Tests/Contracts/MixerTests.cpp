@@ -1,5 +1,6 @@
 // The mixer without a device: levels, resampling, loops, fades, buses, stealing and the limiter.
 #include <haniya/systems/Mixer.hpp>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -150,6 +151,52 @@ void limiting() {
     (void)mix(mixer, 48000 / 2);
     CHECK(mixer.stats().limiterGain == 1);
 }
+
+// Samples that come while it plays, in pieces that have nothing to do with the blocks of the mixer.
+void streams() {
+    std::vector<float> tone;
+    for (int i = 0; i < 44100; ++i) tone.push_back(.5f * std::sin(2 * std::numbers::pi_v<float> * 441 * float(i) / 44100));
+    Mixer whole(1), mixer(4);
+    whole.add("tone", {44100, 1, {}, tone});
+    whole.play(cue("tone", 1));
+    mixer.open("live", 44100, 1);
+    mixer.play(cue("live", 1));
+    CHECK(mix(mixer, 100)[0] == 0 && mixer.stats().active == 1 && mixer.stats().starved == 0);  // Waits for the first ones.
+    std::vector<float> a, b;
+    std::size_t given = 0;
+    for (std::size_t i = 0; i < 100; ++i) {
+        while (mixer.levels()[0].second < 1000 && given < tone.size()) {
+            const auto n = std::min<std::size_t>(337, tone.size() - given);
+            mixer.feed("live", {tone.data() + given, n});
+            given += n;
+        }
+        for (const float s : mix(whole, 441)) a.push_back(s);
+        for (const float s : mix(mixer, 441)) b.push_back(s);
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) CHECK(near(a[i], b[i], 1e-5f));  // As if it had been there at once.
+    CHECK(mixer.stats().starved == 0);
+
+    // It runs out, goes on, stops and goes on from there, and ends.
+    (void)mix(mixer, 4000);
+    CHECK(mixer.stats().starved == 1 && mixer.stats().active == 1 && mix(mixer, 10)[0] == 0);
+    mixer.open("live", 48000, 2);
+    mixer.feed("live", std::vector<float>(2000, .5f));
+    mixer.play(cue("live", 2));
+    CHECK(near(mix(mixer, 400)[1], .5f * centre));
+    mixer.control({SoundControl::Kind::Stop, 2});
+    (void)mix(mixer, 300);
+    const auto left = mixer.levels()[0].second;
+    CHECK(left > 300 && left <= 600);
+    CHECK(mix(mixer, 300)[0] == 0 && mixer.levels()[0].second == left);
+    mixer.play(cue("live", 3));
+    mixer.play(cue("live", 4));  // One voice at a time.
+    mixer.end("live");
+    mixer.feed("live", std::vector<float>(2000, .5f));
+    (void)mix(mixer, 700);
+    CHECK(mixer.levels()[0].second == 0 && mixer.stats().active == 1);  // Only the first one, which nobody ended.
+    mixer.remove("live");
+    CHECK(mixer.levels().empty() && !mixer.knows("live"));
+}
 }  // namespace
 
 int main() {
@@ -160,6 +207,7 @@ int main() {
         buses();
         stealing();
         limiting();
+        streams();
         std::puts("mixer tests passed");
         return 0;
     } catch (const std::exception& e) {

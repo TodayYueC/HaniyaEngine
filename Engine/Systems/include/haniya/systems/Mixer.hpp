@@ -4,6 +4,7 @@
 #include <haniya/systems/Audio.hpp>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace haniya::systems {
@@ -30,12 +31,19 @@ public:
         std::uint64_t started{}, stolen{};  // Stolen: a playing sound gave up its voice.
         std::uint64_t refused{};            // No voice free and every playing sound mattered more.
         float limiterGain = 1;              // Below 1 while peaks are being held back.
+        std::uint64_t starved{};            // Times that a stream which was playing had nothing left.
     };
 
     explicit Mixer(std::uint32_t voices, std::uint32_t outputRate = 48000);
 
     // Sounds already playing keep the clip they started with.
     void add(std::string cue, SoundClip clip);
+    // A sound whose samples come while it plays: silent whenever they run out, until `end`. One voice plays it at a time.
+    void open(std::string cue, std::uint32_t rate, std::uint32_t channels);
+    void feed(std::string_view cue, std::span<const float> samples);
+    void end(std::string_view cue);
+    void remove(std::string_view cue);
+    std::vector<std::pair<std::string, std::size_t>> levels() const;  // Frames that each open one still has to play.
     bool knows(std::string_view cue) const;
     void play(const AudioCue& cue);
     void control(const SoundControl& control);
@@ -50,11 +58,17 @@ private:
         void to(float next, float frames) noexcept;
         void advance() noexcept;
     };
+    struct Stream {
+        SoundClip clip;       // What is still to play, and one frame before it.
+        double position{};    // In the clip. Stays when the voice stops.
+        bool ended{}, starved = true;
+    };
     struct Voice {
         std::shared_ptr<const SoundClip> clip;
+        std::shared_ptr<Stream> stream;  // Holds the clip.
         std::vector<std::uint64_t> ids;  // Merged requests share a voice.
         std::size_t bus{};
-        double position{};
+        double position{};               // Of a clip; a stream has its own.
         Ramp gain, pan, rate, envelope;
         std::int32_t priority{};
         std::uint64_t order{};
@@ -69,11 +83,13 @@ private:
 
     std::size_t busNamed(std::string_view name);
     Voice* claim(std::int32_t priority, float gain);
+    bool ready(Stream& stream);
     float frames(float seconds) const noexcept { return seconds * float(rate_); }
 
     mutable std::mutex lock_;
     std::uint32_t rate_;
     std::map<std::string, std::shared_ptr<const SoundClip>, std::less<>> clips_;
+    std::map<std::string, std::shared_ptr<Stream>, std::less<>> streams_;
     std::vector<Voice> voices_;
     std::vector<Bus> buses_;  // buses_[0] is "master".
     std::vector<float> busGains_;

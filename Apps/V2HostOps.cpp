@@ -144,9 +144,7 @@ Json V2Host::run(const Json& op) {
         return meta;
     }
     if (kind == "query") return query(op);
-    if (kind == "audio") {
-        return v2input::soundsJson(session->drainAudio(), session->drainSoundControls());
-    }
+    if (kind == "audio") return audio(op);
     if (kind == "debug") {
         debugLines->visible = op.at("visible").get<bool>();
         image = {};

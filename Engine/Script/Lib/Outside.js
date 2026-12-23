@@ -1,7 +1,9 @@
 // ctx.files and ctx.tasks: what is asked of the world outside the game, and what has come of it. The host calls `arrived` between steps.
 (native, lib) => {
   "use strict";
-  const waiting = new Map();
+  // By id, called with what arrives for it: kind 0 is done, 1 failed and 2 news, of which there can be more.
+  const waiting = (native.waiting = new Map());
+  const DONE = 0, FAILED = 1;
   let settle;
   class Pending {
     #id; #valueOf;
@@ -9,26 +11,23 @@
       this.#id = id;
       this.#valueOf = valueOf;
       this.state = "waiting";
-      waiting.set(id, this);
+      waiting.set(id, (...arrival) => settle(this, ...arrival));
     }
     cancel() {
       if (this.state !== "waiting") return;
       native.cancel(this.#id);
-      settle(this, false, "cancelled", "cancel was called");
+      settle(this, FAILED, "cancelled", "cancel was called");
     }
     static {
-      settle = (pending, done, code, text, data) => {
+      settle = (pending, kind, code, text, data) => {
         waiting.delete(pending.#id);
-        if (done) pending.value = pending.#valueOf(text, data);
+        if (kind === DONE) pending.value = pending.#valueOf(text, data);
         else pending.error = Object.freeze({ code, message: text });
-        pending.state = done ? "done" : "failed";
+        pending.state = kind === DONE ? "done" : "failed";
       };
     }
   }
-  native.arrived((id, done, code, text, data) => {
-    const pending = waiting.get(id);
-    if (pending) settle(pending, done, code, text, data);
-  });
+  native.arrived((id, kind, code, text, data) => waiting.get(id)?.(kind, code, text, data));
 
   const files = Object.freeze({
     read: (path) => new Pending(native.file("read", path), (text, data) => new Uint8Array(data)),

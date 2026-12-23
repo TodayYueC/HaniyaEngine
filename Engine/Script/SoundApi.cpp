@@ -1,6 +1,7 @@
 // ctx.playSound and everything that changes a sound afterwards.
 #include "Internal.hpp"
 #include <cmath>
+#include <cstring>
 
 namespace haniya::script {
 namespace {
@@ -117,7 +118,48 @@ JSValue jsSetBus(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return e ? throwError(ctx, *e) : JS_UNDEFINED;
 }
 
+// native.sound(kind, id, samples, rate, channels) for Lib/Sound.js. Gives the id.
+JSValue jsFeedSound(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    static constexpr std::string_view kinds[]{"make", "open", "write", "end", "release"};
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    const auto name = jsReadString(ctx, argv[0]);
+    if (!inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "sound", "outside step"});
+    SoundFeed feed;
+    feed.kind = SoundFeed::Kind(std::find(std::begin(kinds), std::end(kinds), name) - std::begin(kinds));
+    std::int64_t id = 0;
+    JS_ToInt64(ctx, &id, argv[1]);
+    feed.id = std::uint64_t(id);
+    if (feed.kind == SoundFeed::Kind::Make || feed.kind == SoundFeed::Kind::Open) {
+        double rate = 0, channels = 0;
+        if (!jsReadNumber(ctx, argv[3], rate) || rate < 1 || rate > UINT32_MAX || rate != std::floor(rate))
+            return throwError(ctx, Error{ErrorCode::OutOfRange, "sound.rate", "expected samples per second, such as 48000"});
+        if (!jsReadNumber(ctx, argv[4], channels) || (channels != 1 && channels != 2))
+            return throwError(ctx, Error{ErrorCode::OutOfRange, "sound.channels", "expected 1, or 2 for left and right"});
+        feed.rate = std::uint32_t(rate);
+        feed.channels = std::uint32_t(channels);
+        feed.id = inst->host->nextRequest++;
+        inst->madeSounds.insert(feed.id);
+    }
+    if (feed.kind == SoundFeed::Kind::Make || feed.kind == SoundFeed::Kind::Write) {
+        std::vector<std::uint8_t> bytes;
+        if (argc < 3 || JS_GetTypedArrayType(argv[2]) != JS_TYPED_ARRAY_FLOAT32 || !jsReadByteView(ctx, argv[2], bytes))
+            return throwError(ctx, Error{ErrorCode::InvalidValue, "sound.samples", "expected a Float32Array of numbers between -1 and 1"});
+        feed.samples.resize(bytes.size() / sizeof(float));
+        if (!bytes.empty()) std::memcpy(feed.samples.data(), bytes.data(), bytes.size());
+        for (std::size_t i = 0; i < feed.samples.size(); ++i)
+            if (!std::isfinite(feed.samples[i])) return throwError(ctx, Error{ErrorCode::InvalidValue, "sound.samples[" + std::to_string(i) + "]", "is not a finite number"});
+        if (feed.kind == SoundFeed::Kind::Make && (feed.samples.empty() || feed.samples.size() % feed.channels))
+            return throwError(ctx, Error{ErrorCode::InvalidValue, "sound.samples", "expected one number for each channel of every moment, in turn"});
+    }
+    if (feed.kind == SoundFeed::Kind::Release && !inst->madeSounds.erase(feed.id)) return JS_UNDEFINED;
+    id = std::int64_t(feed.id);
+    if (const auto& give = inst->host->services.feedSound) give(std::move(feed));
+    return JS_NewInt64(ctx, id);
+}
+
 }  // namespace
+
+void attachSoundNatives(JSContext* ctx, JSValue native) { JS_SetPropertyStr(ctx, native, "sound", JS_NewCFunction(ctx, jsFeedSound, "sound", 5)); }
 
 void attachSound(JSContext* ctx, JSValue obj) {
     const auto put = [&](const char* name, SoundControl::Kind kind) {

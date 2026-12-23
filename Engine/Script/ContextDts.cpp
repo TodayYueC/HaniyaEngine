@@ -104,6 +104,22 @@ void emitContextDts(std::ostream& out) {
   export interface RumbleOptions { low?: number; high?: number; leftTrigger?: number; rightTrigger?: number; seconds: number; }
 
   export type SoundHandle = bigint & { readonly [ResourceBrand]: "Sound" };
+  /** Numbers between -1 and 1, rate (48000) of them each second. With 2 channels left and right take turns. */
+  export interface SoundSamples { samples: Float32Array; rate?: number; channels?: 1 | 2; }
+  export interface MadeSound { readonly seconds: number; /** Gives its memory back; what is playing goes on to its end. */ release(): void; }
+  /**
+   * Plays what write adds, in order, once ctx.playSound(stream) has started it. Keep a little ahead, or there are gaps:
+   *   while (stream.queued < 0.1) stream.write(next(960));
+   */
+  export interface SoundStream {
+    /** Seconds that are written and not yet played. */
+    readonly queued: number;
+    write(samples: Float32Array): void;
+    /** Nothing follows: the sound ends when all is played. */
+    end(): void;
+    /** Ends it now and gives its memory back. */
+    release(): void;
+  }
   export interface SoundOptions {
     /** 1 is the recorded level; above 1 amplifies. The master bus limits peaks instead of clipping them. */
     gain?: number; pan?: number;
@@ -204,8 +220,12 @@ void emitStepContextDts(std::ostream& out) {
     restore(state: WorldState, options?: { replace?: readonly QueryableRef[] }): { entities: (EntityId | undefined)[]; lost: string[] };
     measureText(text: string, style?: TextStyle): TextMetrics;
     setLabel(entity: EntityId, desc: LabelDesc): void;
-    /** Starts with this step's commit. The handle stays harmless after the sound has ended. */
-    playSound(sound: string | SoundAsset, opts?: SoundOptions): SoundHandle;
+    /** Starts with this step's commit. The handle stays harmless after the sound has ended. A name, an asset, or what the next two return. */
+    playSound(sound: string | ContentNode | MadeSound | SoundStream, opts?: SoundOptions): SoundHandle;
+    /** A sound made of numbers, for those that are different each time; use gen.sound in defineAsset for those that are not. */
+    createSound(desc: SoundSamples): MadeSound;
+    /** A sound whose samples follow while it plays: music that the game makes up as it goes, voices, engines. */
+    createSoundStream(desc?: { rate?: number; channels?: 1 | 2 }): SoundStream;
     stopSound(sound: SoundHandle, opts?: { fadeOut?: number }): void;
     pauseSound(sound: SoundHandle): void;
     resumeSound(sound: SoundHandle): void;

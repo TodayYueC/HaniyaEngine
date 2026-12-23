@@ -73,9 +73,7 @@ world::Status V2Play::start() {
 
     auto callbacks = text_->callbacks(manifest_);
     callbacks.device = v2pipeline::deviceLimits(device_->adapter());
-    callbacks.addSound = [this](const std::string& name, const auto& sound) { audio_->mixer().add(name, clipOf(sound)); };
-    callbacks.onAudioCue = [this](const systems::AudioCue& cue) { audio_->mixer().play(cue); };
-    callbacks.onSoundControl = [this](const systems::SoundControl& control) { audio_->mixer().control(control); };
+    connect(callbacks, audio_->mixer());
     callbacks.setWindow = [this](script::WindowRequest request) {
         if (request.mouseLocked) mouse_.mouseLocked = request.mouseLocked;
         if (request.cursor) mouse_.cursor = request.cursor;
@@ -167,6 +165,7 @@ world::Status V2Play::step() {
 world::Status V2Play::advance() {
     const auto now = Clock::now();
     const auto due = get(clock_->advance(std::chrono::duration_cast<std::chrono::nanoseconds>(now - last_)));
+    audio_->pass(std::chrono::duration<double>(now - last_).count());
     last_ = now;
     for (std::uint32_t i = 0; i < due.steps && !asked_.quit; ++i)
         if (auto error = step()) return error;

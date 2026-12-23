@@ -185,6 +185,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.tests = session->callbacks_.tests;
     services.loading = session->callbacks_.loading;
     services.addSound = session->callbacks_.addSound;
+    if (session->callbacks_.feedSound) services.feedSound = [raw](script::SoundFeed feed) { raw->pendingFeeds_.push_back(std::move(feed)); };
     services.prepareFont = session->callbacks_.prepareFont;
     if (!session->callbacks_.readFile) session->callbacks_.readFile = [raw](std::string_view rel) { return raw->readFile(rel); };
     services.readFile = [raw](std::string_view rel) { return raw->findFile(rel); };
@@ -372,6 +373,15 @@ Status Session::receive() {
     if (callbacks_.waitForRequests) files_->finish();
     auto arrived = files_->take();
     for (auto& task : host_->finishedTasks(callbacks_.waitForRequests)) arrived.push_back(std::move(task));
+    if (callbacks_.soundLevels) {
+        std::map<std::uint64_t, std::size_t> levels;
+        for (const auto& [id, frames] : callbacks_.soundLevels()) {
+            levels[id] = frames;
+            if (const auto told = levels_.find(id); told == levels_.end() || told->second != frames)
+                arrived.push_back({id, script::Arrival::Kind::News, "queued", std::to_string(frames)});
+        }
+        levels_ = std::move(levels);
+    }
     if (arrived.empty()) return {};
     auto err = host_->deliver(arrived);
     if (recorder_) recorder_->change({"input", "arrived", encodeArrivals(arrived)});
@@ -399,6 +409,9 @@ Result<world::StepReport> Session::step() {
     if (callbacks_.interpolation) motion_.record(world_, jumped_);
     if (recorder_) recorder_->capture();
 
+    // Samples before what plays them, and releases after it.
+    const auto released = std::stable_partition(pendingFeeds_.begin(), pendingFeeds_.end(), [](const auto& f) { return f.kind != script::SoundFeed::Kind::Release; });
+    for (auto feed = pendingFeeds_.begin(); feed != released; ++feed) callbacks_.feedSound(std::move(*feed));
     auto streamReqs = simulation_->read<systems::AudioRequest>();
     std::vector<systems::AudioRequest> all(streamReqs.begin(), streamReqs.end());
     all.insert(all.end(), pendingSounds_.begin(), pendingSounds_.end());
@@ -416,6 +429,8 @@ Result<world::StepReport> Session::step() {
         drainedControls_.push_back(std::move(control));
     }
     pendingControls_.clear();
+    for (auto feed = released; feed != pendingFeeds_.end(); ++feed) callbacks_.feedSound(std::move(*feed));
+    pendingFeeds_.clear();
     return rep;
 }
 

@@ -4,9 +4,10 @@
 
 ## 重构起点与本地验证
 
-- **`M3-O` 玩家文件、世界状态与后台任务（2026-12-24，进行中，[Outside.md](Contracts/Outside.md)）**。
+- **`M3-O` 玩家文件、世界状态、后台任务与声音（2026-12-24，进行中，[Outside.md](Contracts/Outside.md)）**。
   - **后台任务**：`Samples/Basics/EndlessMap` 在 RTX 4070 SUPER 的预览窗口中连续行走 16 秒，每 2 秒最慢的一帧为 3.5–6.5 毫秒。生成一块地形约 0.2 秒（解释执行），放在游戏线程会明显停顿。生成最初 81 块并运行 3 步，2、4、8、16 个线程分别用 8.8、5.1、3.5、2.9 秒；编译后的发行版 1.3 秒。
   - **存档**：`Samples/Basics/SavedGame` 重开后恢复花朵、位置与随机数，并能读第一版的存档。
+  - **声音**：`Samples/Basics/LiveMusic` 在每步中合成双声道音乐，提前量 0.08 秒，在真实声卡上播放 12 秒断流 0 次；每步逻辑约 0.05 毫秒。`haniya v2` 可以量出响度并写出 WAV。
   - **`ctx.get` 与 `ctx.set`** 变快约三成，见 [D-009](Decisions/D-009-CapabilityFirst.md)。
   - **顺带改进**：预览窗口的 `state` 给出帧时间；手柄按键名写错时列出全部名称；`BuildTs.py` 显示第一个错误，不再显示旧测试程序的错误。
   - **测试**：`build-vk` 中 `Outside`、`Basics`、`Script`、`Replay`、`V2Preview` 等 15 项通过；WSL（GCC 12）中 `Outside`、`Script` 通过。磁盘写满只能由 CI 的 Linux 测到，Windows 未测。

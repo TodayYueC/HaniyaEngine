@@ -5,6 +5,7 @@
 #include "V2PipelineJson.hpp"
 #include "TextureBaker.hpp"
 #include "V2Shaders.hpp"
+#include "V2Sound.hpp"
 #include <haniya/base/Digest.hpp>
 #include <haniya/base/Paths.hpp>
 #include <algorithm>
@@ -119,6 +120,9 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
         return {};
     };
     if (data.empty()) scratch.reset(new Scratch{fs::temp_directory_path() / ("haniya-data-" + std::to_string(std::random_device{}()) + std::to_string(std::random_device{}()))});
+    heard = {};
+    heard.mixer = std::make_unique<systems::Mixer>(manifest.limits.voices);
+    connect(callbacks, *heard.mixer);
     callbacks.userFolder = data.empty() ? scratch->path : data;
     callbacks.waitForRequests = true;  // There is no clock here either.
     if (!bindings_.empty()) callbacks.savedBindings = bindings_.dump();
@@ -185,6 +189,7 @@ void V2Host::step() {
     image = {};
     debugLines->begin(session->simulation().tick().value);
     (void)require(session->step());
+    hear();
     auto in = session->input();
     in.beginStep();
     in.mouseLocked = window_.value("mouseLocked", false) && in.focused;

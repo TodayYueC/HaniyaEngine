@@ -89,8 +89,8 @@ haniya preview MyGame
 
 - **自己写**：玩法规则、存档系统、联机同步、界面控件、多语言、动作状态机、过场、粒子、破碎、天气与画风。
 - **引擎提供**：渲染、输入、声音、文字与自动合批；物理、骨骼动画与寻路在 `M4`。
-- **为此提供的基础接口**：`ctx.files` 读写玩家的文件，`ctx.capture` 与 `ctx.restore` 读出和恢复世界，`defineTask` 把费时的计算放到其他处理器核心。用法见 [Outside.md](Contracts/Outside.md)，可以直接参考的小样例在 `Samples/Basics`：`SavedGame` 是能升级旧版本的存档，`EndlessMap` 是边走边生成的无限地图。
-- **还没有的接口**：网络与代码生成声音在 `M3-O`。全部缺口与任务编号见 [D-009](Decisions/D-009-CapabilityFirst.md)。
+- **为此提供的基础接口**：`ctx.files` 读写玩家的文件，`ctx.capture` 与 `ctx.restore` 读出和恢复世界，`defineTask` 把费时的计算放到其他处理器核心。用法见 [Outside.md](Contracts/Outside.md)，可以直接参考的小样例在 `Samples/Basics`：`SavedGame` 是能升级旧版本的存档，`EndlessMap` 是边走边生成的无限地图，`LiveMusic` 是实时合成的音乐。
+- **还没有的接口**：网络在 `M3-O`。全部缺口与任务编号见 [D-009](Decisions/D-009-CapabilityFirst.md)。
 
 ## 8. 写法要点
 

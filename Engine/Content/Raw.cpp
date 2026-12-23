@@ -140,6 +140,19 @@ Result<Value> rawImage(const Request& r) {
     return Value{std::move(image)};
 }
 
+Result<Value> rawSound(const Request& r) {
+    SoundAsset sound;
+    sound.sampleRate = std::uint32_t(r.params.at("rate"));
+    sound.channels = std::uint32_t(r.params.at("channels"));
+    sound.samples = values<float>(r, "samples");
+    if (sound.samples.empty() || sound.samples.size() % sound.channels) return invalid("samples", "expected one number for each channel of every moment, in turn");
+    sound.frames = sound.samples.size() / sound.channels;
+    sound.seconds = double(sound.frames) / sound.sampleRate;
+    sound.sourceFormat = "float32";
+    if (auto err = validate(sound)) return *err;
+    return Value{std::move(sound)};
+}
+
 Result<Value> rawProfile(const Request& r) {
     ContourSet out;
     out.rings.assign(r.rings.begin(), r.rings.end());
@@ -183,6 +196,17 @@ void addRawOperators(Registry& registry) {
         op.summary = "Build an image directly from pixels, such as a CanvasTexture or DataTexture.";
         op.example = "api.gen.image{width=1, height=1, pixels={255,255,255,255}}";
         add("image", std::move(op));
+    }
+    {
+        Operator op{1, {{"rate",48000},{"channels",1}}, 0, rawSound};
+        op.outputKind = "sound"; op.category = "raw";
+        op.paramMeta["rate"] = {"Samples per second", 1, UINT32_MAX, true, false, {}};
+        op.paramMeta["channels"] = {"2 for left and right, which take turns in samples", 1, UINT32_MAX, true, false, {}};
+        op.arrayDefaults = {{"samples",{}}};
+        op.blobs["samples"] = Element::Float32;
+        op.summary = "Build a sound directly from samples between -1 and 1. Play it with ctx.playSound.";
+        op.example = "api.gen.sound{rate=8000, samples={0, 0.5, 0, -0.5}}";
+        add("sound", std::move(op));
     }
     {
         Operator op{1, {{"closed",1}}, 0, rawProfile, true};

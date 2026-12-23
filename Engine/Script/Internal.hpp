@@ -166,6 +166,7 @@ struct Instance {
     struct TaskEntry { std::string module; JSValue run = JS_UNDEFINED; };
     std::map<std::string, TaskEntry> tasks;  // What defineTask registers, by name.
     std::vector<JSValue> moving;             // Buffers named by transfer() that the next pack takes.
+    std::set<std::uint64_t> madeSounds;      // ctx.createSound and createSoundStream; released with the modules.
     const std::atomic<bool>* stop{};         // Of the background task that runs here.
     // What all steps share: the methods of ctx, and ctx.input until the next setInput.
     JSValue contextMethods = JS_UNDEFINED, inputObject = JS_UNDEFINED;
@@ -357,6 +358,8 @@ void attachModelMethods(JSContext* ctx, JSValue obj);
 void attachOutsideNatives(JSContext* ctx, JSValue native);
 void emitOutsideDts(std::ostream& out);
 
+// SoundApi.cpp
+void attachSoundNatives(JSContext* ctx, JSValue native);
 // Tasks.cpp
 void attachTaskNatives(JSContext* ctx, JSValue native);
 

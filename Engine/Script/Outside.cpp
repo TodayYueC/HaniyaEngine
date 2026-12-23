@@ -104,7 +104,7 @@ Status Host::deliver(std::span<Arrival> arrivals) {
         } else if (a.data) {
             data = JS_NewArrayBufferCopy(ctx, a.data->data(), a.data->size());
         }
-        JSValue args[]{JS_NewInt64(ctx, std::int64_t(a.id)), JS_NewBool(ctx, a.kind == Arrival::Kind::Done), JS_NewStringLen(ctx, a.code.data(), a.code.size()),
+        JSValue args[]{JS_NewInt64(ctx, std::int64_t(a.id)), JS_NewInt32(ctx, int(a.kind)), JS_NewStringLen(ctx, a.code.data(), a.code.size()),
                        JS_NewStringLen(ctx, a.text.data(), a.text.size()), data};
         JSValue done = JS_IsException(args[4]) ? JS_EXCEPTION : JS_Call(ctx, inst.arrived, JS_UNDEFINED, int(std::size(args)), args);
         for (auto& arg : args) JS_FreeValue(ctx, arg);

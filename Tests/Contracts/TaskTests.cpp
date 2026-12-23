@@ -2,6 +2,7 @@
 #include "GameUnderTest.hpp"
 #include <chrono>
 #include <iostream>
+#include <map>
 #include <thread>
 
 using namespace haniya;
@@ -149,6 +150,58 @@ void testReload(const fs::path& tmp) {
     check(!game.session->reload(), "reloads");
     expect(game.log(4), "got 2");
 }
+
+// Sounds made of samples, and what a mixer tells of them, which a replay takes from the recording.
+void testSound(const fs::path& tmp) {
+    const char* code = R"js(import { defineAsset, defineSystem, gen } from "@haniya/engine";
+defineAsset("beep", () => gen.sound({ rate: 8000, samples: [0, 0.5, 0, -0.5] }));
+let live;
+defineSystem({ name: "a", run(ctx) {
+  if (!live) {
+    const made = ctx.createSound({ samples: new Float32Array(4800), channels: 2 });
+    console.log("seconds " + made.seconds);
+    ctx.playSound(made); made.release();
+    live = ctx.createSoundStream({ rate: 1000 });
+    ctx.playSound(live); ctx.playSound("beep");
+    for (const wrong of [{ samples: [1, 2] }, { samples: new Float32Array([NaN]) }, { samples: new Float32Array(3), channels: 2 }, { samples: new Float32Array(0) }, { samples: new Float32Array(1), rate: 0 }, { samples: new Float32Array(1), channels: 3 }])
+      try { ctx.createSound(wrong); console.log("ACCEPTED"); } catch (e) { console.log(e.__haniyaPath); }
+  }
+  console.log("queued " + live.queued);
+  live.write(new Float32Array(100));
+  if (live.queued > 0.35) console.log("full at " + ctx.tick);
+} });)js";
+    std::vector<script::SoundFeed> feeds;
+    std::vector<std::string> order;
+    std::map<std::uint64_t, std::size_t> left;
+    Game game(tmp / "sound", code, tmp / "user", true, "", [&](runtime::HostCallbacks& c) {
+        c.feedSound = [&](script::SoundFeed f) {
+            order.push_back(std::to_string(int(f.kind)));
+            if (f.kind == script::SoundFeed::Kind::Open) left[f.id] = 0;
+            if (f.kind == script::SoundFeed::Kind::Write) left[f.id] += f.samples.size();
+            if (f.kind == script::SoundFeed::Kind::Release) left.erase(f.id);
+        };
+        c.onAudioCue = [&](const systems::AudioCue&) { order.push_back("play"); };
+        c.soundLevels = [&] {
+            std::vector<std::pair<std::uint64_t, std::size_t>> out;
+            for (auto& [id, frames] : left) out.emplace_back(id, frames -= std::min<std::size_t>(frames, 20));
+            return out;
+        };
+    });
+    check(!game.session->recordStart(), "records");
+    const auto log = game.log(6);
+    check(log.find("ACCEPTED") == log.npos, log);
+    expect(log, "seconds 0.05\nsound.samples\nsound.samples[0]\nsound.samples\nsound.samples\nsound.rate\nsound.channels\nqueued 0\n");
+    expect(log, "queued 0.08\nqueued 0.16\n");
+    expect(log, "full at 4");
+    std::string first;
+    for (std::size_t i = 0; i < 7; ++i) first += order.at(i) + " ";
+    check(first == "0 1 2 play play play 4 ", "in this order: " + first);
+    const auto report = ok(game.session->verifyReplay(ok(world::decode(world::encode(ok(game.session->recordFinish()))))));
+    check(report.matches() && !report.rebound(), "replays");
+    check(!game.session->reload() && left.size() == 1, "the new modules have not begun");
+    (void)game.log(1);
+    check(left.size() == 1 && left.begin()->second < 200, "sounds of the old modules are gone");
+}
 }  // namespace
 
 void testTasks(const fs::path& tmp) {
@@ -156,4 +209,5 @@ void testTasks(const fs::path& tmp) {
     testChance(tmp);
     testBeside(tmp);
     testReload(tmp);
+    testSound(tmp);
 }

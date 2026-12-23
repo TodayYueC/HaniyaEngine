@@ -1,4 +1,4 @@
-# 文件、世界状态与后台任务（M3-O）
+# 文件、世界状态、后台任务与代码生成的声音（M3-O）
 
 游戏向外界提出的请求都用同一种写法：脚本在某一步提出，拿到一个 `Pending`，以后每步看它的 `state`。实现在 `Engine/Script/{Outside,Tasks,Parcel,StateApi}.cpp`、`Engine/Runtime/{UserFiles,ArrivalCodec}.cpp`；公开头为 `haniya/script/Outside.hpp` 与 `haniya/runtime/UserFiles.hpp`。小样例在 `Samples/Basics`。
 
@@ -43,7 +43,23 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 - 发行版中任务同样使用编译后的机器码。C++ 扩展的函数不能在任务中调用，因为扩展按单线程编写；报错会说明。
 - 需要回放一致时，随机数用 `new SeededRng(种子)`，种子放在输入里。
 
+## 代码生成的声音
+
+| 写法 | 用途 |
+| --- | --- |
+| `defineAsset("名字", () => gen.sound({ rate, channels, samples }))` | 每次相同的声音，由 `haniya build` 提前算好 |
+| `ctx.createSound({ samples, rate, channels })` | 每次不同的声音，在一步中算出 |
+| `ctx.createSoundStream({ rate, channels })` | 边播放边送入样本：实时合成的音乐、引擎声、语音 |
+
+- 三者都交给 `ctx.playSound`，音量、声像、速度、淡入淡出与总线的用法和声音文件相同。样本为 -1 到 1 的 `Float32Array`，双声道时左右交替。
+- **声音流**：`queued` 是已送入、还没播放的秒数，用 `while (stream.queued < 0.1) stream.write(…)` 保持少量提前。送得太晚只会短暂无声，补上后继续。同一个流同时只由一个声音播放。
+- `queued` 由声卡的实际进度决定，因此每步写入录制，回放时取录制的值。
+- `release()` 归还内存，正在播放的 `createSound` 声音会放完；脚本重载时，旧模块的声音自动释放。
+- **没有声音输出的电脑**上，时间照样流逝，声音流不会卡住。
+- **不用耳朵也能检查**：`haniya v2` 的 `audio` 给出峰值、均方根、正在播放的数量与断流次数，`"keep": true` 之后可用 `"path"` 写出 WAV。预览窗口的 `state` 在 `sound` 中给出真实声卡上的断流次数。
+
 ## 验证
 
-- `Outside`（`OutsideTests.cpp`、`TaskTests.cpp`）：读写、越界路径、写入失败保留旧文件、磁盘满（只在有 `/dev/full` 的 Linux 上，即 CI；Windows 上未测）、状态的读出与升级、任务的数据往返、各种错误、取消、退出、重载与回放。
+- `Outside`（`OutsideTests.cpp`、`TaskTests.cpp`）：读写、越界路径、写入失败保留旧文件、磁盘满（只在有 `/dev/full` 的 Linux 上，即 CI；Windows 上未测）、状态的读出与升级、任务的数据往返、各种错误、取消、退出、重载与回放，以及声音的次序、错误与录制。
+- `MixerTests`：声音流与一次给全的声音逐样本相同，断流后继续、停止后接着放、结束与移除。
 - `Basics`（`Tests/Basics.py`）：`Samples/Basics` 中的小样例通过自己的测试，且录制回放一致。

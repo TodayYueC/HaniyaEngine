@@ -8,7 +8,7 @@ import tempfile
 
 from StylizedBay import REPO, haniya
 
-KEYS = {"EndlessMap": ["KeyW", "KeyA"], "SavedGame": ["Space", "KeyD", "KeyK"]}
+KEYS = {"EndlessMap": ["KeyW", "KeyA"], "SavedGame": ["Space", "KeyD", "KeyK"], "LiveMusic": ["KeyW", "Space"]}
 
 
 def main():

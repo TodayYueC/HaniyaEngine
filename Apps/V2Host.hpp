@@ -3,6 +3,7 @@
 #include "DebugLines.hpp"
 #include "V2Text.hpp"
 #include "VulkanObservation.hpp"
+#include <haniya/systems/Mixer.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <nlohmann/json.hpp>
 #include <filesystem>
@@ -25,6 +26,15 @@ struct V2Host {
         std::filesystem::path path;
         ~Scratch();
     };
+    // The sound of the steps, which nobody hears. `audio` measures it, and keeps it for a file when asked to.
+    struct Heard {
+        std::unique_ptr<systems::Mixer> mixer;
+        std::vector<float> block, kept;
+        double owed = 0, squares = 0;
+        float peak = 0;
+        std::uint64_t frames = 0, starved = 0;
+        bool keep = false;
+    } heard;
     std::unique_ptr<Scratch> scratch;  // Before the session, which writes until it ends.
     std::unique_ptr<runtime::Session> session;
     std::unique_ptr<VulkanObservation> observation;
@@ -46,6 +56,8 @@ struct V2Host {
     std::uint64_t gpuBytes() const;
 
 private:
+    void hear();  // One step.
+    Json audio(const Json& op);
     void resetObservation();
     float timeAt(float alpha) const;
     void ensureFrame(float alpha = 1, bool live = false);

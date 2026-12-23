@@ -51,7 +51,43 @@ void Mixer::add(std::string cue, SoundClip clip) {
 }
 bool Mixer::knows(std::string_view cue) const {
     std::lock_guard guard(lock_);
-    return clips_.contains(cue);
+    return clips_.contains(cue) || streams_.contains(cue);
+}
+
+void Mixer::open(std::string cue, std::uint32_t rate, std::uint32_t channels) {
+    std::lock_guard guard(lock_);
+    auto stream = std::make_shared<Stream>();
+    stream->clip.rate = rate;
+    stream->clip.channels = channels;
+    streams_[std::move(cue)] = std::move(stream);
+}
+void Mixer::feed(std::string_view cue, std::span<const float> samples) {
+    std::lock_guard guard(lock_);
+    const auto found = streams_.find(cue);
+    if (found == streams_.end() || found->second->ended) return;
+    auto& pcm = found->second->clip.pcm;
+    pcm.insert(pcm.end(), samples.begin(), samples.end());
+}
+void Mixer::end(std::string_view cue) {
+    std::lock_guard guard(lock_);
+    if (const auto found = streams_.find(cue); found != streams_.end()) found->second->ended = true;
+}
+void Mixer::remove(std::string_view cue) {
+    std::lock_guard guard(lock_);
+    if (const auto found = clips_.find(cue); found != clips_.end()) clips_.erase(found);
+    if (const auto found = streams_.find(cue); found != streams_.end()) {
+        found->second->ended = true;
+        streams_.erase(found);
+    }
+}
+std::vector<std::pair<std::string, std::size_t>> Mixer::levels() const {
+    std::lock_guard guard(lock_);
+    std::vector<std::pair<std::string, std::size_t>> out;
+    for (const auto& [cue, stream] : streams_) {
+        const auto frames = stream->clip.frames();
+        out.emplace_back(cue, frames - std::min(frames, std::size_t(stream->position)));
+    }
+    return out;
 }
 
 std::size_t Mixer::busNamed(std::string_view name) {
@@ -84,7 +120,12 @@ Mixer::Voice* Mixer::claim(std::int32_t priority, float gain) {
 void Mixer::play(const AudioCue& cue) {
     std::lock_guard guard(lock_);
     const auto found = clips_.find(cue.cue);
-    if (found == clips_.end() || !found->second->frames()) return;
+    const auto streamed = streams_.find(cue.cue);
+    const bool stream = streamed != streams_.end();
+    if (!stream && (found == clips_.end() || !found->second->frames())) return;
+    if (stream)
+        for (auto& other : voices_)
+            if (other.stream == streamed->second) other = {};
     auto* voice = claim(cue.priority, cue.gain);
     if (!voice) {
         ++stats_.refused;
@@ -92,17 +133,22 @@ void Mixer::play(const AudioCue& cue) {
     }
     ++stats_.started;
     *voice = {};
-    voice->clip = found->second;
+    if (stream) {
+        voice->stream = streamed->second;
+        voice->clip = {voice->stream, &voice->stream->clip};
+    } else {
+        voice->clip = found->second;
+    }
     voice->ids = cue.ids;
     voice->bus = busNamed(cue.bus);
-    voice->loop = cue.loop;
+    voice->loop = cue.loop && !stream;
     voice->priority = cue.priority;
     voice->order = ++order_;
     voice->gain.to(cue.gain, 0);
     voice->pan.to(cue.pan, 0);
     voice->rate.to(cue.rate, 0);
     voice->position = double(cue.startAt) * voice->clip->rate;
-    if (cue.loop) voice->position = std::fmod(voice->position, double(voice->clip->frames()));
+    if (voice->loop) voice->position = std::fmod(voice->position, double(voice->clip->frames()));
     if (cue.fadeIn > 0) {
         voice->envelope.to(0, 0);
         voice->envelope.to(1, frames(cue.fadeIn));
@@ -138,12 +184,22 @@ void Mixer::control(const SoundControl& c) {
             if (c.gain) voice.gain.to(*c.gain, frames(c.fade));
             if (c.pan) voice.pan.to(*c.pan, frames(c.fade));
             if (c.rate) voice.rate.to(*c.rate, frames(c.fade));
-            if (c.loop) voice.loop = *c.loop;
+            if (c.loop && !voice.stream) voice.loop = *c.loop;
             break;
         case SoundControl::Kind::Bus: break;
         }
         return;
     }
+}
+
+// Whether a stream has what interpolation at its position needs.
+bool Mixer::ready(Stream& stream) {
+    if (stream.ended || stream.position + 3 <= double(stream.clip.frames())) {
+        stream.starved = false;
+        return true;
+    }
+    if (!std::exchange(stream.starved, true)) ++stats_.starved;
+    return false;
 }
 
 void Mixer::mix(std::span<float> out) {
@@ -164,15 +220,18 @@ void Mixer::mix(std::span<float> out) {
     for (auto& voice : voices_) {
         if (!voice.audible() || halted(buses_[voice.bus]) || halted(buses_[0]) || (voice.paused && voice.envelope.value == 0)) continue;
         const auto& clip = *voice.clip;
+        const auto stream = voice.stream;
         const double length = double(clip.frames()), perFrame = double(clip.rate) / rate_;
         const float* busGain = &busGains_[voice.bus * count];
+        double& position = stream ? stream->position : voice.position;
         for (std::size_t i = 0; i < count; ++i) {
-            if (voice.position >= length) {
+            if (stream && !ready(*stream)) break;
+            if (position >= length) {
                 if (!voice.loop) {
                     voice = {};
                     break;
                 }
-                voice.position = std::fmod(voice.position, length);
+                position = std::fmod(position, length);
             }
             voice.gain.advance();
             voice.pan.advance();
@@ -180,12 +239,20 @@ void Mixer::mix(std::span<float> out) {
             voice.envelope.advance();
             const float angle = (voice.pan.value + 1.0f) * 0.78539816f;
             const float gain = voice.gain.value * voice.envelope.value * busGain[i];
-            out[i * 2] += sample(clip, voice.position, 0, voice.loop) * gain * std::cos(angle);
-            out[i * 2 + 1] += sample(clip, voice.position, 1, voice.loop) * gain * std::sin(angle);
-            voice.position += perFrame * voice.rate.value;
+            out[i * 2] += sample(clip, position, 0, voice.loop) * gain * std::cos(angle);
+            out[i * 2 + 1] += sample(clip, position, 1, voice.loop) * gain * std::sin(angle);
+            position += perFrame * voice.rate.value;
             if (voice.envelope.value == 0 && voice.envelope.step == 0) {
                 if (voice.stopping) voice = {};
                 if (!voice.audible() || voice.paused) break;
+            }
+        }
+        if (stream) {  // What was played goes, but for the frame before.
+            if (const auto played = std::size_t(position); played > 1) {
+                auto& pcm = stream->clip.pcm;
+                const auto gone = std::min(played - 1, stream->clip.frames());
+                pcm.erase(pcm.begin(), pcm.begin() + std::ptrdiff_t(gone * stream->clip.channels));
+                position -= double(gone);
             }
         }
     }

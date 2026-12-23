@@ -1,0 +1,12 @@
+{
+  "format": 2,
+  "id": "8bf9989a4e65422cba80c6a22a32bd13",
+  "name": "Live music",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "tickHz": 60,
+  "window": { "title": "Live music", "width": 1280, "height": 720, "resizable": true },
+  "actions": { "calmer": ["key:ArrowDown", "key:KeyS"], "wilder": ["key:ArrowUp", "key:KeyW"], "bell": ["key:Space", "pad:south"] }
+}

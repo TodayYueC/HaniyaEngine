@@ -39,6 +39,7 @@ public:
     void stop();
     runtime::Session* session() { return session_.get(); }
     const runtime::ProjectManifest& manifest() const { return manifest_; }
+    const V2SdlAudio& audio() const { return *audio_; }
 
     // Passes on what happened to the window; events that `take` accepts do not reach the game. False when it was closed.
     bool poll(const std::function<bool(const platform::Event&)>& take = {});

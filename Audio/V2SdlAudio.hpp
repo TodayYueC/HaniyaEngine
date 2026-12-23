@@ -1,6 +1,6 @@
 #pragma once
 // Plays a systems::Mixer on the default output. A machine without an audio output plays nothing
-// and carries on.
+// and carries on: with `pass` the sounds take their time all the same.
 #include <haniya/systems/Mixer.hpp>
 #include <memory>
 #include <vector>
@@ -19,6 +19,8 @@ public:
 
     bool available() const noexcept { return stream_ != nullptr; }
     systems::Mixer& mixer() noexcept { return mixer_; }
+    const systems::Mixer& mixer() const noexcept { return mixer_; }
+    void pass(double seconds);  // Since the last call.
 
 private:
     explicit V2SdlAudio(std::uint32_t voices) : mixer_(voices) {}
@@ -28,6 +30,7 @@ private:
 
     systems::Mixer mixer_;
     std::vector<float> block_;
+    double owed_{};  // Frames that no output took.
     SDL_AudioStream* stream_{};
     bool initialized_{false};
 };

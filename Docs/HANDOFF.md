@@ -5,7 +5,7 @@
 
 ## 当前状态：`M3-A`、`M3-B`、`M3-K`–`M3-N` 完成，`M3-O` 进行中
 
-- **`M3-O`**：玩家文件、世界状态与后台任务已完成，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`）。剩余：代码给出的声音、网络、不开窗口的服务端，以及对应的两个小样例。
+- **`M3-O`**：玩家文件、世界状态、后台任务与代码生成的声音已完成，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`、`LiveMusic`）。剩余：网络、不开窗口的服务端，以及联机小样例。
 - **`M3-N`**：`haniya` 自带 v2 说明书、`haniya new`、npm 包、约 0.6 秒的重载，契约见 [Script.md](Contracts/Script.md) 第 13、14 节，实测见 [Progress.md](Progress.md)。
 - **`M3-M`**：发行构建把脚本编译成机器码，目标达到，见 [D-011](Decisions/D-011-CompiledScripts.md)。
 - **`M3-L`**：预览窗口按 `F6` 直接编辑，契约见 [Editing.md](Contracts/Editing.md)。
@@ -69,4 +69,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-O`：先看上一次 CI（Windows 的 npm 安装、Ubuntu 的 `V2Guide` 与 `V2PreviewEdit` 刚修复；`Outside` 中磁盘满只在 CI 的 Linux 上测到），再依次做声音、网络与不开窗口的服务端。请求与结果沿用 `Arrival`，只在两步之间到达并写入录制。
+继续 `M3-O`：先看上一次 CI（Windows 的 npm 安装、Ubuntu 的 `V2Guide` 与 `V2PreviewEdit` 刚修复；`Outside` 中磁盘满只在 CI 的 Linux 上测到），再依次做网络与不开窗口的服务端。请求与结果沿用 `Arrival`，只在两步之间到达并写入录制。

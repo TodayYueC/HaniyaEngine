@@ -47,7 +47,7 @@ haniya edit --dry-run <工程> -
 - **不丢改动**：拖动中窗口失去焦点，已拖到的位置算数；`F5` 重开、脚本重载都保留未保存的改动；其他程序改了场景文件时，未保存的改动叠加在新内容上；文件被写坏时保留现状并报错；有未保存的改动时，关闭窗口需要关两次。
 - 场景文件变化后游戏继续运行，只更新变动的物体；`project.haniya` 中除场景与资产之外的内容变化时重新开始。
 
-**由其他程序操作窗口**：加 `--control`，从标准输入每行读一个 JSON。可以是上表的任何请求，或 `save`、`state`（选中的物体与操作柄的屏幕位置，以及 `frames`：上次询问以来的帧数、平均与最慢帧时间、逻辑、绘制与 GPU 耗时）、`close`，以及 `{"op":"input","events":[{"move":[x,y]},{"press":"left"},{"release":"left"},{"keyDown":"KeyE"},{"keyUp":"KeyE"},{"wheel":1},{"focus":false}]}`。每行得到一个 `answer` 事件。
+**由其他程序操作窗口**：加 `--control`，从标准输入每行读一个 JSON。可以是上表的任何请求，或 `save`、`state`（选中的物体与操作柄的屏幕位置，以及 `frames`：上次询问以来的帧数、平均与最慢帧时间、逻辑、绘制与 GPU 耗时；`sound`：有无声音输出、正在播放几个、声音流断过几次）、`close`，以及 `{"op":"input","events":[{"move":[x,y]},{"press":"left"},{"release":"left"},{"keyDown":"KeyE"},{"keyUp":"KeyE"},{"wheel":1},{"focus":false}]}`。每行得到一个 `answer` 事件。
 
 ## 可以改的字段
 

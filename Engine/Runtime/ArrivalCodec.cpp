@@ -47,7 +47,7 @@ std::string encodeArrivals(std::span<const Arrival> arrivals) {
     std::string out;
     for (const auto& a : arrivals) {
         if (!out.empty()) out += ';';
-        out += std::to_string(a.id) + "," + std::to_string(int(a.kind) + (a.task ? 2 : 0)) + ",";
+        out += std::to_string(a.id) + "," + std::to_string(int(a.kind) + (a.task ? 4 : 0)) + ",";
         append(out, a.code);
         out += ',';
         append(out, a.text);
@@ -75,10 +75,10 @@ base::Result<std::vector<Arrival>> decodeArrivals(std::string_view text) {
         int kind = 0;
         const auto id = next(), number = next(), code = next(), message = next();
         bool ok = std::from_chars(id.data(), id.data() + id.size(), a.id).ec == std::errc{} &&
-                  std::from_chars(number.data(), number.data() + number.size(), kind).ec == std::errc{} && kind >= 0 && kind < 4 &&
+                  std::from_chars(number.data(), number.data() + number.size(), kind).ec == std::errc{} && kind >= 0 && kind < 8 && (kind & 3) < 3 &&
                   parse(code, a.code) && parse(message, a.text);
-        a.kind = Arrival::Kind(kind & 1);
-        a.task = kind & 2;
+        a.kind = Arrival::Kind(kind & 3);
+        a.task = kind & 4;
         if (ok && hasData) {
             auto data = std::make_shared<script::Bytes>();
             ok = parse(item, *data);

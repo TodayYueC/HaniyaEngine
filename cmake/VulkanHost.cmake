@@ -63,7 +63,7 @@ if(vulkan_editor)
   endif()
 endif()
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
-  target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp Apps/V2Host.cpp Apps/V2HostOps.cpp Apps/V2Profile.cpp
+  target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp Apps/V2Host.cpp Apps/V2HostOps.cpp Apps/V2Hear.cpp Apps/V2Profile.cpp
     Apps/V2Test.cpp Apps/V2Build.cpp Apps/V2Edit.cpp Apps/V2Guide.cpp Apps/DebugLines.cpp)
   set(guide "${PROJECT_SOURCE_DIR}/Apps/Guide")
   haniya_embed("${PROJECT_BINARY_DIR}/generated/tool/Guide.inc" guideFiles Guide.json "${guide}/Guide.json"

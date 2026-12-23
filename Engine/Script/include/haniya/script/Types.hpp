@@ -246,6 +246,7 @@ struct Services {
     // Sounds and fonts that modules load with asset.*, by key. A key seen again replaces the earlier
     // one. Loading a font can fail; the function it returns makes the font available and cannot.
     std::function<void(const std::string& key, std::shared_ptr<const content::SoundAsset>)> addSound;
+    std::function<void(SoundFeed)> feedSound;
     std::function<Result<std::function<void()>>(const std::string& key, const content::FontAsset&)> prepareFont;
     std::function<Status(const WindowRequest& request)> setWindow;
     // Their results come back through Host::deliver, under the id of the request.

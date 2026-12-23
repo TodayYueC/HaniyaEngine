@@ -16,7 +16,7 @@
     "Extensions/": "C++ libraries; optional",
     "dist/": "written by Tools/BuildTs.py; never edit it"
   },
-  "examples": "Samples/Basics in the engine's folder has one small game for each: a save file that later versions still read, an endless map made by background tasks.",
+  "examples": "Samples/Basics in the engine's folder has one small game for each: a save file that later versions still read, an endless map made by background tasks, music that is made up while it plays.",
   "more": "haniya describe <command> says what a command takes, such as haniya describe v2",
   "old": "haniya describe v1 is about the frozen first version (scenes with .lua scripts). New games do not use it.",
   "commands": {
@@ -55,7 +55,7 @@
         "describe": {"takes": {"op": "describe"}, "does": "What the running game consists of: components, systems, events, assets, generators."},
         "dts": {"takes": {"op": "dts"}, "does": "The declarations, as haniya dts gives them."},
         "viewport": {"takes": {"op": "viewport", "width": 1920, "height": 1080}, "does": "Another size of the picture."},
-        "audio": {"takes": {"op": "audio"}, "does": "Sounds since the last time."},
+        "audio": {"takes": {"op": "audio", "keep": true}, "does": "Sounds since the last time, and in heard how loud it was: peak and rms from 0 to 1, and how often a sound stream ranOut of samples. keep has what follows recorded; \"path\": \"heard.wav\" on a later one writes that."},
         "window": {"takes": {"op": "window"}, "does": "What the game asked of its window, key bindings the player changed, and rumble."},
         "debug": {"takes": {"op": "debug", "visible": true}, "does": "Whether pictures show the lines of ctx.debug."},
         "profile": {"takes": {"op": "profile", "steps": 120, "warmup": 60}, "does": "Where the time of a frame goes."},

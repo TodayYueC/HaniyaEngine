@@ -5,6 +5,7 @@
 #include <haniya/runtime/UserFiles.hpp>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <stdexcept>
 
@@ -31,12 +32,14 @@ inline std::string get(const fs::path& p) {
 
 struct Game {
     std::unique_ptr<runtime::Session> session;
-    Game(const fs::path& root, const std::string& code, const fs::path& user, bool waits = true, const std::string& more = "") {
+    Game(const fs::path& root, const std::string& code, const fs::path& user, bool waits = true, const std::string& more = "",
+         const std::function<void(runtime::HostCallbacks&)>& extend = {}) {
         put(root / "project.haniya", R"({"format":2,"id":"66666666666666666666666666666666","name":"O","entry":"dist/main.js")" + more + "}");
         put(root / "dist/main.js", code);
         runtime::HostCallbacks callbacks;
         callbacks.userFolder = user;
         callbacks.waitForRequests = waits;
+        if (extend) extend(callbacks);
         session = ok(runtime::Session::open(root, 7, std::move(callbacks)));
     }
     std::string log(int steps) {
