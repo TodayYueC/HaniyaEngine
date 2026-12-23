@@ -43,6 +43,14 @@ public:
     };
     const ContentWork& contentWork() const noexcept;
 
+    // Machine code of the scripts, see Services::compiled.
+    struct Compiled {
+        std::size_t functions{};   // Those that have some.
+        std::uint32_t returns{};   // How often one of them left something rare to the interpreter.
+        std::uint32_t stopped{};   // Interpreted for good, because a script replaced something built in, such as Math.sin.
+    };
+    Compiled compiled() const;
+
     // A model among the content and the resources that show it. Null when there is no such model.
     struct Model {
         std::shared_ptr<const content::Value> value;

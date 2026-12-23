@@ -93,6 +93,7 @@ Json summary(const Report& r) {
                            {"removedModules", d.removedModules}, {"notes", d.notes}, {"onLoad", {{"generators", counts(d.work.generators)}, {"evaluated", counts(d.work.evaluated)}}}};
     }
     if (r.released) {
+        out["released"]["scripts"] = r.released->compiler.empty() ? Json("interpreted") : Json{{"compiler", r.released->compiler}, {"compiledFunctions", r.released->compiledFunctions}, {"interpreted", r.released->interpreted}, {"bytes", r.released->scriptBytes}};
         // Every change by hand that the code does not agree with, and how many it does.
         Json edits = Json::array();
         std::size_t applied = 0;

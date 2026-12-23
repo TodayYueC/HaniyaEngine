@@ -1,11 +1,11 @@
-# 构建图、磁盘缓存与发行输出（M3-A、M3-B）
+# 构建图、磁盘缓存与发行输出（M3-A、M3-B、M3-M）
 
 `Engine/Cook/`（`haniya_cook`）把一个工程里能在运行前做完的工作变成一张构建图，结果放进磁盘缓存，没有变化的部分不再计算。它是开发工具，建在 `haniya_runtime` 之上；`player` 不链接它（`BuildInventory` 检查），也没有任何引擎模块依赖它（`Dependencies` 检查）。
 
 ## 命令
 
 ```powershell
-haniya build <工程> [--cache <目录>] [--cache-size <MiB>] [--jobs <线程数>] [--quality <名字>] [--show all|changed|<类型>|<节点>] [--last] [--out <目录> [--map <文件>]]
+haniya build <工程> [--cache <目录>] [--cache-size <MiB>] [--jobs <线程数>] [--quality <名字>] [--show all|changed|<类型>|<节点>] [--last] [--out <目录> [--map <文件>] [--scripts auto|compiled|interpreted]]
 haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 id[/成员]>
 ```
 
@@ -23,6 +23,7 @@ haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 
 | `content` | 一个内容算子 | 规范化后的全部参数、输入产物；扩展算子再加扩展的二进制 |
 | `import` | `asset.*` 与 `sounds` 的导入 | 参数、文件及其引用的文件、扩展的二进制 |
 | `strip` | 从脚本中取出静态内容，见“发行输出”；只在给出 `--out` 时出现 | 与 `script` 相同，外加 `script` 的产物 |
+| `scripts` | 把剥离后的脚本编译成机器码：每个 C 文件一个节点 `scripts/<编号>`，最后由 `scripts` 链接 | C 源码、它包含的头文件、编译命令；链接节点是链接命令与各目标文件 |
 | `shader` | `Shaders/` 顶层的一个 `.slang` | 源码、`.shader.json`、`#include` 与 `import` 到的文件、Slang 版本、渲染器源码摘要 |
 | `bake` | 留给后续任务的入口：`Hosting::bakes` 里的函数可加入以其他产物为输入的节点。本任务不含具体烘焙 | 由节点给出 |
 
@@ -56,9 +57,18 @@ haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 
 - `project.haniya`：去掉只有开发用的字段（`source`、`build` 等），只留起始场景和它用到的资产，`built` 段记录静态产物的摘要与各模块剥离前后的摘要。
 - `dist/`：剥离后的脚本，没有 source map 和测试。
 - `built/content.bin`：全部静态产物。内容与模块的摘要在加载时核对，损坏时明确报错。
+- `built/scripts.dll`（Linux 为 `.so`）：脚本的机器码，`built.scripts` 记录它的摘要与平台。见下文“脚本编译”。
 - `load` 内容和扩展实际读到的文件、`sounds`、`fonts`、原生扩展、`Shaders/`，以及 `build.include` 列出的文件或目录（代码在运行中才会用到、构建看不出来的文件写在这里）。
 
 写完后按游戏的方式加载一次，通过才替换旧目录与旧来源表；任何失败之后，两者都保持原样。旧目录中有文件被其他程序占用时，报错写明原因，关闭后重新构建即可。构建过程中旁边会短暂出现 `<目录>.haniya-*`，替换途中被杀死时，下一次构建先恢复旧目录。目录结尾有没有斜杠结果相同；`--map` 不能指向发行目录之内。目标目录非空且不是以前的发行输出时拒绝写入。没有改动时全部复用，结果逐字节相同。报告的 `released.onLoad` 是这次加载中各生命周期的生成器执行次数与求值次数。`haniya v2 <目录>` 可直接运行它。
+
+**脚本编译**（[D-011](../Decisions/D-011-CompiledScripts.md)）。`--out` 默认用本机的 C 编译器把脚本编译成机器码，结果与解释执行相同，写法没有限制。
+
+- 编译器依次查找环境变量 `HANIYA_CC`（`clang`、`gcc` 或兼容的命令）、Visual Studio 的 C++ 工具（仅 Windows）、`clang`、`gcc`（Linux 另有 `cc`）。
+- `--scripts auto`（默认）找不到编译器时照常输出，脚本解释执行，并写进 `released.notes`；`compiled` 改为报错；`interpreted` 不编译，适合只想快速看发行效果时使用。
+- 报告的 `released.scripts`：编译器、编译的函数数、字节数，以及仍然解释执行的函数和原因（生成器与异步函数）。不编译时为 `"interpreted"`。
+- 加载时核对摘要，不符就报错。发行版中的某个 `.js` 被改过时，那个模块解释执行，日志写明。放到其他平台时整体解释执行并提示。
+- 运行中 `haniya v2` 的 `describe` 给出 `compiled`：`functions` 是有机器码的函数数，`returns` 是把少见情况交回解释器的次数，`stopped` 是因脚本改写内置函数（如 `Math.sin`）而改为解释执行的函数数。`stopped` 大于 0 时 `haniya profile` 的结论会指出。改写 `Math.random` 没有影响。
 
 **剥离怎样进行。** 构建执行模块时，记下每个产生静态内容的调用返回了什么、改动了哪些变量，然后：
 
@@ -113,7 +123,7 @@ haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 
 | Starter | 16 | 140 | 112（重算 4 个） | 22（重算 0 个） |
 | StylizedBay（含 8 个着色器） | 142 | 1968 | 652（重算 4 个） | 212（重算 0 个） |
 
-带 `--out` 时，首次 Starter 448、StylizedBay 4234，无改动时 119 与 683；多出的时间用于剥离与核对脚本、写出文件，并按游戏的方式加载一次。
+带 `--out` 时，首次 Starter 448、StylizedBay 4234，无改动时 119 与 683；多出的时间用于剥离与核对脚本、写出文件，并按游戏的方式加载一次。以上不含脚本编译：StylizedBay 首次另需 23–30 秒，改一个模块只重编对应的文件，无改动时不编译。
 
 重算的 4 个是改动的模块、脚本声明、那一个生成器及其内容。无改动时的耗时是核对全部输入文件与产物的 SHA-256。
 

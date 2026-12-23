@@ -1,5 +1,7 @@
 #include "Files.hpp"
+#include <haniya/base/Paths.hpp>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -35,6 +37,19 @@ base::Error failed(const fs::path& path, const std::error_code& ec) {
 std::string shown(const fs::path& path) {
     const auto text = path.generic_u8string();
     return {text.begin(), text.end()};
+}
+
+std::string environment(const std::string& name) {
+#ifdef _WIN32
+    const auto wide = base::pathOf(name).wstring();
+    std::wstring value(GetEnvironmentVariableW(wide.c_str(), nullptr, 0), L'\0');
+    if (!value.empty()) value.resize(GetEnvironmentVariableW(wide.c_str(), value.data(), DWORD(value.size())));
+    const auto text = fs::path(value).u8string();
+    return {text.begin(), text.end()};
+#else
+    const char* const value = std::getenv(name.c_str());
+    return value ? value : "";
+#endif
 }
 
 std::string reason(const std::error_code& ec) {

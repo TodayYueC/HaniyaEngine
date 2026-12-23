@@ -122,6 +122,7 @@ struct Instance {
     SourceMaps maps;  // To TypeScript, for the modules that have one.
     std::string entry;
     std::string currentModule;
+    std::size_t compiled{};  // Functions that have machine code.
 
     // Loader cycle detection.
     std::map<std::string, std::vector<std::string>> importEdges;
@@ -248,6 +249,8 @@ Result<render::Handle<Tag>> unpackHandle(JSContext* ctx, JSValueConst val, std::
 }
 
 // Runtime.cpp
+// Gives what JS_Eval compiled its machine code from Services::compiled.
+void attachCompiled(Instance& inst, JSValueConst made, const std::string& name);
 Status initRuntime(Instance& inst, const Budget& budget);
 Status evalModule(Instance& inst, const std::string& path);
 Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackPath);
@@ -466,6 +469,6 @@ void emitRenderSettingsDts(std::ostream& out);
 std::string buildBuiltinDts(const content::Registry& registry);
 std::string buildDtsFor(const content::Registry& registry, const Services& services);
 std::string buildHostDts(const Host::Impl& impl);
-std::string buildDescribeJson(const Host::Impl& impl);
+std::string buildDescribeJson(const Host::Impl& impl, const Host::Compiled& compiled);
 
 }  // namespace haniya::script

@@ -11,21 +11,6 @@
 namespace haniya::cook {
 namespace fs = std::filesystem;
 namespace {
-std::string platformName() {
-#if defined(_WIN32)
-    std::string out = "windows";
-#elif defined(__APPLE__)
-    std::string out = "macos";
-#else
-    std::string out = "linux";
-#endif
-#if defined(_M_ARM64) || defined(__aarch64__)
-    return out + "-arm64";
-#else
-    return out + "-x64";
-#endif
-}
-
 // The report belongs to one folder: a copy of a project has its own history.
 std::string reportName(const runtime::ProjectManifest& manifest) {
     const auto root = manifest.root.generic_u8string();
@@ -85,7 +70,24 @@ Result<Released> release(Opened& project, const Hosting& hosting, Store& store, 
     auto folder = fs::absolute(settings.out).lexically_normal();
     if (!folder.has_filename()) folder = folder.parent_path();  // "game/" is "game".
     auto map = fs::absolute(settings.map.empty() ? fs::path(folder).concat(".map.json") : settings.map).lexically_normal();
-    return writeRelease(project, hosting, program, std::get<Stripped>(stripped), builder, sources, folder, map);
+    const auto& scripted = std::get<Stripped>(stripped);
+    std::optional<NativeScripts> native;
+    std::string note;
+    if (!scripted.modules.empty() && settings.scripts != BuildOptions::Scripts::Interpreted) {
+        const std::string missing = "no C compiler was found (Visual Studio with C++, clang or gcc; HANIYA_CC names another)";
+        if (const auto compiler = findCompiler()) {
+            auto made = compileScripts(*compiler, scripted.modules, builder, before);
+            if (auto* error = std::get_if<Error>(&made)) return *error;
+            native = std::get<NativeScripts>(std::move(made));
+        } else if (settings.scripts == BuildOptions::Scripts::Compiled) {
+            return Error{ErrorCode::Unsupported, "scripts", missing};
+        } else {
+            note = missing + ": the scripts of this release run interpreted, several times slower than compiled";
+        }
+    }
+    auto out = writeRelease(project, hosting, program, scripted, native, builder, sources, folder, map);
+    if (auto* made = std::get_if<Released>(&out); made && !note.empty()) made->notes.push_back(note);
+    return out;
 }
 }  // namespace
 
@@ -142,7 +144,7 @@ Result<Report> build(const fs::path& path, const Hosting& hosting, const BuildOp
     if (auto* error = std::get_if<Error>(&storage)) return *error;
     auto& store = *std::get<0>(storage);
 
-    Report report{manifest.name, manifest.root, store.folder(), platformName(), settings.quality, settings.cacheMiB.value_or(manifest.build.cacheMiB.value_or(defaultCacheMiB))};
+    Report report{manifest.name, manifest.root, store.folder(), runtime::platformName(), settings.quality, settings.cacheMiB.value_or(manifest.build.cacheMiB.value_or(defaultCacheMiB))};
     KnownNodes before;
     if (const auto text = store.last(reportName(manifest)))
         if (const auto last = readReport(*text))

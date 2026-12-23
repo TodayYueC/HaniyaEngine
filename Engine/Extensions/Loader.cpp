@@ -155,6 +155,15 @@ Result<DynamicLib> DynamicLib::open(const fs::path& projectRoot, std::string_vie
     return lib;
 }
 
+Result<std::shared_ptr<const void>> exportOf(const fs::path& projectRoot, std::string_view relPath, const char* name) {
+    auto opened = DynamicLib::open(projectRoot, relPath);
+    if (auto* err = std::get_if<Error>(&opened)) return *err;
+    auto library = std::make_shared<DynamicLib>(std::get<DynamicLib>(std::move(opened)));
+    const void* const symbol = library->symbol(name);
+    if (!symbol) return Error{ErrorCode::Corrupt, std::string(relPath), std::string("exports no ") + name};
+    return std::shared_ptr<const void>(std::move(library), symbol);
+}
+
 Error mapExtError(int32_t code, std::string_view path, std::string_view msg) {
     ErrorCode ec = ErrorCode::Script;
     switch (code) {

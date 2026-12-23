@@ -8,6 +8,8 @@ namespace haniya::cook {
 std::string shown(const std::filesystem::path&);   // UTF-8, with forward slashes.
 std::string reason(const std::error_code&);        // UTF-8 whatever the code page of the system is.
 
+std::string environment(const std::string& name);    // A variable in UTF-8, empty when there is none.
+
 // A release and its map appear together or not at all: until commit() succeeds the earlier ones stay as they are.
 class Replacement {
 public:

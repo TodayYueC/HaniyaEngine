@@ -154,10 +154,30 @@ std::optional<Error> readBuilt(const Json& doc, std::optional<BuiltContent>& out
     if (!isCleanRelativePath(b.content) || b.sha256.size() != 64 || !built.contains("modules") || !built.at("modules").is_array())
         return Error{ErrorCode::Corrupt, "built", "not written by haniya build --out"};
     for (const auto& m : built.at("modules")) b.modules.push_back({text(m, "path"), text(m, "original"), text(m, "text")});
+    if (built.contains("scripts")) {
+        const auto& s = built.at("scripts");
+        b.scripts = BuiltContent::Scripts{text(s, "file"), text(s, "sha256"), text(s, "platform")};
+        if (!isCleanRelativePath(b.scripts->file) || b.scripts->sha256.size() != 64) return Error{ErrorCode::Corrupt, "built.scripts", "not written by haniya build --out"};
+    }
     out = std::move(b);
     return std::nullopt;
 }
 }  // namespace
+
+std::string platformName() {
+#if defined(_WIN32)
+    std::string out = "windows";
+#elif defined(__APPLE__)
+    std::string out = "macos";
+#else
+    std::string out = "linux";
+#endif
+#if defined(_M_ARM64) || defined(__aarch64__)
+    return out + "-arm64";
+#else
+    return out + "-x64";
+#endif
+}
 
 bool isCleanRelativePath(std::string_view rel) {
     if (rel.empty() || rel.size() > 512) return false;

@@ -16,6 +16,13 @@ namespace fs = std::filesystem;
 namespace {
 using Json = nlohmann::json;
 constexpr const char* contentFile = "built/content.bin";
+#if defined(_WIN32)
+constexpr const char* scriptsFile = "built/scripts.dll";
+#elif defined(__APPLE__)
+constexpr const char* scriptsFile = "built/scripts.dylib";
+#else
+constexpr const char* scriptsFile = "built/scripts.so";
+#endif
 constexpr int mapFormat = 2;
 
 std::span<const std::uint8_t> bytesOf(std::string_view text) { return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}; }
@@ -31,8 +38,8 @@ std::string digestOf(std::string_view text) { return base::hex(base::Hasher{}.te
 
 class Release {
 public:
-    Release(Opened& project, const Hosting& hosting, const script::Program& program, const Stripped& stripped, Builder& builder, Sources& sources)
-        : project_(project), hosting_(hosting), program_(program), stripped_(stripped), builder_(builder), sources_(sources) {}
+    Release(Opened& project, const Hosting& hosting, const script::Program& program, const Stripped& stripped, const std::optional<NativeScripts>& scripts, Builder& builder, Sources& sources)
+        : project_(project), hosting_(hosting), program_(program), stripped_(stripped), scripts_(scripts), builder_(builder), sources_(sources) {}
 
     Result<Released> run(const fs::path& folder, const fs::path& map) {
         out_.folder = folder;
@@ -86,6 +93,10 @@ private:
         const auto content = content::encode(std::get<0>(packed));
         if (auto error = write(work_ / contentFile, content)) return error;
         out_.contentBytes = content.size();
+        if (scripts_) {
+            if (auto error = write(work_ / scriptsFile, *scripts_->library)) return error;
+            out_.compiler = scripts_->compiler, out_.compiledFunctions = scripts_->functions, out_.interpreted = scripts_->interpreted, out_.scriptBytes = scripts_->library->size();
+        }
         for (const auto* files : {&manifest.sounds, &manifest.fonts})
             for (const auto& [name, path] : *files) if (auto error = copy(path)) return error;
         for (const auto& extension : project_.extensions.loaded()) if (auto error = copy(extension.file)) return error;
@@ -164,6 +175,7 @@ private:
             modules.push_back({{"path", path}, {"original", digestOf(text)}, {"text", it == stripped_.modules.end() ? "" : digestOf(it->second)}});
         }
         doc["built"] = {{"content", contentFile}, {"sha256", sha256}, {"modules", std::move(modules)}};
+        if (scripts_) doc["built"]["scripts"] = {{"file", scriptsFile}, {"sha256", base::sha256(std::span<const std::uint8_t>(*scripts_->library))}, {"platform", runtime::platformName()}};
         return doc;
     }
 
@@ -279,6 +291,7 @@ private:
     const Hosting& hosting_;
     const script::Program& program_;
     const Stripped& stripped_;
+    const std::optional<NativeScripts>& scripts_;
     Builder& builder_;
     Sources& sources_;
     fs::path work_;
@@ -291,9 +304,9 @@ private:
 };
 }  // namespace
 
-Result<Released> writeRelease(Opened& project, const Hosting& hosting, const script::Program& program, const Stripped& stripped, Builder& builder, Sources& sources,
-                              const fs::path& folder, const fs::path& map) {
-    Release release(project, hosting, program, stripped, builder, sources);
+Result<Released> writeRelease(Opened& project, const Hosting& hosting, const script::Program& program, const Stripped& stripped, const std::optional<NativeScripts>& scripts, Builder& builder,
+                              Sources& sources, const fs::path& folder, const fs::path& map) {
+    Release release(project, hosting, program, stripped, scripts, builder, sources);
     if (auto error = release.prepare()) return *error;
     auto out = release.run(folder, map);
     if (auto* made = std::get_if<Released>(&out)) made->removedModules = stripped.removed, made->notes.insert(made->notes.begin(), stripped.notes.begin(), stripped.notes.end());

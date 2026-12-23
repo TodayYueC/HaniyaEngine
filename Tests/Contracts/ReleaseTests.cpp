@@ -54,6 +54,7 @@ Report build(const Folder& f, const Folder& cache, const std::string& out = "out
     BuildOptions options;
     options.cache = cache.path;
     options.out = f.path / out;
+    options.scripts = BuildOptions::Scripts::Interpreted;  // CompiledTests.cpp has the others.
     if (!map.empty()) options.map = f.path / map;
     return take(cook::build(f.path, {}, options));
 }

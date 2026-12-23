@@ -81,8 +81,8 @@ std::string digestOf(const fs::path& file) {
 
 Json buildCommand(int argc, char** argv) {
     const std::string usage = "build [--cache <folder>] [--cache-size <MiB>] [--jobs <threads>] [--quality <name>] "
-                              "[--show all|changed|<kind>|<node>] [--last] [--out <folder> [--map <file>]] <project.haniya|dir>";
-    const auto args = parse(argc, argv, usage, {"--cache", "--cache-size", "--jobs", "--quality", "--show", "--out", "--map"}, {"--last"});
+                              "[--show all|changed|<kind>|<node>] [--last] [--out <folder> [--map <file>] [--scripts auto|compiled|interpreted]] <project.haniya|dir>";
+    const auto args = parse(argc, argv, usage, {"--cache", "--cache-size", "--jobs", "--quality", "--show", "--out", "--map", "--scripts"}, {"--last"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     const auto option = [&](const char* name, const std::string& fallback) {
         const auto it = args.options.find(name);
@@ -98,6 +98,11 @@ Json buildCommand(int argc, char** argv) {
     options.out = fs::path(option("--out", ""));
     options.map = fs::path(option("--map", ""));
     if (!options.map.empty() && options.out.empty()) throw std::invalid_argument("--map belongs to --out");
+    const auto scripts = option("--scripts", "auto");
+    if (scripts == "compiled") options.scripts = cook::BuildOptions::Scripts::Compiled;
+    else if (scripts == "interpreted") options.scripts = cook::BuildOptions::Scripts::Interpreted;
+    else if (scripts != "auto") throw std::invalid_argument("--scripts is auto, compiled or interpreted, not " + scripts);
+    if (args.options.contains("--scripts") && options.out.empty()) throw std::invalid_argument("--scripts belongs to --out");
     const auto show = option("--show", "changed");
     const auto& path = args.positional[0];
     if (args.options.contains("--last")) return Json::parse(cook::reportJson(v2host::require(cook::lastReport(path, options)), show));

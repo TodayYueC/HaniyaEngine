@@ -7,18 +7,19 @@ FetchContent_Declare(quickjs
   URL_HASH SHA256=28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd
   SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(quickjs)
+include(cmake/QuickJs.cmake)
 
 set(qjs_core_sources
   "${quickjs_SOURCE_DIR}/dtoa.c"
   "${quickjs_SOURCE_DIR}/libregexp.c"
   "${quickjs_SOURCE_DIR}/libunicode.c"
-  "${quickjs_SOURCE_DIR}/quickjs.c")
+  "${quickjs_patched_dir}/quickjs.c")
 add_library(haniya_quickjs STATIC ${qjs_core_sources})
 set_target_properties(haniya_quickjs PROPERTIES
   C_STANDARD 11
   C_STANDARD_REQUIRED ON
   C_EXTENSIONS ON)
-target_include_directories(haniya_quickjs PUBLIC "${quickjs_SOURCE_DIR}")
+target_include_directories(haniya_quickjs PUBLIC "${quickjs_SOURCE_DIR}" PRIVATE "${quickjs_native_dir}")
 target_compile_definitions(haniya_quickjs PRIVATE QUICKJS_NG_BUILD _GNU_SOURCE)
 if(WIN32)
   target_compile_definitions(haniya_quickjs PRIVATE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601)

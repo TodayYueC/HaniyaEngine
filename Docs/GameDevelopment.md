@@ -12,7 +12,7 @@
 | **Slang** | 着色器、后处理与 GPU 计算 |
 | **C++20 扩展**（可选） | 接入第三方库，或极重的计算；不需要改 `Engine/` 源码 |
 
-开发时脚本由轻量运行时直接执行，保存即重载。它执行密集计算较慢（实测见 [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md)），发行时编译成机器码属于 `M3-M`，尚未实现；在此之前，大量计算请用批量查询、Compute 或 C++ 扩展。
+开发时脚本由轻量运行时直接执行，保存即重载。`haniya build --out` 用本机的 C 编译器把同一份脚本编译成机器码，结果不变，密集计算快约 5–45 倍（实测与边界见 [D-011](Decisions/D-011-CompiledScripts.md)）。所以密集计算的速度要在发行输出上测量：`haniya profile <发行目录>`。
 
 ## 2. 工程结构
 
@@ -141,6 +141,7 @@ defineSystem({
 ## 7. 写法要点
 
 - **实体 id 是 `bigint`**，不要转成 `number`。`ctx.spawn` 返回的 id 可以保存并跨步使用；当步只能对它用命令（`add`、`setTransform` 等）。
-- **一次处理很多物体时用 `ctx.query` 的数组列**，不要逐个 `get` 与 `set`。
+- **一次处理很多物体时用 `ctx.query` 的数组列**，不要逐个 `get` 与 `set`：后者的耗时在引擎一侧，编译也不会变快。
+- **不要改写内置函数**（如 `Math.sin`、数组的迭代器），否则发行版的脚本退回解释执行。改写 `Math.random` 没有影响。
 - **改画风先用着色器钩子**（`vertex`、`surface`、`light`、`sky`、`fog`、`effect`），阴影、实例化、剔除与拾取自动保留；不够用时再写完整着色器、自定义 Pass 或 Compute。
 - **热重载失败时旧版本继续运行**，报错给出 TypeScript 的文件与行列。

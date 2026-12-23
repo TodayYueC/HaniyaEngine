@@ -4,6 +4,15 @@
 
 ## 重构起点与本地验证
 
+- **`M3-M` 发行构建把脚本编译成机器码（2026-12-23，[D-011](Decisions/D-011-CompiledScripts.md)、[Cook.md](Contracts/Cook.md)）**。`Engine/Script/Native` 把 QuickJS 的字节码翻译成 C，`Engine/Cook/NativeScripts` 找到本机的 C 编译器并编译，发行版加载得到的库。
+  - **目标达到**：两段基准代码为 V8 的约 2.4 倍与 2.0 倍（目标 3 倍以内），比原来的解释执行快约 8 倍与 45 倍。真实工程中，数值循环 9.6 → 0.99 毫秒，`ctx.query` 更新 5,000 个实体 2.25 → 1.05 毫秒，`StylizedBay` 全部系统 0.65 → 0.53 毫秒。
+  - **结果一致**：200 个随机脚本与 QuickJS 自带的语言测试、同一录制在工程与发行版中的回放、错误堆栈都相同。
+  - **接入后才发现的问题**：引擎加载模块时会临时替换 `Math.random`，编译后的函数因此全部退回解释执行，游戏毫无提速，而测试照样通过。已修复；`describe` 的 `compiled` 与测试现在都检查这一点。
+  - **顺带修复**：`haniya build` 在主线程没有编译过着色器时，退出会崩溃（产物不受影响，但留下崩溃记录并多等约 10 秒），`StylizedBay` 首次构建 17.6 → 2.7–4.2 秒；全部路径按 UTF-8 读写，中文与系统代码页之外的文件名可用（`0423707`）。
+  - **测试**：`build-vk` 中脚本、构建、发行、预览、`StylizedBay` 等 32 项通过；拆分头文件后重跑 `Compiled`、`V2PreviewEdit`、`Dependencies` 通过。WSL（Debian 12、GCC 12）上脚本、构建与发行 9 项通过。
+  - **未解决**：`ctx.get` 与 `ctx.set` 几乎没有变快，登记到 [D-009](Decisions/D-009-CapabilityFirst.md)，归 `M3-O`。CI 上 Ubuntu 的 `V2PreviewEdit` 在结束预览窗口时卡住，推测是新版 C 库退出时等待标准输入的锁，已改为直接读取；本机不复现，以下一次 CI 为准。
+  - **未测**：Linux 上编译后的速度、ARM、clang。
+
 - **`M3-L` 预览窗口直接编辑（2026-12-23，[Editing.md](Contracts/Editing.md)）**。`haniya preview` 按 `F6` 编辑，`Apps/SceneEditing`、`Apps/Gizmo`、`Apps/PreviewControl`。
   - **真实窗口、真实鼠标**（Windows 11，RTX 4070 SUPER，`StylizedBay` 副本）：拖动生成的房子、导入的木桶与正在漂浮的船，复制并拖开一栋房子，删一棵树，拖动中切到别的窗口，保存、改代码重载、重开，改动都在；有未保存的改动时第一次关闭窗口被拦下。
   - **自动测试**：人在窗口中的操作与同样的命令得到逐字节相同的文件；一万个重复物体中只有选中的那个变化；发行版画面与工程逐字节相同，`player` 中没有编辑代码。

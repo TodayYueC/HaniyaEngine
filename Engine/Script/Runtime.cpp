@@ -1,4 +1,5 @@
 #include "Internal.hpp"
+#include "Native/Describe.h"
 #include <algorithm>
 #include <cstring>
 #include <haniya/script/Build.hpp>
@@ -110,6 +111,7 @@ JSModuleDef* moduleLoader(JSContext* ctx, const char* name, void* opaque) {
                            JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
     inst.currentModule = prev;
     if (JS_IsException(func)) return nullptr;
+    attachCompiled(inst, func, it->first);
     auto* mod = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(func));
     JS_FreeValue(ctx, func);
     return mod;
@@ -175,6 +177,25 @@ void Instance::appendLog(std::string_view line, std::size_t cap) {
     if (log.size() >= cap) return;
     const std::size_t take = std::min(line.size(), cap - log.size());
     log.append(line.data(), take);
+}
+
+void attachCompiled(Instance& inst, JSValueConst made, const std::string& name) {
+    const auto& compiled = inst.host->services.compiled;
+    if (!compiled) return;
+    if (const int functions = hnBind(inst.ctx, made, name.c_str(), static_cast<const HnImage*>(compiled.get())); functions >= 0) {
+        inst.compiled += std::size_t(functions);
+        return;
+    }
+    inst.appendLog(name + " is not the module that the release was compiled from; it runs interpreted\n", inst.host->budget.log);
+}
+
+Host::Compiled Host::compiled() const {
+    Compiled out;
+    if (const auto* inst = impl_->active.get()) {
+        out.functions = inst->compiled;
+        hnCounts(inst->rt, &out.returns, &out.stopped);
+    }
+    return out;
 }
 
 Status initRuntime(Instance& inst, const Budget& budget) {
@@ -357,6 +378,7 @@ Status evalModule(Instance& inst, const std::string& entry) {
     JSValue func = JS_Eval(inst.ctx, it->second.data(), it->second.size(), entry.c_str(),
                            JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
     if (JS_IsException(func)) return formatException(inst.ctx, inst, entry);
+    attachCompiled(inst, func, entry);
     if (JS_ResolveModule(inst.ctx, func) < 0) {
         JS_FreeValue(inst.ctx, func);
         return formatException(inst.ctx, inst, entry);

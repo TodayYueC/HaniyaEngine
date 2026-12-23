@@ -39,7 +39,7 @@
 
 **关键原则**：JS 运行时被严格隔离在新的 `Engine/Script/`（取代旧 Lua `GameAPI`）内部，**任何 JS 引擎头文件不得泄漏到公开头**。若未来需要替换 JS 运行时，TypeScript 业务代码与 `@haniya/engine` `.d.ts` 保持零改动。
 
-**发行时编译成机器码（`M3-M`，[D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 3 节）**：2026-12-23 实测，同一段玩法代码在 QuickJS-ng 中比 V8 慢约 20 倍，密集数值循环慢约 85 倍。因此开发与发行使用两种执行方式：开发时直接解释执行，保存即重载；发行构建把同一份 TypeScript 编译成机器码。候选方案先试验再定，结果必须与开发时一致。带 JIT 的运行时只作为可选备选。
+**发行时编译成机器码（`M3-M`，[D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 3 节）**：2026-12-23 实测，同一段玩法代码在 QuickJS-ng 中比 V8 慢约 20 倍，密集数值循环慢约 85 倍。因此开发与发行使用两种执行方式：开发时直接解释执行，保存即重载；发行构建把同一份 TypeScript 编译成机器码。做法是把 QuickJS 的字节码翻译成 C，由打包机器的 C 编译器编译，约为 V8 耗时的 2–2.4 倍，结果与开发时一致，见 [D-011](Decisions/D-011-CompiledScripts.md)。
 
 ### 1.3 TypeScript 转译、`.d.ts` 与跨边界数据设计
 
@@ -294,7 +294,7 @@ AI 在 Three.js 里做出高颜值细节的核心利器之一是 `CanvasTexture`
 
 | 风险 | 严重度 | 缓解策略 |
 | --- | :---: | --- |
-| QuickJS 解释执行太慢，AI 写的复杂玩法跑不动（已实测确认） | 高 | `M3-M` 在发行构建时把 TypeScript 编译成机器码；达不到目标时评估可选的带 JIT 的运行时；JS 运行时完全隐藏，切换不影响游戏代码；TypedArray 列视图、C++ 扩展与 Compute 继续可用 |
+| QuickJS 解释执行太慢，AI 写的复杂玩法跑不动（已实测确认） | 高 | 已由 `M3-M` 解决：发行构建把 TypeScript 编译成机器码（[D-011](Decisions/D-011-CompiledScripts.md)）；JS 运行时完全隐藏，切换不影响游戏代码；TypedArray 列视图、C++ 扩展与 Compute 继续可用 |
 | 风格化 Slang 钩子组合导致 Shader 变体爆炸 | 高 | 限制钩子入口为正交固定集合；只编译项目实际引用的材质组合；开发期按需编译并缓存，发行期静态遍历入口闭包预编译；复用 Bindless 减少管线状态切换 |
 | `vertex` 钩子位移导致阴影/拾取漂移或误剔除 | 中 | 阴影与 ID 通道自动复用同一 `vertex` 钩子；强制或默认提供保守 `displacementBounds` 扩张 AABB |
 | Shader-to-Texture 自动识别静态片元过于复杂 | 中 | M3-C 采用**显式声明 + 简单静态依赖审计**（不造复杂的通用编译器静态分析器）：标注可烘焙的静态 `surface` 若引用 `uTime`/`viewDir` 直接报错提示拆分 |

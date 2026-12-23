@@ -26,7 +26,11 @@ int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
         JS_SetPropertyStr(ctx, args[0], op, operatorFunction(ctx, op));
     bool ok = true;
     for (const auto& file : librarySources) {
-        JSValue fn = JS_Eval(ctx, reinterpret_cast<const char*>(file.code), file.size, file.name, JS_EVAL_TYPE_GLOBAL);
+        JSValue fn = JS_Eval(ctx, reinterpret_cast<const char*>(file.code), file.size, file.name, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (!JS_IsException(fn)) {
+            attachCompiled(inst, fn, file.name);
+            fn = JS_EvalFunction(ctx, fn);
+        }
         JSValue result = JS_IsException(fn) ? JS_EXCEPTION : JS_Call(ctx, fn, JS_UNDEFINED, 2, args);
         ok = !JS_IsException(result);
         JS_FreeValue(ctx, result);

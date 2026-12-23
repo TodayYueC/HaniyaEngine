@@ -281,6 +281,18 @@ Status Session::loadBuilt(script::Services& services) const {
     if (auto* err = std::get_if<Error>(&packed)) return *err;
     services.packed = std::make_shared<const std::vector<content::Packed>>(std::get<0>(std::move(packed)));
     for (const auto& m : built.modules) services.stripped.push_back({m.path, m.original, m.text});
+    if (built.scripts && built.scripts->platform != platformName()) {
+        if (callbacks_.warn) callbacks_.warn("the scripts of this release are compiled for " + built.scripts->platform + "; here they run interpreted, which is slower");
+    } else if (built.scripts) {
+        const auto& s = *built.scripts;
+        auto code = callbacks_.readFile(s.file);
+        if (auto* err = std::get_if<Error>(&code)) return Error{err->code, s.file, err->message};
+        if (base::sha256(std::span<const std::uint8_t>(std::get<std::vector<std::uint8_t>>(code))) != s.sha256)
+            return Error{ErrorCode::Corrupt, s.file, "differs from what the build wrote; build the project again"};
+        auto image = extensions::exportOf(manifest_.root, s.file, "haniyaScripts");
+        if (auto* err = std::get_if<Error>(&image)) return *err;
+        services.compiled = std::get<std::shared_ptr<const void>>(std::move(image));
+    }
     return {};
 }
 

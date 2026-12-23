@@ -38,6 +38,7 @@
 - [D-008](Decisions/D-008-AssetFormats.md) · 主流图片、模型、音频、视频与字体格式，`M6` 代表项目开工前必须完成（**现行，修订 D-006 的格式安排**）
 - [D-009](Decisions/D-009-CapabilityFirst.md) · 能力优先：放开无依据的上限，登记能力缺口与排期（**现行，补充 D-006**）
 - [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) · 代码产出真实的模型与地图，脚本随包编译成机器码，引擎与 AI 的分工，小任务只测功能（**现行，补充 D-006 与 D-009，修订 D-007 的发行方式**）
+- [D-011](Decisions/D-011-CompiledScripts.md) · 发行构建把脚本编译成机器码：做法、实测与边界
 
 ### 实现契约（`Docs/Contracts/`）
 

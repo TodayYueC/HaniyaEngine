@@ -205,6 +205,7 @@ else()
 endif()
 
 include(cmake/Script.cmake)
+include(cmake/ScriptNative.cmake)
 include(cmake/Extensions.cmake)
 include(cmake/Runtime.cmake)
 include(cmake/Cook.cmake)

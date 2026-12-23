@@ -29,6 +29,9 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   and Saúl Ibarra Corretgé. Only the four core C files (`dtoa.c`, `libregexp.c`,
   `libunicode.c`, `quickjs.c`; no `quickjs-libc.c`) are built, pinned by SHA-256
   in `cmake/Script.cmake` and linked statically into `haniya_script`.
+  `cmake/QuickJs.cmake` changes the copy of `quickjs.c` in the build tree: faster
+  lookups in `Map`, and entry points for compiled scripts. The C code that
+  `haniya build --out` writes includes its `quickjs.h`.
   Installations include `licenses/quickjs-ng.txt`.
 * [raylib 5.5](https://github.com/raysan5/raylib/tree/5.5):
   zlib/libpng, Ramon Santamaria and contributors. Desktop windowing, input,

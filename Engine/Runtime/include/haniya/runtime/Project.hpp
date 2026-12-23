@@ -60,7 +60,11 @@ struct BuiltContent {
     std::string sha256;
     struct Module { std::string path, original, text; };  // Digests; an empty text means the module is gone.
     std::vector<Module> modules;
+    // The scripts as machine code for one platform; elsewhere, and without it, they run interpreted.
+    struct Scripts { std::string file, sha256, platform; };
+    std::optional<Scripts> scripts{};
 };
+std::string platformName();  // "windows-x64", "linux-arm64"...
 
 // One manifest for authoring tools and the game. The game starts with the modules of `entry`, with a
 // scene, or with both.

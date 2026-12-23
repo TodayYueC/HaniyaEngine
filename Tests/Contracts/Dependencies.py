@@ -60,8 +60,8 @@ modules = {
                           [operations/"include", runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include",
                            root/"Engine/Schema/include", root/"Authoring/include"]),
     # M3-A: the build graph. A development tool above the runtime; nothing links it but tools and tests.
-    "haniya_cook": ("Cook", cook, cook/"include", {"haniya_runtime", "nlohmann_json::nlohmann_json", "Threads::Threads"},
-                    [cook/"include", runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
+    "haniya_cook": ("Cook", cook, cook/"include", {"haniya_runtime", "haniya_script_native", "nlohmann_json::nlohmann_json", "Threads::Threads"},
+                    [cook/"include", script/"Native", runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
 }
 # Fetched third-party sources and include directories a module may compile in, by label.
 fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include"), "Content": ("${earcut_SOURCE_DIR}/include",)}
@@ -121,7 +121,7 @@ def owner(file):
 def check_headers(file, text):
     label, directory, public, _, readable = owner(file)
     for name in re.findall(r'^\s*#\s*include\s*[<"]([^">]+)', text, re.M):
-        if re.fullmatch('[a-z0-9_]+',name) or name in ("stddef.h", "stdint.h", "stdbool.h"):
+        if re.fullmatch('[a-z0-9_]+',name) or name in ("math.h", "stddef.h", "stdint.h", "stdbool.h"):
             continue  # Standard library headers
         if name in external.get(label, ()) and not file.is_relative_to(public):
             continue
@@ -131,6 +131,8 @@ def check_headers(file, text):
             continue  # Generated SPIR-V words; no compiler interface or source text.
         if file.name == "Library.cpp" and label == "Script" and name == "ScriptLibrary.inc":
             continue  # Engine/Script/Lib as byte arrays.
+        if label == "Script" and file.parent.name == "Native" and name in ("Opcodes.inc", "NativeHeaders.inc", "ScriptLibrary.inc"):
+            continue  # The instructions of the script runtime, and headers and engine scripts as byte arrays.
         if label == "Cook" and file.parent == cook and name in ("CookScripts.inc", "EngineDigest.inc"):
             continue  # The same.
         candidates = [(d/name).resolve() for d in [file.parent, *readable]]

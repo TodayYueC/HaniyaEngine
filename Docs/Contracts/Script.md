@@ -6,7 +6,8 @@
 
 - 目标：`haniya_script`（`cmake/Script.cmake`），公开头位于 `Engine/Script/include/haniya/script/{Types.hpp,Input.hpp,Events.hpp,PipelineTypes.hpp,Host.hpp}`。
 - 公开依赖：`haniya_world`、`haniya_render`、`haniya_content`。
-- 私有依赖：`haniya_quickjs`（`QuickJS-ng v0.18.0`，仅 4 核心 C 文件，无 `quickjs-libc.c`）、`nlohmann_json`。
+- 私有依赖：`haniya_quickjs`（`QuickJS-ng v0.18.0`，仅 4 核心 C 文件，无 `quickjs-libc.c`；`cmake/QuickJs.cmake` 在构建目录中修改其中的 `quickjs.c`）、`nlohmann_json`。
+- `haniya_script_native`（`Engine/Script/Native/`，`cmake/ScriptNative.cmake`）把脚本翻译成 C，只由 `haniya_cook` 使用，`player` 不链接。`Services::compiled` 把编译好的库交给宿主，`Host::compiled()` 与 `describe` 的 `compiled` 给出使用情况。设计见 [D-011](../Decisions/D-011-CompiledScripts.md)，用法见 [Cook.md](Cook.md)。
 - **零泄漏守卫**：`Tests/Contracts/Dependencies.py` 强制禁止公开头包含 `quickjs.h`、`nlohmann/json.hpp`、`lua.h` 或链接 `raylib`、`haniya_lua`、`haniya_gpu`。
 
 ## 2. `@haniya/engine` 单一来源契约

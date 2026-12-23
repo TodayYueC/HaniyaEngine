@@ -295,11 +295,12 @@ std::string buildHostDts(const Host::Impl& impl) {
     return buildModuleDts(impl.registry, impl.services, impl.active.get());
 }
 
-std::string buildDescribeJson(const Host::Impl& impl) {
+std::string buildDescribeJson(const Host::Impl& impl, const Host::Compiled& compiled) {
     using Json = nlohmann::json;
     Json doc;
     doc["runtime"] = "quickjs-ng";
     doc["entry"] = impl.active ? impl.active->entry : "";
+    doc["compiled"] = {{"functions", compiled.functions}, {"returns", compiled.returns}, {"stopped", compiled.stopped}};
     doc["reloads"] = impl.reloads;
     doc["budget"] = {
         {"memory", impl.budget.memory},

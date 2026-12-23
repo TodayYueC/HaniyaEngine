@@ -61,4 +61,7 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// What a shared library of the project exports under a name, for as long as it is held.
+[[nodiscard]] Result<std::shared_ptr<const void>> exportOf(const std::filesystem::path& projectRoot, std::string_view relPath, const char* name);
+
 }  // namespace haniya::extensions

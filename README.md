@@ -67,7 +67,7 @@ An agent that leads development needs real creative range, and its output has to
 - **Code is the modelling tool.** Models and maps that an agent builds in code are meant to become real models and real maps when the project is built. They can be selected, dragged and exported like an imported `.glb`, keep manual edits when the code runs again, and load directly for players. Models already work this way. Whole maps are the current focus (M3).
 - **Optimize at build time.** Static geometry, textures, sky lighting and shaders are produced during the build, so players do not pay for the generation step. Geometry and textures generated on the CPU are done. The rest follows in M3.
 - **The engine only fills the gaps.** It provides what an agent cannot write or cannot make fast enough, such as rendering, physics, network transport and background threads. Save systems, multiplayer logic, UI and gameplay are written by the agent.
-- **Run natively.** C++20 and Vulkan 1.3 handle whatever must stay live: cameras, lighting, animation and gameplay. TypeScript runs directly during development and is planned to be compiled to machine code for release (M3).
+- **Run natively.** C++20 and Vulkan 1.3 handle whatever must stay live: cameras, lighting, animation and gameplay. TypeScript runs directly during development and is compiled to machine code for release.
 
 ```text
 ┌───────────────────────────────────────────────────────────────┐
@@ -98,7 +98,8 @@ Agents and people normally work in layer 4. The core stays small, and larger sys
 | Live preview window with reload on save, stylized 3D sample | Working (M2) |
 | Incremental builds, stripping static generators, scene files | Working (M3) |
 | Maps built in code become real maps, direct editing in the preview window | Working (M3) |
-| Scripts compiled to machine code, third-party code packages, file and network access | Planned (M3) |
+| Scripts compiled to machine code in release builds | Available (the packaging computer needs a C compiler) |
+| Third-party code packages, file and network access | Planned (M3) |
 | Shader precompilation, baked lighting and materials, prebuilt development kit | Planned (M3) |
 | Physics, skeletal animation, navigation and 2D packages, complete small games led by AI | Planned (M4, first half) |
 | More asset formats: further image types, FBX and DAE models, streamed music, video | Planned (M3 to M4, [format list](Docs/Decisions/D-008-AssetFormats.md)) |

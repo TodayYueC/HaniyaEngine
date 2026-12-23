@@ -175,6 +175,8 @@ Json V2Host::profile(const Json& op) {
             }
         findings.push_back(line);
     }
+    if (const auto compiled = session->host().compiled(); compiled.stopped)
+        findings.push_back("a script replaced something built in, such as Math.sin: " + std::to_string(compiled.stopped) + " compiled functions run interpreted since");
     verdict("GPU", gpuMs);
     if (const auto passes = table.of("pass"); !passes.empty())
         findings.push_back("slowest on the GPU: pass " + passes.front()->name + ", " + shown(passes.front()->average()) + " of " + shown(gpuMs));

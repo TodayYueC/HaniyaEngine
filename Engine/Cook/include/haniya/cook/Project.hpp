@@ -35,6 +35,9 @@ struct BuildOptions {
     const std::atomic<bool>* cancel = nullptr;
     // Writes the game as it ships into this folder: results of static content, no code that made them.
     std::filesystem::path out{};
+    // Machine code of the scripts for this computer's platform, which takes a C compiler. Without code they run
+    // interpreted: the same results, several times slower.
+    enum class Scripts { CompiledIfPossible, Compiled, Interpreted } scripts = Scripts::CompiledIfPossible;
     std::filesystem::path map{};              // For developers, from the release back to its sources. Beside `out` unless given.
 };
 
@@ -48,6 +51,10 @@ struct Released {
     std::size_t files{}, packed{};            // Static assets with their results.
     std::uint64_t bytes{}, contentBytes{};
     std::vector<std::string> removedModules{}, notes{};
+    std::string compiler{};                   // Of the machine code of its scripts; empty when they run interpreted.
+    std::size_t compiledFunctions{};
+    std::vector<std::string> interpreted{};   // Functions that cannot be compiled, and why.
+    std::uint64_t scriptBytes{};
     script::Host::ContentWork work{};         // What loading it cost: no static generators.
     std::vector<runtime::EditState> edits{};  // Changes by hand, and what the code has there.
     std::vector<Standing> standing{};

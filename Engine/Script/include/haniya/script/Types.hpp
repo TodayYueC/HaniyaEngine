@@ -270,6 +270,9 @@ struct Services {
     std::shared_ptr<const std::vector<content::Packed>> packed;
     struct Stripped { std::string path, original, text; };  // Digests as in Host::bindings.
     std::vector<Stripped> stripped;
+    // Machine code of its scripts: what the library that the build made exports, for as long as this is held. What it
+    // does not hold runs interpreted, with the same results.
+    std::shared_ptr<const void> compiled;
     // An object of a scene file by name or id, or a member of its model.
     std::function<std::optional<EntityHandle>(std::string_view object, std::string_view member)> sceneObject;
     std::vector<AssetFormat> assetFormats;  // What asset.* can read, for describe().

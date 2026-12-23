@@ -4,7 +4,6 @@
 #include <haniya/base/Sha256.hpp>
 #include <haniya/cook/Store.hpp>
 #include <algorithm>
-#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <random>
@@ -14,20 +13,6 @@ namespace haniya::cook {
 namespace fs = std::filesystem;
 namespace {
 constexpr const char* layout = "v1";
-
-std::string environment(const char* name) {
-#if defined(_MSC_VER)
-    char* value = nullptr;
-    std::size_t size = 0;
-    std::string out;
-    if (_dupenv_s(&value, &size, name) == 0 && value) out = value;
-    std::free(value);
-    return out;
-#else
-    const char* value = std::getenv(name);
-    return value ? value : "";
-#endif
-}
 
 const char* folderOf(Kind kind) { return kind == Kind::Product ? "products" : kind == Kind::Result ? "results" : "inputs"; }
 
@@ -77,12 +62,12 @@ std::span<const std::uint8_t> span(std::string_view text) { return {reinterpret_
 }  // namespace
 
 fs::path defaultCacheFolder() {
-    if (const auto own = environment("HANIYA_CACHE"); !own.empty()) return own;
+    if (const auto own = environment("HANIYA_CACHE"); !own.empty()) return base::pathOf(own);
 #if defined(_WIN32)
-    if (const auto data = environment("LOCALAPPDATA"); !data.empty()) return fs::path(data) / "HaniyaEngine" / "Cache";
+    if (const auto data = environment("LOCALAPPDATA"); !data.empty()) return base::pathOf(data) / "HaniyaEngine" / "Cache";
 #else
-    if (const auto data = environment("XDG_CACHE_HOME"); !data.empty()) return fs::path(data) / "haniya";
-    if (const auto home = environment("HOME"); !home.empty()) return fs::path(home) / ".cache" / "haniya";
+    if (const auto data = environment("XDG_CACHE_HOME"); !data.empty()) return base::pathOf(data) / "haniya";
+    if (const auto home = environment("HOME"); !home.empty()) return base::pathOf(home) / ".cache" / "haniya";
 #endif
     return fs::temp_directory_path() / "haniya-cache";
 }
