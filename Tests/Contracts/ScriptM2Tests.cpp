@@ -317,7 +317,7 @@ defineSystem({
     auto host = ok(Host::load(sim, {{"main.js", code}}, "main.js", {}, svc));
     check(!sim.start(), "start");
     ok(sim.step());
-    check(compiled.size() == 1 && compiled[0].name == "toon" && compiled[0].mode == 1 && compiled[0].hooks == 5u,
+    check(compiled.size() == 1 && compiled[0].name == "toon" && compiled[0].mode == render::ShaderMode::Hooks && compiled[0].hooks == (render::ShaderHook::Vertex | render::ShaderHook::Light),
           "compileShader forwarded");
     check(compiled[0].uniforms.size() == 5 && compiled[0].textures.size() == 1 &&
               compiled[0].buffers.size() == 1 && compiled[0].attributes.size() == 1,

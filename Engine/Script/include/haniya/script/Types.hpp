@@ -186,31 +186,8 @@ struct NativeBatch {
     std::function<Result<ColumnView>(std::string_view component, std::string_view field)> column;
 };
 
-struct ShaderUniformDesc {
-    std::string name;
-    render::UniformType type = render::UniformType::Float;
-    bool operator==(const ShaderUniformDesc&) const = default;
-};
-
-struct ShaderCompileRequest {
-    std::string name;
-    std::string code;
-    std::vector<std::string> params;
-    std::uint8_t mode = 0;    // 0 Legacy, 1 Hooks, 2 Raw, 3 Compute, 4 Pass
-    std::uint32_t hooks = 0;  // bitmask: 1 vertex, 2 surface, 4 light, 8 sky, 16 fog
-    std::vector<ShaderUniformDesc> uniforms;
-    std::vector<std::string> textures;
-    std::vector<std::string> buffers;
-    std::vector<std::string> attributes;
-    std::vector<std::string> storageTextures;
-};
-// The names TypeScript uses. Parsing returns false for an unknown name.
-bool parseUniformType(std::string_view name, render::UniformType& out) noexcept;
-std::string_view uniformTypeName(render::UniformType type) noexcept;
-bool parseShaderMode(std::string_view name, std::uint8_t& out) noexcept;
-std::string_view shaderModeName(std::uint8_t mode) noexcept;
-bool parseShaderHook(std::string_view name, std::uint32_t& bits) noexcept;
-std::vector<std::string_view> shaderHookNames(std::uint32_t bits);
+using ShaderCompileRequest = render::ShaderSource;
+std::vector<std::string_view> shaderHookNames(render::ShaderHook hooks);
 
 // A shader drawn once into a texture that then holds ordinary pixels, like any other asset.
 struct TextureJob {

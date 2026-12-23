@@ -23,6 +23,7 @@ struct DeviceLimits {
     std::uint32_t textureSize = 16384, cubeSize = 16384, textureLayers = 2048;
     std::uint64_t memory = 0;  // Device-local bytes, 0 when unknown.
     std::uint32_t sampleCounts = 1 | 4;  // Bit n set: n samples per pixel.
+    std::uint32_t volumeSize = 2048;
 };
 
 // Whether the device can do what the settings ask for; ctx.setRenderSettings checks this too.

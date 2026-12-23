@@ -23,12 +23,12 @@ void Device::Impl::writeStorageImage(std::uint32_t slot, VkImageView view) {
     vk.vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
 }
 
-VkImageView Device::Impl::createStorageView(VkImage image, Format format, std::uint32_t mip, std::uint32_t layer) {
+VkImageView Device::Impl::createStorageView(VkImage image, Format format, TextureDimension dimension, std::uint32_t mip, std::uint32_t layer) {
     VkImageViewUsageCreateInfo usage{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
     usage.usage = VK_IMAGE_USAGE_STORAGE_BIT;
     VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, &usage};
     info.image = image;
-    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    info.viewType = dimension == TextureDimension::Tex3D ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
     info.format = toVk(format);
     info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, layer, 1};
     VkImageView view = VK_NULL_HANDLE;
@@ -64,6 +64,8 @@ Result<std::uint32_t> Device::storageBindless(TextureHandle h, std::uint32_t mip
             return Error{ErrorCode::OutOfRange, "texture",
                          "mip " + std::to_string(mip) + " exceeds texture '" + t->label + "' (" +
                              std::to_string(t->mips) + " mips)"};
+        if (layer && t->dimension == TextureDimension::Tex3D)
+            return Error{ErrorCode::OutOfRange, "texture", "3D texture '" + t->label + "' is bound whole; choose the slice in the shader"};
         if (layer >= t->layers)
             return Error{ErrorCode::OutOfRange, "texture",
                          "layer " + std::to_string(layer) + " exceeds texture '" + t->label + "' (" +
@@ -88,7 +90,7 @@ Result<std::uint32_t> Device::storageBindless(TextureHandle h, std::uint32_t mip
     if (slot == NoSlot)
         return Error{ErrorCode::OutOfRange, "texture",
                      "the bindless table is full (" + std::to_string(d.bindlessLimits.storageImages) + " storage images)"};
-    VkImageView view = d.createStorageView(t->image, t->format, mip, layer);
+    VkImageView view = d.createStorageView(t->image, t->format, t->dimension, mip, layer);
     if (!view) {
         d.freeSlot(StorageImageBinding, slot);
         return Error{ErrorCode::GpuFailure, "texture." + t->label, "vkCreateImageView (storage) failed"};

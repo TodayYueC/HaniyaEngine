@@ -279,7 +279,8 @@ typedef struct HaniyaGpuOperatorDesc {
     const char* mode;           /* "compute", "pass", "hooks" or "raw" */
     const HaniyaGpuUniformDesc* uniforms;
     uint32_t uniform_count;
-    /* Names, each list ending with NULL; a NULL list is empty. */
+    /* Names, each list ending with NULL; a NULL list is empty. A texture that is not an ordinary 2D one says
+       what it is after a colon, with the names of TextureKind in TS: "sky:cube", "noise:3d", "ids:uint2d". */
     const char* const* textures;
     const char* const* buffers;
     const char* const* storage_textures;

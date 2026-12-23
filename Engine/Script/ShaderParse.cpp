@@ -1,19 +1,10 @@
-#include "Internal.hpp"
+#include "Fields.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
 namespace haniya::script {
 namespace {
-
-constexpr std::pair<std::string_view, render::UniformType> uniformTypes[]{
-    {"float", render::UniformType::Float}, {"vec2", render::UniformType::Vec2}, {"vec3", render::UniformType::Vec3},
-    {"vec4", render::UniformType::Vec4}, {"int", render::UniformType::Int}, {"ivec2", render::UniformType::IVec2},
-    {"ivec4", render::UniformType::IVec4}, {"uint", render::UniformType::Uint}, {"uvec2", render::UniformType::UVec2},
-    {"uvec4", render::UniformType::UVec4}, {"bool", render::UniformType::Bool}, {"mat3", render::UniformType::Mat3},
-    {"mat4", render::UniformType::Mat4}};
-constexpr std::string_view shaderModes[]{"legacy", "hooks", "raw", "compute", "pass"};  // ShaderCompileRequest::mode
-constexpr std::string_view shaderHooks[]{"vertex", "surface", "light", "sky", "fog", "ambient"};   // Bits of ShaderCompileRequest::hooks
 
 bool readInt32(JSContext* ctx, JSValueConst v, std::int32_t& out) {
     double d = 0;
@@ -182,45 +173,41 @@ Result<render::UniformValue> parseUniformInput(JSContext* ctx, JSValueConst v, s
         return Error{ErrorCode::InvalidValue, std::string(path), "shorthand array uniform must have 2, 3, or 4 elements"};
     }
     if (JS_IsObject(v)) {
-        std::string typeStr;
-        bool hasType = false;
-        if (auto e = jsOptString(ctx, v, "type", typeStr, path, &hasType)) return *e;
-        render::UniformType ut{};
-        if (!hasType || !parseUniformType(typeStr, ut))
-            return Error{ErrorCode::InvalidValue, std::string(path), "unknown uniform type '" + typeStr + "'"};
+        std::optional<render::UniformType> type;
+        if (auto e = jsOptName(ctx, v, "type", type, std::string(path))) return *e;
+        if (!type) return Error{ErrorCode::InvalidValue, std::string(path), "give the type, " + render::expected<render::UniformType>()};
         JSValue val = JS_GetPropertyStr(ctx, v, "value");
-        auto parsed = parseTypedUniform(ctx, ut, val, path);
+        auto parsed = parseTypedUniform(ctx, *type, val, path);
         JS_FreeValue(ctx, val);
         return parsed;
     }
     return Error{ErrorCode::InvalidValue, std::string(path), "expected uniform value"};
 }
 
-bool parseUniformType(std::string_view name, render::UniformType& out) noexcept {
-    for (const auto& [known, type] : uniformTypes)
-        if (known == name) { out = type; return true; }
-    return false;
+// ["ramp"], or { sky: "cube" } where a texture is not an ordinary one.
+static Status parseShaderTextures(JSContext* ctx, JSValueConst obj, const char* key, std::vector<render::ShaderTexture>& out, const std::string& path) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    Status error;
+    if (JS_IsArray(v)) {
+        std::vector<std::string> names;
+        error = parseStringArray(ctx, obj, key, names, path);
+        for (auto& name : names) out.emplace_back(std::move(name));
+    } else if (!JS_IsUndefined(v)) {
+        error = forEachJsOwnProp(ctx, v, path, [&](const std::string& name, JSValueConst kind) -> Status {
+            const auto known = JS_IsString(kind) ? render::named<render::TextureKind>(jsReadString(ctx, kind)) : std::nullopt;
+            if (!known) return Error{ErrorCode::InvalidValue, path + "." + name, render::expected<render::TextureKind>()};
+            out.emplace_back(name, *known);
+            return {};
+        });
+    }
+    JS_FreeValue(ctx, v);
+    return error;
 }
-std::string_view uniformTypeName(render::UniformType type) noexcept {
-    for (const auto& [name, known] : uniformTypes)
-        if (known == type) return name;
-    return {};
-}
-bool parseShaderMode(std::string_view name, std::uint8_t& out) noexcept {
-    for (std::size_t i = 0; i < std::size(shaderModes); ++i)
-        if (shaderModes[i] == name) { out = std::uint8_t(i); return true; }
-    return false;
-}
-std::string_view shaderModeName(std::uint8_t mode) noexcept { return shaderModes[mode]; }
-bool parseShaderHook(std::string_view name, std::uint32_t& bits) noexcept {
-    for (std::size_t i = 0; i < std::size(shaderHooks); ++i)
-        if (shaderHooks[i] == name) { bits |= 1u << i; return true; }
-    return false;
-}
-std::vector<std::string_view> shaderHookNames(std::uint32_t bits) {
+
+std::vector<std::string_view> shaderHookNames(render::ShaderHook hooks) {
     std::vector<std::string_view> out;
-    for (std::size_t i = 0; i < std::size(shaderHooks); ++i)
-        if (bits & 1u << i) out.push_back(shaderHooks[i]);
+    for (const auto& [name, hook] : render::names<render::ShaderHook>())
+        if (render::hasHook(hooks, hook)) out.push_back(name);
     return out;
 }
 
@@ -243,39 +230,30 @@ JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
     if (!hasCode)
         return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.code", "expected string"});
     if (auto e = parseStringArray(ctx, argv[0], "params", req.params, "shader.params")) return throwError(ctx, *e);
-    std::string modeStr;
-    bool hasMode = false;
-    if (auto e = jsOptString(ctx, argv[0], "mode", modeStr, "shader.mode", &hasMode)) return throwError(ctx, *e);
-    if (hasMode && !parseShaderMode(modeStr, req.mode))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.mode", "expected 'legacy', 'hooks', 'raw', 'compute', or 'pass'"});
-    std::vector<std::string> hookNames;
-    if (auto e = parseStringArray(ctx, argv[0], "hooks", hookNames, "shader.hooks")) return throwError(ctx, *e);
-    for (const auto& h : hookNames) {
-        if (!parseShaderHook(h, req.hooks))
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.hooks", "unknown hook '" + h + "'"});
-    }
-    if (!hasMode && req.hooks != 0) req.mode = 1;
+    std::optional<render::ShaderMode> mode;
+    if (auto e = jsOptName(ctx, argv[0], "mode", mode, "shader.mode")) return throwError(ctx, *e);
+    if (auto e = jsOptFlags(ctx, argv[0], "hooks", req.hooks, "shader.hooks")) return throwError(ctx, *e);
+    req.mode = mode.value_or(req.hooks == render::ShaderHook::None ? render::ShaderMode::Legacy : render::ShaderMode::Hooks);
     {
         JSValue uo = JS_GetPropertyStr(ctx, argv[0], "uniforms");
         if (!JS_IsUndefined(uo)) {
             auto e = forEachJsOwnProp(ctx, uo, "shader.uniforms", [&](const std::string& k, JSValueConst v) -> Status {
                 if (!JS_IsString(v))
                     return Error{ErrorCode::InvalidValue, "shader.uniforms." + k, "expected uniform type name"};
-                render::UniformType ut{};
                 const std::string ts = jsReadString(ctx, v);
-                if (!parseUniformType(ts, ut))
-                    return Error{ErrorCode::InvalidValue, "shader.uniforms." + k, "unknown uniform type '" + ts + "'"};
-                req.uniforms.push_back({k, ut});
+                const auto type = render::named<render::UniformType>(ts);
+                if (!type) return Error{ErrorCode::InvalidValue, "shader.uniforms." + k, "unknown uniform type '" + ts + "', " + render::expected<render::UniformType>()};
+                req.uniforms.push_back({k, *type});
                 return {};
             });
             JS_FreeValue(ctx, uo);
             if (e) return throwError(ctx, *e);
         } else JS_FreeValue(ctx, uo);
     }
-    if (auto e = parseStringArray(ctx, argv[0], "textures", req.textures, "shader.textures")) return throwError(ctx, *e);
+    if (auto e = parseShaderTextures(ctx, argv[0], "textures", req.textures, "shader.textures")) return throwError(ctx, *e);
     if (auto e = parseStringArray(ctx, argv[0], "buffers", req.buffers, "shader.buffers")) return throwError(ctx, *e);
     if (auto e = parseStringArray(ctx, argv[0], "attributes", req.attributes, "shader.attributes")) return throwError(ctx, *e);
-    if (auto e = parseStringArray(ctx, argv[0], "storageTextures", req.storageTextures, "shader.storageTextures")) return throwError(ctx, *e);
+    if (auto e = parseShaderTextures(ctx, argv[0], "storageTextures", req.storageTextures, "shader.storageTextures")) return throwError(ctx, *e);
     if (auto e = inst->host->services.compileShader(req)) return throwError(ctx, *e);
     return JS_UNDEFINED;
 }

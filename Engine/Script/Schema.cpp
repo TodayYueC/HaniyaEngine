@@ -1,4 +1,5 @@
 #include "Internal.hpp"
+#include <haniya/render/Names.hpp>
 #include <nlohmann/json.hpp>
 #include <cctype>
 #include <sstream>
@@ -161,37 +162,41 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export interface LayoutMeshDesc { name?: string; layout: VertexLayoutDesc; streams: readonly ArrayBufferView[]; vertexCount: number; indices: Uint32Array | Uint16Array | number[]; topology?: MeshTopology; submeshes?: readonly SubmeshDesc[]; }\n";
     out << "  export type MeshDesc = StandardMeshDesc | LayoutMeshDesc;\n";
     out << "  export interface MeshUpdateDesc { vertices?: { offset: number; data: ArrayBufferView; stream?: number }; indices?: { offset: number; data: ArrayBufferView }; }\n";
-    out << "  export type PixelFormat = \"rgba8\" | \"r8\" | \"rg8\" | \"rgba16f\" | \"rgba32f\" | \"r16f\" | \"r32f\" | \"d32f\";\n";
-    out << "  export type TextureDimension = \"2d\" | \"cube\" | \"2dArray\";\n";
-    out << "  export type TextureUsageFlag = \"sampled\" | \"renderTarget\" | \"storage\" | \"transferSrc\" | \"transferDst\";\n";
-    out << "  export type FilterMode = \"linear\" | \"nearest\";\n";
-    out << "  export type WrapMode = \"repeat\" | \"clamp\" | \"mirror\";\n";
+    out << "  export type PixelFormat = " << render::nameUnion<render::PixelFormat>() << ";\n";
+    out << "  export type TextureDimension = " << render::nameUnion<render::TextureDimension>() << ";\n";
+    out << "  export type TextureKind = " << render::nameUnion<render::TextureKind>() << ";\n";
+    out << "  export type TextureUsageFlag = " << render::nameUnion<render::TextureUsage>() << ";\n";
+    out << "  export type FilterMode = " << render::nameUnion<render::Filter>() << ";\n";
+    out << "  export type WrapMode = " << render::nameUnion<render::Wrap>() << ";\n";
     out << "  /** One mode, or [horizontal, vertical]. */\n";
     out << "  export type WrapInput = WrapMode | readonly [WrapMode, WrapMode];\n";
     out << "  /** mipmaps: smaller versions made at upload for surfaces far away; by default for linear rgba8 textures only. */\n";
-    out << "  export interface TextureDesc { name?: string; width: number; height: number; pixels?: ArrayBufferView; format?: PixelFormat; dimension?: TextureDimension; layers?: number; usage?: readonly TextureUsageFlag[]; filter?: FilterMode; wrap?: WrapInput; mipmaps?: boolean; srgb?: boolean; }\n";
-    out << "  export type BufferUsageFlag = \"uniform\" | \"storage\" | \"indirect\" | \"vertex\" | \"index\" | \"transferSrc\" | \"transferDst\";\n";
+    out << "  export interface TextureDesc { name?: string; width: number; height: number; pixels?: ArrayBufferView; format?: PixelFormat; dimension?: TextureDimension; layers?: number; /** Of a \"3d\" texture. */ depth?: number; usage?: readonly TextureUsageFlag[]; filter?: FilterMode; wrap?: WrapInput; mipmaps?: boolean; srgb?: boolean; }\n";
+    out << "  export type BufferUsageFlag = " << render::nameUnion<render::BufferUsage>() << ";\n";
     out << "  export interface BufferDesc { name?: string; size?: number; data?: ArrayBufferView; usage: readonly BufferUsageFlag[]; }\n";
-    out << "  export type BlendMode = \"opaque\" | \"mask\" | \"alpha\" | \"additive\" | \"multiply\" | \"premultiplied\";\n";
-    out << "  export type CullMode = \"back\" | \"front\" | \"none\";\n";
+    out << "  export type BlendMode = " << render::nameUnion<render::BlendMode>() << ";\n";
+    out << "  export type CullMode = " << render::nameUnion<render::CullMode>() << ";\n";
     out << "  export interface PolygonOffsetDesc { factor?: number; units?: number; }\n";
-    out << "  export type UniformTypeName = \"float\" | \"vec2\" | \"vec3\" | \"vec4\" | \"int\" | \"ivec2\" | \"ivec4\" | \"uint\" | \"uvec2\" | \"uvec4\" | \"bool\" | \"mat3\" | \"mat4\";\n";
+    out << "  export type UniformTypeName = " << render::nameUnion<render::UniformType>() << ";\n";
     out << "  export type UniformValueInput = number | boolean | readonly number[]\n";
     out << "    | { type: \"float\" | \"int\" | \"uint\"; value: number }\n";
     out << "    | { type: \"bool\"; value: boolean }\n";
     out << "    | { type: \"vec2\" | \"vec3\" | \"vec4\" | \"ivec2\" | \"ivec4\" | \"uvec2\" | \"uvec4\" | \"mat3\" | \"mat4\"; value: readonly number[] };\n";
     out << "  export type TextureBindingInput = TextureHandle | { texture: TextureHandle; filter?: FilterMode; wrap?: WrapInput; };\n";
-    out << "  export type ShaderModeName = \"legacy\" | \"hooks\" | \"raw\" | \"compute\" | \"pass\";\n";
-    out << "  export type ShaderHookName = \"vertex\" | \"surface\" | \"light\" | \"ambient\" | \"sky\" | \"fog\";\n";
+    out << "  export type ShaderModeName = " << render::nameUnion<render::ShaderMode>() << ";\n";
+    out << "  export type ShaderHookName = " << render::nameUnion<render::ShaderHook>() << ";\n";
     out << R"(  /**
    * Slang code. What it defines depends on the mode:
    * - "hooks" (materials that keep instancing, shadows, IBL and picking): the functions named in `hooks`.
    * - "pass" (full-screen passes and renderTexture): float4 effect(float2 uv).
    * - "compute": [shader("compute")] csMain. "raw": vsMain and fsMain.
-   * Inputs appear as u.<uniform>, sample_<texture>(uv), sampleLevel_<texture>(uv, lod), buffer_<name> and attr_<name>.
+   * Inputs appear as u.<uniform>, sample_<texture>(uv), sampleLevel_<texture>(uv, lod), load_<texture>(int2 texel, mip),
+   * extent_<texture>(), buffer_<name> and attr_<name>.
    */
 )";
-    out << "  export interface ShaderDesc { name: string; code: string; params?: readonly string[]; mode?: ShaderModeName; hooks?: readonly ShaderHookName[]; uniforms?: Record<string, UniformTypeName>; textures?: readonly string[]; buffers?: readonly string[]; attributes?: readonly string[]; storageTextures?: readonly string[]; }\n";
+    out << "  /** [\"ramp\"], or { sky: \"cube\", noise: \"3d\", ids: \"uint2d\" } where a texture is not an ordinary one. Then sample_sky takes a direction, sample_noise a float3, load_ids gives uint4. */\n";
+    out << "  export type ShaderTextures = readonly string[] | Record<string, TextureKind>;\n";
+    out << "  export interface ShaderDesc { name: string; code: string; params?: readonly string[]; mode?: ShaderModeName; hooks?: readonly ShaderHookName[]; uniforms?: Record<string, UniformTypeName>; textures?: ShaderTextures; buffers?: readonly string[]; attributes?: readonly string[]; storageTextures?: ShaderTextures; }\n";
     out << R"(  /** Where a material texture reads: uv = offset + rotation(scale * uv). uv picks the mesh's uvs (0) or uvs1 (1); rotation is in radians. */
   export interface MaterialTextureDesc { texture: TextureHandle; uv?: 0 | 1; offset?: [number, number]; scale?: [number, number]; rotation?: number; }
   export type MaterialTextureInput = TextureHandle | MaterialTextureDesc | null;
@@ -375,12 +380,17 @@ std::string buildDescribeJson(const Host::Impl& impl, const Host::Compiled& comp
         nativeFns.push_back({{"name", fn.name}, {"signature", fn.dtsSig}});
     }
     doc["nativeFunctions"] = std::move(nativeFns);
+    const auto kinds = [](const std::vector<render::ShaderTexture>& list) {
+        Json out = Json::object();
+        for (const auto& t : list) out[t.name] = render::nameOf(t.kind);
+        return out;
+    };
     doc["gpuOperators"] = Json::array();
     for (const auto& s : impl.services.gpuOperators) {
         Json uniforms = Json::object();
-        for (const auto& u : s.uniforms) uniforms[u.name] = uniformTypeName(u.type);
-        doc["gpuOperators"].push_back({{"name", s.name}, {"mode", shaderModeName(s.mode)}, {"uniforms", std::move(uniforms)},
-                                       {"textures", s.textures}, {"buffers", s.buffers}, {"storageTextures", s.storageTextures}});
+        for (const auto& u : s.uniforms) uniforms[u.name] = render::nameOf(u.type);
+        doc["gpuOperators"].push_back({{"name", s.name}, {"mode", render::nameOf(s.mode)}, {"uniforms", std::move(uniforms)},
+                                       {"textures", kinds(s.textures)}, {"buffers", s.buffers}, {"storageTextures", kinds(s.storageTextures)}});
     }
     return doc.dump();
 }

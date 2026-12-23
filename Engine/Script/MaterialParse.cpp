@@ -1,23 +1,6 @@
-#include "Internal.hpp"
+#include "Fields.hpp"
 
 namespace haniya::script {
-
-bool parseBlendMode(std::string_view s, render::BlendMode& out) noexcept {
-    if (s == "opaque") { out = render::BlendMode::Opaque; return true; }
-    if (s == "mask") { out = render::BlendMode::Mask; return true; }
-    if (s == "alpha") { out = render::BlendMode::AlphaBlend; return true; }
-    if (s == "additive") { out = render::BlendMode::Additive; return true; }
-    if (s == "multiply") { out = render::BlendMode::Multiply; return true; }
-    if (s == "premultiplied") { out = render::BlendMode::Premultiplied; return true; }
-    return false;
-}
-
-bool parseCullMode(std::string_view s, render::CullMode& out) noexcept {
-    if (s == "back") { out = render::CullMode::Back; return true; }
-    if (s == "front") { out = render::CullMode::Front; return true; }
-    if (s == "none") { out = render::CullMode::None; return true; }
-    return false;
-}
 
 namespace {
 
@@ -101,24 +84,8 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
     if (auto e = jsOptBool(ctx, obj, "unlit", mat.unlit, "material.unlit")) return e;
     if (auto e = jsOptBool(ctx, obj, "doubleSided", mat.doubleSided, "material.doubleSided")) return e;
     if (auto e = jsOptFloatArray(ctx, obj, "params", mat.params.data(), 4, "material.params")) return e;
-    std::string alpha;
-    bool hasAlpha = false;
-    if (auto e = jsOptString(ctx, obj, "alpha", alpha, "material.alpha", &hasAlpha)) return e;
-    if (hasAlpha) {
-        if (alpha == "mask") mat.alpha = render::AlphaMode::Mask;
-        else if (alpha == "blend") mat.alpha = render::AlphaMode::Blend;
-        else if (alpha == "opaque") mat.alpha = render::AlphaMode::Opaque;
-        else return Error{ErrorCode::InvalidValue, "material.alpha", "expected 'opaque', 'mask', or 'blend'"};
-    }
-    std::string blendStr;
-    bool hasBlend = false;
-    if (auto e = jsOptString(ctx, obj, "blend", blendStr, "material.blend", &hasBlend)) return e;
-    if (hasBlend) {
-        render::BlendMode bm{};
-        if (!parseBlendMode(blendStr, bm))
-            return Error{ErrorCode::InvalidValue, "material.blend", "unknown blend mode '" + blendStr + "'"};
-        mat.blend = bm;
-    }
+    if (auto e = jsOptName(ctx, obj, "alpha", mat.alpha, "material.alpha")) return e;
+    if (auto e = jsOptName(ctx, obj, "blend", mat.blend, "material.blend")) return e;
     if (auto e = jsOptBool(ctx, obj, "depthTest", mat.depthTest, "material.depthTest")) return e;
     {
         JSValue dw = JS_GetPropertyStr(ctx, obj, "depthWrite");
@@ -131,15 +98,7 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
         }
         JS_FreeValue(ctx, dw);
     }
-    std::string cullStr;
-    bool hasCull = false;
-    if (auto e = jsOptString(ctx, obj, "cull", cullStr, "material.cull", &hasCull)) return e;
-    if (hasCull) {
-        render::CullMode cm{};
-        if (!parseCullMode(cullStr, cm))
-            return Error{ErrorCode::InvalidValue, "material.cull", "expected 'back', 'front', or 'none'"};
-        mat.cull = cm;
-    }
+    if (auto e = jsOptName(ctx, obj, "cull", mat.cull, "material.cull")) return e;
     {
         JSValue po = JS_GetPropertyStr(ctx, obj, "polygonOffset");
         if (!JS_IsUndefined(po)) {
@@ -194,14 +153,7 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
                     JS_FreeValue(ctx, tv);
                     if (auto* err = std::get_if<Error>(&h)) return *err;
                     tb.texture = std::get<render::TextureHandle>(h);
-                    std::string fStr;
-                    bool hasF = false;
-                    if (auto fe = jsOptString(ctx, v, "filter", fStr, p + ".filter", &hasF)) return fe;
-                    if (hasF) {
-                        if (fStr == "linear") tb.filter = render::Filter::Linear;
-                        else if (fStr == "nearest") tb.filter = render::Filter::Nearest;
-                        else return Error{ErrorCode::InvalidValue, p + ".filter", "expected 'linear' or 'nearest'"};
-                    }
+                    if (auto fe = jsOptName(ctx, v, "filter", tb.filter, p + ".filter")) return fe;
                     if (auto we = jsOptWrap(ctx, v, tb.wrap, tb.wrapV, p + ".wrap")) return we;
                 } else {
                     return Error{ErrorCode::InvalidValue, p, "expected TextureHandle bigint or { texture, filter?, wrap? }"};

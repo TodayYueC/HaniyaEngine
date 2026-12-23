@@ -1,6 +1,7 @@
 #pragma once
 // JSON parsers for `haniya v2` CLI `atmosphere` and `pipeline` observation operations.
 #include "V2Pipeline.hpp"
+#include <haniya/render/Names.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -160,16 +161,9 @@ inline renderer::RenderPipelineDesc jsonToPipeline(const nlohmann::json& j) {
             if (t.contains("height")) td.height = t.at("height").get<std::uint32_t>();
             td.scale = reqFinite(t, "scale", td.scale);
             if (t.contains("format")) {
-                const auto f = t.at("format").get<std::string>();
-                if (f == "rgba8") td.format = render::PixelFormat::RGBA8;
-                else if (f == "r8") td.format = render::PixelFormat::R8;
-                else if (f == "rg8") td.format = render::PixelFormat::RG8;
-                else if (f == "rgba16f") td.format = render::PixelFormat::RGBA16F;
-                else if (f == "rgba32f") td.format = render::PixelFormat::RGBA32F;
-                else if (f == "r16f") td.format = render::PixelFormat::R16F;
-                else if (f == "r32f") td.format = render::PixelFormat::R32F;
-                else if (f == "d32f") td.format = render::PixelFormat::D32F;
-                else throw std::invalid_argument("unknown target format '" + f + "'");
+                const auto f = render::named<render::PixelFormat>(t.at("format").get<std::string>());
+                if (!f) throw std::invalid_argument("target.format: " + render::expected<render::PixelFormat>());
+                td.format = *f;
             }
             p.targets.push_back(std::move(td));
         }
@@ -185,15 +179,9 @@ inline renderer::RenderPipelineDesc jsonToPipeline(const nlohmann::json& j) {
                 else throw std::invalid_argument("unknown pass kind '" + k + "'");
             }
             if (jp.contains("slot")) {
-                const auto s = jp.at("slot").get<std::string>();
-                if (s == "offscreen") rp.slot = renderer::PassSlot::Offscreen;
-                else if (s == "beforeShadow") rp.slot = renderer::PassSlot::BeforeShadow;
-                else if (s == "beforeOpaque") rp.slot = renderer::PassSlot::BeforeOpaque;
-                else if (s == "afterOpaque") rp.slot = renderer::PassSlot::AfterOpaque;
-                else if (s == "afterTransparent") rp.slot = renderer::PassSlot::AfterTransparent;
-                else if (s == "beforePost") rp.slot = renderer::PassSlot::BeforePost;
-                else if (s == "afterPost") rp.slot = renderer::PassSlot::AfterPost;
-                else throw std::invalid_argument("unknown pass slot '" + s + "'");
+                const auto slot = render::named<render::PassSlot>(jp.at("slot").get<std::string>());
+                if (!slot) throw std::invalid_argument("pass.slot: " + render::expected<render::PassSlot>());
+                rp.slot = *slot;
             }
             if (jp.contains("shader")) rp.shader = jp.at("shader").get<std::string>();
             if (jp.contains("after")) rp.after = jp.at("after").get<std::vector<std::string>>();

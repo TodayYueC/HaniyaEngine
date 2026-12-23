@@ -80,65 +80,48 @@ void downsample(const std::uint8_t* src, std::uint8_t* dst, unsigned width, unsi
     }
 }
 
-// The same box filter for any format, one value at a time.
-void downsampleAny(render::PixelFormat format, const std::uint8_t* src, std::uint8_t* dst, unsigned width, unsigned height) {
-    using F = render::PixelFormat;
-    const bool byte = format == F::RGBA8 || format == F::R8 || format == F::RG8, half = format == F::RGBA16F || format == F::R16F;
-    const std::size_t size = byte ? 1 : half ? 2 : 4, channels = render::bytesPerTexel(format) / size;
-    const auto read = [&](const std::uint8_t* p) {
-        if (byte) return float(*p);
-        if (half) {
-            std::uint16_t v;
-            std::memcpy(&v, p, 2);
-            return render::fromHalf(v);
-        }
-        float v;
-        std::memcpy(&v, p, 4);
+// The same box filter for any format and for volumes, one value at a time.
+void downsampleAny(render::PixelTraits format, const std::uint8_t* src, std::uint8_t* dst, unsigned width, unsigned height, unsigned depth) {
+    const std::size_t channels = format.channels, size = format.bytes / channels;
+    const bool unorm = format.values == render::PixelValues::Unorm;
+    const auto load = [&]<class T>(T, const std::uint8_t* p) {
+        T v;
+        std::memcpy(&v, p, sizeof v);
         return v;
     };
-    const auto write = [&](std::uint8_t* p, double v) {
-        if (byte) {
-            *p = std::uint8_t(v + .5);
-        } else if (half) {
-            const auto h = render::toHalf(float(v));
-            std::memcpy(p, &h, 2);
-        } else {
-            const auto f = float(v);
-            std::memcpy(p, &f, 4);
-        }
+    const auto read = [&](const std::uint8_t* p) -> float {
+        if (size == 1) return *p;
+        if (size == 4) return load(0.f, p);
+        const auto v = load(std::uint16_t{}, p);
+        return unorm ? float(v) : render::fromHalf(v);
     };
-    const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2);
-    const double area = double(width) * height;
-    for (unsigned y = 0; y < h; ++y) {
-        const auto fy = footprint(height, y);
-        const auto* row = src + std::size_t{y} * 2 * width * channels * size;
-        for (unsigned x = 0; x < w; ++x) {
-            const auto fx = footprint(width, x);
-            for (std::size_t c = 0; c < channels; ++c, dst += size) {
-                double sum = 0;
-                for (unsigned j = 0; j < fy.count; ++j)
-                    for (unsigned i = 0; i < fx.count; ++i)
-                        sum += double(fy.weights[j]) * fx.weights[i] *
-                               read(row + ((std::size_t{j} * width + x * 2 + i) * channels + c) * size);
-                write(dst, sum / area);
+    const auto write = [&](std::uint8_t* p, double v) {
+        const auto store = [&](auto value) { std::memcpy(p, &value, sizeof value); };
+        if (size == 1) store(std::uint8_t(v + .5));
+        else if (size == 4) store(float(v));
+        else store(unorm ? std::uint16_t(v + .5) : render::toHalf(float(v)));
+    };
+    const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2), d = std::max(1u, depth / 2);
+    const double volume = double(width) * height * depth;
+    for (unsigned z = 0; z < d; ++z) {
+        const auto fz = footprint(depth, z);
+        for (unsigned y = 0; y < h; ++y) {
+            const auto fy = footprint(height, y);
+            const auto* row = src + (std::size_t{z} * 2 * height + std::size_t{y} * 2) * width * channels * size;
+            for (unsigned x = 0; x < w; ++x) {
+                const auto fx = footprint(width, x);
+                for (std::size_t c = 0; c < channels; ++c, dst += size) {
+                    double sum = 0;
+                    for (unsigned k = 0; k < fz.count; ++k)
+                        for (unsigned j = 0; j < fy.count; ++j)
+                            for (unsigned i = 0; i < fx.count; ++i)
+                                sum += double(fz.weights[k]) * fy.weights[j] * fx.weights[i] *
+                                       read(row + (((std::size_t{k} * height + j) * width + x * 2 + i) * channels + c) * size);
+                    write(dst, sum / volume);
+                }
             }
         }
     }
-}
-
-gpu::Format mapFormat(const render::TextureData& t, bool expandR8) noexcept {
-    switch (t.format) {
-    case render::PixelFormat::RGBA8: return t.srgb ? gpu::Format::RGBA8Srgb : gpu::Format::RGBA8Unorm;
-    case render::PixelFormat::R8:
-        return expandR8 ? (t.srgb ? gpu::Format::RGBA8Srgb : gpu::Format::RGBA8Unorm) : gpu::Format::R8Unorm;
-    case render::PixelFormat::RG8: return gpu::Format::RG8Unorm;
-    case render::PixelFormat::RGBA16F: return gpu::Format::RGBA16Float;
-    case render::PixelFormat::RGBA32F: return gpu::Format::RGBA32Float;
-    case render::PixelFormat::R16F: return gpu::Format::R16Float;
-    case render::PixelFormat::R32F: return gpu::Format::R32Float;
-    case render::PixelFormat::D32F: return gpu::Format::D32Float;
-    }
-    return gpu::Format::RGBA8Unorm;
 }
 
 gpu::TextureDimension mapDimension(render::TextureDimension d) noexcept {
@@ -146,6 +129,7 @@ gpu::TextureDimension mapDimension(render::TextureDimension d) noexcept {
     case render::TextureDimension::Tex2D: return gpu::TextureDimension::Tex2D;
     case render::TextureDimension::Cube: return gpu::TextureDimension::Cube;
     case render::TextureDimension::Tex2DArray: return gpu::TextureDimension::Tex2DArray;
+    case render::TextureDimension::Tex3D: return gpu::TextureDimension::Tex3D;
     }
     return gpu::TextureDimension::Tex2D;
 }
@@ -166,7 +150,7 @@ std::uint32_t mapTextureUsage(const render::TextureData& t) noexcept {
 
 Status prepareMipmaps(render::TextureData& texture) {
     if (auto error = render::validate(texture)) return error;
-    if (texture.format != render::PixelFormat::RGBA8 || !render::makesMipmaps(texture)) return {};
+    if (texture.format != render::PixelFormat::RGBA8 || texture.dimension != render::TextureDimension::Tex2D || !render::makesMipmaps(texture)) return {};
     auto width = texture.width, height = texture.height;
     texture.mipPixels.resize(render::mipBytes(width, height));
     const auto* source = texture.pixels.data();
@@ -220,7 +204,8 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     gpu::TextureDesc desc;
     desc.width = texture.width;
     desc.height = texture.height;
-    desc.format = mapFormat(texture, expandR8);
+    desc.format = expandR8 || texture.format == render::PixelFormat::RGBA8 ? texture.srgb ? gpu::Format::RGBA8Srgb : gpu::Format::RGBA8Unorm
+                                                                          : detail::mapPixelFormat(texture.format);
     desc.usage = mapTextureUsage(texture);
     desc.label = "texture";
     desc.dimension = mapDimension(texture.dimension);
@@ -228,7 +213,7 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     const bool wantMips = render::makesMipmaps(texture);
     const auto uploadFormat = expandR8 ? render::PixelFormat::RGBA8 : texture.format;
     if (wantMips)
-        desc.mips = std::bit_width(std::max(texture.width, texture.height));
+        desc.mips = std::bit_width(std::max({texture.width, texture.height, texture.dimension == render::TextureDimension::Tex3D ? layers : 1u}));
 
     HANIYA_TRY(handle, d.createTexture(desc));
     auto fail = [&](Error e) -> Result<std::uint64_t> {
@@ -255,33 +240,35 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
             impl_->uploadedBytes += src.size();
         }
         if (wantMips && desc.mips > 1) {
-            std::vector<std::uint8_t> level0;  // Only when the pixels were expanded.
-            if (expandR8) level0.swap(scratch);
-            const auto* previous = expandR8 ? level0.data() : texture.pixels.data();
-            const auto texel = render::bytesPerTexel(uploadFormat);
-            auto prepared = std::span(texture.mipPixels);
-            auto width = desc.width, height = desc.height;
-            for (unsigned level = 1; level < desc.mips; ++level) {
-                const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2);
-                const auto length = std::size_t{w} * h * texel;
-                std::span<const std::uint8_t> pixelsAtLevel;
-                if (!prepared.empty()) {
-                    pixelsAtLevel = prepared.first(length);
-                    prepared = prepared.subspan(length);
-                } else {
-                    if (level == 1) scratch.resize(length);
-                    if (uploadFormat == render::PixelFormat::RGBA8)
-                        (texture.srgb ? downsample<true> : downsample<false>)(previous, scratch.data(), width, height);
-                    else
-                        downsampleAny(uploadFormat, previous, scratch.data(), width, height);
-                    pixelsAtLevel = std::span(scratch.data(), length);
-                    previous = scratch.data();
+            const auto traits = render::traits(uploadFormat);
+            const bool volume = texture.dimension == render::TextureDimension::Tex3D, fast = uploadFormat == render::PixelFormat::RGBA8 && !volume;
+            const auto images = volume ? 1u : layers;  // Each with levels of its own.
+            for (std::uint32_t image = 0; image < images; ++image) {
+                std::vector<std::uint8_t> level0;  // Only when the pixels were expanded.
+                if (expandR8) level0.swap(scratch);
+                const auto* previous = expandR8 ? level0.data() : texture.pixels.data() + image * layerBytes;
+                auto prepared = std::span(texture.mipPixels);
+                auto width = desc.width, height = desc.height, depth = volume ? layers : 1u;
+                for (unsigned level = 1; level < desc.mips; ++level) {
+                    const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2), slices = std::max(1u, depth / 2);
+                    const auto slice = std::size_t{w} * h * traits.bytes;
+                    std::span<const std::uint8_t> pixelsAtLevel;
+                    if (!prepared.empty()) {
+                        pixelsAtLevel = prepared.first(slice);
+                        prepared = prepared.subspan(slice);
+                    } else {
+                        if (level == 1) scratch.resize(slice * slices);
+                        if (fast) (texture.srgb ? downsample<true> : downsample<false>)(previous, scratch.data(), width, height);
+                        else downsampleAny(traits, previous, scratch.data(), width, height, depth);
+                        pixelsAtLevel = std::span(scratch.data(), slice * slices);
+                        previous = scratch.data();
+                    }
+                    for (std::uint32_t z = 0; z < slices; ++z)
+                        if (auto r = d.upload(handle, std::as_bytes(pixelsAtLevel.subspan(z * slice, slice)), level, volume ? z : image); std::holds_alternative<Error>(r))
+                            return fail(std::get<Error>(r));
+                    impl_->uploadedBytes += pixelsAtLevel.size();
+                    width = w, height = h, depth = slices;
                 }
-                if (auto r = d.upload(handle, std::as_bytes(pixelsAtLevel), level, 0); std::holds_alternative<Error>(r))
-                    return fail(std::get<Error>(r));
-                impl_->uploadedBytes += pixelsAtLevel.size();
-                width = w;
-                height = h;
             }
         }
     }
@@ -289,6 +276,7 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     Impl::Object o;
     o.texture = handle;
     o.dimension = texture.dimension;
+    o.format = texture.format;
     o.filter = texture.filter;
     o.wrap = texture.wrap;
     o.wrapV = texture.wrapV.value_or(texture.wrap);

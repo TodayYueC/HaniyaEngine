@@ -1,0 +1,5 @@
+{
+  "name": "floor",
+  "hooks": ["surface"],
+  "textures": { "tiles": "uint2d" }
+}

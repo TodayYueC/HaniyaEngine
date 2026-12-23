@@ -235,11 +235,13 @@ struct Resources::Impl {
                          "; release unused resources or raise limits.resourceMemoryMiB in project.haniya"};
     }
     Status fits(const TextureData& t) const {
-        const auto side = t.dimension == TextureDimension::Cube ? limits.cubeSize : limits.textureSize;
+        const auto side = t.dimension == TextureDimension::Cube ? limits.cubeSize : t.dimension == TextureDimension::Tex3D ? limits.volumeSize : limits.textureSize;
         if (t.width > side || t.height > side)
             return Error{ErrorCode::OutOfRange, "texture.size",
                          std::to_string(t.width) + "x" + std::to_string(t.height) + " exceeds the " + std::to_string(side) +
                              " pixels per side this graphics device supports"};
+        if (t.dimension == TextureDimension::Tex3D && t.layers > side)
+            return Error{ErrorCode::OutOfRange, "texture.depth", std::to_string(t.layers) + " exceeds the " + std::to_string(side) + " texels per side this graphics device supports"};
         if (t.dimension == TextureDimension::Tex2DArray && t.layers > limits.textureLayers)
             return Error{ErrorCode::OutOfRange, "texture.layers",
                          std::to_string(t.layers) + " exceeds the " + std::to_string(limits.textureLayers) +

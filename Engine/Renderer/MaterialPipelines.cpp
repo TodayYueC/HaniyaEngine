@@ -277,7 +277,7 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
     for (const auto& b : frame.buffers)
         bufVersion[handleKey(b.handle.slot, b.handle.generation)] = b.version;
 
-    auto resolveTex = [&](render::TextureHandle h, std::optional<render::Filter> filterOpt,
+    auto resolveTex = [&](render::TextureHandle h, render::TextureKind kind, std::optional<render::Filter> filterOpt,
                           std::optional<render::Wrap> wrapOpt, std::optional<render::Wrap> wrapVOpt, std::string_view bindPath,
                           std::uint32_t& slot, std::uint32_t& samplerIndex) -> Status {
         slot = detail::noTexture;
@@ -287,9 +287,8 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
         const std::uint64_t ver = it != texVersion.end() ? it->second : 1u;
         const auto* t = objects->find(cache->object(h, ver));
         if (!t || !t->texture || t->textureSlot == detail::noTexture) return {};
-        if (t->dimension != render::TextureDimension::Tex2D)
-            return Error{ErrorCode::InvalidValue, std::string(bindPath),
-                         "only 2D textures can be bound to 2D material texture slots"};
+        if (!render::fits(kind, t->format, t->dimension))
+            return Error{ErrorCode::InvalidValue, std::string(bindPath), detail::kindMismatch(kind, t->format, t->dimension)};
         slot = t->textureSlot;
         if (filterOpt || wrapOpt || wrapVOpt) {
             auto s = objects->samplerFor(filterOpt.value_or(t->filter), wrapOpt.value_or(t->wrap),
@@ -303,6 +302,7 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
         return {};
     };
 
+    constexpr auto flat = render::TextureKind::Flat;
     for (std::size_t i = 0; i < frame.materials.size(); ++i) {
         const auto& m = frame.materials[i].second;
         auto& g = out.materials[i];
@@ -322,12 +322,12 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
 
         const std::string matPath = "material." + (i < frame.materialNames.size() && !frame.materialNames[i].empty()
                                                        ? frame.materialNames[i] : std::to_string(i));
-        if (auto e = resolveTex(m.baseTexture, {}, {}, {}, matPath + ".baseTexture", g.texture, g.sampler)) return *e;
+        if (auto e = resolveTex(m.baseTexture, flat, {}, {}, {}, matPath + ".baseTexture", g.texture, g.sampler)) return *e;
         if (m.unlit && m.shader.empty()) g.normalTexture = detail::noTexture;
-        else if (auto e = resolveTex(m.normalTexture, {}, {}, {}, matPath + ".normalTexture", g.normalTexture, g.normalSampler)) return *e;
-        if (auto e = resolveTex(m.metallicRoughnessTexture, {}, {}, {}, matPath + ".metallicRoughnessTexture", g.mrTexture, g.mrSampler)) return *e;
-        if (auto e = resolveTex(m.occlusionTexture, {}, {}, {}, matPath + ".occlusionTexture", g.occTexture, g.occSampler)) return *e;
-        if (auto e = resolveTex(m.emissiveTexture, {}, {}, {}, matPath + ".emissiveTexture", g.emissiveTexture, g.emissiveSampler)) return *e;
+        else if (auto e = resolveTex(m.normalTexture, flat, {}, {}, {}, matPath + ".normalTexture", g.normalTexture, g.normalSampler)) return *e;
+        if (auto e = resolveTex(m.metallicRoughnessTexture, flat, {}, {}, {}, matPath + ".metallicRoughnessTexture", g.mrTexture, g.mrSampler)) return *e;
+        if (auto e = resolveTex(m.occlusionTexture, flat, {}, {}, {}, matPath + ".occlusionTexture", g.occTexture, g.occSampler)) return *e;
+        if (auto e = resolveTex(m.emissiveTexture, flat, {}, {}, {}, matPath + ".emissiveTexture", g.emissiveTexture, g.emissiveSampler)) return *e;
 
         if (m.extended()) {
             auto e = extensionOf(m);
@@ -335,7 +335,7 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
                                                     ".clearcoatRoughnessTexture", ".clearcoatNormalTexture"};
             for (std::size_t k = 0; k < std::size(names); ++k) {
                 const auto which = std::size_t(render::MaterialTexture::Specular) + k;
-                if (auto error = resolveTex(m.texture(render::MaterialTexture(which)), {}, {}, {}, matPath + names[k],
+                if (auto error = resolveTex(m.texture(render::MaterialTexture(which)), flat, {}, {}, {}, matPath + names[k],
                                             e.slots[which].texture, e.slots[which].sampler))
                     return *error;
             }
@@ -362,13 +362,13 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
                 detail::writeUniform(out.extraBytes.data() + baseOff + u.offset, uIt->second);
             }
             for (std::size_t k = 0; k < entry.textures.size(); ++k) {
-                const auto& tName = entry.textures[k];
+                const auto& [tName, tKind] = entry.textures[k];
                 const auto tIt = m.textures.find(tName);
                 if (tIt == m.textures.end() || !tIt->second.texture)
                     return Error{ErrorCode::MissingInput, matPath + ".textures." + tName,
                                  "missing required texture '" + tName + "' for shader '" + m.shader + "'"};
                 std::uint32_t ts[2]{detail::noTexture, 0};
-                if (auto e = resolveTex(tIt->second.texture, tIt->second.filter, tIt->second.wrap, tIt->second.wrapV,
+                if (auto e = resolveTex(tIt->second.texture, tKind, tIt->second.filter, tIt->second.wrap, tIt->second.wrapV,
                                         matPath + ".textures." + tName, ts[0], ts[1]))
                     return *e;
                 if (ts[0] == detail::noTexture)

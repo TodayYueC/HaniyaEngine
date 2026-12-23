@@ -7,6 +7,7 @@
 #include <haniya/gpu/Gpu.hpp>
 #include <haniya/gpu/Shaders.hpp>
 #include <haniya/render/Device.hpp>
+#include <haniya/render/Shading.hpp>
 #include <haniya/renderer/Pipeline.hpp>
 
 #include <memory>
@@ -50,47 +51,12 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-enum class ShaderMode : std::uint8_t { Legacy, Hooks, Raw, Compute, Pass };
-
-enum class ShaderHook : std::uint32_t {
-    None = 0,
-    Vertex = 1u << 0,
-    Surface = 1u << 1,
-    Light = 1u << 2,
-    Sky = 1u << 3,
-    Fog = 1u << 4,
-    Ambient = 1u << 5,
-};
-constexpr ShaderHook operator|(ShaderHook a, ShaderHook b) noexcept {
-    return static_cast<ShaderHook>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
-}
-constexpr ShaderHook operator&(ShaderHook a, ShaderHook b) noexcept {
-    return static_cast<ShaderHook>(static_cast<std::uint32_t>(a) & static_cast<std::uint32_t>(b));
-}
-constexpr ShaderHook& operator|=(ShaderHook& a, ShaderHook b) noexcept { return a = a | b; }
-constexpr bool hasHook(ShaderHook flags, ShaderHook bit) noexcept {
-    return (static_cast<std::uint32_t>(flags) & static_cast<std::uint32_t>(bit)) != 0;
-}
-
-struct ShaderUniform {
-    std::string name;
-    render::UniformType type = render::UniformType::Float;
-    bool operator==(const ShaderUniform&) const = default;
-};
-
-// A custom material: Legacy (`float4 shade(Surface s)`), Hooks (pluggable vertex/surface/light/ambient/sky/fog),
-// or Raw (full vsMain + fsMain escape hatch). Keep name/code/params first for braced-init compat.
-struct ShaderSource {
-    std::string name, code;
-    std::vector<std::string> params;
-    ShaderMode mode = ShaderMode::Legacy;
-    ShaderHook hooks = ShaderHook::None;
-    std::vector<ShaderUniform> uniforms;
-    std::vector<std::string> textures;
-    std::vector<std::string> buffers;
-    std::vector<std::string> attributes;
-    std::vector<std::string> storageTextures;
-};
+using render::ShaderHook;
+using render::ShaderMode;
+using render::ShaderSource;
+using render::ShaderTexture;
+using render::ShaderUniform;
+using render::hasHook;
 
 // A post effect: Slang that defines `float4 effect(float2 uv)`. `source(uv)` samples the image so
 // far (linear colour, uv (0, 0) at the top left) and `texel()` is the size of one pixel in uv.

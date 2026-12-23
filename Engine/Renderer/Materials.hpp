@@ -45,10 +45,10 @@ struct Materials::Impl {
         ShaderHook hooks = ShaderHook::None;
         std::vector<gpu::EntryPoint> requiredPoints = detail::materialPoints;
         std::vector<UniformLayout> uniforms;
-        std::vector<std::string> textures;
+        std::vector<render::ShaderTexture> textures;
         std::vector<std::string> buffers;
         std::vector<std::string> attributes;
-        std::vector<std::string> storageTextures;
+        std::vector<render::ShaderTexture> storageTextures;
         std::uint32_t texturesOffset = 0;
         std::uint32_t buffersOffset = 0;
         std::uint32_t storageOffset = 0;

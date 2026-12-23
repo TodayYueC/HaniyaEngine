@@ -44,7 +44,7 @@ void addQuad(r::World& w, r::MeshHandle mesh, r::MaterialHandle mat, float x, fl
     if (canvas) ok(w.add(e, r::Canvas{0, 0}));
 }
 
-void compilePass(rr::Materials& materials, const char* name, const char* code, std::vector<std::string> textures = {}) {
+void compilePass(rr::Materials& materials, const char* name, const char* code, std::vector<r::ShaderTexture> textures = {}) {
     rr::ShaderSource s;
     s.name = name;
     s.mode = rr::ShaderMode::Pass;

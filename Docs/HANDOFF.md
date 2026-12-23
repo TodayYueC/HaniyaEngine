@@ -5,7 +5,7 @@
 
 ## 当前状态：`M3-A`、`M3-B`、`M3-K`–`M3-O` 完成，下一项 `M3-H`
 
-- **`M3-O`**：玩家文件、网络、世界状态、后台任务、代码生成的声音与不开窗口的服务端，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`、`LiveMusic`、`Together`）。
+- **`M3-O`**：玩家文件、网络、世界状态、后台任务、代码生成的声音与不开窗口的服务端，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`、`LiveMusic`、`Together`、`NoiseVolume`）。
 - **`M3-N`**：`haniya` 自带 v2 说明书、`haniya new`、npm 包、约 0.6 秒的重载，契约见 [Script.md](Contracts/Script.md) 第 13、14 节，实测见 [Progress.md](Progress.md)。
 - **`M3-M`**：发行构建把脚本编译成机器码，目标达到，见 [D-011](Decisions/D-011-CompiledScripts.md)。
 - **`M3-L`**：预览窗口按 `F6` 直接编辑，契约见 [Editing.md](Contracts/Editing.md)。
@@ -70,4 +70,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-H`：环境光钩子已完成。其余按 [ImplementationPlan.md](ImplementationPlan.md) 逐项做，每项单独提交；最后把着色器接口写进 `haniya describe shaders`（现在 AI 只能从引擎源码读到 `Surface` 的字段和钩子签名）。
+继续 `M3-H`：环境光钩子、像素格式与 3D 纹理已完成；下一步是多渲染目标、逐目标混合与模板。其余按 [ImplementationPlan.md](ImplementationPlan.md) 逐项做，每项单独提交；最后把着色器接口写进 `haniya describe shaders`（现在 AI 只能从引擎源码读到 `Surface` 的字段和钩子签名）。

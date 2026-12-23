@@ -60,7 +60,7 @@ struct FlyCamera {
         world::Transform t;
         t.position = position;
         t.rotation = {cy * sp, sy * cp, -sy * sp, cy * cp};
-        return v2pipeline::transformToAffine(t);
+        return t.matrix();
     }
 
 private:

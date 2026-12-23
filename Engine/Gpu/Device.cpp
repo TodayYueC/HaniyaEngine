@@ -639,10 +639,11 @@ VkImageView Device::Impl::createView(VkImage image, Format format, std::uint32_t
     info.image = image;
     info.viewType = dimension == TextureDimension::Cube ? VK_IMAGE_VIEW_TYPE_CUBE
                   : dimension == TextureDimension::Tex2DArray ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                  : dimension == TextureDimension::Tex3D ? VK_IMAGE_VIEW_TYPE_3D
                                                               : VK_IMAGE_VIEW_TYPE_2D;
     info.format = toVk(format);
     info.subresourceRange = {static_cast<VkImageAspectFlags>(isDepth(format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, mips, 0,
-                             dimension == TextureDimension::Cube ? 6u : layers};
+                             dimension == TextureDimension::Cube ? 6u : dimension == TextureDimension::Tex3D ? 1u : layers};
     VkImageView view = VK_NULL_HANDLE;
     vk.vkCreateImageView(device, &info, nullptr, &view);
     return view;

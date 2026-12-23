@@ -1,12 +1,13 @@
 // Emits TypeScript declarations for M2-C Atmosphere and declarative RenderPipeline APIs.
 #include "Internal.hpp"
+#include <haniya/render/Names.hpp>
 #include <ostream>
 
 namespace haniya::script {
 
 void emitPipelineDts(std::ostream& out) {
-    out << "  export type ToneMapName = \"agx\" | \"acesFilmic\" | \"neutral\" | \"none\";\n";
-    out << "  export type SkyModeName = \"gradient\" | \"rayleighMie\" | \"none\";\n";
+    out << "  export type ToneMapName = " << render::nameUnion<render::ToneMap>() << ";\n";
+    out << "  export type SkyModeName = " << render::nameUnion<render::SkyMode>() << ";\n";
     out << "  export interface BloomDesc { enabled?: boolean; threshold?: number; softKnee?: number; intensity?: number; iterations?: number; }\n";
     out << "  /** shader: one compiled with the \"fog\" hook, instead of the built-in formula. */\n"
            "  export interface FogDesc { enabled?: boolean; shader?: string; density?: number; start?: number; end?: number; height?: number; heightFalloff?: number; color?: [number, number, number]; sunScatter?: number; sunColor?: [number, number, number]; }\n";
@@ -15,10 +16,10 @@ void emitPipelineDts(std::ostream& out) {
     out << "  export interface IblDesc { enabled?: boolean; intensity?: number; envSize?: number; irradianceSize?: number; prefilterSize?: number; version?: number; }\n";
     out << "  export interface LutDesc { texture?: TextureHandle | null; intensity?: number; }\n";
     out << "  export interface AtmosphereDesc { hdr?: boolean; toneMap?: ToneMapName; exposure?: number; bloom?: BloomDesc; fog?: FogDesc; sky?: SkyDesc; ibl?: IblDesc; lut?: LutDesc; }\n";
-    out << "  export type PassSlotName = \"offscreen\" | \"beforeShadow\" | \"beforeOpaque\" | \"afterOpaque\" | \"afterTransparent\" | \"beforePost\" | \"afterPost\";\n";
-    out << "  export type PassKindName = \"graphics\" | \"compute\";\n";
-    out << "  export type BufferAccessName = \"read\" | \"write\" | \"readWrite\";\n";
-    out << "  export type StorageAccessName = \"read\" | \"write\" | \"readWrite\";\n";
+    out << "  export type PassSlotName = " << render::nameUnion<render::PassSlot>() << ";\n";
+    out << "  export type PassKindName = " << render::nameUnion<render::PassKind>() << ";\n";
+    out << "  export type BufferAccessName = " << render::nameUnion<render::BufferAccess>() << ";\n";
+    out << "  export type StorageAccessName = " << render::nameUnion<render::StorageAccess>() << ";\n";
     out << "  export interface RenderTargetDesc { name: string; width?: number; height?: number; scale?: number; format?: PixelFormat; usage?: readonly TextureUsageFlag[]; }\n";
     out << "  export type PassTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; filter?: FilterMode; wrap?: WrapInput; };\n";
     out << "  export type PassStorageTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; mip?: number; layer?: number; access?: StorageAccessName; };\n";

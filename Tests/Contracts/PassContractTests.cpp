@@ -73,7 +73,7 @@ rr::RenderPassDesc fullscreen(const char* name, const char* shader, rr::PassSlot
     return p;
 }
 
-void compile(rr::Materials& materials, const char* name, const char* code, std::vector<std::string> textures = {}) {
+void compile(rr::Materials& materials, const char* name, const char* code, std::vector<r::ShaderTexture> textures = {}) {
     rr::ShaderSource s;
     s.name = name;
     s.mode = rr::ShaderMode::Pass;

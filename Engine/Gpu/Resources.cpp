@@ -82,11 +82,12 @@ Result<BufferHandle> Device::createBuffer(const BufferDesc& desc, std::span<cons
 Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     auto& d = *impl_;
     auto where = "texture." + desc.label;
-    const auto side = desc.dimension == TextureDimension::Cube ? d.limits.maxImageDimensionCube : d.limits.maxImageDimension2D;
+    const bool volume = desc.dimension == TextureDimension::Tex3D;
+    const auto side = desc.dimension == TextureDimension::Cube ? d.limits.maxImageDimensionCube : volume ? d.limits.maxImageDimension3D : d.limits.maxImageDimension2D;
     if (desc.width == 0 || desc.height == 0 || desc.width > side || desc.height > side)
         return Error{ErrorCode::OutOfRange, "texture.size", "texture '" + desc.label + "' must be 1.." + std::to_string(side) +
                                                                 " pixels on each side on " + d.adapter.name};
-    std::uint32_t maxMips = std::bit_width(std::max(desc.width, desc.height));
+    std::uint32_t maxMips = std::bit_width(std::max({desc.width, desc.height, volume ? desc.layers : 1u}));
     if (desc.mips == 0 || desc.mips > maxMips)
         return Error{ErrorCode::OutOfRange, where, "texture '" + desc.label + "' needs 1.." + std::to_string(maxMips) + " mip levels"};
     bool depth = isDepth(desc.format);
@@ -100,6 +101,10 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
         return Error{ErrorCode::InvalidValue, where, "cube texture '" + desc.label + "' must be square with 6 layers"};
     if (desc.dimension == TextureDimension::Tex2DArray && (desc.layers == 0 || desc.layers > d.limits.maxImageArrayLayers))
         return Error{ErrorCode::OutOfRange, where, "texture array '" + desc.label + "' layers out of range"};
+    if (volume && (desc.layers == 0 || desc.layers > side))
+        return Error{ErrorCode::OutOfRange, where, "3D texture '" + desc.label + "' depth out of range"};
+    if (volume && (depth || (desc.usage & RenderTarget)))
+        return Error{ErrorCode::InvalidValue, "texture.usage", "3D texture '" + desc.label + "' can only be sampled, copied or written as a storage image"};
     if ((desc.usage & (RenderTarget | DepthTarget)) && desc.layers != 1)
         return Error{ErrorCode::InvalidValue, "texture.usage", "render target '" + desc.label + "' must have one layer"};
     if ((desc.usage & (RenderTarget | DepthTarget)) && desc.mips != 1)
@@ -112,11 +117,11 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     if (desc.dimension == TextureDimension::Cube)
         info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
-    info.imageType = VK_IMAGE_TYPE_2D;
+    info.imageType = volume ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
     info.format = toVk(desc.format);
-    info.extent = {desc.width, desc.height, 1};
+    info.extent = {desc.width, desc.height, volume ? desc.layers : 1u};
     info.mipLevels = desc.mips;
-    info.arrayLayers = desc.layers;
+    info.arrayLayers = volume ? 1u : desc.layers;
     info.samples = static_cast<VkSampleCountFlagBits>(desc.samples);
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     VkFormatFeatureFlags need = 0;

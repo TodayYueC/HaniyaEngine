@@ -11,8 +11,9 @@ constexpr const char* culls[] = {"back", "front", "none"};
 constexpr const char* filters[] = {"linear", "nearest"};
 constexpr const char* wraps[] = {"repeat", "clamp", "mirror"};
 constexpr const char* usages[] = {"color", "data", "normal"};
-constexpr const char* pixels[] = {"rgba8", "r8", "rg8", "rgba16f", "rgba32f", "r16f", "r32f", "d32f"};
-constexpr const char* dimensions[] = {"2d", "cube", "2d-array"};
+constexpr const char* pixels[] = {"rgba8", "r8", "rg8", "rgba16f", "rgba32f", "r16f", "r32f", "d32f", "rg16f", "rg32f", "rg11b10f", "rgb10a2", "r16", "rg16", "rgba16",
+    "r8ui", "rg8ui", "rgba8ui", "r16ui", "rg16ui", "rgba16ui", "r32ui", "rg32ui", "rgba32ui", "r8i", "rg8i", "rgba8i", "r16i", "rg16i", "rgba16i", "r32i", "rg32i", "rgba32i"};
+constexpr const char* dimensions[] = {"2d", "cube", "2d-array", "3d"};
 constexpr const char* attributes[] = {"f32", "f16", "u8norm", "u16", "u32"};
 struct Uniform {
     const char* name;

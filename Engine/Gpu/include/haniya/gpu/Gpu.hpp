@@ -60,7 +60,7 @@ struct Adapter {
     bool dedicatedCompute = false;   // a compute queue family without graphics
     bool drawIndirectCount = false;  // drawIndexedIndirectCount is available
     // Largest images the device can create, in pixels per side and array layers.
-    std::uint32_t maxTextureSize = 0, maxCubeSize = 0, maxTextureLayers = 0;
+    std::uint32_t maxTextureSize = 0, maxCubeSize = 0, maxTextureLayers = 0, maxVolumeSize = 0;
     float maxPointSize = 1;  // pixels
     std::uint32_t sampleCounts = 1;  // mask of the counts (1 | 2 | 4 ...) that work for colour and depth targets
     std::vector<std::string> missing;  // readable reasons this adapter cannot be used; empty = usable
@@ -85,7 +85,12 @@ struct Diagnostics {
     std::vector<std::string> messages;       // the first 64 messages, in order
 };
 
-enum class Format : std::uint8_t { RGBA8Unorm, BGRA8Unorm, RGBA8Srgb, BGRA8Srgb, RGBA16Float, D32Float, R8Unorm, R32Uint, R32Float, RGBA32Float, RG8Unorm, R16Float };
+enum class Format : std::uint8_t {
+    RGBA8Unorm, BGRA8Unorm, RGBA8Srgb, BGRA8Srgb, RGBA16Float, D32Float, R8Unorm, R32Uint, R32Float, RGBA32Float, RG8Unorm, R16Float,
+    RG16Float, RG32Float, RG11B10Float, RGB10A2Unorm, R16Unorm, RG16Unorm, RGBA16Unorm,
+    R8Uint, RG8Uint, RGBA8Uint, R16Uint, RG16Uint, RGBA16Uint, RG32Uint, RGBA32Uint,
+    R8Sint, RG8Sint, RGBA8Sint, R16Sint, RG16Sint, RGBA16Sint, R32Sint, RG32Sint, RGBA32Sint,
+};
 enum class VertexFormat : std::uint8_t {
     Float, Float2, Float3, Float4, UByte4Norm,
     Half, Half2, Half4, UByteNorm, UByte2Norm, UShort, UShort2, UShort4, UInt, UInt2, UInt3, UInt4,
@@ -97,7 +102,7 @@ enum BufferUsage : std::uint32_t {
 enum class Memory : std::uint8_t { Device, Upload, Readback };
 
 enum TextureUsage : std::uint32_t { RenderTarget = 1, DepthTarget = 2, Sampled = 4, CopySource = 8, CopyDestination = 16, StorageImage = 32 };
-enum class TextureDimension : std::uint8_t { Tex2D, Cube, Tex2DArray };
+enum class TextureDimension : std::uint8_t { Tex2D, Cube, Tex2DArray, Tex3D };
 
 // Graphics also runs compute and transfer work. Compute and Transfer use dedicated queue families
 // when the adapter has them, so their work overlaps graphics; otherwise they share the graphics queue.
@@ -130,7 +135,7 @@ struct TextureDesc {
     std::string label;
     std::uint32_t mips = 1;  // render and depth targets have one level
     TextureDimension dimension = TextureDimension::Tex2D;
-    std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, >=1 for Tex2DArray
+    std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, >=1 for Tex2DArray, the depth of Tex3D
     // Above 1 the texture is only a render or depth target; a pass resolves it into an ordinary one.
     std::uint32_t samples = 1;
 };
@@ -360,7 +365,7 @@ public:
     std::optional<Error> write(BufferHandle buffer, std::span<const std::byte> bytes, std::uint64_t offset = 0);
     // Copies through the upload ring. The ticket is done when the data has landed; submissions
     // that reference the destination wait for it automatically. Textures take tightly packed rows
-    // of one mip level and need CopyDestination usage.
+    // of one mip level and need CopyDestination usage; the layer of a Tex3D is a slice of its depth.
     Result<Ticket> upload(BufferHandle buffer, std::span<const std::byte> bytes, std::uint64_t offset = 0);
     Result<Ticket> upload(TextureHandle texture, std::span<const std::byte> pixels, std::uint32_t mip = 0, std::uint32_t layer = 0);
     // Tightly packed patch of a previously uploaded base level. A patch that cannot
@@ -375,7 +380,8 @@ public:
 
     // Slots in the bindless table (descriptor set 0): binding 0 holds every Sampled texture,
     // binding 1 every sampler, binding 2 every Storage buffer, binding 3 every StorageImage 2D
-    // subresource view (created lazily per (mip, layer) and released with the texture). Indices
+    // subresource view (created lazily per (mip, layer) and released with the texture; a Tex3D has
+    // one view of the whole volume per mip). Indices
     // are stable for the life of the object and are reused only after it has been released.
     Result<std::uint32_t> bindless(TextureHandle texture) const;
     Result<std::uint32_t> bindless(SamplerHandle sampler) const;
@@ -462,4 +468,5 @@ std::string sampleCountText(std::uint32_t mask);  // Adapter::sampleCounts as "1
 const char* kindName(AdapterKind kind) noexcept;
 const char* queueName(Queue queue) noexcept;
 std::uint32_t bytesPerPixel(Format format) noexcept;
+bool isInteger(Format format) noexcept;  // Read without filtering, written without blending.
 }

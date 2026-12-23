@@ -45,6 +45,7 @@ render::Limits resourceLimits(const ProjectLimits& limits, const DeviceLimits& d
     out.textureSize = device.textureSize;
     out.cubeSize = device.cubeSize;
     out.textureLayers = device.textureLayers;
+    out.volumeSize = device.volumeSize;
     if (limits.resourceMemoryMiB) {
         out.bytes = std::size_t(*limits.resourceMemoryMiB * MiB);
     } else {

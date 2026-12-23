@@ -46,41 +46,6 @@ Version unpack(std::uint32_t v) {
     return Version{VK_API_VERSION_MAJOR(v), VK_API_VERSION_MINOR(v), VK_API_VERSION_PATCH(v)};
 }
 
-VkFormat toVk(Format f) {
-    switch (f) {
-    case Format::RGBA8Unorm: return VK_FORMAT_R8G8B8A8_UNORM;
-    case Format::BGRA8Unorm: return VK_FORMAT_B8G8R8A8_UNORM;
-    case Format::RGBA8Srgb: return VK_FORMAT_R8G8B8A8_SRGB;
-    case Format::BGRA8Srgb: return VK_FORMAT_B8G8R8A8_SRGB;
-    case Format::RGBA16Float: return VK_FORMAT_R16G16B16A16_SFLOAT;
-    case Format::D32Float: return VK_FORMAT_D32_SFLOAT;
-    case Format::R8Unorm: return VK_FORMAT_R8_UNORM;
-    case Format::R32Uint: return VK_FORMAT_R32_UINT;
-    case Format::R32Float: return VK_FORMAT_R32_SFLOAT;
-    case Format::RGBA32Float: return VK_FORMAT_R32G32B32A32_SFLOAT;
-    case Format::RG8Unorm: return VK_FORMAT_R8G8_UNORM;
-    case Format::R16Float: return VK_FORMAT_R16_SFLOAT;
-    }
-    return VK_FORMAT_UNDEFINED;
-}
-
-std::optional<Format> fromVk(VkFormat f) {
-    switch (f) {
-    case VK_FORMAT_R8G8B8A8_UNORM: return Format::RGBA8Unorm;
-    case VK_FORMAT_B8G8R8A8_UNORM: return Format::BGRA8Unorm;
-    case VK_FORMAT_R8G8B8A8_SRGB: return Format::RGBA8Srgb;
-    case VK_FORMAT_B8G8R8A8_SRGB: return Format::BGRA8Srgb;
-    case VK_FORMAT_R16G16B16A16_SFLOAT: return Format::RGBA16Float;
-    case VK_FORMAT_R8_UNORM: return Format::R8Unorm;
-    case VK_FORMAT_R32_UINT: return Format::R32Uint;
-    case VK_FORMAT_R32_SFLOAT: return Format::R32Float;
-    case VK_FORMAT_R32G32B32A32_SFLOAT: return Format::RGBA32Float;
-    case VK_FORMAT_R8G8_UNORM: return Format::RG8Unorm;
-    case VK_FORMAT_R16_SFLOAT: return Format::R16Float;
-    default: return std::nullopt;
-    }
-}
-
 VkFormat toVk(VertexFormat f) {
     switch (f) {
     case VertexFormat::Float: return VK_FORMAT_R32_SFLOAT;
@@ -125,35 +90,6 @@ using namespace detail;
 
 std::string Version::text() const {
     return std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(patch);
-}
-
-const char* formatName(Format f) noexcept {
-    switch (f) {
-    case Format::RGBA8Unorm: return "rgba8";
-    case Format::BGRA8Unorm: return "bgra8";
-    case Format::RGBA8Srgb: return "rgba8-srgb";
-    case Format::BGRA8Srgb: return "bgra8-srgb";
-    case Format::RGBA16Float: return "rgba16f";
-    case Format::D32Float: return "d32f";
-    case Format::R8Unorm: return "r8";
-    case Format::R32Uint: return "r32u";
-    case Format::R32Float: return "r32f";
-    case Format::RGBA32Float: return "rgba32f";
-    case Format::RG8Unorm: return "rg8";
-    case Format::R16Float: return "r16f";
-    }
-    return "unknown";
-}
-
-std::uint32_t bytesPerPixel(Format f) noexcept {
-    switch (f) {
-    case Format::R8Unorm: return 1;
-    case Format::RG8Unorm:
-    case Format::R16Float: return 2;
-    case Format::RGBA16Float: return 8;
-    case Format::RGBA32Float: return 16;
-    default: return 4;
-    }
 }
 
 const char* kindName(AdapterKind k) noexcept {
@@ -221,6 +157,7 @@ Adapter describe(const VolkInstanceTable& vki, VkPhysicalDevice pd, std::uint32_
     a.maxTextureSize = props.properties.limits.maxImageDimension2D;
     a.maxCubeSize = props.properties.limits.maxImageDimensionCube;
     a.maxTextureLayers = props.properties.limits.maxImageArrayLayers;
+    a.maxVolumeSize = props.properties.limits.maxImageDimension3D;
     // VkSampleCountFlags uses the count itself as its bit.
     a.sampleCounts = props.properties.limits.framebufferColorSampleCounts & props.properties.limits.framebufferDepthSampleCounts;
     VkPhysicalDeviceFeatures basic{};

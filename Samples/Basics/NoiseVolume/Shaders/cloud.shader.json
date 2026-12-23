@@ -1,0 +1,6 @@
+{
+  "name": "cloud",
+  "hooks": ["surface"],
+  "uniforms": { "low": "vec3", "high": "vec3", "sun": "vec3", "cover": "float" },
+  "textures": { "noise": "3d" }
+}

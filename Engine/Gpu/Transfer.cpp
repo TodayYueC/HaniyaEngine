@@ -218,7 +218,8 @@ Result<QueueValue> Device::Impl::uploadTexture(TextureObject& t, std::span<const
         return Error{ErrorCode::Unsupported, where, "depth textures cannot be uploaded"};
     if (mip >= t.mips)
         return Error{ErrorCode::OutOfRange, where, "mip " + std::to_string(mip) + " of a texture with " + std::to_string(t.mips) + " levels"};
-    if (layer >= t.layers)
+    const bool volume = t.dimension == TextureDimension::Tex3D;
+    if (layer >= (volume ? std::max(1u, t.layers >> mip) : t.layers))
         return Error{ErrorCode::OutOfRange, where, "layer " + std::to_string(layer) + " of a texture with " + std::to_string(t.layers) + " layers"};
     std::uint32_t width = std::max(1u, t.width >> mip), height = std::max(1u, t.height >> mip);
     if (w) {
@@ -261,8 +262,8 @@ Result<QueueValue> Device::Impl::uploadTexture(TextureObject& t, std::span<const
         vmaFlushAllocation(allocator, ring.allocation, to, row * rows);
         VkBufferImageCopy region{};
         region.bufferOffset = to;
-        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1};
-        region.imageOffset = {static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0 + y), 0};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, volume ? 0u : layer, 1};
+        region.imageOffset = {static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0 + y), volume ? static_cast<std::int32_t>(layer) : 0};
         region.imageExtent = {width, rows, 1};
         vk.vkCmdCopyBufferToImage(batch.cmd, ring.buffer, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         y += rows;

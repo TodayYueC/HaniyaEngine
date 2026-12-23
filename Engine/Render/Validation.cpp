@@ -65,37 +65,52 @@ Vec3 vertexPosition(const MeshData& m, std::uint32_t index) noexcept {
     return out;
 }
 
-std::size_t channels(PixelFormat format) noexcept {
+PixelTraits traits(PixelFormat format) noexcept {
+    using F = PixelFormat;
+    using V = PixelValues;
     switch (format) {
-    case PixelFormat::RGBA8:
-    case PixelFormat::RGBA16F:
-    case PixelFormat::RGBA32F: return 4;
-    case PixelFormat::RG8: return 2;
-    case PixelFormat::R8:
-    case PixelFormat::R16F:
-    case PixelFormat::R32F:
-    case PixelFormat::D32F: return 1;
+    case F::RGBA8: return {4, 4, V::Unorm};
+    case F::R8: return {1, 1, V::Unorm};
+    case F::RG8: return {2, 2, V::Unorm};
+    case F::RGBA16F: return {4, 8, V::Float};
+    case F::RGBA32F: return {4, 16, V::Float};
+    case F::R16F: return {1, 2, V::Float};
+    case F::R32F: return {1, 4, V::Float};
+    case F::D32F: return {1, 4, V::Depth};
+    case F::RG16F: return {2, 4, V::Float};
+    case F::RG32F: return {2, 8, V::Float};
+    case F::RG11B10F: return {3, 4, V::Float, true};
+    case F::RGB10A2: return {4, 4, V::Unorm, true};
+    case F::R16: return {1, 2, V::Unorm};
+    case F::RG16: return {2, 4, V::Unorm};
+    case F::RGBA16: return {4, 8, V::Unorm};
+    case F::R8UI: return {1, 1, V::Uint};
+    case F::RG8UI: return {2, 2, V::Uint};
+    case F::RGBA8UI: return {4, 4, V::Uint};
+    case F::R16UI: return {1, 2, V::Uint};
+    case F::RG16UI: return {2, 4, V::Uint};
+    case F::RGBA16UI: return {4, 8, V::Uint};
+    case F::R32UI: return {1, 4, V::Uint};
+    case F::RG32UI: return {2, 8, V::Uint};
+    case F::RGBA32UI: return {4, 16, V::Uint};
+    case F::R8I: return {1, 1, V::Int};
+    case F::RG8I: return {2, 2, V::Int};
+    case F::RGBA8I: return {4, 4, V::Int};
+    case F::R16I: return {1, 2, V::Int};
+    case F::RG16I: return {2, 4, V::Int};
+    case F::RGBA16I: return {4, 8, V::Int};
+    case F::R32I: return {1, 4, V::Int};
+    case F::RG32I: return {2, 8, V::Int};
+    case F::RGBA32I: return {4, 16, V::Int};
     }
-    return 0;
+    return {};
 }
 
-std::size_t bytesPerTexel(PixelFormat format) noexcept {
-    switch (format) {
-    case PixelFormat::R8: return 1;
-    case PixelFormat::RG8:
-    case PixelFormat::R16F: return 2;
-    case PixelFormat::RGBA8:
-    case PixelFormat::R32F:
-    case PixelFormat::D32F: return 4;
-    case PixelFormat::RGBA16F: return 8;
-    case PixelFormat::RGBA32F: return 16;
-    }
-    return 0;
-}
-
+std::size_t channels(PixelFormat format) noexcept { return traits(format).channels; }
+std::size_t bytesPerTexel(PixelFormat format) noexcept { return traits(format).bytes; }
 bool isFloatOrDepth(PixelFormat format) noexcept {
-    return format == PixelFormat::RGBA16F || format == PixelFormat::RGBA32F ||
-           format == PixelFormat::R16F || format == PixelFormat::R32F || format == PixelFormat::D32F;
+    const auto v = traits(format).values;
+    return v == PixelValues::Float || v == PixelValues::Depth;
 }
 
 std::size_t bytes(const MeshData& m) noexcept {
@@ -254,9 +269,14 @@ Status validate(const MeshData& m) {
     return {};
 }
 
+static bool canHaveMipmaps(PixelFormat format) noexcept {
+    const auto f = traits(format);
+    return !f.integer() && !f.packed && f.values != PixelValues::Depth;
+}
+
 bool makesMipmaps(const TextureData& t) noexcept {
-    return t.mipmaps.value_or(t.format == PixelFormat::RGBA8) && t.format != PixelFormat::D32F &&
-           t.dimension == TextureDimension::Tex2D && t.filter == Filter::Linear && !t.append.previous && !t.pixels.empty() &&
+    return t.mipmaps.value_or(t.format == PixelFormat::RGBA8 && t.dimension == TextureDimension::Tex2D) && canHaveMipmaps(t.format) &&
+           t.filter == Filter::Linear && !t.append.previous && !t.pixels.empty() &&
            !hasUsage(t.usage, TextureUsage::Storage) && !hasUsage(t.usage, TextureUsage::RenderTarget);
 }
 
@@ -290,6 +310,11 @@ Status validate(const TextureData& t) {
     case TextureDimension::Tex2DArray:
         if (t.layers == 0) return Error{ErrorCode::OutOfRange, "texture.layers", "Tex2DArray needs at least one layer"};
         break;
+    case TextureDimension::Tex3D:
+        if (t.layers == 0) return Error{ErrorCode::OutOfRange, "texture.depth", "a 3D texture needs a depth of at least 1"};
+        if (hasUsage(t.usage, TextureUsage::RenderTarget)) return invalid("texture.usage", "a 3D texture cannot be drawn into; write it from a compute shader");
+        if (t.format == PixelFormat::D32F) return invalid("texture.format", "a 3D texture cannot hold depth");
+        break;
     default:
         return invalid("texture.dimension", "unknown texture dimension");
     }
@@ -308,6 +333,8 @@ Status validate(const TextureData& t) {
     if (t.wrap > Wrap::Mirror || (t.wrapV && *t.wrapV > Wrap::Mirror)) return invalid("texture.wrap", "unknown texture wrap");
     if (t.srgb && !supportsSrgb(t))
         return invalid("texture.srgb", "sRGB is only supported for RGBA8 (without Storage) and 2D sampled R8 textures with pixel data");
+    if (t.mipmaps.value_or(false) && !canHaveMipmaps(t.format))
+        return invalid("texture.mipmaps", "are not made for integer, packed and depth formats");
     if (!t.mipPixels.empty() && (t.format != PixelFormat::RGBA8 || t.dimension != TextureDimension::Tex2D ||
                                  t.filter != Filter::Linear || t.pixels.empty() ||
                                  t.mipPixels.size() != mipBytes(t.width, t.height)))

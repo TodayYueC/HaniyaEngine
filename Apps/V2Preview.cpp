@@ -61,10 +61,10 @@ public:
             };
             if (reusing_) callbacks.loading = reusing_;
             callbacks.compileShader = [this](const script::ShaderCompileRequest& request) {
-                return play_.materials().compile(v2shaders::requestToShaderSource(request));
+                return play_.materials().compile(request);
             };
             callbacks.renderTexture = [this](const script::TextureJob& job, render::Resources& resources) {
-                return bakeTexture(play_.device(), play_.materials(), resources, job.data, v2pipeline::toRendererPass(job.pass));
+                return bakeTexture(play_.device(), play_.materials(), resources, job.data, job.pass);
             };
             callbacks.debugLines = [this](std::span<const script::DebugLine> lines) {
                 lines_.add(lines, play_.session()->simulation().tick().value, play_.manifest().tickHz);

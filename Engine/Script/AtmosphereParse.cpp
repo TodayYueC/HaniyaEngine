@@ -1,23 +1,8 @@
 // Parses JS AtmosphereDesc for StepContext::setAtmosphere.
-#include "Internal.hpp"
+#include "Fields.hpp"
 
 namespace haniya::script {
 namespace {
-
-bool parseToneMap(std::string_view s, ToneMapKind& out) noexcept {
-    if (s == "agx") { out = ToneMapKind::AgX; return true; }
-    if (s == "acesFilmic") { out = ToneMapKind::ACESFilmic; return true; }
-    if (s == "neutral") { out = ToneMapKind::Neutral; return true; }
-    if (s == "none") { out = ToneMapKind::None; return true; }
-    return false;
-}
-
-bool parseSkyMode(std::string_view s, SkyModeKind& out) noexcept {
-    if (s == "gradient") { out = SkyModeKind::Gradient; return true; }
-    if (s == "rayleighMie") { out = SkyModeKind::RayleighMie; return true; }
-    if (s == "none") { out = SkyModeKind::None; return true; }
-    return false;
-}
 
 Status jsOptVec3(JSContext* ctx, JSValueConst obj, JsName key, render::Vec3& dst, std::string_view path) {
     float a[3]{dst.x, dst.y, dst.z};
@@ -38,28 +23,11 @@ Status jsOptOptionalVec3(JSContext* ctx, JSValueConst obj, JsName key,
     return {};
 }
 
-Status parseSubObj(JSContext* ctx, JSValueConst obj, JsName key, std::string_view path,
-                   const std::function<Status(JSValueConst)>& fn) {
-    JSValue v = jsGetProp(ctx, obj, key);
-    if (JS_IsUndefined(v)) { JS_FreeValue(ctx, v); return {}; }
-    if (!JS_IsObject(v) || JS_IsNull(v) || JS_IsArray(v)) {
-        JS_FreeValue(ctx, v);
-        return Error{ErrorCode::InvalidValue, std::string(path), "expected object"};
-    }
-    auto err = fn(v);
-    JS_FreeValue(ctx, v);
-    return err;
-}
-
 Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
     if (!JS_IsObject(obj) || JS_IsNull(obj) || JS_IsArray(obj))
         return Error{ErrorCode::InvalidValue, "atmosphere", "expected atmosphere descriptor"};
     if (auto e = jsOptBool(ctx, obj, "hdr", a.hdr, "atmosphere.hdr")) return e;
-    std::string tm;
-    bool hasTm = false;
-    if (auto e = jsOptString(ctx, obj, "toneMap", tm, "atmosphere.toneMap", &hasTm)) return e;
-    if (hasTm && !parseToneMap(tm, a.toneMap))
-        return Error{ErrorCode::InvalidValue, "atmosphere.toneMap", "expected 'agx', 'acesFilmic', 'neutral', or 'none'"};
+    if (auto e = jsOptName(ctx, obj, "toneMap", a.toneMap, "atmosphere.toneMap")) return e;
     if (auto e = jsOptFloat(ctx, obj, "exposure", a.exposure, "atmosphere.exposure")) return e;
 
     if (auto e = parseSubObj(ctx, obj, "bloom", "atmosphere.bloom", [&](JSValueConst b) -> Status {
@@ -86,12 +54,8 @@ Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
         return e;
 
     if (auto e = parseSubObj(ctx, obj, "sky", "atmosphere.sky", [&](JSValueConst s) -> Status {
-            std::string m;
-            bool hasM = false;
-            if (auto r = jsOptString(ctx, s, "mode", m, "atmosphere.sky.mode", &hasM)) return r;
+            if (auto r = jsOptName(ctx, s, "mode", a.sky.mode, "atmosphere.sky.mode")) return r;
             if (auto r = jsOptString(ctx, s, "shader", a.sky.shader, "atmosphere.sky.shader")) return r;
-            if (hasM && !parseSkyMode(m, a.sky.mode))
-                return Error{ErrorCode::InvalidValue, "atmosphere.sky.mode", "expected 'gradient', 'rayleighMie', or 'none'"};
             if (auto r = jsOptVec3(ctx, s, "zenith", a.sky.zenith, "atmosphere.sky.zenith")) return r;
             if (auto r = jsOptVec3(ctx, s, "horizon", a.sky.horizon, "atmosphere.sky.horizon")) return r;
             if (auto r = jsOptVec3(ctx, s, "ground", a.sky.ground, "atmosphere.sky.ground")) return r;
@@ -113,15 +77,7 @@ Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
         return e;
 
     return parseSubObj(ctx, obj, "lut", "atmosphere.lut", [&](JSValueConst l) -> Status {
-        JSValue tv = JS_GetPropertyStr(ctx, l, "texture");
-        if (!JS_IsUndefined(tv) && !JS_IsNull(tv)) {
-            auto h = unpackHandle<render::TextureTag>(ctx, tv, "atmosphere.lut.texture");
-            JS_FreeValue(ctx, tv);
-            if (auto* err = std::get_if<Error>(&h)) return *err;
-            a.lut.texture = std::get<render::TextureHandle>(h);
-        } else {
-            JS_FreeValue(ctx, tv);
-        }
+        if (auto r = jsOptHandle<render::TextureTag>(ctx, l, "texture", a.lut.texture, "atmosphere.lut.texture")) return r;
         return jsOptFloat(ctx, l, "intensity", a.lut.intensity, "atmosphere.lut.intensity");
     });
 }

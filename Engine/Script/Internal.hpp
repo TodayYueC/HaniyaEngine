@@ -523,11 +523,6 @@ Status validateAndCommitQuery(JSContext* ctx, Instance& inst, world::StepContext
 
 // Resources.cpp, ResourceMeshes.cpp, ResourceBuffers.cpp, MaterialParse.cpp, ShaderParse.cpp, PipelineParse.cpp & ExtBindings.cpp
 render::Resources::Transaction* requireResourceTx(JSContext* ctx, Instance* inst, std::string_view op);
-bool parsePixelFormat(std::string_view s, render::PixelFormat& out) noexcept;
-bool parseTextureUsageFlag(std::string_view s, render::TextureUsage& flag) noexcept;
-bool parseBlendMode(std::string_view s, render::BlendMode& out) noexcept;
-bool parseCullMode(std::string_view s, render::CullMode& out) noexcept;
-bool parseFilter(std::string_view s, render::Filter& out) noexcept;
 // "wrap": one mode, or [horizontal, vertical]. Leaves both as they are when absent.
 Status jsOptWrap(JSContext* ctx, JSValueConst obj, std::optional<render::Wrap>& wrap, std::optional<render::Wrap>& wrapV,
                  const std::string& path);

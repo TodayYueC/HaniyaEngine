@@ -2,10 +2,19 @@
 // canvas. Both can be given to createTexture, replaceTexture and gen.image as they are.
 (native, lib) => {
   "use strict";
+  // Numbers for each texel, the array that holds them, and how a value is stored: 8 or 16 bits stand for 0..1,
+  // half floats, or as it is. Packed formats have a word for each texel.
   const formats = {
     rgba8: [4, Uint8Array, 255], r8: [1, Uint8Array, 255], rg8: [2, Uint8Array, 255],
-    rgba16f: [4, Uint16Array, 0], r16f: [1, Uint16Array, 0], rgba32f: [4, Float32Array, 0], r32f: [1, Float32Array, 0],
+    r16: [1, Uint16Array, 65535], rg16: [2, Uint16Array, 65535], rgba16: [4, Uint16Array, 65535],
+    rgba16f: [4, Uint16Array, "half"], r16f: [1, Uint16Array, "half"], rg16f: [2, Uint16Array, "half"],
+    rgba32f: [4, Float32Array], r32f: [1, Float32Array], rg32f: [2, Float32Array], rg11b10f: [1, Uint32Array, "packed"], rgb10a2: [1, Uint32Array, "packed"],
   };
+  for (const [bits, unsigned, signed] of [[8, Uint8Array, Int8Array], [16, Uint16Array, Int16Array], [32, Uint32Array, Int32Array]])
+    for (const [channels, names] of [[1, "r"], [2, "rg"], [4, "rgba"]]) {
+      formats[`${names}${bits}ui`] = [channels, unsigned];
+      formats[`${names}${bits}i`] = [channels, signed];
+    }
   const size = (value, name) => {
     if (!Number.isInteger(value) || value < 1) throw new RangeError(`${name}: width and height must be positive integers`);
     return value;
@@ -25,28 +34,41 @@
     return sign * (exponent ? (1 + fraction / 1024) * 2 ** (exponent - 15) : fraction * 2 ** -24);
   };
 
+  const unit = (v, whole) => Math.floor(Math.min(Math.max(v, 0), 1) * whole + 0.5);
+  const packing = {
+    rgb10a2: [([r, g, b, a = 1]) => (unit(r, 1023) | (unit(g, 1023) << 10) | (unit(b, 1023) << 20) | (unit(a, 3) << 30)) >>> 0,
+      (w) => [(w & 1023) / 1023, ((w >>> 10) & 1023) / 1023, ((w >>> 20) & 1023) / 1023, (w >>> 30) / 3]],
+    // Half floats without a sign and with a shorter fraction.
+    rg11b10f: [([r, g, b]) => ((half(Math.max(r, 0)) >>> 4) | ((half(Math.max(g, 0)) >>> 4) << 11) | ((half(Math.max(b, 0)) >>> 5) << 22)) >>> 0,
+      (w) => [unhalf((w & 2047) << 4), unhalf(((w >>> 11) & 2047) << 4), unhalf((w >>> 22) << 5)]],
+  };
+
   lib.DataTexture = class DataTexture {
-    constructor({ width, height, format = "rgba8", srgb = false, pixels }) {
+    constructor({ width, height, format = "rgba8", srgb = false, dimension = "2d", layers, depth, pixels }) {
       const layout = formats[format];
       if (!layout) throw new TypeError(`DataTexture: unknown format ${format}; expected ${Object.keys(formats).join(", ")}`);
       this.width = size(width, "DataTexture");
       this.height = size(height, "DataTexture");
       this.format = format;
       this.srgb = srgb;
-      const length = width * height * layout[0];
+      this.dimension = dimension;
+      this.layers = dimension === "3d" ? depth ?? layers ?? 1 : layers ?? (dimension === "cube" ? 6 : 1);
+      if (!Number.isInteger(this.layers) || this.layers < 1) throw new RangeError("DataTexture: layers and depth must be positive integers");
+      const length = width * height * this.layers * layout[0];
       if (pixels && (!(pixels instanceof layout[1]) || pixels.length !== length))
         throw new TypeError(`DataTexture: ${format} pixels must be a ${layout[1].name} of length ${length}`);
       this.pixels = pixels ?? new layout[1](length);
     }
-    get(x, y) {
-      const [channels, , whole] = formats[this.format], i = this.#index(x, y) * channels, out = [];
+    get(x, y, z = 0) {
+      const [channels, , stored] = formats[this.format], i = this.#index(x, y, z) * channels, out = [];
+      if (stored === "packed") return packing[this.format][1](this.pixels[i]);
       for (let k = 0; k < channels; k++) {
         const v = this.pixels[i + k];
-        out.push(whole ? v / whole : this.pixels instanceof Uint16Array ? unhalf(v) : v);
+        out.push(stored === "half" ? unhalf(v) : stored ? v / stored : v);
       }
       return out;
     }
-    set(x, y, value) { this.#write(this.#index(x, y), value); }
+    set(x, y, value, z = 0) { this.#write(this.#index(x, y, z), value); }
     fill(value) {
       const [channels] = formats[this.format];
       if (typeof value !== "function") {
@@ -54,18 +76,23 @@
         for (let done = channels; done < this.pixels.length; done *= 2) this.pixels.copyWithin(done, 0, Math.min(done, this.pixels.length - done));
         return this;
       }
-      for (let y = 0, i = 0; y < this.height; y++) for (let x = 0; x < this.width; x++, i++) this.#write(i, value(x, y));
+      for (let z = 0, i = 0; z < this.layers; z++) for (let y = 0; y < this.height; y++) for (let x = 0; x < this.width; x++, i++) this.#write(i, value(x, y, z));
       return this;
     }
-    #index(x, y) {
-      if (!(x >= 0 && x < this.width && y >= 0 && y < this.height)) throw new RangeError(`DataTexture: pixel ${x}, ${y} is outside of ${this.width} x ${this.height}`);
-      return Math.floor(y) * this.width + Math.floor(x);
+    #index(x, y, z) {
+      if (!(x >= 0 && x < this.width && y >= 0 && y < this.height && z >= 0 && z < this.layers))
+        throw new RangeError(`DataTexture: pixel ${x}, ${y}${this.layers > 1 ? `, ${z}` : ""} is outside of ${this.width} x ${this.height}${this.layers > 1 ? ` x ${this.layers}` : ""}`);
+      return (Math.floor(z) * this.height + Math.floor(y)) * this.width + Math.floor(x);
     }
     #write(index, value) {
-      const [channels, , whole] = formats[this.format], one = typeof value === "number";
+      const [channels, , stored] = formats[this.format], one = typeof value === "number";
+      if (stored === "packed") {
+        this.pixels[index] = packing[this.format][0](one ? [value, value, value, value] : value);
+        return;
+      }
       for (let k = 0; k < channels; k++) {
         const v = one ? value : value[k] ?? (k === 3 ? 1 : 0);
-        this.pixels[index * channels + k] = whole ? Math.min(Math.max(v, 0), 1) * whole + 0.5 : this.pixels instanceof Uint16Array ? half(v) : v;
+        this.pixels[index * channels + k] = stored === "half" ? half(v) : stored ? unit(v, stored) : v;
       }
     }
   };

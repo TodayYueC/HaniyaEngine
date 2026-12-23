@@ -1,0 +1,18 @@
+{
+  "format": 2,
+  "id": "4c1e8f1fd2a34b0b9a5b6b3c77d1a902",
+  "name": "Noise volume",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "shadersDir": "Shaders",
+  "tickHz": 60,
+  "window": { "title": "Noise volume", "width": 1280, "height": 720, "resizable": true },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft"],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"],
+    "thin": ["key:KeyS", "key:ArrowDown"],
+    "thick": ["key:KeyW", "key:ArrowUp"]
+  }
+}

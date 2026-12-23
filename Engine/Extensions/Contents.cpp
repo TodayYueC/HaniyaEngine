@@ -1,5 +1,6 @@
 // Operators, importers and GPU programs that extensions register.
 #include "Staging.hpp"
+#include <haniya/render/Names.hpp>
 #include <algorithm>
 #include <map>
 
@@ -176,20 +177,32 @@ int32_t registerGpuOperator(void* host, const HaniyaGpuOperatorDesc* d, HaniyaEx
     };
     if (taken(self.services->gpuOperators) || taken(self.shaders))
         return refuse(err, HANIYA_EXT_CONFLICT, "GPU operator already registered: " + out.name);
-    if (!script::parseShaderMode(d->mode, out.mode))
-        return refuse(err, HANIYA_EXT_INVALID_VALUE, out.name + ": unknown mode '" + d->mode + "'");
+    const auto mode = render::named<render::ShaderMode>(d->mode);
+    if (!mode) return refuse(err, HANIYA_EXT_INVALID_VALUE, out.name + ": unknown mode '" + d->mode + "', " + render::expected<render::ShaderMode>());
+    out.mode = *mode;
     for (std::uint32_t i = 0; i < d->uniform_count; ++i) {
-        script::ShaderUniformDesc uniform;
-        if (!plainName(d->uniforms[i].name) || !d->uniforms[i].type || !script::parseUniformType(d->uniforms[i].type, uniform.type))
-            return refuse(err, HANIYA_EXT_INVALID_VALUE, out.name + ": invalid uniform");
-        uniform.name = d->uniforms[i].name;
-        out.uniforms.push_back(std::move(uniform));
+        const auto type = d->uniforms[i].type ? render::named<render::UniformType>(d->uniforms[i].type) : std::nullopt;
+        if (!plainName(d->uniforms[i].name) || !type) return refuse(err, HANIYA_EXT_INVALID_VALUE, out.name + ": invalid uniform");
+        out.uniforms.push_back({d->uniforms[i].name, *type});
     }
-    for (const auto& hook : list(d->hooks))
-        if (!script::parseShaderHook(hook, out.hooks)) return refuse(err, HANIYA_EXT_INVALID_VALUE, out.name + ": unknown hook '" + hook + "'");
-    out.textures = list(d->textures);
+    for (const auto& name : list(d->hooks)) {
+        const auto hook = render::named<render::ShaderHook>(name);
+        if (!hook) return refuse(err, HANIYA_EXT_INVALID_VALUE, out.name + ": unknown hook '" + name + "', " + render::expected<render::ShaderHook>());
+        out.hooks |= *hook;
+    }
+    // "ramp", or "sky:cube" where it is not an ordinary texture.
+    const auto textures = [&](const char* const* names, std::vector<render::ShaderTexture>& to) {
+        for (const auto& text : list(names)) {
+            const auto colon = text.find(':');
+            const auto kind = colon == text.npos ? render::TextureKind::Flat : render::named<render::TextureKind>(std::string_view(text).substr(colon + 1));
+            if (!kind) return false;
+            to.emplace_back(text.substr(0, colon), *kind);
+        }
+        return true;
+    };
+    if (!textures(d->textures, out.textures) || !textures(d->storage_textures, out.storageTextures))
+        return refuse(err, HANIYA_EXT_INVALID_VALUE, out.name + ": after the colon of a texture, " + render::expected<render::TextureKind>());
     out.buffers = list(d->buffers);
-    out.storageTextures = list(d->storage_textures);
     self.shaders.push_back(std::move(out));
     return HANIYA_EXT_OK;
 }

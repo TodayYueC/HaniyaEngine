@@ -304,7 +304,7 @@ struct Device::Impl {
     VkImageView createView(VkImage image, Format format, std::uint32_t mips,
                            TextureDimension dimension = TextureDimension::Tex2D, std::uint32_t layers = 1,
                            std::uint32_t usage = 0);
-    VkImageView createStorageView(VkImage image, Format format, std::uint32_t mip, std::uint32_t layer);
+    VkImageView createStorageView(VkImage image, Format format, TextureDimension dimension, std::uint32_t mip, std::uint32_t layer);
     void destroyTexture(const detail::TextureObject& object);
     VkSharingMode sharing(bool shared, std::uint32_t& count, const std::uint32_t*& families) const;
 

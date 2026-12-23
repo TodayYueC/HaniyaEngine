@@ -101,9 +101,9 @@ void testAtmosphereAndPipelineRoundTrip() {
     )");
     check(!err, err ? err->message.c_str() : "");
     check(h.shaders.size() == 2, "expected 2 compiled shaders");
-    check(h.shaders[0].mode == 3 && h.shaders[0].storageTextures.size() == 1 && h.shaders[0].storageTextures[0] == "imgOut",
+    check(h.shaders[0].mode == render::ShaderMode::Compute && h.shaders[0].storageTextures.size() == 1 && h.shaders[0].storageTextures[0] == render::ShaderTexture("imgOut"),
           "compute shader request mismatch");
-    check(h.shaders[1].mode == 4, "pass shader mode mismatch");
+    check(h.shaders[1].mode == render::ShaderMode::Pass, "pass shader mode mismatch");
     check(h.atmosphereCalls == 1 && h.atmosphere.has_value(), "atmosphere not delivered");
     check(h.atmosphere->toneMap == script::ToneMapKind::ACESFilmic && std::abs(h.atmosphere->exposure - 1.25f) < 1e-5f,
           "atmosphere toneMap/exposure mismatch");

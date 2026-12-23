@@ -1,3 +1,4 @@
+#include <haniya/render/Names.hpp>
 #include "Raw.hpp"
 #include <algorithm>
 #include <cmath>
@@ -90,29 +91,27 @@ Result<Value> rawMesh(const Request& r) {
     return Value{std::move(model)};
 }
 
-struct Format { std::string_view name; render::PixelFormat format; std::uint32_t channels, depth; };
-constexpr Format formats[] = {
-    {"rgba8", render::PixelFormat::RGBA8, 4, 8}, {"r8", render::PixelFormat::R8, 1, 8}, {"rg8", render::PixelFormat::RG8, 2, 8},
-    {"rgba16f", render::PixelFormat::RGBA16F, 4, 16}, {"rgba32f", render::PixelFormat::RGBA32F, 4, 32},
-    {"r16f", render::PixelFormat::R16F, 1, 16}, {"r32f", render::PixelFormat::R32F, 1, 32},
-};
-
 Result<Value> rawImage(const Request& r) {
     const double w = r.params.at("width"), h = r.params.at("height");
-    if (w < 1 || h < 1 || w > UINT32_MAX || h > UINT32_MAX || w != std::floor(w) || h != std::floor(h))
-        return invalid("size", "width and height must be positive integers");
+    const auto dimension = *render::named<render::TextureDimension>(r.option("dimension"));
+    const double layers = dimension == render::TextureDimension::Cube ? 6 : r.params.at("layers");
+    for (const double side : {w, h, layers})
+        if (side < 1 || side > UINT32_MAX || side != std::floor(side)) return invalid("size", "width, height and layers must be positive integers");
     const auto usageText = r.option("usage");
     ImageAsset image;
     image.usage = usageText == "data" ? Usage::Data : usageText == "normal" ? Usage::Normal : Usage::Color;
     if (image.usage == Usage::Color && r.params.at("srgb") == 0) image.usage = Usage::Data;
-    const auto& format = *std::find_if(std::begin(formats), std::end(formats), [&](const Format& f) { return f.name == r.option("format"); });
-    image.sourceFormat = format.name;
-    image.sourceChannels = format.channels;
-    image.bitDepth = format.depth;
+    const auto format = *render::named<render::PixelFormat>(r.option("format"));
+    const auto traits = render::traits(format);
+    image.sourceFormat = r.option("format");
+    image.sourceChannels = traits.channels;
+    image.bitDepth = traits.packed ? 10 : traits.bytes * 8u / traits.channels;
     auto& t = image.texture;
     t.width = std::uint32_t(w);
     t.height = std::uint32_t(h);
-    t.format = format.format;
+    t.format = format;
+    t.dimension = dimension;
+    t.layers = std::uint32_t(layers);
     t.filter = r.option("filter") == "nearest" ? render::Filter::Nearest : render::Filter::Linear;
     const auto wrap = [](std::string_view s) {
         return s == "clamp" ? render::Wrap::Clamp : s == "mirror" ? render::Wrap::Mirror : render::Wrap::Repeat;
@@ -120,12 +119,12 @@ Result<Value> rawImage(const Request& r) {
     t.wrap = wrap(r.option("wrap"));
     if (!r.option("wrapV").empty() && r.option("wrapV") != r.option("wrap")) t.wrapV = wrap(r.option("wrapV"));
     t.srgb = image.usage == Usage::Color && render::supportsSrgb(t);
-    const double expected = w * h * format.channels * (format.depth / 8);
+    const double expected = w * h * layers * traits.bytes;
     if (const auto* bytes = r.blob("pixels")) {
         t.pixels = *bytes;
     } else {
         const auto pixels = r.array("pixels");
-        if (format.depth != 8 && !pixels.empty()) return invalid("pixels", "give " + image.sourceFormat + " pixels as a TypedArray");
+        if (traits.bytes != traits.channels && !pixels.empty()) return invalid("pixels", "give " + image.sourceFormat + " pixels as a TypedArray");
         t.pixels.resize(pixels.size());
         for (std::size_t i = 0; i < pixels.size(); ++i) {
             if (pixels[i] < 0 || pixels[i] > 255 || pixels[i] != std::floor(pixels[i]))
@@ -181,12 +180,16 @@ void addRawOperators(Registry& registry) {
         add("mesh", std::move(op));
     }
     {
-        Operator op{1, {{"width",1},{"height",1},{"srgb",1}}, 0, rawImage};
+        Operator op{1, {{"width",1},{"height",1},{"layers",1},{"srgb",1}}, 0, rawImage};
         op.outputKind = "image"; op.category = "raw";
-        op.stringDefaults = {{"usage","color"},{"format","rgba8"},{"filter","linear"},{"wrap","repeat"},{"wrapV",""}};
+        op.stringDefaults = {{"usage","color"},{"format","rgba8"},{"filter","linear"},{"wrap","repeat"},{"wrapV",""},{"dimension","2d"}};
         op.paramMeta["usage"] = {"What the channels mean", {}, {}, false, false, {"color","data","normal"}};
         op.paramMeta["format"] = {"Channel layout of pixels", {}, {}, false, false, {}};
-        for (const auto& f : formats) op.paramMeta["format"].choices.emplace_back(f.name);
+        for (const auto& [name, format] : render::names<render::PixelFormat>())
+            if (format != render::PixelFormat::D32F) op.paramMeta["format"].choices.emplace_back(name);
+        op.paramMeta["dimension"] = {"One picture, several of the same size, the six sides of a cube, or a volume", {}, {}, false, false, {}};
+        for (const auto& [name, unused] : render::names<render::TextureDimension>()) op.paramMeta["dimension"].choices.emplace_back(name);
+        op.paramMeta["layers"] = {"Pictures of a 2dArray, or the depth of a 3d image", 1, UINT32_MAX, true, false, {}};
         op.paramMeta["filter"].choices = {"linear","nearest"};
         op.paramMeta["wrap"].choices = {"repeat","clamp","mirror"};
         op.paramMeta["wrapV"] = {"Vertical addressing, when it differs from wrap", {}, {}, false, false, {"","repeat","clamp","mirror"}};

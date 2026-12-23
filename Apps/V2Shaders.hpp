@@ -1,6 +1,7 @@
 #pragma once
 // Helpers for compiling dual-layer Slang shaders from JSON ops, script requests, and project shader folders.
 #include <haniya/base/Paths.hpp>
+#include <haniya/render/Names.hpp>
 #include <haniya/renderer/Renderer.hpp>
 #include <haniya/gpu/Shaders.hpp>
 #include <haniya/runtime/Session.hpp>
@@ -37,73 +38,28 @@ inline std::string readFileText(const std::filesystem::path& file) {
     return ss.str();
 }
 
-inline render::UniformType parseUniformType(std::string_view s) {
-    using U = render::UniformType;
-    if (s == "float") return U::Float;
-    if (s == "vec2") return U::Vec2;
-    if (s == "vec3") return U::Vec3;
-    if (s == "vec4") return U::Vec4;
-    if (s == "int") return U::Int;
-    if (s == "ivec2") return U::IVec2;
-    if (s == "ivec4") return U::IVec4;
-    if (s == "uint") return U::Uint;
-    if (s == "uvec2") return U::UVec2;
-    if (s == "uvec4") return U::UVec4;
-    if (s == "bool") return U::Bool;
-    if (s == "mat3") return U::Mat3;
-    if (s == "mat4") return U::Mat4;
-    throw std::invalid_argument("unknown uniform type '" + std::string(s) + "'");
+template<class E> E named(const nlohmann::json& value, const char* what) {
+    if (const auto known = value.is_string() ? render::named<E>(value.get<std::string>()) : std::nullopt) return *known;
+    throw std::invalid_argument(std::string(what) + ": " + render::expected<E>() + ", got " + value.dump());
 }
 
-inline renderer::ShaderMode parseShaderMode(std::string_view s) {
-    if (s == "legacy") return renderer::ShaderMode::Legacy;
-    if (s == "hooks") return renderer::ShaderMode::Hooks;
-    if (s == "raw") return renderer::ShaderMode::Raw;
-    if (s == "compute") return renderer::ShaderMode::Compute;
-    if (s == "pass") return renderer::ShaderMode::Pass;
-    throw std::invalid_argument("unknown shader mode '" + std::string(s) + "'");
-}
-
-inline renderer::ShaderHook parseShaderHooks(const nlohmann::json& arr) {
-    if (!arr.is_array()) throw std::invalid_argument("shader.hooks must be an array");
-    renderer::ShaderHook h = renderer::ShaderHook::None;
-    for (const auto& item : arr) {
-        const auto s = item.get<std::string>();
-        if (s == "vertex") h |= renderer::ShaderHook::Vertex;
-        else if (s == "surface") h |= renderer::ShaderHook::Surface;
-        else if (s == "light") h |= renderer::ShaderHook::Light;
-        else if (s == "ambient") h |= renderer::ShaderHook::Ambient;
-        else if (s == "sky") h |= renderer::ShaderHook::Sky;
-        else if (s == "fog") h |= renderer::ShaderHook::Fog;
-        else throw std::invalid_argument("unknown shader hook '" + s + "'");
-    }
-    return h;
-}
-
-inline renderer::ShaderSource requestToShaderSource(const script::ShaderCompileRequest& req) {
-    renderer::ShaderSource src;
-    src.name = req.name;
-    src.code = req.code;
-    src.params = req.params;
-    src.mode = req.mode == 1 ? renderer::ShaderMode::Hooks
-             : req.mode == 2 ? renderer::ShaderMode::Raw
-             : req.mode == 3 ? renderer::ShaderMode::Compute
-             : req.mode == 4 ? renderer::ShaderMode::Pass
-                             : renderer::ShaderMode::Legacy;
-    src.hooks = static_cast<renderer::ShaderHook>(req.hooks);
-    for (const auto& u : req.uniforms) src.uniforms.push_back({u.name, u.type});
-    src.textures = req.textures;
-    src.buffers = req.buffers;
-    src.attributes = req.attributes;
-    src.storageTextures = req.storageTextures;
-    return src;
+// ["ramp"], or {"sky": "cube"} where a texture is not an ordinary one.
+inline std::vector<render::ShaderTexture> shaderTextures(const nlohmann::json& list, const char* what) {
+    std::vector<render::ShaderTexture> out;
+    if (list.is_array()) for (const auto& name : list) out.emplace_back(name.get<std::string>());
+    else for (const auto& [name, kind] : list.items()) out.emplace_back(name, named<render::TextureKind>(kind, what));
+    return out;
 }
 
 inline void applyShaderMeta(const nlohmann::json& meta, renderer::ShaderSource& src) {
     if (meta.contains("params")) src.params = meta.at("params").get<std::vector<std::string>>();
-    if (meta.contains("hooks")) src.hooks = parseShaderHooks(meta.at("hooks"));
+    if (meta.contains("hooks")) {
+        if (!meta.at("hooks").is_array()) throw std::invalid_argument("shader.hooks must be an array");
+        src.hooks = render::ShaderHook::None;
+        for (const auto& hook : meta.at("hooks")) src.hooks |= named<render::ShaderHook>(hook, "shader.hooks");
+    }
     if (meta.contains("mode")) {
-        src.mode = parseShaderMode(meta.at("mode").get<std::string>());
+        src.mode = named<render::ShaderMode>(meta.at("mode"), "shader.mode");
     } else if (src.hooks != renderer::ShaderHook::None) {
         src.mode = renderer::ShaderMode::Hooks;
     }
@@ -111,12 +67,12 @@ inline void applyShaderMeta(const nlohmann::json& meta, renderer::ShaderSource& 
         const auto& uo = meta.at("uniforms");
         if (!uo.is_object()) throw std::invalid_argument("shader.uniforms must be an object");
         for (const auto& [k, v] : uo.items())
-            src.uniforms.push_back({k, parseUniformType(v.get<std::string>())});
+            src.uniforms.push_back({k, named<render::UniformType>(v, "shader.uniforms")});
     }
-    if (meta.contains("textures")) src.textures = meta.at("textures").get<std::vector<std::string>>();
+    if (meta.contains("textures")) src.textures = shaderTextures(meta.at("textures"), "shader.textures");
     if (meta.contains("buffers")) src.buffers = meta.at("buffers").get<std::vector<std::string>>();
     if (meta.contains("attributes")) src.attributes = meta.at("attributes").get<std::vector<std::string>>();
-    if (meta.contains("storageTextures")) src.storageTextures = meta.at("storageTextures").get<std::vector<std::string>>();
+    if (meta.contains("storageTextures")) src.storageTextures = shaderTextures(meta.at("storageTextures"), "shader.storageTextures");
 }
 
 inline renderer::ShaderSource jsonToShaderSource(const nlohmann::json& op, const std::filesystem::path& root) {

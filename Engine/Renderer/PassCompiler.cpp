@@ -1,6 +1,7 @@
 // Compiles ComputePass / fullscreen Pass Slang shaders and M2-C built-in IBL / Atmosphere shaders.
 // Linked ONLY into haniya_material_compiler (never into player).
 #include "PassCompiler.hpp"
+#include "ShaderBindings.hpp"
 #include "AtmosphereShaders.hpp"
 #include "IblShaders.hpp"
 #include "ShaderCommon.hpp"
@@ -104,15 +105,7 @@ bool calls(std::string_view code, std::string_view function) {
 
 std::string emitPassBindings(const ShaderSource& src, const LayoutPlan& plan) {
     std::ostringstream out;
-    out << "struct Uniforms {\n";
-    if (plan.uniforms.empty()) {
-        out << "    uint _empty;\n";
-    } else {
-        for (const auto& u : plan.uniforms)
-            out << "    " << slangType(u.type) << " " << u.name << ";\n";
-    }
-    out << "};\n";
-    out << "static Uniforms u;\n";
+    out << uniformCode(plan);
     out << "static uint _haniyaExtraBuf = 0xffffffffu;\n";
     out << "static uint _haniyaExtraOff = 0u;\n";
     out << "void _haniyaBindPass() {\n";
@@ -121,35 +114,12 @@ std::string emitPassBindings(const ShaderSource& src, const LayoutPlan& plan) {
         out << "    uint eo = pc.extraOffset;\n";
         out << "    _haniyaExtraBuf = eb;\n";
         out << "    _haniyaExtraOff = eo;\n";
-        for (const auto& u : plan.uniforms)
-            out << "    u." << u.name << " = " << loadUniformExpr(u.type, u.offset) << ";\n";
+        out << uniformLoads(plan, "u");
     }
     out << "}\n";
     out << "void bindPass() { _haniyaBindPass(); }\n";
 
-    for (std::size_t i = 0; i < src.textures.size(); ++i) {
-        const auto& t = src.textures[i];
-        const auto off = plan.texturesOffset + static_cast<std::uint32_t>(i) * 8u;
-        out << "uint texSlot_" << t << "() { return buffers[NonUniformResourceIndex(pc.extraBuffer)].Load(pc.extraOffset + " << off << "u); }\n";
-        out << "float4 sample_" << t << "(float2 uv) {\n"
-            << "    uint2 ts = buffers[NonUniformResourceIndex(pc.extraBuffer)].Load2(pc.extraOffset + " << off << "u);\n"
-            << "    return textures[NonUniformResourceIndex(ts.x)].SampleLevel(samplers[NonUniformResourceIndex(ts.y)], uv, 0.0);\n}\n";
-        out << "float4 sampleLevel_" << t << "(float2 uv, float lod) {\n"
-            << "    uint2 ts = buffers[NonUniformResourceIndex(pc.extraBuffer)].Load2(pc.extraOffset + " << off << "u);\n"
-            << "    return textures[NonUniformResourceIndex(ts.x)].SampleLevel(samplers[NonUniformResourceIndex(ts.y)], uv, lod);\n}\n";
-    }
-    for (std::size_t i = 0; i < src.buffers.size(); ++i) {
-        const auto& b = src.buffers[i];
-        const auto off = plan.buffersOffset + static_cast<std::uint32_t>(i) * 4u;
-        out << "uint bufferSlot_" << b << "() { return buffers[NonUniformResourceIndex(pc.extraBuffer)].Load(pc.extraOffset + " << off << "u); }\n";
-        out << "#define buffer_" << b << " buffers[NonUniformResourceIndex(bufferSlot_" << b << "())]\n";
-    }
-    for (std::size_t i = 0; i < src.storageTextures.size(); ++i) {
-        const auto& st = src.storageTextures[i];
-        const auto off = plan.storageOffset + static_cast<std::uint32_t>(i) * 4u;
-        out << "uint storageSlot_" << st << "() { return buffers[NonUniformResourceIndex(pc.extraBuffer)].Load(pc.extraOffset + " << off << "u); }\n";
-        out << "#define storage_" << st << " storageTextures[NonUniformResourceIndex(storageSlot_" << st << "())]\n";
-    }
+    out << bindingCode(src, plan, {"pc.extraBuffer", "pc.extraOffset"});
     return out.str();
 }
 
@@ -171,10 +141,7 @@ Result<Materials::Impl::Entry> compilePassOrCompute(gpu::ShaderCompiler& compile
         points = {{"csMain", gpu::Stage::Compute}};
     } else {
         text += "\n#line 1 \"pass-entries\"\n";
-        for (const auto& b : source.buffers)
-            text += "#undef buffer_" + b + "\n";
-        for (const auto& st : source.storageTextures)
-            text += "#undef storage_" + st + "\n";
+        text += undefineBindings(source);
         text += passEntries;
         points = {{"passVert", gpu::Stage::Vertex}, {"passFrag", gpu::Stage::Fragment}};
     }

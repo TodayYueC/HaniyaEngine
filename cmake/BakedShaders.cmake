@@ -1,6 +1,6 @@
 # Included after haniya_slang_runtime in Vulkan.cmake. Only development clients and the
 # build-time baker link the compiler; the generated data is the sole bridge to the player.
-add_library(haniya_material_compiler STATIC Engine/Renderer/MaterialCompiler.cpp Engine/Renderer/PassCompiler.cpp)
+add_library(haniya_material_compiler STATIC Engine/Renderer/MaterialCompiler.cpp Engine/Renderer/PassCompiler.cpp Engine/Renderer/ShaderBindings.cpp)
 target_link_libraries(haniya_material_compiler PUBLIC haniya_renderer haniya_shaders)
 
 add_executable(BakeShaders Tools/BakeShaders.cpp)

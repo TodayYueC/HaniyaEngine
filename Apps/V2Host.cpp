@@ -86,15 +86,15 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
                                                 exeDir / "fonts/NotoSansSC-Regular.otf");
     auto callbacks = textBridge->callbacks(manifest);
     callbacks.compileShader = [this](const script::ShaderCompileRequest& req) -> world::Status {
-        return materials->compile(v2shaders::requestToShaderSource(req));
+        return materials->compile(req);
     };
     callbacks.setAtmosphere = [this](const std::optional<script::AtmosphereDesc>& desc) -> world::Status {
-        atmosphere_ = desc ? std::optional<renderer::Atmosphere>(v2pipeline::toRendererAtmosphere(*desc)) : std::nullopt;
+        atmosphere_ = desc;
         if (observation) observation->setAtmosphere(atmosphere_);
         return {};
     };
     callbacks.setRenderPipeline = [this](const script::RenderPipelineDesc& desc) -> world::Status {
-        pipeline_ = v2pipeline::toRendererPipeline(desc);
+        pipeline_ = desc;
         if (observation) observation->setRenderPipeline(pipeline_);
         return {};
     };
@@ -104,7 +104,7 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
     };
     callbacks.interpolation = true;
     callbacks.renderTexture = [this](const script::TextureJob& job, render::Resources& resources) {
-        return bakeTexture(*device, *materials, resources, job.data, v2pipeline::toRendererPass(job.pass));
+        return bakeTexture(*device, *materials, resources, job.data, job.pass);
     };
     // No window here, so requests are granted on paper: scripts see the state they asked for
     // and the window op reports it.

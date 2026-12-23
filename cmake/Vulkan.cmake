@@ -25,7 +25,7 @@ else()
 endif()
 FetchContent_MakeAvailable(vulkan_headers volk vma slang)
 
-add_library(haniya_gpu STATIC Engine/Gpu/Instance.cpp Engine/Gpu/Device.cpp Engine/Gpu/Resources.cpp Engine/Gpu/Pipelines.cpp Engine/Gpu/StorageViews.cpp
+add_library(haniya_gpu STATIC Engine/Gpu/Instance.cpp Engine/Gpu/Formats.cpp Engine/Gpu/Device.cpp Engine/Gpu/Resources.cpp Engine/Gpu/Pipelines.cpp Engine/Gpu/StorageViews.cpp
   Engine/Gpu/Commands.cpp Engine/Gpu/Submit.cpp Engine/Gpu/Transfer.cpp Engine/Gpu/Statistics.cpp Engine/Gpu/Swapchain.cpp
   Engine/Gpu/Vma.cpp "${volk_SOURCE_DIR}/volk.c")
 target_include_directories(haniya_gpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Gpu/include")
@@ -60,7 +60,7 @@ add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/
   Engine/Renderer/FrameRecorder.cpp Engine/Renderer/SceneUpload.cpp Engine/Renderer/ViewPlan.cpp
   Engine/Renderer/FrameUpload.cpp Engine/Renderer/SceneDraw.cpp
   Engine/Renderer/ViewMath.cpp Engine/Renderer/DeviceUpload.cpp
-  Engine/Renderer/TextureUpload.cpp Engine/Renderer/MaterialPipelines.cpp Engine/Renderer/Graph.cpp
+  Engine/Renderer/TextureUpload.cpp Engine/Renderer/TextureFormats.cpp Engine/Renderer/MaterialPipelines.cpp Engine/Renderer/Graph.cpp
   Engine/Renderer/PassGraph.cpp Engine/Renderer/Ibl.cpp Engine/Renderer/Atmosphere.cpp
   Engine/Renderer/PassBinding.cpp Engine/Renderer/CustomPasses.cpp
   Engine/Renderer/PipelineGraph.cpp Engine/Renderer/Smoothing.cpp Engine/Renderer/Motion.cpp)
@@ -175,6 +175,11 @@ if(BUILD_TESTING)
   haniya_slang_runtime(OpenShadingTests)
   add_test(NAME OpenShading COMMAND OpenShadingTests ${validation_args})
   set_tests_properties(OpenShading PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
+  add_executable(ShaderTextureTests Tests/Contracts/ShaderTextureTests.cpp)
+  target_link_libraries(ShaderTextureTests PRIVATE haniya_material_compiler)
+  haniya_slang_runtime(ShaderTextureTests)
+  add_test(NAME ShaderTexture COMMAND ShaderTextureTests ${validation_args})
+  set_tests_properties(ShaderTexture PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   add_executable(RenderGraphTests Tests/Contracts/RenderGraphTests.cpp Tests/Contracts/CustomPassTests.cpp Tests/Contracts/PassCompositionTests.cpp Tests/Contracts/RenderPlanTests.cpp
     Tests/Contracts/PassContractTests.cpp Tests/Contracts/TargetColourTests.cpp)
   target_link_libraries(RenderGraphTests PRIVATE haniya_material_compiler)

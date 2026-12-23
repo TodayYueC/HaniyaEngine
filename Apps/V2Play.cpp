@@ -101,11 +101,11 @@ world::Status V2Play::start() {
         return {};
     };
     callbacks.setAtmosphere = [this](const std::optional<script::AtmosphereDesc>& desc) -> world::Status {
-        atmosphere_ = desc ? std::optional<renderer::Atmosphere>(v2pipeline::toRendererAtmosphere(*desc)) : std::nullopt;
+        atmosphere_ = desc;
         return {};
     };
     callbacks.setRenderPipeline = [this](const script::RenderPipelineDesc& desc) -> world::Status {
-        pipeline_ = v2pipeline::toRendererPipeline(desc);
+        pipeline_ = desc;
         return {};
     };
     if (extend) extend(callbacks);

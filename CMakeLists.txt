@@ -21,7 +21,7 @@ add_library(haniya_systems STATIC Engine/Systems/Physics.cpp Engine/Systems/Pres
 target_include_directories(haniya_systems PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Systems/include")
 target_link_libraries(haniya_systems PUBLIC haniya_world)
 add_library(haniya_render STATIC Engine/Render/Resources.cpp Engine/Render/ResourceTransaction.cpp Engine/Render/Validation.cpp Engine/Render/Components.cpp Engine/Render/Frame.cpp
-  Engine/Render/Device.cpp Engine/Render/TextureQueue.cpp Engine/Render/Motion.cpp)
+  Engine/Render/Device.cpp Engine/Render/TextureQueue.cpp Engine/Render/Motion.cpp Engine/Render/Names.cpp)
 target_include_directories(haniya_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Render/include")
 target_link_libraries(haniya_render PUBLIC haniya_world)
 add_library(haniya_assets STATIC Engine/Assets/Sources.cpp Engine/Assets/Json.cpp Engine/Assets/Importers.cpp

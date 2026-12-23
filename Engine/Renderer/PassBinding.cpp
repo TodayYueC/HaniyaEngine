@@ -90,20 +90,6 @@ Result<gpu::PipelineHandle> CustomPassState::graphicsPipeline(const Materials::I
     return p;
 }
 
-gpu::Format mapPixelFormat(render::PixelFormat f) noexcept {
-    switch (f) {
-    case render::PixelFormat::RGBA8: return gpu::Format::RGBA8Unorm;
-    case render::PixelFormat::R8: return gpu::Format::R8Unorm;
-    case render::PixelFormat::RG8: return gpu::Format::RG8Unorm;
-    case render::PixelFormat::RGBA16F: return gpu::Format::RGBA16Float;
-    case render::PixelFormat::RGBA32F: return gpu::Format::RGBA32Float;
-    case render::PixelFormat::R16F: return gpu::Format::R16Float;
-    case render::PixelFormat::R32F: return gpu::Format::R32Float;
-    case render::PixelFormat::D32F: return gpu::Format::D32Float;
-    }
-    return gpu::Format::RGBA16Float;
-}
-
 std::uint32_t mapTargetUsage(render::TextureUsage u, render::PixelFormat f) noexcept {
     using U = render::TextureUsage;
     std::uint32_t out = 0;
@@ -196,13 +182,25 @@ Result<PackedPass> packPassBindings(
         if (it->second.type != u.type)
             return Error{ErrorCode::InvalidValue, ppath + ".uniforms." + u.name, "uniform type mismatch for '" + u.name + "'"};
     }
-    for (const auto& tName : entry->textures) {
+    const auto suits = [&](render::TextureKind kind, render::PixelFormat format, render::TextureDimension dimension, const std::string& path) -> Status {
+        if (render::fits(kind, format, dimension)) return {};
+        return Error{ErrorCode::InvalidValue, path, kindMismatch(kind, format, dimension)};
+    };
+    const auto suitsTarget = [&](render::TextureKind kind, const std::string& target, const std::string& path) -> Status {
+        auto format = target == "sceneDepth" ? render::PixelFormat::D32F : render::PixelFormat::RGBA16F;
+        for (const auto& t : options.pipeline.targets)
+            if (t.name == target) format = t.format;
+        return suits(kind, format, render::TextureDimension::Tex2D, path);
+    };
+    for (const auto& [tName, tKind] : entry->textures) {
         const auto it = pass.textures.find(tName);
         if (it == pass.textures.end())
             return Error{ErrorCode::MissingInput, ppath + ".textures." + tName, "missing required texture '" + tName + "'"};
         const auto& ref = it->second;
         if (!ref.target.empty() && ref.texture)
             return Error{ErrorCode::InvalidValue, ppath + ".textures." + tName, "specify either target or texture handle, not both"};
+        if (!ref.target.empty())
+            if (auto e = suitsTarget(tKind, ref.target, ppath + ".textures." + tName)) return *e;
         if (ref.target == "sceneColor") {
             out.texAccesses.push_back({curSceneColor, GraphAccess::Sampled});
         } else if (ref.target == "sceneDepth") {
@@ -216,6 +214,7 @@ Result<PackedPass> packPassBindings(
             HANIYA_TRY(obj, resolveResourceTex(impl, frame, options, ref.texture, ppath + ".textures." + tName));
             if (obj->textureSlot == noTexture)
                 return Error{ErrorCode::InvalidValue, ppath + ".textures." + tName, "texture lacks Sampled usage"};
+            if (auto e = suits(tKind, obj->format, obj->dimension, ppath + ".textures." + tName)) return *e;
             out.texAccesses.push_back({graph.importTexture(obj->texture, tName), GraphAccess::Sampled});
         }
     }
@@ -231,7 +230,7 @@ Result<PackedPass> packPassBindings(
                                                                              : GraphAccess::BufferRead;
         out.bufAccesses.push_back({graph.importBuffer(obj->buffer, bName), acc});
     }
-    for (const auto& stName : entry->storageTextures) {
+    for (const auto& [stName, stKind] : entry->storageTextures) {
         const auto it = pass.storageTextures.find(stName);
         if (it == pass.storageTextures.end())
             return Error{ErrorCode::MissingInput, ppath + ".storageTextures." + stName, "missing required storageTexture '" + stName + "'"};
@@ -247,12 +246,16 @@ Result<PackedPass> packPassBindings(
                 return Error{ErrorCode::MissingInput, ppath + ".storageTextures." + stName, "unknown target '" + ref.target + "'"};
             if (!(graph.textureDesc(tit->second).usage & gpu::StorageImage))
                 return Error{ErrorCode::InvalidValue, ppath + ".storageTextures." + stName, "target lacks StorageImage usage"};
+            if (auto e = suitsTarget(stKind, ref.target, ppath + ".storageTextures." + stName)) return *e;
             out.texAccesses.push_back({tit->second, acc});
         } else {
             HANIYA_TRY(obj, resolveResourceTex(impl, frame, options, ref.texture, ppath + ".storageTextures." + stName));
             HANIYA_TRY(td, impl.device->describe(obj->texture));
             if (!(td.usage & gpu::StorageImage))
                 return Error{ErrorCode::InvalidValue, ppath + ".storageTextures." + stName, "texture lacks StorageImage usage"};
+            // One layer or face is an ordinary 2D image.
+            const auto seen = obj->dimension == render::TextureDimension::Tex3D ? obj->dimension : render::TextureDimension::Tex2D;
+            if (auto e = suits(stKind, obj->format, seen, ppath + ".storageTextures." + stName)) return *e;
             out.texAccesses.push_back({graph.importTexture(obj->texture, stName), acc});
         }
     }
@@ -261,7 +264,7 @@ Result<PackedPass> packPassBindings(
     if (entry->readsDepth) out.texAccesses.push_back({depthImage, GraphAccess::DepthRead});
     // Also register any extra undeclared pass.textures / pass.buffers (e.g. ShaderMode::Pass reading sceneColor/sceneDepth via built-ins).
     for (const auto& [k, ref] : pass.textures) {
-        if (std::find(entry->textures.begin(), entry->textures.end(), k) != entry->textures.end()) continue;
+        if (std::ranges::any_of(entry->textures, [&](const auto& t) { return t.name == k; })) continue;
         if (ref.target == "sceneColor") out.texAccesses.push_back({curSceneColor, GraphAccess::Sampled});
         else if (ref.target == "sceneDepth") out.texAccesses.push_back({depthImage, GraphAccess::DepthRead});
     }
@@ -280,7 +283,7 @@ Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
     for (const auto& u : entry.uniforms)
         writeUniform(extra.data() + u.offset, pass.uniforms.at(u.name));
     for (std::size_t i = 0; i < entry.textures.size(); ++i) {
-        const auto& ref = pass.textures.at(entry.textures[i]);
+        const auto& ref = pass.textures.at(entry.textures[i].name);
         gpu::TextureHandle th{};
         render::Filter defFilter = render::Filter::Linear;
         render::Wrap defWrap = render::Wrap::Clamp, defWrapV = render::Wrap::Clamp;
@@ -314,7 +317,7 @@ Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
         std::memcpy(extra.data() + entry.buffersOffset + i * 4, &obj->bufferSlot, 4);
     }
     for (std::size_t i = 0; i < entry.storageTextures.size(); ++i) {
-        const auto& ref = pass.storageTextures.at(entry.storageTextures[i]);
+        const auto& ref = pass.storageTextures.at(entry.storageTextures[i].name);
         gpu::TextureHandle th{};
         if (!ref.target.empty()) th = graph.texture(namedTargets.at(ref.target));
         else {

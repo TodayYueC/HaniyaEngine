@@ -1,4 +1,5 @@
 #include "Internal.hpp"
+#include <haniya/render/Names.hpp>
 
 namespace haniya::script {
 namespace {
@@ -35,16 +36,21 @@ JSValue gpuOperator(JSContext* ctx, const ShaderCompileRequest& s) {
         for (const auto& name : list) JS_SetPropertyUint32(ctx, out, i++, text(name));
         return out;
     };
+    const auto textures = [&](const std::vector<render::ShaderTexture>& list) {
+        JSValue out = JS_NewObject(ctx);
+        for (const auto& t : list) JS_SetPropertyStr(ctx, out, t.name.c_str(), text(render::nameOf(t.kind)));
+        return out;
+    };
     JSValue out = JS_NewObject(ctx), uniforms = JS_NewObject(ctx);
-    for (const auto& u : s.uniforms) JS_SetPropertyStr(ctx, uniforms, u.name.c_str(), text(uniformTypeName(u.type)));
+    for (const auto& u : s.uniforms) JS_SetPropertyStr(ctx, uniforms, u.name.c_str(), text(render::nameOf(u.type)));
     JS_SetPropertyStr(ctx, out, "name", text(s.name));
     JS_SetPropertyStr(ctx, out, "code", text(s.code));
-    JS_SetPropertyStr(ctx, out, "mode", text(shaderModeName(s.mode)));
+    JS_SetPropertyStr(ctx, out, "mode", text(render::nameOf(s.mode)));
     JS_SetPropertyStr(ctx, out, "uniforms", uniforms);
     JS_SetPropertyStr(ctx, out, "hooks", names(shaderHookNames(s.hooks)));
-    JS_SetPropertyStr(ctx, out, "textures", names(s.textures));
+    JS_SetPropertyStr(ctx, out, "textures", textures(s.textures));
     JS_SetPropertyStr(ctx, out, "buffers", names(s.buffers));
-    JS_SetPropertyStr(ctx, out, "storageTextures", names(s.storageTextures));
+    JS_SetPropertyStr(ctx, out, "storageTextures", textures(s.storageTextures));
     return out;
 }
 

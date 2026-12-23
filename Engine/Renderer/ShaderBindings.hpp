@@ -1,0 +1,20 @@
+#pragma once
+// The Slang code through which a shader reaches the inputs it declares.
+#include "PassCompiler.hpp"
+
+namespace haniya::renderer::detail {
+// Where the words of the inputs begin: the buffer and the offset within it, as expressions.
+struct BindingRoot {
+    const char* buffer;
+    const char* offset;
+    bool material = false;  // Also overloads that take the material's index, for Raw shaders.
+};
+// struct Uniforms and `u`, without the function that fills it.
+std::string uniformCode(const LayoutPlan& plan);
+// `target.name = <load>;` for each uniform, reading at eb + eo.
+std::string uniformLoads(const LayoutPlan& plan, const char* target);
+// sample_, sampleLevel_, load_, extent_, texture_, sampler_, buffer_ and storage_ for each input.
+std::string bindingCode(const ShaderSource& source, const LayoutPlan& plan, const BindingRoot& root);
+// Takes the macros away again, so that they cannot reach the engine's code that follows.
+std::string undefineBindings(const ShaderSource& source);
+}

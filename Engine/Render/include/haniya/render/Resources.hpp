@@ -139,10 +139,24 @@ struct Bounds {
     bool operator==(const Bounds&) const = default;
 };
 
-enum class PixelFormat : std::uint8_t { RGBA8, R8, RG8, RGBA16F, RGBA32F, R16F, R32F, D32F };
+// Values are stored in files: new ones go at the end.
+enum class PixelFormat : std::uint8_t {
+    RGBA8, R8, RG8, RGBA16F, RGBA32F, R16F, R32F, D32F,
+    RG16F, RG32F, RG11B10F, RGB10A2, R16, RG16, RGBA16,
+    R8UI, RG8UI, RGBA8UI, R16UI, RG16UI, RGBA16UI, R32UI, RG32UI, RGBA32UI,
+    R8I, RG8I, RGBA8I, R16I, RG16I, RGBA16I, R32I, RG32I, RGBA32I,
+};
+enum class PixelValues : std::uint8_t { Unorm, Float, Uint, Int, Depth };
+struct PixelTraits {
+    std::uint8_t channels = 0, bytes = 0;  // Of one texel; no bytes for an unknown format.
+    PixelValues values = PixelValues::Unorm;
+    bool packed = false;  // Channels share a 32-bit word instead of having bytes of their own.
+    bool integer() const noexcept { return values == PixelValues::Uint || values == PixelValues::Int; }
+};
+PixelTraits traits(PixelFormat format) noexcept;
 enum class Filter { Linear, Nearest };
 enum class Wrap { Repeat, Clamp, Mirror };
-enum class TextureDimension : std::uint8_t { Tex2D, Cube, Tex2DArray };
+enum class TextureDimension : std::uint8_t { Tex2D, Cube, Tex2DArray, Tex3D };
 
 enum class TextureUsage : std::uint32_t {
     None = 0,
@@ -172,7 +186,7 @@ struct TextureData {
     Filter filter = Filter::Linear;
     Wrap wrap = Wrap::Repeat;
     std::optional<Wrap> wrapV;  // Vertical addressing when it differs from wrap.
-    std::optional<bool> mipmaps;  // Smaller versions for distant surfaces. Unset: for linear RGBA8 only.
+    std::optional<bool> mipmaps;  // Smaller versions for distant surfaces. Unset: for 2D linear RGBA8 only.
     std::vector<std::uint8_t> pixels;  // Rows from the top, tightly packed; may be empty for RT/Storage/D32F.
     // Optional hint only. The full snapshot remains authoritative for other devices and replay.
     struct AtlasAppend {
@@ -184,7 +198,7 @@ struct TextureData {
     // Level zero remains independently usable for picking and compatibility backends.
     std::vector<std::uint8_t> mipPixels;
     TextureDimension dimension = TextureDimension::Tex2D;
-    std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, any number the device supports for Tex2DArray.
+    std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, any number the device supports for Tex2DArray, the depth of Tex3D.
     TextureUsage usage = TextureUsage::Sampled;
     std::size_t bytes() const noexcept {
         const std::size_t base = pixels.empty()
@@ -194,7 +208,7 @@ struct TextureData {
     }
 };
 std::size_t mipBytes(std::uint32_t width, std::uint32_t height);
-// Whether uploading makes mipmaps: colour formats that are only sampled, linearly, in 2D.
+// Whether uploading makes mipmaps, for textures that are only sampled, with linear filtering.
 bool makesMipmaps(const TextureData&) noexcept;
 
 inline bool expandsR8(const TextureData& t) noexcept {
@@ -461,6 +475,7 @@ struct Limits {
     std::uint32_t textureSize = 16384;      // Pixels per side of a 2D texture or array layer.
     std::uint32_t cubeSize = 16384;
     std::uint32_t textureLayers = 2048;
+    std::uint32_t volumeSize = 2048;        // Texels per side of a 3D texture.
 };
 
 struct Stats {

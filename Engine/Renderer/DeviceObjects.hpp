@@ -1,5 +1,6 @@
 #pragma once
 // Private device-object state shared by DeviceUpload.cpp, TextureUpload.cpp and Renderer.cpp.
+#include "TextureFormats.hpp"
 #include <haniya/renderer/Renderer.hpp>
 
 #include <array>
@@ -70,6 +71,7 @@ struct GpuDevice::Impl {
         gpu::TextureHandle texture;
         std::uint32_t textureSlot = detail::noTexture, samplerSlot = 0;
         render::TextureDimension dimension = render::TextureDimension::Tex2D;
+        render::PixelFormat format = render::PixelFormat::RGBA8;
         render::Filter filter = render::Filter::Linear;
         render::Wrap wrap = render::Wrap::Repeat, wrapV = render::Wrap::Repeat;
     };

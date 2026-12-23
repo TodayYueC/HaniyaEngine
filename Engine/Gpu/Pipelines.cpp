@@ -103,7 +103,7 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     std::vector<VkPipelineColorBlendAttachmentState> blends(desc.colors.size());
     for (auto& b : blends) {
         b.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-        b.blendEnable = desc.blend != Blend::Opaque;
+        b.blendEnable = desc.blend != Blend::Opaque && !isInteger(desc.colors[static_cast<std::size_t>(&b - blends.data())]);
         b.colorBlendOp = VK_BLEND_OP_ADD;
         b.alphaBlendOp = VK_BLEND_OP_ADD;
         if (desc.blend == Blend::Multiply) {

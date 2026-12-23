@@ -1,5 +1,6 @@
 // Declarations of the JavaScript part of @haniya/engine (Lib/).
 #include "Internal.hpp"
+#include <haniya/render/Names.hpp>
 #include <ostream>
 
 namespace haniya::script {
@@ -71,16 +72,22 @@ void emitGpuDts(std::ostream& out, const std::vector<ShaderCompileRequest>& oper
             for (std::size_t i = 0; i < list.size(); ++i) out << (i ? ", " : "") << '"' << list[i] << '"';
             out << "];";
         };
-        out << "    readonly " << tsPropName(s.name) << ": ShaderDesc & { readonly name: \"" << s.name << "\"; readonly mode: \"" << shaderModeName(s.mode) << "\";";
+        const auto textures = [&](const char* field, const auto& list) {
+            if (list.empty()) return;
+            out << " readonly " << field << ": {";
+            for (const auto& t : list) out << " readonly " << tsPropName(t.name) << ": \"" << render::nameOf(t.kind) << "\";";
+            out << " };";
+        };
+        out << "    readonly " << tsPropName(s.name) << ": ShaderDesc & { readonly name: \"" << s.name << "\"; readonly mode: \"" << render::nameOf(s.mode) << "\";";
         if (!s.uniforms.empty()) {
             out << " readonly uniforms: {";
-            for (const auto& u : s.uniforms) out << " readonly " << tsPropName(u.name) << ": \"" << uniformTypeName(u.type) << "\";";
+            for (const auto& u : s.uniforms) out << " readonly " << tsPropName(u.name) << ": \"" << render::nameOf(u.type) << "\";";
             out << " };";
         }
         names("hooks", shaderHookNames(s.hooks));
-        names("textures", s.textures);
+        textures("textures", s.textures);
         names("buffers", s.buffers);
-        names("storageTextures", s.storageTextures);
+        textures("storageTextures", s.storageTextures);
         out << " };\n";
     }
     out << "  };\n";
@@ -245,16 +252,17 @@ void emitLibraryDts(std::ostream& out) {
 
 )";
     out << R"dts(  export type DataFormat = Exclude<PixelFormat, "d32f">;
+  export type DataPixels = Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array | Float32Array;
   /** Pixels as numbers. Change `pixels` directly or through set and fill, then pass it to createTexture, replaceTexture or gen.image. */
   export class DataTexture {
-    constructor(desc: { width: number; height: number; format?: DataFormat; /** True when the values are colours for the screen rather than data. Default false. */ srgb?: boolean; pixels?: Uint8Array | Uint16Array | Float32Array });
-    readonly width: number; readonly height: number; readonly format: DataFormat; readonly srgb: boolean;
-    /** Uint8Array for 8-bit formats, Uint16Array holding half floats for 16-bit ones, else Float32Array. */
-    readonly pixels: Uint8Array | Uint16Array | Float32Array;
-    /** Channels as numbers, 0..1 for 8-bit formats. */
-    get(x: number, y: number): number[];
-    set(x: number, y: number, value: number | readonly number[]): void;
-    fill(value: number | readonly number[] | ((x: number, y: number) => number | readonly number[])): this;
+    constructor(desc: { width: number; height: number; format?: DataFormat; /** True when the values are colours for the screen rather than data. Default false. */ srgb?: boolean; /** "2dArray" and "cube" have layers, "3d" has a depth. Default "2d". */ dimension?: TextureDimension; layers?: number; depth?: number; pixels?: DataPixels });
+    readonly width: number; readonly height: number; readonly dimension: TextureDimension; /** Layers, faces or depth. */ readonly layers: number; readonly format: DataFormat; readonly srgb: boolean;
+    /** As stored. Formats that end with f and 16 bits hold half floats; rg11b10f and rgb10a2 have one word for each texel. */
+    readonly pixels: DataPixels;
+    /** Channels as numbers: whole numbers for formats ending with ui or i, 0..1 for others without f. z is a layer or a slice. */
+    get(x: number, y: number, z?: number): number[];
+    set(x: number, y: number, value: number | readonly number[], z?: number): void;
+    fill(value: number | readonly number[] | ((x: number, y: number, z: number) => number | readonly number[])): this;
   }
   /** "#rgb", "#rrggbb", "#rrggbbaa", "rgb(...)", "hsl(...)", a basic colour name, or 0..1 numbers. sRGB, as in an image editor. */
   export type CanvasColor = string | ReadonlyVec3 | ReadonlyVec4;

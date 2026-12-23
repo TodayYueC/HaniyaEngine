@@ -1,6 +1,8 @@
 #include "DeviceObjects.hpp"
 #include "Materials.hpp"
 #include "PassCompiler.hpp"
+#include "ShaderBindings.hpp"
+#include <haniya/render/Names.hpp>
 #include "ShaderCommon.hpp"
 #include "ShaderHookEntries.hpp"
 #include "ShaderHooks.hpp"
@@ -11,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <regex>
 #include <set>
 #include <sstream>
 
@@ -123,28 +126,17 @@ LayoutPlan planLayout(const ShaderSource& src) {
 namespace {
 using detail::formatCompileError;
 using detail::LayoutPlan;
-using detail::loadUniformExpr;
 using detail::planLayout;
-using detail::slangType;
 
 std::string emitBindingCode(const ShaderSource& src, const LayoutPlan& plan) {
     std::ostringstream out;
-    out << "struct Uniforms {\n";
-    if (plan.uniforms.empty()) {
-        out << "    uint _empty;\n";
-    } else {
-        for (const auto& u : plan.uniforms)
-            out << "    " << slangType(u.type) << " " << u.name << ";\n";
-    }
-    out << "};\n";
-    out << "static Uniforms u;\n";
+    out << detail::uniformCode(plan);
     out << "Uniforms uniformsOf(uint mat) {\n    Uniforms r;\n";
     if (plan.uniforms.empty()) {
         out << "    r._empty = 0u;\n";
     } else {
         out << "    uint eb, eo; _haniyaLoadExtraHeader(mat, eb, eo);\n";
-        for (const auto& u : plan.uniforms)
-            out << "    r." << u.name << " = " << loadUniformExpr(u.type, u.offset) << ";\n";
+        out << detail::uniformLoads(plan, "r");
     }
     out << "    return r;\n}\n";
     out << "void _haniyaBindMaterial(uint mat) {\n";
@@ -156,38 +148,24 @@ std::string emitBindingCode(const ShaderSource& src, const LayoutPlan& plan) {
     out << "}\n";
     out << "void bindMaterial(uint mat) { _haniyaBindMaterial(mat); }\n";
 
-    for (std::size_t i = 0; i < src.textures.size(); ++i) {
-        const auto& t = src.textures[i];
-        const auto off = plan.texturesOffset + static_cast<std::uint32_t>(i) * 8u;
-        out << "float4 sample_" << t << "(uint mat, float2 uv) {\n"
-            << "    uint eb, eo; _haniyaLoadExtraHeader(mat, eb, eo);\n"
-            << "    uint2 ts = buffers[NonUniformResourceIndex(eb)].Load2(eo + " << off << "u);\n"
-            << "    return textures[NonUniformResourceIndex(ts.x)].Sample(samplers[NonUniformResourceIndex(ts.y)], uv);\n}\n";
-        out << "float4 sample_" << t << "(float2 uv) {\n"
-            << "    uint2 ts = buffers[NonUniformResourceIndex(_haniyaExtraBuf)].Load2(_haniyaExtraOff + " << off << "u);\n"
-            << "    return textures[NonUniformResourceIndex(ts.x)].Sample(samplers[NonUniformResourceIndex(ts.y)], uv);\n}\n";
-        out << "float4 sampleLevel_" << t << "(uint mat, float2 uv, float lod) {\n"
-            << "    uint eb, eo; _haniyaLoadExtraHeader(mat, eb, eo);\n"
-            << "    uint2 ts = buffers[NonUniformResourceIndex(eb)].Load2(eo + " << off << "u);\n"
-            << "    return textures[NonUniformResourceIndex(ts.x)].SampleLevel(samplers[NonUniformResourceIndex(ts.y)], uv, lod);\n}\n";
-        out << "float4 sampleLevel_" << t << "(float2 uv, float lod) {\n"
-            << "    uint2 ts = buffers[NonUniformResourceIndex(_haniyaExtraBuf)].Load2(_haniyaExtraOff + " << off << "u);\n"
-            << "    return textures[NonUniformResourceIndex(ts.x)].SampleLevel(samplers[NonUniformResourceIndex(ts.y)], uv, lod);\n}\n";
-    }
-    for (std::size_t i = 0; i < src.buffers.size(); ++i) {
-        const auto& b = src.buffers[i];
-        const auto off = plan.buffersOffset + static_cast<std::uint32_t>(i) * 4u;
-        out << "uint bufferSlot_" << b << "(uint mat) { return _haniyaBufSlotAt(mat, " << off << "u); }\n";
-        out << "uint bufferSlot_" << b << "() { return buffers[NonUniformResourceIndex(_haniyaExtraBuf)].Load(_haniyaExtraOff + " << off << "u); }\n";
-        out << "#define buffer_" << b << " buffers[NonUniformResourceIndex(bufferSlot_" << b << "())]\n";
-        out << "#define buffer_" << b << "_at(m) buffers[NonUniformResourceIndex(bufferSlot_" << b << "(m))]\n";
-    }
+    out << detail::bindingCode(src, plan, {"_haniyaExtraBuf", "_haniyaExtraOff", true});
     for (const auto& a : src.attributes) {
         const auto h = detail::fnv1a32(a);
         out << "float4 attr_" << a << "(uint vertex) { return meshAttrFloat(vertex, " << h << "u, float4(0, 0, 0, 0)); }\n";
         out << "uint4 attrUint_" << a << "(uint vertex) { return meshAttrUint(vertex, " << h << "u, uint4(0, 0, 0, 0)); }\n";
     }
     return out.str();
+}
+
+// `vertex` and `surface` change what they are given. Written any other way they would compile and do nothing.
+Status changesItsInput(const ShaderSource& s, const std::string& path, const char* hook, const char* wanted) {
+    const std::regex declared(std::string("(\\w+)\\s+") + hook + "\\s*\\(\\s*(\\w+)\\s+\\w+");
+    for (std::sregex_iterator it(s.code.begin(), s.code.end(), declared), end; it != end; ++it) {
+        if ((*it)[1] == "return" || ((*it)[1] == "void" && (*it)[2] == "inout")) continue;
+        const auto line = 1 + std::count(s.code.begin(), s.code.begin() + it->position(), '\n');
+        return Error{ErrorCode::Script, path, "line " + std::to_string(line) + ": write the hook as `" + wanted + "`; it changes its first parameter"};
+    }
+    return {};
 }
 
 Status validateSource(const ShaderSource& s, const std::string& path) {
@@ -202,6 +180,10 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
     if (s.mode == ShaderMode::Hooks) {
         if (s.hooks == ShaderHook::None)
             return Error{ErrorCode::InvalidValue, path, "hooks shader must enable at least one hook"};
+        if (hasHook(s.hooks, ShaderHook::Vertex))
+            if (auto e = changesItsInput(s, path, "vertex", "void vertex(inout VertexInput v, DrawContext ctx)")) return e;
+        if (hasHook(s.hooks, ShaderHook::Surface))
+            if (auto e = changesItsInput(s, path, "surface", "void surface(inout Surface s, SurfaceContext ctx)")) return e;
         const bool hasSky = hasHook(s.hooks, ShaderHook::Sky);
         const bool hasGeom = hasHook(s.hooks, ShaderHook::Vertex) || hasHook(s.hooks, ShaderHook::Surface) ||
                              hasHook(s.hooks, ShaderHook::Light) || hasHook(s.hooks, ShaderHook::Ambient) || hasHook(s.hooks, ShaderHook::Fog);
@@ -225,9 +207,14 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
             return Error{ErrorCode::InvalidValue, path, "unknown uniform type for '" + u.name + "'"};
         if (auto e = checkUnique(u.name, "uniform")) return e;
     }
-    for (const auto& t : s.textures) if (auto e = checkUnique(t, "texture")) return e;
+    for (const auto& t : s.textures) if (auto e = checkUnique(t.name, "texture")) return e;
     for (const auto& b : s.buffers) if (auto e = checkUnique(b, "buffer")) return e;
-    for (const auto& st : s.storageTextures) if (auto e = checkUnique(st, "storageTexture")) return e;
+    for (const auto& st : s.storageTextures) {
+        if (auto e = checkUnique(st.name, "storageTexture")) return e;
+        const auto dimension = render::dimensionOf(st.kind);
+        if (dimension != render::TextureDimension::Tex2D && dimension != render::TextureDimension::Tex3D)
+            return Error{ErrorCode::InvalidValue, path, "storage texture '" + st.name + "' is one layer or face, a 2d kind, or a whole 3d texture; choose the layer where it is bound"};
+    }
     std::set<std::string> attrNames;
     for (const auto& a : s.attributes) {
         if (!identifier(a)) return Error{ErrorCode::InvalidValue, path, "attribute '" + a + "' is not an identifier"};
@@ -264,10 +251,7 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
         }
         if (source.mode == ShaderMode::Hooks) {
             text += "\n#line 1 \"material-entries\"\n";
-            for (const auto& b : source.buffers) {
-                text += "#undef buffer_" + b + "\n";
-                text += "#undef buffer_" + b + "_at\n";
-            }
+            text += detail::undefineBindings(source);
             if (hasHook(source.hooks, ShaderHook::Vertex)) text += "#define _HANIYA_HAS_VERTEX 1\n";
             if (hasHook(source.hooks, ShaderHook::Surface)) text += "#define _HANIYA_HAS_SURFACE 1\n";
             if (hasHook(source.hooks, ShaderHook::Light)) text += "#define _HANIYA_HAS_LIGHT 1\n";
@@ -472,14 +456,18 @@ Result<std::vector<std::uint8_t>> compileToBytes(gpu::ShaderCompiler& compiler, 
         for (const auto& name : all) text(name);
     };
     text("HNYM");
-    number(1);  // Version of this layout.
+    number(2);  // Version of this layout.
     for (const auto v : {std::uint32_t(entry.mode), std::uint32_t(entry.hooks), entry.texturesOffset, entry.buffersOffset, entry.storageOffset, entry.extraBytes,
                          std::uint32_t(entry.readsColor), std::uint32_t(entry.readsDepth)})
         number(v);
     names(entry.legacyParams);
     number(std::uint32_t(entry.uniforms.size()));
     for (const auto& u : entry.uniforms) text(u.name), number(std::uint32_t(u.type)), number(u.offset);
-    for (const auto* list : {&entry.textures, &entry.buffers, &entry.attributes, &entry.storageTextures}) names(*list);
+    const auto textures = [&](const std::vector<render::ShaderTexture>& all) {
+        number(std::uint32_t(all.size()));
+        for (const auto& t : all) text(t.name), number(std::uint32_t(t.kind));
+    };
+    textures(entry.textures), names(entry.buffers), names(entry.attributes), textures(entry.storageTextures);
     number(std::uint32_t(entry.shader.entries.size()));
     for (std::size_t i = 0; i < entry.shader.entries.size(); ++i) {
         const auto& point = entry.shader.entries[i];

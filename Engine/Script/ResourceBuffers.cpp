@@ -1,47 +1,14 @@
-#include "Internal.hpp"
+#include "Fields.hpp"
 #include <cmath>
 #include <cstring>
 
 namespace haniya::script {
 
-bool parsePixelFormat(std::string_view s, render::PixelFormat& out) noexcept {
-    using F = render::PixelFormat;
-    if (s == "rgba8") { out = F::RGBA8; return true; }
-    if (s == "r8") { out = F::R8; return true; }
-    if (s == "rg8") { out = F::RG8; return true; }
-    if (s == "rgba16f") { out = F::RGBA16F; return true; }
-    if (s == "rgba32f") { out = F::RGBA32F; return true; }
-    if (s == "r16f") { out = F::R16F; return true; }
-    if (s == "r32f") { out = F::R32F; return true; }
-    if (s == "d32f") { out = F::D32F; return true; }
-    return false;
-}
-
-bool parseTextureUsageFlag(std::string_view s, render::TextureUsage& flag) noexcept {
-    using U = render::TextureUsage;
-    if (s == "sampled") { flag = U::Sampled; return true; }
-    if (s == "renderTarget") { flag = U::RenderTarget; return true; }
-    if (s == "storage") { flag = U::Storage; return true; }
-    if (s == "transferSrc") { flag = U::TransferSrc; return true; }
-    if (s == "transferDst") { flag = U::TransferDst; return true; }
-    return false;
-}
-
-bool parseFilter(std::string_view s, render::Filter& out) noexcept {
-    if (s == "linear") { out = render::Filter::Linear; return true; }
-    if (s == "nearest") { out = render::Filter::Nearest; return true; }
-    return false;
-}
-
 namespace {
 bool parseWrap(JSContext* ctx, JSValueConst v, std::optional<render::Wrap>& out) {
     if (!JS_IsString(v)) return false;
-    const auto s = jsReadString(ctx, v);
-    if (s == "repeat") out = render::Wrap::Repeat;
-    else if (s == "clamp") out = render::Wrap::Clamp;
-    else if (s == "mirror") out = render::Wrap::Mirror;
-    else return false;
-    return true;
+    out = render::named<render::Wrap>(jsReadString(ctx, v));
+    return out.has_value();
 }
 }  // namespace
 
@@ -64,22 +31,6 @@ Status jsOptWrap(JSContext* ctx, JSValueConst obj, std::optional<render::Wrap>& 
     return Error{ErrorCode::InvalidValue, path, "expected 'repeat', 'clamp', 'mirror' or a pair of them for [u, v]"};
 }
 
-namespace {
-
-bool parseBufferUsageFlag(std::string_view s, render::BufferUsage& flag) noexcept {
-    using U = render::BufferUsage;
-    if (s == "uniform") { flag = U::Uniform; return true; }
-    if (s == "storage") { flag = U::Storage; return true; }
-    if (s == "indirect") { flag = U::Indirect; return true; }
-    if (s == "vertex") { flag = U::Vertex; return true; }
-    if (s == "index") { flag = U::Index; return true; }
-    if (s == "transferSrc") { flag = U::TransferSrc; return true; }
-    if (s == "transferDst") { flag = U::TransferDst; return true; }
-    return false;
-}
-
-}  // namespace
-
 Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& tex, std::string& name) {
     if (!JS_IsObject(obj))
         return Error{ErrorCode::InvalidValue, "texture", "expected texture descriptor"};
@@ -93,58 +44,20 @@ Status parseTextureDesc(JSContext* ctx, JSValueConst obj, render::TextureData& t
     if (auto e = jsOptUint32(ctx, obj, "width", tex.width, "texture.width")) return e;
     if (auto e = jsOptUint32(ctx, obj, "height", tex.height, "texture.height")) return e;
 
-    std::string fmt;
-    bool hasFmt = false;
-    if (auto e = jsOptString(ctx, obj, "format", fmt, "texture.format", &hasFmt)) return e;
-    if (hasFmt && !parsePixelFormat(fmt, tex.format))
-        return Error{ErrorCode::InvalidValue, "texture.format",
-                     "expected rgba8, r8, rg8, rgba16f, rgba32f, r16f, r32f, or d32f"};
-
-    std::string dim;
-    bool hasDimStr = false;
-    if (auto e = jsOptString(ctx, obj, "dimension", dim, "texture.dimension", &hasDimStr)) return e;
-    if (hasDimStr) {
-        if (dim == "2d") tex.dimension = render::TextureDimension::Tex2D;
-        else if (dim == "cube") { tex.dimension = render::TextureDimension::Cube; tex.layers = 6; }
-        else if (dim == "2dArray") tex.dimension = render::TextureDimension::Tex2DArray;
-        else return Error{ErrorCode::InvalidValue, "texture.dimension", "expected '2d', 'cube', or '2dArray'"};
-    }
+    if (auto e = jsOptName(ctx, obj, "format", tex.format, "texture.format")) return e;
+    if (auto e = jsOptName(ctx, obj, "dimension", tex.dimension, "texture.dimension")) return e;
+    if (tex.dimension == render::TextureDimension::Cube) tex.layers = 6;
     if (auto e = jsOptUint32(ctx, obj, "layers", tex.layers, "texture.layers")) return e;
-
-    std::string filter;
-    bool hasFilter = false;
-    if (auto e = jsOptString(ctx, obj, "filter", filter, "texture.filter", &hasFilter)) return e;
-    if (hasFilter && !parseFilter(filter, tex.filter))
-        return Error{ErrorCode::InvalidValue, "texture.filter", "expected 'linear' or 'nearest'"};
+    if (tex.dimension == render::TextureDimension::Tex3D)
+        if (auto e = jsOptUint32(ctx, obj, "depth", tex.layers, "texture.depth")) return e;
+    if (auto e = jsOptName(ctx, obj, "filter", tex.filter, "texture.filter")) return e;
 
     std::optional<render::Wrap> wrap;
     if (auto e = jsOptWrap(ctx, obj, wrap, tex.wrapV, "texture.wrap")) return e;
     if (wrap) tex.wrap = *wrap;
     if (auto e = jsOptional<bool>(ctx, obj, "mipmaps", tex.mipmaps, "texture.mipmaps", jsOptBool)) return e;
 
-    JSValue usageVal = JS_GetPropertyStr(ctx, obj, "usage");
-    if (!JS_IsUndefined(usageVal)) {
-        if (!JS_IsArray(usageVal)) {
-            JS_FreeValue(ctx, usageVal);
-            return Error{ErrorCode::InvalidValue, "texture.usage", "expected array of usage flags"};
-        }
-        std::int64_t len = 0;
-        JS_GetLength(ctx, usageVal, &len);
-        tex.usage = render::TextureUsage::None;
-        for (std::int64_t i = 0; i < len; ++i) {
-            JSValue item = JS_GetPropertyUint32(ctx, usageVal, static_cast<std::uint32_t>(i));
-            const std::string s = jsReadString(ctx, item);
-            const bool isStr = JS_IsString(item);
-            JS_FreeValue(ctx, item);
-            render::TextureUsage flag = render::TextureUsage::None;
-            if (!isStr || !parseTextureUsageFlag(s, flag)) {
-                JS_FreeValue(ctx, usageVal);
-                return Error{ErrorCode::InvalidValue, "texture.usage", "unknown texture usage flag"};
-            }
-            tex.usage = tex.usage | flag;
-        }
-    }
-    JS_FreeValue(ctx, usageVal);
+    if (auto e = jsOptFlags(ctx, obj, "usage", tex.usage, "texture.usage")) return e;
 
     JSValue pix = JS_GetPropertyStr(ctx, obj, "pixels");
     if (!JS_IsUndefined(pix) && !JS_IsNull(pix)) {
@@ -186,26 +99,7 @@ JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     if (argc < 1 || !JS_IsObject(argv[0]))
         return throwError(ctx, Error{ErrorCode::InvalidValue, "createBuffer", "expected buffer descriptor"});
     render::BufferData buf;
-    JSValue uProp = JS_GetPropertyStr(ctx, argv[0], "usage");
-    if (!JS_IsArray(uProp)) {
-        JS_FreeValue(ctx, uProp);
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "buffer.usage", "expected array of buffer usage flags"});
-    }
-    std::int64_t len = 0;
-    JS_GetLength(ctx, uProp, &len);
-    for (std::int64_t i = 0; i < len; ++i) {
-        JSValue item = JS_GetPropertyUint32(ctx, uProp, static_cast<std::uint32_t>(i));
-        const std::string s = jsReadString(ctx, item);
-        const bool isStr = JS_IsString(item);
-        JS_FreeValue(ctx, item);
-        render::BufferUsage flag = render::BufferUsage::None;
-        if (!isStr || !parseBufferUsageFlag(s, flag)) {
-            JS_FreeValue(ctx, uProp);
-            return throwError(ctx, Error{ErrorCode::InvalidValue, "buffer.usage", "unknown buffer usage flag"});
-        }
-        buf.usage = buf.usage | flag;
-    }
-    JS_FreeValue(ctx, uProp);
+    if (auto e = jsOptFlags(ctx, argv[0], "usage", buf.usage, "buffer.usage")) return throwError(ctx, *e);
 
     if (auto e = jsOptSize(ctx, argv[0], "size", buf.size, "buffer.size")) return throwError(ctx, *e);
 
