@@ -93,7 +93,7 @@ haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 
 
 - `ctx.compileShader` 在运行中提交的 Slang 构建时看不到，随 `M3-D` 的变体预编译处理。
 - 发行输出带着着色器源码，只有含 Slang 的 `haniya` 能运行；`Tools/PackV2.py` 遇到工程自己的着色器会报错并指向 `M3-D`。
-- 只输出起始场景，切换场景属于 `M3-I`。
+- 只输出起始场景，切换场景属于 `M4-J`。
 - 着色器产物的字节布局（`renderer::compileToBytes`）目前只用于缓存，发行包读取它属于 `M3-D`。
 - 关闭 Vulkan 的工具不含 `haniya build`：它没有字体与 Slang。构建库本身不需要两者，`CookProjectTests <工程> <缓存目录> [线程数] [显示]` 可在任何平台构建不使用文字的工程。
 - 模块顶层读取 `Date.now()`、`Math.random()`、`performance.now()` 的工程，`script` 节点每次都执行，`reason` 写明位置。

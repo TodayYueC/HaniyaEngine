@@ -1,88 +1,157 @@
-# 游戏编程与扩展边界
+# 游戏编程指南
 
-> **2026-12-17 更新（[D-006](Decisions/D-006-OpenCoreAndTypeScript.md)）**：v2 新框架的唯一主力游戏与创作语言已定为 **TypeScript**（构建期执行 + 轻量嵌入式 JS 运行时），配合 **C++20 项目级原生扩展**与 **Slang** 着色器。原有 Lua 接口（v1 `Script.cpp` 与 R05 `Engine/GameAPI`）**已冻结，不再新增功能**。
+用 HaniyaEngine 做游戏时，AI 或开发者写什么、怎么运行、哪些由引擎提供。接口以引擎生成的 `.d.ts` 为准，细则见 [Script.md](Contracts/Script.md)、[Runtime.md](Contracts/Runtime.md) 与 [Extensions.md](Contracts/Extensions.md)。
 
-## 1. 当前仓库里实际可运行的路径（诚实口径）
+> 旧 v1 的 Lua 脚本与 `Engine/GameAPI` 已冻结，新游戏不要使用。`haniya describe` 目前仍输出 v1 的内容，将由 `M3-N` 改正；在此之前，用 `haniya v2` 的 `{ "op": "describe" }` 与 `{ "op": "dts" }` 取得当前工程的能力清单与接口。
 
-TypeScript 运行时处于 **M1 待实现阶段**。当前仓库里实际能跑通的仅有两条历史/过渡路径：
+## 1. 三种语言
 
-1. **旧 v1 单场景脚本（已冻结）**：如 [Glide 场景](../Samples/Glide.json) 与 [Glide.lua](../Samples/Scripts/Glide.lua)，每场景限单文件 Lua 回调，可由旧 `haniya` 与 `player` 运行、回放与导出。
-2. **R05 Lua 模块过渡路径（已冻结，仅离线命令）**：位于 `Engine/GameAPI/`（见[历史契约](Contracts/GameAPI.md)），目前**仅接入了 `Apps/ModuleCommand.cpp`**，尚未接入 `player` 或编辑器，将在 M1 TS 运行时落地后淘汰。
+| 语言 | 用来写什么 |
+| --- | --- |
+| **TypeScript** | 玩法、场景、模型与贴图的生成、界面、关卡 |
+| **Slang** | 着色器、后处理与 GPU 计算 |
+| **C++20 扩展**（可选） | 接入第三方库，或极重的计算；不需要改 `Engine/` 源码 |
 
-## 2. v2 目标编程栈（M1–M3 落地，当前尚未实现）
+开发时脚本由轻量运行时直接执行，保存即重载。它执行密集计算较慢（实测见 [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md)），发行时编译成机器码属于 `M3-M`，尚未实现；在此之前，大量计算请用批量查询、Compute 或 C++ 扩展。
 
-| 层次 | 语言 | 典型用途 |
-| --- | --- | --- |
-| 主力创作与玩法 | **TypeScript** | 场景与实体编排、组件与系统、静态/加载/动态生成器、游戏专属 UI、关卡与状态机 |
-| 高性能原生扩展 | **C++20**（`Extensions/<Name>/`） | 重几何算法、大规模模拟、第三方库封装（如物理/导航/特殊格式），不改 `Engine/` 源码 |
-| GPU 渲染与计算 | **Slang** | 顶点与片元着色器、材质函数、后处理、Compute Shader |
-
-### 典型项目结构（目标）
+## 2. 工程结构
 
 ```text
 MyGame/
-├── project.haniya          # 工程清单（入口、依赖包、扩展、构建配置）
-├── tsconfig.json           # 指向引擎生成的 @haniya/engine 类型声明
-├── Assets/                 # glTF/GLB、纹理、音频等原始资产
-├── src/                    # TypeScript 源码（ES 模块，支持 import）
-│   ├── main.ts             # 组件、系统与入口注册
-│   └── world.ts            # static / load / dynamic 生成器
-├── Shaders/                # Slang 着色器（.slang）
-└── Extensions/             # 可选：项目级 C++ 原生扩展
-    └── FastSim/
+├── project.haniya     # 工程清单
+├── src/               # TypeScript 源码，main.ts 为入口；*.test.ts 是自动测试
+├── Shaders/           # Slang 着色器
+├── Scenes/            # 场景文件，可选
+├── Extensions/        # C++ 扩展，可选
+└── dist/              # 由 src/ 转译得到
 ```
 
-### 概念示例（Three.js 式直观手感，具体签名以 M1 生成的 `.d.ts` 为准）
+模型、贴图与声音可以放在工程内任何目录。
+
+## 3. 一个能运行的例子
+
+用代码生成五座塔，再用左右键移动一个金色的球。2026-12-23 实际运行通过。
+
+`project.haniya`：
+
+```json
+{
+  "format": 2,
+  "id": "3f0c1d2e4b5a69788796a5b4c3d2e1f0",
+  "name": "Towers",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "tickHz": 60,
+  "window": { "title": "Towers", "width": 1280, "height": 720, "resizable": true },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft"],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"]
+  }
+}
+```
+
+`src/main.ts`：
 
 ```ts
-import {
-  CanvasTexture,
-  Mesh,
-  defineAsset,
-  defineComponent,
-  defineSystem,
-  geometry,
-  material,
-} from "@haniya/engine";
+import { Lens, Light, MeshInstance, Quat, Transform, defineAsset, defineComponent, defineSystem, f32, gen, geometry } from "@haniya/engine";
 
-const Signal = defineComponent("street.Signal", {
-  period: { type: "f32", default: 4, min: 0.5 },
-  phase: { type: "f32", default: 0 },
-});
+// 模型：默认 static，haniya build 提前算好，不进入玩家的运行过程。
+const tower = defineAsset("tower", () => gen.mesh(geometry.merge([
+  geometry.box({ width: 2, height: 4, depth: 2 }),
+  geometry.transform(geometry.cylinder({ radiusBottom: 1.6, radiusTop: 0, height: 1.8 }), { position: [0, 2.9, 0] }),
+])));
+const ground = defineAsset("ground", () => gen.box({ width: 40, height: 0.2, depth: 40 }));
+const ball = defineAsset("ball", () => gen.sphere({ radius: 0.6 }));
 
-// 默认 static：M3 起在构建期实体化为与 .glb 同构的静态资产，发行包调用数为 0
-// 在 M5 编辑器中可直接像普通 .glb 一样拖动、改色、保留覆盖或一键导出 .glb
-export const streetBlock = defineAsset("street.block", { length: 30, width: 6 }, (ctx, p) => {
-  const signTex = new CanvasTexture(256, 64);
-  signTex.fillRect(0, 0, 256, 64, "#1b263b").fillText("STATION", 24, 42, "#ffd166");
+const Player = defineComponent("game.Player", { speed: f32(6) });
 
-  // 高层风格化钩子：自动继承实例化、阴影、GPU 剔除、IBL 与 GPU ID 拾取
-  const stylizedRoad = material.standard({
-    color: "#22262e",
-    roughness: 0.85,
-    hooks: { file: "Shaders/stylized.slang", light: "toonLight" },
-  });
-
-  ctx.add(new Mesh(geometry.box(p.width, 0.2, p.length), stylizedRoad), { key: "road" });
-  ctx.add(new Mesh(geometry.plane(2, 0.5), material.unlit({ map: signTex })), {
-    key: "sign",
-    position: [0, 3.2, -10],
-  });
-});
-
-export const tickSignals = defineSystem({
-  name: "street.tickSignals",
-  phase: "pregame",
+// 摆放：目前在游戏开始时执行；M3-K 起可以写成静态地图，构建时固化。
+defineSystem({
+  name: "game.start", phase: "Begin", writes: [Transform, MeshInstance, Lens, Light, Player],
   run(ctx) {
-    // TypedArray 批量读写、自定义材质参数、键鼠输入、2D 绘制与文字测量
+    if (ctx.tick !== 0n) return;
+    ctx.setAtmosphere({});
+    const stone = ctx.createMaterial({ name: "stone", baseColor: [0.55, 0.6, 0.7, 1], roughness: 0.8 });
+    const grass = ctx.createMaterial({ name: "grass", baseColor: [0.3, 0.5, 0.25, 1], roughness: 1 });
+    const gold = ctx.createMaterial({ name: "gold", baseColor: [1, 0.7, 0.2, 1], metallic: 1, roughness: 0.3 });
+
+    const floor = ctx.spawn({ member: "ground" });
+    ctx.add(floor, MeshInstance, { mesh: ctx.mesh(ground), material: grass });
+    for (let i = 0; i < 5; i++) {
+      const id = ctx.spawn({ member: ["tower", String(i)] });
+      ctx.setTransform(id, { position: [(i - 2) * 5, 2, -8] });
+      ctx.add(id, MeshInstance, { mesh: ctx.mesh(tower), material: stone });
+    }
+    const player = ctx.spawn({ member: "player" });
+    ctx.setTransform(player, { position: [0, 0.7, 0] });
+    ctx.add(player, MeshInstance, { mesh: ctx.mesh(ball), material: gold });
+    ctx.add(player, Player);
+
+    const camera = ctx.spawn({ member: "camera" });
+    ctx.setTransform(camera, { position: [0, 7, 14], rotation: Quat.fromAxisAngle([1, 0, 0], -0.4) });
+    ctx.add(camera, Lens, {});
+    const sun = ctx.spawn({ member: "sun" });
+    ctx.setTransform(sun, { rotation: Quat.fromAxisAngle([1, 0.4, 0], -0.9) });
+    ctx.add(sun, Light, { kind: "directional", intensity: 1, castShadows: true });
+  },
+});
+
+// 玩法：每个固定步执行一次。
+defineSystem({
+  name: "game.move", reads: [Player], writes: [Transform], after: ["game.start"],
+  run(ctx) {
+    const turn = ctx.action("right") - ctx.action("left");
+    ctx.query([Player, Transform], q => {
+      for (let i = 0; i < q.count; i++) q.Transform.position[i * 3] += turn * q.Player.speed[i] * ctx.dt;
+    });
   },
 });
 ```
 
-## 3. 核心设计约束
+更完整的例子是 [Starter](../Samples/Games/Starter/src/main.ts)（2D 街机小游戏，带 C++ 扩展）和 [StylizedBay](../Samples/Games/StylizedBay/src/main.ts)（风格化 3D 游戏，带自定义着色器、导入模型、界面与自动测试）。
 
-- **单一正式脚本 API**：只维护 TypeScript 一套正式绑定，以 `.d.ts` 作为 AI 与 IDE 的唯一类型契约；不并存 Lua/TS 双套新 API。
-- **64 位句柄安全**：`EntityHandle` 与 64 位种子禁止以原始 JS `number`（精度仅 2^53 − 1）暴露，避免高代次或大种子失真。
-- **开放而不封闭**：M2 起提供双层着色——高层风格化钩子（`vertex`/`surface`/`light`/`sky`/`fog`/`effect`，自动继承实例化、阴影、GPU 剔除、IBL、雾与 GPU ID 拾取），以及底层逃生舱（自定义顶点属性、缓冲局部更新、完整顶点+片元 Shader、离屏 RenderTarget、深度采样与 Compute Pass）。详见 [TechnicalDesign.md §4](TechnicalDesign.md)。
-- **性能原则**：TS 负责编排与声明；静态生成在构建期执行并剥离；高频重计算通过批量原生接口、项目级 C++ 扩展或 GPU Compute 执行，避免在 JS 里每帧逐元素处理十万级对象。
-- **安全与热重载**：热重载在候选宿主编译校验通过后于 tick 边界切换，失败保留旧模块并返回源码行列。纯数据检查不执行游戏代码；语言沙箱不能替代进程隔离。
+## 4. 常用命令
+
+先按 [README](../README.zh-CN.md#快速体验) 构建引擎，并执行 `npm install --prefix Tools/ts`。
+
+| 目的 | 命令 |
+| --- | --- |
+| 类型检查并转译 | `python Tools/BuildTs.py <工程> --build-dir build-vk` |
+| 打开窗口，保存后自动重载 | `haniya preview <工程>` |
+| 不开窗口运行、截图、拾取、录制与回放 | `haniya v2 <工程> <请求.json>` |
+| 运行游戏自带的测试 | `haniya test <工程>` |
+| 查出一帧中最慢的部分 | `haniya profile <工程>` |
+| 固化静态内容，输出玩家运行的工程 | `haniya build <工程> --out <目录>` |
+| 从发行内容查回源码 | `haniya trace <来源表> <位置或资产>` |
+| 打包成独立游戏 | `python Tools/PackV2.py <工程> --build-dir build-vk --out <目录> --verify` |
+
+`haniya` 位于 `build-vk/Release/`。使用自定义着色器的工程暂时不能打包，由 `M3-D` 解决。
+
+## 5. 代码写出来的东西，最后是真正的模型和地图
+
+| 内容 | 写法 | 玩家运行时 |
+| --- | --- | --- |
+| 模型、贴图、声音等固定内容 | `defineAsset`，默认 `static` | 直接加载，不运行生成代码 |
+| 固定的地图 | 现在：在开始时用 `ctx.spawn` 摆放，或写场景文件。`M3-K` 起：用代码写静态场景 | `M3-K` 起直接加载，每个物体都能单独编辑 |
+| 每局不同的内容 | `defineAsset` 的 `lifetime: "load"` | 开局时生成一次 |
+| 敌人、子弹等临时出现的物体 | 系统中的 `ctx.spawn` | 运行时创建，模型仍是提前做好的 |
+
+- `static` 内容不能读取时间、随机数或未声明的文件，否则构建时报错并指向源码行；需要随机时用带种子的 `SeededRng`。
+- 给物体起稳定的名字（`member`），重新生成后才能对上人工改动，拾取时也能查到来源。
+
+## 6. 哪些自己写
+
+引擎只提供 AI 写不出来或写了跑不快的部分，其余都由游戏自己决定，分工见 [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 2 节。
+
+- **自己写**：玩法规则、存档系统、联机同步、界面控件、多语言、动作状态机、过场、粒子、破碎、天气与画风。
+- **引擎提供**：渲染、输入、声音、文字与自动合批；物理、骨骼动画与寻路在 `M4`。
+- **还没有的接口**：文件读写、网络、后台任务与代码生成声音在 `M3-O`。全部缺口与任务编号见 [D-009](Decisions/D-009-CapabilityFirst.md)。
+
+## 7. 写法要点
+
+- **实体 id 是 `bigint`**，不要转成 `number`。`ctx.spawn` 返回的 id 可以保存并跨步使用；当步只能对它用命令（`add`、`setTransform` 等）。
+- **一次处理很多物体时用 `ctx.query` 的数组列**，不要逐个 `get` 与 `set`。
+- **改画风先用着色器钩子**（`vertex`、`surface`、`light`、`sky`、`fog`、`effect`），阴影、实例化、剔除与拾取自动保留；不够用时再写完整着色器、自定义 Pass 或 Compute。
+- **热重载失败时旧版本继续运行**，报错给出 TypeScript 的文件与行列。

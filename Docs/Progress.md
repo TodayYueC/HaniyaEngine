@@ -4,6 +4,11 @@
 
 ## 重构起点与本地验证
 
+- **真实资产、脚本编译与新的验证节奏（文档，2026-12-23）**。按维护者要求新增 [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md)，并同步红线、执行手册、路线图、能力清单、产品总纲、技术方案、编辑器设计、游戏编程指南与两份 README。没有改动代码。
+  - **实测依据**：同一段玩法代码，引擎内的 QuickJS-ng 比 V8 慢约 20 倍，密集数值循环慢约 85 倍；工程导入 npm 包报 `module not found`；`StylizedBay` 的物体仍由脚本在启动时摆放。测量时机器有其他任务，只用于判断量级。
+  - **编程指南的示例**在 RTX 4070 SUPER 上实际构建、运行、截图与拾取通过，未在其他显卡上运行。
+  - **新增任务**：`M3-K`–`M3-O`、`M4-J`–`M4-O`；原 `M3-I`、`M3-J` 与 `M3-H` 的一部分移到 `M4`，对照见执行手册第 8 节。
+
 - **`M3-B` 场景编译与 `static` 生成器剥离（2026-12-23，[Cook.md](Contracts/Cook.md)、[Runtime.md](Contracts/Runtime.md)）**。`haniya build --out` 输出玩家运行的工程，`haniya trace` 从发行内容查回 TypeScript，`Tools/PackV2.py` 改用这份输出。
   - **剥离**：发行输出不含静态生成器的源码或字节码，只被它们使用的模块一并去掉；加载时 `static` 生成器执行 0 次，`load` 与 `dynamic` 分别计数。StylizedBay 的 `buildings.js` 从 12,468 字节变为 219 字节。
   - **一致性**：只有场景、场景与脚本混用、Starter、StylizedBay 四种工程，在 RTX 4070 SUPER 与 UHD 770 上剥离前后的截图逐字节相同、拾取相同，开发时的录制可在发行输出中播放。
@@ -12,7 +17,7 @@
   - **体积**：`player.exe` 9,369,088 → 9,578,496 B，Starter ZIP 4,659,291 → 4,756,080 B。增加的部分是场景文件与静态产物的读取；`player` 不含构建器。
   - **预览**：与 `1008d45` 交替各测三次，改着色器约 200 毫秒，改脚本约 1.0 秒，没有变慢。
   - **修复 `M3-A` 的两处缺陷**：Windows 上多个进程共用缓存时，读取偶尔撞上另一个进程的改名而失败（`9b8006e`）；工程的顶层变量名为 `n` 时，生成器对它的改动没有被发现。
-  - **未达到**：工程自己的着色器仍不能打包（`M3-D`），`PackV2.py` 会指明文件与任务；只输出起始场景（`M3-I`）；来源只到 `defineAsset` 一级（`M5-D`）。
+  - **未达到**：工程自己的着色器仍不能打包（`M3-D`），`PackV2.py` 会指明文件与任务；只输出起始场景（`M4-J`）；来源只到 `defineAsset` 一级（`M5-D`）。
   - **未测**：macOS；Linux 上带 Slang 的 `haniya build --out`（只在 CI 中编译与运行）。
   - **测试**：`build-c4` 75/75，`build-vk` 114/114（串行，校验层与同步校验 0 错误 0 警告）；WSL（Debian 12、GCC 12）上 `-Werror` 编译通过，`Cook`、`CookProject`、`Release`、`SceneFiles` 运行通过，前三项在 ThreadSanitizer 下无告警。
 

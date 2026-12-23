@@ -54,6 +54,8 @@
 
 ## 3. 与 Three.js 核心能力对照
 
+> 2026-12-23 起排期有调整：下文写 `M3-H` 的点光与聚光阴影、环境光遮蔽与遮挡剔除改为 `M4-K`，写 `M3-J` 的改为 `M4-O`，见 [D-010](../Decisions/D-010-RealAssetsAndNativeScripts.md)。
+
 「有」表示已实现并有测试；「没有」的项目都已在 [D-009](../Decisions/D-009-CapabilityFirst.md) 或执行手册中登记。
 
 | Three.js 能力 | HaniyaEngine | 说明 |

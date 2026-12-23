@@ -17,7 +17,7 @@
 
 | 候选方案 | AI 编写准确率与 Three.js 心智契合 | 静态类型契约 | 模块化与生态 | 运行时体量与冷启动 | 原生计算性能 | 胶水维护成本 | 结论 |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | --- |
-| **TypeScript + 轻量 JS 运行时 + C++ 扩展** | **极高** | **极强（`.d.ts`）** | ES 模块 + 极广（纯算法 npm 可复用） | **轻**（QuickJS 系为百 KB～1 MB 级） | 中（重算下沉批量原语 / C++ / Compute） | 中（仅维护 1 套） | **采纳** |
+| **TypeScript + 轻量 JS 运行时 + C++ 扩展** | **极高** | **极强（`.d.ts`）** | ES 模块 + 极广（纯算法 npm 可复用） | **轻**（QuickJS 系为百 KB～1 MB 级） | 开发时低（解释执行），发行时编译成机器码（[D-010](Decisions/D-010-RealAssetsAndNativeScripts.md)） | 中（仅维护 1 套） | **采纳** |
 | Lua 5.4（原 D-001） | 中（缺类型、与 TS 生态割裂） | 无（仅运行时报错） | 弱（沙箱禁 `require`） | 极轻 | 中 | 中（已写 3,914 行，未接 Player） | **弃用/冻结** |
 | Luau | 中 | 有（但需双份维护声明） | 弱 | 较轻（Analysis 138 MB） | 中高 | 中 | **否决** |
 | 纯 C++20（项目 DLL 热重载） | 高（但样板多、门槛高） | 极强 | 强 | **零 VM** | **极高** | 极低 | **仅作原生扩展层** |
@@ -39,6 +39,8 @@
 
 **关键原则**：JS 运行时被严格隔离在新的 `Engine/Script/`（取代旧 Lua `GameAPI`）内部，**任何 JS 引擎头文件不得泄漏到公开头**。若未来需要替换 JS 运行时，TypeScript 业务代码与 `@haniya/engine` `.d.ts` 保持零改动。
 
+**发行时编译成机器码（`M3-M`，[D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 3 节）**：2026-12-23 实测，同一段玩法代码在 QuickJS-ng 中比 V8 慢约 20 倍，密集数值循环慢约 85 倍。因此开发与发行使用两种执行方式：开发时直接解释执行，保存即重载；发行构建把同一份 TypeScript 编译成机器码。候选方案先试验再定，结果必须与开发时一致。带 JIT 的运行时只作为可选备选。
+
 ### 1.3 TypeScript 转译、`.d.ts` 与跨边界数据设计
 
 1. **开发/构建期转译，发行包不含编译器**：开发工具与构建器将 `.ts` 转为标准 ES2020+ JS（`M1-A` 评估 `esbuild` / `swc` / `tsc` 调用策略，类型检查由 `tsc --noEmit` 承担，作为 AI 改完代码后的第一道毫秒～秒级静态门禁）。
@@ -50,10 +52,10 @@
      - *方案 1（首选）*：JS `bigint`（QuickJS 原生支持，或 opaque branded type `type EntityId = bigint & { readonly __brand: "EntityId" }`）——零堆对象分配（视引擎实现）、无精度丢失、可直接作 `Map` 键与 `===` 比较；
      - *方案 2*：不透明轻量宿主对象（class/userdata）或双 `u32`（`slot`, `generation`）。
 4. **高性能批量边界**：
-   - 严禁“1 万次逐实体跨边界属性 setter”作为热路径；
+   - 严禁“1 万次逐实体跨边界属性 setter”作为热路径（脚本编译成机器码后，跨边界的开销仍在）；
    - 批量 ECS 查询使用 **TypedArray 列视图**（`Float32Array` / `Int32Array` / `Uint32Array`）按块暴露，回调结束后整批校验并写回（或使用只读/dirty-range 缓冲）；
    - 网格顶点、索引、纹理像素、Shader uniform 与实例矩阵全部通过 `Float32Array` / `Uint8Array` / `Uint32Array` 一次性提交，**避免 JS 对象数组逐项拆箱**。
-5. **npm 生态边界**：明确支持纯 ES 模块算法库（数学、噪声、寻路、状态机、颜色、数据解析），明确不支持依赖浏览器 DOM、`window`、`document` 或 Node.js `fs/net` 的包；构建期提供清晰报错定位。
+5. **npm 生态边界**：明确支持纯 ES 模块算法库（数学、噪声、寻路、状态机、颜色、数据解析），明确不支持依赖浏览器 DOM、`window`、`document` 或 Node.js `fs/net` 的包；构建期提供清晰报错定位。现状：工程导入 npm 包会报 `module not found`，由 `M3-N` 实现。
 
 ---
 
@@ -81,11 +83,11 @@ Packages/
 ├── geometry-manifold/    # 3D 实体 CSG
 ├── geometry-xatlas/      # 自动 UV 展开
 ├── noise-fastnoise2/     # SIMD 噪声与高度场
-├── animation-gltf/       # 骨骼、蒙皮、轨道与混合、状态机、IK、重定向
-├── motion/               # 补间、曲线与过场时间线，不依赖骨骼动画
+├── animation-gltf/       # 骨骼、蒙皮、轨道与混合、IK、重定向
 ├── 2d-kit/               # 精灵动画、图集、九宫格、TileMap 与 2D 灯光
 ├── navigation-recast/    # 导航网格烘焙与寻路
-├── ui-kit/               # 可选通用 UI 控件库
+├── audio-streaming/      # 长音乐流式播放与 3D 空间音频
+├── text-extended/        # 彩色字体、从右到左与复杂文字排版、富文本
 ├── video/                # Ogg Theora、WebM 与 MP4 播放，画面输出为普通纹理（D-008）
 └── terrain-scatter/      # 地形分块、侵蚀与泊松散布
 ```
@@ -93,7 +95,7 @@ Packages/
 - 每个包独立声明 `package.haniya`（名称、版本、兼容引擎 ABI、许可证、依赖、C++ 目标、TS 入口、是否仅构建期使用）。运行时包必须提供 `describe` 与状态查询，供 AI 无窗口观察。
 - **按需携带**：2D 解谜游戏不引入 `physics-jolt`、`animation-gltf` 或 `terrain-scatter`，保持零体积/零内存负担。
 - **构建期专用包**（如 `geometry-manifold`、`geometry-xatlas`、`navigation-recast` 烘焙端）只进入开发与构建工具，**绝不进入最终玩家发行包**。
-- **AI 沉淀路径**：AI 在具体游戏 `src/` 或 `Extensions/` 中沉淀出的通用模块，只要补齐 `.d.ts`、退化测试与许可，即可平滑提升为 `Packages/` 包供后续游戏复用。
+- **AI 沉淀路径**：AI 在具体游戏 `src/` 或 `Extensions/` 中沉淀出的通用模块，只要补齐 `.d.ts`、退化测试与许可，即可平滑提升为 `Packages/` 包供后续游戏复用。界面控件、存档、联机同步、多语言、补间与粒子等系统默认由项目编写（[D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 2 节），整理成源码供选用，不作为官方必做的包。
 
 ---
 
@@ -129,6 +131,25 @@ AI 编写的直观 TypeScript 代码（函数组合、循环、对象引用、Ty
   - 原生算子调用返回不可变内容描述句柄，仍复用已验证的 `Engine/Content` 节点摘要（`recipe`）与产出摘要（`digest`）做去重与局部增量求值。
   - 保留三种生命周期：`static`（默认，构建期求值并剥离）、`load`（加载时按会话种子求值一次）、`dynamic`（运行时按需或每帧更新）。`static` 上下文严格审计墙钟、未声明文件、随机数未定种子与运行时状态，违规时直接报错并指向 TS 源码行列。
 
+### 3.3 用代码写的静态地图（`M3-K`）
+
+`M3-B` 完成后，`defineAsset` 声明的模型已在构建时固化，但把它们摆进世界仍由脚本在启动时执行，人工改动只能保存在场景文件的物体上。`M3-K` 让摆放也成为静态内容（[D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 1 节）：
+
+```text
+TypeScript 静态场景（循环、函数、分组；放置生成的模型、导入的 .glb、灯光与组件）
+      │  构建时执行一次，读取时间、随机数或运行状态会报错
+      ▼
+场景数据：每个物体有稳定身份、来源、变换、材质与组件  ←── 人工改动与断开联系的物体
+      │
+      ├─ 预览窗口与编辑器：和导入的模型一样选中、拖动、复制、删除、导出 .glb
+      └─ 玩家：直接加载，不含生成与摆放代码
+```
+
+- 与手工场景文件共用一套数据与加载路径，不为“代码写的地图”另建格式或渲染路径。
+- 重复物体仍是实例集合，选中其中一个时才单独提升（见 6.3）。
+- 游戏中才出现的物体继续用 `ctx.spawn`。构建报告列出在启动时创建且此后不变的物体，提示可以改成静态。
+- 具体接口（如 `defineScene`）由实现任务确定，要求是保持 Three.js 式的直接写法，不强迫手写身份字符串；没有给出名字、因而无法稳定识别的物体，须明确告知其人工改动可能无法保留。
+
 ---
 
 ## 4. 双层开放渲染与风格化管线方案（`M2` 核心）
@@ -162,7 +183,7 @@ AI 编写的直观 TypeScript 代码（函数组合、循环、对象引用、Ty
 | --- | --- | --- |
 | `vertex(inout VertexInput v, DrawContext ctx)` | 风吹草、树叶摇曳、海面波浪、顶点挤出/抖动、广告牌 | 自动同步到**阴影通道**与 **GPU ID 拾取通道**（阴影和拾取不漂移！）、GPU 实例化与剔除 |
 | `surface(inout Surface s, SurfaceContext ctx)` | 三平面映射、世界空间苔藓/积雪、程序噪声粗糙度、溶解裁剪 | PBR、IBL、级联阴影、分簇光照、雾、ID 拾取 |
-| `light(Surface s, LightSample l, LightContext ctx) -> float3` | **卡通色阶（Toon Ramp）、吉卜力暖冷阴影偏移、边缘光（Rim）、半兰伯特、水彩/素描阴影** | 所有平行光/点光/聚光、分簇加速、阴影衰减、HDR、Bloom |
+| `light(Surface s, LightSample l, LightContext ctx) -> float3`（现状：环境光与 IBL 总会先加上，写了 `light` 也改不了；`M3-H` 增加环境光钩子） | **卡通色阶（Toon Ramp）、吉卜力暖冷阴影偏移、边缘光（Rim）、半兰伯特、水彩/素描阴影** | 所有平行光/点光/聚光、分簇加速、阴影衰减、HDR、Bloom |
 | `sky(float3 dir, EnvContext ctx) -> float3` | 落日、赛博朋克夜空、云层渐变、异星天空 | 自动参与 **M3 IBL 烘焙**，让 `.glb` 与程序化物体统一受这套天空照亮 |
 | `fog(float3 color, float depth, float3 worldPos, EnvContext ctx) -> float3` | 风格化色彩雾、垂直雾墙、远景水墨淡出 | 不透明与透明物体统一应用 |
 | `effect(PostContext ctx) -> float4` | 基于**颜色 + 深度 + 法线（可选）**的描边、暗角、色差、油画、像素化 | 可声明半分辨率、命名参数与输入纹理 |
@@ -224,12 +245,13 @@ AI 在 Three.js 里做出高颜值细节的核心利器之一是 `CanvasTexture`
 
 | 类别 | AI 写出的原始形态 | M3 构建期处理 | 玩家运行时形态 | 与关闭优化对照的收益与约束 |
 | --- | --- | --- | --- | --- |
+| **静态地图**（`M3-K`） | TS 用循环与函数摆放的建筑、树木、灯光与导入模型 | 构建期执行一次，得到带稳定身份的物体，合并人工改动 | 与手工场景相同的场景数据，直接加载 | 发行期摆放代码调用 = 0；每个物体仍可选中、编辑、断开联系与导出 |
 | **静态几何** | TS 程序化建筑、道路、地形、树木 | 构建期求值 → 按 `digest` 去重 → 保留成员映射的自动实例化 / 空间簇合批 → `meshoptimizer` 顶点缓存/过绘制优化、多级 LOD 与 meshlet 切分 → 碰撞预处理 | 与导入 `.glb` **完全同构**的二进制静态网格与实例缓冲 | 发行期 `static` 调用 = 0；draw call 从数千降至数个～数十个；**不得破坏拾取与剔除粒度** |
 | **静态程序纹理与静态片元材质（Shader-to-Texture）** | `CanvasTexture`、像素循环、或仅依赖 UV/世界坐标/局部法线/曲率的 `surface` 片元（如 8 层 FBM 砖墙/木纹/锈迹） | 显式标注 `bake: { size, channels }`（或由静态输入审计识别无时间/视角/动态灯依赖）→ 构建期在 GPU 上离线渲染到 `albedo/normal/roughness/metallic/ao/emissive` 贴图 → 生成 mip → 可选 KTX2（BC/ASTC）压缩 | 普通 PBR 静态贴图材质 | 玩家 GPU 不再每像素每帧重复算多层 FBM；法线/数据贴图保持线性不转 sRGB；若含 `uTime`/`viewDir` 则保留实时路径并给出提示 |
 | **程序天空与自定义氛围光** | AI 写的 20–80 行 `sky` / 环境氛围 Slang | 构建期对静态天空求值到 Cubemap → GPU 预过滤 Irradiance（漫反射）+ Prefilter GGX（镜面）IBL | 预过滤 Cubemap + IBL 贴图（可压缩） | 运行时一次采样替代整段大气散射/云层计算；**导入 `.glb` 自动融入同一套自定义光影** |
 | **风格化调色与色阶** | 静态色彩曲线、电影调色公式、卡通分阶函数 | 构建期采样烘焙为 1D Ramp 或 3D LUT（如 16³ / 32³） | 单次硬件三线性纹理查表 | 消除重复复杂色彩空间数学；支持画风热切换 |
 | **Shader 与管线** | 自定义 Slang 钩子与完整 Shader | 构建期按实际使用的宏/钩子组合全量预编译为 SPIR-V + 管线缓存元数据 | 预编译 SPIR-V，发行包不带 Slang 编译器 | 运行时 Shader 编译次数 = 0，消灭 Three.js 首次入镜卡顿 |
-| **可选静态光照**（`M3-J`） | 声明为 `static` 的局部灯与环境 | 按需烘焙球谐光照探针网格（Probes）或静态光照贴图（Lightmap） | 探针/光照贴图采样 | 仅用于静态对象；动态灯与动态角色照常实时计算 |
+| **可选静态光照**（`M4-O`） | 声明为 `static` 的局部灯与环境 | 按需烘焙球谐光照探针网格（Probes）或静态光照贴图（Lightmap） | 探针/光照贴图采样 | 仅用于静态对象；动态灯与动态角色照常实时计算 |
 | **标准 `.glb` 导出（往返）** | 任意 `static` 生成资产 | 支持将实体化后的网格 + 烘焙 PBR 贴图 + 层级导出为标准 `.glb` | 供外部工具使用 | 方便美术丢进 Blender/Substance 精修后再导回引擎 |
 
 ### 5.3 诚实边界：哪些必须实时运行？
@@ -272,7 +294,7 @@ AI 在 Three.js 里做出高颜值细节的核心利器之一是 `CanvasTexture`
 
 | 风险 | 严重度 | 缓解策略 |
 | --- | :---: | --- |
-| QuickJS 解释执行在 1 万实体热循环中偏慢 | 高 | `M1-A` 实测摸底；用 TypedArray 列视图 + 批量原生算子减少跨边界次数；重逻辑交 C++ 原生扩展或 GPU Compute；JS 运行时完全隐藏，必要时无痛切 Hermes/V8 |
+| QuickJS 解释执行太慢，AI 写的复杂玩法跑不动（已实测确认） | 高 | `M3-M` 在发行构建时把 TypeScript 编译成机器码；达不到目标时评估可选的带 JIT 的运行时；JS 运行时完全隐藏，切换不影响游戏代码；TypedArray 列视图、C++ 扩展与 Compute 继续可用 |
 | 风格化 Slang 钩子组合导致 Shader 变体爆炸 | 高 | 限制钩子入口为正交固定集合；只编译项目实际引用的材质组合；开发期按需编译并缓存，发行期静态遍历入口闭包预编译；复用 Bindless 减少管线状态切换 |
 | `vertex` 钩子位移导致阴影/拾取漂移或误剔除 | 中 | 阴影与 ID 通道自动复用同一 `vertex` 钩子；强制或默认提供保守 `displacementBounds` 扩张 AABB |
 | Shader-to-Texture 自动识别静态片元过于复杂 | 中 | M3-C 采用**显式声明 + 简单静态依赖审计**（不造复杂的通用编译器静态分析器）：标注可烘焙的静态 `surface` 若引用 `uTime`/`viewDir` 直接报错提示拆分 |

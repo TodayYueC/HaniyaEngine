@@ -1,6 +1,6 @@
 # HaniyaEngine 交接 · 2026-12-23
 
-> **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
+> **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
 ## 当前状态：`M3-A`、`M3-B` 完成，等待第 14 轮审查
@@ -13,6 +13,12 @@
 - **`M2-H`**（`f66b18f`）、**`M2-I`**（`044c16e`）、第 11 轮审查意见（`697959a`、`9dc6e55`）均已完成。
 - **`M2-F`**：`haniya preview`（`37b9338`）；`Samples/Games/StylizedBay` 与 AI 闭环测试 `Tests/StylizedBay.py`（`8dd8a91`）；样例推动的引擎修复（`e75cd68`、`dc4b7c3`）。
 
+## 2026-12-23 起的新规则与新排期（维护者确认，[D-010](Decisions/D-010-RealAssetsAndNativeScripts.md)）
+
+- **小任务不再全量测试**：只构建受影响的目标，跑相关测试并实际用一次；推送后不等 GitHub CI。双显卡、性能对比、长时间运行、WSL 与完整打包留到大阶段的退出任务（[AGENTS.md](../AGENTS.md) 第 4.5 节）。
+- **`M3-B` 之后的顺序**：`M3-K` 静态地图 → `M3-L` 预览窗口直接编辑 → `M3-M` 脚本编译 → `M3-N` AI 入口与代码包 → `M3-O` 基础接口 → `M3-H` → `M3-C` → `M3-D` → `M3-G` → `M3-E` → `M3-F`。
+- **编号变动**：原 `M3-I` 拆为 `M4-J` 与 `M4-N`，原 `M3-J` 改为 `M4-O`，`M3-H` 中的阴影、遮蔽、反射与遮挡剔除移到 `M4-K`。
+
 ## 已验证（2026-12-23）
 
 - `build-c4` 与 `build-vk` 全部测试通过，数量见 [Progress.md](Progress.md)；`build-vk` 串行运行，校验层与同步校验 0 错误 0 警告。
@@ -23,7 +29,7 @@
 ## 未测与未达到
 
 - **未测**：高刷新率显示器；实体手柄与触摸屏；原生 Ubuntu 硬件 GPU；超过 2^31 个顶点的 OBJ；接近 2 GiB 的 Ogg。
-- **未达到**：UHD 770 在 1080p 默认画质下约 19 帧；与 Three.js 相比的核心缺口见 `M2Report.md` 第 3 节，由 `M3-H` 与 `M4-C` 补齐。
+- **未达到**：UHD 770 在 1080p 默认画质下约 19 帧；与 Three.js 相比的核心缺口见 `M2Report.md` 第 3 节，由 `M3-H`、`M4-C` 与 `M4-K` 补齐。
 - RTX 4070 SUPER 的垂直同步节奏：该机上 FIFO 呈现不限帧，原因未查明；需要稳定帧率时用 `maxFps`。
 
 ## 纠偏警报记录与工作区
@@ -39,4 +45,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-`M3-B` 已完成，等待第 14 轮审查。审查通过前不开始 `M3-C`、`M3-D`、`M3-G`、`M3-H`；之后按 [ImplementationPlan.md](ImplementationPlan.md) 第 4 节继续。
+`M3-B` 已完成，等待第 14 轮审查；在此之前不开始后续任务。审查通过后从 `M3-K` 开始，不先做 `M3-C`、`M3-D`、`M3-G`、`M3-H`。

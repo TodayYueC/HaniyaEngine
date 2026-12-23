@@ -6,7 +6,7 @@
 
 | 层级 | 文档 | 状态 | 唯一职责 |
 | :---: | --- | :---: | --- |
-| **1** | [AGENTS.md](../AGENTS.md) | 现行（强制） | AI Agent 启动协议、11 条不可逾越红线、自我纠偏机制、代码纪律（推送细则在不入库的本地文件 `AGENTS.local.md`） |
+| **1** | [AGENTS.md](../AGENTS.md) | 现行（强制） | AI Agent 启动协议、11 条不可逾越红线、自我纠偏机制、验证节奏、代码纪律（推送细则在不入库的本地文件 `AGENTS.local.md`） |
 | **2** | [D-006 · 精简开放内核与 TypeScript](Decisions/D-006-OpenCoreAndTypeScript.md) | 现行（最高 ADR） | 2026-12-17 方向纠偏审计、四项正式决定、既有资产去留与防跑偏红线 |
 | **3** | [HaniyaEngine.md](HaniyaEngine.md) | 现行 | 产品定位、北极星（AI 主导开发）、场景与渲染准则、四层架构、冲突裁决优先级、内核/包/项目/延后边界与成熟度评级 |
 | **4** | [TechnicalDesign.md](TechnicalDesign.md) | 现行 | 六大核心工程方案的深度分析与取舍（语言/运行时、C++ 扩展与包、TS 直观 API、双层开放渲染、构建期双烘焙、程序化即普通模型） |
@@ -19,9 +19,9 @@
 
 | 文档 | 对应阶段 | 说明 |
 | --- | --- | --- |
-| [GameDevelopment.md](GameDevelopment.md) | M1–M2 目标 | TypeScript + C++20 扩展 + Slang 编程模型与项目结构（含当前实际可运行路径的诚实说明） |
+| [GameDevelopment.md](GameDevelopment.md) | 现行 | 用引擎做游戏的指南：工程结构、可直接运行的示例、常用命令，以及哪些由引擎提供、哪些自己写 |
 | [Assets.md](Assets.md) | 现行 + M3–M4 | C02 `contentc` 规范化导入现状，以及程序化与 `.glb` 同构资产流程 |
-| [Build.md](Build.md) | M3 目标 | 依赖图、增量缓存、几何与程序化渲染/光影双烘焙、二进制分块与发行验收 |
+| [Build.md](Build.md) | M3 进行中 | 依赖图、增量缓存、几何与程序化渲染/光影双烘焙、二进制分块与发行验收 |
 | [EditorDesign.md](EditorDesign.md) | **M5 后置** | 统一桌面工作区与“程序化即普通模型”交互规范（M1–M4 不抢跑） |
 | [AgentFeedback.md](AgentFeedback.md) | 现行/M5 | AI 无窗口感知与协作闭环（旧 v1 `feedback`/`inbox` 已冻结） |
 | [ThirdParty.md](../ThirdParty.md) | 现行台账 | 当前仓库实际固定版本与 SHA-256 的第三方依赖与许可证 |
@@ -37,6 +37,7 @@
 - [D-007](Decisions/D-007-JsRuntime.md) · 嵌入式 JS 运行时选型（QuickJS-ng）、TS 转译链、64 位句柄与扩展 C ABI（**现行**）
 - [D-008](Decisions/D-008-AssetFormats.md) · 主流图片、模型、音频、视频与字体格式，`M6` 代表项目开工前必须完成（**现行，修订 D-006 的格式安排**）
 - [D-009](Decisions/D-009-CapabilityFirst.md) · 能力优先：放开无依据的上限，登记能力缺口与排期（**现行，补充 D-006**）
+- [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) · 代码产出真实的模型与地图，脚本随包编译成机器码，引擎与 AI 的分工，小任务只测功能（**现行，补充 D-006 与 D-009，修订 D-007 的发行方式**）
 
 ### 实现契约（`Docs/Contracts/`）
 
@@ -48,7 +49,7 @@
 
 ## 2. 按角色推荐阅读顺序
 
-- **AI Agent 接手开发**：只需先读 `AGENTS.md` → `HANDOFF.md` → `ImplementationPlan.md`（仅当前里程碑节）→ `D-006`，再直接看对应源码。
+- **AI Agent 接手开发**：只需先读 `AGENTS.md` → `HANDOFF.md` → `ImplementationPlan.md`（仅当前里程碑节）→ `D-006` 与 `D-010`，再直接看对应源码。
 - **人类开发者/贡献者**：`README.md`（英文，中文版为 `README.zh-CN.md`，两份须同步修改）→ `HaniyaEngine.md` → `TechnicalDesign.md` → `Roadmap.md` → `ThirdParty.md`。
 - **外部复用与授权**：核心源码始终为 MIT；任何新引入的第三方库或开源模块片段须在 [ThirdParty.md](../ThirdParty.md) 登记版本、SHA-256、许可证与分发范围，且类型不得泄漏进公开头。
 

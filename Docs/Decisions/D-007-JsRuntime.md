@@ -2,6 +2,8 @@
 
 **状态**：已批准生效 · 2026-12-17 · 依据 [D-006](D-006-OpenCoreAndTypeScript.md) 与 [ImplementationPlan.md#m1](../ImplementationPlan.md#m1) `M1-A` 实测定稿。
 
+> **2026-12-23 注**：QuickJS-ng 继续作为开发时的运行时。实测它执行复杂玩法与密集计算过慢，发行构建将把 TypeScript 编译成机器码，见 [D-010](D-010-RealAssetsAndNativeScripts.md) 第 3 节与任务 `M3-M`。本文的语言契约、句柄编码、工程清单与扩展 ABI 不变。
+
 ---
 
 ## 1. 决策结论
