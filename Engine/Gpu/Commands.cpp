@@ -21,7 +21,10 @@ std::uint64_t key(Kind kind, std::uint32_t index) { return std::uint64_t{static_
 bool CommandList::Impl::reference(Kind kind, std::uint32_t index, std::uint32_t generation, const char* where) {
     auto [it, inserted] = refs.try_emplace(key(kind, index), generation);
     if (!inserted && it->second != generation) {
-        fail(Error{ErrorCode::StaleHandle, where, std::string("a destroyed ") + kindText(kind) + " and its replacement are both used"});
+        std::string now;
+        if (kind == Kind::Buffer)
+            if (const auto* b = device->buffers.get(BufferHandle{index, generation})) now = " (now \"" + b->label + "\")";
+        fail(Error{ErrorCode::StaleHandle, where, std::string("a destroyed ") + kindText(kind) + " and its replacement" + now + " are both used"});
         return false;
     }
     return true;

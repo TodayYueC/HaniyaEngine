@@ -83,6 +83,8 @@ private:
     void resolveShaders();
     Status resolveMeshes();
 
+    // Earlier draws into this list may still read a dropped plan, so the list frees its buffers.
+    void retire(Work& w);
     Work& acquire(bool canvas, bool shadow, std::uint32_t layers, bool allowReuse, bool offscreen = false,
                   std::size_t offscreenIdx = 0);
     void emitView(Work& w, const render::ViewItem& view, bool canvas);

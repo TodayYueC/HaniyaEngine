@@ -148,6 +148,7 @@ Result<Stats> FrameRecorder::run() {
     }
     if (auto e = planViews()) return *e;
     if (auto e = planCascades()) return *e;
+    for (std::size_t i = workCount; i < works.size(); ++i) retire(works[i]);
     works.resize(workCount);
     fillHeader();
     if (auto e = uploadFrame()) return *e;

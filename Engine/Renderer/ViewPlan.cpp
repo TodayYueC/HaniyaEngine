@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <utility>
 
 namespace haniya::renderer::detail {
 using render::DrawItem;
@@ -42,6 +43,13 @@ bool glyphRun(const Frame& frame, const DrawItem& item) {
 }
 }  // namespace
 
+void FrameRecorder::retire(Work& w) {
+    if (!w.buffers) return;
+    auto& b = *w.buffers;
+    for (auto* old : {&b.records, &b.batches, &b.scratch, &b.visible, &b.args, &b.glyphs})
+        if (*old) list.release(std::exchange(*old, {}));
+}
+
 FrameRecorder::Work& FrameRecorder::acquire(bool canvas, bool shadow, std::uint32_t layers, bool allowReuse, bool offscreen,
                                            std::size_t offscreenIdx) {
     if (works.size() == workCount) works.emplace_back();
@@ -52,6 +60,7 @@ FrameRecorder::Work& FrameRecorder::acquire(bool canvas, bool shadow, std::uint3
                        w.offscreen == offscreen && w.offscreenIndex == offscreenIdx && w.layers == layers;
     if (!reuse) {
         ++stats.rebuiltPlans;
+        retire(w);
         w = Work{};
         // A plan sorted for its own camera must not pass for one in frame order later.
         w.layout = allowReuse ? frame.batchLayout : 0;
