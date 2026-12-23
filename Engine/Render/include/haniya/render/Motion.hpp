@@ -38,11 +38,15 @@ private:
         Lens now, past;
     };
     Pose* find(EntityHandle entity);
-    void visit(world::World& world, EntityHandle entity, std::span<const EntityHandle> jumped);
+    void visit(world::World& world, EntityHandle entity, bool anyJump);
+    std::uint64_t& jumpOf(std::uint32_t slot);
+    bool jumpsNow(const world::World& world, EntityHandle entity);
 
     std::vector<Pose> poses_;  // by entity slot
     std::vector<Camera> cameras_;
     std::vector<std::uint32_t> jumps_;
+    std::vector<std::uint64_t> jumpOf_;  // by entity slot: twice the step it was last asked for, and one more if it jumps then
+    std::vector<std::uint32_t> asked_;
     std::uint64_t step_ = 0;
     bool cameraJumped_ = false;
     world::Affine blended_;

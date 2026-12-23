@@ -2,6 +2,7 @@
 #include <haniya/render/Frame.hpp>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -148,12 +149,64 @@ void jumping() {
     s.motion.record(s.world);
     CHECK(Scene::item(*s.frame(.5f), fresh).world.origin.x == -9);
 }
+
+// Many at once: whoever stands below one that jumps comes along, across parents that are not drawn; nobody else does.
+void jumpingFamilies() {
+    Scene s;
+    constexpr int Count = 300;
+    struct Family { EntityHandle root, middle, leaf, brother; };
+    std::vector<Family> all;
+    const auto node = [&](std::optional<EntityHandle> parent, bool drawn) {
+        const auto e = value(s.world.create());
+        ok(s.world.setTransform(e, {}));
+        if (drawn) ok(s.world.add(e, s.look));
+        if (parent) ok(s.world.setParent(e, *parent, false));
+        return e;
+    };
+    for (int i = 0; i < Count; ++i) {
+        Family f;
+        f.root = node({}, i % 2);
+        f.middle = node(f.root, false);
+        f.leaf = node(f.middle, true);
+        f.brother = node(f.root, true);
+        all.push_back(f);
+    }
+    s.motion.record(s.world);
+    for (int step = 1; step < 4; ++step) {
+        std::vector<EntityHandle> jumped;
+        for (int i = 0; i < Count; ++i) {
+            s.at(all[i].root, {{8.f * float(step), 0, 0}, {}, {1, 1, 1}});
+            if ((i + step) % 3 == 0) jumped.push_back(all[i].root);
+            if ((i + step) % 3 == 1) jumped.push_back(all[i].middle);
+        }
+        // One that is gone names nobody, even when its slot is in use again.
+        const auto gone = node({}, false);
+        ok(s.world.destroy(gone));
+        const auto heir = node({}, true);
+        CHECK(heir.slot == gone.slot);
+        jumped.push_back(gone);
+        s.motion.record(s.world, jumped);
+        const auto f = s.frame(.25f);
+        const float now = 8.f * float(step), between = now - 6;
+        std::size_t jumps = 0;
+        for (int i = 0; i < Count; ++i) {
+            const auto x = [&](EntityHandle e) { return Scene::item(*f, e).world.origin.x; };
+            const bool whole = (i + step) % 3 == 0, half = (i + step) % 3 == 1;
+            CHECK(near(x(all[i].leaf), whole || half ? now : between) && near(x(all[i].brother), whole ? now : between));
+            if (i % 2) CHECK(near(x(all[i].root), whole ? now : between));
+            jumps += whole ? 2 + i % 2 : half;
+        }
+        CHECK(f->jumps.size() == jumps);
+        ok(s.world.destroy(heir));
+    }
+}
 }  // namespace
 
 int main() try {
     evenMovement();
     turning();
     jumping();
+    jumpingFamilies();
     std::cout << "MotionTests passed\n";
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

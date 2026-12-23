@@ -39,7 +39,28 @@ Affine blend(const Affine& a, const Affine& b, float alpha) {
     return t.matrix();
 }
 
-void Motion::visit(world::World& world, EntityHandle entity, std::span<const EntityHandle> jumped) {
+std::uint64_t& Motion::jumpOf(std::uint32_t slot) {
+    if (slot >= jumpOf_.size()) jumpOf_.resize(std::size_t(slot) + 1);
+    return jumpOf_[slot];
+}
+
+// Whether the entity or something above it jumps in this step. The answer is kept for all it passes on
+// the way up, so that every entity is looked at once however many jump and however deep they are.
+bool Motion::jumpsNow(const world::World& world, EntityHandle entity) {
+    bool jump = false;
+    asked_.clear();
+    for (std::optional<EntityHandle> at = entity; at; at = world.parent(*at)) {
+        if (const auto known = jumpOf(at->slot); known / 2 == step_) {
+            jump = known % 2;
+            break;
+        }
+        asked_.push_back(at->slot);
+    }
+    for (const auto slot : asked_) jumpOf_[slot] = step_ * 2 + jump;
+    return jump;
+}
+
+void Motion::visit(world::World& world, EntityHandle entity, bool anyJump) {
     if (entity.slot >= poses_.size()) poses_.resize(std::size_t(entity.slot) + 1);
     auto& p = poses_[entity.slot];
     if (p.step == step_) return;
@@ -49,9 +70,7 @@ void Motion::visit(world::World& world, EntityHandle entity, std::span<const Ent
     p.generation = entity.generation;
     p.step = step_;
     if (known && *now == p.now) return;
-    bool skip = false;
-    for (std::optional<EntityHandle> at = entity; at && !jumped.empty() && !skip; at = world.parent(*at))
-        skip = std::find(jumped.begin(), jumped.end(), *at) != jumped.end();
+    const bool skip = anyJump && jumpsNow(world, entity);
     if (skip && !p.jumped) {
         p.jumped = true;
         jumps_.push_back(entity.slot);
@@ -66,14 +85,17 @@ void Motion::visit(world::World& world, EntityHandle entity, std::span<const Ent
 void Motion::record(world::World& world, std::span<const EntityHandle> jumped) {
     world.updateTransforms();
     ++step_;
+    for (const auto entity : jumped)
+        if (world.alive(entity)) jumpOf(entity.slot) = step_ * 2 + 1;  // It can be destroyed later in the step that moved it.
+    const bool anyJump = !jumped.empty();
     const auto each = [&](const char* name, auto&& fn) {
         if (const auto type = world.typeNamed(name))
             for (const auto entity : world.pool(*type)->handles()) fn(entity);
     };
-    each("core.MeshInstance", [&](EntityHandle e) { visit(world, e, jumped); });
-    each("core.Light", [&](EntityHandle e) { visit(world, e, jumped); });
+    each("core.MeshInstance", [&](EntityHandle e) { visit(world, e, anyJump); });
+    each("core.Light", [&](EntityHandle e) { visit(world, e, anyJump); });
     each("core.Lens", [&](EntityHandle e) {
-        visit(world, e, jumped);
+        visit(world, e, anyJump);
         const bool jump = e.slot < poses_.size() && poses_[e.slot].jumped;
         cameraJumped_ |= jump;
         const auto& lens = *world.find<Lens>(e);
