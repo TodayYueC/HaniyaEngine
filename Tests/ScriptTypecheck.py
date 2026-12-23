@@ -164,7 +164,7 @@ def main():
             '  hero ??= ctx.spawn(); ctx.emit(Hit, { power: 2, who: hero }); for (const hit of ctx.events(Hit)) { const p: number = hit.power + hit.at[1]; ctx.metric(hit.tag, p); }\n'
             '  ctx.setRenderSettings({ antialias: { taa: true, msaa: 4 }, renderScale: 0.75 }); ctx.skipInterpolation(hero);\n'
             '  const key: KeyName = "KeyW"; if (ctx.input.keyPressed(key) || ctx.input.keyDown(Key.Space) || ctx.actionPressed("jump")) ctx.metric("a", ctx.action("right"));\n'
-            '  const list: readonly ActionBinding[] = ctx.actionBindings("jump"); if (list.length === 0) ctx.rebind("jump", ["key:Space", "pad:south"]); ctx.rebind("jump", null);\n'
+            '  const list: readonly ActionBinding[] = ctx.actionBindings("jump"); if (list.length === 0) ctx.rebind("jump", ["key:Space", "pad:south"]); ctx.rebind("jump", null); const unsaved: string | null = ctx.input.bindingsError; if (unsaved) ctx.metric("unsaved", unsaved.length);\n'
             '  ctx.setTextInput({ x: 1, y: 2, width: 100, height: 20 }); ctx.setTextInput(null); ctx.setClipboard(ctx.input.composition?.text ?? ctx.input.language);\n'
             '  ctx.debug.box([0, 0, 0], [1, 1, 1], { color: [1, 0, 0], seconds: 2 }); const n: number = ctx.measure("part", () => 3); if (n > 3) ctx.quit();\n'
             '} });\n'

@@ -75,6 +75,7 @@ struct InputState {
     std::optional<Composition> composition;
     bool textInput{false};  // The system sends text and shows input methods.
     std::optional<std::string> clipboard;  // The answer to a request, for one step.
+    std::optional<std::string> bindingsError;  // Why the player's controls are not stored, while they are not.
     bool mouseLocked{false}, fullscreen{false};
     std::vector<GamepadState> gamepads;  // By slot; an empty slot is not connected.
     std::vector<TouchState> touches;

@@ -9,6 +9,41 @@ import sys
 import tempfile
 
 
+CONTROLS = """
+import { defineSystem } from "@haniya/engine";
+defineSystem({ name: "c.main", run(ctx) {
+  const why = ctx.input.bindingsError;
+  if (ctx.tick === 1n) ctx.rebind(ACTION, ["key:KeyE"]);
+  if (ctx.tick < 2n) return;
+  if (ctx.actionBindings("jump")[0] !== "key:KeyE") throw new Error("the new key is not used");
+  if (SAVED ? why !== null : !why || !why.includes("taken")) throw new Error("bindingsError is " + why);
+  if (ctx.tick === 3n) ctx.quit();
+} });
+"""
+
+
+def unsaved_controls(player, d, env):
+    """The player's folder cannot be made because a file has its name: the game goes on, and says so."""
+    (d / "dist").mkdir(parents=True)
+    (d / "project.haniya").write_text(json.dumps({"format": 2, "id": "66666666666666666666666666666612", "name": "Controls", "entry": "dist/main.js",
+                                                  "actions": {"jump": ["key:Space"]}}), encoding="utf8")
+    taken = d / "taken"
+    taken.write_text("not a folder", encoding="utf8")
+
+    def play(data, action, saved):
+        (d / "dist/main.js").write_text(CONTROLS.replace("ACTION", json.dumps(action)).replace("SAVED", json.dumps(saved)), encoding="utf8")
+        return subprocess.run([str(player), "--hidden", "--ticks", "100", "--data", str(data), str(d)], capture_output=True, encoding="utf8", env=env, timeout=60)
+
+    r = play(taken, "jump", False)
+    assert r.returncode == 0 and "controls are not saved" in r.stderr and str(taken) in r.stderr and "cannot be written: " in r.stderr, r
+    assert taken.read_text("utf8") == "not a folder"
+    r = play(taken, "jmp", False)
+    assert r.returncode == 1 and "no such action" in r.stderr and "not saved" not in r.stderr, r
+    r = play(d / "own", "jump", True)
+    assert r.returncode == 0 and "not saved" not in r.stderr, r
+    assert json.loads((d / "own/controls.json").read_text("utf8")) == {"jump": ["key:KeyE"]}
+
+
 def main():
     val_flags = [a for a in sys.argv[1:] if a in ("--validation", "--require-validation")]
     pos_args = [a for a in sys.argv[1:] if a not in ("--validation", "--require-validation")]
@@ -146,6 +181,7 @@ def main():
             p3 = subprocess.run([str(player), "--smoke", str(bad_proj / "project.haniya")],
                                 capture_output=True, text=True, env=env, timeout=60)
             assert p3.returncode != 0 and "ping" in (p3.stderr + p3.stdout), f"missing WAV should fail: {p3.stdout}\n{p3.stderr}"
+            unsaved_controls(player, d / "controls", env)
     print("V2VulkanCommand: all passed")
     return 0
 

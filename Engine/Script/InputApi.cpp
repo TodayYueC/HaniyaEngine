@@ -303,6 +303,7 @@ JSValue makeInput(JSContext* ctx, const InputState& in) {
     }
     JS_SetPropertyStr(ctx, o, "composition", composition);
     text("clipboard", in.clipboard ? &*in.clipboard : nullptr);
+    text("bindingsError", in.bindingsError ? &*in.bindingsError : nullptr);
     text("language", &in.system.language);
     JS_SetPropertyStr(ctx, o, "displays", displayList(ctx, in.system));
     bool negative = false;

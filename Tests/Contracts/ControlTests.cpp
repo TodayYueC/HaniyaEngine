@@ -165,6 +165,51 @@ void testRebind(const fs::path& tmp) {
     { Play p(dir, callbacks); check(p.step()["count"] == 4 && warnings.size() == 2, "damaged settings do not stop the game"); }
 }
 
+// A full disk or a read-only folder: the game goes on with the new keys, and both the log and the script hear of it.
+void testUnsaved(const fs::path& tmp) {
+    const auto dir = project(tmp / "unsaved", kActions, R"(
+defineSystem({ name: "menu", run(ctx) {
+  if (ctx.input.keyPressed("F1")) ctx.rebind("jump", ["key:KeyE"]);
+  if (ctx.input.keyPressed("F2")) ctx.rebind("jump", ["key:Q"]);
+  const why = ctx.input.bindingsError;
+  ctx.metric("jump", ctx.action("jump"));
+  ctx.metric("unsaved", why === null ? 0 : why === "D:/控制/controls.json: no space left" ? 1 : -1);
+} });)");
+    bool full = true;
+    std::string stored;
+    std::vector<std::string> warnings;
+    runtime::HostCallbacks callbacks;
+    callbacks.saveBindings = [&](const std::string& json) -> world::Status {
+        if (full) return base::Error{base::ErrorCode::Unknown, "D:/控制/controls.json", "no space left"};
+        stored = json;
+        return {};
+    };
+    callbacks.warn = [&](const std::string& w) { warnings.push_back(w); };
+    Play p(dir, callbacks);
+    check(!p.session->recordStart(1), "record");
+    p.in.keysPressed[58] = 1;  // F1
+    check(p.step()["unsaved"] == 0, "not known before it is tried");
+    check(warnings.size() == 1 && warnings[0].find("D:/控制/controls.json: no space left") != std::string::npos, "a warning says where and why");
+    p.in.keysDown[8] = 1;  // E
+    auto m = p.step();
+    check(m["jump"] == 1 && m["unsaved"] == 1, "the new key works and the script knows that it is not stored");
+    check(p.step()["unsaved"] == 1, "for as long as it is not");
+    full = false;
+    p.in.keysPressed[58] = 1;
+    p.step();
+    m = p.step();
+    check(m["jump"] == 1 && m["unsaved"] == 0 && stored == R"({"jump":["key:KeyE"]})" && warnings.size() == 1, "the next change stores all of them");
+    const auto recording = ok(p.session->recordFinish());
+    const auto report = ok(p.session->verifyReplay(ok(world::decode(world::encode(recording)))));
+    check(report.matches() && report.compared == 5, "a replay is told the same");
+    full = true;
+    p.in.keysPressed[59] = 1;  // F2
+    p.session->setInput(p.in);
+    auto wrong = p.session->step();
+    const auto* e = std::get_if<base::Error>(&wrong);
+    check(e && (e->path + e->message).find("rebind.jump[0]") != std::string::npos && warnings.size() == 1, "a mistake of the script is still an error");
+}
+
 void testRefusals(const fs::path& tmp) {
     const auto refused = [&](const std::string& actions, const std::string& says) {
         auto r = runtime::loadProject(project(tmp / "bad", actions, ""));
@@ -238,6 +283,7 @@ int main() {
         fs::remove_all(tmp);
         testDevices(tmp);
         testRebind(tmp);
+        testUnsaved(tmp);
         testRefusals(tmp);
         testText(tmp);
         fs::remove_all(tmp);

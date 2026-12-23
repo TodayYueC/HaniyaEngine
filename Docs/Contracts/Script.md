@@ -101,6 +101,7 @@
   - 可绑定键盘（按位置命名，如 `KeyW`）、鼠标、滚轮、手柄与触摸（分区域、虚拟摇杆）。
   - `ctx.action(名称)` 是当前值，另有 `actionPressed` 与 `actionReleased`。
   - 改键：`ctx.input.lastInput` 是玩家刚按下的输入，`ctx.rebind(名称, 绑定)` 立即生效，`null` 恢复默认。`player` 把改动写进用户目录的 `controls.json`，重开后仍有效；`--data <目录>` 指定别处。
+  - 存盘失败（磁盘已满、目录只读等）时，新键位照常生效，游戏继续。标准错误输出一行 `controls are not saved: 路径: 原因`；从下一步起 `ctx.input.bindingsError` 是同样的路径与原因，游戏可据此提示玩家，之后某次改键存盘成功时变回 `null`。它随输入录制，回放一致。绑定写错或动作名不存在仍然抛出错误。
 - **文字输入**：`ctx.setTextInput({ x, y, width, height, cursor })` 开启系统文字输入并告诉输入法候选框的位置，`null` 关闭。确定的文字在 `ctx.input.text`，未确定的在 `ctx.input.composition`，由游戏画在输入框里。
 - **系统**：`ctx.quit()`、`ctx.setClipboard(文字)`、`ctx.requestClipboard()`（下一步在 `ctx.input.clipboard`）、`ctx.input.language`、`ctx.input.displays`。
 - 以上输入全部进入录制与回放，包括剪贴板的内容与改键。

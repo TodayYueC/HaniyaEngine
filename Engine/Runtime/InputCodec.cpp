@@ -150,6 +150,7 @@ std::string encodeInputState(const script::InputState& in) {
     if (in.composition)
         out += ";ime=" + std::to_string(in.composition->cursor) + "," + std::to_string(in.composition->length) + "," + hexBytes(in.composition->text);
     if (in.clipboard) out += ";clip=" + hexBytes(*in.clipboard);
+    if (in.bindingsError) out += ";be=" + hexBytes(*in.bindingsError);
     // Left out while unused, so recordings made before these existed stay byte for byte valid.
     if (in.mouseLocked) out += ";ml=1";
     if (in.fullscreen) out += ";fs=1";
@@ -207,6 +208,7 @@ Result<script::InputState> decodeInputState(std::string_view s) {
                 ok = part.size() == 3 && parseInt(part[0], c.cursor) && parseInt(part[1], c.length) && parseHexBytes(part[2], c.text);
             }
             else if (k == "clip") ok = parseHexBytes(v, in.clipboard.emplace());
+            else if (k == "be") ok = parseHexBytes(v, in.bindingsError.emplace());
             else if (k == "pad") ok = parsePad(v, in);
             else if (k == "touch") ok = parseTouch(v, in);
             else ok = false;

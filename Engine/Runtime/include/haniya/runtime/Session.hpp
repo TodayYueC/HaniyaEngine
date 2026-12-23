@@ -42,6 +42,7 @@ struct HostCallbacks {
     std::function<Status(const script::WindowRequest&)> setWindow;
     std::function<Status(const script::RumbleRequest&)> rumble;
     // What saveBindings stored when the game ran before, and where to keep it now: the controls the player chose, as JSON.
+    // When it fails the game goes on with them; warn is told and the script sees ctx.input.bindingsError.
     std::string savedBindings;
     std::function<Status(const std::string& json)> saveBindings;
     // Something the game can go on without, for the log.
@@ -113,6 +114,7 @@ private:
     Result<std::vector<std::uint8_t>> findFile(std::string_view path) const;  // The extension may be missing.
     [[nodiscard]] Status loadSounds();  // Those of the manifest.
     void restoreBindings();
+    void saveBindings();
     void recordInput();
     [[nodiscard]] Status syncLabels();
     [[nodiscard]] Status renderTextures();  // Carries out ctx.renderTexture calls of the last step.
@@ -131,6 +133,7 @@ private:
     systems::AudioQueue audioQueue_;
     HostCallbacks callbacks_;
     std::unique_ptr<ActionMap> actionMap_;
+    std::optional<std::string> bindingsError_;
     script::Budget budget_;
     std::vector<systems::AudioRequest> pendingSounds_;
     std::vector<systems::AudioCue> drainedAudio_;

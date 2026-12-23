@@ -77,6 +77,8 @@ void emitContextDts(std::ostream& out) {
     readonly clipboard: string | null;
     /** The key, button or axis that was just used, in the form rebind takes, for "press a key" screens; null otherwise. */
     readonly lastInput: ActionBinding | null;
+    /** Why the controls chosen with rebind could not be stored, from the next step on. They work, but are lost when the game ends. null when they are stored. */
+    readonly bindingsError: string | null;
     /** The language the user set in the system, such as "zh-CN" or "en-US"; empty when it is not known. */
     readonly language: string;
     /** Position and size in window units on the desktop; the first is the main display and current has the window. */

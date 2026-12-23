@@ -163,7 +163,8 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.actionBindings = [raw](std::string_view action) { return raw->actionMap_->bindings(action); };
     services.rebind = [raw](const std::string& action, std::optional<ActionMap::Bindings> bindings) -> Status {
         if (auto err = raw->actionMap_->rebind(action, std::move(bindings))) return err;
-        return raw->callbacks_.saveBindings ? raw->callbacks_.saveBindings(encodeBindings(raw->actionMap_->changed())) : Status{};
+        raw->saveBindings();
+        return {};
     };
     services.debugLines = session->callbacks_.debugLines;
     services.partTime = session->callbacks_.partTime;
@@ -290,6 +291,15 @@ void Session::restoreBindings() {
     for (const auto& err : actionMap_->restore(std::get<ActionMap::Map>(std::move(saved)))) warn(err);
 }
 
+void Session::saveBindings() {
+    if (!callbacks_.saveBindings) return;
+    bindingsError_.reset();
+    if (const auto err = callbacks_.saveBindings(encodeBindings(actionMap_->changed()))) {
+        bindingsError_ = err->path + ": " + err->message;
+        if (callbacks_.warn) callbacks_.warn("controls are not saved: " + *bindingsError_);
+    }
+}
+
 void Session::setInput(const script::InputState& input) { host_->setInput(input); }
 const script::InputState& Session::input() const noexcept { return host_->input(); }
 
@@ -313,6 +323,12 @@ Status Session::renderTextures() {
 }
 
 Result<world::StepReport> Session::step() {
+    // Without a place to store them this is a replay, whose input says what the recorded game was told.
+    if (callbacks_.saveBindings && host_->input().bindingsError != bindingsError_) {
+        auto input = host_->input();
+        input.bindingsError = bindingsError_;
+        host_->setInput(input);
+    }
     if (recorder_) recordInput();
     for (auto& [action, value] : actionMap_->update(host_->input()))
         if (auto err = simulation_->actions().queue(simulation_->tick(), std::move(action), value)) return *err;
