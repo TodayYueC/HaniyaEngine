@@ -98,6 +98,15 @@ private:
     Status computeNode(const RenderPassDesc& p, PassNode& node);
     Status sceneViewNode(std::size_t passIndex, PassNode& node);
     Status graphicsNode(const RenderPassDesc& p, PassNode& node);
+    // NativePasses.cpp
+    Status nativeNode(const RenderPassDesc& p, PassNode& node);
+    // Of a native pass: in the order of their names, whatever they hold.
+    Result<std::vector<Output>> outputsOf(const RenderPassDesc& p) const;
+    // Declares what a pass draws into.
+    void drawInto(const std::vector<Output>& outs, const PassSamples& ms, GraphTexture depth, const RenderPassDesc& p, PassNode& node);
+    // Begins to draw into it; `scene` first gets the picture that it takes the place of.
+    Status beginOutputs(gpu::CommandList& l, const RenderPassDesc& p, const std::vector<Output>& outs, const PassSamples& ms, GraphTexture depth,
+                        const std::optional<Output>& scene, GraphTexture old) const;
 };
 
 }  // namespace haniya::renderer::detail

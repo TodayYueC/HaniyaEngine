@@ -182,7 +182,7 @@ Result<PackedPass> packInputs(
             return Error{ErrorCode::InvalidValue, ppath + ".uniforms." + u.name, "uniform type mismatch for '" + u.name + "'"};
     }
     const auto suits = [&](render::TextureKind kind, render::PixelFormat format, render::TextureDimension dimension, const std::string& path) -> Status {
-        if (render::fits(kind, format, dimension)) return {};
+        if (entry->anything || render::fits(kind, format, dimension)) return {};
         return Error{ErrorCode::InvalidValue, path, kindMismatch(kind, format, dimension)};
     };
     const auto suitsTarget = [&](render::TextureKind kind, const std::string& target, const std::string& path) -> Status {

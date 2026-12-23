@@ -54,7 +54,8 @@ Status PipelineGraphBuilder::emitSlot(PassSlot slot) {
         node.isGraphics = p.kind == PassKind::Graphics;
         node.after = p.after;
         node.before = p.before;
-        if (auto e = p.kind == PassKind::Compute ? computeNode(p, node)
+        if (auto e = !p.native.empty()            ? nativeNode(p, node)
+                   : p.kind == PassKind::Compute ? computeNode(p, node)
                    : p.renderScene               ? sceneViewNode(pi, node)
                                                  : graphicsNode(p, node))
             return e;
@@ -100,6 +101,29 @@ Result<PipelineGraphBuilder::Output> PipelineGraphBuilder::outputOf(const Render
     return outputOf({p.outputTarget, p.outputTexture, p.outputMip, p.outputLayer, p.clearColor, p.blend, p.pixels.blend, p.pixels.channels}, path);
 }
 
+namespace {
+template<class Output> Status sameSize(const std::vector<Output>& before, const Output& o, const std::string& where) {
+    if (before.empty() || (o.width == before[0].width && o.height == before[0].height)) return {};
+    return Error{ErrorCode::InvalidValue, where, "all outputs of a pass have one size; this one is " + std::to_string(o.width) + "x" + std::to_string(o.height) +
+                                                     ", the first is " + std::to_string(before[0].width) + "x" + std::to_string(before[0].height)};
+}
+}  // namespace
+
+Result<std::vector<PipelineGraphBuilder::Output>> PipelineGraphBuilder::outputsOf(const RenderPassDesc& p) const {
+    std::vector<Output> out;
+    if (p.outputs.empty()) {
+        HANIYA_TRY(one, outputOf(p));
+        out.push_back(std::move(one));
+    }
+    for (const auto& [name, to] : p.outputs) {
+        const auto path = "pipeline.pass." + p.name + ".outputs." + name;
+        HANIYA_TRY(one, outputOf(to, path));
+        if (auto e = sameSize(out, one, path)) return *e;
+        out.push_back(std::move(one));
+    }
+    return out;
+}
+
 Result<std::vector<PipelineGraphBuilder::Output>> PipelineGraphBuilder::outputsOf(const RenderPassDesc& p, const Materials::Impl::Entry& entry) const {
     const std::string path = "pipeline.pass." + p.name + ".outputs";
     static constexpr const char* words[]{"floating numbers", "int", "uint"};
@@ -108,9 +132,7 @@ Result<std::vector<PipelineGraphBuilder::Output>> PipelineGraphBuilder::outputsO
         if (const auto has = gpu::numbersOf(o.format); has != writes)
             return Error{ErrorCode::InvalidValue, where, std::string("the shader writes ") + words[int(writes)] + " and the target holds " + words[int(has)] +
                                                              (entry.outputs.empty() ? "; declare it in the shader, such as outputs: { id: \"uint\" }" : "")};
-        if (!out.empty() && (o.width != out[0].width || o.height != out[0].height))
-            return Error{ErrorCode::InvalidValue, where, "all outputs of a pass have one size; this one is " + std::to_string(o.width) + "x" + std::to_string(o.height) +
-                                                             ", the first is " + std::to_string(out[0].width) + "x" + std::to_string(out[0].height)};
+        if (auto e = sameSize(out, o, where)) return e;
         out.push_back(std::move(o));
         return {};
     };
@@ -342,6 +364,39 @@ void PipelineGraphBuilder::writeOutputs(const std::vector<Output>& outs, PassNod
             node.textures.push_back({outs[i].texture, GraphAccess::ColorWrite});
 }
 
+void PipelineGraphBuilder::drawInto(const std::vector<Output>& outs, const PassSamples& ms, GraphTexture depth, const RenderPassDesc& p, PassNode& node) {
+    writeOutputs(outs, node);
+    if (ms.colours.empty()) {
+        if (depth) node.textures.push_back({depth, GraphAccess::DepthWrite});
+        drewFlat(outs, depth && (p.depthWrite || p.clearDepth.value_or(false) || p.pixels.stencil) ? depth : GraphTexture{});
+        return;
+    }
+    for (const auto image : ms.colours) node.textures.push_back({image, GraphAccess::ColorWrite});
+    if (ms.depth) node.textures.push_back({ms.depth, GraphAccess::DepthWrite});
+    if (ms.writesDepth) node.textures.push_back({depth, GraphAccess::DepthWrite});
+}
+
+Status PipelineGraphBuilder::beginOutputs(gpu::CommandList& l, const RenderPassDesc& p, const std::vector<Output>& outs, const PassSamples& ms, GraphTexture depth,
+                                          const std::optional<Output>& scene, GraphTexture old) const {
+    if (scene) {
+        l.beginPass({{{graph.texture(scene->texture), std::nullopt}}, std::nullopt});
+        if (auto e = impl.atm->drawCopy(l, *impl.materials, graph.texture(old), scene->format, Curve::None, ctx.stats)) return e;
+        l.endPass();
+    }
+    gpu::RenderPass pass;
+    if (!ms.colours.empty()) {
+        for (std::size_t i = 0; i < outs.size(); ++i)
+            pass.colors.push_back({graph.texture(ms.colours[i]), clearOf(outs[i]), graph.texture(outs[i].texture), outs[i].mip, outs[i].layer});
+        if (depth) pass.depth = gpu::DepthAttachment{graph.texture(ms.depth), ms.clearDepth ? std::optional(1.0f) : std::nullopt, ms.writesDepth ? graph.texture(depth) : gpu::TextureHandle{}};
+        l.beginPass(pass);
+        return {};
+    }
+    for (const auto& out : outs) pass.colors.push_back({graph.texture(out.texture), scene && out.texture == scene->texture ? std::nullopt : clearOf(out), {}, out.mip, out.layer});
+    if (depth) pass.depth = gpu::DepthAttachment{graph.texture(depth), p.clearDepth.value_or(false) || graph.undefined(depth) ? std::optional(1.0f) : std::nullopt};
+    l.beginPass(pass);
+    return {};
+}
+
 Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& node) {
     const GraphTexture inColor = currentColor;
     HANIYA_TRY(shader, CustomPassState::graphicsShader(*impl.materials, p.shader));
@@ -350,16 +405,15 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
     HANIYA_TRY(outs, outputsOf(p, *entry));
     HANIYA_TRY(depth, depthOf(p, outs[0]));
     // The new texture stands for the scene, so it needs the old picture wherever this pass leaves it.
-    bool keepScene = false;
-    Output scene;
+    std::optional<Output> scene;
     if (readsSceneColor(p) || isEffect)
         for (auto& out : outs)
             if (out.texture == inColor) {
                 if (p.multisample) return Error{ErrorCode::InvalidValue, "pipeline.pass." + p.name + ".multisample", "the pass reads the picture that it draws into; draw into a target instead"};
-                keepScene = !out.clear && !replacesTarget(p, *entry, isRaw, isEffect);
+                const bool keep = !out.clear && !replacesTarget(p, *entry, isRaw, isEffect);
                 currentColor = out.texture = graph.createTexture(p.name + ".color",
                     {width, height, currentColorFmt, gpu::RenderTarget | gpu::Sampled, "pass pingpong"});
-                scene = out;
+                if (keep) scene = out;
             }
     std::vector<gpu::Format> formats;
     std::vector<gpu::ColorState> states;
@@ -371,35 +425,9 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
     node.buffers = std::move(packed.bufAccesses);
     if (isEffect) node.textures.push_back({inColor, GraphAccess::Sampled});
     if (entry->readsScene || isRaw) readLights(node);
-    writeOutputs(outs, node);
-    if (ms.colours.empty()) {
-        if (depth) node.textures.push_back({depth, GraphAccess::DepthWrite});
-        drewFlat(outs, depth && (p.depthWrite || p.clearDepth.value_or(false) || p.pixels.stencil) ? depth : GraphTexture{});
-    } else {
-        for (const auto image : ms.colours) node.textures.push_back({image, GraphAccess::ColorWrite});
-        if (ms.depth) node.textures.push_back({ms.depth, GraphAccess::DepthWrite});
-        if (ms.writesDepth) node.textures.push_back({depth, GraphAccess::DepthWrite});
-    }
-    node.run = [this, &p, entry, pipe, ms, inColor, outs, depth, isRaw, isEffect, keepScene, scene, indirect = packed.indirectBuf, shadows = shadowImage](gpu::CommandList& l) -> Status {
-        const auto begin = [&]() -> Status {
-            if (keepScene) {
-                l.beginPass({{{graph.texture(scene.texture), std::nullopt}}, std::nullopt});
-                if (auto e = impl.atm->drawCopy(l, *impl.materials, graph.texture(inColor), scene.format, Curve::None, ctx.stats)) return e;
-                l.endPass();
-            }
-            gpu::RenderPass pass;
-            if (!ms.colours.empty()) {
-                for (std::size_t i = 0; i < outs.size(); ++i)
-                    pass.colors.push_back({graph.texture(ms.colours[i]), clearOf(outs[i]), graph.texture(outs[i].texture), outs[i].mip, outs[i].layer});
-                if (depth) pass.depth = gpu::DepthAttachment{graph.texture(ms.depth), ms.clearDepth ? std::optional(1.0f) : std::nullopt, ms.writesDepth ? graph.texture(depth) : gpu::TextureHandle{}};
-                l.beginPass(pass);
-                return {};
-            }
-            for (const auto& out : outs) pass.colors.push_back({graph.texture(out.texture), keepScene && out.texture == scene.texture ? std::nullopt : clearOf(out), {}, out.mip, out.layer});
-            if (depth) pass.depth = gpu::DepthAttachment{graph.texture(depth), p.clearDepth.value_or(false) || graph.undefined(depth) ? std::optional(1.0f) : std::nullopt};
-            l.beginPass(pass);
-            return {};
-        };
+    drawInto(outs, ms, depth, p, node);
+    node.run = [this, &p, entry, pipe, ms, inColor, outs, depth, isRaw, isEffect, scene, indirect = packed.indirectBuf, shadows = shadowImage](gpu::CommandList& l) -> Status {
+        const auto begin = [&] { return beginOutputs(l, p, outs, ms, depth, scene, inColor); };
         const auto& out = outs[0];  // All have its size.
         const float texelX = 1.0f / static_cast<float>(out.width), texelY = 1.0f / static_cast<float>(out.height);
         if (isEffect) {

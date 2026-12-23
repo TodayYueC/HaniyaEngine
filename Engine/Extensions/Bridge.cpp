@@ -228,6 +228,7 @@ void ExtensionManager::unloadAll() {
     }
     impl_->records.clear();
     impl_->infos.clear();
+    impl_->native.clear();
 }
 
 const std::vector<ExtensionInfo>& ExtensionManager::loaded() const noexcept { return impl_->infos; }
@@ -243,16 +244,10 @@ Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::str
     if (auto* err = std::get_if<Error>(&libRes)) return *err;
     DynamicLib lib = std::get<DynamicLib>(std::move(libRes));
 
-    // Asked first: nothing else can be called safely when the two sides disagree about the structs.
-    const auto abiSym = reinterpret_cast<HaniyaExtensionAbiFn>(lib.symbol("haniya_extension_abi"));
+    if (auto error = checkAbi(lib, relPath)) return error;
     const auto regSym = reinterpret_cast<HaniyaExtensionRegisterFn>(lib.symbol("haniya_extension_register"));
-    if (!regSym)
-        return Error{ErrorCode::MissingInput, std::string(relPath), "missing required symbol 'haniya_extension_register'"};
-    if (const auto version = abiSym ? abiSym() : 1u; version != HANIYA_EXT_ABI_VERSION)
-        return Error{ErrorCode::Unsupported, std::string(relPath),
-                     "built for extension ABI " + (abiSym ? std::to_string(version) : std::string("1 or without haniya_extension_abi")) +
-                         ", but this engine has ABI " + std::to_string(HANIYA_EXT_ABI_VERSION) +
-                         "; rebuild the extension with the haniya/ext.hpp of this engine"};
+    auto native = impl_->native;
+    if (auto error = readNative(lib, relPath, native)) return error;
     auto unregSym = reinterpret_cast<HaniyaExtensionUnregisterFn>(lib.symbol("haniya_extension_unregister"));
 
     Staging staging;
@@ -320,6 +315,11 @@ Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::str
     }
     services.extraBindings.push_back({"extension", info.name, info.digest});
 
+    for (auto i = impl_->native.size(); i < native.size(); ++i) {
+        native[i].state = desc.state;
+        services.nativePasses.push_back(native[i].name);
+    }
+    impl_->native = std::move(native);
     impl_->infos.push_back(info);
     impl_->records.push_back({std::move(lib), unregSym, desc.state, std::move(info)});
     return {};

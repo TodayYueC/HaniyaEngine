@@ -383,6 +383,37 @@ typedef struct HaniyaSystemDesc {
     void* user;
 } HaniyaSystemDesc;
 
+/* 4. Vulkan: what the engine does not wrap, with its own device. This part only says what the extension needs, so that it
+   can be read before the device is made; haniya/ext_vulkan.h has the rest. */
+typedef struct HaniyaVulkanDevice HaniyaVulkanDevice;
+typedef struct HaniyaVulkanPass HaniyaVulkanPass;
+
+/* One VkBool32 of a Vulkan feature structure; write it with HANIYA_VULKAN_FEATURE. */
+typedef struct HaniyaVulkanFeature {
+    const char* name;           /* For messages: "VkPhysicalDeviceRayQueryFeaturesKHR.rayQuery" */
+    uint32_t structure;         /* VkStructureType */
+    uint32_t size;              /* Of the structure, */
+    uint32_t offset;            /* and where the feature is in it. */
+} HaniyaVulkanFeature;
+
+typedef struct HaniyaVulkanDesc {
+    uint32_t struct_size;
+    const char* name;           /* A pass of ctx.setRenderPipeline calls record with { native: name }. */
+    const char* const* extensions;  /* Device extensions, ending with NULL. Optional. */
+    const HaniyaVulkanFeature* features;
+    uint32_t feature_count;
+    uint32_t mesh_usage;        /* VkBufferUsageFlags that all buffers with meshes get beside those of the engine, */
+    uint32_t buffer_usage;      /* and those of ctx.createBuffer. */
+    /* All of them get the state that haniya_extension_register returned, and come from one thread. A server has no
+       device and calls none of them. */
+    int32_t (*start)(void* state, const HaniyaVulkanDevice* device, HaniyaExtError* err);  /* Before the first pass. Optional. */
+    void (*stop)(void* state);  /* After the last, when the GPU is done: destroy what start and record made. Optional. */
+    int32_t (*record)(void* state, const HaniyaVulkanPass* pass, HaniyaExtError* err);     /* Optional. */
+    /* When the GPU lacks something of the above, the game does not start and says what is missing. With this function it
+       does, and the extension goes on without: neither start nor record will be called. */
+    void (*unavailable)(void* state, const char* why);
+} HaniyaVulkanDesc;
+
 typedef struct HaniyaHostApi {
     uint32_t abi_version;
     uint32_t struct_size;
@@ -417,6 +448,10 @@ typedef int32_t (*HaniyaExtensionRegisterFn)(
 
 /* Optional exported symbol: "haniya_extension_unregister". Called before unloading the library. */
 typedef void (*HaniyaExtensionUnregisterFn)(void* state);
+
+/* Optional exported symbol: "haniya_extension_vulkan". Returns count descriptions that stay valid while the library is
+   loaded. It is asked before the device exists and before the extension is registered. */
+typedef const HaniyaVulkanDesc* (*HaniyaExtensionVulkanFn)(uint32_t* count);
 
 #ifdef __cplusplus
 }

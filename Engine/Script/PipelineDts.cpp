@@ -33,6 +33,9 @@ void emitPipelineDts(std::ostream& out) {
     out << "  export type SceneQueueName = " << render::nameUnion<render::SceneQueue>() << ";\n";
     out << "  export interface RenderPassDesc extends ShaderInputs {\n";
     out << "    name: string; kind?: PassKindName; slot?: PassSlotName; shader?: string;\n";
+    out << "    /** Instead of a shader: what a C++ extension records with Vulkan itself, by the name in its haniya_extension_vulkan. It finds what the pass names here: textures,\n"
+           "        storageTextures, buffers, uniforms, and for kind \"graphics\" outputs (attachments in the order of their names) and depthTarget. */\n"
+           "    native?: string;\n";
     out << "    after?: readonly string[]; before?: readonly string[];\n";
     out << "    dispatch?: readonly [number, number, number];\n";
     out << "    /** Where the colour goes: a target or one level and layer of a texture. The scene when neither is given. */\n";

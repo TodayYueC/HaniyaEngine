@@ -549,6 +549,8 @@ JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
 JSValue jsUpdateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReplaceTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 // "blend" is a name or { color, alpha }. DrawStateParse.cpp
+// Whether an extension of the project records it; the error names those there are.
+Status knownNative(const Instance& instance, const std::string& name, const std::string& path);
 Status parseBlend(JSContext* ctx, JSValueConst obj, std::optional<render::BlendMode>& mode, std::optional<render::BlendState>& state, const std::string& path);
 Status parseChannels(JSContext* ctx, JSValueConst obj, std::uint8_t& to, const std::string& path);
 Status parsePixelState(JSContext* ctx, JSValueConst obj, std::optional<render::BlendMode>& mode, render::PixelState& state, const std::string& path);

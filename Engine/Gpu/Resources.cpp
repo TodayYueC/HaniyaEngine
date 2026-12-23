@@ -24,6 +24,7 @@ Result<BufferHandle> Device::createBuffer(const BufferDesc& desc, std::span<cons
         return Error{ErrorCode::InvalidValue, "buffer.usage", "buffer '" + desc.label + "' has no usage"};
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = desc.size;
+    info.usage = desc.native;
     if (desc.usage & Vertex) info.usage |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
     if (desc.usage & Index) info.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
     if (desc.usage & Uniform) info.usage |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;

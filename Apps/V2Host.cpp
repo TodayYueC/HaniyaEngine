@@ -63,12 +63,19 @@ void v2host::fail(const base::Error& e) {
 
 V2Host::V2Host(const gpu::InstanceOptions& options, const std::string& gpu, bool measure)
     : instance(require(gpu::Instance::create(options))), measuring(measure) {
-    gpu::DeviceOptions wanted;
-    wanted.timing = wanted.stageTiming = measure;
-    wanted.adapter = v2pipeline::adapterNamed(*instance, gpu);
-    device = require(instance->createDevice(wanted));
+    wanted_.timing = wanted_.stageTiming = measure;
+    wanted_.adapter = v2pipeline::adapterNamed(*instance, gpu);
     compiler = require(gpu::ShaderCompiler::create());
     materials = require(renderer::Materials::create(*compiler));
+    makeDevice({});
+}
+
+void V2Host::makeDevice(gpu::DeviceNeeds needs) {
+    if (device && device->needs() == needs) return;
+    debugLines.reset();
+    device.reset();
+    wanted_.needs = std::move(needs);
+    device = require(instance->createDevice(wanted_));
     debugLines = std::make_unique<DebugLines>(*device, *compiler);
 }
 
@@ -79,6 +86,8 @@ V2Host::Scratch::~Scratch() {
 
 void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
     const auto manifest = require(runtime::loadProject(projectPath));
+    const auto plan = require(native::plan(manifest.root, manifest.extensions, *instance, wanted_.adapter));
+    makeDevice(plan.needs);
     compiler->setFiles(v2shaders::includes(manifest.shadersDir, v2shaders::projectFiles(manifest)));
     check(v2shaders::loadProjectShaders(manifest, *materials));
     const fs::path exeDir = executableDirectory();
@@ -151,10 +160,12 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
         if (onPart) onPart(system, part, ms);
     };
     session = require(runtime::Session::open(manifest.manifestPath, seed, std::move(callbacks)));
+    native = require(native::Parts::start(*device, session->extensions(), plan));
     script::InputState in = session->input();
     in.width = in.logicalWidth = width;
     in.height = in.logicalHeight = height;
     in.system.sampleCounts = v2pipeline::sampleCounts(device->adapter());
+    if (native) in.system.native = native->problems();
     in.system.server = server;
     in.system.arguments = arguments;
     session->setInput(in);
@@ -164,7 +175,7 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
 // A new observer has no render state of its own; it takes over all of the session's.
 void V2Host::resetObservation() {
     observation = std::make_unique<VulkanObservation>(*device, *materials, session->resources(), width, height);
-    observation->setOptions([this](renderer::Options& options) { v2pipeline::apply(settings_, options); });
+    observation->setOptions([this](renderer::Options& options) { v2pipeline::apply(settings_, options); if (native) options.native = native->recorder(); });
     observation->setAtmosphere(atmosphere_);
     observation->setRenderPipeline(pipeline_);
     observation->setOverlay([this](gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame) {
@@ -228,6 +239,7 @@ void V2Host::releaseDevice() {
     image = {};
     observation.reset();
     reads.reset();
+    native.reset();
     debugLines.reset();
     materials.reset();
     (void)device->waitIdle();
@@ -238,6 +250,7 @@ void V2Host::close() {
     image = {};
     observation.reset();  // Before the resources of the session it draws.
     reads.reset();
+    native.reset();
     session.reset();
     scratch.reset();
     debugLines->clear();

@@ -20,6 +20,8 @@ template<class Fn> Json withHost(const Arguments& args, bool measure, Fn&& use) 
     V2Host host(options, args.gpu, measure);
     if (args.requireValidation && !host.instance->validating())
         throw std::runtime_error("vulkan validation layer required (--require-validation) but unavailable");
+    if (options.validation && !host.instance->validating())
+        std::cerr << "note: --validation checks nothing here, for the Vulkan validation layer is not installed\n";
     Json result;
     try {
         result = use(host);

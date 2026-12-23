@@ -5,6 +5,7 @@
 #include "V2Text.hpp"
 #include "V2Window.hpp"
 #include "Audio/V2SdlAudio.hpp"
+#include <haniya/native/Native.hpp>
 #include <haniya/renderer/Renderer.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <haniya/world/Clock.hpp>
@@ -103,6 +104,8 @@ private:
     std::unique_ptr<V2TextBridge> text_;
     std::unique_ptr<V2SdlAudio> audio_;
     std::unique_ptr<runtime::Session> session_;
+    native::Plan plan_;  // What the device was made with for the extensions.
+    std::unique_ptr<native::Parts> native_;
     std::unique_ptr<GpuReads> reads_;  // What the game asks about its pictures.
     std::unique_ptr<Stage> stage_;
     std::deque<Flight> flights_;

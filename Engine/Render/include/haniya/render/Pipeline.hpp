@@ -100,6 +100,7 @@ struct RenderPassDesc : ShaderInputs {
     PassKind kind = PassKind::Graphics;
     PassSlot slot = PassSlot::BeforePost;
     std::string shader;
+    std::string native;  // Instead of a shader: what a native extension records, by its name.
     std::vector<std::string> after;
     std::vector<std::string> before;
     std::array<std::uint32_t, 3> dispatch{1, 1, 1};

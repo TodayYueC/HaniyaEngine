@@ -346,11 +346,10 @@ Result<std::unique_ptr<Device>> Instance::createDevice(std::optional<std::uint32
     return createDevice(options);
 }
 
-Result<std::unique_ptr<Device>> Instance::createDevice(const DeviceOptions& options) {
-    auto& adapters = impl_->adapters;
+Result<const Adapter*> Instance::Impl::choose(std::optional<std::uint32_t> wanted) const {
     const Adapter* chosen = nullptr;
-    if (options.adapter) {
-        std::uint32_t index = *options.adapter;
+    if (wanted) {
+        std::uint32_t index = *wanted;
         if (index >= adapters.size())
             return Error{ErrorCode::OutOfRange, "gpu.adapter",
                          "adapter " + std::to_string(index) + " does not exist; " + std::to_string(adapters.size()) + " found"};
@@ -377,6 +376,19 @@ Result<std::unique_ptr<Device>> Instance::createDevice(const DeviceOptions& opti
             return Error{ErrorCode::GpuFeature, "gpu.adapter", "no GPU meets the requirements (" + why + ")"};
         }
     }
+    return chosen;
+}
+
+Result<std::vector<std::string>> Instance::lacking(std::optional<std::uint32_t> adapter, const DeviceNeeds& needs) const {
+    auto chosen = impl_->choose(adapter);
+    if (auto* error = std::get_if<Error>(&chosen)) return *error;
+    return detail::lacking(impl_->vki, impl_->physical[std::get<const Adapter*>(chosen)->index], needs);
+}
+
+Result<std::unique_ptr<Device>> Instance::createDevice(const DeviceOptions& options) {
+    auto picked = impl_->choose(options.adapter);
+    if (auto* error = std::get_if<Error>(&picked)) return *error;
+    const Adapter* chosen = std::get<const Adapter*>(picked);
     if (options.uploadRing < (1u << 20) || options.uploadRing > (1ull << 32))
         return Error{ErrorCode::OutOfRange, "gpu.uploadRing", "the upload ring must be between 1 MiB and 4 GiB"};
     return makeDevice(*impl_, *chosen, options);

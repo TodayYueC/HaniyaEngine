@@ -36,6 +36,17 @@ JSValue jsInputKey(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, i
     return JS_NewBool(ctx, v != 0);
 }
 
+// Null when a pass can use what the extension records, otherwise why not.
+JSValue jsNativeProblem(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    const auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    const auto name = argc && JS_IsString(argv[0]) ? jsReadString(ctx, argv[0]) : std::string{};
+    if (auto unknown = knownNative(*inst, name, "input.nativeProblem")) return throwError(ctx, *unknown);
+    const auto& here = inst->host->input.system.native;
+    const auto it = here.find(name);
+    const std::string problem = it == here.end() ? "this run draws no pictures" : it->second;
+    return problem.empty() ? JS_NULL : JS_NewStringLen(ctx, problem.data(), problem.size());
+}
+
 JSValue jsInputMouse(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     std::int32_t btn = -1;
@@ -334,6 +345,7 @@ JSValue makeInput(JSContext* ctx, const InputState& in) {
     method("mouseDown", jsInputMouse, 0);
     method("mousePressed", jsInputMouse, 1);
     method("mouseReleased", jsInputMouse, 2);
+    JS_SetPropertyStr(ctx, o, "nativeProblem", JS_NewCFunction(ctx, jsNativeProblem, "nativeProblem", 1));
     return o;
 }
 

@@ -4,6 +4,7 @@
 #include "GpuReads.hpp"
 #include "V2Text.hpp"
 #include "VulkanObservation.hpp"
+#include <haniya/native/Native.hpp>
 #include <haniya/systems/Mixer.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <nlohmann/json.hpp>
@@ -38,6 +39,7 @@ struct V2Host {
     } heard;
     std::unique_ptr<Scratch> scratch;  // Before the session, which writes until it ends.
     std::unique_ptr<runtime::Session> session;
+    std::unique_ptr<native::Parts> native;
     std::unique_ptr<GpuReads> reads;  // What the game asks about its pictures.
     std::unique_ptr<VulkanObservation> observation;
     ObservedFrame image;
@@ -52,6 +54,7 @@ struct V2Host {
 
     // `gpu` is an adapter's index or part of its name; empty for the usual choice.
     V2Host(const gpu::InstanceOptions& options, const std::string& gpu, bool measure);
+    void makeDevice(gpu::DeviceNeeds needs);
     void releaseDevice();  // While the instance can still report what goes wrong.
     void open(const std::filesystem::path& project, std::uint64_t seed);
     void close();  // Back to before open; the device and compiled shaders stay.
@@ -70,6 +73,7 @@ private:
     Json query(const Json& op);
     Json profile(const Json& op);  // V2Profile.cpp
 
+    gpu::DeviceOptions wanted_;
     std::uint64_t sequence{};
     bool hasMouse{false};
     std::string skyShader_, fogShader_;

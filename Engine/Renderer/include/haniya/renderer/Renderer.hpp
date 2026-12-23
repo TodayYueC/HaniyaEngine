@@ -8,6 +8,7 @@
 #include <haniya/gpu/Shaders.hpp>
 #include <haniya/render/Device.hpp>
 #include <haniya/render/Shading.hpp>
+#include <haniya/renderer/Native.hpp>
 #include <haniya/renderer/Pipeline.hpp>
 
 #include <memory>
@@ -165,6 +166,7 @@ struct Options {
     RenderPipelineDesc pipeline;
     // Optional resource store used to upload standalone LUT/pass textures & buffers not referenced by scene materials.
     const render::Resources* resources = nullptr;
+    NativeRecorder native;  // For passes with `native`.
     std::vector<ReadRequest> reads;  // Answered in Stats::reads, in the same order. A failed one does not disturb the picture.
 };
 

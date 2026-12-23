@@ -227,6 +227,7 @@ std::string encodeSystemInfo(const script::SystemInfo& in) {
     for (std::size_t i = 0; i < in.sampleCounts.size(); ++i) out += (i ? "," : "") + std::to_string(in.sampleCounts[i]);
     if (in.server) out += ";server=1";
     for (const auto& a : in.arguments) out += ";arg=" + hexBytes(a);
+    for (const auto& [name, problem] : in.native) out += ";native=" + hexBytes(name) + "," + hexBytes(problem);
     for (const auto& d : in.displays)
         out += ";display=" + hexBytes(d.name) + "," + std::to_string(d.x) + "," + std::to_string(d.y) + "," + std::to_string(d.width) + "," +
                std::to_string(d.height) + "," + hexFloat(d.refreshRate) + "," + hexFloat(d.scale);
@@ -245,6 +246,11 @@ Result<script::SystemInfo> decodeSystemInfo(std::string_view s) {
         if (k == "lang") ok = parseHexBytes(v, out.language);
         else if (k == "server") out.server = ok = v == "1";
         else if (k == "arg") ok = parseHexBytes(v, out.arguments.emplace_back());
+        else if (k == "native") {
+            const auto part = split(v);
+            std::string name;
+            ok = part.size() == 2 && parseHexBytes(part[0], name) && parseHexBytes(part[1], out.native[name]);
+        }
         else if (k == "at") ok = parseInt(v, out.display);
         else if (k == "msaa") {
             out.sampleCounts.clear();

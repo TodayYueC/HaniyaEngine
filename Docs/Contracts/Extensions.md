@@ -17,7 +17,7 @@
 
 另一个必需入口是 `haniya_extension_register(host, out_desc, err)`，返回 0 表示成功；可选入口是 `haniya_extension_unregister(state)`。
 
-## 3. 可以注册的六类能力
+## 3. 可以注册的七类能力
 
 | 能力 | 注册函数（`ext.hpp`） | 从 TS 使用 |
 | --- | --- | --- |
@@ -27,6 +27,7 @@
 | GPU 算子（Slang） | `registerGpuOperator` | `gpu.<名称>`，交给 `ctx.compileShader` |
 | ECS 系统 | `registerSystem` | 按声明的阶段与读写自动调度 |
 | 事件 | `registerEvent` | `defineEvent` 同名同字段，双向收发 |
+| 原生 Vulkan | 导出 `haniya_extension_vulkan` | `ctx.setRenderPipeline` 中 `{ native: "名称" }` 的 Pass |
 
 - **函数**。参数支持数字、布尔、字符串、`u64` 与六种 TypedArray 原地切片；返回值除标量外还可以是缓冲区，TS 侧得到自己的 TypedArray，类型由 `dts_sig` 写进 `.d.ts`。
 - **内容算子与导入器**。二者写入同一个 `HaniyaContentOutput`，可多次调用 `image`（像素）、`encoded_image`（交给引擎已有解码器）、`material`、`node`、`mesh`、`sound` 与 `loss`。产物与 `.glb` 导入的数据结构相同，没有扩展专用的渲染路径。
@@ -34,6 +35,22 @@
 - **GPU 算子**以 Slang 源码注册，可以是材质、Pass 或 Compute。打包后的 `player` 不带着色器编译器，扩展着色器的预编译属于 `M3-D`。
 - **系统**用 `query(ctx, 组件...)` 一次取得多个组件匹配的实体与列，内置组件（如 `core.Transform`）与 TS 定义的组件用法相同。写入在回调返回后校验，只写回改过的值，规则见 [Script.md](Script.md) 第 3 节；没有声明的读写会报错。
 - **事件**在系统中用 `emit(ctx, 名称, 字段…)` 发送，用 `events` 逐个读取。顺序与时机和 TS 相同，见 [Script.md](Script.md) 第 11 节。扩展之间也可以只靠事件名互通。
+
+## 3a. 原生 Vulkan（`M3-H`，`haniya/ext_vulkan.h`）
+
+用于引擎没有封装的能力：硬件光线追踪、Mesh Shader、厂商库等。样例是 `Samples/Extensions/HardwareRays`，测试是 `NativeExtension`。
+
+- **可选**：只有包含 `haniya/ext_vulkan.h` 的扩展需要 Vulkan 头文件，工程内构建时链接 `haniya_ext_vulkan`。其他扩展与公开头不接触 Vulkan 类型，ABI 版本不变。
+- **先声明**：`haniya_extension_vulkan` 返回若干 `HaniyaVulkanDesc`，写明名称、需要的设备扩展、功能（用 `HANIYA_VULKAN_FEATURE` 逐项写）以及网格缓冲、`ctx.createBuffer` 缓冲额外需要的用途。引擎在创建设备之前读取，并在创建时开启。没有扩展声明时，设备与缓冲和以前完全相同。
+- **显卡缺少时**：游戏不启动，报错写出显卡缺少的每个扩展与功能。提供了 `unavailable` 的部分改为停用，游戏照常运行。脚本用 `ctx.input.nativeProblem("名称")` 询问，能用时为 `null`，否则是原因；结果写入录制，回放走同一条路。服务端不画画面，一律不可用。
+- **`start` / `stop`**：拿到设备、队列、取函数的入口与绑定表；`stop` 之前引擎已等显卡做完。自己提交命令时用 `lock_queues` / `unlock_queues` 包住。
+- **`record`**：在 Pass 所在的位置，向引擎的命令缓冲录制。`kind: "graphics"` 时已开始向 `outputs` 与 `depthTarget` 绘制，视口与多重采样由引擎设好；`kind: "compute"` 时可录制任何命令。Pass 中写的纹理、缓冲、参数按名字取得，图像已处于头文件写明的布局，前后各有一道完整屏障。
+- **`scene`**：给出这一帧全部网格的缓冲、地址、顶点格式、版本号，以及每个实体的矩阵、图层与 `params`，可直接用来建立加速结构。
+- **`later`**：显卡用完这次录制的内容后再执行，用来销毁被替换的对象。
+- **引擎着色器也能追踪光线**：扩展把场景加速结构的地址写进缓冲，工程中的 Slang 着色器用 `RaytracingAccelerationStructure(buffer_x.Load2(0))` 与 `RayQuery` 读取，材质的 `light`、`ambient` 钩子同样可以。
+- **检查**：`haniya v2 --validation` 也检查扩展录制的命令；没有安装校验层时会在标准错误中说明。
+- **实测**（1920×1080，RTX 4070 SUPER，11 个实体、其中 1 个网格每步重写）：建立加速结构 0.21 ms，带 8 条阴影光线与 1 条反射光线的场景 0.73 ms。UHD 770 不支持光线追踪，同一个游戏改用阴影贴图运行。两块显卡的校验层与同步校验均为 0 错误。
+- **未测**：Linux 上运行；RTX 之外的光追显卡；扩展自己向队列提交命令。
 
 ## 4. 安全边界与生命周期
 
@@ -44,7 +61,6 @@
 ## 5. 尚未支持
 
 - 内容算子不能以其他内容节点为输入；不能注册字体导入器。
-- 原生 Vulkan 句柄（`M3-H`）。
 
 登记见 [D-009](../Decisions/D-009-CapabilityFirst.md)。
 

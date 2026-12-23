@@ -127,6 +127,7 @@ struct BufferDesc {
     std::uint32_t usage = 0;
     Memory memory = Memory::Device;
     std::string label;
+    std::uint32_t native = 0;  // More VkBufferUsageFlags, for what extensions do with it.
 };
 
 struct TextureDesc {
@@ -341,12 +342,26 @@ class Swapchain;
 // The other kind is used when the window does not offer the wanted one; see Swapchain::format().
 enum class SwapchainColour : std::uint8_t { Linear, Shown };
 
+// What a device has to offer beyond what the engine itself uses, for native extensions; see Native.hpp.
+struct DeviceFeature {
+    std::string name;  // for messages
+    std::uint32_t structure = 0, size = 0, offset = 0;  // VkStructureType, sizeof, and where its VkBool32 is
+    bool operator==(const DeviceFeature&) const = default;
+};
+struct DeviceNeeds {
+    std::vector<std::string> extensions;
+    std::vector<DeviceFeature> features;
+    std::uint32_t meshUsage = 0, bufferUsage = 0;  // VkBufferUsageFlags that the renderer adds to meshes and to buffers of the game
+    bool operator==(const DeviceNeeds&) const = default;
+};
+
 struct DeviceOptions {
     std::optional<std::uint32_t> adapter;    // empty = first usable discrete, then integrated, then any
     std::uint64_t uploadRing = 16ull << 20;  // bytes of the persistently mapped upload ring
     std::vector<std::byte> pipelineCache;    // from Device::pipelineCache; invalid data is ignored
     bool timing = false;                     // GPU timestamps around every graphics/compute submission
     bool stageTiming = false;                // also collect the markers of command lists
+    DeviceNeeds needs{};
 };
 
 struct StageTime {
@@ -379,6 +394,7 @@ class Device {
 public:
     ~Device();
     const Adapter& adapter() const noexcept;
+    const DeviceNeeds& needs() const noexcept;  // Those it was created with.
 
     // Device-memory buffers receive initial data through the upload ring; the first submission
     // that references the buffer waits for it. Upload and Readback buffers are written directly.
@@ -488,6 +504,8 @@ public:
     // Picks the adapter by index, or the first usable discrete, then integrated, then any.
     Result<std::unique_ptr<Device>> createDevice(std::optional<std::uint32_t> adapter = {});
     Result<std::unique_ptr<Device>> createDevice(const DeviceOptions& options);
+    // What of the needs the adapter that createDevice would pick does not have, by name.
+    Result<std::vector<std::string>> lacking(std::optional<std::uint32_t> adapter, const DeviceNeeds& needs) const;
     Diagnostics diagnostics() const;
 
     struct Impl;

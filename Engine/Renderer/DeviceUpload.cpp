@@ -92,7 +92,7 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
             std::memcpy(data.data() + streamOffsets[s], mesh.vertexStreams[s].data(), mesh.vertexStreams[s].size());
 
     auto& d = *impl.device;
-    HANIYA_TRY(buffer, d.createBuffer({data.size(), gpu::Index | gpu::Storage | gpu::Vertex | gpu::TransferDestination, gpu::Memory::Device, "mesh"}, data));
+    HANIYA_TRY(buffer, d.createBuffer({data.size(), gpu::Index | gpu::Storage | gpu::Vertex | gpu::TransferDestination, gpu::Memory::Device, "mesh", d.needs().meshUsage}, data));
     auto slot = d.bindless(buffer);
     if (auto* error = std::get_if<Error>(&slot)) {
         d.destroy(buffer);
@@ -199,7 +199,7 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
         std::memcpy(data.data() + vertexBase + i * stride, &v, stride);
     }
     auto& d = *impl_->device;
-    HANIYA_TRY(buffer, d.createBuffer({data.size(), gpu::Index | gpu::Storage | gpu::TransferDestination, gpu::Memory::Device, "mesh"}, data));
+    HANIYA_TRY(buffer, d.createBuffer({data.size(), gpu::Index | gpu::Storage | gpu::TransferDestination, gpu::Memory::Device, "mesh", d.needs().meshUsage}, data));
     auto slot = d.bindless(buffer);
     if (auto* error = std::get_if<Error>(&slot)) {
         d.destroy(buffer);
@@ -318,7 +318,7 @@ Result<std::uint64_t> GpuDevice::upload(const render::BufferData& buffer) {
     auto& d = *impl_->device;
     const std::uint32_t usage = mapBufferUsage(buffer.usage);
     const std::uint64_t size = buffer.bytes();
-    HANIYA_TRY(handle, d.createBuffer({size, usage, gpu::Memory::Device, "user buffer"}, std::as_bytes(std::span(buffer.data))));
+    HANIYA_TRY(handle, d.createBuffer({size, usage, gpu::Memory::Device, "user buffer", d.needs().bufferUsage}, std::as_bytes(std::span(buffer.data))));
     std::uint32_t slotIndex = detail::noTexture;
     if (usage & gpu::Storage) {
         auto slot = d.bindless(handle);

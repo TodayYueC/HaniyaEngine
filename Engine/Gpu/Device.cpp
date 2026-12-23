@@ -142,6 +142,17 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     d.timing = options.timing || options.stageTiming;
     d.stageTiming = options.stageTiming;
 
+    auto missing = lacking(vki, pd, options.needs);
+    if (auto* error = std::get_if<Error>(&missing))
+        return *error;
+    if (const auto& names = std::get<std::vector<std::string>>(missing); !names.empty()) {
+        std::string all;
+        for (auto& name : names)
+            all += (all.empty() ? "" : ", ") + name;
+        return Error{ErrorCode::GpuFeature, "gpu.device", chosen.name + " has no " + all};
+    }
+    d.needs = options.needs;
+
     VkPhysicalDeviceDescriptorIndexingProperties indexing{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES};
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &indexing};
     vki.vkGetPhysicalDeviceProperties2(pd, &props);
@@ -207,6 +218,9 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     features.features.multiDrawIndirect = have.features.multiDrawIndirect;
     features.features.shaderStorageImageWriteWithoutFormat = have.features.shaderStorageImageWriteWithoutFormat;
     features.features.shaderStorageImageReadWithoutFormat = have.features.shaderStorageImageReadWithoutFormat;
+    FeatureChain wanted(options.needs, &features);
+    for (const auto& feature : options.needs.features)
+        wanted.at(feature) = VK_TRUE;
     d.multiDrawIndirect = have.features.multiDrawIndirect;
     d.alphaToOne = have.features.alphaToOne;
     d.storageImageUpdateAfterBind = have12.descriptorBindingStorageImageUpdateAfterBind == VK_TRUE;
@@ -221,6 +235,9 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     bool budget = hasExtension(available, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     if (budget)
         extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    for (const auto& name : options.needs.extensions)
+        if (std::ranges::none_of(extensions, [&](const char* other) { return name == other; }))
+            extensions.push_back(name.c_str());
 
     VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &features};
     info.queueCreateInfoCount = static_cast<std::uint32_t>(queueInfos.size());

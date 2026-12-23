@@ -75,7 +75,7 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
     "${PROJECT_SOURCE_DIR}/Apps/V2Text.hpp" "${PROJECT_SOURCE_DIR}/cmake/Text.cmake")
   target_sources(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool/RendererDigest.inc" "${PROJECT_BINARY_DIR}/generated/tool/TextDigest.inc")
   target_include_directories(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool")
-  target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_runtime haniya_text haniya_cook haniya_scene_operations)
+  target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_runtime haniya_native haniya_text haniya_cook haniya_scene_operations)
   haniya_slang_runtime(haniya)
   add_custom_command(TARGET haniya POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:haniya>/fonts"
@@ -124,7 +124,7 @@ if(NOT vulkan_player)
 endif()
 
 add_executable(player Apps/VulkanPlayer.cpp Apps/V2VulkanPlayer.cpp Apps/V2Play.cpp Apps/GpuReads.cpp Apps/V2Server.cpp Apps/PlayerHud.cpp)
-target_link_libraries(player PRIVATE haniya_presentation haniya_baked_materials haniya_text haniya_runtime
+target_link_libraries(player PRIVATE haniya_presentation haniya_baked_materials haniya_text haniya_runtime haniya_native
   haniya_sdl_audio haniya_platform SDL3::SDL3-static)
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   target_sources(haniya PRIVATE Apps/V2Preview.cpp Apps/SceneEditing.cpp Apps/SceneEditingView.cpp Apps/Gizmo.cpp Apps/PreviewControl.cpp Apps/V2Play.cpp Apps/V2Server.cpp Apps/ScriptBuild.cpp Apps/TextPanel.cpp)
@@ -144,6 +144,9 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2Preview COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Preview.py"
     $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2Preview PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
+  add_test(NAME NativeExtension COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/NativeExtension.py"
+    $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:hardware_rays> $<TARGET_FILE:NativeExtension> ${v2_validation_args})
+  set_tests_properties(NativeExtension PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
   add_test(NAME WindowReads COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/WindowReads.py" $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(WindowReads PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
   foreach(test V2Guide NpmPackages)

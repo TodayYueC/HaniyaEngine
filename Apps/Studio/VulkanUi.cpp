@@ -13,13 +13,6 @@
 
 // This private bridge is built only with the Vulkan UI backend. No UI types
 // or platform Vulkan handles are part of the public RHI.
-namespace haniya::gpu::detail {
-struct NativeAccess {
-    static Device::Impl& device(Device& owner) { return *owner.impl_; }
-    static CommandList::Impl* commands(CommandList& list) { return list.impl_.get(); }
-};
-}
-
 namespace haniya::studio {
 namespace {
 // Same bound as Swapchain::Impl::frames. acquire() waits for the frame being

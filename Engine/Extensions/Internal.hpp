@@ -33,10 +33,15 @@ struct LoadedRecord {
 struct ExtensionManager::Impl {
     std::vector<LoadedRecord> records;
     std::vector<ExtensionInfo> infos;
+    std::vector<NativePart> native;
     std::map<std::string, double> metrics;
     script::Host* host{};
 };
 
+// Whether the library is an extension that this engine can call.
+Status checkAbi(const DynamicLib& lib, std::string_view path);
+// Adds what haniya_extension_vulkan describes, if there is one.
+Status readNative(const DynamicLib& lib, std::string_view path, std::vector<NativePart>& out);
 Error mapExtError(int32_t code, std::string_view path, std::string_view msg);
 
 }  // namespace haniya::extensions

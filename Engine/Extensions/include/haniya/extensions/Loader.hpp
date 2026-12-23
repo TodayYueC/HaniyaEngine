@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+struct HaniyaVulkanDesc;  // haniya/ext_abi.h
 namespace haniya::script {
 class Host;
 }
@@ -33,6 +34,16 @@ struct ExtensionInfo {
     std::vector<std::string> gpuOperators;
 };
 
+// One description of what an extension does with Vulkan itself.
+struct NativePart {
+    std::string extension, name;
+    const HaniyaVulkanDesc* description{};
+    void* state{};  // What registering returned; null from nativeParts.
+    std::shared_ptr<const void> library;  // Keeps the description where nothing else does.
+};
+// Asks extensions without registering them, for the needs of a device that is still to be made.
+[[nodiscard]] Result<std::vector<NativePart>> nativeParts(const std::filesystem::path& projectRoot, const std::vector<std::string>& relPaths);
+
 // Owns loaded project native extension libraries. Must outlive any Simulation/Host using its callbacks;
 // destructor invokes each extension's unregister(state) and unloads all dynamic libraries in reverse order.
 class ExtensionManager {
@@ -53,6 +64,7 @@ public:
     void unloadAll();
 
     const std::vector<ExtensionInfo>& loaded() const noexcept;
+    const std::vector<NativePart>& native() const noexcept;  // Without library: valid as long as they are loaded.
     std::map<std::string, double> metrics() const;
 
     struct Impl;

@@ -59,6 +59,8 @@ CommandList::Impl::~Impl() {
             if (device->buffers.get(h))
                 device->releaseBuffer(h);
     }
+    for (auto& run : after)
+        run();
     std::scoped_lock guard(device->poolLock);
     device->openLists.erase(serial);
 }
@@ -276,7 +278,7 @@ void CommandList::setPipeline(PipelineHandle h) {
     s.device->vk.vkCmdBindPipeline(s.cmd, p->compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS, p->pipeline);
     if (!p->compute)
         s.device->vk.vkCmdSetFrontFace(s.cmd, VK_FRONT_FACE_COUNTER_CLOCKWISE);
-        if (p->lines) s.device->vk.vkCmdSetLineWidth(s.cmd, 1.0f);
+    if (p->lines) s.device->vk.vkCmdSetLineWidth(s.cmd, 1.0f);
     s.hasPipeline = true;
     s.computePipeline = p->compute;
     s.pipelineConstants = p->pushConstantBytes;

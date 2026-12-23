@@ -251,6 +251,7 @@ struct Services {
     std::shared_ptr<LoadWatch> loading;  // Answers static generators whose results are known.
     bool tests = false;  // Load *.test.js modules after the entry and keep what defineTest registers.
     std::vector<NativeFunction> nativeFunctions;
+    std::vector<std::string> nativePasses;  // What extensions record, for passes with `native`.
     std::vector<ShaderCompileRequest> gpuOperators;  // Slang programs of extensions, by name in gpu.
     // Content that does not come from modules, such as the files that objects of a scene show.
     std::vector<content::Node> content;

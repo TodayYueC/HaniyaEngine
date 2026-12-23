@@ -38,6 +38,8 @@ V2Play::V2Play(const PlayOptions& options, std::unique_ptr<renderer::Materials> 
     gpu::DeviceOptions device;
     device.adapter = v2pipeline::adapterNamed(*instance_, options.gpu);
     device.timing = options.timing;
+    plan_ = get(native::plan(manifest_.root, manifest_.extensions, *instance_, device.adapter));
+    device.needs = plan_.needs;
     device_ = get(instance_->createDevice(device));
     // Blending and dark tones then match `haniya` screenshots to the last bit.
     swapchain_ = get(device_->createSwapchain(*window_, w.vsync, gpu::SwapchainColour::Shown));
@@ -55,6 +57,7 @@ void V2Play::stop() {
     flights_.clear();
     reads_.reset();
     stage_.reset();
+    native_.reset();
     session_.reset();
     audio_.reset();
 }
@@ -63,7 +66,14 @@ world::Status V2Play::start() {
     stop();
     auto loaded = runtime::loadProject(options_.project);
     if (auto* error = std::get_if<base::Error>(&loaded)) return *error;
-    manifest_ = std::get<runtime::ProjectManifest>(std::move(loaded));
+    const auto extensions = std::exchange(manifest_, std::get<runtime::ProjectManifest>(std::move(loaded))).extensions;
+    if (manifest_.extensions != extensions) {
+        auto plan = native::plan(manifest_.root, manifest_.extensions, *instance_, device_->adapter().index);
+        if (auto* error = std::get_if<base::Error>(&plan)) return *error;
+        plan_ = std::get<native::Plan>(std::move(plan));
+        if (plan_.needs != device_->needs())
+            return base::Error{base::ErrorCode::Unsupported, "project.extensions", "these extensions need another graphics device; close the window and open the game again"};
+    }
     atmosphere_.reset();
     pipeline_ = {};
     settings_ = {};
@@ -120,6 +130,13 @@ world::Status V2Play::start() {
         return *error;
     }
     session_ = std::get<std::unique_ptr<runtime::Session>>(std::move(opened));
+    auto native = native::Parts::start(*device_, session_->extensions(), plan_);
+    if (auto* error = std::get_if<base::Error>(&native)) {
+        stop();
+        return *error;
+    }
+    native_ = std::get<std::unique_ptr<native::Parts>>(std::move(native));
+    input_.system.native = native_ ? native_->problems() : std::map<std::string, std::string>{};
     session_->setInput(input_);
     stage_ = std::make_unique<Stage>(*device_, *materials_);
     clock_ = get(world::FixedClock::make(manifest_.tickHz, std::max(8u, manifest_.tickHz / 8)));
@@ -207,6 +224,7 @@ renderer::Options V2Play::options() const {
     v2pipeline::apply(settings_, options);
     options.time = static_cast<float>((static_cast<double>(session_->simulation().tick().value) - 1 + alpha_) / manifest_.tickHz);
     options.canvas = canvas;
+    if (native_) options.native = native_->recorder();
     return options;
 }
 

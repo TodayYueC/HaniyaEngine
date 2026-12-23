@@ -89,8 +89,8 @@
 | 天空与雾的着色器有自己的参数和贴图；由游戏自己给不透明物体上色（延迟着色） | 已完成（[Renderer.md](../Contracts/Renderer.md)，样例 `LanternHall`） | `M3-H` ✅ |
 | 宽于 1 像素的线、相机的自定义投影、灯光只照指定图层 | 已完成（[Renderer.md](../Contracts/Renderer.md)，样例 `MirrorPond`） | `M3-H` ✅ |
 | 异步 GPU 读回与场景射线、拾取查询 | 已完成：`ctx.raycast`、`pick`、`readTarget`、`readTexture`、`readBuffer`（[Outside.md](../Contracts/Outside.md)、[Script.md](../Contracts/Script.md)，样例 `WindyMeadow`） | `M3-H` ✅ |
-| 原生 Vulkan 出口：扩展经独立的可选头文件取得设备、队列、命令缓冲与资源句柄 | 无 | `M3-H` |
-| 扩展声明所需的 Vulkan 设备扩展与功能（如硬件光线追踪），网格缓冲可用于构建加速结构 | 设备功能由引擎固定，创建后无法追加，只有原生句柄仍不能接入光线追踪 | `M3-H`；引擎自带的实时光线追踪仍在 `v1.0` 之后 |
+| 原生 Vulkan 出口：扩展经独立的可选头文件取得设备、队列、命令缓冲与资源句柄 | 已完成：`haniya/ext_vulkan.h`（[Extensions.md](../Contracts/Extensions.md)） | `M3-H` ✅ |
+| 扩展声明所需的 Vulkan 设备扩展与功能（如硬件光线追踪），网格缓冲可用于构建加速结构 | 已完成（样例 `Samples/Extensions/HardwareRays`） | `M3-H` ✅ |
 | 场景文件保存脚本用 `defineComponent` 声明的组件 | 已完成：组件与字段可以保存在场景中 | `M3-K` ✅ |
 | 发行输出包含起始场景以外的场景 | 运行时只加载起始场景，其他场景不进包 | `M4-J` |
 | 运行中用 `ctx.compileShader` 提交的 Slang 在构建时预编译 | 构建看不到，打包时报错 | `M3-D` |

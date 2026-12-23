@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -54,6 +55,7 @@ struct SystemInfo {
     std::vector<DisplayInfo> displays;  // The first is the main one.
     std::uint32_t display{};            // The one with the window.
     std::vector<std::uint32_t> sampleCounts{1, 4};  // What RenderSettings::msaa accepts here.
+    std::map<std::string, std::string> native;  // What C++ extensions record: empty when it runs here, otherwise why it does not.
     bool operator==(const SystemInfo&) const = default;
 };
 

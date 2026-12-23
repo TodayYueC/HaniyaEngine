@@ -213,6 +213,23 @@ void copyRegion(const VolkDeviceTable& vk, VkCommandBuffer cmd, const TextureObj
 void copiedForHost(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkBuffer buffer);
 }
 
+namespace detail {
+// Feature structures that an extension names, in one chain with those of the engine.
+class FeatureChain {
+public:
+    // For asking when `into` is null, otherwise behind and into the engine's own, which start there.
+    FeatureChain(const DeviceNeeds& needs, VkPhysicalDeviceFeatures2* into);
+    VkPhysicalDeviceFeatures2* head() { return head_; }
+    VkBool32& at(const DeviceFeature& feature);
+private:
+    std::byte* find(std::uint32_t type);
+    std::vector<std::vector<std::byte>> blocks_;
+    VkPhysicalDeviceFeatures2* head_;
+};
+// Names what the adapter lacks. An error for needs that make no sense on any.
+Result<std::vector<std::string>> lacking(const VolkInstanceTable& vki, VkPhysicalDevice physical, const DeviceNeeds& needs);
+}
+
 struct Instance::Impl {
     VkInstance instance = VK_NULL_HANDLE;
     PFN_vkGetInstanceProcAddr gipa = nullptr;
@@ -223,6 +240,7 @@ struct Instance::Impl {
     Requirements requirements;
     std::vector<Adapter> adapters;
     std::vector<VkPhysicalDevice> physical;
+    Result<const Adapter*> choose(std::optional<std::uint32_t> index) const;
     mutable std::mutex lock;
     Diagnostics diagnostics;
     ~Impl();
@@ -232,6 +250,7 @@ struct Device::Impl {
     using QueueValue = detail::QueueValue;
     Instance::Impl* instance = nullptr;
     Adapter adapter;
+    DeviceNeeds needs;
     VkPhysicalDevice physical = VK_NULL_HANDLE;
     VkPhysicalDeviceLimits limits{};
     VkDevice device = VK_NULL_HANDLE;
@@ -355,6 +374,7 @@ struct CommandList::Impl {
     std::unordered_map<std::uint64_t, std::uint32_t> refs;            // (kind << 32 | index) -> generation
     std::vector<Ticket> waits;
     std::vector<BufferHandle> owned;  // destroyed at submission or when the list is dropped
+    std::vector<std::function<void()>> after;  // run when the GPU is done with the list, or when it is dropped
 
     void fail(Error e) {
         if (!error)
@@ -366,4 +386,10 @@ struct CommandList::Impl {
     ~Impl();
 };
 
+namespace detail {
+struct NativeAccess {
+    static Device::Impl& device(const Device& d) { return *d.impl_; }
+    static CommandList::Impl* commands(CommandList& l) { return l.impl_.get(); }
+};
+}
 }

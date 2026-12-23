@@ -19,6 +19,7 @@ content = root/"Engine/Content"
 importers = root/"Engine/Import"
 platform = root/"Engine/Platform"
 gpu = root/"Engine/Gpu"
+native = root/"Engine/Native"
 renderer = root/"Engine/Renderer"
 text = root/"Engine/Text"
 # target -> (module directory, public include directory, allowed link targets, readable public headers)
@@ -53,6 +54,10 @@ modules = {
                       [script/"include", content/"include", render/"include", world/"include", base/"include"]),
     "haniya_extensions": ("Extensions", extensions, extensions/"include", {"haniya_script", "haniya_import", "${CMAKE_DL_LIBS}"},
                           [extensions/"include", script/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
+    # M3-H: hands extensions the engine's Vulkan device. Only it, haniya_gpu and extensions themselves see Vulkan's headers.
+    "haniya_native": ("Native", native, native/"include", {"haniya_extensions", "haniya_renderer", "Vulkan::Headers"},
+                      [native/"include", extensions/"include", renderer/"include", gpu/"include", platform/"include", script/"include", importers/"include", assets/"include", content/"include",
+                       render/"include", world/"include", base/"include"]),
     # M3-O: other computers. libcurl and ENet stay out of its public header.
     "haniya_net": ("Net", network, network/"include", {"haniya_script", "CURL::libcurl", "nlohmann_json::nlohmann_json", "ws2_32", "winmm", "iphlpapi"},
                    [network/"include", script/"include", content/"include", render/"include", world/"include", base/"include"]),
@@ -134,6 +139,8 @@ def check_headers(file, text):
             continue  # Validate the surface flags before creating an SDL Vulkan surface.
         if file == renderer/"Baked.cpp" and name == "BakedShaders.inc":
             continue  # Generated SPIR-V words; no compiler interface or source text.
+        if name == "vulkan/vulkan.h" and file == extensions/"include"/"haniya"/"ext_vulkan.h":
+            continue  # The optional header for extensions that use Vulkan; no other header includes it.
         if file.name == "Library.cpp" and label == "Script" and name == "ScriptLibrary.inc":
             continue  # Engine/Script/Lib as byte arrays.
         if label == "Script" and file.parent.name == "Native" and name in ("Opcodes.inc", "NativeHeaders.inc", "ScriptLibrary.inc"):

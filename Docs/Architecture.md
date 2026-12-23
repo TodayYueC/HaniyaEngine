@@ -76,6 +76,7 @@
 | `World` | Schema、Content | 句柄、组件存储、变换、查询、命令缓冲、事件和调度 |
 | `Script`（取代旧 `GameAPI`） | World、Content、Render | v2 TypeScript 宿主、`.d.ts` 元数据、批量 TypedArray 读写与 C++ 扩展注册 ABI（旧 Lua `GameAPI` 已冻结） |
 | `Packages` / `Extensions` | 核心公开 C/C++ ABI | 可选领域扩展包（物理/动画/导航/高级几何/UI 等）与项目级 C++ 原生扩展，按需启用，构建期专用包不进玩家包 |
+| `Native` | Extensions、Renderer、Gpu | 把引擎的 Vulkan 设备交给声明了需要的 C++ 扩展，并录制它们的 Pass；宿主创建设备前先向它询问 |
 | `Runtime` | World、Content、GameAPI | 场景装载、生命周期、时间步、资源驻留与输出快照 |
 | `Cook` | Authoring、Content、GameAPI | 导入、受控生成、依赖图、缓存、转换、发布及调试映射 |
 | `Presentation` | Content、Runtime | 渲染提取结果的消费、窗口、GPU、音频设备。设备类型不出模块私有头 |

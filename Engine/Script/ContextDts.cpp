@@ -73,6 +73,8 @@ void emitContextDts(std::ostream& out) {
     readonly closing: boolean;
     /** server: the game runs with --server, without window, sound and GPU. arguments: what follows "--" on the command line. */
     readonly launch: { readonly server: boolean; readonly arguments: readonly string[] };
+    /** Null when passes with this native name run here, otherwise why not, such as a feature the graphics card lacks. */
+    nativeProblem(name: string): string | null;
     readonly mouseX: number; readonly mouseY: number;
     readonly mouseDx: number; readonly mouseDy: number;
     readonly wheelX: number; readonly wheelY: number;

@@ -103,6 +103,14 @@ Status parsePassBindings(JSContext* ctx, JSValueConst v, render::ShaderInputs& p
     });
 }
 
+Status knownNative(const Instance& instance, const std::string& name, const std::string& path) {
+    const auto& known = instance.host->services.nativePasses;
+    if (std::ranges::find(known, name) != known.end()) return {};
+    std::string names;
+    for (const auto& other : known) names += (names.empty() ? "" : ", ") + other;
+    return Error{ErrorCode::MissingInput, path, "no extension of this project records '" + name + "'" + (names.empty() ? "" : "; there are " + names)};
+}
+
 namespace {
 
 Status parseColor(JSContext* ctx, JSValueConst obj, std::optional<render::Color>& to, const std::string& path) {
@@ -149,6 +157,11 @@ Status parsePass(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::s
     if (auto e = jsOptName(ctx, v, "kind", p.kind, ppath + ".kind")) return e;
     if (auto e = jsOptName(ctx, v, "slot", p.slot, ppath + ".slot")) return e;
     if (auto e = jsOptString(ctx, v, "shader", p.shader, ppath + ".shader")) return e;
+    if (auto e = jsOptString(ctx, v, "native", p.native, ppath + ".native")) return e;
+    if (!p.native.empty()) {
+        if (auto e = knownNative(*static_cast<Instance*>(JS_GetContextOpaque(ctx)), p.native, ppath + ".native")) return e;
+        if (!p.shader.empty()) return Error{ErrorCode::InvalidValue, ppath + ".native", "an extension brings its own shaders; leave shader out"};
+    }
     if (auto e = parseStringArray(ctx, v, "after", p.after, ppath + ".after")) return e;
     if (auto e = parseStringArray(ctx, v, "before", p.before, ppath + ".before")) return e;
     {
@@ -171,6 +184,7 @@ Status parsePass(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::s
     if (auto e = jsOptHandle<render::TextureTag>(ctx, v, "outputTexture", p.outputTexture, ppath + ".outputTexture")) return e;
     if (auto e = parseColor(ctx, v, p.clearColor, ppath)) return e;
     if (auto e = jsOptBool(ctx, v, "renderScene", p.renderScene, ppath + ".renderScene")) return e;
+    if (p.renderScene && !p.native.empty()) return Error{ErrorCode::InvalidValue, ppath + ".renderScene", "an extension draws the scene itself; see scene in haniya/ext_vulkan.h"};
     if (auto e = jsOptBool(ctx, v, "renderSky", p.renderSky, ppath + ".renderSky")) return e;
     if (auto e = jsOptName(ctx, v, "queue", p.queue, ppath + ".queue")) return e;
     {

@@ -138,6 +138,11 @@ Result<QueueValue> Device::Impl::submitLists(std::vector<std::unique_ptr<Command
             if (buffers.get(h))
                 releaseBuffer(h);
         l->owned.clear();
+        for (auto& run : std::exchange(l->after, {})) {
+            Tracking used;
+            used.lastUse[slot] = value;
+            defer(used, std::move(run));
+        }
     }
     for (auto& [index, after] : current)
         textures.slots[index].value.layout = after;
