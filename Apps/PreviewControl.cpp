@@ -4,8 +4,36 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#ifndef _WIN32
+#include <cerrno>
+#include <unistd.h>
+#endif
 
 namespace haniya {
+namespace {
+// Nobody else reads standard input.
+bool nextLine(std::string& line, std::string& buffer) {
+#ifdef _WIN32
+    (void)buffer;
+    return bool(std::getline(std::cin, line));
+#else
+    // Not std::cin: it holds the lock of stdin while it waits, and newer C libraries take that lock when the program ends.
+    for (;;) {
+        if (const auto end = buffer.find('\n'); end != buffer.npos) {
+            line = buffer.substr(0, end);
+            buffer.erase(0, end + 1);
+            return true;
+        }
+        char bytes[4096];
+        const auto count = ::read(STDIN_FILENO, bytes, sizeof bytes);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        buffer.append(bytes, std::size_t(count));
+    }
+#endif
+}
+}  // namespace
+
 struct ControlLines::Shared {
     std::mutex mutex;
     std::vector<std::string> lines;
@@ -14,7 +42,7 @@ struct ControlLines::Shared {
 void ControlLines::start() {
     shared_ = std::make_shared<Shared>();
     std::thread([shared = shared_] {
-        for (std::string line; std::getline(std::cin, line);) {
+        for (std::string line, buffer; nextLine(line, buffer);) {
             if (line.find_first_not_of(" \t\r") == line.npos) continue;
             const std::lock_guard lock(shared->mutex);
             shared->lines.push_back(std::move(line));
