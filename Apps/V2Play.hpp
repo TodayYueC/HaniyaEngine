@@ -32,6 +32,7 @@ public:
     std::function<void()> beforeStep;
     std::function<void(render::Frame&)> aim;  // Changes a copy of the frame before it is drawn.
     std::function<render::Status(gpu::CommandList&, gpu::TextureHandle, const render::Frame*)> overlay;
+    bool canvas = true;  // Whether 2D is drawn over a 3D view.
     bool holdMouse = false;  // The game's wishes for mouse and cursor wait for releaseMouse.
 
     world::Status start();  // A new game in place of the running one.
@@ -41,6 +42,8 @@ public:
 
     // Passes on what happened to the window; events that `take` accepts do not reach the game. False when it was closed.
     bool poll(const std::function<bool(const platform::Event&)>& take = {});
+    // What a window event does to the game's input. False for the one that closes the window.
+    bool pass(const platform::Event& event);
     world::Status step();
     world::Status advance();  // As many steps as the time since the last call calls for.
     void rest();             // Time passes without steps.
@@ -51,6 +54,12 @@ public:
     // The running game as it is now; nothing when the window has no image to draw into.
     std::optional<renderer::Stats> draw();
     std::vector<std::uint8_t> picture();  // The same as RGBA8, without the window.
+    // What is drawn at a pixel of the window, also what the game does not let players pick.
+    struct Picked {
+        world::EntityHandle entity;
+        std::optional<base::Vec3> place;  // None where a shader moved the surface away from its mesh.
+    };
+    std::optional<Picked> pick(std::uint32_t x, std::uint32_t y);
     void pace() { pacer_.wait(); }
     double gpuMs() const { return gpuMs_; }  // Of the last finished frame; needs PlayOptions::timing.
 
@@ -77,6 +86,8 @@ private:
     } platform_;
 
     void retire();
+    renderer::Options options() const;
+    std::shared_ptr<const render::Frame> frame();
     renderer::Stats record(gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame);
 
     PlayOptions options_;

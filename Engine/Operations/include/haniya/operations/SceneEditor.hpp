@@ -30,6 +30,9 @@ public:
     // For the session the editor works on: files that are not saved yet are read from the editor.
     runtime::HostCallbacks withFiles(runtime::HostCallbacks) const;
 
+    // Brings a session that was opened anew to where the editor is, with what is not saved yet.
+    [[nodiscard]] Status attach(runtime::Session&);
+
     // Every operation changes the session at once and can be undone; after an error nothing changed.
     [[nodiscard]] Status set(runtime::Session&, std::vector<Change>);
     [[nodiscard]] Status erase(runtime::Session&, const std::vector<Target>&);

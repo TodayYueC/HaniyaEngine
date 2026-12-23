@@ -3,6 +3,7 @@
 #include "V2Pipeline.hpp"
 #include "V2Sound.hpp"
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 
 namespace haniya {
@@ -127,13 +128,17 @@ bool V2Play::poll(const std::function<bool(const platform::Event&)>& take) {
     bool open = true;
     for (const auto& event : window_->poll()) {
         if (take && take(event)) continue;
-        const auto seen = applyPlatformEvent(input_, event);
-        if (seen.quit) open = false;
-        if (seen.system) syncSystem(input_, *window_);
+        if (!pass(event)) open = false;
     }
     syncWindowMetrics(input_, *window_);
     if (session_) session_->setInput(input_);
     return open;
+}
+
+bool V2Play::pass(const platform::Event& event) {
+    const auto seen = applyPlatformEvent(input_, event);
+    if (seen.system) syncSystem(input_, *window_);
+    return !seen.quit;
 }
 
 void V2Play::clearInput() {
@@ -168,7 +173,10 @@ world::Status V2Play::advance() {
     return {};
 }
 
-void V2Play::rest() { last_ = Clock::now(); }
+void V2Play::rest() {
+    last_ = Clock::now();
+    alpha_ = 1;
+}
 
 void V2Play::retire() {
     while (!flights_.empty() && device_->done(flights_.front().ticket)) {
@@ -180,14 +188,61 @@ void V2Play::retire() {
     }
 }
 
-renderer::Stats V2Play::record(gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame) {
+renderer::Options V2Play::options() const {
     renderer::Options options;
     options.resources = &session_->resources();
     options.atmosphere = atmosphere_;
     options.pipeline = pipeline_;
     v2pipeline::apply(settings_, options);
     options.time = static_cast<float>((static_cast<double>(session_->simulation().tick().value) - 1 + alpha_) / manifest_.tickHz);
-    return get(stage_->renderer.draw(frame, list, target, options));
+    options.canvas = canvas;
+    return options;
+}
+
+renderer::Stats V2Play::record(gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame) {
+    return get(stage_->renderer.draw(frame, list, target, options()));
+}
+
+std::shared_ptr<const render::Frame> V2Play::frame() {
+    auto frame = get(session_->extract(++frame_, alpha_));
+    if (!aim) return frame;
+    auto changed = std::make_shared<render::Frame>(*frame);
+    aim(*changed);
+    return changed;
+}
+
+std::optional<V2Play::Picked> V2Play::pick(std::uint32_t x, std::uint32_t y) {
+    if (!session_ || x >= swapchain_->width() || y >= swapchain_->height()) return {};
+    std::vector<render::MeshInstance*> shy;
+    check(session_->world().each<render::MeshInstance>([&](world::EntityHandle, render::MeshInstance& m) {
+        if (!m.pickable) shy.push_back(&m);
+    }));
+    for (auto* m : shy) m->pickable = true;
+    auto seen = frame();
+    for (auto* m : shy) m->pickable = false;
+    check(stage_->cache.prepare(*seen));
+    const auto ids = get(device_->createTexture({swapchain_->width(), swapchain_->height(), gpu::Format::R32Uint, gpu::RenderTarget | gpu::CopySource, "picked"}));
+    auto commands = device_->commands();
+    auto how = options();
+    how.atmosphere.reset();
+    how.pipeline = {};
+    (void)get(stage_->renderer.drawIds(*seen, commands, ids, how));
+    const auto ticket = get(device_->submit(std::move(commands)));
+    check(device_->wait(ticket));
+    const auto pixels = get(device_->read(ids));
+    check(device_->destroy(ids));
+    std::uint32_t id = 0;
+    std::memcpy(&id, pixels.data() + 4 * (std::size_t(y) * swapchain_->width() + x), 4);
+    const auto* item = seen->item(id);
+    std::optional<Picked> out;
+    if (item && !seen->views.empty()) {
+        out = Picked{item->entity, {}};
+        const float w = float(swapchain_->width()), h = float(swapchain_->height());
+        for (const auto& hit : seen->pickAll(0, 2 * (float(x) + .5f) / w - 1, 1 - 2 * (float(y) + .5f) / h, w / h))
+            if (hit.entity == item->entity && !out->place) out->place = hit.position;
+    }
+    flights_.push_back({ticket, std::move(seen)});
+    return out;
 }
 
 std::optional<renderer::Stats> V2Play::draw() {
@@ -198,12 +253,7 @@ std::optional<renderer::Stats> V2Play::draw() {
     renderer::Stats stats;
     std::shared_ptr<const render::Frame> frame;
     if (session_) {
-        frame = get(session_->extract(++frame_, alpha_));
-        if (aim) {
-            auto changed = std::make_shared<render::Frame>(*frame);
-            aim(*changed);
-            frame = std::move(changed);
-        }
+        frame = this->frame();
         check(stage_->cache.prepare(*frame));
         stats = record(commands, target, *frame);
     } else {

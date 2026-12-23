@@ -97,7 +97,7 @@ Agents and people normally work in layer 4. The core stays small, and larger sys
 | Typed events, key bindings the player can change, text input, per-frame performance queries, game tests | Working (M2) |
 | Live preview window with reload on save, stylized 3D sample | Working (M2) |
 | Incremental builds, stripping static generators, scene files | Working (M3) |
-| Maps built in code become real maps, direct editing in the preview window | Planned (M3) |
+| Maps built in code become real maps, direct editing in the preview window | Working (M3) |
 | Scripts compiled to machine code, third-party code packages, file and network access | Planned (M3) |
 | Shader precompilation, baked lighting and materials, prebuilt development kit | Planned (M3) |
 | Physics, skeletal animation, navigation and 2D packages, complete small games led by AI | Planned (M4, first half) |

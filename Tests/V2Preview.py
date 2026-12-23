@@ -144,7 +144,7 @@ def main():
             assert near(picture, 640, 360, red) and not near(picture, 860, 360, red), "the camera is not where it was put"
             away.finish()
 
-        # A project of scenes has no scripts to build, and starts again when a scene is saved.
+        # A project of scenes has no scripts to build, and follows a scene that another program saves.
         ids = {k: k * 32 for k in "1234"}
         place = lambda x: {"engine.Transform3D": {"version": 1, "data": {"translation": [x, 0, 0]}}}
         scene = lambda x: json.dumps({"version": 2, "sceneId": ids["1"], "revision": 0, "objects": [
@@ -161,11 +161,11 @@ def main():
         with Preview(exe, stage, root / "stage-pictures", 3, *extra) as run:
             _, before = run.next("started")
             (stage / "Scenes/main.json").write_text(scene(1.5), encoding="utf8")
-            _, after = run.next("started")
+            _, after = run.next("reloaded", scene=True)
             left, right = [[max(picture.rgb(x, 360)) for x in (440, 840)] for picture in (before, after)]
             assert left[0] > left[1] + 40 and right[1] > right[0] + 40, f"the wall did not move: {left} {right}"
             (stage / "Scenes/main.json").write_text(scene(1.5).replace(ids["3"], "5" * 32), encoding="utf8")
-            got, _ = run.next("error")
+            got, _ = run.next("error", source="scene")
             assert "lists no asset" in got["text"] and "Scenes/main.json" in got["text"], got
             run.finish()
     print(f"V2Preview: shader {shader_ms:.0f} ms, scripts {script_ms:.0f} ms after the change was seen")

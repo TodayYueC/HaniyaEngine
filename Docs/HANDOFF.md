@@ -3,9 +3,10 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A`、`M3-B`、`M3-K` 完成，下一项 `M3-L`
+## 当前状态：`M3-A`、`M3-B`、`M3-K`、`M3-L` 完成，下一项 `M3-M`
 
-- **`M3-K`**（`81cf44b` 与随后的提交）：静态地图、人工改动、断开联系、`.glb` 导出与 `haniya edit`，契约见 [Editing.md](Contracts/Editing.md)，实测见 [Progress.md](Progress.md)。未测：导出的 `.glb` 在其他软件中打开；图形类测试与 Linux 留到 `M3-F`。
+- **`M3-L`**：预览窗口按 `F6` 直接编辑，契约见 [Editing.md](Contracts/Editing.md)。
+- **`M3-K`**（`81cf44b`、`9ae3ede`）：静态地图、人工改动、断开联系、`.glb` 导出与 `haniya edit`，契约见 [Editing.md](Contracts/Editing.md)，实测见 [Progress.md](Progress.md)。未测：导出的 `.glb` 在其他软件中打开；图形类测试与 Linux 留到 `M3-F`。
 - **`M3-B`**：静态生成器剥离、发行输出 `haniya build --out`、来源查询 `haniya trace`、统一工程文件与场景加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Runtime.md](Contracts/Runtime.md)。
 - **`M3-A`**：构建图、磁盘缓存与 `haniya build`，契约见 [Cook.md](Contracts/Cook.md)。
 - **窗口与截图颜色一致**（`3cab4aa`）。
@@ -36,6 +37,7 @@
 ## 纠偏警报记录与工作区
 
 - **A1**（`M3-B`）：`Engine/Cook/Strip.cpp` 写到 578 行 → 拆出 `Watcher` 与 `Rewriter`。
+- **A1**（`M3-L`）：`Apps/SceneEditing.cpp` 写到 487 行 → 拆出 `SceneEditingView.cpp`。
 - **A1**（`M3-K`）：`Gltf.cpp` 与 `Placement.cpp` 过长 → 拆出 `GltfMesh`、`Extras`、`PlacedParts`、`PlacedFields`、`PlacedQueries`、`Take`。
 - **A1**：`Device.cpp`、`Session.cpp`、`V2Command.cpp`、`V2Host.cpp`、`SmoothingTests.cpp` 过长 → 按职责拆分后再加功能。
 - **已知风险**：
@@ -62,4 +64,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M3-L`：在 `haniya preview`（`Apps/` 中的预览程序）里接入 `Engine/Operations` 的 `SceneEditor`，用已有的 GPU ID 拾取选中物体，加移动、旋转、缩放的操作柄；外部文件变化用 `changedOutside` 与 `rebase` 处理。
+做 `M3-M`：先读 [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 3 节与 [D-007](Decisions/D-007-JsRuntime.md)，在 `Tests/Trials/` 用两段基准代码、`StylizedBay` 与真实的实体循环比较候选方案，写成新的决策文档；不达标就如实记录，保留现有运行时继续。

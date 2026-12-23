@@ -1,8 +1,11 @@
-// haniya preview: the game in a window that follows changes to its TypeScript and shaders.
+// haniya preview: the game in a window that follows changes to its TypeScript, shaders and scenes, and in which
+// the scene can be changed by hand.
 #include "DebugLines.hpp"
 #include "FlyCamera.hpp"
 #include "Png.hpp"
+#include "PreviewControl.hpp"
 #include "TextureBaker.hpp"
+#include "SceneEditing.hpp"
 #include "ScriptBuild.hpp"
 #include "TextPanel.hpp"
 #include "V2Arguments.hpp"
@@ -32,6 +35,7 @@ struct Settings {
     fs::path record;             // Pictures of the window after every event.
     std::uint64_t events = 0;    // Ends after that many.
     std::optional<FlyCamera> camera;
+    bool control = false;        // Requests come through standard input.
 };
 
 class Preview {
@@ -39,11 +43,15 @@ public:
     explicit Preview(const Settings& settings)
         : settings_(settings), compiler_(v2host::require(gpu::ShaderCompiler::create())),
           play_(settings.play, v2host::require(renderer::Materials::create(*compiler_))), root_(play_.manifest().root),
-          lines_(play_.device(), *compiler_), panels_(play_.device(), *compiler_, settings.play.fonts),
+          lines_(play_.device(), *compiler_), handles_(play_.device(), *compiler_), editing_(play_, settings.play.project), panels_(play_.device(), *compiler_, settings.play.fonts),
           scripts_(root_ / "src", {".ts"}), shaders_(root_ / play_.manifest().shadersDir, {".slang", ".shader.json"}),
           project_(root_, {"project.haniya"}), scenes_(root_ / "Scenes", {".json"}), folder_(fs::temp_directory_path() / ("haniya-preview-" + std::to_string(SDL_GetTicksNS()))),
           build_(v2host::executableDirectory(), root_, folder_ / "engine.d.ts") {
         play_.extend = [this](runtime::HostCallbacks& callbacks) {
+            callbacks = editing_.prepare(std::move(callbacks));
+            callbacks.warn = [said = std::set<std::string>(), warn = std::move(callbacks.warn)](const std::string& text) mutable {
+                if (said.insert(text).second) warn(text);  // Every change of the scene finds the same again.
+            };
             callbacks.compileShader = [this](const script::ShaderCompileRequest& request) {
                 return play_.materials().compile(v2shaders::requestToShaderSource(request));
             };
@@ -57,11 +65,29 @@ public:
         play_.beforeStep = [this] { lines_.begin(play_.session()->simulation().tick().value); };
         play_.aim = [this](render::Frame& frame) {
             frame.cut |= std::exchange(cut_, false);
-            if (camera_.on && !frame.views.empty()) frame.views[0].world = camera_.matrix();
+            if (editing_.on()) editing_.aim(frame);
+            else if (camera_.on && !frame.views.empty()) frame.views[0].world = camera_.matrix();
         };
+        editing_.tell = [this](Json what) {
+            closing_ = false;
+            problems_.erase("window");
+            what["event"] = "edited";
+            what["unsaved"] = editing_.unsaved();
+            event(std::move(what));
+        };
+        editing_.wrong = [this](const std::string& text) {
+            if (text.empty()) problems_.erase("scene");
+            else report("scene", text);
+        };
+        handles_.thickness = 2.5f;
         play_.overlay = [this](gpu::CommandList& list, gpu::TextureHandle target, const render::Frame* frame) -> render::Status {
             if (frame)
                 if (auto error = lines_.draw(list, target, *frame)) return error;
+            if (frame && editing_.on()) {
+                handles_.clear();
+                handles_.add(editing_.lines(), 0, 1);
+                if (auto error = handles_.draw(list, target, *frame)) return error;
+            }
             const float scale = play_.window().displayScale();
             if (auto error = panels_.draw(list, target, TextPanels::Corner::TopLeft, facts(), scale)) return error;
             return panels_.draw(list, target, TextPanels::Corner::BottomLeft, mistakes(), scale);
@@ -82,12 +108,19 @@ public:
         compiler_->setFiles(v2shaders::includes(play_.manifest().shadersDir, v2shaders::projectFiles(play_.manifest())));
         for (const auto& file : v2shaders::projectShaders(play_.manifest())) compile(file);
         rebuild();
+        if (settings_.control) control_.start();
         auto last = Clock::now(), looked = last;
-        while (play_.poll([this](const platform::Event& event) { return take(event); }) && !play_.quit() && !done()) {
+        while (!done()) {
+            bool open = play_.poll([this](const platform::Event& event) { return take(event); });
+            for (const auto& line : control_.take()) open = answer(line) && open;
+            if (play_.quit() || !open) {
+                if (!keepOpen()) break;
+            }
             const auto start = Clock::now();
             const double elapsed = std::chrono::duration<double, std::milli>(start - last).count();
             last = start;
             if (camera_.on) camera_.update(float(elapsed / 1000));
+            if (editing_.on()) editing_.update(float(elapsed / 1000));
             if (since(looked) > 100) {
                 looked = start;
                 look();
@@ -107,7 +140,7 @@ public:
             measure(elapsed, steps, since(start) - steps, stats);
             play_.pace();
         }
-        return {{"events", count_}, {"device", play_.device().adapter().name}};
+        return {{"events", count_}, {"device", play_.device().adapter().name}, {"unsaved", editing_.unsaved()}};
     }
 
     gpu::Instance& instance() { return play_.instance(); }
@@ -135,10 +168,68 @@ private:
     std::vector<TextPanels::Line> mistakes() const {
         std::vector<TextPanels::Line> lines;
         for (const auto& [source, text] : problems_) {
-            lines.push_back({source == "game" ? "The game stopped. It starts again after the next change, or with F5." : source + ": the last version that worked is shown.", {1, .45f, .4f, 1}});
+            if (source != "window" && source != "scene")
+                lines.push_back({source == "game" ? "The game stopped. It starts again after the next change, or with F5." : source + ": the last version that worked is shown.", {1, .45f, .4f, 1}});
             lines.push_back({text.size() > 1500 ? text.substr(0, text.find('\n', 1200)) + "\n..." : text});
         }
         return lines;
+    }
+
+    // Closing with changes that are not saved needs to be done twice.
+    bool keepOpen() {
+        if (play_.quit()) restart();
+        editing_.finishDrag();
+        if (!editing_.unsaved() || std::exchange(closing_, true)) return false;
+        report("window", "Changes to the scene are not saved. Ctrl+S in the editing mode (F6) saves them; closing the window once more drops them.");
+        return true;
+    }
+
+    // False when it asks to close the window.
+    bool answer(const std::string& line) {
+        Json out{{"event", "answer"}};
+        bool open = true;
+        try {
+            const auto request = Json::parse(line);
+            const auto op = request.at("op").get<std::string>();
+            if (op == "input") {
+                for (const auto& e : input_.events(request)) if (!take(e)) (void)play_.pass(e);
+                out["answer"] = editing_.state();
+            } else if (op == "state") {
+                out["answer"] = editing_.state();
+            } else if (op == "close") {
+                open = false;
+            } else {
+                out["answer"] = editing_.run(request);
+            }
+        } catch (const base::Error& error) {
+            out["error"] = shown(error);
+        } catch (const std::exception& error) {
+            out["error"] = error.what();
+        }
+        event(std::move(out));
+        return open;
+    }
+
+    // The project apart from what it says about scenes, which can change while the game goes on.
+    std::string rest() const {
+        std::ifstream in(play_.manifest().manifestPath, std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>(in), {}};
+        auto json = Json::parse(text, nullptr, false);
+        if (!json.is_object()) return text;
+        for (const char* key : {"assets", "scenes", "startScene"}) json.erase(key);
+        return json.dump();
+    }
+
+    void follow() {
+        const auto start = Clock::now();
+        if (auto error = editing_.follow()) {
+            broken_ = true;
+            return report("scene", shown(*error));
+        }
+        broken_ = false;
+        problems_.erase("scene");
+        note(format("Scene reloaded in %.0f ms; F5 starts the game anew", since(start)));
+        event({{"event", "reloaded"}, {"scene", true}, {"ms", since(start)}});
     }
 
     void declare() {
@@ -181,17 +272,18 @@ private:
             if (!play_.session() || halted_) restart();
             else event({{"event", "reloaded"}, {"shaders", good}, {"ms", since(start)}});
         }
-        const bool scenes = !scenes_.changed().empty();  // Seen now, even when the project changed too.
-        if (!project_.changed().empty()) {
+        const bool scenes = !scenes_.changed().empty(), project = !project_.changed().empty();
+        if (project && rest() != rest_) {
             declare();
             restart();
-        } else if (scenes) {
-            restart();
+        } else if (scenes || project) {
+            if (!play_.session() || halted_ || !editing_.ready()) restart();
+            else if (editing_.changedOutside() || broken_) follow();  // Not what was saved here.
         }
     }
 
     void rebuild() {
-        if (play_.manifest().entry.empty()) return restart();  // Scenes alone need no script.
+        if (play_.manifest().entry.empty() || !fs::is_directory(root_ / "src")) return restart();  // Nothing to build.
         build_.start();
         buildStart_ = Clock::now();
     }
@@ -215,10 +307,13 @@ private:
         halted_ = false;
         cut_ = true;
         const auto start = Clock::now();
+        rest_ = rest();
         if (auto error = play_.start()) {
             halted_ = true;
             return report("game", shown(*error));
         }
+        if (auto error = editing_.attach()) report("scene", shown(*error));
+        else problems_.erase("scene");
         // One step, so that there is something to see.
         if (auto error = play_.step()) {
             halted_ = true;
@@ -230,16 +325,40 @@ private:
     bool take(const platform::Event& event) {
         if (const auto* key = std::get_if<platform::KeyEvent>(&event)) {
             const int number = int(key->key) - int(platform::Key::F1) + 1;
-            if (number >= 1 && number <= 5) {
+            if (number >= 1 && number <= 6) {
                 if (key->down && !key->repeat) command(number);
                 return true;
             }
         }
-        return camera_.on && camera_.take(event);
+        if (!editing_.on()) return camera_.on && camera_.take(event);
+        try {
+            return editing_.take(event);
+        } catch (const base::Error& error) {
+            report("scene", shown(error));
+            return true;
+        }
+    }
+
+    void edit() {
+        if (editing_.on()) {
+            editing_.leave();
+            paused_ = pausedBefore_;
+            cut_ = true;
+            return;
+        }
+        if (!play_.session()) return note("There is no game to edit");
+        play_.rest();  // Shows where everything is now, not between two steps.
+        const auto frame = v2host::require(play_.session()->extract(0, 1));
+        auto from = *frame;
+        if (camera_.on && !from.views.empty()) from.views[0].world = camera_.matrix();
+        camera_.on = false;
+        pausedBefore_ = std::exchange(paused_, true);
+        editing_.enter(from);
     }
 
     void command(int number) {
-        if (number == 1) {
+        if (number == 6) edit();
+        if (number == 1 && !editing_.on()) {
             cut_ = true;
             if (camera_.on) {
                 camera_.on = false;
@@ -284,12 +403,12 @@ private:
 
     std::vector<TextPanels::Line> facts() const {
         if (hidden_) return {};
-        auto lines = numbers_;
+        auto lines = editing_.on() ? editing_.facts() : numbers_;
         if (build_.running()) lines.push_back({"Building TypeScript...", {1, .8f, .35f, 1}});
         else if (note_.size() && since(noted_) < 4000) lines.push_back({note_, {.55f, .9f, .6f, 1}});
-        if (paused_) lines.push_back({"Paused", {1, .8f, .35f, 1}});
-        lines.push_back({camera_.on ? format("WASD QE mouse: fly, wheel: %.1f m/s   F1 back to the game", camera_.speed)
-                                    : "F1 free camera   F2 hide this   F3 debug lines   F4 pause   F5 start anew", {.6f, .65f, .7f, 1}});
+        if (paused_ && !editing_.on()) lines.push_back({"Paused", {1, .8f, .35f, 1}});
+        if (!editing_.on()) lines.push_back({camera_.on ? format("WASD QE mouse: fly, wheel: %.1f m/s   F1 back to the game", camera_.speed)
+                                    : "F1 free camera   F2 hide this   F3 debug lines   F4 pause   F5 start anew   F6 edit the scene", {.6f, .65f, .7f, 1}});
         return lines;
     }
 
@@ -297,7 +416,10 @@ private:
     std::unique_ptr<gpu::ShaderCompiler> compiler_;
     V2Play play_;
     fs::path root_;
-    DebugLines lines_;
+    DebugLines lines_, handles_;
+    SceneEditing editing_;
+    ControlLines control_;
+    ControlInput input_;
     TextPanels panels_;
     FileWatch scripts_, shaders_, project_, scenes_;
     fs::path folder_;
@@ -306,16 +428,16 @@ private:
     FlyCamera camera_;
     std::map<std::string, std::string> problems_;
     std::vector<TextPanels::Line> numbers_;
-    std::string note_;
+    std::string note_, rest_;
     struct { std::uint32_t frames = 0; double frame = 0, steps = 0, draw = 0, worst = 0; } sum_;
     std::uint64_t count_ = 0;
-    bool halted_ = false, paused_ = false, hidden_ = false, cut_ = false;
+    bool halted_ = false, paused_ = false, hidden_ = false, cut_ = false, pausedBefore_ = false, closing_ = false, broken_ = false;
 };
 }  // namespace
 
 nlohmann::json previewCommand(int argc, char** argv) {
-    const auto usage = std::string("preview ") + flagHelp + " [--size WxH] [--camera x,y,z,yaw,pitch] [--record <folder>] [--events <n>] [--hidden] <project.haniya|dir>";
-    const auto args = parse(argc, argv, usage, {"--size", "--camera", "--record", "--events"}, {"--hidden"});
+    const auto usage = std::string("preview ") + flagHelp + " [--size WxH] [--camera x,y,z,yaw,pitch] [--record <folder>] [--events <n>] [--hidden] [--control] <project.haniya|dir>";
+    const auto args = parse(argc, argv, usage, {"--size", "--camera", "--record", "--events"}, {"--hidden", "--control"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     Settings settings;
     auto& play = settings.play;
@@ -324,6 +446,7 @@ nlohmann::json previewCommand(int argc, char** argv) {
     play.gpu = args.gpu;
     play.hidden = args.options.contains("--hidden");
     play.validation = args.validation;
+    settings.control = args.options.contains("--control");
     play.loader = args.validation ? envLoader() : "";
     play.timing = true;
     settings.events = number(args, "--events", std::uint64_t{0});

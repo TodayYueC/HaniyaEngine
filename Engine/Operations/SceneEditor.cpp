@@ -4,7 +4,9 @@
 #include <haniya/base/Sha256.hpp>
 #include <algorithm>
 #include <fstream>
+#include <chrono>
 #include <set>
+#include <thread>
 
 namespace haniya::operations {
 namespace fs = std::filesystem;
@@ -42,6 +44,20 @@ void writeNew(const fs::path& file, const void* data, std::size_t size) {
         std::error_code ignored;
         fs::remove(temp, ignored);
         fail(ErrorCode::InvalidValue, file.generic_string(), "cannot be written; another program may hold it open");
+    }
+}
+
+// Another program may be writing just now; that takes moments.
+std::unique_ptr<authoring::DocumentLock> lockOf(const fs::path& root) {
+    for (int tries = 0;; ++tries) {
+        try {
+            auto lock = std::make_unique<authoring::DocumentLock>(root);
+            lock->recover();  // Of a save that was cut off.
+            return lock;
+        } catch (const std::exception& e) {
+            if (tries == 40) fail(ErrorCode::Conflict, root.generic_string(), std::string("cannot be changed now, another program may be writing to it: ") + e.what());
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
     }
 }
 
@@ -87,8 +103,7 @@ Result<std::unique_ptr<SceneEditor>> SceneEditor::open(const fs::path& project) 
     auto& impl = *out->impl_;
     impl.root = fs::canonical(manifest.root);
     impl.assetsDir = manifest.assetsDir;
-    authoring::DocumentLock lock(impl.root);
-    lock.recover();  // Of a save that was cut off.
+    const auto lock = lockOf(impl.root);
     auto loaded = impl.load();
     impl.now = std::make_shared<const State>(std::move(loaded.state));
     impl.saved = impl.now;
@@ -109,6 +124,12 @@ runtime::HostCallbacks SceneEditor::withFiles(runtime::HostCallbacks callbacks) 
         return it == files.end() ? next(path) : Result<Bytes>{*it->second};
     };
     return callbacks;
+}
+
+Status SceneEditor::attach(runtime::Session& session) {
+    return guarded([&] {
+        if (dirty()) impl_->present(session, impl_->now);
+    });
 }
 
 void SceneEditor::Impl::show(runtime::Session& session, std::shared_ptr<const State> next) {
@@ -183,8 +204,7 @@ Status SceneEditor::save() {
     return guarded([&] {
         if (!dirty()) return;
         auto& impl = *impl_;
-        authoring::DocumentLock lock(impl.root);
-        lock.recover();
+        const auto lock = lockOf(impl.root);
         if (changedOutside()) fail(ErrorCode::Conflict, impl.now->scenePath, "the scene or project.haniya was changed by somebody else since it was opened");
         auto next = std::make_shared<State>(*impl.now);
         // Models first: until the scene names them nobody looks at them.
@@ -207,10 +227,10 @@ Status SceneEditor::save() {
         next->scene["revision"] = Json::parse(expected.at(next->scenePath)).at("revision").get<std::uint64_t>() + 1;
         authoring::Documents replacement{{"project.haniya", next->project == impl.saved->project && !impl.fresh ? expected.at("project.haniya") : pretty(next->project)}, {next->scenePath, pretty(next->scene)}};
         try {
-            lock.publish(expected, replacement);
+            lock->publish(expected, replacement);
         } catch (const std::exception& e) {
             std::error_code ec;
-            if (!lock.pending()) {
+            if (!lock->pending()) {
                 for (const auto& file : made) fs::remove(file, ec);
                 if (!impl.disk.contains(next->scenePath)) fs::remove(scene, ec);
             }
@@ -236,7 +256,7 @@ Status SceneEditor::save() {
 Status SceneEditor::reload(runtime::Session& session) {
     return guarded([&] {
         auto& impl = *impl_;
-        auto loaded = impl.load();
+        auto loaded = (lockOf(impl.root), impl.load());
         const auto fresh = std::exchange(impl.fresh, loaded.fresh);
         try {
             impl.show(session, std::make_shared<const State>(std::move(loaded.state)));

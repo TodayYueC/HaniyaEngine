@@ -90,7 +90,7 @@ render::Status DebugLines::draw(gpu::CommandList& list, gpu::TextureHandle targe
     renderer::viewRows(view, width / height, push.rows);
     push.pixel[0] = 2 / width;
     push.pixel[1] = 2 / height;
-    push.width = std::max(1.5f, float(desc.height) / 720);
+    push.width = thickness * std::max(1.f, float(desc.height) / 1080);
     gpu::RenderPass pass;
     pass.colors.push_back({target, std::nullopt});
     list.beginPass(pass);

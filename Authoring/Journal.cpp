@@ -44,11 +44,13 @@ namespace {
 constexpr auto journal=".haniya-author.pending";
 
 fs::path target(const fs::path& root,const std::string& name) {
+    // A scene may have any name below the project, as for the game. Journals can come from anywhere, so not beyond it.
+    const fs::path path(std::u8string(name.begin(),name.end()));
     if (name!="project.haniya" &&
-        !(name.size()==44 && name.starts_with("Scenes/") && name.ends_with(".json") &&
-          name.substr(7,32).find_first_not_of("0123456789abcdef")==std::string::npos))
+        (!name.ends_with(".json") || name.find('\\')!=std::string::npos || path.is_absolute() || path.has_root_path() ||
+         path.lexically_normal()!=path || *path.begin()==".."))
         throw std::invalid_argument("unexpected author path: "+name);
-    const auto file=root/name;
+    const auto file=root/fs::path(path).make_preferred();
     if (fs::canonical(file)!=file || !fs::is_regular_file(file) || fs::hard_link_count(file)!=1)
         throw std::runtime_error("not an independent project file: "+name);
     return file;
@@ -99,7 +101,7 @@ void checkPair(const std::string& name,const std::string& before,const std::stri
     if (a.at(version)!=2 || b.at(version)!=2 || !a.at(key).is_string() ||
         a.at(key)!=b.at(key)) throw std::invalid_argument("document identity changed");
     if (name!="project.haniya") {
-        if (name.substr(7,32)!=a.at(key).get<std::string>() || !a.at("revision").is_number_unsigned() ||
+        if (!a.at("revision").is_number_unsigned() ||
             !b.at("revision").is_number_unsigned() ||
             a.at("revision").get<std::uint64_t>()==UINT64_MAX ||
             b.at("revision")!=a.at("revision").get<std::uint64_t>()+1)

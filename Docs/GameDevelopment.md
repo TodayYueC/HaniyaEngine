@@ -107,7 +107,7 @@ defineSystem({
 | 目的 | 命令 |
 | --- | --- |
 | 类型检查并转译 | `python Tools/BuildTs.py <工程> --build-dir build-vk` |
-| 打开窗口，保存后自动重载 | `haniya preview <工程>` |
+| 打开窗口，保存后自动重载；按 `F6` 用鼠标修改场景 | `haniya preview <工程>` |
 | 不开窗口运行、截图、拾取、录制与回放 | `haniya v2 <工程> <请求.json>` |
 | 运行游戏自带的测试 | `haniya test <工程>` |
 | 查出一帧中最慢的部分 | `haniya profile <工程>` |

@@ -20,6 +20,7 @@ public:
     void begin(std::uint64_t tick);
     void clear() { lines_.clear(); }
     bool visible = true;
+    float thickness = 1.5f;  // In pixels of a picture 1080 high or less.
 
     // In the view of the frame's first camera. Records nothing without lines.
     render::Status draw(gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame);

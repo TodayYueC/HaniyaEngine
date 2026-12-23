@@ -57,6 +57,8 @@ Result<std::vector<PlacedThing>> Placement::placed() {
         for (const auto& p : std::get<std::vector<Part>>(parts)) {
             PlacedMember member{p.member, p.location, p.local, p.moves || p.member.empty(), p.mesh.has_value(), p.light.has_value(), p.lens.has_value(), !p.hidden};
             for (const auto& c : p.components) member.components.push_back(c.name);
+            member.owner = p.owner;
+            member.parent = p.parent;
             thing.members.push_back(std::move(member));
         }
         out.push_back(std::move(thing));

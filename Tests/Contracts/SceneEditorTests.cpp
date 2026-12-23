@@ -234,6 +234,21 @@ void together(const fs::path& root) {
     check(get(twin / sceneFile(twin)) == get(root / sceneFile(root)) && get(twin / "project.haniya") == get(root / "project.haniya"), "the files are the same");
 }
 
+// A scene file can have any name; the first ones that people write by hand do.
+void namedFile(const fs::path& root) {
+    auto json = Json::parse(manifest);
+    const auto id = std::string(32, '5');
+    json["scenes"] = {{{"id", id}, {"path", "Maps/\u6e2f\u53e3.json"}}};
+    put(root / "project.haniya", json.dump());
+    put(root / "dist/main.js", town(4));
+    const auto file = root / "Maps" / fs::path(u8"\u6e2f\u53e3.json");
+    put(file, Json{{"version", 2}, {"sceneId", id}, {"revision", 0}, {"objects", Json::array()}}.dump());
+    Desk d(root);
+    d.run(set("tree", {{"visible", false}}));
+    ok(d.editor->save());
+    check(get(file).find("visible") != std::string::npos && Desk(root).run({{"op", "list"}}).at("changes").size() == 1, "it is saved where it was");
+}
+
 // Objects that no code makes: files, lights and groups, moved and copied as one.
 void byHandAlone(const fs::path& root) {
     put(root / "project.haniya", manifest);
@@ -269,6 +284,7 @@ int main() try {
         detached(root / "detached");
         together(root / "together");
         byHandAlone(root / "alone");
+        namedFile(root / "named");
     } catch (...) {
         std::error_code ec;
         fs::remove_all(root, ec);

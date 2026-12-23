@@ -69,6 +69,8 @@ struct PlacedMember {
     bool moves = true;           // False for what only hangs on its node.
     bool mesh = false, light = false, lens = false, visible = true;
     std::vector<std::string> components;
+    std::string owner;           // The member to change for it: the node, for a mesh that only hangs on it.
+    std::int32_t parent = -1;    // Among the members of its object.
 };
 struct PlacedThing {
     ObjectId id;

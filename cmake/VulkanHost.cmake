@@ -120,7 +120,7 @@ add_executable(player Apps/VulkanPlayer.cpp Apps/V2VulkanPlayer.cpp Apps/V2Play.
 target_link_libraries(player PRIVATE haniya_presentation haniya_baked_materials haniya_text haniya_runtime
   haniya_sdl_audio haniya_platform SDL3::SDL3-static)
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
-  target_sources(haniya PRIVATE Apps/V2Preview.cpp Apps/V2Play.cpp Apps/ScriptBuild.cpp Apps/TextPanel.cpp)
+  target_sources(haniya PRIVATE Apps/V2Preview.cpp Apps/SceneEditing.cpp Apps/SceneEditingView.cpp Apps/Gizmo.cpp Apps/PreviewControl.cpp Apps/V2Play.cpp Apps/ScriptBuild.cpp Apps/TextPanel.cpp)
   target_compile_definitions(haniya PRIVATE HANIYA_PREVIEW)
   target_link_libraries(haniya PRIVATE haniya_presentation haniya_sdl_audio haniya_platform SDL3::SDL3-static)
 endif()
@@ -137,6 +137,9 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2Preview COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Preview.py"
     $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2Preview PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
+  add_test(NAME V2PreviewEdit COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2PreviewEdit.py"
+    $<TARGET_FILE:haniya> ${v2_validation_args})
+  set_tests_properties(V2PreviewEdit PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Develop COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Develop.py"
     $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2Develop PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
