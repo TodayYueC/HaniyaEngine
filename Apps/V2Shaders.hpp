@@ -136,31 +136,48 @@ inline renderer::ShaderSource jsonToShaderSource(const nlohmann::json& op, const
     return src;
 }
 
-inline world::Status loadProjectShaders(const runtime::ProjectManifest& manifest, renderer::Materials& materials) {
-    namespace fs = std::filesystem;
-    const fs::path shDir = manifest.root / manifest.shadersDir;
+// The .slang files whose names the project's materials and passes use.
+inline std::vector<std::filesystem::path> projectShaders(const runtime::ProjectManifest& manifest) {
+    std::vector<std::filesystem::path> files;
     std::error_code ec;
-    if (!fs::is_directory(shDir, ec)) return {};
-    std::vector<fs::path> files;
-    for (const auto& entry : fs::directory_iterator(shDir, ec)) {
-        if (entry.is_regular_file(ec) && entry.path().extension() == ".slang")
-            files.push_back(entry.path());
-    }
+    for (const auto& entry : std::filesystem::directory_iterator(manifest.root / manifest.shadersDir, ec))
+        if (entry.is_regular_file(ec) && entry.path().extension() == ".slang") files.push_back(entry.path());
     std::sort(files.begin(), files.end());
-    for (const auto& file : files) {
-        if (!insideProjectRoot(manifest.root, file))
-            return base::Error{base::ErrorCode::OutsideRoot, file.string(), "shader escapes project root"};
-        renderer::ShaderSource src;
-        src.name = file.stem().string();
-        src.code = readFileText(file);
-        const fs::path sidecar = file.parent_path() / (src.name + ".shader.json");
-        if (fs::is_regular_file(sidecar, ec)) {
-            if (!insideProjectRoot(manifest.root, sidecar))
-                return base::Error{base::ErrorCode::OutsideRoot, sidecar.string(), "shader metadata escapes project root"};
+    return files;
+}
+
+// Beside a .slang file, <name>.shader.json says what it is and what it takes.
+inline world::Status compileProjectShader(const runtime::ProjectManifest& manifest, const std::filesystem::path& file, renderer::Materials& materials) {
+    renderer::ShaderSource src;
+    src.name = file.stem().string();
+    const auto sidecar = file.parent_path() / (src.name + ".shader.json");
+    std::error_code ec;
+    const bool described = std::filesystem::is_regular_file(sidecar, ec);
+    for (const auto& path : described ? std::vector{file, sidecar} : std::vector{file})
+        if (!insideProjectRoot(manifest.root, path)) return base::Error{base::ErrorCode::OutsideRoot, path.string(), "shader escapes project root"};
+    src.code = readFileText(file);
+    if (described) {
+        try {
             applyShaderMeta(nlohmann::json::parse(readFileText(sidecar)), src);
+        } catch (const std::exception& e) {
+            return base::Error{base::ErrorCode::InvalidValue, sidecar.string(), e.what()};
         }
-        if (auto err = materials.compile(src)) return err;
     }
+    auto error = materials.compile(src);
+    if (!error) return {};
+    // "line 3:7: text" of this file reads like every other place: "Shaders/paint.slang:3:7: text".
+    error->path = std::filesystem::relative(file, manifest.root).generic_string();
+    const auto end = error->message.starts_with("line ") ? error->message.find(": ") : std::string::npos;
+    if (end != std::string::npos) {
+        error->path += ":" + error->message.substr(5, end - 5);
+        error->message.erase(0, end + 2);
+    }
+    return error;
+}
+
+inline world::Status loadProjectShaders(const runtime::ProjectManifest& manifest, renderer::Materials& materials) {
+    for (const auto& file : projectShaders(manifest))
+        if (auto err = compileProjectShader(manifest, file, materials)) return err;
     return {};
 }
 

@@ -1,6 +1,7 @@
 """Typecheck and transpile a v2 TypeScript project (src/ -> dist/) using local tsc + esbuild."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -134,6 +135,8 @@ def main() -> int:
             *[str(p) for p in ts_files],
             "--format=esm",
             "--target=es2022",
+            "--sourcemap=external",
+            "--sources-content=false",
             f"--outbase={src_dir}",
             f"--outdir={out_tmp}",
         ]
@@ -143,6 +146,15 @@ def main() -> int:
 
         emitted = sorted(out_tmp.rglob("*.js"))
         rel_map = {p.relative_to(out_tmp).as_posix(): p.read_text(encoding="utf8").replace("\r\n", "\n") for p in emitted}
+
+        # Errors, picking and profiles name the TypeScript through these maps. They hold paths relative to dist/.
+        maps = {}
+        for p in out_tmp.rglob("*.js.map"):
+            rel = p.relative_to(out_tmp)
+            data = json.loads(p.read_text(encoding="utf8"))
+            source = src_dir / rel.with_suffix("").with_suffix(".ts")
+            data["sources"] = [Path(os.path.relpath(source, (modules_dir / rel).parent)).as_posix()]
+            maps[rel.as_posix()] = json.dumps(data, separators=(",", ":"))
 
         if args.check:
             existing = sorted(modules_dir.rglob("*.js")) if modules_dir.is_dir() else []
@@ -159,7 +171,10 @@ def main() -> int:
             for old_js in sorted(modules_dir.rglob("*.js")):
                 if old_js.relative_to(modules_dir).as_posix() not in rel_map:
                     old_js.unlink()
-            for rel, content in rel_map.items():
+            for old_map in sorted(modules_dir.rglob("*.js.map")):
+                if old_map.relative_to(modules_dir).as_posix() not in maps:
+                    old_map.unlink()
+            for rel, content in {**maps, **rel_map}.items():
                 dst = modules_dir / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_text(content, encoding="utf8", newline="\n")

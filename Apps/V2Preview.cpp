@@ -1,0 +1,342 @@
+// haniya preview: the game in a window that follows changes to its TypeScript and shaders.
+#include "DebugLines.hpp"
+#include "FlyCamera.hpp"
+#include "Png.hpp"
+#include "TextureBaker.hpp"
+#include "ScriptBuild.hpp"
+#include "TextPanel.hpp"
+#include "V2Arguments.hpp"
+#include "V2Command.hpp"
+#include "V2Host.hpp"
+#include "V2Play.hpp"
+#include "V2Shaders.hpp"
+#include <SDL3/SDL.h>
+#include <iostream>
+
+namespace haniya {
+namespace {
+using Json = nlohmann::json;
+using Clock = std::chrono::steady_clock;
+namespace fs = std::filesystem;
+
+double since(Clock::time_point start) { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); }
+std::string shown(const base::Error& error) { return error.path.empty() ? error.message : error.path + ": " + error.message; }
+std::string format(const char* pattern, auto... values) {
+    char text[256];
+    std::snprintf(text, sizeof text, pattern, values...);
+    return text;
+}
+
+struct Settings {
+    PlayOptions play;
+    fs::path record;             // Pictures of the window after every event.
+    std::uint64_t events = 0;    // Ends after that many.
+    std::optional<FlyCamera> camera;
+};
+
+class Preview {
+public:
+    explicit Preview(const Settings& settings)
+        : settings_(settings), compiler_(v2host::require(gpu::ShaderCompiler::create())),
+          play_(settings.play, v2host::require(renderer::Materials::create(*compiler_))), root_(play_.manifest().root),
+          lines_(play_.device(), *compiler_), panels_(play_.device(), *compiler_, settings.play.fonts),
+          scripts_(root_ / "src", {".ts"}), shaders_(root_ / play_.manifest().shadersDir, {".slang", ".shader.json"}),
+          project_(root_, {"project.haniya"}), folder_(fs::temp_directory_path() / ("haniya-preview-" + std::to_string(SDL_GetTicksNS()))),
+          build_(v2host::executableDirectory(), root_, folder_ / "engine.d.ts") {
+        play_.extend = [this](runtime::HostCallbacks& callbacks) {
+            callbacks.compileShader = [this](const script::ShaderCompileRequest& request) {
+                return play_.materials().compile(v2shaders::requestToShaderSource(request));
+            };
+            callbacks.renderTexture = [this](const script::TextureJob& job, render::Resources& resources) {
+                return bakeTexture(play_.device(), play_.materials(), resources, job.data, v2pipeline::toRendererPass(job.pass));
+            };
+            callbacks.debugLines = [this](std::span<const script::DebugLine> lines) {
+                lines_.add(lines, play_.session()->simulation().tick().value, play_.manifest().tickHz);
+            };
+        };
+        play_.beforeStep = [this] { lines_.begin(play_.session()->simulation().tick().value); };
+        play_.aim = [this](render::Frame& frame) {
+            frame.cut |= std::exchange(cut_, false);
+            if (camera_.on && !frame.views.empty()) frame.views[0].world = camera_.matrix();
+        };
+        play_.overlay = [this](gpu::CommandList& list, gpu::TextureHandle target, const render::Frame* frame) -> render::Status {
+            if (frame)
+                if (auto error = lines_.draw(list, target, *frame)) return error;
+            const float scale = play_.window().displayScale();
+            if (auto error = panels_.draw(list, target, TextPanels::Corner::TopLeft, facts(), scale)) return error;
+            return panels_.draw(list, target, TextPanels::Corner::BottomLeft, mistakes(), scale);
+        };
+        if (settings.camera) {
+            camera_ = *settings.camera;
+            play_.holdMouse = true;
+        }
+    }
+    ~Preview() {
+        play_.stop();
+        std::error_code ec;
+        fs::remove_all(folder_, ec);
+    }
+
+    Json run() {
+        declare();
+        for (const auto& file : v2shaders::projectShaders(play_.manifest())) compile(file);
+        build_.start();
+        buildStart_ = Clock::now();
+        auto last = Clock::now(), looked = last;
+        while (play_.poll([this](const platform::Event& event) { return take(event); }) && !play_.quit() && !done()) {
+            const auto start = Clock::now();
+            const double elapsed = std::chrono::duration<double, std::milli>(start - last).count();
+            last = start;
+            if (camera_.on) camera_.update(float(elapsed / 1000));
+            if (since(looked) > 100) {
+                looked = start;
+                look();
+            }
+            if (auto built = build_.poll()) finished(*built);
+            if (play_.session() && !halted_ && !paused_) {
+                if (auto error = play_.advance()) {
+                    halted_ = true;
+                    report("game", shown(*error));
+                }
+            } else {
+                play_.rest();
+            }
+            const double steps = since(start);
+            const auto stats = play_.draw();
+            if (!stats) SDL_Delay(16);
+            measure(elapsed, steps, since(start) - steps, stats);
+            play_.pace();
+        }
+        return {{"events", count_}, {"device", play_.device().adapter().name}};
+    }
+
+    gpu::Instance& instance() { return play_.instance(); }
+    void close() { play_.stop(); }
+
+private:
+    bool done() const { return settings_.events && count_ >= settings_.events; }
+
+    // Another program follows the preview through these lines.
+    void event(Json what) {
+        ++count_;
+        if (!settings_.record.empty()) {
+            (void)play_.draw();
+            const auto name = settings_.record / (std::to_string(count_) + "-" + what.at("event").get<std::string>() + ".png");
+            writePng(play_.picture(), name, int(play_.window().pixelWidth()), int(play_.window().pixelHeight()));
+            what["picture"] = name.string();
+        }
+        std::cout << what.dump() << std::endl;
+    }
+    void report(const std::string& source, const std::string& text) {
+        if (problems_[source] == text) return;
+        problems_[source] = text;
+        event({{"event", "error"}, {"source", source}, {"text", text}});
+    }
+    std::vector<TextPanels::Line> mistakes() const {
+        std::vector<TextPanels::Line> lines;
+        for (const auto& [source, text] : problems_) {
+            lines.push_back({source == "game" ? "The game stopped. It starts again after the next change, or with F5." : source + ": the last version that worked is shown.", {1, .45f, .4f, 1}});
+            lines.push_back({text.size() > 1500 ? text.substr(0, text.find('\n', 1200)) + "\n..." : text});
+        }
+        return lines;
+    }
+
+    void declare() {
+        fs::create_directories(folder_);
+        auto text = runtime::Session::dumpDts(root_);
+        if (auto* error = std::get_if<base::Error>(&text)) return report("project", shown(*error));
+        problems_.erase("project");
+        std::ofstream(folder_ / "engine.d.ts", std::ios::binary) << std::get<std::string>(text);
+    }
+
+    bool compile(const fs::path& file) {
+        const auto name = "Shaders/" + file.filename().string();
+        if (auto error = v2shaders::compileProjectShader(play_.manifest(), file, play_.materials())) {
+            report(name, shown(*error));
+            return false;
+        }
+        problems_.erase(name);
+        return true;
+    }
+
+    void look() {
+        if (!scripts_.changed().empty()) {
+            build_.start();
+            buildStart_ = Clock::now();
+        }
+        std::set<fs::path> shaders;
+        const auto start = Clock::now();
+        for (auto file : shaders_.changed()) {
+            if (file.extension() == ".json") file.replace_extension().replace_extension(".slang");
+            std::error_code ec;
+            if (fs::is_regular_file(file, ec)) shaders.insert(file);
+            else problems_.erase("Shaders/" + file.filename().string());
+        }
+        Json good = Json::array();
+        for (const auto& file : shaders)
+            if (compile(file)) good.push_back(file.filename().string());
+        if (!good.empty()) {
+            note(format("Shader reloaded in %.0f ms", since(start)));
+            if (!play_.session() || halted_) restart();
+            else event({{"event", "reloaded"}, {"shaders", good}, {"ms", since(start)}});
+        }
+        if (!project_.changed().empty()) {
+            declare();
+            restart();
+        }
+    }
+
+    void finished(const ScriptBuild::Result& built) {
+        if (!built.good) {
+            report("scripts", built.text);
+            if (!play_.session() && !halted_) restart();  // What the last good build left.
+            return;
+        }
+        problems_.erase("scripts");
+        if (!play_.session() || halted_) return restart();
+        if (auto error = play_.session()->reload()) return report("scripts", shown(*error));
+        note(format("Scripts reloaded in %.0f ms; F5 starts the game anew", since(buildStart_)));
+        event({{"event", "reloaded"}, {"scripts", true}, {"ms", since(buildStart_)}});
+    }
+
+    void restart() {
+        problems_.erase("game");
+        lines_.clear();
+        halted_ = false;
+        cut_ = true;
+        const auto start = Clock::now();
+        if (auto error = play_.start()) {
+            halted_ = true;
+            return report("game", shown(*error));
+        }
+        // One step, so that there is something to see.
+        if (auto error = play_.step()) {
+            halted_ = true;
+            return report("game", shown(*error));
+        }
+        event({{"event", "started"}, {"ms", since(start)}});
+    }
+
+    bool take(const platform::Event& event) {
+        if (const auto* key = std::get_if<platform::KeyEvent>(&event)) {
+            const int number = int(key->key) - int(platform::Key::F1) + 1;
+            if (number >= 1 && number <= 5) {
+                if (key->down && !key->repeat) command(number);
+                return true;
+            }
+        }
+        return camera_.on && camera_.take(event);
+    }
+
+    void command(int number) {
+        if (number == 1) {
+            cut_ = true;
+            if (camera_.on) {
+                camera_.on = false;
+                play_.releaseMouse();
+            } else if (play_.session()) {
+                const auto frame = v2host::require(play_.session()->extract(0, 1));
+                if (frame->views.empty()) return note("There is no camera to start from");
+                camera_.start(frame->views[0].world);
+                play_.holdMouse = true;
+                play_.clearInput();
+                if (auto error = play_.window().setMouseLocked(true)) note(shown(*error));
+            }
+        }
+        if (number == 2) hidden_ = !hidden_;
+        if (number == 3) lines_.visible = !lines_.visible;
+        if (number == 4) paused_ = !paused_;
+        if (number == 5) restart();
+    }
+
+    void note(std::string text) {
+        note_ = std::move(text);
+        noted_ = Clock::now();
+    }
+
+    // Numbers that can be read: means over a quarter of a second, and the slowest frame of it.
+    void measure(double frame, double steps, double draw, const std::optional<renderer::Stats>& stats) {
+        sum_.frames++;
+        sum_.frame += frame;
+        sum_.steps += steps;
+        sum_.draw += draw;
+        sum_.worst = std::max(sum_.worst, frame);
+        if (sum_.frame < 250) return;
+        const auto s = std::exchange(sum_, {});
+        const double n = s.frames;
+        numbers_.clear();
+        numbers_.push_back({format("%.0f fps   %.1f ms, worst %.1f ms", 1000 * n / s.frame, s.frame / n, s.worst)});
+        numbers_.push_back({format("game %.2f ms   drawing %.2f ms   GPU %.2f ms", s.steps / n, s.draw / n, play_.gpuMs())});
+        if (stats && play_.session())
+            numbers_.push_back({format("%u x %u   %u draws   step %llu", play_.window().pixelWidth(), play_.window().pixelHeight(), unsigned(stats->drawCalls),
+                                       static_cast<unsigned long long>(play_.session()->simulation().tick().value))});
+    }
+
+    std::vector<TextPanels::Line> facts() const {
+        if (hidden_) return {};
+        auto lines = numbers_;
+        if (build_.running()) lines.push_back({"Building TypeScript...", {1, .8f, .35f, 1}});
+        else if (note_.size() && since(noted_) < 4000) lines.push_back({note_, {.55f, .9f, .6f, 1}});
+        if (paused_) lines.push_back({"Paused", {1, .8f, .35f, 1}});
+        lines.push_back({camera_.on ? format("WASD QE mouse: fly, wheel: %.1f m/s   F1 back to the game", camera_.speed)
+                                    : "F1 free camera   F2 hide this   F3 debug lines   F4 pause   F5 start anew", {.6f, .65f, .7f, 1}});
+        return lines;
+    }
+
+    Settings settings_;
+    std::unique_ptr<gpu::ShaderCompiler> compiler_;
+    V2Play play_;
+    fs::path root_;
+    DebugLines lines_;
+    TextPanels panels_;
+    FileWatch scripts_, shaders_, project_;
+    fs::path folder_;
+    ScriptBuild build_;
+    Clock::time_point buildStart_, noted_;
+    FlyCamera camera_;
+    std::map<std::string, std::string> problems_;
+    std::vector<TextPanels::Line> numbers_;
+    std::string note_;
+    struct { std::uint32_t frames = 0; double frame = 0, steps = 0, draw = 0, worst = 0; } sum_;
+    std::uint64_t count_ = 0;
+    bool halted_ = false, paused_ = false, hidden_ = false, cut_ = false;
+};
+}  // namespace
+
+nlohmann::json previewCommand(int argc, char** argv) {
+    const auto usage = std::string("preview ") + flagHelp + " [--size WxH] [--camera x,y,z,yaw,pitch] [--record <folder>] [--events <n>] [--hidden] <project.haniya|dir>";
+    const auto args = parse(argc, argv, usage, {"--size", "--camera", "--record", "--events"}, {"--hidden"});
+    if (args.positional.size() != 1) throw std::invalid_argument(usage);
+    Settings settings;
+    auto& play = settings.play;
+    play.project = args.positional[0];
+    play.fonts = v2host::executableDirectory() / "fonts";
+    play.gpu = args.gpu;
+    play.hidden = args.options.contains("--hidden");
+    play.validation = args.validation;
+    play.loader = args.validation ? envLoader() : "";
+    play.timing = true;
+    settings.events = number(args, "--events", std::uint64_t{0});
+    if (const auto it = args.options.find("--size"); it != args.options.end()) std::tie(play.width, play.height) = sizeOf(it->second);
+    if (const auto it = args.options.find("--record"); it != args.options.end()) {
+        settings.record = it->second;
+        fs::create_directories(settings.record);
+    }
+    if (const auto it = args.options.find("--camera"); it != args.options.end()) {
+        auto& camera = settings.camera.emplace();
+        std::istringstream text(it->second);
+        char comma[4]{};
+        text >> camera.position.x >> comma[0] >> camera.position.y >> comma[1] >> camera.position.z >> comma[2] >> camera.yaw >> comma[3] >> camera.pitch;
+        if (!text || std::string_view(comma, 4) != ",,,," || !(text >> std::ws).eof())
+            throw std::invalid_argument("--camera expects x,y,z,yaw,pitch with the angles in radians");
+        camera.begin();
+    }
+    Preview preview(settings);
+    if (args.requireValidation && !preview.instance().validating())
+        throw std::runtime_error("vulkan validation layer required (--require-validation) but unavailable");
+    auto result = preview.run();
+    preview.close();
+    if (args.validation) expectNoMessages(preview.instance());
+    return result;
+}
+}  // namespace haniya

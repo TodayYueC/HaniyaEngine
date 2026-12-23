@@ -15,3 +15,6 @@ __pycache__/
 build/
 build-*/
 node_modules/
+
+# Lead from dist/*.js to the TypeScript; made again by Tools/BuildTs.py
+Samples/Games/*/dist/**/*.js.map

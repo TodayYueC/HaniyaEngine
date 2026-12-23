@@ -1,0 +1,239 @@
+#include "V2Play.hpp"
+#include "V2Input.hpp"
+#include "V2Pipeline.hpp"
+#include "V2Sound.hpp"
+#include <algorithm>
+#include <stdexcept>
+
+namespace haniya {
+namespace {
+using Clock = std::chrono::steady_clock;
+
+void check(const std::optional<base::Error>& error) {
+    if (error) throw std::runtime_error(error->path + ": " + error->message);
+}
+template<class T> T get(base::Result<T> result) {
+    if (auto* error = std::get_if<base::Error>(&result)) check(*error);
+    return std::get<T>(std::move(result));
+}
+}  // namespace
+
+V2Play::Platform::Platform(const std::string& loader) {
+    check(platform::initialize(true));
+    if (!loader.empty()) check(platform::loadVulkan(loader));
+}
+V2Play::Platform::~Platform() { platform::shutdown(); }
+
+V2Play::V2Play(const PlayOptions& options, std::unique_ptr<renderer::Materials> materials)
+    : platform_(options.loader), options_(options), manifest_(get(runtime::loadProject(options.project))), materials_(std::move(materials)) {
+    const auto& w = manifest_.window;
+    window_ = get(platform::Window::create({w.title, options.width ? options.width : w.width, options.height ? options.height : w.height, w.resizable,
+                                            options.hidden, platform::WindowSurface::Vulkan, w.fullscreen && !options.hidden}));
+    gpu::InstanceOptions instance;
+    instance.presentation = true;
+    instance.validation = options.validation;
+    instance.loader = options.loader;
+    instance_ = get(gpu::Instance::create(instance));
+    gpu::DeviceOptions device;
+    device.adapter = v2pipeline::adapterNamed(*instance_, options.gpu);
+    device.timing = options.timing;
+    device_ = get(instance_->createDevice(device));
+    swapchain_ = get(device_->createSwapchain(*window_, w.vsync));
+    text_ = std::make_unique<V2TextBridge>(options.fonts / "NotoSans-Regular.ttf", options.fonts / "NotoSansSC-Regular.otf");
+    input_.system.sampleCounts = v2pipeline::sampleCounts(device_->adapter());
+    syncSystem(input_, *window_);
+    syncWindowMetrics(input_, *window_);
+}
+
+V2Play::~V2Play() { stop(); }
+
+void V2Play::stop() {
+    (void)device_->waitIdle();
+    if (session_) retire();
+    flights_.clear();
+    stage_.reset();
+    session_.reset();
+    audio_.reset();
+}
+
+world::Status V2Play::start() {
+    stop();
+    auto loaded = runtime::loadProject(options_.project);
+    if (auto* error = std::get_if<base::Error>(&loaded)) return *error;
+    manifest_ = std::get<runtime::ProjectManifest>(std::move(loaded));
+    atmosphere_.reset();
+    pipeline_ = {};
+    settings_ = {};
+    asked_ = {};
+    alpha_ = 1;
+    pacer_.limit(manifest_.window.maxFps);
+    audio_ = V2SdlAudio::create(manifest_.limits.voices);
+
+    auto callbacks = text_->callbacks(manifest_);
+    callbacks.device = v2pipeline::deviceLimits(device_->adapter());
+    callbacks.addSound = [this](const std::string& name, const auto& sound) { audio_->mixer().add(name, clipOf(sound)); };
+    callbacks.onAudioCue = [this](const systems::AudioCue& cue) { audio_->mixer().play(cue); };
+    callbacks.onSoundControl = [this](const systems::SoundControl& control) { audio_->mixer().control(control); };
+    callbacks.setWindow = [this](script::WindowRequest request) {
+        if (request.mouseLocked) mouse_.mouseLocked = request.mouseLocked;
+        if (request.cursor) mouse_.cursor = request.cursor;
+        if (holdMouse) {
+            request.mouseLocked.reset();
+            request.cursor.reset();
+        }
+        return applyWindowRequest(request, *window_, *swapchain_, pacer_, asked_);
+    };
+    callbacks.rumble = [](const script::RumbleRequest& r) -> world::Status {
+        // A controller can leave between the script's look at it and this call; that is not an error.
+        (void)platform::rumble(r.gamepad, {r.low, r.high, r.leftTrigger, r.rightTrigger, r.seconds});
+        return {};
+    };
+    auto folder = options_.data.empty() ? V2Data::forProject(manifest_.id.text()) : base::Result<V2Data>(V2Data(options_.data));
+    if (auto* error = std::get_if<base::Error>(&folder)) return *error;
+    const auto data = std::get<V2Data>(std::move(folder));
+    callbacks.savedBindings = data.controls();
+    callbacks.saveBindings = [data](const std::string& json) { return data.saveControls(json); };
+    callbacks.warn = [](const std::string& message) { std::fprintf(stderr, "%s\n", message.c_str()); };
+    callbacks.interpolation = true;
+    callbacks.setRenderSettings = [this](const script::RenderSettings& s) -> world::Status {
+        settings_ = s;
+        return {};
+    };
+    callbacks.setAtmosphere = [this](const std::optional<script::AtmosphereDesc>& desc) -> world::Status {
+        atmosphere_ = desc ? std::optional<renderer::Atmosphere>(v2pipeline::toRendererAtmosphere(*desc)) : std::nullopt;
+        return {};
+    };
+    callbacks.setRenderPipeline = [this](const script::RenderPipelineDesc& desc) -> world::Status {
+        pipeline_ = v2pipeline::toRendererPipeline(desc);
+        return {};
+    };
+    if (extend) extend(callbacks);
+
+    auto opened = runtime::Session::open(manifest_.manifestPath, 1, std::move(callbacks));
+    if (auto* error = std::get_if<base::Error>(&opened)) {
+        audio_.reset();
+        return *error;
+    }
+    session_ = std::get<std::unique_ptr<runtime::Session>>(std::move(opened));
+    session_->setInput(input_);
+    stage_ = std::make_unique<Stage>(*device_, *materials_);
+    clock_ = get(world::FixedClock::make(manifest_.tickHz, std::max(8u, manifest_.tickHz / 8)));
+    last_ = Clock::now();
+    return {};
+}
+
+bool V2Play::poll(const std::function<bool(const platform::Event&)>& take) {
+    bool open = true;
+    for (const auto& event : window_->poll()) {
+        if (take && take(event)) continue;
+        const auto seen = applyPlatformEvent(input_, event);
+        if (seen.quit) open = false;
+        if (seen.system) syncSystem(input_, *window_);
+    }
+    syncWindowMetrics(input_, *window_);
+    if (session_) session_->setInput(input_);
+    return open;
+}
+
+void V2Play::clearInput() {
+    const bool focused = input_.focused;
+    input_.clearOnFocusLost();
+    input_.focused = focused;
+}
+
+void V2Play::releaseMouse() {
+    holdMouse = false;
+    if (!mouse_.mouseLocked) mouse_.mouseLocked = false;
+    check(applyWindowRequest(mouse_, *window_, *swapchain_, pacer_, asked_));
+}
+
+world::Status V2Play::step() {
+    if (beforeStep) beforeStep();
+    session_->setInput(input_);
+    auto done = session_->step();
+    if (auto* error = std::get_if<base::Error>(&done)) return *error;
+    input_.beginStep();
+    if (std::exchange(asked_.clipboard, false)) input_.clipboard = platform::clipboard();
+    return {};
+}
+
+world::Status V2Play::advance() {
+    const auto now = Clock::now();
+    const auto due = get(clock_->advance(std::chrono::duration_cast<std::chrono::nanoseconds>(now - last_)));
+    last_ = now;
+    for (std::uint32_t i = 0; i < due.steps && !asked_.quit; ++i)
+        if (auto error = step()) return error;
+    alpha_ = settings_.interpolate && session_->simulation().tick().value ? due.alpha : 1;
+    return {};
+}
+
+void V2Play::rest() { last_ = Clock::now(); }
+
+void V2Play::retire() {
+    while (!flights_.empty() && device_->done(flights_.front().ticket)) {
+        const auto& flight = flights_.front();
+        if (options_.timing)
+            if (auto ms = device_->gpuTime(flight.ticket); auto* value = std::get_if<double>(&ms)) gpuMs_ = *value;
+        if (flight.frame) stage_->cache.complete(flight.frame->key.frame, session_->resources());
+        flights_.pop_front();
+    }
+}
+
+renderer::Stats V2Play::record(gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame) {
+    renderer::Options options;
+    options.resources = &session_->resources();
+    options.atmosphere = atmosphere_;
+    options.pipeline = pipeline_;
+    v2pipeline::apply(settings_, options);
+    options.time = static_cast<float>((static_cast<double>(session_->simulation().tick().value) - 1 + alpha_) / manifest_.tickHz);
+    return get(stage_->renderer.draw(frame, list, target, options));
+}
+
+std::optional<renderer::Stats> V2Play::draw() {
+    auto target = get(swapchain_->acquire());
+    retire();
+    if (!target) return {};
+    auto commands = device_->commands();
+    renderer::Stats stats;
+    std::shared_ptr<const render::Frame> frame;
+    if (session_) {
+        frame = get(session_->extract(++frame_, alpha_));
+        if (aim) {
+            auto changed = std::make_shared<render::Frame>(*frame);
+            aim(*changed);
+            frame = std::move(changed);
+        }
+        check(stage_->cache.prepare(*frame));
+        stats = record(commands, target, *frame);
+    } else {
+        gpu::RenderPass pass;
+        pass.colors.push_back({target, std::array<float, 4>{.08f, .09f, .11f, 1}});
+        commands.beginPass(pass);
+        commands.endPass();
+    }
+    if (overlay) check(overlay(commands, target, frame.get()));
+    gpu::Ticket ticket;
+    check(swapchain_->present(std::move(commands), &ticket));
+    flights_.push_back({ticket, std::move(frame)});
+    return stats;
+}
+
+std::vector<std::uint8_t> V2Play::picture() {
+    const auto color = get(device_->createTexture({swapchain_->width(), swapchain_->height(), gpu::Format::RGBA8Unorm, gpu::RenderTarget | gpu::CopySource, "picture"}));
+    auto commands = device_->commands();
+    std::shared_ptr<const render::Frame> frame = flights_.empty() ? nullptr : flights_.back().frame;
+    if (frame) {
+        (void)record(commands, color, *frame);
+    } else {
+        gpu::RenderPass pass;
+        pass.colors.push_back({color, std::array<float, 4>{.08f, .09f, .11f, 1}});
+        commands.beginPass(pass);
+        commands.endPass();
+    }
+    if (overlay) check(overlay(commands, color, frame.get()));
+    check(device_->wait(get(device_->submit(std::move(commands)))));
+    auto pixels = get(device_->read(color));
+    check(device_->destroy(color));
+    return pixels;
+}
+}  // namespace haniya
