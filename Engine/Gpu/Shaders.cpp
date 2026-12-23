@@ -256,6 +256,10 @@ base::Result<std::unique_ptr<ShaderCompiler>> ShaderCompiler::create() {
     auto impl = std::make_unique<Impl>();
     if (SLANG_FAILED(slang::createGlobalSession(impl->global.writeRef())) || !impl->global)
         return Error{ErrorCode::GpuUnavailable, "shader.compiler", "the Slang compiler library could not be started"};
+    // Slang loads slang-glslang with the first shader. That library must be loaded and unloaded by the same thread: when
+    // it was loaded by a worker, the program crashes as it exits. Asking for it loads it here.
+    if (SLANG_FAILED(impl->global->checkPassThroughSupport(SLANG_PASS_THROUGH_SPIRV_OPT)))
+        return Error{ErrorCode::GpuUnavailable, "shader.compiler", "the slang-glslang library that belongs to Slang could not be loaded"};
     return std::unique_ptr<ShaderCompiler>(new ShaderCompiler(std::move(impl)));
 }
 
