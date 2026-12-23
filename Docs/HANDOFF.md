@@ -3,9 +3,10 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M2` 全部完成，停在 `M3` 之前，等待第 12 轮审查
+## 当前状态：第 12 轮审查的 5 条意见已处理，停在 `M3` 之前，等待第 13 轮审查
 
-- **门禁报告**：[M2Report.md](Contracts/M2Report.md)，含退出门槛、Three.js 对照表、双显卡数据、未测与未达到的项目。
+- **`M2` 的结论**：[Roadmap](Roadmap.md) 的退出样例达到；与 Three.js 相比「无核心自由度缺口」部分达到；另有未达到与未测项。全部写在 [M2Report.md](Contracts/M2Report.md)。
+- **第 12 轮修复**：改键存盘失败不再退出游戏（`c50eb88`）；大量物体同时瞬移的耗时改为线性（`3380e5b`）；`setTextInput` 的说明改正（`7d60737`）；README 与报告结论同步，真实窗口补测完成。
 - **`M2-H`**（`f66b18f`）、**`M2-I`**（`044c16e`）、第 11 轮审查意见（`697959a`、`9dc6e55`）均已完成。
 - **`M2-F`**：`haniya preview`（`37b9338`）；`Samples/Games/StylizedBay` 与 AI 闭环测试 `Tests/StylizedBay.py`（`8dd8a91`）；样例推动的引擎修复（`e75cd68`、`dc4b7c3`）。
 
@@ -13,12 +14,12 @@
 
 - `build-c4` 与 `build-vk` 全部测试通过，数量见 [Progress.md](Progress.md)；`build-vk` 串行运行，校验层与同步校验 0 错误 0 警告。
 - 抗锯齿与阴影各档、`StylizedBay` 在 RTX 4070 SUPER 和 UHD 770 上的耗时见 [Renderer.md](Contracts/Renderer.md) 与 [M2Report.md](Contracts/M2Report.md)。
-- 真实窗口中改键后重开仍生效；预览窗口的热重载在两张显卡上通过。
+- 真实窗口：微软拼音输入中文、鼠标锁定、改键后重开、预览窗口热重载，逐项结果见 `M2Report.md` 第 8 节。
 - 推送后的 GitHub CI 结果以仓库 Actions 页面中最新提交的记录为准。
 
 ## 未测与未达到
 
-- **未测**：真实窗口中的中文输入法与鼠标锁定（测试时桌面锁屏，窗口得不到焦点）；高刷新率显示器；实体手柄与触摸屏；原生 Ubuntu 硬件 GPU；超过 2^31 个顶点的 OBJ；接近 2 GiB 的 Ogg。
+- **未测**：高刷新率显示器；实体手柄与触摸屏；原生 Ubuntu 硬件 GPU；超过 2^31 个顶点的 OBJ；接近 2 GiB 的 Ogg。
 - **未达到**：UHD 770 在 1080p 默认画质下约 19 帧；与 Three.js 相比的核心缺口见 `M2Report.md` 第 3 节，由 `M3-H` 与 `M4-C` 补齐。
 - RTX 4070 SUPER 的垂直同步节奏：该机上 FIFO 呈现不限帧，原因未查明；需要稳定帧率时用 `maxFps`。
 
@@ -29,9 +30,10 @@
   - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；`PassGraph::execute` 已加全局内存屏障规避，成因未确认。
   - 素材在 CPU 上保留两份（内容图与资源库），登记在 `M3-E`。
   - 打包后的 `player` 不能编译自定义着色器（`StylizedBay` 因此只能用 `haniya preview` 运行），也不能用 `renderTexture` 与扩展 GPU 算子，属于 `M3-D`。
+  - 没有天空与氛围的画面，背景色在窗口中比无窗口截图亮：交换链为 sRGB 格式，而清屏色没有换算（13,18,25 显示为 64,75,88）。第 12 轮补测时发现，按审查约束只登记，未修；建议在 `M3-H` 之前修复。
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
 - **常用构建目录**：`build-c4`、`build-vk`，保持 31 个，不要新增；Windows 上不要同时跑两个 MSBuild `--parallel`；测试运行期间不要改 CMake 文件。
 
 ## 下一位 Agent 的第一条具体动作
 
-等待第 12 轮审查。通过后按 [ImplementationPlan.md](ImplementationPlan.md) 第 4 节从 `M3-A` 开始；有审查意见则先处理意见。解锁桌面后可用 `player` 补测中文输入法与鼠标锁定。
+等待第 13 轮审查。通过后按 [ImplementationPlan.md](ImplementationPlan.md) 第 4 节从 `M3-A` 开始；有审查意见则先处理意见。
