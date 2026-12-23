@@ -38,7 +38,7 @@ void prepare(V2Host& host, const Json& request) {
 }
 
 Json operations(int argc, char** argv) {
-    const auto usage = std::string("v2 ") + flagHelp + " <project.haniya|dir> <request.json>";
+    const auto usage = usageOf("v2");
     const auto args = parse(argc, argv, usage);
     if (args.positional.size() != 2) throw std::invalid_argument(usage);
     const auto request = Json::parse(v2host::readText(args.positional[1]));
@@ -63,7 +63,7 @@ Json asJson(std::pair<std::uint32_t, std::uint32_t> size) { return {size.first, 
 
 // The request's operations, if any, bring the game to the place of interest first.
 Json profile(int argc, char** argv) {
-    const auto usage = std::string("profile ") + flagHelp + " [--size 1280x720] [--warmup 60] [--steps 120] [--request request.json] <project.haniya|dir>";
+    const auto usage = usageOf("profile");
     const auto args = parse(argc, argv, usage, {"--size", "--warmup", "--steps", "--request"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     Json request = {{"viewport", {1280, 720}}, {"ops", Json::array()}};
@@ -78,7 +78,7 @@ Json profile(int argc, char** argv) {
 }
 
 Json test(int argc, char** argv) {
-    const auto usage = std::string("test ") + flagHelp + " [--size 640x360] [--max-steps 36000] <project.haniya|dir> [part of a test's name]";
+    const auto usage = usageOf("test");
     const auto args = parse(argc, argv, usage, {"--size", "--max-steps"});
     if (args.positional.empty() || args.positional.size() > 2) throw std::invalid_argument(usage);
     return withHost(args, false, [&](V2Host& host) {
@@ -90,14 +90,21 @@ Json test(int argc, char** argv) {
 }  // namespace
 
 bool isV2Command(int argc, char** argv) {
-    const std::string_view command = argc > 1 ? argv[1] : "";
-    if (command == "v2" || command == "test" || command == "build" || command == "trace" || command == "edit") return true;
-    if (command != "profile" && command != "preview") return false;  // Shared with v1 scenes: the project decides.
-    return std::any_of(argv + 2, argv + argc, [](const char* arg) { return arg[0] != '-' && runtime::isV2Project(arg); });
+    const std::string_view command = argc > 1 ? argv[1] : "describe";
+    if (command == "describe") return argc != 3 || std::string_view(argv[2]) != "v1";
+    if (command == "edit") return true;
+    // Everything else about v1 names a scene, which is a single file, or is one of these.
+    if (argc >= 3 && std::string_view(argv[2]).ends_with(".json") && !isGuided(std::string(command), true)) return false;
+    return command != "module" && command != "projects" && command != "projects-shot";
+}
+std::string helpFor(int argc, char** argv) {
+    const std::string command = argc > 1 ? argv[1] : "describe";
+    return isV2Command(argc, argv) && command != "describe" && isGuided(command, false) ? "haniya describe " + command : "haniya describe";
 }
 
 Json v2Command(int argc, char** argv) {
-    const std::string_view command = argv[1];
+    const std::string_view command = argc > 1 ? argv[1] : "describe";
+    if (command == "describe" || command == "new" || command == "dts") return guideCommand(argc, argv);
     if (command == "preview") {
 #ifdef HANIYA_PREVIEW
         return previewCommand(argc, argv);
@@ -108,7 +115,10 @@ Json v2Command(int argc, char** argv) {
     if (command == "build") return buildCommand(argc, argv);
     if (command == "trace") return traceCommand(argc, argv);
     if (command == "edit") return editCommand(argc, argv);
-    return command == "test" ? test(argc, argv) : command == "profile" ? profile(argc, argv) : operations(argc, argv);
+    if (command == "test") return test(argc, argv);
+    if (command == "profile") return profile(argc, argv);
+    if (command == "v2") return operations(argc, argv);
+    throw std::invalid_argument("there is no command " + std::string(command) + "; " + commandNames());
 }
 
 }  // namespace haniya

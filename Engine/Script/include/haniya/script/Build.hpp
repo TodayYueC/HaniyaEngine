@@ -3,6 +3,7 @@
 // is noted with the statement that made it, functions of static generators can be answered from a
 // cache, and what must not decide a static product is found out. Players do not link this.
 #include <haniya/script/Types.hpp>
+#include <array>
 #include <map>
 #include <memory>
 
@@ -115,6 +116,14 @@ struct Program {
 [[nodiscard]] Result<Program> loadForBuild(Simulation&, std::vector<Source> sources, const std::string& entry, const Budget&,
                                            Services, const BuildPlan&, BuildObserver&, const std::vector<content::Packed>& known = {});
 
+// For Services::loading: `begin` gets the modules of every load of a running game and says who watches it.
+// There, generators without a word about their lifetime may read the clock; their results are not kept then.
+struct Loading {
+    BuildPlan plan;
+    std::unique_ptr<BuildObserver> observer;
+};
+[[nodiscard]] std::shared_ptr<LoadWatch> watchLoads(std::function<std::optional<Loading>(const std::vector<Source>&)> begin);
+
 // Runs JavaScript that belongs to a tool: `files` in order, each a script; the last one is a function
 // from a text to a text. It sees neither the engine nor any file.
 [[nodiscard]] Result<std::string> runTool(const std::vector<std::pair<std::string, std::string_view>>& files, std::string_view argument);
@@ -123,5 +132,7 @@ struct Program {
 std::string resolveImport(std::string_view importer, std::string_view specifier);
 // "src/main.ts:12:5" for a place in a module, from 1, by the text of its source map; empty when that has none.
 std::string sourcePlace(std::string_view map, const std::string& module, std::uint32_t line, std::uint32_t column);
+// For ranges of a module, each two places from 1: text that is another when places of the TypeScript in it are.
+std::vector<std::string> sourcePlaces(std::string_view map, const std::string& module, const std::vector<std::array<std::uint32_t, 4>>& ranges);
 std::string runtimeVersion();  // Of the JavaScript engine and the part of @haniya/engine written in it.
 }

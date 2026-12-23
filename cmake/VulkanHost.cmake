@@ -64,7 +64,11 @@ if(vulkan_editor)
 endif()
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp Apps/V2Host.cpp Apps/V2HostOps.cpp Apps/V2Profile.cpp
-    Apps/V2Test.cpp Apps/V2Build.cpp Apps/V2Edit.cpp Apps/DebugLines.cpp)
+    Apps/V2Test.cpp Apps/V2Build.cpp Apps/V2Edit.cpp Apps/V2Guide.cpp Apps/DebugLines.cpp)
+  set(guide "${PROJECT_SOURCE_DIR}/Apps/Guide")
+  haniya_embed("${PROJECT_BINARY_DIR}/generated/tool/Guide.inc" guideFiles Guide.json "${guide}/Guide.json"
+    Starter/project.haniya "${guide}/Starter/project.haniya" Starter/package.json "${guide}/Starter/package.json" Starter/gitignore "${guide}/Starter/gitignore"
+    Starter/src/main.ts "${guide}/Starter/src/main.ts" Starter/src/main.test.ts "${guide}/Starter/src/main.test.ts")
   haniya_source_digest("${PROJECT_BINARY_DIR}/generated/tool/RendererDigest.inc" rendererDigest "${PROJECT_SOURCE_DIR}/Engine/Gpu/*"
     "${PROJECT_SOURCE_DIR}/Engine/Renderer/*" "${PROJECT_SOURCE_DIR}/Engine/Render/*" "${PROJECT_SOURCE_DIR}/Apps/V2Shaders.hpp")
   haniya_source_digest("${PROJECT_BINARY_DIR}/generated/tool/TextDigest.inc" textDigest "${PROJECT_SOURCE_DIR}/Engine/Text/*"
@@ -137,6 +141,10 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2Preview COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Preview.py"
     $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2Preview PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
+  foreach(test V2Guide NpmPackages)
+    add_test(NAME ${test} COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/${test}.py" $<TARGET_FILE:haniya> ${v2_validation_args})
+    set_tests_properties(${test} PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
+  endforeach()
   add_test(NAME V2PreviewEdit COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2PreviewEdit.py"
     $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2PreviewEdit PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")

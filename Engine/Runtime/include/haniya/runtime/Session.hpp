@@ -53,6 +53,7 @@ struct HostCallbacks {
     std::function<Status(const script::RenderPipelineDesc&)> setRenderPipeline;
     std::function<Status(const script::RenderSettings&)> setRenderSettings;
     // Development only; see the same names in script::Services.
+    std::shared_ptr<script::LoadWatch> loading;
     std::function<void(std::span<const script::DebugLine>)> debugLines;
     std::function<void(std::string_view system, std::string_view part, double milliseconds)> partTime;
     bool tests = false;
@@ -127,12 +128,14 @@ public:
     // After an error everything is as before.
     [[nodiscard]] Status changeScene(std::optional<Scene> scene, std::vector<AssetEntry> assets);
     static Result<std::string> dumpDts(const std::filesystem::path& projectPath);
+    static Result<std::string> dumpDts();  // What every project has.
 
 private:
     explicit Session(ProjectManifest manifest);
     Result<std::vector<std::uint8_t>> readFile(std::string_view path) const;  // Below the project root.
     Result<std::vector<std::uint8_t>> findFile(std::string_view path) const;  // The extension may be missing.
     [[nodiscard]] Status loadBuilt(script::Services&) const;
+    static Result<std::string> declarationsOf(const ProjectManifest*);
     [[nodiscard]] Status loadSounds();  // Those of the manifest.
     void restoreBindings();
     void saveBindings();

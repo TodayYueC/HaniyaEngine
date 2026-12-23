@@ -67,14 +67,26 @@ std::string instrumented(const BuildPlan& plan, const std::string& module, const
     return out + "}}\n";
 }
 
-class Run final : public BuildRun, public Modules {
+class Run : public BuildRun, public Modules {
 public:
-    Run(Instance& inst, BuildObserver& observer, const BuildPlan& plan, Program& program)
-        : inst_(inst), observer_(observer), plan_(plan), program_(program), shared_(inst.ctx) {}
+    Run(Instance& inst, BuildObserver& observer, const BuildPlan& plan, Program& program, bool live = false)
+        : live_(live), inst_(inst), observer_(observer), plan_(plan), program_(program), shared_(inst.ctx) {}
     ~Run() override {
         for (auto& [module, get] : tops_) JS_FreeValue(inst_.ctx, get);
         JS_FreeValue(inst_.ctx, capture_);
         JS_FreeValue(inst_.ctx, look_);
+        if (!live_) return;
+        // The game goes on in this context as if nobody had watched.
+        JSValue global = JS_GetGlobalObject(inst_.ctx);
+        for (const char* name : {"__haniya_statement", "__haniya_enter", "__haniya_leave"}) {
+            const auto atom = JS_NewAtom(inst_.ctx, name);
+            JS_DeleteProperty(inst_.ctx, global, atom, 0);
+            JS_FreeAtom(inst_.ctx, atom);
+        }
+        JSValue error = JS_GetPropertyStr(inst_.ctx, global, "Error");
+        JS_SetPropertyStr(inst_.ctx, error, "stackTraceLimit", JS_NewInt32(inst_.ctx, stackLimit_));
+        JS_FreeValue(inst_.ctx, error);
+        JS_FreeValue(inst_.ctx, global);
     }
 
     Status prepare() {
@@ -85,6 +97,9 @@ public:
         JS_SetPropertyStr(ctx, global, "__haniya_leave", JS_NewCFunction(ctx, leave, "leave", 2));
         // The top of the module is the last frame, however deep a generator calls.
         JSValue error = JS_GetPropertyStr(ctx, global, "Error");
+        JSValue limit = JS_GetPropertyStr(ctx, error, "stackTraceLimit");
+        JS_ToInt32(ctx, &stackLimit_, limit);
+        JS_FreeValue(ctx, limit);
         JS_SetPropertyStr(ctx, error, "stackTraceLimit", JS_NewInt32(ctx, 1 << 20));
         JS_FreeValue(ctx, error);
         JS_FreeValue(ctx, global);
@@ -126,9 +141,10 @@ public:
 
     JSValue generate(JSContext* ctx, const Generating& about, JSValueConst fn) override {
         auto audited = about;
-        audited.audited = about.lifetime == content::Lifetime::Static;
+        const bool made_once = about.lifetime == content::Lifetime::Static;
+        if (!live_) audited.audited = made_once;
         if (!inst_.generating) program_.generators.push_back({about.key, about.lifetime, callerSource(ctx), functionPlace(ctx, fn)});
-        if (!audited.audited || inst_.generating) return runGenerator(ctx, inst_, audited, fn);
+        if (!made_once || inst_.generating) return runGenerator(ctx, inst_, audited, fn);
         const auto base = inst_.contentNodes.size();
         const auto others = others_.size();
         JSValue made = JS_UNDEFINED;
@@ -137,9 +153,11 @@ public:
         call.run = [&]() -> Result<GeneratorProduct> {
             ran = true;
             generating_ = &call;
+            const bool clock = std::exchange(inst_.clockInGenerator, false);
             made = runGenerator(ctx, inst_, audited, fn);
             generating_ = nullptr;
-            for (auto i = base; i < inst_.contentNodes.size(); ++i) inst_.contentNodes[i].location = call.location;
+            const bool varies = std::exchange(inst_.clockInGenerator, clock || inst_.clockInGenerator);
+            for (auto i = base; !live_ && i < inst_.contentNodes.size(); ++i) inst_.contentNodes[i].location = call.location;
             if (JS_IsException(made)) return Error{ErrorCode::Script, about.key, itself};
             GeneratorProduct out;
             for (auto i = base; i < inst_.contentNodes.size(); ++i) {
@@ -150,7 +168,7 @@ public:
                 out.nodes.push_back(std::move(node));
             }
             out.result = relative(assetKeyOf(ctx, made), base);
-            if (others_.size() != others) out.nodes.clear(), out.result.clear();  // It declared more than content.
+            if (others_.size() != others || varies) out.nodes.clear(), out.result.clear();  // Not to be used again.
             return out;
         };
         const auto log = inst_.log.size();
@@ -228,8 +246,9 @@ public:
     std::size_t nodes() const override { return nodes_.size(); }
     std::size_t others() const override { return others_.size() + inst_.log.size() - said_; }
 
+    void loaded() override { observer_.finished(*this); }
     void finish() {
-        observer_.finished(*this);
+        loaded();
         program_.nodes = inst_.contentNodes;
         program_.varies = inst_.clockInGenerator || !program_.reads.empty();
         program_.declared = std::move(nodes_);
@@ -317,6 +336,8 @@ private:
         return JS_NewStringLen(ctx, text.data(), text.size());
     }
 
+    const bool live_;  // A game goes on after this.
+    std::int32_t stackLimit_{};
     Instance& inst_;
     BuildObserver& observer_;
     const BuildPlan& plan_;
@@ -328,7 +349,34 @@ private:
     const GeneratorCall* generating_{};
     std::size_t said_{};  // By static generators, in characters: that is nothing the game does.
 };
+
+class LiveWatch final : public LoadWatch {
+public:
+    explicit LiveWatch(std::function<std::optional<Loading>(const std::vector<Source>&)> begin) : begin_(std::move(begin)) {}
+    Result<std::unique_ptr<BuildRun>> begin(Instance& inst) override {
+        struct Held {
+            Loading loading;
+            Program program;
+        };
+        struct Live final : private Held, public Run {
+            Live(Instance& inst, Loading from) : Held{std::move(from), {}}, Run(inst, *loading.observer, loading.plan, program, true) {}
+        };
+        auto loading = begin_(inst.sources);
+        if (!loading) return std::unique_ptr<BuildRun>{};
+        for (auto& [path, text] : inst.sourceMap) text = instrumented(loading->plan, path, text);
+        auto live = std::make_unique<Live>(inst, std::move(*loading));
+        if (auto err = live->prepare()) return *err;
+        return std::unique_ptr<BuildRun>(std::move(live));
+    }
+
+private:
+    std::function<std::optional<Loading>(const std::vector<Source>&)> begin_;
+};
 }  // namespace
+
+std::shared_ptr<LoadWatch> watchLoads(std::function<std::optional<Loading>(const std::vector<Source>&)> begin) {
+    return std::make_shared<LiveWatch>(std::move(begin));
+}
 
 Result<Program> loadForBuild(Simulation& simulation, std::vector<Source> sources, const std::string& entry, const Budget& budget,
                              Services services, const BuildPlan& plan, BuildObserver& observer, const std::vector<content::Packed>& known) {

@@ -79,9 +79,13 @@ std::string digestOf(const fs::path& file) {
 }
 }  // namespace
 
+std::string textHost() {
+    const auto fonts = v2host::executableDirectory() / "fonts";
+    return digestOf(fonts / "NotoSans-Regular.ttf") + digestOf(fonts / "NotoSansSC-Regular.otf") + textDigest;
+}
+
 Json buildCommand(int argc, char** argv) {
-    const std::string usage = "build [--cache <folder>] [--cache-size <MiB>] [--jobs <threads>] [--quality <name>] "
-                              "[--show all|changed|<kind>|<node>] [--last] [--out <folder> [--map <file>] [--scripts auto|compiled|interpreted]] <project.haniya|dir>";
+    const auto usage = usageOf("build");
     const auto args = parse(argc, argv, usage, {"--cache", "--cache-size", "--jobs", "--quality", "--show", "--out", "--map", "--scripts"}, {"--last"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     const auto option = [&](const char* name, const std::string& fallback) {
@@ -118,7 +122,7 @@ Json buildCommand(int argc, char** argv) {
     cook::Hosting hosting;
     hosting.measureText = callbacks.measureText;
     hosting.textOutline = callbacks.textOutline;
-    hosting.fonts = digestOf(sans) + digestOf(chinese) + textDigest;
+    hosting.fonts = textHost();
     hosting.session = [&](const runtime::ProjectManifest& m) { return text.callbacks(m); };
     if (!v2shaders::projectShaders(manifest).empty()) hosting.shaders = shaderTool(manifest);
 
@@ -129,7 +133,7 @@ Json buildCommand(int argc, char** argv) {
 }
 
 Json traceCommand(int argc, char** argv) {
-    const std::string usage = "trace <release.map.json> <dist/main.js:line:column | asset[/part] | object id[/member]>";
+    const auto usage = usageOf("trace");
     const auto args = parse(argc, argv, usage);
     if (args.positional.size() != 2) throw std::invalid_argument(usage);
     return Json::parse(v2host::require(cook::trace(v2host::readText(args.positional[0]), args.positional[1])));

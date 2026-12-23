@@ -94,7 +94,7 @@
 
 ## 4. 预览窗口
 
-`haniya preview Samples/Games/StylizedBay`，用法见 [Script.md](Script.md) 第 13 节。
+`haniya preview Samples/Games/StylizedBay`，用法见 [Script.md](Script.md) 第 14 节。
 
 | 实测（1280×720） | RTX 4070 SUPER | UHD 770 |
 | --- | ---: | ---: |

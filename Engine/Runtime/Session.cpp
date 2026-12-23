@@ -175,6 +175,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.debugLines = session->callbacks_.debugLines;
     services.partTime = session->callbacks_.partTime;
     services.tests = session->callbacks_.tests;
+    services.loading = session->callbacks_.loading;
     services.addSound = session->callbacks_.addSound;
     services.prepareFont = session->callbacks_.prepareFont;
     if (!session->callbacks_.readFile) session->callbacks_.readFile = [raw](std::string_view rel) { return raw->readFile(rel); };
@@ -225,19 +226,22 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
 Result<std::string> Session::dumpDts(const std::filesystem::path& projectPath) {
     auto manifestRes = loadProject(projectPath);
     if (auto* err = std::get_if<Error>(&manifestRes)) return *err;
-    const auto manifest = std::get<ProjectManifest>(std::move(manifestRes));
+    return declarationsOf(&std::get<ProjectManifest>(manifestRes));
+}
+Result<std::string> Session::dumpDts() { return declarationsOf(nullptr); }
 
+Result<std::string> Session::declarationsOf(const ProjectManifest* manifest) {
     extensions::ExtensionManager extMgr;
     std::string dts;
     {
         world::World w;
-        world::Simulation sim(w, 1.0f / float(manifest.tickHz));
+        world::Simulation sim(w, 1.0f / 60);
         auto reg = content::Registry::standard();
         auto table = importers::standard();
         script::Services svc;
-        svc.actions = ActionMap(manifest.actions).names();
-        for (const auto& extRel : manifest.extensions) {
-            if (auto err = extMgr.load(manifest.root, extRel, sim, reg, table, svc)) return *err;
+        if (manifest) svc.actions = ActionMap(manifest->actions).names();
+        for (const auto& extRel : manifest ? manifest->extensions : std::vector<std::string>{}) {
+            if (auto err = extMgr.load(manifest->root, extRel, sim, reg, table, svc)) return *err;
         }
         if (auto err = importers::addOperators(reg, std::make_shared<const assets::Importers>(std::move(table)))) return *err;
         dts = script::Host::generateDtsFor(reg, svc);

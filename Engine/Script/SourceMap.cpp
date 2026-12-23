@@ -109,6 +109,23 @@ std::string toSource(const SourceMaps& maps, std::string text) {
     }
     return text;
 }
+std::string SourceMap::within(std::uint32_t line, std::uint32_t column, std::uint32_t endLine, std::uint32_t endColumn) const {
+    std::string out;
+    for (auto at = line; at <= endLine && at <= lines_.size(); ++at)
+        for (const auto& s : lines_[at - 1]) {
+            if ((at == line && s.column + 1 < column) || (at == endLine && s.column + 1 >= endColumn)) continue;
+            out += std::to_string(s.source) + ":" + std::to_string(s.line) + ":" + std::to_string(s.sourceColumn) + ";";
+        }
+    return out;
+}
+std::vector<std::string> sourcePlaces(std::string_view map, const std::string& module, const std::vector<std::array<std::uint32_t, 4>>& ranges) {
+    const auto parsed = SourceMap::parse(map, module);
+    const auto* found = std::get_if<SourceMap>(&parsed);
+    std::vector<std::string> out;
+    for (const auto& [line, column, endLine, endColumn] : ranges)
+        out.push_back(found ? found->within(line, column, endLine, endColumn) : std::to_string(line) + ":" + std::to_string(column));
+    return out;
+}
 std::string sourcePlace(std::string_view map, const std::string& module, std::uint32_t line, std::uint32_t column) {
     const auto parsed = SourceMap::parse(map, module);
     const auto* found = std::get_if<SourceMap>(&parsed);

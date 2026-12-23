@@ -16,13 +16,6 @@ std::string reportName(const runtime::ProjectManifest& manifest) {
     const auto root = manifest.root.generic_u8string();
     return base::Sha256{}.text(manifest.id.text()).text(std::string_view(reinterpret_cast<const char*>(root.data()), root.size())).hex();
 }
-fs::path cacheOf(const runtime::ProjectManifest& manifest, const BuildOptions& options) {
-    if (!options.cache.empty()) return options.cache;
-    if (manifest.build.cache.empty()) return defaultCacheFolder();
-    const auto& text = manifest.build.cache;
-    const fs::path path(std::u8string(text.begin(), text.end()));
-    return path.is_absolute() ? path : manifest.root / path;
-}
 
 // Files below the shader folder are found as Slang includes; only those at its top are materials.
 std::vector<Node> shaderNodes(const Opened& project, const std::optional<ShaderTool>& tool, std::vector<std::string>& unbuilt) {
@@ -90,6 +83,14 @@ Result<Released> release(Opened& project, const Hosting& hosting, Store& store, 
     return out;
 }
 }  // namespace
+
+fs::path cacheOf(const runtime::ProjectManifest& manifest, const BuildOptions& options) {
+    if (!options.cache.empty()) return options.cache;
+    if (manifest.build.cache.empty()) return defaultCacheFolder();
+    const auto& text = manifest.build.cache;
+    const fs::path path(std::u8string(text.begin(), text.end()));
+    return path.is_absolute() ? path : manifest.root / path;
+}
 
 std::string engineVersion() { return std::string("engine ") + engineDigest; }
 

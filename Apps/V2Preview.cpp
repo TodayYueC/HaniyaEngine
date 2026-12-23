@@ -14,6 +14,7 @@
 #include "V2Play.hpp"
 #include "V2Shaders.hpp"
 #include <haniya/base/Paths.hpp>
+#include <haniya/cook/Reuse.hpp>
 #include <SDL3/SDL.h>
 #include <iostream>
 
@@ -47,12 +48,13 @@ public:
           lines_(play_.device(), *compiler_), handles_(play_.device(), *compiler_), editing_(play_, settings.play.project), panels_(play_.device(), *compiler_, settings.play.fonts),
           scripts_(root_ / "src", {".ts"}), shaders_(root_ / play_.manifest().shadersDir, {".slang", ".shader.json"}),
           project_(root_, {"project.haniya"}), scenes_(root_ / "Scenes", {".json"}), folder_(fs::temp_directory_path() / ("haniya-preview-" + std::to_string(SDL_GetTicksNS()))),
-          build_(v2host::executableDirectory(), root_, folder_ / "engine.d.ts") {
+          build_(v2host::executableDirectory(), root_, folder_) {
         play_.extend = [this](runtime::HostCallbacks& callbacks) {
             callbacks = editing_.prepare(std::move(callbacks));
             callbacks.warn = [said = std::set<std::string>(), warn = std::move(callbacks.warn)](const std::string& text) mutable {
                 if (said.insert(text).second) warn(text);  // Every change of the scene finds the same again.
             };
+            if (reusing_) callbacks.loading = reusing_;
             callbacks.compileShader = [this](const script::ShaderCompileRequest& request) {
                 return play_.materials().compile(v2shaders::requestToShaderSource(request));
             };
@@ -106,6 +108,7 @@ public:
 
     Json run() {
         declare();
+        reuse();
         compiler_->setFiles(v2shaders::includes(play_.manifest().shadersDir, v2shaders::projectFiles(play_.manifest())));
         for (const auto& file : v2shaders::projectShaders(play_.manifest())) compile(file);
         rebuild();
@@ -122,7 +125,7 @@ public:
             last = start;
             if (camera_.on) camera_.update(float(elapsed / 1000));
             if (editing_.on()) editing_.update(float(elapsed / 1000));
-            if (since(looked) > 100) {
+            if (since(looked) > 30) {
                 looked = start;
                 look();
             }
@@ -169,8 +172,9 @@ private:
     std::vector<TextPanels::Line> mistakes() const {
         std::vector<TextPanels::Line> lines;
         for (const auto& [source, text] : problems_) {
-            if (source != "window" && source != "scene")
-                lines.push_back({source == "game" ? "The game stopped. It starts again after the next change, or with F5." : source + ": the last version that worked is shown.", {1, .45f, .4f, 1}});
+            if (source != "window" && source != "scene" && source != "cache")
+                lines.push_back({source == "game" ? "The game stopped. It starts again after the next change, or with F5."
+                                 : source == "types" ? "types: the game runs with these scripts, but they do not pass the check." : source + ": the last version that worked is shown.", {1, .45f, .4f, 1}});
             lines.push_back({text.size() > 1500 ? text.substr(0, text.find('\n', 1200)) + "\n..." : text});
         }
         return lines;
@@ -241,6 +245,17 @@ private:
         std::ofstream(folder_ / "engine.d.ts", std::ios::binary) << std::get<std::string>(text);
     }
 
+    // Static content whose code did not change comes from the build cache.
+    void reuse() {
+        reusing_ = nullptr;
+        const auto manifest = runtime::loadProject(root_);
+        if (!std::holds_alternative<runtime::ProjectManifest>(manifest)) return;  // Starting the game says what is wrong.
+        auto made = cook::reuseGenerators(std::get<runtime::ProjectManifest>(manifest), textHost());
+        if (auto* error = std::get_if<base::Error>(&made)) return report("cache", shown(*error));
+        problems_.erase("cache");
+        reusing_ = std::get<0>(std::move(made));
+    }
+
     bool compile(const fs::path& file) {
         const auto name = "Shaders/" + base::pathText(file.filename());
         if (auto error = v2shaders::compileProjectShader(play_.manifest(), file, play_.materials())) {
@@ -276,6 +291,7 @@ private:
         const bool scenes = !scenes_.changed().empty(), project = !project_.changed().empty();
         if (project && rest() != rest_) {
             declare();
+            reuse();
             restart();
         } else if (scenes || project) {
             if (!play_.session() || halted_ || !editing_.ready()) restart();
@@ -290,6 +306,11 @@ private:
     }
 
     void finished(const ScriptBuild::Result& built) {
+        if (built.stage == ScriptBuild::Result::Stage::Checked) {  // The game already runs with these scripts.
+            if (!built.good) return report("types", built.text);
+            problems_.erase("types");
+            return event({{"event", "checked"}, {"ms", since(buildStart_)}});
+        }
         if (!built.good) {
             report("scripts", built.text);
             if (!play_.session() && !halted_) restart();  // What the last good build left.
@@ -405,7 +426,7 @@ private:
     std::vector<TextPanels::Line> facts() const {
         if (hidden_) return {};
         auto lines = editing_.on() ? editing_.facts() : numbers_;
-        if (build_.running()) lines.push_back({"Building TypeScript...", {1, .8f, .35f, 1}});
+        if (build_.running()) lines.push_back({"Building and checking TypeScript...", {1, .8f, .35f, 1}});
         else if (note_.size() && since(noted_) < 4000) lines.push_back({note_, {.55f, .9f, .6f, 1}});
         if (paused_ && !editing_.on()) lines.push_back({"Paused", {1, .8f, .35f, 1}});
         if (!editing_.on()) lines.push_back({camera_.on ? format("WASD QE mouse: fly, wheel: %.1f m/s   F1 back to the game", camera_.speed)
@@ -425,6 +446,7 @@ private:
     FileWatch scripts_, shaders_, project_, scenes_;
     fs::path folder_;
     ScriptBuild build_;
+    std::shared_ptr<script::LoadWatch> reusing_;
     Clock::time_point buildStart_, noted_;
     FlyCamera camera_;
     std::map<std::string, std::string> problems_;
@@ -437,7 +459,7 @@ private:
 }  // namespace
 
 nlohmann::json previewCommand(int argc, char** argv) {
-    const auto usage = std::string("preview ") + flagHelp + " [--size WxH] [--camera x,y,z,yaw,pitch] [--record <folder>] [--events <n>] [--hidden] [--control] <project.haniya|dir>";
+    const auto usage = usageOf("preview");
     const auto args = parse(argc, argv, usage, {"--size", "--camera", "--record", "--events"}, {"--hidden", "--control"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     Settings settings;

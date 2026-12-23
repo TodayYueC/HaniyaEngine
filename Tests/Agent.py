@@ -18,7 +18,7 @@ with TemporaryDirectory() as folder:
     scene = Path(folder) / "scene.json"
     patch = Path(folder) / "patch.json"
     replay = Path(folder) / "replay.json"
-    spec = call("describe")
+    spec = call("describe", "v1")
     original = call("init", scene)
     call("init", scene, ok=False)
     patch.write_text(json.dumps(spec["patch"]))

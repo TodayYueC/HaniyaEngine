@@ -4,6 +4,15 @@
 
 ## 重构起点与本地验证
 
+- **`M3-N` AI 入口、npm 包与更快的重载（2026-12-23，[Script.md](Contracts/Script.md) 第 13、14 节）**。`Apps/V2Guide`、`Apps/Guide`、`Tools/TsPackages.py`、`Engine/Cook/Reuse.cpp`。
+  - **入口**：直接运行 `haniya` 得到 v2 的命令、工程结构与起步步骤，`describe <命令>` 给出全部操作与例子，`haniya new` 写出能运行的小游戏，`haniya dts --find` 只取相关的接口。写错命令或参数时提示正确的用法。旧 v1 的说明移到 `describe v1`。测试按说明书原文执行全部 22 个操作与 13 种场景请求，并核对说明书与代码中的操作一一对应。
+  - **npm 包**：真实的 `simplex-noise`（ES 模块）与 `pathfinding`（CommonJS，带依赖 `heap`）完成类型检查、运行、构建与发行，三份许可证进入发行版。自动测试改用临时写出的小包，不联网。
+  - **从保存到新画面**（`StylizedBay`，RTX 4070 SUPER）：改一行普通脚本 2.1 → 0.6 秒；改动整张地图的生成代码 2.1 → 0.92–1.02 秒。类型检查转到后台，没有变化的静态生成器取构建缓存的结果。缓存为空时第一次打开 0.8 → 1.4–1.6 秒，之后 0.5–0.6 秒。
+  - **顺带修复**：Windows 上路径含系统代码页以外的字符时，命令行参数出错，系统错误信息是乱码（程序改用 UTF-8 清单）；语法错误在预览中显示为 esbuild 的原始输出，现在与类型错误一样是“文件:行:列”；操作 `shader` 只给路径时忽略旁边的 `.shader.json`。
+  - **测试**：`build-vk` 中脚本、构建、发行、预览、旧 v1 命令等 35 项通过，新增 `Reuse`、`V2Guide`、`NpmPackages`。CI 的 Vulkan 任务开始安装 TypeScript 工具，此前 `V2Preview` 在 CI 上一直被跳过。
+  - **未解决**：`306e323` 的 CI 中 Ubuntu 的 `V2PreviewEdit` 不再卡住，但拖动导入模型的部件后位置不对；本机不复现，断言已改为输出实际数值，等下一次 CI。
+  - **未测**：Linux 上的重载耗时；`pnpm` 与 `yarn` 的目录布局。
+
 - **`M3-M` 发行构建把脚本编译成机器码（2026-12-23，[D-011](Decisions/D-011-CompiledScripts.md)、[Cook.md](Contracts/Cook.md)）**。`Engine/Script/Native` 把 QuickJS 的字节码翻译成 C，`Engine/Cook/NativeScripts` 找到本机的 C 编译器并编译，发行版加载得到的库。
   - **目标达到**：两段基准代码为 V8 的约 2.4 倍与 2.0 倍（目标 3 倍以内），比原来的解释执行快约 8 倍与 45 倍。真实工程中，数值循环 9.6 → 0.99 毫秒，`ctx.query` 更新 5,000 个实体 2.25 → 1.05 毫秒，`StylizedBay` 全部系统 0.65 → 0.53 毫秒。
   - **结果一致**：200 个随机脚本与 QuickJS 自带的语言测试、同一录制在工程与发行版中的回放、错误堆栈都相同。

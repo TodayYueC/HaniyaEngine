@@ -28,7 +28,7 @@ These steps work today, most of them through `haniya v2`, with no window or edit
 
 | Step | What the agent uses |
 | --- | --- |
-| Understand | `describe` lists modules, components, systems and generators as JSON. `dts` returns the exact TypeScript API. |
+| Understand | `haniya` alone prints every command, the layout of a project and the first steps. `describe` lists modules, components, systems and generators as JSON. `dts` returns the exact TypeScript API, or only what mentions a word. |
 | Create | TypeScript for gameplay and content, Slang for shaders, C++20 extensions for heavy work |
 | Run | `step` advances fixed ticks. `input` supplies keys, mouse and text. |
 | See | `capture` renders a frame to PNG. `audio` reports the sounds that were triggered. |
@@ -172,7 +172,7 @@ Install the TypeScript tools once, edit the files in `Samples/Games/Starter/src`
 
 ```powershell
 npm install --prefix Tools/ts
-python Tools/BuildTs.py Samples/Games/Starter --build-dir build-vk
+python Tools/BuildTs.py Samples/Games/Starter
 ```
 
 <details>

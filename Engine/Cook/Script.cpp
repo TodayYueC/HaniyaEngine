@@ -31,6 +31,10 @@ Result<std::pair<std::string, std::vector<content::Node>>> split(const Bytes& by
     return std::pair{std::string(bytes.begin() + 8, bytes.begin() + 8 + std::ptrdiff_t(size)), std::get<0>(std::move(nodes))};
 }
 
+std::string textOf(const Result<Bytes>& bytes) {
+    const auto* data = std::get_if<Bytes>(&bytes);
+    return data ? std::string(data->begin(), data->end()) : std::string{};
+}
 std::string brief(const std::string& text) { return text.size() <= 64 ? text : base::sha256(text); }
 std::string joined(const std::vector<std::string>& names) {
     std::string out;
@@ -68,6 +72,11 @@ script::BuildPlan planOf(const ModuleGraph& graph) {
 Observer::Observer(const ModuleGraph& graph, Store& store, Sources& sources, Options options, const KnownNodes& before, const Values& common, Context*& reading)
     : graph_(graph), builder_(store, sources, [&] { options.jobs = 1; return options; }()), sources_(sources), before_(before), common_(common), reading_(reading) {}
 
+std::string Observer::readFiles(Context& context, const std::vector<std::string>& files) {
+    for (const auto& file : files) (void)context.read(file);
+    return {};
+}
+
 Result<GeneratorProduct> Observer::generate(script::Modules& modules, script::GeneratorCall& call) {
     Node node{"generator:" + call.key, "generator", "quickjs", engineVersion()};
     node.place = call.location;
@@ -79,7 +88,7 @@ Result<GeneratorProduct> Observer::generate(script::Modules& modules, script::Ge
     describe(modules, call, node, values);
     std::optional<GeneratorProduct> made;
     node.run = [&](Context& context) -> Result<Made> {
-        for (const auto& file : call.files) (void)context.read(file);
+        const auto lost = readFiles(context, call.files);
         auto* outer = std::exchange(reading_, &context);
         auto product = call.run();
         reading_ = outer;
@@ -87,7 +96,7 @@ Result<GeneratorProduct> Observer::generate(script::Modules& modules, script::Ge
         made = std::get<GeneratorProduct>(std::move(product));
         sharedAfter_ = modules.shared();
         Made out{join(made->result, made->nodes)};
-        if (made->result.empty()) out.uncacheable = "it declares more than content";
+        out.uncacheable = made->result.empty() ? "it does more than declare content" : lost;
         for (const auto& [name, functions, text] : values)
             if (out.uncacheable.empty() && modules.capture(name.first, name.second, functions, false).text != text)
                 out.uncacheable = "it changes the variable " + name.second + " of " + name.first;
@@ -134,9 +143,13 @@ void Observer::describe(script::Modules& modules, const script::GeneratorCall& c
         node.params.emplace_back("value of the shared " + name, brief(change.value.text));
     }
     if (call.places) {
-        std::set<std::string> from{place.module};
-        for (const auto& [module, at] : closure.statements) from.insert(module);
-        for (const auto& module : from) node.params.emplace_back("places in " + module, brief(sources_.read(module).digest + sources_.read(module + ".map").digest));
+        std::map<std::string, std::vector<std::array<std::uint32_t, 4>>> used{{place.module, {{range.start.line, range.start.column, range.end.line, range.end.column}}}};
+        for (const auto& [module, at] : closure.statements) {
+            const auto& s = graph_.modules().at(module).statements[at];
+            used[module].push_back({s.start.line, s.start.column, s.end.line, s.end.column});
+        }
+        for (const auto& [module, ranges] : used)
+            node.params.emplace_back("places in " + module, brief(joined(script::sourcePlaces(textOf(sources_.read(module + ".map").bytes), module, ranges))));
     }
     for (const auto& [module, at] : closure.statements) {
         const auto& used = graph_.modules().at(module);
@@ -187,18 +200,33 @@ Evaluation evaluationOf(const Json& j, std::vector<content::Node> nodes) {
     }
     return out;
 }
-std::string textOf(const Result<Bytes>& bytes) {
-    const auto* data = std::get_if<Bytes>(&bytes);
-    return data ? std::string(data->begin(), data->end()) : std::string{};
-}
 }  // namespace
 
+Values commonValues(const runtime::ProjectManifest& manifest, const std::string& fonts, Sources& sources) {
+    Values common{{"runtime", script::runtimeVersion()}, {"fonts", brief(fonts)}};
+    for (const auto& [name, file] : manifest.fonts) common.emplace_back("font " + name, sources.read(file).digest);
+    return common;
+}
 Values commonValues(const Opened& project, const Hosting& hosting, Sources& sources) {
     Values common = project.libraries;
-    common.emplace_back("runtime", script::runtimeVersion());
-    common.emplace_back("fonts", brief(hosting.fonts));
-    for (const auto& [name, file] : project.manifest.fonts) common.emplace_back("font " + name, sources.read(file).digest);
+    const auto rest = commonValues(project.manifest, hosting.fonts, sources);
+    common.insert(common.end(), rest.begin(), rest.end());
     return common;
+}
+
+Node moduleNode(const std::string& path) {
+    Node node{"module:" + path, "module", "acorn", ModuleGraph::readerVersion()};
+    node.place = path;
+    node.params = {{"file", path}};
+    node.run = [path](Context& context) -> Result<Made> {
+        const auto& bytes = context.read(path);
+        if (auto* error = std::get_if<Error>(&bytes)) return *error;
+        auto facts = ModuleGraph::read(path, textOf(bytes));
+        if (auto* error = std::get_if<Error>(&facts)) return *error;
+        const auto& text = std::get<0>(facts);
+        return Made{Bytes(text.begin(), text.end())};
+    };
+    return node;
 }
 
 Node scriptNode(const Opened& project, Sources& sources, const std::vector<std::string>& paths, const Values& common, const std::string& id) {
@@ -275,19 +303,7 @@ Result<Evaluation> evaluateScripts(Opened& project, const Hosting& hosting, Stor
     for (const auto& source : std::get<0>(listed)) paths.push_back(source.path);
 
     std::vector<Node> nodes;
-    for (const auto& path : paths) {
-        auto& node = nodes.emplace_back(Node{"module:" + path, "module", "acorn", ModuleGraph::readerVersion()});
-        node.place = path;
-        node.params = {{"file", path}};
-        node.run = [path](Context& context) -> Result<Made> {
-            const auto& bytes = context.read(path);
-            if (auto* error = std::get_if<Error>(&bytes)) return *error;
-            auto facts = ModuleGraph::read(path, textOf(bytes));
-            if (auto* error = std::get_if<Error>(&facts)) return *error;
-            const auto& text = std::get<0>(facts);
-            return Made{Bytes(text.begin(), text.end())};
-        };
-    }
+    for (const auto& path : paths) nodes.push_back(moduleNode(path));
 
     const auto common = commonValues(project, hosting, sources);
     auto all = scriptNode(project, sources, paths, common, "script");

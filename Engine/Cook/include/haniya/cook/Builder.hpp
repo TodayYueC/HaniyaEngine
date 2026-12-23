@@ -116,6 +116,7 @@ private:
     std::map<std::string, Node> nodes_;
     std::map<std::string, Outcome> outcomes_;
     std::map<std::string, std::shared_ptr<const Bytes>> unsaved_;  // Products the cache could not take.
+    std::pair<std::string, std::shared_ptr<const Bytes>> recent_;  // The last product found, which is often asked for next.
     std::mutex mutex_, alone_;
 };
 }

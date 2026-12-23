@@ -7,6 +7,7 @@
 #include <haniya/runtime/Session.hpp>
 
 namespace haniya::cook {
+std::filesystem::path cacheOf(const runtime::ProjectManifest&, const BuildOptions&);
 using KnownNodes = std::map<std::string, Known>;
 
 std::string cookScript(std::string_view name);

@@ -17,7 +17,7 @@ samples = Path(__file__).resolve().parents[1] / "Samples"
 with tempfile.TemporaryDirectory() as folder:
     path = Path(folder)
     scene = samples / "Harbor.json"
-    description = call("describe")
+    description = call("describe", "v1")
     assert description["display"]["graphicsAvailable"]
     mask = path / "ids.png"
     report = call("observe", scene, mask)

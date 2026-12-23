@@ -61,12 +61,22 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
     }
     if (auto err = initRuntime(*inst, impl.budget)) return *err;
     if (impl.services.packed) knowPacked(*inst, *impl.services.packed);
+    std::unique_ptr<BuildRun> watch;
+    if (impl.services.loading) {
+        auto begun = impl.services.loading->begin(*inst);
+        if (auto* err = std::get_if<Error>(&begun)) return *err;
+        watch = std::get<0>(std::move(begun));
+        inst->build = watch.get();
+    }
     if (auto err = evalModule(*inst, inst->entry)) return *err;
     if (impl.services.tests)
         for (const auto& s : inst->sources)
             if (s.path.ends_with(".test.js"))
                 if (auto err = evalModule(*inst, s.path)) return *err;
     inst->registering = false;
+    if (watch) watch->loaded();
+    inst->build = nullptr;
+    watch.reset();
     releaseClocks(*inst);
     for (const auto& node : impl.services.content) {
         if (!inst->contentKeys.emplace(node.key, inst->contentNodes.size()).second)

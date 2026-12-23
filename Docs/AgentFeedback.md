@@ -1,6 +1,6 @@
 # HaniyaEngine 与外部 Agent 协作
 
-先运行 `haniya describe` 查看实际二进制的命令。新架构的[工程操作](Architecture.md#a14)仍为目标设计。新的无窗口观察闭环从 [`M1-C` / `M2-F`](ImplementationPlan.md#m1) 落地，圈选审查与统一工作区在 [`M5`](ImplementationPlan.md#m5) 重做；下方 `feedback` / `inbox` 协议**已作为旧 v1 界面适配冻结**，不再新增字段或功能。
+先运行 `haniya describe v1` 查看实际二进制的命令。新架构的[工程操作](Architecture.md#a14)仍为目标设计。新的无窗口观察闭环从 [`M1-C` / `M2-F`](ImplementationPlan.md#m1) 落地，圈选审查与统一工作区在 [`M5`](ImplementationPlan.md#m5) 重做；下方 `feedback` / `inbox` 协议**已作为旧 v1 界面适配冻结**，不再新增字段或功能。
 
 ## 现有协议 · feedback 与 inbox
 

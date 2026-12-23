@@ -2,7 +2,9 @@
 
 用 HaniyaEngine 做游戏时，AI 或开发者写什么、怎么运行、哪些由引擎提供。接口以引擎生成的 `.d.ts` 为准，细则见 [Script.md](Contracts/Script.md)、[Runtime.md](Contracts/Runtime.md) 与 [Extensions.md](Contracts/Extensions.md)。
 
-> 旧 v1 的 Lua 脚本与 `Engine/GameAPI` 已冻结，新游戏不要使用。`haniya describe` 目前仍输出 v1 的内容，将由 `M3-N` 改正；在此之前，用 `haniya v2` 的 `{ "op": "describe" }` 与 `{ "op": "dts" }` 取得当前工程的能力清单与接口。
+> 旧 v1 的 Lua 脚本与 `Engine/GameAPI` 已冻结，新游戏不要使用。
+
+**不需要先读文档**：直接运行 `haniya`，它列出全部命令、工程结构与起步步骤；`haniya describe v2` 这样写给出某条命令的全部操作和可以照抄的例子；`haniya dts --find geometry` 只取出提到某个词的接口声明。
 
 ## 1. 三种语言
 
@@ -26,87 +28,32 @@ MyGame/
 └── dist/              # 由 src/ 转译得到
 ```
 
+`src/` 之外还可以有 `package.json` 与 `node_modules/`，见第 5 节。
+
 模型、贴图与声音可以放在工程内任何目录。
 
 ## 3. 一个能运行的例子
 
-用代码生成五座塔，再用左右键移动一个金色的球。2026-12-23 实际运行通过。
-
-`project.haniya`：
-
-```json
-{
-  "format": 2,
-  "id": "3f0c1d2e4b5a69788796a5b4c3d2e1f0",
-  "name": "Towers",
-  "version": "0.1.0",
-  "entry": "dist/main.js",
-  "source": "src/main.ts",
-  "modulesDir": "dist",
-  "tickHz": 60,
-  "window": { "title": "Towers", "width": 1280, "height": 720, "resizable": true },
-  "actions": {
-    "left": ["key:KeyA", "key:ArrowLeft"],
-    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"]
-  }
-}
+```powershell
+haniya new MyGame
+python Tools/BuildTs.py MyGame
+haniya test MyGame
+haniya preview MyGame
 ```
 
-`src/main.ts`：
-
-```ts
-import { Quat, Transform, defineAsset, defineComponent, defineMaterial, defineScene, defineSystem, f32, gen, geometry } from "@haniya/engine";
-
-// 模型：默认 static，haniya build 提前算好，不进入玩家的运行过程。
-const tower = defineAsset("tower", () => gen.mesh(geometry.merge([
-  geometry.box({ width: 2, height: 4, depth: 2 }),
-  geometry.transform(geometry.cylinder({ radiusBottom: 1.6, radiusTop: 0, height: 1.8 }), { position: [0, 2.9, 0] }),
-])));
-const ground = defineAsset("ground", () => gen.box({ width: 40, height: 0.2, depth: 40 }));
-const ball = defineAsset("ball", () => gen.sphere({ radius: 0.6 }));
-
-const Player = defineComponent("game.Player", { speed: f32(6) });
-
-// 材质与地图：构建时执行一次，玩家直接加载。每个物体都能单独移动、换材质、删除，重跑代码后改动还在。
-const stone = defineMaterial("stone", { baseColor: [0.55, 0.6, 0.7, 1], roughness: 0.8 });
-const grass = defineMaterial("grass", { baseColor: [0.3, 0.5, 0.25, 1], roughness: 1 });
-const gold = defineMaterial("gold", { baseColor: [1, 0.7, 0.2, 1], metallic: 1, roughness: 0.3 });
-
-defineScene("yard", (scene) => {
-  scene.add("ground", { mesh: ground, material: grass });
-  const towers = scene.add("towers", { position: [0, 2, -8] });
-  for (let i = 0; i < 5; i++) towers.add(`tower${i}`, { mesh: tower, material: stone, position: [(i - 2) * 5, 0, 0] });
-  scene.add("player", { mesh: ball, material: gold, position: [0, 0.7, 0] }).with(Player);
-  scene.add("camera", { lens: {}, position: [0, 7, 14], rotation: Quat.fromAxisAngle([1, 0, 0], -0.4) });
-  scene.add("sun", { light: { kind: "directional", intensity: 1, castShadows: true }, rotation: Quat.fromAxisAngle([1, 0.4, 0], -0.9) });
-});
-
-defineSystem({
-  name: "game.start", phase: "Begin",
-  run(ctx) { if (ctx.tick === 0n) ctx.setAtmosphere({}); },
-});
-
-// 玩法：每个固定步执行一次。
-defineSystem({
-  name: "game.move", reads: [Player], writes: [Transform], after: ["game.start"],
-  run(ctx) {
-    const turn = ctx.action("right") - ctx.action("left");
-    ctx.query([Player, Transform], q => {
-      for (let i = 0; i < q.count; i++) q.Transform.position[i * 3] += turn * q.Player.speed[i] * ctx.dt;
-    });
-  },
-});
-```
+`haniya new` 写出一个能运行的小游戏：代码生成五座塔组成的场景，用左右键移动一个金色的球，并带一个自动测试。源码在 [Apps/Guide/Starter](../Apps/Guide/Starter/src/main.ts)，资产、材质、场景、组件、系统各有一处，照着改即可。
 
 更完整的例子是 [Starter](../Samples/Games/Starter/src/main.ts)（2D 街机小游戏，带 C++ 扩展）和 [StylizedBay](../Samples/Games/StylizedBay/src/main.ts)（风格化 3D 游戏，带自定义着色器、导入模型、界面与自动测试）。
 
 ## 4. 常用命令
 
-先按 [README](../README.zh-CN.md#快速体验) 构建引擎，并执行 `npm install --prefix Tools/ts`。
+先按 [README](../README.zh-CN.md#快速体验) 构建引擎，并执行 `npm install --prefix Tools/ts`。每条命令的参数以 `haniya describe <命令>` 为准。
 
 | 目的 | 命令 |
 | --- | --- |
-| 类型检查并转译 | `python Tools/BuildTs.py <工程> --build-dir build-vk` |
+| 新建工程 | `haniya new <目录>` |
+| 查接口 | `haniya dts --find <词>`，`haniya dts --out engine.d.ts <工程>` |
+| 类型检查并转译 | `python Tools/BuildTs.py <工程>` |
 | 打开窗口，保存后自动重载；按 `F6` 用鼠标修改场景 | `haniya preview <工程>` |
 | 不开窗口运行、截图、拾取、录制与回放 | `haniya v2 <工程> <请求.json>` |
 | 运行游戏自带的测试 | `haniya test <工程>` |
@@ -118,7 +65,13 @@ defineSystem({
 
 `haniya` 位于 `build-vk/Release/`。使用自定义着色器的工程暂时不能打包，由 `M3-D` 解决。
 
-## 5. 代码写出来的东西，最后是真正的模型和地图
+## 5. 使用 npm 包
+
+噪声、寻路、数学这类只做计算的 npm 包可以直接用：在工程目录执行 `npm install simplex-noise`，然后 `import { createNoise2D } from "simplex-noise"`。`Tools/BuildTs.py` 把用到的部分打包进 `dist/npm/`，新旧两种模块格式都支持；许可证收集在 `dist/npm/licenses.txt`，发行时放进 `licenses/npm.txt`。
+
+需要浏览器或 Node.js 的包不能用。构建时会指出哪个包需要哪个 Node.js 模块；运行时才用到 `document`、`setTimeout`、`fetch` 等的，报错中说明原因和替代做法。没有写明许可证的包会得到提示，发布前请先确认。
+
+## 6. 代码写出来的东西，最后是真正的模型和地图
 
 | 内容 | 写法 | 玩家运行时 |
 | --- | --- | --- |
@@ -130,7 +83,7 @@ defineSystem({
 - `static` 内容不能读取时间、随机数或未声明的文件，否则构建时报错并指向源码行；需要随机时用带种子的 `SeededRng`。
 - 给物体起稳定的名字（`member`），重新生成后才能对上人工改动，拾取时也能查到来源。
 
-## 6. 哪些自己写
+## 7. 哪些自己写
 
 引擎只提供 AI 写不出来或写了跑不快的部分，其余都由游戏自己决定，分工见 [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 2 节。
 
@@ -138,7 +91,7 @@ defineSystem({
 - **引擎提供**：渲染、输入、声音、文字与自动合批；物理、骨骼动画与寻路在 `M4`。
 - **还没有的接口**：文件读写、网络、后台任务与代码生成声音在 `M3-O`。全部缺口与任务编号见 [D-009](Decisions/D-009-CapabilityFirst.md)。
 
-## 7. 写法要点
+## 8. 写法要点
 
 - **实体 id 是 `bigint`**，不要转成 `number`。`ctx.spawn` 返回的 id 可以保存并跨步使用；当步只能对它用命令（`add`、`setTransform` 等）。
 - **一次处理很多物体时用 `ctx.query` 的数组列**，不要逐个 `get` 与 `set`：后者的耗时在引擎一侧，编译也不会变快。

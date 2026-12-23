@@ -77,7 +77,7 @@ def baseline(args, report, work):
             raise ValueError(data)
         return data["result"]
 
-    report["commands"] = call(tool,"describe")["commands"]
+    report["commands"] = call(tool,"describe","v1")["commands"]
     observed = report["behavior"] = {}
     expected = {"Glide.speed61":220,"Glide.end":239,"Switchback.end":429,
                 "Switchback.loss":276,"Valley.collected":5,"Switchback.check":[3,13,0,False],

@@ -15,6 +15,9 @@ public:
     // "src/main.ts:12:5" for a 1-based place in the module; empty when the map has nothing there.
     std::string find(std::uint32_t line, std::uint32_t column) const;
 
+    // Where the TypeScript of everything between two places of the module is, as text to compare.
+    std::string within(std::uint32_t line, std::uint32_t column, std::uint32_t endLine, std::uint32_t endColumn) const;
+
 private:
     struct Segment { std::uint32_t column{}, source{}, line{}, sourceColumn{}; };
     std::vector<std::string> sources_;

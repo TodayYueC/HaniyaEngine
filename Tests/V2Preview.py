@@ -44,17 +44,25 @@ class Preview:
     def __init__(self, exe, project, record, events, *args):
         self.process = subprocess.Popen([str(exe), "preview", "--hidden", "--record", str(record), "--events", str(events), *args, str(project)],
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf8")
-        self.lines, self.errors = queue.Queue(), []
+        self.lines, self.errors, self.early = queue.Queue(), [], []
         threading.Thread(target=lambda: [self.lines.put(line) for line in self.process.stdout], daemon=True).start()
         threading.Thread(target=lambda: self.errors.extend(self.process.stderr), daemon=True).start()
 
     def next(self, event, **expected):
+        """The next event, whatever the check of the types says meanwhile: that comes at its own time."""
         try:
-            got = json.loads(self.lines.get(timeout=30))
+            while (got := json.loads(self.lines.get(timeout=30))).get("event") == "checked" != event:
+                self.early.append(got)
         except queue.Empty:
             raise AssertionError(f"no event, waiting for {event}: {''.join(self.errors)}")
         assert got.get("event") == event and all(got.get(k) == v for k, v in expected.items()), f"expected {event} {expected}, got {got}"
         return got, Picture(got["picture"])
+
+    def checked(self):
+        """The types of the scripts that run are right."""
+        if self.early:
+            return self.early.pop(0)
+        return self.next("checked")[0]
 
     def __enter__(self):
         return self
@@ -100,9 +108,10 @@ def main():
         (project / "Shaders/paint.shader.json").write_text(json.dumps({"mode": "hooks", "hooks": ["surface"]}), encoding="utf8")
         red, green = (255, 0, 0), (0, 255, 0)
 
-        with Preview(exe, project, root / "pictures", 9, *extra) as run:
+        with Preview(exe, project, root / "pictures", 15, *extra) as run:
             _, picture = run.next("started")
             assert near(picture, 800, 330, red), picture.rgb(800, 330)
+            run.checked()
             assert any(near(picture, 480, y, (255, 255, 0), 60) for y in range(430, 460)), "the debug line is missing"
 
             shader.write_text(paint("float3(0, 1, 0)"), encoding="utf8")
@@ -119,14 +128,23 @@ def main():
             _, picture = run.next("reloaded")
             assert near(picture, 800, 330, red) and lines_of_text(picture, 0, 600, 640, 720) == 0, "the text stays"
 
-            speed.write_text("export const SPEED: number = 'fast';\n", encoding="utf8")
+            # What does not even parse is not run.
+            speed.write_text("export const SPEED: = 1;\n", encoding="utf8")
             got, picture = run.next("error", source="scripts")
-            assert got["text"].startswith("src/speed.ts:1:14: TS2322"), got
+            assert "src/speed.ts:1:21" in got["text"], got
             assert near(picture, 800, 330, red)
+
+            # The game goes on with new scripts at once; what their types say comes a moment later, over the picture too.
+            speed.write_text("export const SPEED: number = 'fast';\n", encoding="utf8")
+            run.next("reloaded", scripts=True)
+            got, picture = run.next("error", source="types")
+            assert got["text"].startswith("src/speed.ts:1:14: TS2322"), got
+            assert near(picture, 800, 330, red) and lines_of_text(picture, 0, 600, 640, 720) > 200, "the text over the picture is missing"
 
             speed.write_text("export const SPEED: number = 2;\n", encoding="utf8")
             got, _ = run.next("reloaded", scripts=True)
             script_ms = got["ms"]
+            types_ms = run.checked()["ms"]
 
             # An error while playing stops the game and names the TypeScript; a good change starts it again.
             speed.write_text("export const SPEED: number = 200;\n", encoding="utf8")
@@ -134,9 +152,11 @@ def main():
             got, picture = run.next("error", source="game")
             assert "speed 200 at once" in got["text"] and re.search(r"src/main\.ts:14:\d+", got["text"]), got
             assert near(picture, 800, 330, red), "the last picture stays"
+            run.checked()
             speed.write_text("export const SPEED: number = 3;\n", encoding="utf8")
             run.next("started")
-            assert run.finish()["result"]["events"] == 9
+            run.checked()
+            assert run.finish()["result"]["events"] == 15 and not run.early
 
         # From its own camera, behind the wall; from its left side nothing of the wall is where it was.
         with Preview(exe, project, root / "away", 1, "--camera", "2,0,-20,3.14159265,0", *extra) as away:
@@ -168,7 +188,7 @@ def main():
             got, _ = run.next("error", source="scene")
             assert "lists no asset" in got["text"] and "Scenes/main.json" in got["text"], got
             run.finish()
-    print(f"V2Preview: shader {shader_ms:.0f} ms, scripts {script_ms:.0f} ms after the change was seen")
+    print(f"V2Preview: shader {shader_ms:.0f} ms, scripts {script_ms:.0f} ms, their types {types_ms:.0f} ms after the change was seen")
     return 0
 
 

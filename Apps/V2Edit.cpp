@@ -11,7 +11,7 @@ using Json = nlohmann::json;
 namespace fs = std::filesystem;
 
 Json editCommand(int argc, char** argv) {
-    const std::string usage = "edit [--dry-run] <project.haniya|dir> <requests.json | - | '{\"op\": \"list\"}'>";
+    const auto usage = usageOf("edit");
     const auto args = parse(argc, argv, usage, {}, {"--dry-run"});
     if (args.positional.size() != 2) throw std::invalid_argument(usage);
     const auto& given = args.positional[1];

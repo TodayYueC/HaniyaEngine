@@ -288,10 +288,12 @@ def models(exe, root, args):
             part = deeper
         assert part["object"] == "imported" and part["member"].endswith("house1"), part
         w.drag(screen(0, 1, 1), screen(3, 1, 6))
-        assert near(w.values(part["member"], "imported")["translation"], [3, 0, 5], 0.1)
+        moved = w.values(part["member"], "imported")
+        assert near(moved["translation"], [3, 0, 5], 0.1), (part, moved, w.values("", "imported"), w.problems)
         w.key("Escape")
         w.drag(screen(-6, 1, 1), screen(-6, 1, 3))
-        assert near(w.values("", "imported")["translation"], [0, 1, 2], 0.1)
+        moved = w.values("", "imported")
+        assert near(moved["translation"], [0, 1, 2], 0.1), (moved, w.problems)
         w.key("KeyS", "ControlLeft")
         w.close()
         w.end()

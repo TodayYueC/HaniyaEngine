@@ -98,13 +98,22 @@ struct Generating {
     bool places = false;             // The result says where in the source its parts were made.
 };
 
-// Build.cpp implements it; there is none outside of builds.
+// Build.cpp implements it, for builds and for tools that run a game while it is written.
+struct Instance;
 struct BuildRun {
     enum class Kind { Node, Component, Event, System, Test };
     virtual ~BuildRun() = default;
     virtual void declared(JSContext* ctx, Kind kind, const std::string& name) = 0;
     virtual JSValue generate(JSContext* ctx, const Generating& generator, JSValueConst fn) = 0;
     virtual void observed(JSContext* ctx, const std::string& what) = 0;
+    virtual void loaded() = 0;  // All modules ran.
+};
+
+// Is asked before the modules of a running game load. Without an answer they load as they are.
+class LoadWatch {
+public:
+    virtual ~LoadWatch() = default;
+    virtual Result<std::unique_ptr<BuildRun>> begin(Instance& inst) = 0;
 };
 
 struct TestEntry {

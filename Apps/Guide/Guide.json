@@ -1,0 +1,109 @@
+{
+  "engine": "HaniyaEngine: games written in TypeScript and Slang, run by native code. Every command prints one JSON object: {\"ok\": true, \"result\": ...} or {\"ok\": false, \"error\": ..., \"help\": ...}. Places in errors are file:line:column of the project.",
+  "start": [
+    "haniya new MyGame                      writes a small game that runs; read its files first",
+    "haniya dts MyGame --find geometry      declarations of the TypeScript interface that mention something; without --find all of it",
+    "python Tools/BuildTs.py MyGame         checks src/*.ts and writes dist/*.js, which the game runs",
+    "haniya test MyGame                     runs the game's own tests",
+    "haniya v2 MyGame request.json          plays without a window: input, pictures, what is at a pixel",
+    "haniya preview MyGame                  a window that follows every saved file"
+  ],
+  "project": {
+    "project.haniya": "JSON: format 2, id (32 hex digits), name, entry, window, actions, fonts, sounds, extensions, limits, build. haniya new writes one.",
+    "src/": "TypeScript, main.ts is the entry; *.test.ts hold tests. import from \"@haniya/engine\", from other files, and from npm packages that only calculate (npm install <name> in the project).",
+    "Shaders/": "Slang: water.slang is the material shader \"water\"; water.shader.json beside it says what it is, such as {\"mode\": \"hooks\", \"hooks\": [\"vertex\", \"surface\"], \"uniforms\": {\"speed\": \"float\"}}",
+    "Scenes/": "objects placed by hand; optional",
+    "Extensions/": "C++ libraries; optional",
+    "dist/": "written by Tools/BuildTs.py; never edit it"
+  },
+  "more": "haniya describe <command> says what a command takes, such as haniya describe v2",
+  "old": "haniya describe v1 is about the frozen first version (scenes with .lua scripts). New games do not use it.",
+  "commands": {
+    "describe": {"usage": "describe [command]", "does": "This text, or all about one command."},
+    "new": {"usage": "new <folder> [--name <name>]", "does": "Writes a small game that runs: a scene, a player that moves, a test. The folder must be new or empty."},
+    "dts": {
+      "usage": "dts [--out <file.d.ts>] [--find <text>] [<project.haniya|dir>]",
+      "does": "The TypeScript declarations of @haniya/engine, with what the native extensions of a project add. --find gives only the declarations that contain the text."
+    },
+    "preview": {
+      "usage": "preview [--validation] [--require-validation] [--gpu <index or part of its name>] [--size WxH] [--camera x,y,z,yaw,pitch] [--record <folder>] [--events <n>] [--hidden] [--control] <project.haniya|dir>",
+      "does": "The game in a window. Saved TypeScript, shaders and scenes take effect at once while the game goes on. F6 edits the scene with the mouse.",
+      "output": "One JSON object a line, as things happen: started, reloaded, checked (the types are right), error, edited. --record adds a picture to each.",
+      "control": "With --control one JSON object a line is read from standard input, and each gets an answer event: any request of haniya edit, or one of these.",
+      "requests": {
+        "input": {"op": "input", "events": [{"move": [640, 360]}, {"press": "left"}, {"release": "left"}, {"keyDown": "KeyW"}, {"keyUp": "KeyW"}, {"wheel": 1}, {"focus": false}]},
+        "state": {"op": "state"},
+        "save": {"op": "save"},
+        "close": {"op": "close"}
+      }
+    },
+    "v2": {
+      "usage": "v2 [--validation] [--require-validation] [--gpu <index or part of its name>] <project.haniya|dir> <request.json>",
+      "does": "Plays without a window and answers questions about it. The request is a JSON file; its operations run in order in one game.",
+      "example": {"seed": 1, "viewport": [1280, 720], "ops": [{"op": "step", "count": 60}, {"op": "capture", "path": "picture.png"}, {"op": "query", "x": 640, "y": 360}]},
+      "operations": {
+        "step": {"takes": {"op": "step", "count": 60, "render": false}, "does": "Fixed steps of the game, as many as count. Gives the tick and the metrics of the scripts."},
+        "input": {
+          "takes": {"op": "input", "keysDown": ["KeyD", "Space"], "mouse": [640, 360], "mouseDown": [0], "wheel": [0, 1], "text": "abc", "gamepads": [{"axes": [1, 0, 0, 0, 0, 0], "buttons": [0]}], "touches": [{"id": 1, "x": 10, "y": 20}], "focus": true},
+          "does": "What is held from now on; every field is optional. Keys have the names of KeyboardEvent.code. An empty list lets go."
+        },
+        "action": {"takes": {"op": "action", "name": "right", "value": 1}, "does": "One value of an action of project.haniya for the next step only, whatever is bound to it."},
+        "capture": {"takes": {"op": "capture", "path": "picture.png"}, "does": "The picture as PNG. alpha, 0 to 1, shows a moment between the last two steps."},
+        "query": {"takes": {"op": "query", "x": 640, "y": 360}, "does": "What is at a pixel: entity, mesh, material, depth, color and the line of code that made it. {\"mesh\": \"name\"} finds a pixel of a mesh instead."},
+        "describe": {"takes": {"op": "describe"}, "does": "What the running game consists of: components, systems, events, assets, generators."},
+        "dts": {"takes": {"op": "dts"}, "does": "The declarations, as haniya dts gives them."},
+        "viewport": {"takes": {"op": "viewport", "width": 1920, "height": 1080}, "does": "Another size of the picture."},
+        "audio": {"takes": {"op": "audio"}, "does": "Sounds since the last time."},
+        "window": {"takes": {"op": "window"}, "does": "What the game asked of its window, key bindings the player changed, and rumble."},
+        "debug": {"takes": {"op": "debug", "visible": true}, "does": "Whether pictures show the lines of ctx.debug."},
+        "profile": {"takes": {"op": "profile", "steps": 120, "warmup": 60}, "does": "Where the time of a frame goes."},
+        "memory": {"takes": {"op": "memory"}, "does": "Memory of the process, the scripts and the GPU, and how many resources there are."},
+        "reload": {"takes": {"op": "reload"}, "does": "Loads dist/ again without starting anew. A mistake keeps the running scripts and is in diagnostic."},
+        "shader": {"takes": {"op": "shader", "name": "water", "path": "Shaders/water.slang"}, "does": "Compiles a shader again, from path or from code. Fields of *.shader.json, such as mode and hooks, can be given too; with path they come from the file beside it."},
+        "atmosphere": {"takes": {"op": "atmosphere", "exposure": 1.2}, "does": "Tries sky, fog and light instead of what the game set; {\"reset\": true} ends that. Fields are those of ctx.setAtmosphere."},
+        "env": {"takes": {"op": "env", "time": 12.5}, "does": "Holds the time of shaders, or replaces skyShader and fogShader; null ends that."},
+        "pipeline": {"takes": {"op": "pipeline", "reset": true}, "does": "Tries render targets and passes; fields are those of ctx.setRenderPipeline."},
+        "settings": {"takes": {"op": "settings", "settings": {}}, "does": "Tries render settings; fields are those of ctx.setRenderSettings."},
+        "recordStart": {"takes": {"op": "recordStart", "every": 1}, "does": "Records inputs, and a checksum of the game every so many steps. Before the first step."},
+        "recordFinish": {"takes": {"op": "recordFinish", "path": "run.replay"}, "does": "Ends the recording and writes it."},
+        "replay": {"takes": {"op": "replay", "path": "run.replay"}, "does": "Plays a recording in a game of its own and names the first step that differs."}
+      }
+    },
+    "test": {
+      "usage": "test [--validation] [--require-validation] [--gpu <index or part of its name>] [--size 640x360] [--max-steps 36000] <project.haniya|dir> [part of a test's name]",
+      "does": "Runs what defineTest registers in src/*.test.ts. Failures name the step, the object and the values."
+    },
+    "profile": {
+      "usage": "profile [--validation] [--require-validation] [--gpu <index or part of its name>] [--size 1280x720] [--warmup 60] [--steps 120] [--request request.json] <project.haniya|dir>",
+      "does": "Splits the time of a frame into systems, parts of scripts, drawing and passes of the GPU, slowest first. The request, as for v2, brings the game to the place of interest first."
+    },
+    "edit": {
+      "usage": "edit [--dry-run] <project.haniya|dir> <requests.json | - | '{\"op\": \"list\"}'>",
+      "does": "Changes objects of the scene without a window, also those that code made; the changes stay when the code runs again. Takes one request or a list, which is saved as a whole or not at all.",
+      "fields": "object: name or id of an object, or the key of defineScene. member: a part of it, such as village/house2.",
+      "requests": {
+        "objects": {"op": "objects", "object": "yard"},
+        "set": {"op": "set", "object": "yard", "member": "towers/tower2", "values": {"translation": [3, 0, 0], "scale": [1, 2, 1], "visible": true}},
+        "add": {"op": "add", "shows": "Models/tree.glb", "name": "tree", "translation": [0, 0, 5]},
+        "copy": {"op": "copy", "object": "tree", "name": "tree2", "translation": [2, 0, 5]},
+        "delete": {"op": "delete", "object": "yard", "member": "towers/tower4"},
+        "rename": {"op": "rename", "object": "tree2", "name": "oak"},
+        "list": {"op": "list"},
+        "revert": {"op": "revert", "object": "yard", "member": "towers/tower2"},
+        "keep": {"op": "keep", "object": "yard", "member": "towers/tower2", "field": "translation"},
+        "detach": {"op": "detach", "object": "yard", "member": "towers", "file": "Models/towers.glb"},
+        "export": {"op": "export", "object": "yard", "file": "yard.glb"},
+        "undo": {"op": "undo"},
+        "redo": {"op": "redo"}
+      }
+    },
+    "build": {
+      "usage": "build [--cache <folder>] [--cache-size <MiB>] [--jobs <threads>] [--quality <name>] [--show all|changed|<kind>|<node>] [--last] [--out <folder> [--map <file>] [--scripts auto|compiled|interpreted]] <project.haniya|dir>",
+      "does": "Makes static content once, so that players load it. --out writes the game as it ships: no code of generators, scripts as machine code. Afterwards python Tools/PackV2.py makes a folder that runs without the engine."
+    },
+    "trace": {
+      "usage": "trace <release.map.json> <dist/main.js:line:column | asset[/part] | object id[/member]>",
+      "does": "From a place in a release back to the TypeScript."
+    }
+  }
+}

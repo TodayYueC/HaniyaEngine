@@ -230,6 +230,7 @@ struct DebugLine {
 };
 struct TestInfo { std::string name, location; };
 
+class LoadWatch;  // For tools; see watchLoads in Build.hpp.
 struct Services {
     render::Resources* resources = nullptr;
     std::function<Result<render::ModelData>(std::string_view path)> importModel;
@@ -260,6 +261,7 @@ struct Services {
     // Development only: without them ctx.debug and ctx.measure cost nothing and tests are left out.
     std::function<void(std::span<const DebugLine>)> debugLines;
     std::function<void(std::string_view system, std::string_view part, double milliseconds)> partTime;
+    std::shared_ptr<LoadWatch> loading;  // Answers static generators whose results are known.
     bool tests = false;  // Load *.test.js modules after the entry and keep what defineTest registers.
     std::vector<NativeFunction> nativeFunctions;
     std::vector<ShaderCompileRequest> gpuOperators;  // Slang programs of extensions, by name in gpu.

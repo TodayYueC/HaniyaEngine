@@ -3,8 +3,9 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A`、`M3-B`、`M3-K`、`M3-L`、`M3-M` 完成，下一项 `M3-N`
+## 当前状态：`M3-A`、`M3-B`、`M3-K`–`M3-N` 完成，下一项 `M3-O`
 
+- **`M3-N`**：`haniya` 自带 v2 说明书、`haniya new`、npm 包、约 0.6 秒的重载，契约见 [Script.md](Contracts/Script.md) 第 13、14 节，实测见 [Progress.md](Progress.md)。
 - **`M3-M`**：发行构建把脚本编译成机器码，目标达到，见 [D-011](Decisions/D-011-CompiledScripts.md)。
 - **`M3-L`**：预览窗口按 `F6` 直接编辑，契约见 [Editing.md](Contracts/Editing.md)。
 - **`M3-K`**（`81cf44b`、`9ae3ede`）：静态地图、人工改动、断开联系、`.glb` 导出与 `haniya edit`，契约见 [Editing.md](Contracts/Editing.md)，实测见 [Progress.md](Progress.md)。未测：导出的 `.glb` 在其他软件中打开；图形类测试与 Linux 留到 `M3-F`。
@@ -67,4 +68,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M3-N`：先看 `0423707` 之后的 CI 中 Ubuntu 的 `V2PreviewEdit` 是否通过；再按执行手册补全 `haniya describe` 与各命令的提示，支持纯计算的 npm 包，并缩短从保存到看见新画面的时间。
+做 `M3-O`：先看上一次 CI 中 Ubuntu 的 `V2PreviewEdit`（断言现在输出实际位置）与首次在 CI 上运行的 `V2Preview`；再按执行手册依次补文件、世界状态、后台任务、网络、声音与无窗口服务端，并让 `ctx.get`、`ctx.set` 变快。

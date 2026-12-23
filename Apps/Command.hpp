@@ -9,6 +9,7 @@ struct DesktopCommands {
     nlohmann::json (*module)(int argc, char** argv) = nullptr;
     nlohmann::json (*v2)(int argc, char** argv) = nullptr;
     bool (*isV2)(int argc, char** argv) = nullptr;
+    std::string (*help)(int argc, char** argv) = nullptr;
 };
 
 int commandMain(int argc, char** argv, const DesktopCommands* desktop = nullptr);

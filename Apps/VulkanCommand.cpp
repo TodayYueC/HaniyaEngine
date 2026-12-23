@@ -234,6 +234,6 @@ int main(int argc, char** argv) {
         for (auto id : image.ids)
             if (auto code = codes.at(id)) ++counts.at(code-1);
         return counts;
-    }, haniya::moduleCommand, haniya::v2Command, haniya::isV2Command};
+    }, haniya::moduleCommand, haniya::v2Command, haniya::isV2Command, helpFor};
     return haniya::commandMain(argc, argv, &commands);
 }

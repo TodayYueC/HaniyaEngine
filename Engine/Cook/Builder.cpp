@@ -141,6 +141,8 @@ void Builder::work(const Node& node, const Known* before, Outcome& out) {
             out.product = entry.product;
             out.bytes = entry.bytes;
             out.note = entry.note;
+            std::scoped_lock guard(mutex_);
+            recent_ = {entry.product, found.bytes};
             return;
         }
     }
@@ -331,6 +333,7 @@ Result<std::shared_ptr<const Bytes>> Builder::product(const std::string& id) {
         std::scoped_lock guard(mutex_);
         if (const auto it = unsaved_.find(id); it != unsaved_.end()) return it->second;
         digest = outcomes_.at(id).product;
+        if (recent_.first == digest && recent_.second) return recent_.second;
     }
     auto found = store_.product(digest);
     if (found.state != Lookup::Found)

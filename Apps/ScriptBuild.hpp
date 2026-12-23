@@ -30,16 +30,18 @@ private:
     Files known_, seen_;
 };
 
-// Runs Tools/BuildTs.py beside the game. dist/ stays as it is when it fails.
+// Runs Tools/BuildTs.py beside the game. New scripts are in dist/ before their types are checked, which takes much longer.
 class ScriptBuild {
 public:
     // Looks for the tool in `from` and the folders above it.
-    ScriptBuild(const std::filesystem::path& from, std::filesystem::path project, std::filesystem::path declarations);
+    // `folder` holds the declarations, engine.d.ts, and what makes the next build faster.
+    ScriptBuild(const std::filesystem::path& from, std::filesystem::path project, std::filesystem::path folder);
     ~ScriptBuild();
     ScriptBuild(const ScriptBuild&) = delete;
     ScriptBuild& operator=(const ScriptBuild&) = delete;
 
     struct Result {
+        enum class Stage { Written, Checked } stage;  // Written: dist/ is new, or stays as it was after a failure.
         bool good;
         std::string text;  // What went wrong, with places as "src/main.ts:12:5".
     };
@@ -50,8 +52,9 @@ public:
 private:
     void stop();
 
-    std::filesystem::path tool_, project_, declarations_;
+    std::filesystem::path tool_, project_, folder_;
     SDL_Process* process_ = nullptr;
     std::string output_, failure_;
+    bool written_ = false;  // Of this run.
 };
 }  // namespace haniya

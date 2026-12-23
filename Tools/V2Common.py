@@ -51,6 +51,11 @@ def find_ts_tool(repo: Path, name: str, env_var: str, required: bool = True) -> 
     override = os.environ.get(env_var)
     if override and Path(override).is_file():
         return str(Path(override).resolve())
+    if name == "esbuild":  # The program itself starts much faster than the script around it.
+        for folder in sorted((repo / "Tools" / "ts" / "node_modules" / "@esbuild").glob("*")):
+            for program in (folder / "esbuild.exe", folder / "bin" / "esbuild"):
+                if program.is_file():
+                    return str(program)
     suffix = ".cmd" if sys.platform == "win32" else ""
     local = repo / "Tools" / "ts" / "node_modules" / ".bin" / f"{name}{suffix}"
     if local.is_file():

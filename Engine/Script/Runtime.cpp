@@ -242,6 +242,21 @@ std::string placeIn(std::string_view stack) {
     }
     return {};
 }
+
+// What to do about a name that only browsers or Node.js have, for "X is not defined".
+std::string_view elsewhere(std::string_view name) {
+    struct Names { std::string_view names, advice; };
+    static constexpr Names known[] = {
+        {" setTimeout setInterval clearTimeout clearInterval setImmediate requestAnimationFrame ", "a game has no timers; count ctx.tick or ctx.dt in a system"},
+        {" window document navigator location HTMLElement HTMLCanvasElement Image Audio AudioContext customElements history screen alert ",
+         "only browsers have it; pictures, sound, windows and input come from @haniya/engine"},
+        {" fetch XMLHttpRequest WebSocket Worker localStorage sessionStorage indexedDB Blob File FileReader URL URLSearchParams crypto ", "only browsers and Node.js have it"},
+        {" process Buffer require module exports __dirname __filename global ", "only Node.js has it; a game can use code that only calculates, as ES modules"},
+    };
+    for (const auto& each : known)
+        if (each.names.find(" " + std::string(name) + " ") != each.names.npos) return each.advice;
+    return {};
+}
 }  // namespace
 
 Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackPath) {
@@ -249,6 +264,11 @@ Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackP
     const char* msg = JS_ToCString(ctx, ex);
     std::string text = msg ? msg : "script exception";
     if (msg) JS_FreeCString(ctx, msg);
+
+    if (constexpr std::string_view end = " is not defined"; text.ends_with(end)) {
+        const auto name = std::string_view(text).substr(0, text.size() - end.size());
+        if (const auto advice = elsewhere(name.substr(name.rfind(' ') + 1)); !advice.empty()) text += ": " + std::string(advice);
+    }
 
     std::string path(fallbackPath);
     const std::string customCode = jsReadStringProp(ctx, ex, "__haniyaCode");

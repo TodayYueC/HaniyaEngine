@@ -111,19 +111,17 @@ Json gameState(const Simulation& sim) {
 
 static Json run(int argc, char** argv, const DesktopCommands* desktop) {
     const std::string_view cmd = argc > 1 ? argv[1] : "describe";
-    if (cmd == "describe" && argc <= 2) {
+    if (desktop && desktop->v2 && desktop->isV2(argc,argv)) return desktop->v2(argc,argv);
+    if (cmd == "describe" && (argc <= 2 || (argc == 3 && std::string_view(argv[2]) == "v1"))) {
         auto capabilities = describe(desktop);
         capabilities["display"]["moduleObservation"] = bool(desktop && desktop->module);
-        capabilities["display"]["v2Observation"] = bool(desktop && desktop->v2);
         if (desktop && desktop->module) capabilities["commands"].push_back("module project request.json");
-        if (desktop && desktop->v2) for (const char* line : {"v2 project request.json", "test project [name]", "profile project"}) capabilities["commands"].push_back(line);
         return capabilities;
     }
     if (cmd == "module") {
         if (!desktop || !desktop->module) throw std::invalid_argument("module: project observation unavailable in this build");
         return desktop->module(argc,argv);
     }
-    if (desktop && desktop->v2 && desktop->isV2(argc,argv)) return desktop->v2(argc,argv);
     if (cmd == "v2" || cmd == "test") throw std::invalid_argument(std::string(cmd)+": project observation unavailable in this build");
     const bool editor = cmd=="edit" || cmd=="editor-shot" || cmd=="studio" || cmd=="feedback" ||
                         cmd=="projects" || cmd=="projects-shot";
@@ -236,7 +234,7 @@ int commandMain(int argc, char** argv, const DesktopCommands* desktop) try {
     std::cout << response.dump() << '\n';
     return failed ? 2 : 0;
 } catch (const std::exception& error) {
-    std::cout << Json{{"ok", false}, {"error", error.what()}, {"help", "haniya describe"}}
+    std::cout << Json{{"ok", false}, {"error", error.what()}, {"help", desktop && desktop->help ? desktop->help(argc,argv) : "haniya describe"}}
         .dump(-1, ' ', false, Json::error_handler_t::replace) << '\n';
     return 1;
 }

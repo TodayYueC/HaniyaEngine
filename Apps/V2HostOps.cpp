@@ -1,4 +1,5 @@
 // The operations of `haniya v2`: one JSON object in, one out.
+#include "V2Command.hpp"
 #include "V2Host.hpp"
 #include "V2InputJson.hpp"
 #include "Png.hpp"
@@ -251,6 +252,6 @@ Json V2Host::run(const Json& op) {
         }
         return out;
     }
-    throw std::invalid_argument("unknown v2 op: " + kind);
+    throw std::invalid_argument("there is no operation " + kind + "; operations are " + operationNames());
 }
 }  // namespace haniya

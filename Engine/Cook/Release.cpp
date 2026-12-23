@@ -97,6 +97,13 @@ private:
             if (auto error = write(work_ / scriptsFile, *scripts_->library)) return error;
             out_.compiler = scripts_->compiler, out_.compiledFunctions = scripts_->functions, out_.interpreted = scripts_->interpreted, out_.scriptBytes = scripts_->library->size();
         }
+        // The licenses of the npm packages that Tools/BuildTs.py put there.
+        const auto packages = manifest.modulesDir + "/npm/";
+        if (std::any_of(stripped_.modules.begin(), stripped_.modules.end(), [&](const auto& m) { return m.first.starts_with(packages); })) {
+            auto text = readerOf(project_)(packages + "licenses.txt");
+            if (auto* error = std::get_if<Error>(&text)) return Error{error->code, packages + "licenses.txt", "the licenses of npm packages have to come with the game; run Tools/BuildTs.py again"};
+            if (auto error = write(work_ / "licenses/npm.txt", std::get<Bytes>(text))) return error;
+        }
         for (const auto* files : {&manifest.sounds, &manifest.fonts})
             for (const auto& [name, path] : *files) if (auto error = copy(path)) return error;
         for (const auto& extension : project_.extensions.loaded()) if (auto error = copy(extension.file)) return error;

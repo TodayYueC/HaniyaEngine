@@ -1,0 +1,15 @@
+{
+  "format": 2,
+  "id": "%ID%",
+  "name": "%NAME%",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "tickHz": 60,
+  "window": { "title": "%NAME%", "width": 1280, "height": 720, "resizable": true },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft"],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"]
+  }
+}

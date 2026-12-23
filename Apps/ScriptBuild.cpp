@@ -1,4 +1,5 @@
 #include "ScriptBuild.hpp"
+#include "ToolFolder.hpp"
 #include <haniya/base/Paths.hpp>
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -40,16 +41,9 @@ std::vector<fs::path> FileWatch::changed() {
     return out;
 }
 
-ScriptBuild::ScriptBuild(const fs::path& from, fs::path project, fs::path declarations)
-    : project_(std::move(project)), declarations_(std::move(declarations)) {
-    for (auto folder = fs::absolute(from);; folder = folder.parent_path()) {
-        std::error_code ec;
-        if (fs::is_regular_file(folder / "Tools" / "BuildTs.py", ec)) {
-            tool_ = folder / "Tools" / "BuildTs.py";
-            break;
-        }
-        if (folder == folder.parent_path()) break;
-    }
+ScriptBuild::ScriptBuild(const fs::path& from, fs::path project, fs::path folder)
+    : project_(std::move(project)), folder_(std::move(folder)) {
+    if (const auto tools = toolFolder(from); !tools.empty()) tool_ = tools / "BuildTs.py";
 }
 
 ScriptBuild::~ScriptBuild() { stop(); }
@@ -66,6 +60,7 @@ void ScriptBuild::start() {
     stop();
     output_.clear();
     failure_.clear();
+    written_ = false;
     if (tool_.empty()) {
         failure_ = "TypeScript is not built: Tools/BuildTs.py is in no folder above the haniya program";
         return;
@@ -76,8 +71,8 @@ void ScriptBuild::start() {
     const char* python = "python3";
 #endif
     const auto utf8 = [](const fs::path& path) { const auto text = path.u8string(); return std::string(text.begin(), text.end()); };
-    const std::array<std::string, 4> args{utf8(tool_), utf8(project_), "--dts", utf8(declarations_)};
-    const char* line[] = {python, "-X", "utf8", args[0].c_str(), args[1].c_str(), args[2].c_str(), args[3].c_str(), nullptr};
+    const std::array<std::string, 6> args{utf8(tool_), utf8(project_), "--dts", utf8(folder_ / "engine.d.ts"), "--live", utf8(folder_ / "scripts")};
+    const char* line[] = {python, "-X", "utf8", args[0].c_str(), args[1].c_str(), args[2].c_str(), args[3].c_str(), args[4].c_str(), args[5].c_str(), nullptr};
     const auto properties = SDL_CreateProperties();
     SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, static_cast<void*>(line));
     SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
@@ -88,30 +83,39 @@ void ScriptBuild::start() {
 }
 
 std::optional<ScriptBuild::Result> ScriptBuild::poll() {
-    if (!failure_.empty()) return Result{false, std::exchange(failure_, {})};
+    using Stage = Result::Stage;
+    if (!failure_.empty()) return Result{Stage::Written, false, std::exchange(failure_, {})};
     if (!process_) return {};
     const auto drain = [&] {
         char block[4096];
         while (const auto size = SDL_ReadIO(SDL_GetProcessOutput(process_), block, sizeof block)) output_.append(block, size);
     };
     drain();
+    std::erase(output_, '\r');
+    if (constexpr std::string_view mark = "BuildTs: transpiled\n"; !written_ && output_.starts_with(mark)) {
+        output_.erase(0, mark.size());
+        written_ = true;
+        return Result{Stage::Written, true, {}};
+    }
     int code = 0;
     if (!SDL_WaitProcess(process_, false, &code)) return {};
     drain();
     SDL_DestroyProcess(process_);
     process_ = nullptr;
-    if (!code) return Result{true, {}};
+    const auto stage = written_ ? Stage::Checked : Stage::Written;
+    if (!code) return Result{stage, true, {}};
     // tsc writes "../../game/src/main.ts(12,5): error TS1: ..."; the place reads like everywhere else in the engine.
     std::string text;
     std::erase(output_, '\r');
-    static const std::regex place(R"(^\S*?(src/\S+\.ts)\((\d+),(\d+)\): (?:error )?)");
+    static const std::regex place(R"(^\S*?(src/\S+\.ts)\((\d+),(\d+)\): (?:error:? )?)");
     for (std::size_t at = 0; at < output_.size();) {
         const auto end = std::min(output_.find('\n', at), output_.size());
-        const auto line = output_.substr(at, end - at);
+        auto line = output_.substr(at, end - at);
         at = end + 1;
-        if (line.empty() || line.starts_with("FAIL: tsc")) continue;
+        if (line.starts_with("FAIL: ")) line = line.ends_with(':') ? "" : line.substr(6);  // What follows says it all.
+        if (line.empty()) continue;
         text += (text.empty() ? "" : "\n") + std::regex_replace(line, place, "$1:$2:$3: ");
     }
-    return Result{false, std::move(text)};
+    return Result{stage, false, std::move(text)};
 }
 }  // namespace haniya

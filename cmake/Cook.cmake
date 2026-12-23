@@ -35,7 +35,8 @@ add_library(haniya_cook STATIC
   Engine/Cook/Release.cpp
   Engine/Cook/Standing.cpp
   Engine/Cook/Project.cpp
-  Engine/Cook/Report.cpp)
+  Engine/Cook/Report.cpp
+  Engine/Cook/Reuse.cpp)
 target_sources(haniya_cook PRIVATE "${PROJECT_BINARY_DIR}/generated/EngineDigest.inc")
 target_include_directories(haniya_cook PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Cook/include" PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(haniya_cook PUBLIC haniya_runtime PRIVATE haniya_script_native nlohmann_json::nlohmann_json Threads::Threads)
@@ -46,7 +47,7 @@ else()
 endif()
 
 if(BUILD_TESTING)
-  foreach(test Cook CookProject Release Compiled)
+  foreach(test Cook CookProject Release Compiled Reuse)
     add_executable(${test}Tests Tests/Contracts/${test}Tests.cpp)
     target_link_libraries(${test}Tests PRIVATE haniya_cook nlohmann_json::nlohmann_json)
     if(MSVC)

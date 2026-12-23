@@ -17,6 +17,8 @@ public:
     std::vector<GeneratorNote> notes;
 
 protected:
+    // Notes what the files that a generator declares hold now. Gives a reason if its result must not be kept.
+    virtual std::string readFiles(Context&, const std::vector<std::string>& files);
     const ModuleGraph& graph_;
     script::SharedChanges sharedBefore_, sharedAfter_;  // The last generator.
 
@@ -35,7 +37,10 @@ private:
 // Names of what is another in `b` than in `a`.
 std::set<std::string> differences(const script::SharedChanges& a, const script::SharedChanges& b);
 script::BuildPlan planOf(const ModuleGraph&);
-Values commonValues(const Opened&, const Hosting&, Sources&);  // All that modules can see besides their own text.
+// All that modules can see besides their own text and native extensions.
+Values commonValues(const runtime::ProjectManifest&, const std::string& fonts, Sources&);
+Values commonValues(const Opened&, const Hosting&, Sources&);
+Node moduleNode(const std::string& path);  // "module:<path>": what is in the text of a module.
 Node scriptNode(const Opened&, Sources&, const std::vector<std::string>& paths, const Values& common, const std::string& id);
 struct Linked {
     ModuleGraph graph;

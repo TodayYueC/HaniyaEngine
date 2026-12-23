@@ -127,11 +127,20 @@
 - **`haniya v2` 新增操作**：`settings`、`debug`、`profile`；`capture` 可带 `alpha`（两步之间的位置），`step` 可带 `render: true`（逐步绘制，用于 TAA）；请求可带 `bindings`；三条命令都可用 `--gpu` 选择显卡。
 - **源码位置**：`Tools/BuildTs.py` 在 `dist/` 旁写出 `*.js.map`（不入库、不打包）。工程里有它时，报错、拾取、性能查询和测试失败都给出 TypeScript 的文件与行列；没有时给出 `dist/*.js` 的位置。损坏的映射文件会报错。实体的 `Origin` 本身仍记录 JS 位置，不影响摘要。
 
-## 13. 预览窗口（`M2-F`）
+## 13. npm 包（`M3-N`）
+
+- 工程自己的 `node_modules/` 中只做计算的包可以导入。`Tools/TsPackages.py` 用 esbuild 把用到的名字打包成 `dist/npm/<包名>.js`，几个包共用的部分单独成块，只有一份；工程模块中的导入改写为相对路径，行号不变。引擎仍只认识工程内的模块。
+- ES 模块与 CommonJS 都支持，`import * as x` 得到整个包。`export * from` 一个 CommonJS 包会报错，因为它的名字运行时才知道，要写出名字。
+- `dist/npm/licenses.txt` 收集进入打包的每个包（含间接依赖）的名称、版本、作者与许可证全文，`haniya build --out` 复制为 `licenses/npm.txt`，缺少时拒绝输出。包没有写许可证时转译照常完成并给出提示。
+- 找不到包、需要 Node.js 模块时，转译失败并说明哪个包需要什么。运行时使用浏览器或 Node.js 才有的全局名字，`ReferenceError` 后面附上原因和替代做法。
+
+## 14. 预览窗口（`M2-F`、`M3-N`）
 
 `haniya preview <工程> [--size 1280x720] [--gpu 序号或名称] [--camera x,y,z,yaw,pitch]` 在窗口中运行游戏，与 `player` 用同一段主循环（`Apps/V2Play`）。
 
-- **自动重载**：保存 `src/**/*.ts` 后在后台运行 `Tools/BuildTs.py`，成功后重载脚本，世界保持不变；保存 `Shaders/*.slang` 或 `*.shader.json` 后只编译改过的那个着色器。只在第一步搭建场景的代码要按 `F5` 重新开局才会再次执行。
+- **自动重载**：保存 `src/**/*.ts` 后在后台运行 `Tools/BuildTs.py --live`，转译完就重载脚本，世界保持不变；类型检查继续在后台进行，通过时发出 `checked` 事件，不通过时发出来源为 `types` 的 `error` 事件并显示在画面上，游戏照常运行新脚本。命令行直接运行 `BuildTs.py` 时，类型不对就不写 `dist/`。
+- **只重跑有变化的生成器**：代码、所用的值、声明的文件与全局对象都没有变的静态生成器，直接取构建缓存中的结果，规则与 `haniya build` 相同（`Engine/Cook/Reuse.cpp`，`Services::loading`）。没有写 `lifetime` 而读取了时钟的生成器每次都执行。`StylizedBay`（RTX 4070 SUPER）从保存到新画面：改一行普通脚本约 0.6 秒，改动整张地图的生成代码约 0.9–1.0 秒，此前都是 2.1 秒。缓存为空时，第一次打开要多花约 0.7 秒。
+- 保存 `Shaders/*.slang` 或 `*.shader.json` 后只编译改过的那个着色器。只在第一步搭建场景的代码要按 `F5` 重新开局才会再次执行。
 - **出错**：保留上一个可用版本，画面左下角显示文件、行列与原因。游戏运行中抛错时停在最后一帧，下一次改对后自动重新开局。
 - **按键**：`F1` 自由相机（`WASD`、`QE`、鼠标、滚轮调速、`Shift` 加速），`F2` 隐藏数据，`F3` 调试画线，`F4` 暂停，`F5` 重新开局，`F6` 直接修改场景（见 [Editing.md](Editing.md)）。这六个键不会传给游戏。
 - **左上角数据**：帧率、平均与最慢帧时间、逻辑、绘制与 GPU 耗时、绘制次数、步数。

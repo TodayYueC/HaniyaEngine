@@ -28,7 +28,7 @@ HaniyaEngine 为 AI Agent 完成整个游戏而设计：理解工程、编写代
 
 | 步骤 | AI 使用的能力 |
 | --- | --- |
-| 理解 | `describe` 以 JSON 列出模块、组件、系统和生成器，`dts` 返回准确的 TypeScript 接口 |
+| 理解 | 运行 `haniya` 就能看到全部命令、工程结构和起步步骤；`describe` 以 JSON 列出模块、组件、系统和生成器，`dts` 返回准确的 TypeScript 接口，也可以只查一个词 |
 | 创作 | TypeScript 编写玩法与内容，Slang 编写着色器，C++20 扩展承担重计算 |
 | 运行 | `step` 按固定步推进，`input` 输入按键、鼠标和文字 |
 | 观察 | `capture` 把画面渲染为 PNG，`audio` 报告触发过的音效 |
@@ -171,7 +171,7 @@ build-vk/Release/haniya.exe preview Samples/Games/StylizedBay
 
 ```powershell
 npm install --prefix Tools/ts
-python Tools/BuildTs.py Samples/Games/Starter --build-dir build-vk
+python Tools/BuildTs.py Samples/Games/Starter
 ```
 
 <details>

@@ -131,6 +131,11 @@ inline renderer::ShaderSource jsonToShaderSource(const nlohmann::json& op, const
         if (!insideProjectRoot(root, full))
             throw std::invalid_argument("shader path escapes project root: " + rel);
         src.code = readFileText(full);
+        // What the file beside it says holds here too, unless the operation says otherwise.
+        const auto beside = std::filesystem::path(full).replace_extension(".shader.json");
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(beside, ec) && !op.contains("mode") && !op.contains("hooks"))
+            applyShaderMeta(nlohmann::json::parse(readFileText(beside)), src);
     } else {
         throw std::invalid_argument("shader op requires 'code' or 'path'");
     }
@@ -202,8 +207,12 @@ inline world::Status compileProjectShader(const runtime::ProjectManifest& manife
     const auto file = base::pathText(std::filesystem::relative(path, manifest.root));
     const auto source = projectShader(file, projectFiles(manifest));
     if (auto* error = std::get_if<base::Error>(&source)) return *error;
-    if (auto error = materials.compile(std::get<renderer::ShaderSource>(source))) return placed(std::move(*error), file);
-    return {};
+    auto error = materials.compile(std::get<renderer::ShaderSource>(source));
+    if (!error) return {};
+    std::error_code ec;
+    if (const auto beside = std::filesystem::path(path).replace_extension(".shader.json"); !std::filesystem::exists(beside, ec))
+        error->message += "\nThere is no " + base::pathText(beside.filename()) + " beside it, which says what kind of shader this is, such as {\"mode\": \"hooks\", \"hooks\": [\"surface\"]}";
+    return placed(std::move(*error), file);
 }
 
 inline world::Status loadProjectShaders(const runtime::ProjectManifest& manifest, renderer::Materials& materials) {
