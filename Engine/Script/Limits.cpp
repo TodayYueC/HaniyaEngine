@@ -109,8 +109,15 @@ std::string megaOps(std::uint64_t checks) { return std::to_string(checks / Budge
 
 }  // namespace
 
+static constexpr std::size_t reserve = 512u << 10;  // Engine functions called from the deepest script frame.
+
+std::size_t stackHere(std::size_t wanted) {
+    const auto left = nativeStackLeft(wanted + reserve);
+    const auto kept = reserve + (64u << 10);  // What asks for it is called a little deeper.
+    return std::min(wanted, left - std::min(left, kept));
+}
+
 Status createRuntime(Instance& inst, const Budget& budget) {
-    constexpr std::size_t reserve = 512u << 10;  // Engine functions called from the deepest script frame.
     if (const auto left = nativeStackLeft(budget.maxStack + reserve); left < budget.maxStack + reserve)
         return Error{ErrorCode::Exhausted, "limits.scriptStackKiB",
                      "needs " + std::to_string((budget.maxStack + reserve) >> 10) + " KiB of native stack but this program has " +

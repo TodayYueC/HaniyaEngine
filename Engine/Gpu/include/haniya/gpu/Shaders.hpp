@@ -4,6 +4,7 @@
 #include <haniya/base/Result.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -43,6 +44,9 @@ struct CompiledShader {
     }
 };
 
+// Contents of a file that a shader includes or imports, or input.missing.
+using ShaderFiles = std::function<base::Result<std::string>(std::string_view path)>;
+
 class ShaderCompiler {
 public:
     // Fails with gpu.unavailable when the Slang compiler library cannot be loaded.
@@ -52,6 +56,8 @@ public:
     // error is shader.compile with path "<file>:<line>:<column>" of the first error, and
     // diagnostics() lists every message of the last call.
     base::Result<CompiledShader> compile(std::string_view source, std::string_view path, const std::vector<EntryPoint>& entries);
+    // Where #include and import find files, for all later compilations. Without it they find none.
+    void setFiles(ShaderFiles files);
     const std::vector<Diagnostic>& diagnostics() const noexcept;
     std::string version() const;
 

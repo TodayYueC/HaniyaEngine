@@ -229,9 +229,10 @@ int commandMain(int argc, char** argv, const DesktopCommands* desktop) try {
     auto result = run(argc,argv,desktop);
     const std::string_view command = argc > 1 ? argv[1] : "";
     const bool tests = command == "test";
-    const bool failed = (command == "check" && !result.at("passed").get<bool>()) || (tests && result.at("failed").get<int>());
+    const bool built = command == "build";
+    const bool failed = (built && !result.value("ok", true)) || (command == "check" && !result.at("passed").get<bool>()) || (tests && result.at("failed").get<int>());
     Json response = {{"ok",!failed},{"result",std::move(result)}};
-    if (failed) response["error"] = tests ? "tests failed" : "scene checks failed";
+    if (failed) response["error"] = built ? "the build failed" : tests ? "tests failed" : "scene checks failed";
     std::cout << response.dump() << '\n';
     return failed ? 2 : 0;
 } catch (const std::exception& error) {

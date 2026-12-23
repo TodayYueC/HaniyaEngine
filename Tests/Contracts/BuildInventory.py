@@ -10,7 +10,7 @@ import sys
 from Dependencies import modules
 
 BASE = "Base World Digest Schedule Systems Transport Render Frame IncrementalFrame OpenRender TextureQueue Assets Dependencies BuildInventory"
-COMMON = """GameAPI ScriptHost Extensions V2Runtime V1GameModule Scene Simulation Collision Hierarchy Objectives Animation Replay
+COMMON = """GameAPI ScriptHost Extensions V2Runtime Cook CookProject V1GameModule Scene Simulation Collision Hierarchy Objectives Animation Replay
 ScriptState Rotation AuthorWorkflow Journal Session Overrides Generation AuthorHierarchy Identity Schema"""
 VULKAN = "Text Gpu GpuUnavailable Rhi Renderer Stage3DemoVulkan InFlight OpenRenderer DualLayerShader RenderGraph Atmosphere BakedVariants BakedDraw Presentation Observation"
 LEGACY = {
@@ -103,7 +103,7 @@ def snapshot(build, config):
         expected.update(COMMON.split())
         expected.update({"Glb", "Obj", "Content", "ContentGraph", "Formats", "ModelFormats"})
         required.update({"haniya_decode", "haniya_codecs", "haniya_import", "haniya_content"})
-        required.update("haniya_core haniya_gameapi haniya_script haniya_extensions haniya_runtime haniya_document haniya_v1next".split())
+        required.update("haniya_core haniya_gameapi haniya_script haniya_extensions haniya_runtime haniya_cook haniya_document haniya_v1next".split())
         if not gl:
             expected.add("NoOpenGL")
     if tools or editor:
@@ -171,7 +171,7 @@ def snapshot(build, config):
             raise ValueError("player depends on the packer")
         # Players decode asset.* files themselves; the content compiler stays a tool.
         forbidden = {"contentc", "haniya_editor", "haniya_operations", "haniya_imgui", "haniya_slang", "haniya_shaders",
-                     "haniya_material_compiler", "BakeShaders"}
+                     "haniya_material_compiler", "BakeShaders", "haniya_cook"}
         if forbidden.intersection(targets.get("player", {}).get("linkClosure", [])):
             raise ValueError("player links an authoring or shader development library")
     unexpected = PRODUCTS.intersection(targets) - required

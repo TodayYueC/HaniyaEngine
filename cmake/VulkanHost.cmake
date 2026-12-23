@@ -64,8 +64,14 @@ if(vulkan_editor)
 endif()
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp Apps/V2Host.cpp Apps/V2HostOps.cpp Apps/V2Profile.cpp
-    Apps/V2Test.cpp Apps/DebugLines.cpp)
-  target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_runtime haniya_text)
+    Apps/V2Test.cpp Apps/V2Build.cpp Apps/DebugLines.cpp)
+  haniya_source_digest("${PROJECT_BINARY_DIR}/generated/tool/RendererDigest.inc" rendererDigest "${PROJECT_SOURCE_DIR}/Engine/Gpu/*"
+    "${PROJECT_SOURCE_DIR}/Engine/Renderer/*" "${PROJECT_SOURCE_DIR}/Engine/Render/*" "${PROJECT_SOURCE_DIR}/Apps/V2Shaders.hpp")
+  haniya_source_digest("${PROJECT_BINARY_DIR}/generated/tool/TextDigest.inc" textDigest "${PROJECT_SOURCE_DIR}/Engine/Text/*"
+    "${PROJECT_SOURCE_DIR}/Apps/V2Text.hpp" "${PROJECT_SOURCE_DIR}/cmake/Text.cmake")
+  target_sources(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool/RendererDigest.inc" "${PROJECT_BINARY_DIR}/generated/tool/TextDigest.inc")
+  target_include_directories(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool")
+  target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_runtime haniya_text haniya_cook)
   haniya_slang_runtime(haniya)
   add_custom_command(TARGET haniya POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:haniya>/fonts"
@@ -91,6 +97,7 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
     add_test(NAME ModuleCommand COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/ModuleCommand.py"
       $<TARGET_FILE:haniya>)
     set_tests_properties(ModuleCommand PROPERTIES RUN_SERIAL TRUE)
+    add_test(NAME V2Build COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Build.py" $<TARGET_FILE:haniya>)
   endif()
 endif()
 set(v2_validation_args)

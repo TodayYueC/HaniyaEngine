@@ -1,0 +1,208 @@
+#include <haniya/content/Codec.hpp>
+#include <bit>
+#include <cstring>
+#include <type_traits>
+
+namespace haniya::content {
+namespace {
+static_assert(std::endian::native == std::endian::little);
+
+class Writer {
+public:
+    static constexpr bool reads = false;
+    std::vector<std::uint8_t> out;
+    void raw(const void* data, std::size_t size) {
+        const auto* at = static_cast<const std::uint8_t*>(data);
+        out.insert(out.end(), at, at + size);
+    }
+    template<class T> void size(const T& all) {
+        const std::uint64_t n = all.size();
+        raw(&n, sizeof n);
+    }
+};
+
+struct Damaged {};
+class Reader {
+public:
+    static constexpr bool reads = true;
+    explicit Reader(ByteView bytes) : left(bytes) {}
+    ByteView left;
+    void raw(void* data, std::size_t size) {
+        if (size > left.size()) throw Damaged{};
+        if (size) std::memcpy(data, left.data(), size);
+        left = left.subspan(size);
+    }
+    // Every element takes at least `each` bytes, so a damaged count never asks for more memory than the file has.
+    std::size_t count(std::size_t each) {
+        std::uint64_t n = 0;
+        raw(&n, sizeof n);
+        if (n > left.size() / each) throw Damaged{};
+        return std::size_t(n);
+    }
+};
+
+// The same functions describe the layout for both directions.
+template<class S, class T> void flat(S& s, T& v) {
+    static_assert(std::is_arithmetic_v<T> || std::is_enum_v<T>);
+    s.raw(&v, sizeof v);
+}
+template<class S> void flat(S& s, bool& v) {
+    std::uint8_t b = v;
+    s.raw(&b, 1);
+    if (b > 1) throw Damaged{};
+    v = b != 0;
+}
+template<class S, class... T> void all(S& s, T&... v) { (item(s, v), ...); }
+template<class S, class T> requires(std::is_arithmetic_v<T> || std::is_enum_v<T>) void item(S& s, T& v) { flat(s, v); }
+template<class S> void item(S& s, std::string& v) {
+    if constexpr (S::reads) v.resize(s.count(1));
+    else s.size(v);
+    s.raw(v.data(), v.size());
+}
+// Blocks of numbers without padding, copied as they are.
+template<class T> inline constexpr bool block = std::is_same_v<T, std::uint8_t> || std::is_same_v<T, std::uint32_t> || std::is_same_v<T, float> ||
+    std::is_same_v<T, double> || std::is_same_v<T, base::Vec3> || std::is_same_v<T, render::Vec2> || std::is_same_v<T, render::Vec4> ||
+    std::is_same_v<T, render::Color> || std::is_same_v<T, render::Submesh> || std::is_same_v<T, render::VertexStream>;
+template<class S, class T> void item(S& s, std::vector<T>& v);
+template<class S, class T> void item(S& s, std::optional<T>& v) {
+    bool has = v.has_value();
+    flat(s, has);
+    if constexpr (S::reads) v = has ? std::optional<T>(T{}) : std::nullopt;
+    if (has) item(s, *v);
+}
+template<class S, class K, class V, class C> void item(S& s, std::map<K, V, C>& v) {
+    if constexpr (S::reads) {
+        for (auto n = s.count(1); n; --n) {
+            K key{};
+            item(s, key);
+            item(s, v[key]);
+        }
+    } else {
+        s.size(v);
+        for (auto& [key, value] : v) {
+            auto name = key;
+            item(s, name);
+            item(s, value);
+        }
+    }
+}
+template<class S> void item(S& s, base::Vec3& v) { all(s, v.x, v.y, v.z); }
+template<class S> void item(S& s, render::Vec2& v) { all(s, v.x, v.y); }
+template<class S> void item(S& s, render::Color& v) { all(s, v.r, v.g, v.b, v.a); }
+template<class S> void item(S& s, base::Affine& v) { all(s, v.axis[0], v.axis[1], v.axis[2], v.origin); }
+template<class S> void item(S& s, render::Bounds& v) { all(s, v.low, v.high); }
+template<class S> void item(S& s, std::pair<std::uint64_t, std::uint64_t>& v) { all(s, v.first, v.second); }
+
+template<class S> void item(S& s, render::TextureData& t) {
+    // `append` is a hint about a live texture and has no meaning in a file.
+    all(s, t.width, t.height, t.format, t.srgb, t.filter, t.wrap, t.wrapV, t.mipmaps, t.pixels, t.mipPixels, t.dimension, t.layers, t.usage);
+}
+template<class S> void item(S& s, ImageAsset& a) { all(s, a.texture, a.usage, a.sourceFormat, a.sourceChannels, a.bitDepth, a.alpha); }
+template<class S> void item(S& s, TextureSlot& t) { all(s, t.role, t.image, t.usage, t.channels); }
+template<class S> void item(S& s, render::TextureUv& t) { all(s, t.set, t.offset, t.scale, t.rotation); }
+template<class S> void item(S& s, render::UniformValue& u) {
+    flat(s, u.type);
+    for (auto& word : u.words) flat(s, word);
+}
+template<class S> void item(S& s, render::MaterialData& m) {
+    all(s, m.baseColor, m.metallic, m.roughness, m.emissive, m.alpha, m.cutoff, m.doubleSided, m.unlit, m.distanceField, m.shader);
+    for (auto& p : m.params) flat(s, p);
+    all(s, m.normalScale, m.occlusionStrength, m.ior, m.specular, m.specularColor, m.clearcoat, m.clearcoatRoughness,
+        m.clearcoatNormalScale, m.uv, m.pointSize, m.blend, m.depthTest, m.depthWrite, m.cull, m.polygonOffset.factor,
+        m.polygonOffset.units, m.displacementBounds, m.uniforms);
+}
+template<class S> void item(S& s, MaterialAsset& m) { all(s, m.key, m.name, m.data, m.textures); }
+template<class S> void item(S& s, render::VertexAttribute& a) { all(s, a.name, a.format, a.components, a.offset, a.stream); }
+template<class S> void item(S& s, render::MeshData& m) {
+    all(s, m.positions, m.normals, m.uvs, m.uvs1, m.colors, m.tangents, m.indices, m.submeshes, m.layout.streams, m.layout.attributes,
+        m.vertexStreams, m.topology, m.vertexCount);
+}
+template<class S> void item(S& s, MeshAsset& m) { all(s, m.key, m.name, m.data, m.materials); }
+template<class S> void item(S& s, NodeAsset& n) { all(s, n.key, n.name, n.parent, n.local, n.meshes, n.mirrored); }
+template<class S> void item(S& s, ModelFacts& f) { all(s, f.units, f.scale, f.up, f.front, f.axisConversion, f.origin, f.offset, f.bounds); }
+template<class S> void item(S& s, ModelAsset& m) { all(s, m.nodes, m.meshes, m.materials, m.images, m.facts); }
+template<class S> void item(S& s, ContourSet& c) { all(s, c.rings, c.closed); }
+template<class S> void item(S& s, SoundAsset& a) { all(s, a.sampleRate, a.channels, a.frames, a.seconds, a.sourceFormat, a.loop, a.samples); }
+template<class S> void item(S& s, FontAsset& f) { all(s, f.bytes, f.face, f.faces, f.sourceFormat, f.family); }
+template<class S> void item(S& s, Node& n) {
+    all(s, n.key, n.op, n.params, n.inputs, n.lifetime, n.seed, n.location, n.rings, n.options, n.arrays, n.declaredFiles, n.memberPath,
+        n.internal, n.blobs);
+}
+// The alternative numbered `kind`, from I on.
+template<class S, std::size_t I = 0> void pick(S& s, Value& v, std::uint8_t kind) {
+    if constexpr (I == std::variant_size_v<Value>) throw Damaged{};
+    else {
+        if (kind != I) return pick<S, I + 1>(s, v, kind);
+        if constexpr (S::reads) v.template emplace<I>();
+        item(s, std::get<I>(v));
+    }
+}
+template<class S> void item(S& s, Value& v) {
+    auto kind = std::uint8_t(v.index());
+    flat(s, kind);
+    pick(s, v, kind);
+}
+template<class S> void item(S& s, Packed& p) {
+    all(s, p.key, p.memberPath, p.internal, p.location);
+    if constexpr (S::reads) {
+        Value value;
+        item(s, value);
+        p.value = std::make_shared<const Value>(std::move(value));
+    } else {
+        item(s, const_cast<Value&>(*p.value));  // Writing leaves it as it is.
+    }
+}
+template<class S, class T> void item(S& s, std::vector<T>& v) {
+    if constexpr (block<T>) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        if constexpr (S::reads) v.resize(s.count(sizeof(T)));
+        else s.size(v);
+        s.raw(v.data(), v.size() * sizeof(T));
+    } else {
+        if constexpr (S::reads) v.resize(s.count(1));
+        else s.size(v);
+        for (auto& each : v) item(s, each);
+    }
+}
+
+constexpr char magic[4] = {'H', 'N', 'Y', 'C'};
+enum class Holds : std::uint32_t { Value = 1, Nodes, Packed };
+
+template<class T> std::vector<std::uint8_t> write(Holds what, const T& value) {
+    Writer s;
+    s.raw(magic, sizeof magic);
+    s.raw(&codecVersion, sizeof codecVersion);
+    s.raw(&what, sizeof what);
+    item(s, const_cast<T&>(value));  // Writing leaves it as it is.
+    return std::move(s.out);
+}
+template<class T> Result<T> read(Holds expected, ByteView bytes, const std::string& path) {
+    try {
+        Reader s(bytes);
+        char start[4]{};
+        std::uint32_t version = 0;
+        Holds what{};
+        s.raw(start, sizeof start);
+        s.raw(&version, sizeof version);
+        s.raw(&what, sizeof what);
+        if (std::memcmp(start, magic, sizeof magic) != 0 || what != expected) throw Damaged{};
+        if (version != codecVersion)
+            return Error{ErrorCode::Unsupported, path, "content of layout " + std::to_string(version) + ", this engine reads " +
+                                                           std::to_string(codecVersion) + "; build the project again"};
+        T out;
+        item(s, out);
+        if (!s.left.empty()) throw Damaged{};
+        return out;
+    } catch (const Damaged&) {
+        return Error{ErrorCode::Corrupt, path, "the content is damaged; build the project again"};
+    }
+}
+}  // namespace
+
+std::vector<std::uint8_t> encode(const Value& value) { return write(Holds::Value, value); }
+std::vector<std::uint8_t> encode(const std::vector<Node>& nodes) { return write(Holds::Nodes, nodes); }
+std::vector<std::uint8_t> encode(const std::vector<Packed>& packed) { return write(Holds::Packed, packed); }
+Result<Value> decodeValue(ByteView bytes, const std::string& path) { return read<Value>(Holds::Value, bytes, path); }
+Result<std::vector<Node>> decodeNodes(ByteView bytes, const std::string& path) { return read<std::vector<Node>>(Holds::Nodes, bytes, path); }
+Result<std::vector<Packed>> decodePacked(ByteView bytes, const std::string& path) { return read<std::vector<Packed>>(Holds::Packed, bytes, path); }
+}

@@ -291,6 +291,7 @@ Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::str
     info.version = desc.version ? desc.version : "";
     info.license = desc.license ? desc.license : "";
     info.path = std::string(relPath);
+    info.file = lib.file;
     info.digest = lib.digest;
     for (const auto& s : staging.systems) info.systems.push_back(s.name);
     for (auto& event : staging.events) {

@@ -24,6 +24,7 @@ struct ExtensionInfo {
     std::string version;
     std::string license;
     std::string path;
+    std::string file{};  // The library `path` stands for, below the project root.
     std::string digest;
     std::vector<std::string> functions;
     std::vector<std::string> operators;

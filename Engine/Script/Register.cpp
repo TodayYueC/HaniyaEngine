@@ -54,6 +54,7 @@ JSValue jsDefineComponent(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     if (auto* err = std::get_if<Error>(&fields)) return throwError(ctx, *err);
     inst->componentByName[name] = inst->components.size();
     inst->components.push_back({name, inst->currentModule, std::get<0>(std::move(fields))});
+    if (inst->build) inst->build->declared(ctx, BuildRun::Kind::Component, name);
     return makeCompRef(ctx, name);
 }
 
@@ -121,6 +122,7 @@ JSValue jsDefineSystem(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     }
     entry.fn = runProp;
     inst->systems.push_back(std::move(entry));
+    if (inst->build) inst->build->declared(ctx, BuildRun::Kind::System, name);
     return JS_UNDEFINED;
 }
 

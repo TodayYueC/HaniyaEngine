@@ -206,7 +206,33 @@ std::vector<Diagnostic> parseDiagnostics(std::string_view all) {
     return out;
 }
 
+namespace {
+// What Slang asks for goes to the host, so that no file is read behind its back.
+class HostFiles final : public ISlangFileSystem {
+public:
+    SLANG_NO_THROW SlangResult SLANG_MCALL queryInterface(const SlangUUID& id, void** out) override {
+        *out = id == ISlangUnknown::getTypeGuid() || id == ISlangCastable::getTypeGuid() || id == ISlangFileSystem::getTypeGuid() ? this : nullptr;
+        return *out ? SLANG_OK : SLANG_E_NO_INTERFACE;
+    }
+    SLANG_NO_THROW uint32_t SLANG_MCALL addRef() override { return 1; }  // Lives as long as the compiler.
+    SLANG_NO_THROW uint32_t SLANG_MCALL release() override { return 1; }
+    SLANG_NO_THROW void* SLANG_MCALL castAs(const SlangUUID& id) override {
+        return id == ISlangFileSystem::getTypeGuid() ? this : nullptr;
+    }
+    SLANG_NO_THROW SlangResult SLANG_MCALL loadFile(const char* path, ISlangBlob** out) override {
+        if (!files) return SLANG_E_NOT_FOUND;
+        const auto text = files(path);
+        if (!std::holds_alternative<std::string>(text)) return SLANG_E_NOT_FOUND;
+        const auto& bytes = std::get<std::string>(text);
+        *out = slang_createBlob(bytes.data(), bytes.size());
+        return *out ? SLANG_OK : SLANG_E_OUT_OF_MEMORY;
+    }
+    ShaderFiles files;
+};
+}  // namespace
+
 struct ShaderCompiler::Impl {
+    HostFiles files;
     Slang::ComPtr<slang::IGlobalSession> global;
     std::vector<Diagnostic> diagnostics;
     std::mutex lock;
@@ -215,6 +241,11 @@ struct ShaderCompiler::Impl {
 ShaderCompiler::ShaderCompiler(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 ShaderCompiler::~ShaderCompiler() = default;
 const std::vector<Diagnostic>& ShaderCompiler::diagnostics() const noexcept { return impl_->diagnostics; }
+
+void ShaderCompiler::setFiles(ShaderFiles files) {
+    std::scoped_lock guard(impl_->lock);
+    impl_->files.files = std::move(files);
+}
 
 std::string ShaderCompiler::version() const {
     const char* v = impl_->global->getBuildTagString();
@@ -250,6 +281,7 @@ base::Result<CompiledShader> ShaderCompiler::compile(std::string_view source, st
     slang::SessionDesc desc{};
     desc.targets = &target;
     desc.targetCount = 1;
+    desc.fileSystem = &impl_->files;
     desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
     Slang::ComPtr<slang::ISession> session;
     if (SLANG_FAILED(impl_->global->createSession(desc, session.writeRef())))

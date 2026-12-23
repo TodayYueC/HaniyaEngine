@@ -1,7 +1,8 @@
 #pragma once
 // Helpers for compiling dual-layer Slang shaders from JSON ops, script requests, and project shader folders.
 #include <haniya/renderer/Renderer.hpp>
-#include <haniya/runtime/Project.hpp>
+#include <haniya/gpu/Shaders.hpp>
+#include <haniya/runtime/Session.hpp>
 #include <haniya/script/Types.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -146,33 +147,62 @@ inline std::vector<std::filesystem::path> projectShaders(const runtime::ProjectM
     return files;
 }
 
+// A file by its path below the project root.
+using FileText = std::function<base::Result<std::string>(const std::string& path)>;
+
+inline FileText projectFiles(const runtime::ProjectManifest& manifest) {
+    return [root = manifest.root](const std::string& path) -> base::Result<std::string> {
+        auto bytes = runtime::readProjectFile(root, path, {});
+        if (auto* error = std::get_if<base::Error>(&bytes)) return *error;
+        const auto& data = std::get<0>(bytes);
+        return std::string(data.begin(), data.end());
+    };
+}
+// #include "noise.slang" is that file in the shader folder.
+inline gpu::ShaderFiles includes(const std::string& folder, FileText files) {
+    return [folder, files = std::move(files)](std::string_view path) { return files(folder + "/" + std::string(path)); };
+}
+
 // Beside a .slang file, <name>.shader.json says what it is and what it takes.
-inline world::Status compileProjectShader(const runtime::ProjectManifest& manifest, const std::filesystem::path& file, renderer::Materials& materials) {
+inline base::Result<renderer::ShaderSource> projectShader(const std::string& file, const FileText& files) {
     renderer::ShaderSource src;
-    src.name = file.stem().string();
-    const auto sidecar = file.parent_path() / (src.name + ".shader.json");
-    std::error_code ec;
-    const bool described = std::filesystem::is_regular_file(sidecar, ec);
-    for (const auto& path : described ? std::vector{file, sidecar} : std::vector{file})
-        if (!insideProjectRoot(manifest.root, path)) return base::Error{base::ErrorCode::OutsideRoot, path.string(), "shader escapes project root"};
-    src.code = readFileText(file);
-    if (described) {
-        try {
-            applyShaderMeta(nlohmann::json::parse(readFileText(sidecar)), src);
-        } catch (const std::exception& e) {
-            return base::Error{base::ErrorCode::InvalidValue, sidecar.string(), e.what()};
-        }
+    src.name = std::filesystem::path(file).stem().string();
+    auto code = files(file);
+    if (auto* error = std::get_if<base::Error>(&code)) return *error;
+    src.code = std::get<std::string>(std::move(code));
+    const auto sidecar = file.substr(0, file.size() - 6) + ".shader.json";
+    const auto meta = files(sidecar);
+    if (auto* error = std::get_if<base::Error>(&meta)) {
+        if (error->code == base::ErrorCode::MissingInput) return src;
+        return *error;
     }
-    auto error = materials.compile(src);
-    if (!error) return {};
-    // "line 3:7: text" of this file reads like every other place: "Shaders/paint.slang:3:7: text".
-    error->path = std::filesystem::relative(file, manifest.root).generic_string();
-    const auto end = error->message.starts_with("line ") ? error->message.find(": ") : std::string::npos;
-    if (end != std::string::npos) {
-        error->path += ":" + error->message.substr(5, end - 5);
-        error->message.erase(0, end + 2);
+    try {
+        applyShaderMeta(nlohmann::json::parse(std::get<std::string>(meta)), src);
+    } catch (const std::exception& e) {
+        return base::Error{base::ErrorCode::InvalidValue, sidecar, e.what()};
     }
+    return src;
+}
+// "line 3:7: text" of this file reads like every other place: "Shaders/paint.slang:3:7: text". So does
+// "noise.slang:3:7: text" of a file it includes.
+inline base::Error placed(base::Error error, const std::string& file) {
+    error.path = file;
+    const auto end = error.message.find(": ");
+    if (end == std::string::npos) return error;
+    const auto place = error.message.substr(0, end);
+    if (place.starts_with("line ")) error.path += ":" + place.substr(5);
+    else if (place.find(".slang:") != place.npos) error.path = file.substr(0, file.rfind('/') + 1) + place;
+    else return error;
+    error.message.erase(0, end + 2);
     return error;
+}
+
+inline world::Status compileProjectShader(const runtime::ProjectManifest& manifest, const std::filesystem::path& path, renderer::Materials& materials) {
+    const auto file = std::filesystem::relative(path, manifest.root).generic_string();
+    const auto source = projectShader(file, projectFiles(manifest));
+    if (auto* error = std::get_if<base::Error>(&source)) return *error;
+    if (auto error = materials.compile(std::get<renderer::ShaderSource>(source))) return placed(std::move(*error), file);
+    return {};
 }
 
 inline world::Status loadProjectShaders(const runtime::ProjectManifest& manifest, renderer::Materials& materials) {

@@ -1,0 +1,51 @@
+#pragma once
+// The steps of building a project, shared by the files of this module.
+#include "Modules.hpp"
+#include <haniya/cook/Project.hpp>
+#include <haniya/extensions/Loader.hpp>
+#include <haniya/import/Import.hpp>
+#include <haniya/runtime/Session.hpp>
+
+namespace haniya::cook {
+using KnownNodes = std::map<std::string, Known>;
+
+std::string cookScript(std::string_view name);
+std::string engineVersion();  // Changes with every change of the engine that could change a product.
+
+// A project as the build needs it: nothing runs, no window, no device.
+struct Opened {
+    explicit Opened(runtime::ProjectManifest m) : manifest(std::move(m)) {}
+    runtime::ProjectManifest manifest;
+    extensions::ExtensionManager extensions;  // Outlives everything that holds its callbacks.
+    world::World world;
+    std::optional<world::Simulation> simulation;
+    content::Registry registry;
+    std::shared_ptr<const assets::Importers> importers;
+    script::Services services;
+    Values libraries;                         // Digests of the native extensions.
+    content::ByteLimit limit;
+};
+Result<std::unique_ptr<Opened>> openProject(const std::filesystem::path&);
+Sources::Reader readerOf(const Opened&);
+content::FileReader readerOf(const Opened&, Context&);  // Finds "Art/wall" as the runtime does.
+
+// What running the modules gives.
+struct GeneratorNote {
+    std::string id, place;
+    Outcome outcome;
+};
+struct Evaluation {
+    script::Program program;
+    std::vector<GeneratorNote> generators;
+};
+// Adds the nodes "module:<path>" and "script" and gives what they found. Static generators are nodes
+// "generator:<key>", which run inside "script".
+Result<Evaluation> evaluateScripts(Opened&, const Hosting&, Store&, Sources&, const Options&, Builder&, const KnownNodes&);
+
+// Nodes "content:<key>" and "import:<key>" for all static content.
+Status contentNodes(const Opened&, const script::Program&, std::vector<Node>&);
+Status soundNodes(Opened&, std::vector<Node>&);
+
+std::string writeReport(const Report&);  // As kept in the cache.
+std::optional<Report> readReport(const std::string&);
+}

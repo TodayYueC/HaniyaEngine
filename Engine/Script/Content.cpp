@@ -8,16 +8,6 @@ std::string assetKeyOf(JSContext* ctx, JSValueConst v) {
     return {};
 }
 
-namespace {
-
-JSValue makeNodeRef(JSContext* ctx, const std::string& key, const std::string& op) {
-    JSValue o = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, o, "__nodeKey", JS_NewStringLen(ctx, key.data(), key.size()));
-    JS_SetPropertyStr(ctx, o, "key", JS_NewStringLen(ctx, key.data(), key.size()));
-    JS_SetPropertyStr(ctx, o, "op", JS_NewStringLen(ctx, op.data(), op.size()));
-    return o;
-}
-
 Result<std::optional<content::Lifetime>> parseLifetimeOpt(JSContext* ctx, JSValueConst obj) {
     JSValue l = JS_GetPropertyStr(ctx, obj, "lifetime");
     if (JS_IsUndefined(l)) { JS_FreeValue(ctx, l); return std::optional<content::Lifetime>{}; }
@@ -31,6 +21,16 @@ Result<std::optional<content::Lifetime>> parseLifetimeOpt(JSContext* ctx, JSValu
     if (s == "load") return std::optional<content::Lifetime>{content::Lifetime::Load};
     if (s == "dynamic") return std::optional<content::Lifetime>{content::Lifetime::Dynamic};
     return Error{ErrorCode::InvalidValue, "lifetime", "expected 'static', 'load', or 'dynamic'"};
+}
+
+namespace {
+
+JSValue makeNodeRef(JSContext* ctx, const std::string& key, const std::string& op) {
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "__nodeKey", JS_NewStringLen(ctx, key.data(), key.size()));
+    JS_SetPropertyStr(ctx, o, "key", JS_NewStringLen(ctx, key.data(), key.size()));
+    JS_SetPropertyStr(ctx, o, "op", JS_NewStringLen(ctx, op.data(), op.size()));
+    return o;
 }
 
 Status parseMemberPath(JSContext* ctx, JSValueConst val, std::vector<std::string>& out, std::string_view path) {
@@ -60,9 +60,11 @@ const content::Node* findNodeByKey(const Instance& inst, const std::string& key)
     return it == inst.contentKeys.end() ? nullptr : &inst.contentNodes[it->second];
 }
 
-void addNode(Instance& inst, content::Node node) {
+void addNode(JSContext* ctx, Instance& inst, content::Node node) {
+    const auto key = node.key;
     inst.contentKeys.emplace(node.key, inst.contentNodes.size());
     inst.contentNodes.push_back(std::move(node));
+    if (inst.build) inst.build->declared(ctx, BuildRun::Kind::Node, key);
 }
 
 JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int, JSValue* funcData) {
@@ -79,6 +81,7 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
     node.op = opName;
     node.location = callerSource(ctx);
     node.internal = true;
+    if (inst->generating) node.lifetime = inst->generating->lifetime;  // What a load generator makes is not static.
 
     int argIdx = 0;
     while (argIdx < argc) {
@@ -136,7 +139,7 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
         return throwError(ctx, Error{ErrorCode::Conflict, node.key, "duplicate content node key"});
     if (node.memberPath.empty() && !node.internal) node.memberPath.push_back(node.key);
     const std::string key = node.key;
-    addNode(*inst, std::move(node));
+    addNode(ctx, *inst, std::move(node));
     return makeNodeRef(ctx, key, opName);
 }
 
@@ -151,7 +154,10 @@ JSValue jsDefineAsset(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         return throwError(ctx, Error{ErrorCode::Conflict, key, "empty or duplicate asset key"});
     JSValue target = JS_UNDEFINED;
     if (JS_IsFunction(ctx, argv[1])) {
-        target = JS_Call(ctx, argv[1], JS_UNDEFINED, 0, nullptr);
+        auto generator = readGenerator(ctx, key, argc >= 3 ? argv[2] : JS_UNDEFINED);
+        if (auto* err = std::get_if<Error>(&generator)) return throwError(ctx, *err);
+        const auto& about = std::get<Generating>(generator);
+        target = inst->build ? inst->build->generate(ctx, about, argv[1]) : runGenerator(ctx, *inst, about, argv[1]);
         if (JS_IsException(target)) return JS_EXCEPTION;
     } else {
         target = JS_DupValue(ctx, argv[1]);
@@ -189,7 +195,7 @@ JSValue jsDefineAsset(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         } else JS_FreeValue(ctx, mProp);
     }
     const std::string op = copy.op;
-    addNode(*inst, std::move(copy));
+    addNode(ctx, *inst, std::move(copy));
     return makeNodeRef(ctx, key, op);
 }
 
@@ -231,7 +237,7 @@ JSValue jsGroupAdd(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
     copy.internal = false;
     copy.memberPath = std::move(fullPath);
     const std::string op = copy.op;
-    addNode(*inst, std::move(copy));
+    addNode(ctx, *inst, std::move(copy));
     return makeNodeRef(ctx, joined, op);
 }
 

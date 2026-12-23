@@ -86,7 +86,7 @@ Result<std::string> digestFile(const fs::path& file) {
 DynamicLib::~DynamicLib() { close(); }
 
 DynamicLib::DynamicLib(DynamicLib&& other) noexcept
-    : handle(other.handle), path(std::move(other.path)), digest(std::move(other.digest)) {
+    : handle(other.handle), path(std::move(other.path)), file(std::move(other.file)), digest(std::move(other.digest)) {
     other.handle = nullptr;
 }
 
@@ -95,6 +95,7 @@ DynamicLib& DynamicLib::operator=(DynamicLib&& other) noexcept {
         close();
         handle = other.handle;
         path = std::move(other.path);
+        file = std::move(other.file);
         digest = std::move(other.digest);
         other.handle = nullptr;
     }
@@ -130,6 +131,8 @@ Result<DynamicLib> DynamicLib::open(const fs::path& projectRoot, std::string_vie
 
     DynamicLib lib;
     lib.path = std::string(relPath);
+    std::error_code ec;
+    lib.file = fs::relative(full, fs::weakly_canonical(projectRoot, ec), ec).generic_string();
     lib.digest = std::get<std::string>(std::move(dig));
 #ifdef _WIN32
     HMODULE mod = LoadLibraryW(full.c_str());

@@ -1,4 +1,4 @@
-#include <haniya/content/Graph.hpp>
+#include <haniya/content/Evaluate.hpp>
 #include <haniya/base/Digest.hpp>
 #include <algorithm>
 #include <cmath>
@@ -6,20 +6,6 @@
 
 namespace haniya::content {
 namespace {
-bool validRelativePath(std::string_view path) {
-    if (path.empty() || path.size() > 512 || path.front() == '/' || path.back() == '/') return false;
-    if (path.find('\0') != std::string_view::npos || path.find('\\') != std::string_view::npos) return false;
-    std::size_t start = 0;
-    while (start <= path.size()) {
-        const auto slash = path.find('/', start);
-        const auto part = path.substr(start, slash == std::string_view::npos ? path.size() - start : slash - start);
-        if (part.empty() || part == "." || part == "..") return false;
-        if (slash == std::string_view::npos) break;
-        start = slash + 1;
-    }
-    return true;
-}
-
 std::size_t bytesUsed(const ImageAsset& image) { return image.texture.bytes(); }
 std::size_t bytesUsed(const ModelAsset& model) {
     std::size_t size = model.nodes.size() * sizeof(NodeAsset) + model.materials.size() * sizeof(MaterialAsset);
@@ -89,49 +75,6 @@ Status validate(const ContourSet& profile) {
     return {};
 }
 
-std::string_view Request::option(std::string_view name, std::string_view fallback) const {
-    if (!options) return fallback;
-    const auto it = options->find(std::string(name));
-    return it == options->end() ? fallback : std::string_view(it->second);
-}
-
-std::span<const double> Request::array(std::string_view name) const {
-    if (!arrays) return {};
-    const auto it = arrays->find(std::string(name));
-    return it == arrays->end() ? std::span<const double>{} : std::span<const double>(it->second);
-}
-
-const std::vector<std::uint8_t>* Request::blob(std::string_view name) const {
-    if (!blobs) return nullptr;
-    const auto it = blobs->find(std::string(name));
-    return it == blobs->end() ? nullptr : &it->second;
-}
-
-Result<std::vector<std::uint8_t>> Request::readFile(std::string_view path) const {
-    if (!validRelativePath(path))
-        return Error{ErrorCode::OutsideRoot, std::string(path), "file path must be a clean root-relative path"};
-    if (!readFileFn || !*readFileFn)
-        return Error{ErrorCode::Undeclared, std::string(path), "undeclared file access: " + std::string(path)};
-    return (*readFileFn)(path);
-}
-
-Error Request::readClock(std::string_view what) const {
-    return Error{ErrorCode::Undeclared, std::string(what),
-                 std::string(lifetimeName(lifetime)) + " generator cannot read " + std::string(what) + "; use dynamic"};
-}
-
-Error Request::readRuntimeState(std::string_view what) const {
-    return Error{ErrorCode::Undeclared, std::string(what),
-                 std::string(lifetimeName(lifetime)) + " generator cannot read " + std::string(what) + "; use dynamic"};
-}
-
-Result<base::Tick> Request::readTick() const {
-    if (!tick)
-        return Error{ErrorCode::Undeclared, "tick",
-                     std::string(lifetimeName(lifetime)) + " generator cannot read simulation tick; use dynamic"};
-    return *tick;
-}
-
 Status Registry::add(std::string name, Operator op) {
     if (name.empty() || !op.version || !op.evaluate)
         return Error{ErrorCode::InvalidValue, name, "expected named versioned operator"};
@@ -181,100 +124,18 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
     std::array<std::size_t, 3> byLifetime{};
     const auto evaluate = [&](const Node& node) -> Status {
         const auto where = whereIs(node);
-        const auto found = registry.operators().find(node.op);
-        if (found == registry.operators().end())
-            return Error{ErrorCode::InvalidValue, where, "unknown operator " + node.op};
-        const auto& op = found->second;
-        if (!op.optionalContours && op.contours != !node.rings.empty())
-            return Error{ErrorCode::InvalidValue, where, op.contours ? "expected rings" : "unexpected rings"};
-        const auto maxIn = op.maxInputs.value_or(op.inputs);
-        if (node.inputs.size() < op.inputs || node.inputs.size() > maxIn)
-            return Error{ErrorCode::InvalidValue, where,
-                         node.op + " needs " + (op.inputs == maxIn ? std::to_string(op.inputs)
-                             : std::to_string(op.inputs) + ".." + std::to_string(maxIn)) + " inputs"};
-        auto params = op.defaults;
-        for (const auto& [name, value] : node.params) {
-            if (!params.contains(name) || !std::isfinite(value))
-                return Error{ErrorCode::InvalidValue, where, "unknown or non-finite parameter " + name};
-            if (auto it = op.paramMeta.find(name); it != op.paramMeta.end()) {
-                if (it->second.integer && value != std::floor(value))
-                    return Error{ErrorCode::InvalidValue, where, "parameter " + name + " must be an integer"};
-                if (it->second.min && value < *it->second.min)
-                    return Error{ErrorCode::OutOfRange, where, "parameter " + name + " is below minimum"};
-                if (it->second.max && value > *it->second.max)
-                    return Error{ErrorCode::OutOfRange, where, "parameter " + name + " is above maximum"};
-            }
-            params[name] = value;
-        }
-        auto options = op.stringDefaults;
-        for (const auto& [name, value] : node.options) {
-            if (!options.contains(name))
-                return Error{ErrorCode::InvalidValue, where, "unknown option " + name};
-            if (auto it = op.paramMeta.find(name); it != op.paramMeta.end() && !it->second.choices.empty()) {
-                if (std::find(it->second.choices.begin(), it->second.choices.end(), value) == it->second.choices.end())
-                    return Error{ErrorCode::InvalidValue, where, "invalid value '" + value + "' for option " + name};
-            }
-            options[name] = value;
-        }
-        auto arrays = op.arrayDefaults;
-        for (const auto& [name, values] : node.arrays) {
-            if (!arrays.contains(name))
-                return Error{ErrorCode::InvalidValue, where, "unknown array " + name};
-            for (std::size_t i = 0; i < values.size(); ++i)
-                if (!std::isfinite(values[i]))
-                    return Error{ErrorCode::InvalidValue, where, "non-finite value in array " + name};
-            arrays[name] = values;
-        }
-
-        for (const auto& [name, data] : node.blobs) {
-            (void)data;
-            if (!op.blobs.contains(name))
-                return Error{ErrorCode::InvalidValue, where, "parameter " + name + " does not take a TypedArray"};
-        }
-
-        // Declared file inputs are validated, read, and hashed into the recipe before evaluation.
-        std::map<std::string, const Result<std::vector<std::uint8_t>>*, std::less<>> declared;
-        const auto textOf = [](const std::vector<std::uint8_t>& bytes) {
-            return std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        };
-        const auto declare = [&](const std::string& path) -> const Result<std::vector<std::uint8_t>>& {
-            auto it = files.find(path);
-            if (it == files.end()) it = files.emplace(path, reader(path)).first;
-            declared.emplace(path, &it->second);
-            return it->second;
-        };
-        auto wanted = node.declaredFiles;
-        if (!op.file.empty()) wanted.push_back(options.at(op.file));
-        for (const auto& path : wanted) {
-            if (!validRelativePath(path))
-                return Error{ErrorCode::OutsideRoot, where + "/" + path, "declared file must be a clean root-relative path"};
-            if (declared.contains(path)) continue;
-            if (!reader)
-                return Error{ErrorCode::MissingInput, where + "/" + path, "no file reader configured for declared file " + path};
-            std::vector<std::string> todo{path};
-            while (!todo.empty()) {
-                const auto next = std::move(todo.back());
-                todo.pop_back();
-                const auto& loaded = declare(next);
-                if (auto* error = std::get_if<Error>(&loaded)) {
-                    if (next == path) return Error{error->code, where + "/" + path, error->message};
-                    continue;
-                }
-                if (!op.references) continue;
-                for (auto& other : op.references(next, textOf(std::get<0>(loaded))))
-                    if (validRelativePath(other) && !declared.contains(other)) todo.push_back(std::move(other));
-            }
-        }
+        auto checked = prepare(registry, node, where, sessionSeed);
+        if (auto* error = std::get_if<Error>(&checked)) return *error;
+        auto& prepared = std::get<Prepared>(checked);
+        if (auto error = readFiles(prepared, reader, files)) return error;
 
         const bool dynamic = node.lifetime == Lifetime::Dynamic;
-        const auto seed = node.lifetime == Lifetime::Static ? node.seed :
-            base::Hasher{}.u64(node.seed).u64(sessionSeed).value();
         base::Hasher hash;
-        hash.text(node.op).u64(op.version).u64(unsigned(node.lifetime)).u64(seed);
+        hash.text(node.op).u64(prepared.op->version).u64(unsigned(node.lifetime)).u64(prepared.seed);
         if (dynamic) hash.u64(tick.value);
-        for (const auto& [name, value] : params) hash.text(name).f64(value);
-        for (const auto& [name, value] : options) hash.text("opt:" + name).text(value);
-        for (const auto& [name, values] : arrays) {
+        for (const auto& [name, value] : prepared.params) hash.text(name).f64(value);
+        for (const auto& [name, value] : prepared.options) hash.text("opt:" + name).text(value);
+        for (const auto& [name, values] : prepared.arrays) {
             hash.text("arr:" + name).u64(values.size());
             for (double v : values) hash.f64(v);
         }
@@ -282,10 +143,10 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             hash.text("blob:" + name).u64(bytes.size());
             if (!bytes.empty()) hash.text({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
         }
-        for (const auto& [path, content] : declared) {
+        for (const auto& [path, content] : prepared.files) {
             const auto* bytes = std::get_if<0>(content);
             hash.text("file:" + path).u64(bytes ? bytes->size() : UINT64_MAX);
-            if (bytes && !bytes->empty()) hash.text(textOf(*bytes));
+            if (bytes && !bytes->empty()) hash.text({reinterpret_cast<const char*>(bytes->data()), bytes->size()});
         }
         for (const auto& ring : node.rings) {
             hash.u64(ring.size());
@@ -294,13 +155,7 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         std::vector<const Value*> inputs;
         inputs.reserve(node.inputs.size());
         for (std::size_t idx = 0; idx < node.inputs.size(); ++idx) {
-            const auto& depKey = node.inputs[idx];
-            const auto& product = next.at(depKey);
-            if (idx < op.inputKinds.size() && !op.inputKinds[idx].empty() && op.inputKinds[idx] != "any" &&
-                product.kind() != op.inputKinds[idx])
-                return Error{ErrorCode::InvalidValue, where,
-                             "input " + std::to_string(idx + 1) + " (" + depKey + ") expected " + op.inputKinds[idx] +
-                             ", got " + std::string(product.kind())};
+            const auto& product = next.at(node.inputs[idx]);
             // Hash slot index + upstream fingerprint (not upstream node's key name) so renaming
             // or rewriting an upstream rule with identical output preserves downstream cache hits.
             hash.u64(idx).u64(product.fingerprint);
@@ -322,35 +177,9 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             losses = hit->second.losses;
             ++cached;
         } else {
-            const std::function<Result<std::string_view>(std::string_view)> auditedView =
-                [&](std::string_view path) -> Result<std::string_view> {
-                    if (!validRelativePath(path))
-                        return Error{ErrorCode::OutsideRoot, std::string(path), "file path must be a clean root-relative path"};
-                    auto it = declared.find(path);
-                    if (it == declared.end())
-                        return Error{ErrorCode::Undeclared, std::string(path),
-                                     "undeclared file access '" + std::string(path) + "'; add it to generator files"};
-                    if (auto* error = std::get_if<Error>(it->second)) return *error;
-                    return textOf(std::get<0>(*it->second));
-                };
-            const std::function<Result<std::vector<std::uint8_t>>(std::string_view)> auditedRead =
-                [&](std::string_view path) -> Result<std::vector<std::uint8_t>> {
-                    auto view = auditedView(path);
-                    if (auto* error = std::get_if<Error>(&view)) return *error;
-                    return std::get<0>(*declared.find(path)->second);
-                };
-            std::vector<Loss> reported;
-            Request req{params, inputs, seed, dynamic ? std::optional{tick} : std::nullopt, node.rings,
-                        node.key, node.lifetime, &options, &arrays, &auditedRead, &node.blobs, {limit_.bytes - cost, limit_.setting}, &auditedView, &reported};
-            auto result = op.evaluate(req);
-            if (auto* error = std::get_if<Error>(&result))
-                return Error{error->code, error->path.empty() ? where : where + "/" + error->path, error->message};
-            auto& asset = std::get<Value>(result);
-            if (!op.outputKind.empty() && op.outputKind != "any" && valueKind(asset) != op.outputKind)
-                return Error{ErrorCode::InvalidValue, where,
-                             "operator output kind mismatch: expected " + op.outputKind + ", got " + std::string(valueKind(asset))};
-            if (auto error = std::visit([](const auto& a) { return validate(a); }, asset))
-                return Error{error->code, where + "/" + error->path, error->message};
+            auto made = content::evaluate(prepared, inputs, dynamic ? std::optional{tick} : std::nullopt, {limit_.bytes - cost, limit_.setting});
+            if (auto* error = std::get_if<Error>(&made)) return *error;
+            auto& [asset, reported] = std::get<Evaluated>(made);
             fingerprint = std::visit([](const auto& a) { return digest(a); }, asset);
             value = std::make_shared<const Value>(std::move(asset));
             if (!reported.empty()) losses = std::make_shared<const std::vector<Loss>>(std::move(reported));

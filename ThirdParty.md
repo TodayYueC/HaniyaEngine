@@ -3,6 +3,12 @@
 HaniyaEngine's own MIT license does not replace these upstream terms. The build
 fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
 
+* [acorn 8.15.0](https://github.com/acornjs/acorn/tree/8.15.0):
+  MIT, Copyright (C) 2012-2022 by various contributors. Reads the statements of
+  transpiled modules for `haniya build`. The npm archive is pinned by SHA-256 in
+  `cmake/Cook.cmake`; its `dist/acorn.js` is embedded in the development tools and
+  never in a player. Tools installations include `licenses/acorn.txt`.
+
 * [earcut.hpp 2.2.4](https://github.com/mapbox/earcut.hpp/tree/v2.2.4):
   ISC, Mapbox. CPU triangulation of validated contours in the content graph.
   Tools, Editor, Player and Game installations include `licenses/earcut.txt`.

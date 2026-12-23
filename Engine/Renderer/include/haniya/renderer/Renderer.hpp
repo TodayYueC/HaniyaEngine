@@ -121,6 +121,10 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// A material on its own, without a device: the SPIR-V and layout that Materials::compile would keep.
+// Requires haniya_material_compiler. The same source gives the same bytes.
+[[nodiscard]] Result<std::vector<std::uint8_t>> compileToBytes(gpu::ShaderCompiler& compiler, const ShaderSource& source);
+
 // Three independent ways to smooth the edges of the 3D image; everything off costs nothing.
 struct Antialias {
     // Coverage samples per pixel of the scene passes: 1 is off, others must be in Adapter::sampleCounts.

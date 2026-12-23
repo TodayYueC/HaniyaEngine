@@ -4,6 +4,15 @@
 
 ## 重构起点与本地验证
 
+- **`M3-A` 统一构建图与不可变磁盘缓存（2026-12-23，[Cook.md](Contracts/Cook.md)）**。新模块 `Engine/Cook` 与命令 `haniya build`。
+  - **逐条验收**：改一个生成参数只重算 4 个节点（模块、脚本声明、该生成器及其内容）；无改动时重算 0 个；循环依赖给出完整的环；取消、写入中断、进程被杀与缓存损坏后旧结果仍可用或自动重算；1 线程与 16 线程、另一个目录中的同一工程，键与产物逐字节相同；三种构建耗时见 `Cook.md`。
+  - **并发**：6 个进程同时构建同一工程并随机杀死的测试通过；WSL（Debian 12、GCC 12）上 ThreadSanitizer 运行 `CookTests` 与 `CookProjectTests` 无告警，`-Werror` 编译通过。
+  - **顺带完成**：工程着色器可以 `#include` 自己的文件，出错位置指向包含文件。
+  - **未测**：缓存放在网络盘；macOS；Linux 上带 Slang 的 `haniya build`（只在 CI 中编译与运行）。
+  - **测试**：`build-c4` 73/73，`build-vk` 111/111（串行，校验层与同步校验 0 错误 0 警告）。
+
+- **窗口与截图颜色一致（2026-12-23，`3cab4aa`，[Renderer.md](Contracts/Renderer.md)）**。同一帧写入 UNORM 与 sRGB 目标时，看到的颜色一致；截图与修改前逐像素相同，双 GPU 通过。
+
 - **第 12 轮审查修复（2026-12-23，`c50eb88`、`3380e5b`、`7d60737`，[Script.md](Contracts/Script.md)、[M2Report.md](Contracts/M2Report.md)）**。只处理 5 条审查意见，未新增特性。
   - **改键存盘失败**：不再退出游戏。新键位照常生效，标准错误写明路径与原因，脚本从 `ctx.input.bindingsError` 得知；绑定写错仍然报错。单元测试覆盖恢复与回放，`V2VulkanCommand` 用真实 `player` 覆盖用户目录被同名文件占用的情况。
   - **大量物体同时瞬移**：逐个线性查找改为按实体槽位标记，父级的结果只算一次。640×360、RTX 4070 SUPER、每步全部移动时，每帧 CPU 中位数（ms）：

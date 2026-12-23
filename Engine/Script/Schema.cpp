@@ -229,9 +229,27 @@ std::string buildModuleDts(const content::Registry& registry,
     emitTestingDts(out);
 
     out << "  export interface ContentNode { readonly key: string; readonly op: string; }\n";
-    out << "  export interface AssetOptions { lifetime?: Lifetime; seed?: Seed64; member?: string[]; }\n";
+    out << "  export interface AssetOptions {\n"
+           "    /** \"static\" (the default) is made once by `haniya build`; \"load\" when the game starts; \"dynamic\" follows the game. */\n"
+           "    lifetime?: Lifetime;\n"
+           "    seed?: Seed64;\n"
+           "    member?: string[];\n"
+           "    /** Project files the generator reads, such as \"Data/map.txt\". */\n"
+           "    files?: string[];\n"
+           "  }\n"
+           "  /** What a generator function may read besides its own code. With lifetime \"static\" the clock, Math.random and files that are not declared are errors. */\n"
+           "  export interface GeneratorContext {\n"
+           "    readonly seed: bigint;\n"
+           "    /** Files named in the files option. */\n"
+           "    readText(path: string): string;\n"
+           "    readBytes(path: string): Uint8Array;\n"
+           "    /** The seed of this run of the game. Not with lifetime \"static\". */\n"
+           "    readonly sessionSeed: bigint;\n"
+           "    /** The step in which a reload runs the generator. Only with lifetime \"dynamic\". */\n"
+           "    readonly tick: number;\n"
+           "  }\n";
     out << "  export interface ContentGroup { readonly path: string[]; add(key: string, node: ContentNode): ContentNode; }\n";
-    out << "  export function defineAsset(key: string, nodeOrFn: ContentNode | (() => ContentNode), opts?: AssetOptions): ContentNode;\n";
+    out << "  export function defineAsset(key: string, nodeOrFn: ContentNode | ((generator: GeneratorContext) => ContentNode), opts?: AssetOptions): ContentNode;\n";
     out << "  export function group(path?: string | string[]): ContentGroup;\n";
     out << "  /** x, y pairs in one array, or a list of points. The first ring is the outline, the others are holes. */\n";
     out << "  export type Ring = readonly number[] | Float32Array | readonly ReadonlyVec2[];\n";

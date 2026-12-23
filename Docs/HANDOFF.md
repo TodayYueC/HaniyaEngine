@@ -3,8 +3,10 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：第 12 轮审查的 5 条意见已处理，停在 `M3` 之前，等待第 13 轮审查
+## 当前状态：`M3-A` 完成，正在做 `M3-B`；完成后停下等待第 14 轮审查
 
+- **`M3-A`**：构建图、磁盘缓存与 `haniya build`，契约见 [Cook.md](Contracts/Cook.md)。
+- **窗口与截图颜色一致**（`3cab4aa`）。
 - **`M2` 的结论**：[Roadmap](Roadmap.md) 的退出样例达到；与 Three.js 相比「无核心自由度缺口」部分达到；另有未达到与未测项。全部写在 [M2Report.md](Contracts/M2Report.md)。
 - **第 12 轮修复**：改键存盘失败不再退出游戏（`c50eb88`）；大量物体同时瞬移的耗时改为线性（`3380e5b`）；`setTextInput` 的说明改正（`7d60737`）；README 与报告结论同步，真实窗口补测完成。
 - **`M2-H`**（`f66b18f`）、**`M2-I`**（`044c16e`）、第 11 轮审查意见（`697959a`、`9dc6e55`）均已完成。
@@ -35,4 +37,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-等待第 13 轮审查。通过后按 [ImplementationPlan.md](ImplementationPlan.md) 第 4 节从 `M3-A` 开始；有审查意见则先处理意见。
+按 [ImplementationPlan.md](ImplementationPlan.md) 第 4 节继续 `M3-B`。`M3-B` 完成后等待第 14 轮审查，不开始 `M3-C`、`M3-D`、`M3-G`、`M3-H`。

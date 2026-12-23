@@ -1,0 +1,74 @@
+// Turns the value of a variable into text while a project's modules load for the build. With `literal`
+// the text is JavaScript that makes the value again; without, it only tells values apart and large
+// arrays count by their digest. What cannot be told is an object with the reason: { why }.
+(sha256) => (value, literal, functions) => {
+  "use strict";
+  const no = (why) => { throw { why }; };
+  const open = new Set(), met = new Map();
+  const isRef = (v) => typeof v.__nodeKey === "string" || typeof v.__component === "string";
+  const list = (v) => {
+    const out = [];
+    for (let i = 0; i < v.length; i++) {
+      if (!(i in v)) no("has an empty place in an array");
+      out.push(text(v[i]));
+    }
+    return out.join(",");
+  };
+  const text = (v) => {
+    switch (typeof v) {
+      case "undefined": return "void 0";
+      case "boolean": return String(v);
+      case "number": return Object.is(v, -0) ? "-0" : v === Infinity ? "1/0" : v === -Infinity ? "-1/0" : v !== v ? "0/0" : String(v);
+      case "bigint": return `${v}n`;
+      case "string": return JSON.stringify(v);
+      case "symbol": return no("holds a symbol");
+      case "function":
+        if (literal) no("holds a function");
+        if (!functions || Reflect.ownKeys(v).some((key) => key !== "length" && key !== "name" && key !== "prototype")) no("holds a function made while loading");
+        return `function ${Function.prototype.toString.call(v)}`;
+    }
+    if (v === null) return "null";
+    if (open.has(v)) no("refers to itself");
+    if (literal && !isRef(v)) {
+      if (met.has(v)) no("holds the same object twice");
+      met.set(v, true);
+    }
+    open.add(v);
+    const out = object(v);
+    open.delete(v);
+    return out;
+  };
+  const object = (v) => {
+    if (ArrayBuffer.isView(v)) {
+      const name = Object.prototype.toString.call(v).slice(8, -1);
+      if (name === "DataView") no("holds a DataView");
+      if (literal) return `new ${name}([${Array.from(v, text).join(",")}])`;
+      return `${name}(${v.length} ${sha256(v)})`;
+    }
+    const proto = Object.getPrototypeOf(v);
+    if (Array.isArray(v)) {
+      if (Object.keys(v).length !== v.length) no("holds an array with other properties");
+      const all = `[${list(v)}]`;
+      return Object.isFrozen(v) ? `Object.freeze(${all})` : all;
+    }
+    if (proto === Map.prototype) return `new Map([${[...v].map(([key, item]) => `[${text(key)},${text(item)}]`).join(",")}])`;
+    if (proto === Set.prototype) return `new Set([${[...v].map(text).join(",")}])`;
+    if (proto === RegExp.prototype && v.lastIndex === 0) return String(v);
+    if (proto !== Object.prototype && proto !== null) no(`holds an object of class ${v.constructor?.name || "?"}`);
+    const fields = [];
+    for (const key of Reflect.ownKeys(v)) {
+      if (typeof key === "symbol") no("holds a symbol");
+      const own = Object.getOwnPropertyDescriptor(v, key);
+      if (!("value" in own) || !own.enumerable) no(`has the special property ${key}`);
+      fields.push(`${key === "__proto__" ? '["__proto__"]' : JSON.stringify(key)}:${text(own.value)}`);
+    }
+    const all = proto === null ? `Object.assign(Object.create(null),{${fields.join(",")}})` : `{${fields.join(",")}}`;
+    return Object.isFrozen(v) ? `Object.freeze(${all})` : all;
+  };
+  try {
+    return text(value);
+  } catch (error) {
+    if (error && typeof error.why === "string") return { why: error.why };
+    throw error;
+  }
+}

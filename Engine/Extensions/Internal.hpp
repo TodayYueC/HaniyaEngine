@@ -8,6 +8,7 @@ namespace haniya::extensions {
 struct DynamicLib {
     void* handle{};
     std::string path;
+    std::string file;
     std::string digest;
 
     DynamicLib() = default;

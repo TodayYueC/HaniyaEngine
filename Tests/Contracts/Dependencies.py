@@ -10,6 +10,7 @@ gameapi = root/"Engine/GameAPI"
 script = root/"Engine/Script"
 extensions = root/"Engine/Extensions"
 runtime = root/"Engine/Runtime"
+cook = root/"Engine/Cook"
 render = root/"Engine/Render"
 assets = root/"Engine/Assets"
 content = root/"Engine/Content"
@@ -52,6 +53,9 @@ modules = {
                           [extensions/"include", script/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
     "haniya_runtime": ("Runtime", runtime, runtime/"include", {"haniya_script", "haniya_extensions", "haniya_systems", "haniya_import", "nlohmann_json::nlohmann_json"},
                        [runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
+    # M3-A: the build graph. A development tool above the runtime; nothing links it but tools and tests.
+    "haniya_cook": ("Cook", cook, cook/"include", {"haniya_runtime", "nlohmann_json::nlohmann_json", "Threads::Threads"},
+                    [cook/"include", runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
 }
 # Fetched third-party sources and include directories a module may compile in, by label.
 fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include"), "Content": ("${earcut_SOURCE_DIR}/include",)}
@@ -60,6 +64,7 @@ external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Script": {"quickjs.h", "nlohmann/json.hpp", "windows.h", "pthread.h", "sys/resource.h"},  # the thread's real stack size
             "Extensions": {"windows.h", "dlfcn.h"},
             "Runtime": {"nlohmann/json.hpp", "windows.h", "unistd.h"},  # installed memory
+            "Cook": {"nlohmann/json.hpp", "windows.h", "fcntl.h", "sys/file.h", "unistd.h"},  # file locks between processes
             "Content": {"mapbox/earcut.hpp"},
             "Import": {"stb_image.h", "stb_vorbis.c", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
@@ -89,6 +94,8 @@ def check_target(source):
                 continue
             if label == "Script" and token == "$" + "{PROJECT_BINARY_DIR}/generated":
                 continue  # Engine/Script/Lib as byte arrays.
+            if label == "Cook" and token.startswith("$" + "{PROJECT_BINARY_DIR}/generated"):
+                continue  # Engine/Cook/Js as byte arrays and the digest of the engine's sources.
             if token.startswith("$" + "{CMAKE_CURRENT_SOURCE_DIR}/"):
                 token = token.split("/",1)[1]
             target = (root/token).resolve()
@@ -117,6 +124,8 @@ def check_headers(file, text):
             continue  # Generated SPIR-V words; no compiler interface or source text.
         if file.name == "Library.cpp" and label == "Script" and name == "ScriptLibrary.inc":
             continue  # Engine/Script/Lib as byte arrays.
+        if label == "Cook" and file.parent == cook and name in ("CookScripts.inc", "EngineDigest.inc"):
+            continue  # The same.
         candidates = [(d/name).resolve() for d in [file.parent, *readable]]
         allowed = readable if file.is_relative_to(public) else [directory, *readable]
         if not any(p.is_file() and any(p.is_relative_to(a) for a in allowed) for p in candidates):
@@ -197,3 +206,8 @@ if __name__ == "__main__":
     rejects(check_headers, extensions/"include"/"haniya"/"ext.hpp", '#include <quickjs.h>')
     rejects(check_headers, extensions/"include"/"haniya"/"extensions"/"Loader.hpp", '#include <dlfcn.h>')
     rejects(check_target, "target_link_libraries(haniya_extensions PRIVATE haniya_gpu)")
+    # The builder may use the runtime, never the other way round, and has neither device nor compiler.
+    rejects(check_target, "target_link_libraries(haniya_runtime PRIVATE haniya_cook)")
+    rejects(check_target, "target_link_libraries(haniya_cook PRIVATE haniya_shaders)")
+    rejects(check_headers, cook/"include"/"haniya"/"cook"/"Project.hpp", '#include <nlohmann/json.hpp>')
+    rejects(check_headers, runtime/"Session.cpp", '#include <haniya/cook/Store.hpp>')

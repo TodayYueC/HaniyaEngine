@@ -10,7 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 option(HANIYA_BASE_ONLY "Build platform-independent foundation and contract tests only" OFF)
 option(HANIYA_BUILD_TOOLS "Build offline commands and assetpack" ON)
-add_library(haniya_base STATIC Engine/Base/Base.cpp)
+add_library(haniya_base STATIC Engine/Base/Base.cpp Engine/Base/Sha256.cpp)
 target_compile_features(haniya_base PUBLIC cxx_std_20)
 target_include_directories(haniya_base PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Base/include")
 add_library(haniya_world STATIC Engine/World/World.cpp Engine/World/Clock.cpp Engine/World/Actions.cpp
@@ -179,7 +179,7 @@ FetchContent_Declare(earcut
   SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(earcut)
 add_library(haniya_content STATIC Engine/Content/Content.cpp Engine/Content/Digest.cpp
-  Engine/Content/Graph.cpp Engine/Content/Primitives.cpp Engine/Content/Geometry.cpp Engine/Content/Polygon.cpp
+  Engine/Content/Graph.cpp Engine/Content/Evaluate.cpp Engine/Content/Codec.cpp Engine/Content/Primitives.cpp Engine/Content/Geometry.cpp Engine/Content/Polygon.cpp
   Engine/Content/Contour.cpp Engine/Content/Shapes.cpp Engine/Content/Raw.cpp
   Engine/Content/Canvas.cpp Engine/Content/CanvasStroke.cpp)
 target_include_directories(haniya_content SYSTEM PRIVATE "${earcut_SOURCE_DIR}/include")
@@ -207,6 +207,7 @@ endif()
 include(cmake/Script.cmake)
 include(cmake/Extensions.cmake)
 include(cmake/Runtime.cmake)
+include(cmake/Cook.cmake)
 include(cmake/JsTrial.cmake)
 
 if(MSVC)

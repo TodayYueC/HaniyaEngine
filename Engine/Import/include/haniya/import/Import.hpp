@@ -43,6 +43,10 @@ assets::Importers standard();
 // Root-relative files that `bytes` names directly. Empty for a file no importer accepts.
 std::vector<std::string> references(const assets::Importers&, std::string_view path, std::string_view bytes);
 
+// "Art/wall" is the one file of that name with an extension that some importer decodes. A name with an
+// extension of its own is that file.
+[[nodiscard]] Result<std::vector<std::uint8_t>> findFile(const assets::Importers&, const content::FileReader& read, std::string_view path);
+
 // Decodes a file below a root. The source-relative path is also the output key. No device or current
 // directory is required.
 [[nodiscard]] content::Status importFile(assets::SourceRoot&, std::string_view path, const Settings&, content::Output&);

@@ -44,6 +44,7 @@ SDL3 关闭了 OpenGL、OpenGL ES、SDL 渲染器、SDL GPU、摄像头和音频
   - 失败返回 `shader.compile`，路径为 `<文件>:<行>:<列>`。`diagnostics()` 保存全部消息。
   - 同时解析 Slang 的新格式（`error[E30015]` 加 `--> 文件:行:列`）和旧格式（`文件(行[,列]): error N:`）。
   - 缺少入口点时，消息会写明入口名。
+  - `setFiles` 指定 `#include` 与 `import` 从哪里读取；没有设置时不能包含文件，不再从进程的当前目录查找。每次读取（含不存在的）都经过它，构建缓存据此得知依赖。包含文件里的错误报在包含文件的行列上。
 - **加载器。** `InstanceOptions::loader` 可以指定 Vulkan 加载器的路径。加载失败返回 `gpu.unavailable`，并附可读说明。指定加载器时，`platform::initialize` 要传入同一路径，因为窗口表面经由该加载器创建。
 
 新增错误码 `gpu.unavailable`、`gpu.feature`、`gpu.failure`、`shader.compile`。

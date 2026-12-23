@@ -87,6 +87,24 @@ struct ScriptMemory {
     std::size_t refused{};  // Size of the last allocation that did not fit.
 };
 
+// Running function of defineAsset.
+struct Generating {
+    std::string key;
+    content::Lifetime lifetime{};
+    std::uint64_t seed{};
+    std::vector<std::string> files{};  // Those it may read.
+    bool audited = false;            // The clock and random numbers are errors.
+};
+
+// Build.cpp implements it; there is none outside of builds.
+struct BuildRun {
+    enum class Kind { Node, Component, Event, System, Test };
+    virtual ~BuildRun() = default;
+    virtual void declared(JSContext* ctx, Kind kind, const std::string& name) = 0;
+    virtual JSValue generate(JSContext* ctx, const Generating& generator, JSValueConst fn) = 0;
+    virtual void observed(JSContext* ctx, const std::string& what) = 0;
+};
+
 struct TestEntry {
     std::string name, location;
     JSValue fn = JS_UNDEFINED;
@@ -124,6 +142,10 @@ struct Instance {
     std::vector<content::Node> contentNodes;
     std::unordered_map<std::string, std::size_t> contentKeys;  // Index into contentNodes.
     std::unique_ptr<content::Graph> contentGraph;
+    const Generating* generating{};
+    std::array<std::uint64_t, 3> generatorCalls{};  // Functions run, by lifetime.
+    JSValue restoreClocks = JS_UNDEFINED;
+    BuildRun* build{};
     std::map<std::string, UploadedAsset> uploadedAssets;
 
     // Runtime state during a single system step.
@@ -224,10 +246,12 @@ Status evalModule(Instance& inst, const std::string& path);
 Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackPath);
 std::string callerLocation(JSContext* ctx);  // In the JavaScript, which is what worlds and replays store.
 std::string callerSource(JSContext* ctx);    // In the TypeScript where a source map is known.
+std::string outerLocation(JSContext* ctx);   // The last of the project's frames: the top of a module while modules load.
 JSValue throwError(JSContext* ctx, const Error& err);
 
 // Limits.cpp
 Status createRuntime(Instance& inst, const Budget& budget);
+std::size_t stackHere(std::size_t wanted);  // As much of it as this thread has.
 std::string memoryMessage(const Instance& inst);
 std::string executionMessage(const Instance& inst);
 std::string stackMessage(const Instance& inst);
@@ -238,6 +262,7 @@ void registerContentExports(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 void attachContentModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 // `previous` is the instance being replaced; what it made is reused.
 Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx, const Instance* previous);
+Result<std::optional<content::Lifetime>> parseLifetimeOpt(JSContext* ctx, JSValueConst obj);
 std::string assetKeyOf(JSContext* ctx, JSValueConst v);  // Of a key or a content node; empty for anything else.
 JSValue operatorFunction(JSContext* ctx, std::string_view name);
 // Hands fonts and sounds to the host. Fonts can fail; what publishSounds does cannot.
@@ -245,6 +270,12 @@ Result<std::vector<std::function<void()>>> prepareFonts(const Instance& inst, co
 void publishSounds(const Instance& inst, const Instance* previous);
 void releaseUnusedAssets(render::Resources& res, const std::map<std::string, UploadedAsset>& oldAssets,
                          const std::map<std::string, UploadedAsset>& newAssets);
+
+// Generators.cpp
+Result<Generating> readGenerator(JSContext* ctx, const std::string& key, JSValueConst options);  // From the options of defineAsset.
+JSValue runGenerator(JSContext* ctx, Instance& inst, const Generating& generator, JSValueConst fn);
+Status watchClocks(Instance& inst);     // While modules load.
+void releaseClocks(Instance& inst);
 
 // ModelApi.cpp
 void attachModelMethods(JSContext* ctx, JSValue obj);

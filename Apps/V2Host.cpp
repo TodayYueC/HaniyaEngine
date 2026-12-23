@@ -71,6 +71,7 @@ V2Host::V2Host(const gpu::InstanceOptions& options, const std::string& gpu, bool
 
 void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
     const auto manifest = require(runtime::loadProject(projectPath));
+    compiler->setFiles(v2shaders::includes(manifest.shadersDir, v2shaders::projectFiles(manifest)));
     check(v2shaders::loadProjectShaders(manifest, *materials));
     const fs::path exeDir = executableDirectory();
     textBridge = std::make_unique<V2TextBridge>(exeDir / "fonts/NotoSans-Regular.ttf",

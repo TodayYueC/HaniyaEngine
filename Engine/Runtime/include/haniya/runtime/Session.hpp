@@ -63,6 +63,8 @@ struct HostCallbacks {
 
 // Project limits with the engine's choice filled in for everything left open.
 script::Budget scriptBudget(const ProjectLimits& limits);
+// A file below a project root, no larger than the limit.
+Result<std::vector<std::uint8_t>> readProjectFile(const std::filesystem::path& root, std::string_view path, content::ByteLimit limit);
 render::Limits resourceLimits(const ProjectLimits& limits, const DeviceLimits& device);
 
 class ActionMap;

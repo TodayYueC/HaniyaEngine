@@ -6,5 +6,7 @@ namespace haniya {
 nlohmann::json v2Command(int argc, char** argv);
 // In a window that reloads what changes. Not in builds without one.
 nlohmann::json previewCommand(int argc, char** argv);
+// Makes everything of a project that can be made before it runs, in Apps/V2Build.cpp.
+nlohmann::json buildCommand(int argc, char** argv);
 bool isV2Command(int argc, char** argv);
 }

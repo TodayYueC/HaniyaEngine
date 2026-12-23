@@ -188,6 +188,28 @@ Status importFile(assets::SourceRoot& root, std::string_view path, const Setting
     return {};
 }
 
+Result<std::vector<std::uint8_t>> findFile(const assets::Importers& table, const content::FileReader& read, std::string_view path) {
+    auto exact = read(path);
+    const auto missing = [](const auto& result) {
+        const auto* err = std::get_if<Error>(&result);
+        return err && err->code == ErrorCode::MissingInput;
+    };
+    if (!missing(exact) || table.find(path)) return exact;
+    std::string found;
+    for (const auto& importer : table.all()) {
+        if (!dynamic_cast<const Decoder*>(importer.get())) continue;
+        for (const auto extension : importer->extensions()) {
+            const auto name = std::string(path) + std::string(extension);
+            auto bytes = read(name);
+            if (missing(bytes)) continue;
+            if (!found.empty()) return Error{ErrorCode::InvalidValue, std::string(path), "could be " + found + " or " + name + "; write the extension"};
+            found = name;
+            exact = std::move(bytes);
+        }
+    }
+    return exact;
+}
+
 Result<Value> loadFile(assets::SourceRoot& root, std::string_view path, Kind kind, const Settings& settings) {
     const auto table = standard();
     RootFiles files(root, table);

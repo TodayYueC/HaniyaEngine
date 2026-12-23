@@ -2,6 +2,8 @@
 // by scripts and geometry. The sources live in Lib/ and are embedded by cmake/Script.cmake.
 #include "Internal.hpp"
 #include "ScriptLibrary.inc"
+#include <haniya/base/Sha256.hpp>
+#include <haniya/script/Build.hpp>
 
 namespace haniya::script {
 namespace {
@@ -34,6 +36,12 @@ int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
     JS_FreeValue(ctx, args[0]);
     JS_FreeValue(ctx, args[1]);
     return ok ? 0 : -1;
+}
+
+std::string runtimeVersion() {
+    base::Sha256 sum;
+    for (const auto& file : librarySources) sum.text(file.name).text({reinterpret_cast<const char*>(file.code), file.size});
+    return std::string("quickjs-ng ") + JS_GetVersion() + ", library " + sum.hex().substr(0, 16);
 }
 
 }  // namespace haniya::script

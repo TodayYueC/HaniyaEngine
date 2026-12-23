@@ -66,6 +66,7 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
             if (s.path.ends_with(".test.js"))
                 if (auto err = evalModule(*inst, s.path)) return *err;
     inst->registering = false;
+    releaseClocks(*inst);
     return inst;
 }
 

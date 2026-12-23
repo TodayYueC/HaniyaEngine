@@ -1,12 +1,11 @@
 #include "Internal.hpp"
 #include <algorithm>
 #include <cstring>
+#include <haniya/script/Build.hpp>
 #include <utility>
 
 namespace haniya::script {
-namespace {
-
-std::string normalizePath(std::string_view base, std::string_view spec) {
+std::string resolveImport(std::string_view base, std::string_view spec) {
     if (spec == "@haniya/engine") return "@haniya/engine";
     std::vector<std::string> parts;
     auto push = [&](std::string_view p) {
@@ -42,6 +41,7 @@ std::string normalizePath(std::string_view base, std::string_view spec) {
     return out;
 }
 
+namespace {
 bool findPath(const std::map<std::string, std::vector<std::string>>& edges, const std::string& from,
               const std::string& target, std::set<std::string>& seen, std::vector<std::string>& chain) {
     if (from == target) {
@@ -61,7 +61,7 @@ bool findPath(const std::map<std::string, std::vector<std::string>>& edges, cons
 
 char* moduleNormalize(JSContext* ctx, const char* baseName, const char* name, void* opaque) {
     auto& inst = *static_cast<Instance*>(opaque);
-    std::string resolved = normalizePath(baseName ? baseName : "", name ? name : "");
+    std::string resolved = resolveImport(baseName ? baseName : "", name ? name : "");
     if (resolved.empty()) {
         inst.loaderError = Error{ErrorCode::OutsideRoot, name ? name : "", "import escapes project root"};
         JS_ThrowReferenceError(ctx, "import escapes project root: %s", name ? name : "");
@@ -161,7 +161,7 @@ Instance::~Instance() {
             s.fn = JS_UNDEFINED;
         }
         for (auto& t : tests) JS_FreeValue(ctx, t.fn);
-        for (auto* v : {&testDriver, &contextMethods, &inputObject}) JS_FreeValue(ctx, std::exchange(*v, JS_UNDEFINED));
+        for (auto* v : {&testDriver, &contextMethods, &inputObject, &restoreClocks}) JS_FreeValue(ctx, std::exchange(*v, JS_UNDEFINED));
         JS_FreeContext(ctx);
         ctx = nullptr;
     }
@@ -192,6 +192,7 @@ Status initRuntime(Instance& inst, const Budget& budget) {
     JS_SetPropertyStr(inst.ctx, console, "error", JS_NewCFunction(inst.ctx, jsConsoleLog, "error", 1));
     JS_SetPropertyStr(inst.ctx, global, "console", console);
     JS_FreeValue(inst.ctx, global);
+    if (auto err = watchClocks(inst)) return err;
 
     JSModuleDef* mod = JS_NewCModule(inst.ctx, "@haniya/engine", initEngineModule);
     if (!mod) return Error{ErrorCode::Script, "@haniya/engine", "failed to register @haniya/engine module"};
@@ -284,35 +285,34 @@ Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackP
     return Error{code, toSource(inst.maps, std::move(path)), toSource(inst.maps, std::move(text))};
 }
 
-std::string callerLocation(JSContext* ctx) {
+namespace {
+// Calls each(place) for the project's frames, innermost first, until it returns true.
+template<class Each> void frames(JSContext* ctx, Each&& each) {
     JSValue err = JS_NewError(ctx);
-    JSValue stack = JS_GetPropertyStr(ctx, err, "stack");
-    std::string result;
-    if (JS_IsString(stack)) {
-        if (const char* s = JS_ToCString(ctx, stack)) {
-            std::string_view sv(s);
-            std::size_t pos = 0;
-            while (pos < sv.size()) {
-                const auto nl = sv.find('\n', pos);
-                auto line = sv.substr(pos, nl == std::string_view::npos ? sv.size() - pos : nl - pos);
-                const auto lp = line.find('(');
-                const auto rp = line.rfind(')');
-                if (lp != std::string_view::npos && rp != std::string_view::npos && rp > lp + 1) {
-                    auto inside = line.substr(lp + 1, rp - lp - 1);
-                    if (inside != "native" && !inside.starts_with("@haniya/engine") && inside.find(':') != std::string_view::npos) {
-                        result = std::string(inside);
-                        break;
-                    }
-                }
-                if (nl == std::string_view::npos) break;
-                pos = nl + 1;
-            }
-            JS_FreeCString(ctx, s);
-        }
-    }
-    JS_FreeValue(ctx, stack);
+    const auto stack = jsReadStringProp(ctx, err, "stack");
     JS_FreeValue(ctx, err);
-    return result;
+    for (std::size_t at = 0; at < stack.size();) {
+        const auto end = std::min(stack.find('\n', at), stack.size());
+        const auto line = std::string_view(stack).substr(at, end - at);
+        at = end + 1;
+        const auto open = line.find('('), close = line.rfind(')');
+        if (open == line.npos || close == line.npos || close <= open + 1) continue;
+        const auto place = line.substr(open + 1, close - open - 1);
+        if (place != "native" && !place.starts_with("@haniya/engine") && place.find(':') != place.npos && each(place)) return;
+    }
+}
+}  // namespace
+
+std::string callerLocation(JSContext* ctx) {
+    std::string out;
+    frames(ctx, [&](std::string_view place) { out = place; return true; });
+    return out;
+}
+
+std::string outerLocation(JSContext* ctx) {
+    std::string out;
+    frames(ctx, [&](std::string_view place) { out = place; return false; });
+    return out;
 }
 
 std::string callerSource(JSContext* ctx) {

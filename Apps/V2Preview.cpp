@@ -79,6 +79,7 @@ public:
 
     Json run() {
         declare();
+        compiler_->setFiles(v2shaders::includes(play_.manifest().shadersDir, v2shaders::projectFiles(play_.manifest())));
         for (const auto& file : v2shaders::projectShaders(play_.manifest())) compile(file);
         build_.start();
         buildStart_ = Clock::now();
@@ -167,6 +168,10 @@ private:
         std::set<fs::path> shaders;
         const auto start = Clock::now();
         for (auto file : shaders_.changed()) {
+            if (file.parent_path() != root_ / play_.manifest().shadersDir) {  // Any material may include it.
+                for (const auto& each : v2shaders::projectShaders(play_.manifest())) shaders.insert(each);
+                continue;
+            }
             if (file.extension() == ".json") file.replace_extension().replace_extension(".slang");
             std::error_code ec;
             if (fs::is_regular_file(file, ec)) shaders.insert(file);

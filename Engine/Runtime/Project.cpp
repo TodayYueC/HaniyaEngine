@@ -56,6 +56,25 @@ std::optional<Error> readLimits(const Json& doc, ProjectLimits& out) {
     if (voices) out.voices = std::uint32_t(*voices);
     return std::nullopt;
 }
+
+std::optional<Error> readBuild(const Json& doc, BuildSettings& out) {
+    if (!doc.contains("build")) return std::nullopt;
+    const auto& build = doc.at("build");
+    if (!build.is_object()) return Error{ErrorCode::InvalidValue, "build", "expected an object"};
+    for (const auto& [key, value] : build.items()) {
+        if (key == "cache") {
+            if (!value.is_string() || value.get<std::string>().empty()) return Error{ErrorCode::InvalidValue, "build.cache", "expected the path of a folder"};
+            out.cache = value.get<std::string>();
+        } else if (key == "cacheMiB") {
+            if (!value.is_number_unsigned() || value.get<std::uint64_t>() > (1ull << 40))
+                return Error{ErrorCode::OutOfRange, "build.cacheMiB", "expected a whole number from 0 to " + std::to_string(1ull << 40)};
+            out.cacheMiB = value.get<std::uint64_t>();
+        } else {
+            return Error{ErrorCode::InvalidValue, "build." + key, "unknown setting; use cache, cacheMiB"};
+        }
+    }
+    return std::nullopt;
+}
 }  // namespace
 
 bool isCleanRelativePath(std::string_view rel) {
@@ -207,6 +226,7 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
         }
     }
     if (auto err = readLimits(doc, m.limits)) return *err;
+    if (auto err = readBuild(doc, m.build)) return *err;
     auto readMap = [&](const char* key, std::map<std::string, std::string>& dst) -> std::optional<Error> {
         if (!doc.contains(key)) return std::nullopt;
         if (!doc.at(key).is_object()) return Error{ErrorCode::InvalidValue, key, "expected object map"};

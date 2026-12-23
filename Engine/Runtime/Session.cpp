@@ -223,15 +223,15 @@ Result<std::string> Session::dumpDts(const std::filesystem::path& projectPath) {
     return dts;
 }
 
-Result<std::vector<std::uint8_t>> Session::readFile(std::string_view rel) const {
+Result<std::vector<std::uint8_t>> readProjectFile(const fs::path& root, std::string_view rel, content::ByteLimit limit) {
     const std::string name(rel);
-    const fs::path full = manifest_.root / fs::path(std::u8string(rel.begin(), rel.end()));
-    if (!isCleanRelativePath(rel) || !insideRoot(manifest_.root, full))
+    const fs::path full = root / fs::path(std::u8string(rel.begin(), rel.end()));
+    if (!isCleanRelativePath(rel) || !insideRoot(root, full))
         return Error{ErrorCode::OutsideRoot, name, "file path escapes project root"};
     std::ifstream in(full, std::ios::binary | std::ios::ate);
     if (!in) return Error{ErrorCode::MissingInput, name, "file not found"};
     const auto size = std::size_t(in.tellg());
-    if (auto err = content::ByteLimit{std::size_t(resources_.limits().bytes)}.check(name, double(size))) return *err;
+    if (auto err = limit.check(name, double(size))) return *err;
     std::vector<std::uint8_t> bytes(size);
     in.seekg(0);
     if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size)))
@@ -239,28 +239,12 @@ Result<std::vector<std::uint8_t>> Session::readFile(std::string_view rel) const 
     return bytes;
 }
 
-// "Art/wall" is the one file of that name with an extension some importer reads.
+Result<std::vector<std::uint8_t>> Session::readFile(std::string_view rel) const {
+    return readProjectFile(manifest_.root, rel, {std::size_t(resources_.limits().bytes)});
+}
+
 Result<std::vector<std::uint8_t>> Session::findFile(std::string_view rel) const {
-    const auto& read = callbacks_.readFile;
-    auto exact = read(rel);
-    const auto missing = [](const auto& result) {
-        const auto* err = std::get_if<Error>(&result);
-        return err && err->code == ErrorCode::MissingInput;
-    };
-    if (!missing(exact) || importers_->find(rel)) return exact;
-    std::string found;
-    for (const auto& importer : importers_->all()) {
-        if (!dynamic_cast<const importers::Decoder*>(importer.get())) continue;
-        for (const auto extension : importer->extensions()) {
-            const auto name = std::string(rel) + std::string(extension);
-            auto bytes = read(name);
-            if (missing(bytes)) continue;
-            if (!found.empty()) return Error{ErrorCode::InvalidValue, std::string(rel), "could be " + found + " or " + name + "; write the extension"};
-            found = name;
-            exact = std::move(bytes);
-        }
-    }
-    return exact;
+    return importers::findFile(*importers_, callbacks_.readFile, rel);
 }
 
 Status Session::loadSounds() {

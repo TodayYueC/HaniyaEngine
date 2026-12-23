@@ -93,6 +93,8 @@ Error formatCompileError(const Error& error, const std::string& file, const std:
         const std::string loc = col.empty() ? ("line " + line) : ("line " + line + ":" + col);
         return Error{ErrorCode::Script, path, loc + ": " + error.message};
     }
+    if (where.ends_with(".slang") && !line.empty())  // A file it includes.
+        return Error{ErrorCode::Script, path, where + ":" + line + (col.empty() ? "" : ":" + col) + ": " + error.message};
     return Error{ErrorCode::Script, path, "engine wrapper failed: " + error.message};
 }
 
@@ -446,5 +448,47 @@ Status Materials::compile(const ShaderSource& source) {
     if (auto err = validateSource(source, path))
         return err;
     return impl_->buildSource(source);
+}
+
+Result<std::vector<std::uint8_t>> compileToBytes(gpu::ShaderCompiler& compiler, const ShaderSource& source) {
+    if (!printableName(source.name))
+        return Error{ErrorCode::InvalidValue, "shader", "a material needs a printable name without quotes or backslashes"};
+    if (auto err = validateSource(source, "shader." + source.name))
+        return *err;
+    Materials::Impl impl;
+    impl.compiler = &compiler;
+    if (auto err = impl.buildSource(source))
+        return *err;
+    const auto& entry = impl.entries.begin()->second;
+    std::vector<std::uint8_t> out;
+    const auto number = [&](std::uint32_t v) { for (int i = 0; i < 4; ++i) out.push_back(std::uint8_t(v >> (8 * i))); };
+    const auto text = [&](std::string_view s) {
+        number(std::uint32_t(s.size()));
+        out.insert(out.end(), s.begin(), s.end());
+    };
+    const auto names = [&](const std::vector<std::string>& all) {
+        number(std::uint32_t(all.size()));
+        for (const auto& name : all) text(name);
+    };
+    text("HNYM");
+    number(1);  // Version of this layout.
+    for (const auto v : {std::uint32_t(entry.mode), std::uint32_t(entry.hooks), entry.texturesOffset, entry.buffersOffset, entry.storageOffset, entry.extraBytes,
+                         std::uint32_t(entry.readsColor), std::uint32_t(entry.readsDepth)})
+        number(v);
+    names(entry.legacyParams);
+    number(std::uint32_t(entry.uniforms.size()));
+    for (const auto& u : entry.uniforms) text(u.name), number(std::uint32_t(u.type)), number(u.offset);
+    for (const auto* list : {&entry.textures, &entry.buffers, &entry.attributes, &entry.storageTextures}) names(*list);
+    number(std::uint32_t(entry.shader.entries.size()));
+    for (std::size_t i = 0; i < entry.shader.entries.size(); ++i) {
+        const auto& point = entry.shader.entries[i];
+        text(entry.requiredPoints[i].name);
+        text(point.name);
+        number(std::uint32_t(point.stage));
+        number(point.discards);
+        number(std::uint32_t(point.spirv.size()));
+        for (const auto word : point.spirv) number(word);
+    }
+    return out;
 }
 }

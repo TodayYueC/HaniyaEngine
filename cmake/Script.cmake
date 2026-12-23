@@ -1,6 +1,7 @@
 # M1-B: v2 TypeScript runtime host (QuickJS-ng v0.18.0 + Engine/Script).
 # Compiled with only the 4 core C files (no quickjs-libc.c) so the VM has zero OS/FS access.
 include(CheckCCompilerFlag)
+include(cmake/Embed.cmake)
 FetchContent_Declare(quickjs
   URL https://codeload.github.com/quickjs-ng/quickjs/tar.gz/refs/tags/v0.18.0
   URL_HASH SHA256=28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd
@@ -35,25 +36,11 @@ else()
 endif()
 
 # The JavaScript half of @haniya/engine becomes byte arrays, so players need no extra files.
-set(script_library "")
-set(script_library_list "")
+set(script_library)
 foreach(name Vector Spatial Random Canvas Geometry Asset Testing)
-  set(source "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/Lib/${name}.js")
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
-  file(READ "${source}" bytes HEX)
-  string(REPLACE "0d0a" "0a" bytes "${bytes}")
-  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${bytes}")
-  string(APPEND script_library "constexpr unsigned char library${name}[] = {${bytes}0};\n")
-  string(APPEND script_library_list "    {\"@haniya/engine/${name}.js\", library${name}, sizeof(library${name}) - 1},\n")
+  list(APPEND script_library "@haniya/engine/${name}.js" "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/Lib/${name}.js")
 endforeach()
-file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/generated/ScriptLibrary.inc" CONTENT
-"// Generated from Engine/Script/Lib by cmake/Script.cmake.
-#include <cstddef>
-namespace {
-${script_library}constexpr struct { const char* name; const unsigned char* code; std::size_t size; } librarySources[] = {
-${script_library_list}};
-}
-" @ONLY)
+haniya_embed("${PROJECT_BINARY_DIR}/generated/ScriptLibrary.inc" librarySources ${script_library})
 
 add_library(haniya_script STATIC
   Engine/Script/Handles.cpp
@@ -89,6 +76,8 @@ add_library(haniya_script STATIC
   Engine/Script/ResourceBuffers.cpp
   Engine/Script/RenderTexture.cpp
   Engine/Script/Content.cpp
+  Engine/Script/Generators.cpp
+  Engine/Script/Build.cpp
   Engine/Script/ModelApi.cpp
   Engine/Script/NativeColumns.cpp
   Engine/Script/OperatorParams.cpp

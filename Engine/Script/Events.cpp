@@ -68,6 +68,7 @@ JSValue jsDefineEvent(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     auto fields = parseFields(ctx, *inst, name, argv[1]);
     if (auto* err = std::get_if<Error>(&fields)) return throwError(ctx, *err);
     inst->events.push_back({name, inst->currentModule, std::get<0>(std::move(fields))});
+    if (inst->build) inst->build->declared(ctx, BuildRun::Kind::Event, name);
     return makeCompRef(ctx, name);
 }
 

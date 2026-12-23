@@ -34,6 +34,12 @@ struct ProjectLimits {
     std::uint32_t voices = 256;
 };
 
+// The "build" object: where `haniya build` keeps its results and how much of them.
+struct BuildSettings {
+    std::string cache;  // A folder, absolute or relative to the project. Empty is the user's shared cache.
+    std::optional<std::uint64_t> cacheMiB;
+};
+
 struct ProjectManifest {
     std::uint32_t format = 2;
     ProjectId id;
@@ -44,6 +50,7 @@ struct ProjectManifest {
     std::uint32_t tickHz = 60;
     WindowConfig window{};
     ProjectLimits limits{};
+    BuildSettings build{};
     std::string modulesDir = "dist";
     std::string shadersDir = "Shaders";
     std::string assetsDir = "Assets";
