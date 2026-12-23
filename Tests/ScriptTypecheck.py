@@ -118,7 +118,7 @@ def main():
             '    const e: EntityId = q.entities[0] as EntityId;\n'
             '    if (ctx.has(e, Light) && kind === "spot" && tint > 0) ctx.set(e, Light, { intensity: 2 });\n'
             '    const m = ctx.get(e, MeshInstance); if (m) { ctx.releaseMesh(m.mesh); for (const h of m.materials) ctx.releaseMaterial(h); }\n'
-            '    const v = ctx.get(e, Vel); if (v) ctx.set(e, Vel, { speed: v.speed + v.dir[1] });\n'
+            '    const v = ctx.get(e, Vel); if (v) { v.speed += v.dir[1]; ctx.set(e, Vel, v); }\n'
             '  });\n'
             '  const pad: Gamepad | undefined = ctx.input.gamepads[0];\n'
             '  if (pad?.pressed("south")) { const [x, y] = pad.stick("left"); ctx.rumble(pad.index, { low: Math.abs(x + y), seconds: 0.1 }); }\n'
@@ -301,6 +301,11 @@ def main():
                 stale.write_text("export const stale = 1;\n", encoding="utf8")
                 r3 = subprocess.run(base_cmd, capture_output=True, text=True, timeout=60)
                 assert r3.returncode == 0 and not stale.exists(), f"BuildTs did not clean stale.js:\n{r3.stdout}{r3.stderr}"
+                # The scripts kept in the repository are the ones its sources give.
+                bay = [sys.executable, str(root / "Tools" / "BuildTs.py"), str(root / "Samples" / "Games" / "StylizedBay"),
+                       "--build-dir", str(build_dir), "--config", config, "--check"]
+                r4 = subprocess.run(bay, capture_output=True, text=True, timeout=60)
+                assert r4.returncode == 0, f"StylizedBay: {r4.stdout}{r4.stderr}"
             else:
                 print("SKIP: BuildTs extension check skipped (esbuild not installed)")
         print(f"ScriptTypecheck: valid TS + {len(negatives)} negative cases passed (skipLibCheck=False)")

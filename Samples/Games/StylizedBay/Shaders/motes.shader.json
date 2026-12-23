@@ -1,0 +1,5 @@
+{
+  "mode": "compute",
+  "uniforms": { "eye": "vec4", "boat": "vec4", "heading": "vec4", "lamp": "vec4", "count": "uint", "spray": "uint" },
+  "buffers": ["motes"]
+}

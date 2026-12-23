@@ -1,0 +1,37 @@
+{
+  "format": 2,
+  "id": "5b1a7e0c3d9f42688e61c07f5a2d94b3",
+  "name": "Stylized Bay",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "shadersDir": "Shaders",
+  "tickHz": 60,
+  "window": { "title": "Stylized Bay", "width": 1280, "height": 720, "resizable": true },
+  "actions": {
+    "forward": ["key:KeyW", "key:ArrowUp", "pad:rightTrigger"],
+    "back": ["key:KeyS", "key:ArrowDown", "pad:leftTrigger"],
+    "left": ["key:KeyA", "key:ArrowLeft", { "input": "pad:leftX", "scale": -1 }],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"],
+    "boost": ["key:Space", "pad:south"],
+    "turnX": [{ "input": "mouse:x", "scale": 0.0024 }],
+    "turnY": [{ "input": "mouse:y", "scale": 0.0024 }],
+    "orbitX": ["pad:rightX"],
+    "orbitY": ["pad:rightY"],
+    "menu": ["key:Escape", "pad:start"],
+    "confirm": ["key:Enter", "key:Space", "pad:south"],
+    "again": ["key:Enter", "pad:back"],
+    "menuUp": ["key:ArrowUp", "key:KeyW", "pad:up"],
+    "menuDown": ["key:ArrowDown", "key:KeyS", "pad:down"],
+    "menuLeft": ["key:ArrowLeft", "key:KeyA", "pad:left"],
+    "menuRight": ["key:ArrowRight", "key:KeyD", "pad:right"]
+  },
+  "sounds": {
+    "sea": "Sounds/sea.wav",
+    "catch": "Sounds/catch.wav",
+    "bump": "Sounds/bump.wav",
+    "deliver": "Sounds/deliver.wav",
+    "finale": "Sounds/finale.wav"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "mode": "hooks",
+  "hooks": ["vertex", "surface", "light"],
+  "uniforms": { "area": "vec4", "wakeCount": "uint" },
+  "textures": ["ground"],
+  "buffers": ["wake"]
+}

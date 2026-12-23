@@ -1,0 +1,5 @@
+{
+  "mode": "raw",
+  "uniforms": { "warm": "vec4", "spray": "uint", "pixel": "float", "zoom": "float", "aspect": "float" },
+  "buffers": ["motes"]
+}

@@ -1,0 +1,5 @@
+{
+  "mode": "hooks",
+  "hooks": ["vertex", "surface", "light"],
+  "uniforms": { "sway": "float", "upright": "float", "glow": "float", "grain": "float" }
+}

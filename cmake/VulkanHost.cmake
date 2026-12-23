@@ -132,6 +132,9 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2Develop COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Develop.py"
     $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2Develop PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  add_test(NAME StylizedBay COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/StylizedBay.py"
+    $<TARGET_FILE:haniya> ${v2_validation_args})
+  set_tests_properties(StylizedBay PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Textures COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Textures.py"
     $<TARGET_FILE:haniya> "${HANIYA_FONT_SANS_SC}" ${v2_validation_args})
   set_tests_properties(V2Textures PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
