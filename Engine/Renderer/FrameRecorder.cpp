@@ -11,7 +11,7 @@ namespace haniya::renderer::detail {
 namespace {
 bool colourTarget(gpu::Format f) {
     using gpu::Format;
-    return isUnorm(f) || f == Format::RGBA8Srgb || f == Format::BGRA8Srgb || f == Format::RGBA16Float || f == Format::RGBA32Float;
+    return isUnorm(f) || isSrgb(f) || f == Format::RGBA16Float || f == Format::RGBA32Float;
 }
 }  // namespace
 
@@ -250,7 +250,7 @@ Result<std::vector<std::string>> FrameRecorder::recordBasic() {
             HANIYA_TRY(slot, device->bindless(basic[shadowImage]));
             shadowMap = slot;
         }
-        const auto clear = clearOf(post);
+        const auto clear = clearOf(post || !unorm);
         l.beginPass({{{basic[sceneImage], clear}}, gpu::DepthAttachment{depth->texture, 1.0f}});
         auto drawn = drawWorks(l, post ? Which::ThreeD : Which::All, {post ? hdr.format : desc.format, !post && unorm}, clear, shadowMap);
         l.endPass();

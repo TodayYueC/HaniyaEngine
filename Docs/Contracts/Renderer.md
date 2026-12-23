@@ -77,7 +77,17 @@ G03 分步交付，本页记录已完成的部分，以及仍未完成的部分�
 2. **`effect <名称>`。** 每个效果一个通道，依次在两张临时纹理之间交替。最后一个效果直接写入最终目标，8 位 UNORM 目标在这一步做伽马编码。
 3. **`canvas`。** 画布画在效果之后的最终目标上，所以效果不影响画布。
 
-`clear` 是 8 位 UNORM 目标上看到的颜色，在浮点目标中先解码为线性。所以不改变图像的效果前后，背景颜色一致。
+**颜色的含义。** 同一帧画到 8 位 UNORM 与 sRGB 目标上，看到的背景相同（`TargetColourTests.cpp`，相差不超过 1/255）：
+
+| 颜色 | 含义 |
+| --- | --- |
+| `Options::clear` | 最终看到的颜色。写线性颜色的通道先把它解码：最终目标是 sRGB 时用标准 sRGB 曲线，其余用伽马 2.2，正好与最后一步编码相反 |
+| `afterPost` 之前的 Pass：输出与 `clearColor` | 线性场景颜色，与目标格式无关 |
+| 有氛围时 `afterPost` 的 Pass：读到的场景颜色、输出、混合与 `clearColor` | 8 位目标上看到的颜色。sRGB 目标经过一张浮点中间图，最后再解码交给硬件；浮点目标保持线性 |
+| 没有氛围时 `afterPost` 的 Pass | 线性颜色，最后一步统一编码 |
+| 输出到自己纹理的 Pass 的 `clearColor` | 与着色器输出含义相同：sRGB 与浮点纹理为线性颜色，UNORM 纹理为原样写入的值 |
+
+着色后的颜色在两类目标上各用自己的曲线（第 8 条），暗部会差几级。游戏窗口（`player` 与 `haniya preview`）因此优先用 UNORM 交换链，画面与截图逐位相同；显示器只提供 sRGB 交换链时，背景与 `afterPost` 仍然一致。
 
 **效果。** 效果是 Slang 函数，需定义 `float4 effect(float2 uv)`：
 
@@ -252,9 +262,9 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
   - 主深度纹理补充 `gpu::Sampled`（`DepthTarget | Sampled | CopySource`），供深度描边与自定义 Pass 直接采样（`linearizeDepth(sceneDepth(uv))`），不破坏 `Options::depthReadback`；
   - `PassGraph` 同时跟踪纹理与缓冲读写依赖（支持导入持久化 `TextureHandle`/`BufferHandle` 与命名瞬时 RT），按主视口固定尺寸或比例 `scale`（钳位 ≥ 1）解析目标尺寸；执行显式依赖环检测（返回含环路名的 `ErrorCode::Cycle`）、同 Pass 读写冲突检测（拒绝图形 Pass 对同一 RT 同时读写，允许计算 Pass 显式声明 `BufferReadWrite` / `StorageReadWrite`；同一纹理不能在同 Pass 内既作存储图像又被采样，否则返回 `ErrorCode::Conflict`）、存活 Pass 读取无人写入的瞬时纹理时返回 `ErrorCode::MissingInput`、确定性 Kahn 拓扑排序、死 Pass 裁剪（保留写入持久化缓冲/纹理或带外部副作用的 Pass）、非重叠瞬时 RT 的 `TexturePool` 别名复用，以及自动布局转换与 `list.barrier()`。
   - 依赖推导与冲突检查的开销与声明的访问总数近似成线性，与材质纹理数量不成平方关系；
-  - 持久化纹理在同一列表内先被绘制、后被采样时，图在两者之间追加一次全局内存屏障。Intel UHD 770 上只有布局转换时，材质会采到该纹理上一帧的内容；加屏障后双 GPU 一致。校验层对原写法没有报告，成因未能确认是驱动还是同步范围。先由 `Compute` 写入、后被材质采样的同类情形在两张显卡上都没有复现旧内容，因此不追加屏障（`computeTextureIsCurrent` 持续验证）。
+  - 持久化纹理在同一列表内先被绘制、后被采样时，图在两者之间追加一次全局内存屏障。Intel UHD 770 上只有布局转换时，材质会采到该纹理上一帧的内容；加屏障后双 GPU 一致。校验层对原写法没有报告，成因未能确认是驱动还是同步范围。临时纹理互相复用同一张图像时有同样的问题（4 个以上的效果串联时画面错误），两种渲染图都按“采样过、又画过、还要再采样”加屏障。先由 `Compute` 写入、后被材质采样的同类情形在两张显卡上都没有复现旧内容，因此不追加屏障（`computeTextureIsCurrent` 持续验证）。
 - **Pass 的颜色与初值约定（`PassContractTests.cpp`）**：
-  - `sceneColor` 对 Pass 始终是线性颜色。Pass 写入场景颜色且目标为 `UNORM` 时，同样经过中间纹理，由最后一步统一编码，结果不取决于是否恰好采样了场景；启用氛围且 `hdr: false` 时，中间纹理用 `RGBA8Srgb`，保住暗部精度；
+  - `sceneColor` 对 Pass 是线性颜色，有氛围时的 `afterPost` 除外（见“颜色的含义”）。Pass 写入场景颜色且目标为 `UNORM` 时，同样经过中间纹理，由最后一步统一编码，结果不取决于是否恰好采样了场景；启用氛围且 `hdr: false` 时，中间纹理用 `RGBA8Srgb`，保住暗部精度；
   - Pass 采样 `sceneColor` 又写回场景时，结果落在一张新纹理上。Pass 没有给 `clearColor` 且不保证替换全部像素（`Raw`、混合、剔除、开启深度测试、着色器含 `discard`、绘制参数不是完整全屏三角形）时，引擎先把当前画面铺进新纹理，未覆盖的像素保留原场景、混合叠加在原场景上；全屏不透明 Pass 没有这次复制（`Stats::drawCalls` 可见差别）；
   - 图形 Pass 首次写入命名瞬时目标且没有给 `clearColor` 时清为透明黑，不会读到纹理池里其他目标的旧内容；计算 Pass 首次写入的瞬时目标不自动清除，须写满；
   - `renderScene` Pass 与主场景采样同样的阴影、IBL、材质纹理和缓冲，半透明按自己的相机排序。`Offscreen` 与 `BeforeShadow` 早于阴影通道，因此没有阴影；需要阴影时用 `BeforeOpaque` 或更晚的插槽。

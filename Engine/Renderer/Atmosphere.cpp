@@ -182,7 +182,7 @@ Status AtmosphereState::drawDefaultSky(gpu::CommandList& list, Materials::Impl& 
 Result<std::string> AtmosphereState::addPostPasses(PassGraph& graph, Materials::Impl& materials,
                                                    std::uint32_t width, std::uint32_t height,
                                                    GraphTexture srcColor, GraphTexture dstImage, gpu::Format dstFormat,
-                                                   bool encodeDst, std::uint32_t linearSamplerSlot,
+                                                   Curve curve, std::uint32_t linearSamplerSlot,
                                                    const Atmosphere& atm, const ResolvedLut& lut,
                                                    const std::vector<std::string>& afterPasses, Stats& stats) {
     GraphTexture bloomResult{};
@@ -277,7 +277,7 @@ Result<std::string> AtmosphereState::addPostPasses(PassGraph& graph, Materials::
     if (bloomResult) tm.textures.push_back({bloomResult, GraphAccess::Sampled});
     if (lut.texture) tm.textures.push_back({graph.importTexture(lut.texture, "atmosphere.lut"), GraphAccess::Sampled});
     tm.after = chainAfter;
-    tm.run = [this, &graph, &materials, srcColor, bloomResult, dstImage, dstFormat, encodeDst, width, height,
+    tm.run = [this, &graph, &materials, srcColor, bloomResult, dstImage, dstFormat, curve, width, height,
               linearSamplerSlot, atm, lut, &stats](gpu::CommandList& l) -> Status {
         HANIYA_TRY(pipe, getPipe(tonemapPipes, materials, "tonemapFrag", dstFormat, false));
         HANIYA_TRY(srcSlot, device->bindless(graph.texture(srcColor)));
@@ -299,7 +299,7 @@ Result<std::string> AtmosphereState::addPostPasses(PassGraph& graph, Materials::
         pc.u[2] = lut.slot;
         pc.u[3] = linearSamplerSlot;
         pc.u[4] = static_cast<std::uint32_t>(atm.toneMap);
-        pc.u[5] = encodeDst ? 1u : 0u;
+        pc.u[5] = static_cast<std::uint32_t>(curve);
         pc.u[6] = lut.size;
         pc.u[7] = lut.width;
         l.pushConstants(std::as_bytes(std::span(&pc, 1)));
@@ -314,7 +314,7 @@ Result<std::string> AtmosphereState::addPostPasses(PassGraph& graph, Materials::
 }
 
 Status AtmosphereState::drawCopy(gpu::CommandList& list, Materials::Impl& materials, gpu::TextureHandle source,
-                                 gpu::Format format, bool withDepth, bool encode, Stats& stats) {
+                                 gpu::Format format, bool withDepth, Curve curve, Stats& stats) {
     HANIYA_TRY(pipe, getPipe(tonemapPipes, materials, "tonemapFrag", format, withDepth));
     HANIYA_TRY(slot, device->bindless(source));
     list.setPipeline(pipe);
@@ -324,7 +324,7 @@ Status AtmosphereState::drawCopy(gpu::CommandList& list, Materials::Impl& materi
     pc.u[1] = noTexture;
     pc.u[2] = noTexture;
     pc.u[4] = static_cast<std::uint32_t>(ToneMap::None);
-    pc.u[5] = encode ? 1u : 0u;
+    pc.u[5] = static_cast<std::uint32_t>(curve);
     list.pushConstants(std::as_bytes(std::span(&pc, 1)));
     list.draw(3);
     ++stats.drawCalls;
@@ -334,14 +334,14 @@ Status AtmosphereState::drawCopy(gpu::CommandList& list, Materials::Impl& materi
 
 Status AtmosphereState::addBlitPass(PassGraph& graph, Materials::Impl& materials,
                                     GraphTexture srcColor, GraphTexture dstImage, gpu::Format dstFormat,
-                                    bool encodeDst, const std::vector<std::string>& afterPasses, Stats& stats) {
+                                    Curve curve, const std::vector<std::string>& afterPasses, Stats& stats) {
     PassNode bl;
     bl.name = "present";
     bl.textures = {{srcColor, GraphAccess::Sampled}, {dstImage, GraphAccess::ColorWrite}};
     bl.after = afterPasses;
-    bl.run = [this, &graph, &materials, srcColor, dstImage, dstFormat, encodeDst, &stats](gpu::CommandList& l) -> Status {
+    bl.run = [this, &graph, &materials, srcColor, dstImage, dstFormat, curve, &stats](gpu::CommandList& l) -> Status {
         l.beginPass({{{graph.texture(dstImage), std::nullopt}}, std::nullopt});
-        if (auto e = drawCopy(l, materials, graph.texture(srcColor), dstFormat, false, encodeDst, stats)) return e;
+        if (auto e = drawCopy(l, materials, graph.texture(srcColor), dstFormat, false, curve, stats)) return e;
         l.endPass();
         return {};
     };

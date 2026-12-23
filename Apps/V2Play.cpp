@@ -38,7 +38,8 @@ V2Play::V2Play(const PlayOptions& options, std::unique_ptr<renderer::Materials> 
     device.adapter = v2pipeline::adapterNamed(*instance_, options.gpu);
     device.timing = options.timing;
     device_ = get(instance_->createDevice(device));
-    swapchain_ = get(device_->createSwapchain(*window_, w.vsync));
+    // Blending and dark tones then match `haniya` screenshots to the last bit.
+    swapchain_ = get(device_->createSwapchain(*window_, w.vsync, gpu::SwapchainColour::Shown));
     text_ = std::make_unique<V2TextBridge>(options.fonts / "NotoSans-Regular.ttf", options.fonts / "NotoSansSC-Regular.otf");
     input_.system.sampleCounts = v2pipeline::sampleCounts(device_->adapter());
     syncSystem(input_, *window_);

@@ -16,6 +16,9 @@ struct ResolvedLut {
     std::uint32_t width = 0;
 };
 
+// What a full-screen copy does to the colour it writes. Same numbers as in AtmosphereShaders.hpp.
+enum class Curve : std::uint32_t { None, Gamma22, ToSrgb, FromSrgb };
+
 struct AtmosphereState {
     gpu::Device* device = nullptr;
     std::map<int, gpu::PipelineHandle> skyPipes;
@@ -40,16 +43,16 @@ struct AtmosphereState {
     Result<std::string> addPostPasses(PassGraph& graph, Materials::Impl& materials,
                                       std::uint32_t width, std::uint32_t height,
                                       GraphTexture srcColor, GraphTexture dstImage, gpu::Format dstFormat,
-                                      bool encodeDst, std::uint32_t linearSamplerSlot,
+                                      Curve curve, std::uint32_t linearSamplerSlot,
                                       const Atmosphere& atm, const ResolvedLut& lut,
                                       const std::vector<std::string>& afterPasses, Stats& stats);
     // Fills the open pass with the texels of a same-sized image.
     Status drawCopy(gpu::CommandList& list, Materials::Impl& materials, gpu::TextureHandle source,
-                    gpu::Format format, bool withDepth, bool encode, Stats& stats);
+                    gpu::Format format, bool withDepth, Curve curve, Stats& stats);
     // Simple blit pass (ToneMap::None, exposure 1, no bloom/lut) when an AfterPost pass needs to copy to finalImage.
     Status addBlitPass(PassGraph& graph, Materials::Impl& materials,
                        GraphTexture srcColor, GraphTexture dstImage, gpu::Format dstFormat,
-                       bool encodeDst, const std::vector<std::string>& afterPasses, Stats& stats);
+                       Curve curve, const std::vector<std::string>& afterPasses, Stats& stats);
 };
 
 }  // namespace haniya::renderer::detail

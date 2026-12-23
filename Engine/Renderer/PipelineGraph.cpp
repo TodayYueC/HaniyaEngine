@@ -197,9 +197,9 @@ Status PipelineGraphBuilder::addEffects(const gpu::TextureDesc& sceneDesc, bool 
 }
 
 Status PipelineGraphBuilder::addPost(bool hasAfterPost) {
-    auto present = [&](bool encode) -> Status {
+    auto present = [&](Curve curve) -> Status {
         if (auto e = impl.atm->addBlitPass(graph, *impl.materials, currentColor, displayImage, displayFormat,
-                                           encode, barrierAfter, ctx.stats))
+                                           curve, barrierAfter, ctx.stats))
             return e;
         currentColor = displayImage;
         currentColorFmt = displayFormat;
@@ -208,25 +208,27 @@ Status PipelineGraphBuilder::addPost(bool hasAfterPost) {
     };
     if (!opt.atmosphere) {
         if (auto e = emitSlot(PassSlot::AfterPost)) return e;
-        return currentColor != displayImage ? present(unorm) : Status{};
+        return currentColor != displayImage ? present(unorm ? Curve::Gamma22 : Curve::None) : Status{};
     }
     HANIYA_TRY(lut, AtmosphereState::resolveLut(*impl.device, *impl.objects, *impl.cache, ctx.frame, opt));
     const auto& passes = opt.pipeline.passes;
+    // AfterPost passes work on the colour an 8-bit target shows. sRGB hardware takes linear colour and blends it as
+    // such, so there every pass that touches the picture goes through a float image. Float targets stay linear.
+    const bool shown = isSrgb(ctx.targetDesc.format);
     const bool sampled = hasAfterPost && std::any_of(passes.begin(), passes.end(), [&](const auto& p) {
-        return p.slot == PassSlot::AfterPost && (readsSceneColor(p) || isLegacyEffect(p));
+        return p.slot == PassSlot::AfterPost && (readsSceneColor(p) || isLegacyEffect(p) || (shown && targetsSceneColor(p)));
     });
-    // Linear targets keep float precision between tone mapping and AfterPost; UNORM ones get encoded values.
     const gpu::Format format = !sampled ? displayFormat : unorm ? gpu::Format::RGBA8Unorm : gpu::Format::RGBA16Float;
     const GraphTexture toneMapped = sampled
         ? graph.createTexture("postColor", {width, height, format, gpu::RenderTarget | gpu::Sampled, "post color"})
         : displayImage;
     HANIYA_TRY(last, impl.atm->addPostPasses(graph, *impl.materials, width, height, currentColor, toneMapped, format,
-                                             unorm, ctx.linearSamplerSlot, *opt.atmosphere, lut, barrierAfter, ctx.stats));
+                                             unorm ? Curve::Gamma22 : sampled && shown ? Curve::ToSrgb : Curve::None, ctx.linearSamplerSlot, *opt.atmosphere, lut, barrierAfter, ctx.stats));
     currentColor = toneMapped;
     currentColorFmt = format;
     barrierAfter = {last};
     if (auto e = emitSlot(PassSlot::AfterPost)) return e;
-    return currentColor != displayImage ? present(false) : Status{};
+    return currentColor != displayImage ? present(shown ? Curve::FromSrgb : Curve::None) : Status{};
 }
 
 Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, PipelineRunContext& ctx) {

@@ -1,6 +1,7 @@
 #include "Graph.hpp"
 
 #include <algorithm>
+#include <set>
 
 namespace haniya::renderer::detail {
 using base::Error;
@@ -78,7 +79,7 @@ base::Result<std::vector<std::string>> Graph::execute(gpu::CommandList& list, Te
                 wanted[t.id] = true;
     }
     // Lifetimes of transients over needed passes, so that pooled textures can be shared.
-    std::vector<std::size_t> first(textures_.size(), SIZE_MAX), last(textures_.size(), 0);
+    std::vector<std::size_t> first(textures_.size(), SIZE_MAX), last(textures_.size(), 0), lastRead(textures_.size(), 0);
     for (std::size_t p = 0; p < passes_.size(); ++p) {
         if (!needed[p])
             continue;
@@ -88,7 +89,9 @@ base::Result<std::vector<std::string>> Graph::execute(gpu::CommandList& list, Te
         };
         std::for_each(passes_[p].reads.begin(), passes_[p].reads.end(), touch);
         std::for_each(passes_[p].writes.begin(), passes_[p].writes.end(), touch);
+        for (auto t : passes_[p].reads) lastRead[t.id] = p;
     }
+    std::set<std::uint32_t> sampledImages;  // handle indices; transients share images
     std::vector<std::string> ran;
     std::vector<gpu::TextureHandle> held;
     auto cleanup = [&] {
@@ -108,12 +111,19 @@ base::Result<std::vector<std::string>> Graph::execute(gpu::CommandList& list, Te
                 textures_[t].handle = std::get<gpu::TextureHandle>(h);
                 held.push_back(textures_[t].handle);
             }
-        for (auto t : passes_[p].reads)
+        for (auto t : passes_[p].reads) {
             list.use(textures_[t.id].handle);
+            sampledImages.insert(textures_[t.id].handle.index);
+        }
         if (auto error = passes_[p].run(list)) {
             cleanup();
             return *error;
         }
+        // Sampled, drawn and sampled again: see PassGraph::execute.
+        if (std::any_of(passes_[p].writes.begin(), passes_[p].writes.end(), [&](GraphTexture t) {
+                return lastRead[t.id] > p && sampledImages.contains(textures_[t.id].handle.index);
+            }))
+            list.barrier();
         list.timestamp(passes_[p].name);
         ran.push_back(passes_[p].name);
         // Transients whose last use was this pass go back for later passes.

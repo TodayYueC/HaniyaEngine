@@ -14,7 +14,7 @@ struct AtmConstants {
     float4 v1;  // sky: up.xyz, tanY    | bloom: dstTexel.xy, 0, 0                 | tonemap: texelSize.xy, 0, 0
     float4 v2;  // sky: forward.xyz, 0
     uint u0, u1, u2, u3;  // sky: paramsBuf, encode | bloom: srcTex, addTex, sampler, flags | tonemap: sceneTex, bloomTex, lutTex, sampler
-    uint u4, u5, u6, u7;  // tonemap: toneMap, encode, lutSize (0=1D, >=2=3D N), lutWidth
+    uint u4, u5, u6, u7;  // tonemap: toneMap, Curve, lutSize (0=1D, >=2=3D N), lutWidth
 };
 [[vk::push_constant]] ConstantBuffer<AtmConstants> pc;
 
@@ -170,6 +170,9 @@ float3 applyLut(float3 c, uint lutTex, uint smp, uint lutSize, uint lutWidth) {
     return lerp(s0, s1, bf);
 }
 
+float toSrgb(float v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055; }
+float fromSrgb(float v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+
 [shader("fragment")]
 float4 tonemapFrag(FsOut i) : SV_Target {
     float2 uv = i.position.xy * pc.v1.xy;
@@ -184,8 +187,12 @@ float4 tonemapFrag(FsOut i) : SV_Target {
     else c = max(c, float3(0.0, 0.0, 0.0));
     if (pc.u2 != 0xffffffffu && pc.v0.z > 0.0)
         c = lerp(c, applyLut(c, pc.u2, pc.u3, pc.u6, pc.u7), saturate(pc.v0.z));
-    if ((pc.u5 & 1u) != 0u)
+    if (pc.u5 == 1u)
         c = pow(max(c, float3(0.0, 0.0, 0.0)), float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
+    else if (pc.u5 == 2u)
+        c = float3(toSrgb(c.r), toSrgb(c.g), toSrgb(c.b));
+    else if (pc.u5 == 3u)
+        c = float3(fromSrgb(c.r), fromSrgb(c.g), fromSrgb(c.b));
     return float4(c, src.a);
 }
 )";

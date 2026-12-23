@@ -35,7 +35,7 @@ SDL3 关闭了 OpenGL、OpenGL ES、SDL 渲染器、SDL GPU、摄像头和音频
 - **约定。** 视口做了 y 翻转，因此裁剪空间 +y 朝上，逆时针为正面，与 Street 样例的网格约定一致。`read` 按行从上到下返回 RGBA8，BGRA 格式会转换成 RGBA。
 - **同步。** G01 中 `submit` 等到 GPU 完成才返回。G02 起改为异步提交，见下文。
 - **交换链。**
-  - 优先选 8 位 sRGB 格式。默认开启垂直同步；关闭时优先 mailbox，其次 immediate。
+  - 默认优先选 8 位 sRGB 格式；`SwapchainColour::Shown` 改为优先选 UNORM，写入的值就是看到的颜色。窗口不提供想要的一类时用另一类，以 `format()` 为准。默认开启垂直同步；关闭时优先 mailbox，其次 immediate。
   - 窗口尺寸变化、`VK_SUBOPTIMAL_KHR` 和 `OUT_OF_DATE` 都会触发重建。窗口最小化时 `acquire` 返回空句柄，不报错。
   - 未 `present` 就再次 `acquire` 会被拒绝。
   - 提交失败时用一次空提交消耗获取信号量，保证下一帧不会死锁。

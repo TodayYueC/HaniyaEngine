@@ -344,6 +344,7 @@ base::Result<std::vector<std::string>> PassGraph::execute(gpu::CommandList& list
     std::vector<std::string> ran;
     std::vector<gpu::TextureHandle> held;
     std::set<std::uint32_t> dirtyBuffers, readBuffers;
+    std::set<std::uint32_t> sampledImages;  // handle indices; transients share images
     auto cleanup = [&] {
         for (auto h : held) pool.release(h);
     };
@@ -378,8 +379,10 @@ base::Result<std::vector<std::string>> PassGraph::execute(gpu::CommandList& list
         for (const auto& [t, a] : p.textures) {
             if (isTexStorage(a))
                 list.useStorage(textures_[t.id].handle);
-            else if (a == GraphAccess::Sampled || a == GraphAccess::DepthRead)
+            else if (a == GraphAccess::Sampled || a == GraphAccess::DepthRead) {
                 list.use(textures_[t.id].handle);
+                sampledImages.insert(textures_[t.id].handle.index);
+            }
         }
         for (const auto& [b, a] : p.buffers) {
             (void)a;
@@ -391,13 +394,15 @@ base::Result<std::vector<std::string>> PassGraph::execute(gpu::CommandList& list
                 return *err;
             }
         }
-        // A persistent texture drawn here and sampled later in the same list needs more than its layout
-        // transition on Intel UHD 770: materials there kept sampling the previous frame's image.
+        // An image that was sampled, drawn here and is sampled again needs more than its layout transition on
+        // Intel UHD 770, which kept sampling the old picture: a persistent texture showed the previous frame's,
+        // a transient that reuses an earlier one's image showed that one's.
         bool sampledLater = false;
         for (const auto& [t, a] : p.textures) {
             if (!isTexWrite(a)) continue;
             textures_[t.id].written = true;
-            sampledLater |= textures_[t.id].imported && a == GraphAccess::ColorWrite && lastRead[t.id] > step;
+            sampledLater |= a == GraphAccess::ColorWrite && lastRead[t.id] > step &&
+                            (textures_[t.id].imported || sampledImages.contains(textures_[t.id].handle.index));
         }
         if (sampledLater) list.barrier();
         for (const auto& [b, a] : p.buffers) {

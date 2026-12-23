@@ -299,6 +299,9 @@ private:
 };
 
 class Swapchain;
+// The images a window should get: sRGB ones take linear colour, UNORM ones take it as it is shown.
+// The other kind is used when the window does not offer the wanted one; see Swapchain::format().
+enum class SwapchainColour : std::uint8_t { Linear, Shown };
 
 struct DeviceOptions {
     std::optional<std::uint32_t> adapter;    // empty = first usable discrete, then integrated, then any
@@ -403,7 +406,8 @@ public:
     Result<double> gpuTime(Ticket ticket);
     Result<std::vector<StageTime>> stageTimes(Ticket ticket);
 
-    Result<std::unique_ptr<Swapchain>> createSwapchain(platform::Window& window, bool vsync = true);
+    Result<std::unique_ptr<Swapchain>> createSwapchain(platform::Window& window, bool vsync = true,
+                                                       SwapchainColour colour = SwapchainColour::Linear);
 
     struct Impl;
 private:

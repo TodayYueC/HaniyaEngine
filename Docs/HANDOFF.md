@@ -27,10 +27,9 @@
 
 - **A1**：`Device.cpp`、`Session.cpp`、`V2Command.cpp`、`V2Host.cpp`、`SmoothingTests.cpp` 过长 → 按职责拆分后再加功能。
 - **已知风险**：
-  - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；`PassGraph::execute` 已加全局内存屏障规避，成因未确认。
+  - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；复用同一图像的临时纹理也一样；`PassGraph` 与 `Graph` 的 `execute` 已加全局内存屏障规避，成因未确认。
   - 素材在 CPU 上保留两份（内容图与资源库），登记在 `M3-E`。
   - 打包后的 `player` 不能编译自定义着色器（`StylizedBay` 因此只能用 `haniya preview` 运行），也不能用 `renderTexture` 与扩展 GPU 算子，属于 `M3-D`。
-  - 没有天空与氛围的画面，背景色在窗口中比无窗口截图亮：交换链为 sRGB 格式，而清屏色没有换算（13,18,25 显示为 64,75,88）。第 12 轮补测时发现，按审查约束只登记，未修；建议在 `M3-H` 之前修复。
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
 - **常用构建目录**：`build-c4`、`build-vk`，保持 31 个，不要新增；Windows 上不要同时跑两个 MSBuild `--parallel`；测试运行期间不要改 CMake 文件。
 

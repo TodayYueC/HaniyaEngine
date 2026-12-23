@@ -1,5 +1,6 @@
 // Draw calls of the planned views.
 #include "Atmosphere.hpp"
+#include "CustomPasses.hpp"
 #include "FrameRecorder.hpp"
 #include "ViewMath.hpp"
 
@@ -32,9 +33,14 @@ std::array<float, 4> FrameRecorder::clearOf(bool linear) const {
     if (ids)
         return std::array<float, 4>{0, 0, 0, 0};
     const auto& c = options.clear;
-    if (linear && unorm)
-        return std::array<float, 4>{std::pow(c.r, 2.2f), std::pow(c.g, 2.2f), std::pow(c.b, 2.2f), c.a};
-    return std::array<float, 4>{c.r, c.g, c.b, c.a};
+    if (!linear)
+        return std::array<float, 4>{c.r, c.g, c.b, c.a};
+    // The inverse of what the target's last step applies: the hardware's sRGB curve, or gamma 2.2.
+    const auto decode = [hardware = isSrgb(desc.format)](float v) {
+        if (!hardware) return std::pow(v, 2.2f);
+        return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+    };
+    return std::array<float, 4>{decode(c.r), decode(c.g), decode(c.b), c.a};
 }
 
 Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, const PassShape& pass) {

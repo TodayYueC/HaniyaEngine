@@ -106,7 +106,7 @@ private:
     Status cull();
     Status cluster();
 
-    // The clear colour is what an 8-bit UNORM target shows; a linear target gets it decoded.
+    // The clear colour is what the target shows in the end; a pass that writes linear colour gets it decoded.
     std::array<float, 4> clearOf(bool linear) const;
     Status drawSky(gpu::CommandList& l, const Work& w, const PassShape& pass);
     // Records the chosen views into the open pass.

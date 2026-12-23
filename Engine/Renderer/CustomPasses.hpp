@@ -74,6 +74,8 @@ struct PipelineRunContext {
 
 // 8-bit targets without hardware sRGB encoding: shaders gamma-encode for them.
 constexpr bool isUnorm(gpu::Format f) noexcept { return f == gpu::Format::RGBA8Unorm || f == gpu::Format::BGRA8Unorm; }
+// 8-bit targets the hardware encodes for: shaders write linear colour.
+constexpr bool isSrgb(gpu::Format f) noexcept { return f == gpu::Format::RGBA8Srgb || f == gpu::Format::BGRA8Srgb; }
 
 gpu::Format mapPixelFormat(render::PixelFormat f) noexcept;
 std::uint32_t mapTargetUsage(render::TextureUsage u, render::PixelFormat f) noexcept;

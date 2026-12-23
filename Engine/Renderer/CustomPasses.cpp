@@ -157,7 +157,7 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
         const auto begin = [&]() -> Status {
             l.beginPass({{{graph.texture(out.texture), clear}}, depth});
             if (!keepScene) return {};
-            return impl.atm->drawCopy(l, *impl.materials, graph.texture(inColor), out.format, p.attachSceneDepth, false, ctx.stats);
+            return impl.atm->drawCopy(l, *impl.materials, graph.texture(inColor), out.format, p.attachSceneDepth, Curve::None, ctx.stats);
         };
         const float texelX = 1.0f / static_cast<float>(out.width), texelY = 1.0f / static_cast<float>(out.height);
         if (isEffect) {

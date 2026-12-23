@@ -8,6 +8,7 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
+#include <array>
 
 namespace haniya::gpu {
 using namespace detail;
@@ -135,7 +136,7 @@ Swapchain::Impl::~Impl() {
         vki.vkDestroySurfaceKHR(d.instance->instance, surface, nullptr);
 }
 
-Result<std::unique_ptr<Swapchain>> Device::createSwapchain(platform::Window& window, bool vsync) {
+Result<std::unique_ptr<Swapchain>> Device::createSwapchain(platform::Window& window, bool vsync, SwapchainColour colour) {
     if (!impl_->instance->presentation)
         return Error{ErrorCode::InvalidValue, "swapchain", "the instance was created without presentation"};
     if (!(SDL_GetWindowFlags(static_cast<SDL_Window*>(window.native())) & SDL_WINDOW_VULKAN))
@@ -156,7 +157,9 @@ Result<std::unique_ptr<Swapchain>> Device::createSwapchain(platform::Window& win
     std::vector<VkSurfaceFormatKHR> formats(count);
     vki.vkGetPhysicalDeviceSurfaceFormatsKHR(impl_->physical, impl->surface, &count, formats.data());
     bool found = false;
-    for (VkFormat want : {VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM})
+    std::array wanted{VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM};
+    if (colour == SwapchainColour::Shown) std::ranges::rotate(wanted, wanted.begin() + 2);
+    for (VkFormat want : wanted)
         for (auto& f : formats)
             if (!found && f.format == want && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
                 impl->format = *fromVk(want);
