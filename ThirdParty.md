@@ -105,3 +105,6 @@ transitive dependencies and distribution scope. Review embedded components
 individually and retain required notices in source and shipped packages.
 Record the provenance and redistribution permissions of sample assets too.
 Godot is an evaluation candidate only. This revision adds no dependency.
+
+The models and sounds of `Samples/Games/StylizedBay` are original work of this project under its MIT license. The
+scripts that make them, `Art/make_props.py` (Blender) and `Art/make_sounds.py`, are kept next to them.

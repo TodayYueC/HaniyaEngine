@@ -147,7 +147,17 @@ build-vk/Release/haniya.exe v2 build-vk/pkg/Starter build-vk/request.json
 
 `capture` 不会覆盖已有文件。再次运行前，请删除 `build-vk/play.png` 或换一个路径。
 
-**4. 修改游戏**
+**4. 打开 3D 示例，边改边看**
+
+[海湾灯节](Samples/Games/StylizedBay/src/main.ts) 是一个风格化 3D 游戏：代码生成的建筑、导入的模型、自定义的水面、天空与光照着色器，以及 10 万个 GPU 粒子。保存 `.ts` 或 `.slang` 文件后，窗口会自动重载。需要先按第 5 步安装 TypeScript 工具。
+
+```powershell
+build-vk/Release/haniya.exe preview Samples/Games/StylizedBay
+```
+
+![海湾灯节](Docs/Images/StylizedBay/title.jpg)
+
+**5. 修改游戏**
 
 首次使用先安装 TypeScript 工具。修改 `Samples/Games/Starter/src` 中的文件后，重新构建脚本，再重复第 2 步。
 
@@ -200,6 +210,7 @@ Linux 图形构建需要的其他软件包见 [CI 配置](.github/workflows/nati
 | `Authoring/` | 对象身份、层级、人工覆盖与编辑历史 |
 | `Apps/` | 播放器、`haniya` 命令行与已冻结的 v1 编辑器 |
 | `Samples/Games/Starter/` | 新架构的示例游戏 |
+| `Samples/Games/StylizedBay/` | 风格化 3D 示例 |
 | `Tools/`、`Tests/`、`cmake/` | 构建与打包工具、测试、固定版本的依赖 |
 | `Docs/` | 设计、决策、路线图、契约与进度 |
 

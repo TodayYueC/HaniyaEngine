@@ -148,7 +148,17 @@ build-vk/Release/haniya.exe v2 build-vk/pkg/Starter build-vk/request.json
 
 `capture` does not overwrite files. To run the request again, delete `build-vk/play.png` or choose another path.
 
-**4. Change the game**
+**4. Open the 3D sample with live reload**
+
+[Lantern Bay](Samples/Games/StylizedBay/src/main.ts) is a stylized 3D game: buildings made by code, imported models, custom water, sky and light shaders, and 100,000 GPU particles. Save a `.ts` or `.slang` file and the window reloads it. This needs the TypeScript tools from step 5.
+
+```powershell
+build-vk/Release/haniya.exe preview Samples/Games/StylizedBay
+```
+
+![Lantern Bay](Docs/Images/StylizedBay/title.jpg)
+
+**5. Change the game**
 
 Install the TypeScript tools once, edit the files in `Samples/Games/Starter/src`, then rebuild the scripts and repeat step 2.
 
@@ -203,6 +213,7 @@ The design documents are currently in Chinese.
 | `Authoring/` | Object identity, hierarchy, manual overrides and edit history |
 | `Apps/` | Player, the `haniya` command line and the frozen v1 editor |
 | `Samples/Games/Starter/` | The sample game for the new architecture |
+| `Samples/Games/StylizedBay/` | The stylized 3D sample |
 | `Tools/`, `Tests/`, `cmake/` | Build and packaging tools, tests and pinned dependencies |
 | `Docs/` | Design, decisions, roadmap, contracts and progress |
 

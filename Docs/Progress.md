@@ -4,6 +4,15 @@
 
 ## 重构起点与本地验证
 
+- **`M2-F` 与 M2 收盘（2026-12-23，[M2Report.md](Contracts/M2Report.md)）**。
+  - **预览窗口** `haniya preview`：保存 TS 或 Slang 后自动重载，出错时保留上一个可用版本并在画面上显示文件与行列；自由相机与帧时间。
+  - **`Samples/Games/StylizedBay`**：可玩的风格化 3D 场景，包含手册列出的全部内容，素材全部原创。`bay.test.ts` 从标题玩到终幕再重开。
+  - **AI 闭环** `Tests/StylizedBay.py`：截图、拾取到源码行、改着色器、验证只有海面变化，随 CTest 运行。
+  - **样例推动的修复**：同一步内多次替换资源；材质的 `from`；一个列表画多帧时绘制计划的缓冲区过早销毁。
+  - **未达到**：UHD 770 在 1080p 默认画质下约 19 帧（50% 分辨率时约 46 帧）；与 Three.js 相比仍缺点光与聚光阴影、骨骼与形变、多渲染目标、3D 纹理、模板、像素读回与场景射线，由 `M3-H` 与 `M4-C` 补齐。
+  - **未测**：真实窗口中的中文输入法与鼠标锁定（桌面锁屏）、高刷新率显示器、实体手柄与触摸屏。
+  - **测试**：`build-c4` 71/71，`build-vk` 108/108（串行，校验层与同步校验 0 错误 0 警告）。
+
 - **`M2-H` 与 `M2-I`（2026-12-23，[Script.md](Contracts/Script.md) 第 10–12 节、[Renderer.md](Contracts/Renderer.md)、[Extensions.md](Contracts/Extensions.md)）**。逐条完成情况见 [D-009](Decisions/D-009-CapabilityFirst.md)。
   - **`M2-H`**：MSAA、TAA、FXAA 与渲染分辨率缩放；阴影距离、级联、分辨率、偏移和环境光可设置；固定步之间的显示插值与 `ctx.skipInterpolation`；`ctx.spawn()` 的 id 可跨步使用。全部关闭时，三个场景的画面与 `9dc6e55` 逐像素一致。双 GPU 各档耗时与误差见 [Renderer.md](Contracts/Renderer.md)。
   - **`M2-I`**：强类型事件，TS、引擎 C++ 与扩展互通（扩展 ABI 3）；动作映射与玩家改键；系统文字输入与候选框位置；退出、剪贴板、语言与显示器；`haniya profile`、`haniya test` 与调试画线。
@@ -108,15 +117,15 @@
 
 - **全仓库文档重构与防跑偏机制落地（文档，2026-12-17）**。按用户确认的 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 与“Three.js 式 AI 创作 + 构建期几何/渲染双烘焙 + `.glb` 零割裂融合”北极星，完成文档全面重组：新建 [Docs/README.md](README.md)（权威层级）、[TechnicalDesign.md](TechnicalDesign.md)（六大核心方案深度分析）；删除 3 份过期/易致跑偏文档（`Need.md`、`StageG.md`、`Development.md`，保留于 Git 历史）；重写 [AGENTS.md](../AGENTS.md)（11 条硬红线（含禁止过度防御性编程）+ 四阶段自我纠偏协议 `A1`–`A7`）、[HaniyaEngine.md](HaniyaEngine.md)、[Roadmap.md](Roadmap.md)（`M0 → M6/v1.0 → Post-1.0`）、[ImplementationPlan.md](ImplementationPlan.md)、[HANDOFF.md](HANDOFF.md) 与 [README.md](../README.md)；为冻结与待升级契约补齐状态头。仅改文档，未改代码、未重跑构建。
 
-### 当前诚实成熟度台账（`M2-C` 收盘，按 [HaniyaEngine.md §06](HaniyaEngine.md) 评级）
+### 当前诚实成熟度台账（`M2` 收盘，按 [HaniyaEngine.md §06](HaniyaEngine.md) 评级）
 
 | 能力域 | 实际等级 | 真实证据与缺口 |
 | --- | :---: | --- |
-| `Engine/{Base,Schema,World,Platform,Gpu,Text,Assets,Import,Content}` | **可用实现** | 零 Lua 依赖底座（含 `binding 3` 存储图像与 `useStorage`），已端到端接进 v2 独立迷你游戏 `Starter` 并通过 `build-c4` 66/66 与 `build-vk` 97/97 串行 VVL 验收 |
-| `Engine/{Render,Renderer}` | **基础实现（`M2-A..E`、`M2-G` 契约已开放）** | 开放 `VertexLayout` + 局部更新、8 种像素格式/`Cube`/`2DArray`/RT/Storage、通用 `GpuBuffer`、完整 PBR 槽、管线状态、`displacementBounds`、双层 Slang、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/离屏命名 RT 与默认 HDR/AgX/Bloom/IBL/雾/LUT 氛围底座，双 GPU VVL + 同步校验零错误；程序纹理、点线图元、镜像环绕、第二套 UV 与常用 glTF 材质扩展已接入；抗锯齿与阴影设置（`M2-H`）、预览器与 `StylizedBay`（`M2-F`）待办 |
-| v2 TypeScript 运行时与 `.d.ts` | **可用实现** | `Engine/Script/` + QuickJS-ng v0.18.0 + 单一来源严格 `.d.ts` + `Tools/BuildTs.py`（`tsc --noEmit` + `esbuild`）+ 热重载零泄漏/回滚；数学与几何库、`CanvasTexture`、素材加载、资源释放、手柄/触摸/窗口/声音控制与可调预算 |
-| 项目级 C++ 原生扩展与 `Packages/` | **基础实现** | `M1-D` 纯 C11 ABI + C++20 薄包装 + 动态库加载/卸载已在 `ExtensionTests` 与 `Starter/Extensions/starter_ext` 落地；ABI 2 可返回缓冲区并注册 GPU 算子与导入器；可选 `Packages/` 生态待 `M4` |
-| v2 `player` 运行、键鼠/音频/2D 原语与独立打包 | **可用实现** | Vulkan `player`、`haniya v2` 无窗口观察、`Tools/PackV2.py` 与 `Samples/Games/Starter` 全流程实测通过（见 [M1Report.md](Contracts/M1Report.md)）；原生 Ubuntu 硬件与人工可见窗口长时手测仍未测 |
+| `Engine/{Base,Schema,World,Platform,Gpu,Text,Assets,Import,Content}` | **可用实现** | 零 Lua 依赖底座（含 `binding 3` 存储图像与 `useStorage`），已端到端接进 v2 独立迷你游戏 `Starter` 并通过 `build-c4` 与 `build-vk` 全部测试（数量见本页第一条） |
+| `Engine/{Render,Renderer}` | **可用实现（`M2` 收盘）** | 开放 `VertexLayout` + 局部更新、8 种像素格式/`Cube`/`2DArray`/RT/Storage、通用 `GpuBuffer`、完整 PBR 槽、管线状态、`displacementBounds`、双层 Slang、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/离屏命名 RT 与默认 HDR/AgX/Bloom/IBL/雾/LUT 氛围底座，双 GPU VVL + 同步校验零错误；程序纹理、点线图元、镜像环绕、第二套 UV 与常用 glTF 材质扩展已接入；抗锯齿、阴影设置与渲染缩放，并在 `StylizedBay` 中端到端使用。点光与聚光阴影、环境光遮蔽、多渲染目标与遮挡剔除待 `M3-H` |
+| v2 TypeScript 运行时与 `.d.ts` | **可用实现** | `Engine/Script/` + QuickJS-ng v0.18.0 + 单一来源严格 `.d.ts` + `Tools/BuildTs.py`（`tsc --noEmit` + `esbuild`）+ 热重载零泄漏/回滚；数学与几何库、`CanvasTexture`、素材加载、资源释放、手柄/触摸/窗口/声音控制与可调预算；事件、改键、文字输入、`haniya profile`、`haniya test` 与 `haniya preview` |
+| 项目级 C++ 原生扩展与 `Packages/` | **基础实现** | `M1-D` 纯 C11 ABI + C++20 薄包装 + 动态库加载/卸载已在 `ExtensionTests` 与 `Starter/Extensions/starter_ext` 落地；ABI 2 可返回缓冲区并注册 GPU 算子与导入器，ABI 3 可收发事件；可选 `Packages/` 生态待 `M4` |
+| v2 `player` 运行、键鼠/音频/2D 原语与独立打包 | **可用实现** | Vulkan `player`、`haniya v2` 无窗口观察、`Tools/PackV2.py` 与 `Samples/Games/Starter` 全流程实测通过（见 [M1Report.md](Contracts/M1Report.md)）；原生 Ubuntu 硬件与人工可见窗口长时手测仍未测；自定义着色器在打包后不可用（`M3-D`） |
 | 构建期双烘焙（几何 + Shader-to-Texture/IBL/LUT）与零开销发行包 | **未开始** | 当前 `static` 生成器仍于加载期求值，构建期剥离与双烘焙待 `M3` |
 | 统一桌面编辑器（含与 `.glb` 同构拖动） | **未开始（`M5` 后置）** | 旧 v1 编辑器已冻结 |
 | 旧 v1 单场景路径（5 样例 + `Export.py`） | **🔒 已冻结参考** | 仅作历史回归对照，**不得计入 v2 可用进度**，待 `M6-D` 清理 |

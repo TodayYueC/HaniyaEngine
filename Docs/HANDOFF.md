@@ -3,36 +3,35 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：第 11 轮审查意见、`M2-H` 与 `M2-I` 已完成，正在做 `M2-F`
+## 当前状态：`M2` 全部完成，停在 `M3` 之前，等待第 12 轮审查
 
-- **第 11 轮审查意见**（`697959a`、`9dc6e55`）：4 条全部处理；`Engine/Gpu/Device.cpp` 已按职责拆分。
-- **`M2-H`**：MSAA、TAA、FXAA、渲染缩放、阴影与环境光设置、显示插值、可跨步使用的 `ctx.spawn()` id。
-- **`M2-I`**：TS 与 C++ 互通的事件、动作映射与改键、系统文字输入、退出、剪贴板、语言与显示器、`haniya profile`、`haniya test`、调试画线。
-- **`M2-F` 已完成的部分**：`haniya preview` 预览窗口；报错与拾取指向 TypeScript 源码；TS 可选用自定义天空与雾着色器。
-- **`M2-F` 未完成**：`Samples/Games/StylizedBay`、AI 闭环记录、`Docs/Contracts/M2Report.md`。
+- **门禁报告**：[M2Report.md](Contracts/M2Report.md)，含退出门槛、Three.js 对照表、双显卡数据、未测与未达到的项目。
+- **`M2-H`**（`f66b18f`）、**`M2-I`**（`044c16e`）、第 11 轮审查意见（`697959a`、`9dc6e55`）均已完成。
+- **`M2-F`**：`haniya preview`（`37b9338`）；`Samples/Games/StylizedBay` 与 AI 闭环测试 `Tests/StylizedBay.py`（`8dd8a91`）；样例推动的引擎修复（`e75cd68`、`dc4b7c3`）。
 
 ## 已验证（2026-12-23）
 
 - `build-c4` 与 `build-vk` 全部测试通过，数量见 [Progress.md](Progress.md)；`build-vk` 串行运行，校验层与同步校验 0 错误 0 警告。
-- 抗锯齿与阴影各档在 RTX 4070 SUPER 和 UHD 770 上的耗时见 [Renderer.md](Contracts/Renderer.md)；全部关闭时画面与 `9dc6e55` 逐像素一致。
+- 抗锯齿与阴影各档、`StylizedBay` 在 RTX 4070 SUPER 和 UHD 770 上的耗时见 [Renderer.md](Contracts/Renderer.md) 与 [M2Report.md](Contracts/M2Report.md)。
+- 真实窗口中改键后重开仍生效；预览窗口的热重载在两张显卡上通过。
 - 推送后的 GitHub CI 结果以仓库 Actions 页面中最新提交的记录为准。
 
-## 未测
+## 未测与未达到
 
-- 真实窗口中的中文输入法、改键后重开、高刷新率平滑移动与鼠标锁定（`M2-F` 期间补测）。
-- 实体触摸屏、实体手柄；超过 2^31 个顶点的 OBJ；接近 2 GiB 的 Ogg；原生 Ubuntu 硬件 GPU。
+- **未测**：真实窗口中的中文输入法与鼠标锁定（测试时桌面锁屏，窗口得不到焦点）；高刷新率显示器；实体手柄与触摸屏；原生 Ubuntu 硬件 GPU；超过 2^31 个顶点的 OBJ；接近 2 GiB 的 Ogg。
+- **未达到**：UHD 770 在 1080p 默认画质下约 19 帧；与 Three.js 相比的核心缺口见 `M2Report.md` 第 3 节，由 `M3-H` 与 `M4-C` 补齐。
 - RTX 4070 SUPER 的垂直同步节奏：该机上 FIFO 呈现不限帧，原因未查明；需要稳定帧率时用 `maxFps`。
 
 ## 纠偏警报记录与工作区
 
-- **A1**：`Device.cpp`、`Session.cpp`、`V2Command.cpp` 接近或超过 800 行 → 按职责拆分后再加功能。
+- **A1**：`Device.cpp`、`Session.cpp`、`V2Command.cpp`、`V2Host.cpp`、`SmoothingTests.cpp` 过长 → 按职责拆分后再加功能。
 - **已知风险**：
   - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；`PassGraph::execute` 已加全局内存屏障规避，成因未确认。
   - 素材在 CPU 上保留两份（内容图与资源库），登记在 `M3-E`。
-  - 打包后的 `player` 不能编译自定义着色器，也不能用 `renderTexture` 与扩展 GPU 算子，属于 `M3-D`。
+  - 打包后的 `player` 不能编译自定义着色器（`StylizedBay` 因此只能用 `haniya preview` 运行），也不能用 `renderTexture` 与扩展 GPU 算子，属于 `M3-D`。
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
 - **常用构建目录**：`build-c4`、`build-vk`，保持 31 个，不要新增；Windows 上不要同时跑两个 MSBuild `--parallel`；测试运行期间不要改 CMake 文件。
 
 ## 下一位 Agent 的第一条具体动作
 
-按 [ImplementationPlan.md](ImplementationPlan.md) 的 `M2-F` 完成 `Samples/Games/StylizedBay`，再写 `M2Report.md`；通过第 12 轮审查之前不启动 `M3`。
+等待第 12 轮审查。通过后按 [ImplementationPlan.md](ImplementationPlan.md) 第 4 节从 `M3-A` 开始；有审查意见则先处理意见。解锁桌面后可用 `player` 补测中文输入法与鼠标锁定。

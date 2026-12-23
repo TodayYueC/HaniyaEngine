@@ -42,8 +42,8 @@
 
 仅描述**当前仓库已实现代码**的接口与测试，不代表最终目标设计：
 - **保留底座（现行）**：`Base.md`、`Schema.md`、`Identity.md`、`Hierarchy.md`、`Generation.md`、`Overrides.md`、`Session.md`、`Journal.md`、`World.md`、`Schedule.md`、`Systems.md`、`Replay.md`、`Assets.md`、`Dependencies.md`、`Gpu.md`、`Frame.md`、`Text.md`、`RenderBenchmark.md`。
-- **v2 新增契约与门禁报告（现行）**：[Script.md](Contracts/Script.md)、[Extensions.md](Contracts/Extensions.md)、[Import.md](Contracts/Import.md)、[M1Report.md](Contracts/M1Report.md)。
-- **将在 M2 打开契约**：`Render.md`、`Renderer.md`。
+- **v2 新增契约与门禁报告（现行）**：[Script.md](Contracts/Script.md)、[Extensions.md](Contracts/Extensions.md)、[Import.md](Contracts/Import.md)、[M1Report.md](Contracts/M1Report.md)、[M2Report.md](Contracts/M2Report.md)。
+- **M2 已开放的契约（现行）**：[Render.md](Contracts/Render.md)、[Renderer.md](Contracts/Renderer.md)。
 - **已冻结（历史/待替换）**：`GameAPI.md`（R05 Lua）、`Pipeline.md`（R08 raylib）、`V1.md`（含旧 v1 快捷命令参考）、`V1Game.md`、`Baseline.md`、`Migration.md`。
 
 ## 2. 按角色推荐阅读顺序
