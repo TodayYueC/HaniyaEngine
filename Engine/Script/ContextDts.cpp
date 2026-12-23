@@ -202,7 +202,8 @@ void emitStepContextDts(std::ostream& out) {
     setBus(bus: string, opts: BusOptions): void;
     setWindow(opts: WindowOptions): void;
     /** Turns text entry on for a field at this place (window units, like the mouse) or off with null. Input methods show their
-        candidates next to it: call it again when the field moves; cursor is the text cursor's distance from x. */
+        candidates next to it: call it again when the field moves. cursor is the distance from x to where new text goes in. While a
+        composition is shown, keep it at the start of that and not at composition.cursor: the candidates stay where they open. */
     setTextInput(field: { x: number; y: number; width: number; height: number; cursor?: number } | null): void;
     setClipboard(text: string): void;
     /** The text arrives in ctx.input.clipboard in the next step. */
