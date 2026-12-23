@@ -63,7 +63,7 @@ if(vulkan_editor)
   endif()
 endif()
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
-  target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp Apps/V2Host.cpp Apps/V2Profile.cpp
+  target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp Apps/V2Host.cpp Apps/V2HostOps.cpp Apps/V2Profile.cpp
     Apps/V2Test.cpp Apps/DebugLines.cpp)
   target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_runtime haniya_text)
   haniya_slang_runtime(haniya)
