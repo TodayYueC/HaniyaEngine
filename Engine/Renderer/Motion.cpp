@@ -16,26 +16,12 @@ std::uint64_t keyOf(render::MaterialHandle h) { return std::uint64_t(h.generatio
 
 // rows(past) * inverse(rows(now)), so that a pixel and its depth name a point of the previous frame.
 void reproject(const float now[4][4], const float past[4][4], float out[4][4]) {
-    double a[4][8]{};
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) a[r][c] = now[r][c];
-        a[r][4 + r] = 1;
-    }
-    for (int c = 0; c < 4; ++c) {
-        int pivot = c;
-        for (int r = c + 1; r < 4; ++r)
-            if (std::abs(a[r][c]) > std::abs(a[pivot][c])) pivot = r;
-        std::swap(a[c], a[pivot]);
-        const double d = a[c][c];
-        for (double& v : a[c]) v /= d;
-        for (int r = 0; r < 4; ++r)
-            if (r != c)
-                for (int k = 7; k >= c; --k) a[r][k] -= a[r][c] * a[c][k];
-    }
+    double back[4][4];
+    invert(now, back);
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c) {
             double sum = 0;
-            for (int k = 0; k < 4; ++k) sum += past[r][k] * a[k][4 + c];
+            for (int k = 0; k < 4; ++k) sum += past[r][k] * back[k][c];
             out[r][c] = static_cast<float>(sum);
         }
 }

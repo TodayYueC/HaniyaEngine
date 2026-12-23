@@ -15,8 +15,12 @@ struct LayoutPlan {
 const char* slangType(render::UniformType t) noexcept;
 std::string loadUniformExpr(render::UniformType t, std::uint32_t off);
 Error formatCompileError(const Error& error, const std::string& file, const std::string& name,
-                         const std::string& altFile = {});
+                         const std::vector<std::string>& others = {});  // the shaders compiled into this one
 LayoutPlan planLayout(const ShaderSource& src);
+// What the source declares and where its inputs lie.
+void describe(Materials::Impl::Entry& entry, const ShaderSource& source);
+// What the entry was compiled from.
+ShaderSource sourceOf(const std::string& name, const Materials::Impl::Entry& entry);
 
 Result<Materials::Impl::Entry> compilePassOrCompute(gpu::ShaderCompiler& compiler, std::size_t& compilations,
                                                     std::uint64_t& generation, const ShaderSource& source);

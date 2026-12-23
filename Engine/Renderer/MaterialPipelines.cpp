@@ -108,7 +108,7 @@ const std::string& Renderer::Impl::shaderOf(const render::Frame& frame, const re
     const auto it = materials->entries.find(shader);
     if (it == materials->entries.end()) return standard;
     const auto& entry = it->second;
-    if (entry.mode == ShaderMode::Hooks && hasHook(entry.hooks, ShaderHook::Sky))
+    if (entry.mode == ShaderMode::Hooks && (hasHook(entry.hooks, ShaderHook::Sky) || hasHook(entry.hooks, ShaderHook::Output)))
         return standard;
     const bool idsOrShadow = kind == detail::Kind::Ids || kind == detail::Kind::IdsCanvas || kind == detail::Kind::Shadow;
     if (kind == detail::Kind::Motion)
@@ -140,7 +140,8 @@ bool Renderer::Impl::batchable(const render::Frame& frame, const render::DrawIte
 Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, detail::Kind kind,
                                                      const render::MaterialData& mat, gpu::Format format,
                                                      bool unlit, render::Topology topology,
-                                                     const std::string& activeFog, std::uint32_t samples, std::optional<gpu::Format> depthFormat) {
+                                                     const std::string& activeFog, std::uint32_t samples, std::optional<gpu::Format> depthFormat,
+                                                     const detail::SceneOutput* output) {
     const auto& baseEntry = materials->entries.at(name);
     const bool ids = kind == detail::Kind::Ids || kind == detail::Kind::IdsCanvas;
     const bool canvas = kind == detail::Kind::Canvas || kind == detail::Kind::IdsCanvas;
@@ -149,15 +150,12 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     const bool useFog = !ids && !shadow && !motion && !canvas && !activeFog.empty() &&
                         (name.empty() || baseEntry.mode == ShaderMode::Hooks) &&
                         !(baseEntry.mode == ShaderMode::Hooks && hasHook(baseEntry.hooks, ShaderHook::Fog)) &&
-                        materials->fogCompiler != nullptr;
+                        materials->variantCompiler != nullptr;
     const Materials::Impl::Entry* entry = &baseEntry;
-    std::uint64_t fogGen = 0;
-    std::string fogKeyName;
-    if (useFog) {
-        HANIYA_TRY(fogged, materials->fogCompiler(name, activeFog));
-        entry = fogged;
-        fogKeyName = activeFog;
-        fogGen = materials->entries.at(activeFog).generation;
+    const std::string fogKeyName = useFog ? activeFog : std::string();
+    if (useFog || output) {
+        HANIYA_TRY(variant, materials->variantCompiler({name, fogKeyName, output ? output->shader : std::string()}));
+        entry = variant;
     }
 
     const gpu::Cull cull = shadow ? (mat.cull ? detail::mapCull(*mat.cull) : gpu::Cull::None) : detail::mapCull(mat.effectiveCull());
@@ -179,14 +177,13 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     const detail::PipelineKey key{
         name, entry->generation, static_cast<int>(kind), blend, static_cast<int>(cull),
         depthTest, depthWrite, std::bit_cast<std::uint32_t>(biasSlope), std::bit_cast<std::uint32_t>(biasConst),
-        static_cast<int>(format), unlit && !useFog, topology, fogKeyName, fogGen, samples, depthFormat, compare, stencil, coverage,
+        static_cast<int>(format), unlit && !useFog, topology, fogKeyName, output ? *output : detail::SceneOutput{}, samples, depthFormat, compare, stencil, coverage,
     };
     if (auto it = pipelines.find(key); it != pipelines.end())
         return it->second;
     for (auto it = pipelines.begin(); it != pipelines.end();) {
-        const bool staleMat = it->first.name == name && it->first.fogName == fogKeyName && it->first.generation != entry->generation;
-        const bool staleFog = !fogKeyName.empty() && it->first.fogName == fogKeyName && it->first.fogGeneration != fogGen;
-        if (staleMat || staleFog) {
+        const auto& k = it->first;
+        if (k.name == name && k.fogName == fogKeyName && k.output.shader == key.output.shader && k.generation != entry->generation) {
             device->destroy(it->second);
             it = pipelines.erase(it);
         } else {
@@ -195,7 +192,7 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     }
 
     const char* vsName = isRaw ? "vsMain" : motion ? "motionVertexMain" : ((shadow || (unlit && !useFog)) ? "shadowVertexMain" : ids ? "idVertexMain" : "vertexMain");
-    const char* fsName = isRaw ? "fsMain" : motion ? "motionMain" : (shadow ? "shadowMain" : ids ? "idMain" : (unlit && !useFog) ? "unlitMain" : "fragmentMain");
+    const char* fsName = isRaw ? "fsMain" : motion ? "motionMain" : (shadow ? "shadowMain" : ids ? "idMain" : (unlit && !useFog) ? "unlitMain" : output ? "outputMain" : "fragmentMain");
     const auto* vertex = entry->shader.find(vsName);
     const auto* fragment = entry->shader.find(fsName);
     if (isRaw && topology == render::Topology::Points && !writesPointSize(vertex->spirv))
@@ -205,15 +202,16 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     d.fragment = {fragment->spirv, fragment->name};
     d.topology = topology == render::Topology::Lines ? gpu::Topology::Lines
                : topology == render::Topology::Points ? gpu::Topology::Points : gpu::Topology::Triangles;
-    if (!shadow)
-        d.colors = {format};
+    if (output)
+        d.colors = output->formats, d.colorStates = output->states;
+    else if (!shadow)
+        d.colors = {format}, d.colorStates = {blend};
     d.depth = depthFormat;
     d.samples = samples;
     d.alphaToCoverage = coverage;
     d.cull = cull;
     d.depthBias = biasConst;
     d.depthBiasSlope = biasSlope;
-    if (!shadow) d.colorStates = {blend};
     d.depthWrite = depthWrite;
     d.depthCompare = compare;
     d.stencil = stencil;

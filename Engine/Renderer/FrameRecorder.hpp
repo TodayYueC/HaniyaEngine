@@ -2,7 +2,7 @@
 // Records one frame: Renderer::Impl owns what outlives it, this owns what does not. The stages live
 // in ViewPlan.cpp (what each view draws), FrameUpload.cpp (frame data, culling, light clusters),
 // SceneDraw.cpp (draw calls) and FrameRecorder.cpp (order of the stages and passes).
-#include "PassGraph.hpp"
+#include "CustomPasses.hpp"
 #include "RendererInternal.hpp"
 #include "Smoothing.hpp"
 
@@ -12,13 +12,17 @@ namespace haniya::renderer::detail {
 
 struct FrameRecorder {
     using Work = Renderer::Impl::Work;
-    enum class Which { All, ThreeD, OpaqueOnly, TransparentOnly, Canvas, Shadow, Offscreen, Motion };
+    enum class Which { All, ThreeD, Canvas, Shadow, Offscreen, Motion };
     // The open pass that draw calls go into.
     struct PassShape {
         gpu::Format format;
         bool encode = false;  // shaders gamma-encode
         std::uint32_t samples = 1;
         std::optional<gpu::Format> depth{};
+        render::SceneQueue queue = render::SceneQueue::All;
+        bool background = true, keepDepth = false;
+        const SceneOutput* output = nullptr;
+        std::uint32_t inputs = 0;
     };
 
     Renderer::Impl& impl;
@@ -67,6 +71,8 @@ private:
     Constants constants{};
     PassGraph graph;  // M2-C passes; IBL adds its own while the frame data is uploaded
     std::vector<GraphTexture> iblReads;
+    PackedPass skyReads;
+    gpu::BufferHandle fogInputs{};
     std::uint32_t canvasFrame = 0;  // like constants.frame, with the target's size
 
     // The previous frame, for temporal accumulation.
@@ -87,7 +93,7 @@ private:
     void retire(Work& w);
     Work& acquire(bool canvas, bool shadow, std::uint32_t layers, bool allowReuse, bool offscreen = false,
                   std::size_t offscreenIdx = 0);
-    void emitView(Work& w, const render::ViewItem& view, bool canvas);
+    void emitView(Work& w, const render::ViewItem& view, bool canvas, bool jitter);
     void emitCasters(Work& w);
     Status planViews();
     Status planCascades();
@@ -101,6 +107,8 @@ private:
     // A device buffer that belongs to the list, which destroys it once it has run.
     Result<gpu::BufferHandle> transient(std::span<const std::byte> data, std::uint64_t size, std::uint32_t usage, const char* label);
     void fillHeader();
+    // What the sky and fog shaders declare; the fog may name targets, which have no texture yet.
+    Result<std::vector<std::uint64_t>> uploadSceneInputs();
     Status uploadFrame();
     Status uploadPlan(Work& w);
     Status cull();

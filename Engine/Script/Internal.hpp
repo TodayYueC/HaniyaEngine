@@ -548,7 +548,7 @@ JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
 JSValue jsReplaceMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsSetAtmosphere(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
-Status parsePassBindings(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::string& path);
+Status parsePassBindings(JSContext* ctx, JSValueConst v, render::ShaderInputs& p, const std::string& path);
 JSValue jsRenderTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsSetRenderPipeline(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 void attachResourceMethods(JSContext* ctx, JSValue obj, Instance& inst);

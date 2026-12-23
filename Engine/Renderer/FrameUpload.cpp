@@ -1,5 +1,6 @@
 // Frame data on the GPU: header, lights, materials and IBL, then culling and light clusters.
 #include "Atmosphere.hpp"
+#include "CustomPasses.hpp"
 #include "FrameRecorder.hpp"
 #include "Ibl.hpp"
 #include "ViewMath.hpp"
@@ -42,7 +43,7 @@ void FrameRecorder::fillHeader() {
     if (mainView && mainView->view) {
         header.env.fogSunDir[3] = mainView->view->lens.nearPlane;
         header.env.fogSunColor[3] = mainView->view->lens.farPlane;
-        header.env.cameraExtra[0] = mainView->view->lens.orthographic ? 1.0f : 0.0f;
+        header.env.orthographic = mainView->view->lens.orthographic ? 1.0f : 0.0f;
     }
     if (useM2C && options.atmosphere) {
         skyParams = AtmosphereState::resolveSkyParams(*options.atmosphere, frame);
@@ -58,7 +59,43 @@ void FrameRecorder::fillHeader() {
     }
 }
 
+Result<std::vector<std::uint64_t>> FrameRecorder::uploadSceneInputs() {
+    static const render::ShaderInputs none;
+    std::vector<std::uint64_t> seen;  // what the picture of the sky depends on
+    if (!activeFog.empty())
+        if (const auto& entry = materials->entries.at(activeFog); entry.extraBytes) {
+            if (!options.atmosphere) return Error{ErrorCode::MissingInput, "atmosphere.fog", "shader '" + activeFog + "' has inputs, which atmosphere.fog gives"};
+            HANIYA_TRY(b, device->createBuffer({entry.extraBytes, gpu::Storage | gpu::TransferDestination, gpu::Memory::Device, "fog inputs"}));
+            fogInputs = b;
+            list.use(b);
+            list.release(b);
+            header.env.fogInputs = slotOf(b);
+        }
+    if (activeSky.empty()) return seen;
+    const auto& entry = materials->entries.at(activeSky);
+    if (!entry.extraBytes) return seen;
+    const auto& inputs = options.atmosphere ? options.atmosphere->sky.inputs : none;
+    const std::string path = "atmosphere.sky";
+    for (const auto& [name, ref] : inputs.textures)
+        if (!ref.target.empty()) return Error{ErrorCode::InvalidValue, path + ".textures." + name, "the sky lights the scene before any pass runs, so it takes textures, not targets"};
+    HANIYA_TRY(reads, packInputs(impl, graph, frame, options, inputs, path, entry, {}));
+    skyReads = std::move(reads);
+    HANIYA_TRY(bytes, inputBytes(impl, graph, frame, options, inputs, path, entry, {}));
+    HANIYA_TRY(buffer, transient(bytes, bytes.size(), gpu::Storage, "sky inputs"));
+    header.env.skyInputs = slotOf(buffer);
+    for (std::size_t i = 0; i < bytes.size(); i += 4) {
+        std::uint32_t word;
+        std::memcpy(&word, bytes.data() + i, 4);
+        seen.push_back(word);
+    }
+    // A new version of a texture may get the slot of the old one.
+    for (const auto& [image, access] : skyReads.texAccesses) seen.push_back(std::uint64_t{graph.texture(image).generation} << 32 | graph.texture(image).index);
+    for (const auto& [image, access] : skyReads.bufAccesses) seen.push_back(std::uint64_t{graph.buffer(image).generation} << 32 | graph.buffer(image).index);
+    return seen;
+}
+
 Status FrameRecorder::uploadFrame() {
+    HANIYA_TRY(skySeen, uploadSceneInputs());
     if (useM2C && options.atmosphere) {
         HANIYA_TRY(spb, transient(std::as_bytes(std::span(&skyParams, 1)), sizeof(skyParams), gpu::Storage, "sky params"));
         skyParamsBuf = spb;
@@ -95,7 +132,7 @@ Status FrameRecorder::uploadFrame() {
     constants.materials = slotOf(materialBuffer);
     if (useM2C && options.atmosphere && options.atmosphere->ibl.enabled) {
         HANIYA_TRY(reads, impl.ibl->prepare(graph, list, *materials, *options.atmosphere, frame, skyParams, skyParamsBuf,
-                                            activeSky, options.ambient, constants.frame, header.env, stats));
+                                            activeSky, skySeen, skyReads, options.ambient, constants.frame, header.env, stats));
         iblReads = std::move(reads);
         std::memcpy(frameData.data(), &header, sizeof header);
     }

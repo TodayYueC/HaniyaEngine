@@ -17,6 +17,7 @@ enum class ShaderHook : std::uint32_t {
     Sky = 1u << 3,
     Fog = 1u << 4,
     Ambient = 1u << 5,
+    Output = 1u << 6,  // What a pass keeps of every material it draws, instead of its lit colour.
 };
 constexpr ShaderHook operator|(ShaderHook a, ShaderHook b) noexcept {
     return static_cast<ShaderHook>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));

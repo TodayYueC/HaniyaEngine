@@ -23,7 +23,7 @@ Status parseTarget(JSContext* ctx, JSValueConst v, RenderTargetDesc& t, std::str
 
 }  // namespace
 
-Status parsePassBindings(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::string& ppath) {
+Status parsePassBindings(JSContext* ctx, JSValueConst v, render::ShaderInputs& p, const std::string& ppath) {
     if (auto e = parseSubObj(ctx, v, "uniforms", ppath + ".uniforms", [&](JSValueConst uo) -> Status {
             return forEachJsOwnProp(ctx, uo, ppath + ".uniforms", [&](const std::string& k, JSValueConst uv) -> Status {
                 auto parsed = parseUniformInput(ctx, uv, ppath + ".uniforms." + k);
@@ -172,6 +172,7 @@ Status parsePass(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::s
     if (auto e = parseColor(ctx, v, p.clearColor, ppath)) return e;
     if (auto e = jsOptBool(ctx, v, "renderScene", p.renderScene, ppath + ".renderScene")) return e;
     if (auto e = jsOptBool(ctx, v, "renderSky", p.renderSky, ppath + ".renderSky")) return e;
+    if (auto e = jsOptName(ctx, v, "queue", p.queue, ppath + ".queue")) return e;
     {
         JSValue vi = JS_GetPropertyStr(ctx, v, "viewIndex");
         if (!JS_IsUndefined(vi) && !JS_IsNull(vi)) {
@@ -281,6 +282,7 @@ JSValue jsSetRenderPipeline(JSContext* ctx, JSValueConst, int argc, JSValueConst
             }
         }
         JS_FreeValue(ctx, passes);
+        if (auto e = jsOptName(ctx, argv[0], "scene", pipe.scene, "pipeline.scene")) return throwError(ctx, *e);
     }
     if (auto e = inst->host->services.setRenderPipeline(pipe)) return throwError(ctx, *e);
     inst->host->pipeline = std::move(pipe);

@@ -20,8 +20,12 @@ Status validatePasses(const RenderPipelineDesc& pipeline, const std::array<std::
             for (int i = 0; i < 3; ++i)
                 if (p.dispatch[i] == 0 || p.dispatch[i] > limits[i])
                     return Error{ErrorCode::OutOfRange, path + ".dispatch", "dispatch dimensions out of range"};
-        if (p.renderScene && (p.pixels != render::PixelState{} || p.blend != render::BlendMode::Opaque || !p.outputs.empty()))
+        if (p.renderScene && p.shader.empty() && (p.pixels != render::PixelState{} || p.blend != render::BlendMode::Opaque || !p.outputs.empty()))
             return Error{ErrorCode::InvalidValue, path, "blend, channels, depthCompare, stencil and outputs belong to passes with a shader; in the scene each material has its own"};
+        if (p.renderScene && (p.pixels.stencil || p.pixels.depthCompare != render::PixelState{}.depthCompare))
+            return Error{ErrorCode::InvalidValue, path, "depthCompare and stencil belong to the materials of the scene"};
+        if (p.queue && !p.renderScene)
+            return Error{ErrorCode::InvalidValue, path + ".queue", "only a pass with renderScene draws a part of the scene"};
         if (p.attachSceneDepth && !p.depthTarget.empty() && p.depthTarget != "sceneDepth")
             return Error{ErrorCode::InvalidValue, path + ".depthTarget", "attachSceneDepth already names the depth of the scene"};
     }
@@ -37,6 +41,10 @@ Status PipelineGraphBuilder::build() {
     HANIYA_TRY(targets, registerPipelineTargets(graph, opt.pipeline, width, height, ctx.depth.format));
     namedTargets = std::move(targets);
     if (auto e = validatePasses(opt.pipeline, impl.device->dispatchLimits())) return e;
+    if (ctx.fogInputs) {
+        HANIYA_TRY(reads, packInputs(impl, graph, ctx.frame, opt, opt.atmosphere->fog.inputs, "atmosphere.fog", impl.materials->entries.at(ctx.activeFog), namedTargets));
+        fogReads = std::move(reads);
+    }
 
     const auto& passes = opt.pipeline.passes;
     const auto hasSlot = [&](PassSlot slot) {
@@ -116,6 +124,18 @@ void PipelineGraphBuilder::readSceneInputs(PassNode& node, GraphTexture output) 
             node.textures.push_back({image, GraphAccess::Sampled});
     for (const auto* b : ctx.packed.buffers)
         node.buffers.push_back({graph.importBuffer(b->buffer), GraphAccess::BufferRead});
+    for (const PackedPass* reads : std::initializer_list<const PackedPass*>{&fogReads, &ctx.skyReads}) {
+        node.textures.insert(node.textures.end(), reads->texAccesses.begin(), reads->texAccesses.end());
+        node.buffers.insert(node.buffers.end(), reads->bufAccesses.begin(), reads->bufAccesses.end());
+    }
+}
+
+Status PipelineGraphBuilder::bindFog() {
+    if (!ctx.fogInputs || fogBound) return {};
+    HANIYA_TRY(bytes, inputBytes(impl, graph, ctx.frame, opt, opt.atmosphere->fog.inputs, "atmosphere.fog", impl.materials->entries.at(ctx.activeFog), namedTargets));
+    fogBound = true;
+    if (auto up = impl.device->upload(ctx.fogInputs, bytes); std::holds_alternative<Error>(up)) return std::get<Error>(up);
+    return {};
 }
 
 Result<std::uint32_t> PipelineGraphBuilder::shadowSlot(GraphTexture image) const {
@@ -123,49 +143,68 @@ Result<std::uint32_t> PipelineGraphBuilder::shadowSlot(GraphTexture image) const
     return impl.device->bindless(graph.texture(image));
 }
 
-GraphTexture PipelineGraphBuilder::multisampled(PassNode& node, std::string name, gpu::Format format, std::uint32_t usage,
-                                                std::uint32_t w, std::uint32_t h) {
+GraphTexture PipelineGraphBuilder::multisampled(std::string name, gpu::Format format, std::uint32_t usage, std::uint32_t w, std::uint32_t h) {
     if (ctx.samples == 1) return {};
     gpu::TextureDesc desc{w, h, format, usage, "scene samples"};
     desc.samples = ctx.samples;
-    const auto image = graph.createTexture(std::move(name), desc);
-    node.textures.push_back({image, usage == gpu::DepthTarget ? GraphAccess::DepthWrite : GraphAccess::ColorWrite});
-    return image;
+    return graph.createTexture(std::move(name), desc);
 }
 
 Status PipelineGraphBuilder::addScene(bool needIntermediate, bool split, bool canvasLast) {
+    using Queue = render::SceneQueue;
+    const auto queue = opt.pipeline.scene;
+    const bool opaque = queue == Queue::All || queue == Queue::Opaque, transparent = queue == Queue::All || queue == Queue::Transparent;
+    // Passes that draw the opaque part instead leave its depth for what follows.
+    const bool depthDrawn = !opaque && std::ranges::any_of(opt.pipeline.passes, [](const auto& p) {
+        return p.slot < PassSlot::AfterOpaque && p.kind == PassKind::Graphics && p.depthName() == "sceneDepth" && (p.renderScene || p.depthWrite);
+    });
     GraphTexture msColour, msDepth;
-    auto add = [&](std::string name, bool opaque, bool transparent) {
+    const auto smooth = [&] {
+        msColour = multisampled("sceneSamples", currentColorFmt, gpu::RenderTarget, width, height);
+        msDepth = multisampled("depthSamples", ctx.depth.format, gpu::DepthTarget, width, height);
+    };
+    const auto add = [&](std::string name, Queue part, bool first, bool last) {
         PassNode node;
         node.name = name;
         node.textures = {{currentColor, GraphAccess::ColorWrite}, {depthImage, GraphAccess::DepthWrite}};
         if (msColour) {
             node.textures.push_back({msColour, GraphAccess::ColorWrite});
             node.textures.push_back({msDepth, GraphAccess::DepthWrite});
-        } else {
-            msColour = multisampled(node, "sceneSamples", currentColorFmt, gpu::RenderTarget, width, height);
-            msDepth = multisampled(node, "depthSamples", ctx.depth.format, gpu::DepthTarget, width, height);
         }
         readSceneInputs(node, {});
         node.after = barrierAfter;
-        node.run = [this, colour = currentColor, msColour, msDepth, format = currentColorFmt, encode = !needIntermediate && unorm, opaque,
-                    transparent, canvasLast](gpu::CommandList& l) -> Status {
+        node.run = [this, colour = currentColor, msColour, msDepth, format = currentColorFmt, encode = !needIntermediate && unorm, part, first,
+                    keepDepth = depthDrawn, canvas = last && !canvasLast](gpu::CommandList& l) -> Status {
+            if (auto e = bindFog()) return e;
             HANIYA_TRY(shadowMap, shadowSlot(shadowImage));
-            const SceneTargets to = msColour ? SceneTargets{graph.texture(msColour), graph.texture(msDepth), graph.texture(colour), graph.texture(depthImage)}
-                                             : SceneTargets{graph.texture(colour), graph.texture(depthImage), {}, {}};
-            return ctx.drawScene(l, to, format, encode, opaque, transparent, !canvasLast, shadowMap);
+            const auto clear = ctx.clearColour(!encode);
+            const auto cleared = first ? std::optional(clear) : std::nullopt;
+            const auto far = first && !keepDepth ? std::optional(1.0f) : std::nullopt;
+            SceneDraw draw{.clear = clear, .format = format, .encode = encode, .shadowMap = shadowMap, .queue = part, .background = first, .keepDepth = keepDepth, .canvas = canvas};
+            if (msColour) {
+                draw.samples = ctx.samples;
+                draw.into = {{{graph.texture(msColour), cleared, graph.texture(colour)}}, gpu::DepthAttachment{graph.texture(msDepth), far, graph.texture(depthImage)}};
+            } else {
+                draw.into = {{{graph.texture(colour), cleared}}, gpu::DepthAttachment{graph.texture(depthImage), far}};
+            }
+            return ctx.drawScene(l, draw, {});
         };
         graph.addPass(std::move(node));
         barrierAfter = {std::move(name)};
     };
-    if (!split) {
-        add(needIntermediate ? "scene" : "frame", true, true);
+    if (!split && !depthDrawn) {
+        smooth();
+        add(needIntermediate ? "scene" : "frame", queue, true, true);
         return {};
     }
-    add("scene.opaque", true, false);
+    // The background alone has no edges to smooth.
+    if (opaque) smooth();
+    add("scene.opaque", opaque ? Queue::Opaque : Queue::None, true, !transparent);
     if (auto e = emitSlot(PassSlot::AfterOpaque)) return e;
-    if (msColour) addRestore(msColour, msDepth);
-    add("scene.transparent", false, true);
+    if (!transparent) return {};
+    if (!opaque) smooth();
+    if (msColour) addRestore(msColour, msDepth, !opaque);
+    add("scene.transparent", Queue::Transparent, false, true);
     return {};
 }
 

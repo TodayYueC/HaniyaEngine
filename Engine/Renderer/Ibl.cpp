@@ -1,3 +1,4 @@
+#include "CustomPasses.hpp"
 #include "Ibl.hpp"
 
 #include <algorithm>
@@ -46,7 +47,7 @@ IblState::~IblState() {
 Result<std::vector<GraphTexture>> IblState::prepare(
     PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials,
     const Atmosphere& atm, const render::Frame& frame, const SkyParamsGpu& skyParams, gpu::BufferHandle skyParamsBuf,
-    const std::string& activeSky, const render::Vec3& ambient, std::uint32_t frameBufSlot,
+    const std::string& activeSky, const std::vector<std::uint64_t>& skySeen, const PackedPass& skyReads, const render::Vec3& ambient, std::uint32_t frameBufSlot,
     EnvGpu& envOut, Stats& stats) {
     if (!atm.ibl.enabled || atm.ibl.intensity == 0.0f)
         return std::vector<GraphTexture>{};
@@ -123,6 +124,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     nextKey.customSky = useCustomSky;
     nextKey.skyShaderName = useCustomSky ? activeSky : std::string{};
     nextKey.skyShaderGen = skyGen;
+    nextKey.skyInputs = skySeen;
     const auto put = [](std::uint32_t (&dst)[3], const float* src) {
         for (int i = 0; i < 3; ++i) dst[i] = canonBits(src[i]);
     };
@@ -231,6 +233,8 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     node.isGraphics = false;
     node.hasSideEffects = true;
     node.textures = {{gIrr, GraphAccess::StorageWrite}, {gPref, GraphAccess::StorageWrite}};
+    node.textures.insert(node.textures.end(), skyReads.texAccesses.begin(), skyReads.texAccesses.end());
+    node.buffers = skyReads.bufAccesses;
     if (doBrdf) node.textures.push_back({gBrdf, GraphAccess::StorageWrite});
     node.run = [this, doBrdf, useCustomSky, customSkyPipe, envSlot, skyParamsSlot, frameBufSlot,
                 sunIsLight = nextKey.sunIsLight, envStorage = std::move(envStorage), irrStorage,

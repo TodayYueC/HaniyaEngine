@@ -53,10 +53,19 @@ struct PackedPass {
     std::vector<std::pair<GraphBuffer, GraphAccess>> bufAccesses;
 };
 
-// Where the scene is drawn: straight into the images, or into multisampled ones resolved into them.
-struct SceneTargets {
-    gpu::TextureHandle colour, depth, colourResolve, depthResolve;
-    std::uint32_t mip = 0, layer = 0;  // of the colour that is kept
+// One drawing of the scene into images.
+struct SceneDraw {
+    gpu::RenderPass into{};
+    std::array<float, 4> clear{};
+    gpu::Format format{};  // of the colour, without an output
+    bool encode = false;
+    std::uint32_t samples = 1, shadowMap = noTexture;
+    render::SceneQueue queue = render::SceneQueue::All;
+    bool background = true;  // Clears what each view covers and draws the sky.
+    bool keepDepth = false;  // The background leaves the depth.
+    bool canvas = false;     // On top of it.
+    std::optional<SceneOutput> output{};
+    std::uint32_t inputs = 0;  // the buffer with what the output's shader declares
 };
 
 struct PipelineRunContext {
@@ -69,10 +78,14 @@ struct PipelineRunContext {
     const PackedMaterials& packed;
     const std::vector<std::string>& effects;
     std::uint32_t shadowLight = UINT32_MAX;
-    std::uint32_t frameBufSlot = noTexture;
+    const Constants& scene;  // the frame and its light clusters
+    const std::deque<Renderer::Impl::Work>& works;
     gpu::BufferHandle skyParamsBuf;
     const SkyParamsGpu& skyParams;
     const std::string& activeSky;
+    const std::string& activeFog;
+    gpu::BufferHandle fogInputs;  // filled once the targets it names have textures
+    const PackedPass& skyReads;
     std::uint32_t linearSamplerSlot = 0;
     const Renderer::Impl::Work* mainView = nullptr;
     bool hasCanvas = false;
@@ -81,9 +94,9 @@ struct PipelineRunContext {
     PassGraph* graph = nullptr;  // populated before IBL prepare so IBL and passes share one graph
 
     std::function<Status(gpu::CommandList&, gpu::TextureHandle)> drawShadows;
-    // (list, targets, format, encode, opaque, transparent, inlineCanvas, shadowMap)
-    std::function<Status(gpu::CommandList&, const SceneTargets&, gpu::Format, bool, bool, bool, bool, std::uint32_t)> drawScene;
-    std::function<Status(gpu::CommandList&, std::size_t, const SceneTargets&, gpu::Format, bool, std::uint32_t, bool keepDepth)> drawOffscreen;
+    std::function<std::array<float, 4>(bool linear)> clearColour;
+    // The views of the frame, or with an index the view of that pass.
+    std::function<Status(gpu::CommandList&, const SceneDraw&, std::optional<std::size_t> pass)> drawScene;
     std::function<Status(gpu::CommandList&, gpu::TextureHandle)> drawCanvas;
     std::function<Status(gpu::CommandList&, gpu::TextureHandle, gpu::TextureHandle)> drawMotion;  // empty when cameras and depth explain all motion
     const std::vector<TemporalView>& temporalViews;
@@ -96,6 +109,8 @@ constexpr bool isUnorm(gpu::Format f) noexcept { return f == gpu::Format::RGBA8U
 // 8-bit targets the hardware encodes for: shaders write linear colour.
 constexpr bool isSrgb(gpu::Format f) noexcept { return f == gpu::Format::RGBA8Srgb || f == gpu::Format::BGRA8Srgb; }
 
+// Whether it draws into the picture of the scene.
+bool targetsSceneColor(const RenderPassDesc& p);
 std::uint32_t mapTargetUsage(render::TextureUsage u, render::PixelFormat f) noexcept;
 Result<const GpuDevice::Impl::Object*> resolveResourceTex(Renderer::Impl& impl, const render::Frame& frame,
                                                           const Options& options, render::TextureHandle h,
@@ -107,6 +122,16 @@ Result<std::pair<std::uint32_t, std::uint32_t>> offscreenPassExtent(
     Renderer::Impl& impl, const render::Frame& frame, const Options& options,
     const RenderPassDesc& pass, std::uint32_t mainW, std::uint32_t mainH);
 
+// Checks what is given to a shader against what it declares, and names what it reads. Without scene images it cannot read them.
+Result<PackedPass> packInputs(
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, const Options& options,
+    const render::ShaderInputs& inputs, const std::string& path, const Materials::Impl::Entry& entry,
+    const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor = {}, GraphTexture depthImage = {});
+// The same as the shader reads it, once the targets have textures.
+Result<std::vector<std::byte>> inputBytes(
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, const Options& options,
+    const render::ShaderInputs& inputs, const std::string& path, const Materials::Impl::Entry& entry,
+    const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor = {}, GraphTexture depthImage = {});
 Result<PackedPass> packPassBindings(
     Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame,
     const Options& options, const RenderPassDesc& pass, const Materials::Impl::Entry* entry,

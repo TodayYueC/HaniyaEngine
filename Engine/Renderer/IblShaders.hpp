@@ -281,7 +281,8 @@ void envCustomSkyMain(uint3 id : SV_DispatchThreadID) {
     float2 uv = (float2(id.xy) + 0.5) / float(pc.size);
     float3 dir = cubeDir(id.z, uv);
     EnvContext env = makeEnvContext();
-    float3 rgb = clamp(sky(dir, env), float3(0.0, 0.0, 0.0), float3(65000.0, 65000.0, 65000.0));
+    _haniyaSky::_haniyaBind();
+    float3 rgb = clamp(_haniyaSky::sky(dir, env), float3(0.0, 0.0, 0.0), float3(65000.0, 65000.0, 65000.0));
     storageImages[NonUniformResourceIndex(_haniyaCubeFaceSlot(id.z))][id.xy] = float4(rgb, 1.0);
 }
 )";

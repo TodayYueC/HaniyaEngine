@@ -49,7 +49,8 @@ Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
             if (auto r = jsOptFloat(ctx, f, "heightFalloff", a.fog.heightFalloff, "atmosphere.fog.heightFalloff")) return r;
             if (auto r = jsOptVec3(ctx, f, "color", a.fog.color, "atmosphere.fog.color")) return r;
             if (auto r = jsOptFloat(ctx, f, "sunScatter", a.fog.sunScatter, "atmosphere.fog.sunScatter")) return r;
-            return jsOptVec3(ctx, f, "sunColor", a.fog.sunColor, "atmosphere.fog.sunColor");
+            if (auto r = jsOptVec3(ctx, f, "sunColor", a.fog.sunColor, "atmosphere.fog.sunColor")) return r;
+            return parsePassBindings(ctx, f, a.fog.inputs, "atmosphere.fog");
         }))
         return e;
 
@@ -62,7 +63,8 @@ Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
             if (auto r = jsOptOptionalVec3(ctx, s, "sunDirection", a.sky.sunDirection, "atmosphere.sky.sunDirection")) return r;
             if (auto r = jsOptOptionalVec3(ctx, s, "sunColor", a.sky.sunColor, "atmosphere.sky.sunColor")) return r;
             if (auto r = jsOptFloat(ctx, s, "sunIntensity", a.sky.sunIntensity, "atmosphere.sky.sunIntensity")) return r;
-            return jsOptFloat(ctx, s, "exposure", a.sky.exposure, "atmosphere.sky.exposure");
+            if (auto r = jsOptFloat(ctx, s, "exposure", a.sky.exposure, "atmosphere.sky.exposure")) return r;
+            return parsePassBindings(ctx, s, a.sky.inputs, "atmosphere.sky");
         }))
         return e;
 

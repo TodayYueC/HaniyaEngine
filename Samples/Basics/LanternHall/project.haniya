@@ -1,0 +1,17 @@
+{
+  "format": 2,
+  "id": "5b7e1d9034c84f62a0d6e8f17c2b49a3",
+  "name": "Lantern hall",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "shadersDir": "Shaders",
+  "tickHz": 60,
+  "window": { "title": "Lantern hall", "width": 1280, "height": 720, "resizable": true },
+  "render": { "antialias": { "temporal": true } },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft"],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"]
+  }
+}

@@ -33,12 +33,6 @@ struct SurfaceContext {
     bool frontFace;
     float3 viewDir;
 };
-struct LightSample {
-    float3 direction;
-    float3 radiance;
-    float shadow;
-    uint kind;
-};
 struct LightContext {
     float3 viewDir;
     float3 eye;
@@ -60,42 +54,13 @@ struct AmbientContext {
 uint materialOf(uint instance) { return buffers[pc.visible].Load(instance * 16 + 8); }
 uint pickOf(uint instance) { return buffers[pc.visible].Load(instance * 16 + 4); }
 
-// Prefiltered IBL cubemap lookup when enabled, falling back to uniform ambient.
-float3 sampleEnvironment(float3 dir, float roughness, EnvContext ctx) {
-    EnvGpu e = _haniyaLoadEnv();
-    if (e.iblSlots.y != 0xffffffffu)
-        return cubeTextures[NonUniformResourceIndex(e.iblSlots.y)].SampleLevel(
-            samplers[NonUniformResourceIndex(e.iblSlots.w)], normalize(dir),
-            saturate(roughness) * e.iblFog0.y).rgb * e.iblFog0.x;
-    return ctx.ambient;
-}
-
-float3 sampleEnvironment(float3 dir, float roughness, AmbientContext ctx) {
-    EnvContext env;
-    env.ambient = ctx.ambient;
-    return sampleEnvironment(dir, roughness, env);
-}
-
-// What a white surface facing `dir` receives from all around.
-float3 sampleIrradiance(float3 dir, AmbientContext ctx) {
-    EnvGpu e = _haniyaLoadEnv();
-    if (e.iblSlots.x == 0xffffffffu)
-        return ctx.ambient;
-    return cubeTextures[NonUniformResourceIndex(e.iblSlots.x)].SampleLevel(
-        samplers[NonUniformResourceIndex(e.iblSlots.w)], normalize(dir), 0.0).rgb * e.iblFog0.x;
-}
-
+// The functions of haniya/scene.slang again, with the context a hook is given.
+float3 sampleEnvironment(float3 dir, float roughness, EnvContext ctx) { return sampleEnvironment(dir, roughness); }
+float3 sampleEnvironment(float3 dir, float roughness, AmbientContext ctx) { return sampleEnvironment(dir, roughness); }
+float3 sampleIrradiance(float3 dir, AmbientContext ctx) { return sampleIrradiance(dir); }
 // What the engine does without an `ambient` hook, s.occlusion included.
-float3 standardAmbient(Surface s, AmbientContext ctx) {
-    return _haniyaSurroundings(_haniyaBrdf(s), s, ctx.ambient);
-}
-
-float3 standardLight(Surface s, LightSample l, LightContext ctx) {
-    _HaniyaBrdf b = _haniyaBrdf(s);
-    float nl = dot(b.n, l.direction);
-    if (nl <= 0.0) return float3(0.0, 0.0, 0.0);
-    return _haniyaReflected(b, l.direction, nl) * (l.radiance * l.shadow);
-}
+float3 standardAmbient(Surface s, AmbientContext ctx) { return standardAmbient(s); }
+float3 standardLight(Surface s, LightSample l, LightContext ctx) { return standardLight(s, l); }
 
 static uint _haniyaExtraBuf = 0xffffffffu;
 static uint _haniyaExtraOff = 0u;
@@ -148,7 +113,8 @@ SkyOut skyVertex(uint id : SV_VertexID) {
 float4 skyFragment(SkyOut i) : SV_Target {
     float3 dir = normalize(pc.forward.xyz + pc.right.xyz * (i.ndc.x * pc.lens.x) + pc.up.xyz * (i.ndc.y * pc.lens.y));
     EnvContext env = makeEnvContext();
-    float3 rgb = max(sky(dir, env), float3(0.0, 0.0, 0.0));
+    _haniyaSky::_haniyaBind();
+    float3 rgb = max(_haniyaSky::sky(dir, env), float3(0.0, 0.0, 0.0));
     if (pc.encode != 0)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, 1.0);

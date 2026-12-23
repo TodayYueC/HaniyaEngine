@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -36,6 +37,7 @@ struct CompiledEntry {
 struct CompiledShader {
     std::vector<CompiledEntry> entries;  // in the order requested
     std::vector<Diagnostic> warnings;
+    std::map<std::string, std::string, std::less<>> files;  // what it included or imported, by the names it used
     const CompiledEntry* find(std::string_view name) const {
         for (const auto& entry : entries)
             if (entry.name == name)
@@ -58,6 +60,8 @@ public:
     base::Result<CompiledShader> compile(std::string_view source, std::string_view path, const std::vector<EntryPoint>& entries);
     // Where #include and import find files, for all later compilations. Without it they find none.
     void setFiles(ShaderFiles files);
+    // Files with fixed names that are found before any of those.
+    void setLibrary(std::map<std::string, std::string, std::less<>> files);
     const std::vector<Diagnostic>& diagnostics() const noexcept;
     std::string version() const;
 

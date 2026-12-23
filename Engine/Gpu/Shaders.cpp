@@ -220,14 +220,17 @@ public:
         return id == ISlangFileSystem::getTypeGuid() ? this : nullptr;
     }
     SLANG_NO_THROW SlangResult SLANG_MCALL loadFile(const char* path, ISlangBlob** out) override {
-        if (!files) return SLANG_E_NOT_FOUND;
-        const auto text = files(path);
+        const auto known = library.find(std::string_view(path));
+        if (known == library.end() && !files) return SLANG_E_NOT_FOUND;
+        const auto text = known != library.end() ? base::Result<std::string>(known->second) : files(path);
         if (!std::holds_alternative<std::string>(text)) return SLANG_E_NOT_FOUND;
         const auto& bytes = std::get<std::string>(text);
+        read[path] = bytes;
         *out = slang_createBlob(bytes.data(), bytes.size());
         return *out ? SLANG_OK : SLANG_E_OUT_OF_MEMORY;
     }
     ShaderFiles files;
+    std::map<std::string, std::string, std::less<>> library, read;
 };
 }  // namespace
 
@@ -245,6 +248,11 @@ const std::vector<Diagnostic>& ShaderCompiler::diagnostics() const noexcept { re
 void ShaderCompiler::setFiles(ShaderFiles files) {
     std::scoped_lock guard(impl_->lock);
     impl_->files.files = std::move(files);
+}
+
+void ShaderCompiler::setLibrary(std::map<std::string, std::string, std::less<>> files) {
+    std::scoped_lock guard(impl_->lock);
+    impl_->files.library = std::move(files);
 }
 
 std::string ShaderCompiler::version() const {
@@ -266,6 +274,7 @@ base::Result<std::unique_ptr<ShaderCompiler>> ShaderCompiler::create() {
 base::Result<CompiledShader> ShaderCompiler::compile(std::string_view source, std::string_view path, const std::vector<EntryPoint>& entries) {
     std::scoped_lock guard(impl_->lock);
     impl_->diagnostics.clear();
+    impl_->files.read.clear();
     std::string file(path.empty() ? "shader.slang" : path);
     if (entries.empty())
         return Error{ErrorCode::InvalidValue, file, "no entry points requested"};
@@ -373,6 +382,7 @@ base::Result<CompiledShader> ShaderCompiler::compile(std::string_view source, st
     for (auto& diagnostic : impl_->diagnostics)
         if (!diagnostic.error)
             out.warnings.push_back(diagnostic);
+    out.files = std::move(impl_->files.read);
     return out;
 }
 }

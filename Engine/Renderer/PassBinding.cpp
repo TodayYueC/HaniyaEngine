@@ -153,13 +153,24 @@ Result<PackedPass> packPassBindings(
     GraphTexture depthImage, bool isEffect) {
     PackedPass out;
     const std::string ppath = "pipeline.pass." + pass.name;
+    if (entry && !isEffect) {
+        HANIYA_TRY(inputs, packInputs(impl, graph, frame, options, pass, ppath, *entry, namedTargets, curSceneColor, depthImage));
+        out = std::move(inputs);
+    }
     if (pass.kind == PassKind::Graphics && pass.draw.indirectBuffer) {
         HANIYA_TRY(bObj, resolveResourceBuf(impl, frame, options, pass.draw.indirectBuffer, ppath + ".indirectBuffer"));
         out.indirectBuf = bObj->buffer;
         out.bufAccesses.push_back({graph.importBuffer(bObj->buffer, ppath + ".indirect"), GraphAccess::BufferRead});
     }
-    if (isEffect || !entry) return out;
+    return out;
+}
 
+Result<PackedPass> packInputs(
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, const Options& options,
+    const render::ShaderInputs& pass, const std::string& ppath, const Materials::Impl::Entry& declared,
+    const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor, GraphTexture depthImage) {
+    PackedPass out;
+    const auto* entry = &declared;
     // Validates every binding and registers its graph access; uploadRuntimeBindings writes the values
     // inside the pass, once transient targets have textures.
     for (const auto& u : entry->uniforms) {
@@ -188,6 +199,8 @@ Result<PackedPass> packPassBindings(
             return Error{ErrorCode::InvalidValue, ppath + ".textures." + tName, "specify either target or texture handle, not both"};
         if (!ref.target.empty())
             if (auto e = suitsTarget(tKind, ref.target, ppath + ".textures." + tName)) return *e;
+        if (!curSceneColor && (ref.target == "sceneColor" || ref.target == "sceneDepth"))
+            return Error{ErrorCode::InvalidValue, ppath + ".textures." + tName, "the scene is still being drawn; read " + ref.target + " in a later pass"};
         if (ref.target == "sceneColor") {
             out.texAccesses.push_back({curSceneColor, GraphAccess::Sampled});
         } else if (ref.target == "sceneDepth") {
@@ -273,15 +286,11 @@ Result<PackedPass> packPassBindings(
     return out;
 }
 
-Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
-    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, gpu::CommandList& list,
-    const Options& options, const RenderPassDesc& pass, const Materials::Impl::Entry& entry,
-    const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor,
-    GraphTexture depthImage, bool isRaw) {
-    if (entry.extraBytes == 0 && !isRaw)
-        return std::pair{noTexture, noTexture};
+Result<std::vector<std::byte>> inputBytes(
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, const Options& options,
+    const render::ShaderInputs& pass, const std::string& ppath, const Materials::Impl::Entry& entry,
+    const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor, GraphTexture depthImage) {
     std::vector<std::byte> extra(std::max<std::uint32_t>(entry.extraBytes, 4), std::byte{0});
-    const std::string ppath = "pipeline.pass." + pass.name;
     for (const auto& u : entry.uniforms)
         writeUniform(extra.data() + u.offset, pass.uniforms.at(u.name));
     for (std::size_t i = 0; i < entry.textures.size(); ++i) {
@@ -329,6 +338,17 @@ Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
         HANIYA_TRY(sSlot, impl.device->storageBindless(th, ref.mip, ref.layer));
         std::memcpy(extra.data() + entry.storageOffset + i * 4, &sSlot, 4);
     }
+    return extra;
+}
+
+Result<std::pair<std::uint32_t, std::uint32_t>> uploadRuntimeBindings(
+    Renderer::Impl& impl, PassGraph& graph, const render::Frame& frame, gpu::CommandList& list,
+    const Options& options, const RenderPassDesc& pass, const Materials::Impl::Entry& entry,
+    const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor,
+    GraphTexture depthImage, bool isRaw) {
+    if (entry.extraBytes == 0 && !isRaw)
+        return std::pair{noTexture, noTexture};
+    HANIYA_TRY(extra, inputBytes(impl, graph, frame, options, pass, "pipeline.pass." + pass.name, entry, namedTargets, curSceneColor, depthImage));
     HANIYA_TRY(extraBuf, impl.device->createBuffer({extra.size(), gpu::Storage, gpu::Memory::Device, "pass bindings"}, extra));
     list.use(extraBuf);
     list.release(extraBuf);

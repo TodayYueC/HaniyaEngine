@@ -86,7 +86,7 @@ std::string bindingCode(const ShaderSource& src, const LayoutPlan& plan, const B
         word("samplerSlot_", name, offset + 4u);
         out << "#define texture_" << name << " " << k.array << "[NonUniformResourceIndex(texSlot_" << name << "())]\n"
             << "#define sampler_" << name << " samplers[NonUniformResourceIndex(samplerSlot_" << name << "())]\n";
-        if (k.where) sampling(out, name, k, root.material, "");
+        if (k.where) sampling(out, name, k, root.derivatives, "");
         if (k.where && root.material) sampling(out, name, k, true, "uint mat, ");
         const std::string_view texel = k.texel ? k.texel : "", size = k.size, value = k.where ? "float4" : std::string_view(k.type).find("<u") != std::string_view::npos ? "uint4" : "int4";
         if (k.texel) out << value << " load_" << name << "(" << texel << " texel, int mip = 0) { return texture_" << name << ".Load(int" << (texel == "int2" ? 3 : 4) << "(texel, mip)); }\n";
@@ -103,6 +103,31 @@ std::string bindingCode(const ShaderSource& src, const LayoutPlan& plan, const B
         word("storageSlot_", name, plan.storageOffset + std::uint32_t(i) * 4u);
         out << "#define storage_" << name << " " << storageArray(kind) << "[NonUniformResourceIndex(storageSlot_" << name << "())]\n";
     }
+    return out.str();
+}
+
+std::string targetsCode(const ShaderSource& source) {
+    std::ostringstream fields, writes;
+    for (std::size_t i = 0; i < source.outputs.size(); ++i) {
+        using U = render::UniformType;
+        const auto& [name, type] = source.outputs[i];
+        const int size = type == U::Float || type == U::Int || type == U::Uint ? 1 : type == U::Vec2 || type == U::IVec2 || type == U::UVec2 ? 2 : type == U::Vec3 ? 3 : 4;
+        const std::string wide = type <= U::Vec4 ? "float4" : type <= U::IVec4 ? "int4" : "uint4";
+        fields << "    " << wide << " t" << i << " : SV_Target" << i << ";\n";
+        writes << "    t.t" << i << " = " << wide << "(o." << name << (size == 1 ? ", 0, 0, 1" : size == 2 ? ", 0, 1" : size == 3 ? ", 1" : "") << ");\n";
+    }
+    return "struct _HaniyaTargets {\n" + fields.str() + "};\n_HaniyaTargets _haniyaWiden(Outputs o) {\n    _HaniyaTargets t;\n" + writes.str() + "    return t;\n}\n";
+}
+
+std::string sceneShaderCode(const ShaderSource& source, const char* space, const char* slot, bool derivatives) {
+    const auto plan = planLayout(source);
+    std::ostringstream out;
+    out << "\n#line 1 \"" << source.name << "-inputs\"\nnamespace " << space << " {\n" << uniformCode(plan)
+        << "static uint _haniyaInputs = 0xffffffffu;\nvoid _haniyaBind() {\n";
+    if (plan.extraBytes) out << "    uint eb = " << slot << ", eo = 0u;\n    _haniyaInputs = eb;\n" << uniformLoads(plan, "u");
+    out << "}\n" << bindingCode(source, plan, {"_haniyaInputs", "0u", false, derivatives}) << outputCode(source);
+    if (!source.outputs.empty()) out << targetsCode(source);
+    out << "#line 1 \"" << source.name << ".slang\"\n" << source.code << "\n#line 1 \"" << source.name << "-end\"\n}\n" << undefineBindings(source);
     return out.str();
 }
 

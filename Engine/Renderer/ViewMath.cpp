@@ -84,6 +84,27 @@ Rect pixels(const render::Lens& lens, std::uint32_t w, std::uint32_t h) {
 }
 
 // Rows of projection * view for Vulkan clip space (depth 0..1, +y up before the flipped viewport).
+void invert(const float in[4][4], double out[4][4]) {
+    double a[4][8]{};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) a[r][c] = in[r][c];
+        a[r][4 + r] = 1;
+    }
+    for (int c = 0; c < 4; ++c) {
+        int pivot = c;
+        for (int r = c + 1; r < 4; ++r)
+            if (std::abs(a[r][c]) > std::abs(a[pivot][c])) pivot = r;
+        std::swap(a[c], a[pivot]);
+        const double d = a[c][c];
+        for (double& v : a[c]) v /= d;
+        for (int r = 0; r < 4; ++r)
+            if (r != c)
+                for (int k = 7; k >= c; --k) a[r][k] -= a[r][c] * a[c][k];
+    }
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) out[r][c] = a[r][4 + c];
+}
+
 void viewRows(const render::ViewItem& view, float aspect, float out[4][4]) {
     const auto& lens = view.lens;
     const float n = lens.nearPlane, f = lens.farPlane;

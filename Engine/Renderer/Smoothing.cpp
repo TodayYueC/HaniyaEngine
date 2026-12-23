@@ -89,8 +89,8 @@ Status drawFull(gpu::CommandList& list, gpu::PipelineHandle pipeline, const Smoo
     return {};
 }
 
-void PipelineGraphBuilder::addRestore(GraphTexture msColour, GraphTexture msDepth) {
-    bool colour = false, depth = false;
+void PipelineGraphBuilder::addRestore(GraphTexture msColour, GraphTexture msDepth, bool everything) {
+    bool colour = everything, depth = everything;
     for (const auto& p : opt.pipeline.passes) {
         if (p.slot != PassSlot::AfterOpaque) continue;
         colour |= targetsSceneColor(p);

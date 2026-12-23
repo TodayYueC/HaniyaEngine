@@ -12,12 +12,14 @@
 
 namespace haniya::renderer::detail {
 
-// What the cubemaps are rebuilt for. Fields the chosen sky does not read stay zero. A custom sky that
-// reads env.time is not followed: raise ibl.version whenever its reflections should catch up.
+// What the cubemaps are rebuilt for. Fields the chosen sky does not read stay zero. A custom sky that reads
+// env.time, or a texture or buffer that a shader fills, is not followed: raise ibl.version whenever its
+// reflections should catch up.
 struct IblKey {
     bool customSky = false;
     std::string skyShaderName;
     std::uint64_t skyShaderGen = 0;
+    std::vector<std::uint64_t> skyInputs;
     SkyMode mode = SkyMode::RayleighMie;
     std::uint32_t zenith[3]{};
     std::uint32_t horizon[3]{};
@@ -34,6 +36,8 @@ struct IblKey {
     std::uint32_t version = 0;
     bool operator==(const IblKey&) const = default;
 };
+
+struct PackedPass;
 
 struct IblState {
     gpu::Device* device = nullptr;
@@ -58,7 +62,7 @@ struct IblState {
     Result<std::vector<GraphTexture>> prepare(
         PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials,
         const Atmosphere& atm, const render::Frame& frame, const SkyParamsGpu& skyParams, gpu::BufferHandle skyParamsBuf,
-        const std::string& activeSky, const render::Vec3& ambient, std::uint32_t frameBufSlot,
+        const std::string& activeSky, const std::vector<std::uint64_t>& skySeen, const PackedPass& skyReads, const render::Vec3& ambient, std::uint32_t frameBufSlot,
         EnvGpu& envOut, Stats& stats);
 };
 

@@ -67,7 +67,8 @@ struct EnvGpu {
     float fogColor[4]{0, 0, 0, 0};    // rgb, sunScatter
     float fogSunDir[4]{0, 1, 0, 0.1f};    // xyz toward sun, w = nearPlane
     float fogSunColor[4]{1, 1, 1, 1000};  // rgb, w = farPlane
-    float cameraExtra[4]{0, 0, 0, 0};     // x = isOrtho
+    float orthographic = 0;
+    std::uint32_t fogInputs = 0, skyInputs = 0, pad = 0;  // Buffers with what the shaders of the scene declare.
 };
 struct Header {
     float ambient[4];  // xyz = ambient, w = time
@@ -87,7 +88,13 @@ struct PassConstants {
     std::uint32_t extraBuffer, extraOffset, sceneColor, sceneDepth;
     std::uint32_t sampler, width, height, frame;
     float texelX, texelY, time, pad0;
-    std::uint32_t encode, pad1, pad2, pad3;
+    std::uint32_t encode, view, pad2, pad3;
+};
+// For passes that include haniya/scene.slang; the names of Constants, and the way back from clip space.
+struct PassViewGpu {
+    float rows[4][4], back[4][4];
+    float eye[4], rect[4];
+    std::uint32_t frame, hasShadowMap, shadowMap, views, viewRecord, clusters, pad[2];
 };
 constexpr std::uint32_t clusterX = 16, clusterY = 9, clusterZ = 24, clusterLights = 32;
 constexpr std::uint32_t clustersPerView = clusterX * clusterY * clusterZ;
@@ -128,9 +135,9 @@ struct CullConstants {
 };
 constexpr std::uint32_t cullGroup = 256;
 static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128 && sizeof(MaterialExtensionGpu) == 4 * sizeof(MaterialGpu));
-static_assert(offsetof(Header, env) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112);
+static_assert(offsetof(Header, env) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112 && offsetof(Header, env.fogInputs) == 148);
 static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 160 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
-static_assert(sizeof(SkyConstants) == 96 && sizeof(SkyParamsGpu) == 80 && sizeof(PassConstants) == 64);
+static_assert(sizeof(SkyConstants) == 96 && sizeof(SkyParamsGpu) == 80 && sizeof(PassConstants) == 64 && sizeof(PassViewGpu) == 192);
 
 void writeUniform(std::byte* dst, const render::UniformValue& v) noexcept;
 gpu::Cull mapCull(render::CullMode c) noexcept;
@@ -153,6 +160,14 @@ template<class T> std::span<const std::byte> bytesOf(const std::vector<T>& v) {
     return std::as_bytes(std::span(v));
 }
 
+// What a pass with an output hook keeps of the materials it draws. Empty where the scene is drawn as it looks.
+struct SceneOutput {
+    std::string shader;
+    std::vector<gpu::Format> formats;
+    std::vector<gpu::ColorState> states;
+    auto operator<=>(const SceneOutput&) const = default;
+};
+
 struct PipelineKey {
     std::string name;
     std::uint64_t generation{};
@@ -167,7 +182,7 @@ struct PipelineKey {
     bool unlit{};
     render::Topology topology{};
     std::string fogName;
-    std::uint64_t fogGeneration{};
+    SceneOutput output;
     std::uint32_t samples = 1;
     std::optional<gpu::Format> depth;
     gpu::CompareOp depthCompare{};
@@ -261,7 +276,8 @@ struct Renderer::Impl {
     bool batchable(const render::Frame& frame, const render::DrawItem& a, const render::DrawItem& b, bool ids) const;
     Result<gpu::PipelineHandle> pipeline(const std::string& name, detail::Kind kind, const render::MaterialData& mat,
                                          gpu::Format format, bool unlit, render::Topology topology,
-                                         const std::string& activeFog, std::uint32_t samples, std::optional<gpu::Format> depthFormat);
+                                         const std::string& activeFog, std::uint32_t samples, std::optional<gpu::Format> depthFormat,
+                                         const detail::SceneOutput* output = nullptr);
     Result<gpu::PipelineHandle> skyPipeline(const std::string& name, gpu::Format format, gpu::Format depth, std::uint32_t samples);
     Result<gpu::PipelineHandle> effectPipeline(const std::string& name, gpu::Format format);
     Result<gpu::PipelineHandle> clusterPipeline();

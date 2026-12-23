@@ -82,7 +82,7 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
     const GpuDevice::Impl::Object* boundMesh = nullptr;
     // Keep the descriptor index in range even if the driver prefetches it before
     // the shader's branch. Slot zero can also be a real atlas, so use a separate flag.
-    constants.hasShadowMap = !motion && shadowMap != noTexture;
+    constants.hasShadowMap = (!motion && shadowMap != noTexture ? 1u : 0u) | pass.inputs << 1;
     constants.shadowMap = shadowMap != noTexture ? shadowMap : 0;
     const auto lit = std::pair{constants.frame, constants.clusters};
     for (const auto& w : works) {
@@ -91,7 +91,7 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
         } else {
             if (w.offscreen) continue;
             if ((which == Which::Shadow) != w.shadow) continue;
-            if ((which == Which::ThreeD || which == Which::OpaqueOnly || which == Which::TransparentOnly || motion) && w.canvas) continue;
+            if ((which == Which::ThreeD || motion) && w.canvas) continue;
             if (which == Which::Canvas && !w.canvas) continue;
         }
         constants.encode = (pass.encode ? 1u : 0u) | (w.canvas ? 2u : 0u);
@@ -101,8 +101,8 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
                       static_cast<float>(w.rect.height));
         Rect currentScissor = w.rect;
         l.setScissor(currentScissor.x, currentScissor.y, currentScissor.width, currentScissor.height);
-        if (!w.canvas && !w.shadow && which != Which::TransparentOnly && !motion) {
-            if (!w.offscreen) l.clearRect(clear, 1.0f, w.rect.x, w.rect.y, w.rect.width, w.rect.height);
+        if (!w.canvas && !w.shadow && pass.background && !motion) {
+            if (!w.offscreen) l.clearRect(clear, pass.keepDepth ? std::nullopt : std::optional(1.0f), w.rect.x, w.rect.y, w.rect.width, w.rect.height);
             if (!ids && w.view && (!w.offscreen || options.pipeline.passes[w.offscreenIndex].renderSky)) {
                 if (auto e = drawSky(l, w, pass)) return e;
                 current = {};
@@ -116,8 +116,9 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
         constants.visible = w.visible;
         constants.viewRecord = w.viewIndex;
         for (std::size_t b = 0; b < w.batches.size(); ++b) {
-            if (which == Which::OpaqueOnly && w.kinds[b] != Kind::Opaque) continue;
-            if (which == Which::TransparentOnly && w.kinds[b] != Kind::Blended) continue;
+            using Queue = render::SceneQueue;
+            if (w.kinds[b] == Kind::Opaque && (pass.queue == Queue::Transparent || pass.queue == Queue::None)) continue;
+            if (w.kinds[b] == Kind::Blended && (pass.queue == Queue::Opaque || pass.queue == Queue::None)) continue;
             if (motion && !movesOnItsOwn(w, b)) continue;
             const auto& item = frame.items[w.itemOf[b]];
             const Rect wantScissor = w.canvas && item.hasScissor ? scissorOf(item, w.rect) : w.rect;
@@ -129,8 +130,16 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
             const auto& material = frame.materials[item.materialIndex].second;
             const auto* mesh = meshes[item.meshIndex];
             const auto kind = motion ? Kind::Motion : w.kinds[b];
-            HANIYA_TRY(handle, impl.pipeline(impl.shaderOf(frame, item, kind), kind, material, pass.format, unlit && !w.shadow,
-                                             mesh->topology, activeFog, pass.samples, pass.depth));
+            const auto* shader = &impl.shaderOf(frame, item, kind);
+            if (pass.output && !shader->empty() && materials->entries.at(*shader).mode != ShaderMode::Hooks) {
+                // Such a shader writes its colour itself and knows no surface to ask for.
+                static const std::string standard;
+                const auto left = "shader." + *shader + " in pass." + options.pipeline.passes[offscreenIdx].name;
+                if (std::ranges::find(stats.fallbacks, left) == stats.fallbacks.end()) stats.fallbacks.push_back(left);
+                shader = &standard;
+            }
+            HANIYA_TRY(handle, impl.pipeline(*shader, kind, material, pass.format, unlit && !w.shadow,
+                                             mesh->topology, activeFog, pass.samples, pass.depth, pass.output));
             if (handle.index != current.index || handle.generation != current.generation) {
                 l.setPipeline(handle);
                 current = handle;

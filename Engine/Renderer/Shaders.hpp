@@ -12,7 +12,7 @@ struct LightData {
     float4 spot;    // xyz direction; w = cos(outer)
     float4 extra;   // x = cos(inner)
 };
-static const uint envOffset = 48;
+static const uint fogInputsAt = 148, skyInputsAt = 152;
 static const uint lightsOffset = 160;  // the cascades follow the lights
 struct ViewData {
     float4 row0, row1, row2;  // world to view
@@ -48,7 +48,7 @@ struct Constants {
     uint vertices;       // mesh buffer
     uint vertexBase;     // byte offset of the vertices in the mesh buffer
     uint materials;      // material buffer
-    uint hasShadowMap;   // 1 when this pass reads the cascade atlas
+    uint hasShadowMap;   // bit 0: this pass reads the cascade atlas; above it the buffer with the inputs of its output hook
     uint encode;         // 1: gamma-encode for an 8-bit UNORM target, 2: canvas, 4: alpha is coverage; from bit 8: point size in 1/16 pixel
     uint shadowMap;      // bindless slot of the cascade atlas when hasShadowMap is set
     uint views;          // view records, or 0xffffffff when lights are not clustered
@@ -93,13 +93,11 @@ struct _HaniyaTextureSlot {
 };
 static const uint _texBase = 0, _texNormal = 1, _texMetallicRoughness = 2, _texOcclusion = 3, _texEmissive = 4,
                   _texSpecular = 5, _texSpecularColor = 6, _texClearcoat = 7, _texClearcoatRoughness = 8, _texClearcoatNormal = 9;
-struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // texel size in world units, radius, normal bias in texels, depth bias
-struct FrameHeader {
-    float4 ambient;
-    uint lightCount, shadowLight, cascades, shadowSize;
-    uint directionalCount, pad0, pad1, pad2;  // directional lights come first
-    // A 112-byte EnvGpu follows at envOffset, the lights at lightsOffset, then `cascades` CascadeData.
-};
+)";
+
+// The scene's surroundings. Reads the frame buffer that pc names.
+constexpr const char* environment = R"(
+static const uint envOffset = 48;
 struct EnvGpu {
     uint4 iblSlots;     // irradiance, prefilter, brdfLut, sampler
     float4 iblFog0;     // iblIntensity, prefilterMaxMip, fogEnabled, fogDensity
@@ -107,7 +105,8 @@ struct EnvGpu {
     float4 fogColor;    // rgb, sunScatter
     float4 fogSunDir;   // xyz toward sun, w = nearPlane
     float4 fogSunColor; // rgb, w = farPlane
-    float4 cameraExtra; // x = isOrtho
+    float orthographic;
+    uint fogInputs, skyInputs, pad;
 };
 
 EnvGpu _haniyaLoadEnv() {
@@ -118,11 +117,21 @@ float linearizeDepth(float d) {
     EnvGpu e = _haniyaLoadEnv();
     float n = e.fogSunDir.w;
     float f = e.fogSunColor.w;
-    if (e.cameraExtra.x > 0.5)
+    if (e.orthographic > 0.5)
         return n + d * (f - n);
     return (n * f) / max(f - d * (f - n), 1e-6);
 }
+)";
 
+// What the engine knows about a frame and what a shader knows about a surface.
+constexpr const char* sceneTypes = R"(
+struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // texel size in world units, radius, normal bias in texels, depth bias
+struct FrameHeader {
+    float4 ambient;
+    uint lightCount, shadowLight, cascades, shadowSize;
+    uint directionalCount, pad0, pad1, pad2;  // directional lights come first
+    // A 112-byte EnvGpu follows at envOffset, the lights at lightsOffset, then `cascades` CascadeData.
+};
 float3 _haniyaApplyBuiltinFog(float3 color, float dist, float3 worldPos) {
     EnvGpu e = _haniyaLoadEnv();
     if (e.iblFog0.z < 0.5)

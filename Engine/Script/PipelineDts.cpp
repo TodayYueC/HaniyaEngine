@@ -9,10 +9,16 @@ void emitPipelineDts(std::ostream& out) {
     out << "  export type ToneMapName = " << render::nameUnion<render::ToneMap>() << ";\n";
     out << "  export type SkyModeName = " << render::nameUnion<render::SkyMode>() << ";\n";
     out << "  export interface BloomDesc { enabled?: boolean; threshold?: number; softKnee?: number; intensity?: number; iterations?: number; }\n";
-    out << "  /** shader: one compiled with the \"fog\" hook, instead of the built-in formula. */\n"
-           "  export interface FogDesc { enabled?: boolean; shader?: string; density?: number; start?: number; end?: number; height?: number; heightFalloff?: number; color?: [number, number, number]; sunScatter?: number; sunColor?: [number, number, number]; }\n";
-    out << "  /** shader: one compiled with the \"sky\" hook, instead of mode; it also lights the scene through ibl. */\n"
-           "  export interface SkyDesc { mode?: SkyModeName; shader?: string; zenith?: [number, number, number]; horizon?: [number, number, number]; ground?: [number, number, number]; sunDirection?: [number, number, number] | null; sunColor?: [number, number, number] | null; sunIntensity?: number; exposure?: number; }\n";
+    out << "  export type PassTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; filter?: FilterMode; wrap?: WrapInput; };\n";
+    out << "  export type PassStorageTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; mip?: number; layer?: number; access?: StorageAccessName; };\n";
+    out << "  export type PassBufferInput = BufferHandle | { buffer: BufferHandle; access?: BufferAccessName; };\n";
+    out << "  /** What a shader declares, by name. */\n"
+           "  export interface ShaderInputs { uniforms?: Record<string, UniformValueInput>; textures?: Record<string, PassTextureInput>; buffers?: Record<string, PassBufferInput>; }\n";
+    out << "  /** shader: one compiled with the \"fog\" hook, instead of the built-in formula. Give what it declares beside it; its textures may be targets that earlier passes drew. */\n"
+           "  export interface FogDesc extends ShaderInputs { enabled?: boolean; shader?: string; density?: number; start?: number; end?: number; height?: number; heightFalloff?: number; color?: [number, number, number]; sunScatter?: number; sunColor?: [number, number, number]; }\n";
+    out << "  /** shader: one compiled with the \"sky\" hook, instead of mode; it also lights the scene through ibl, which follows its uniforms and textures.\n"
+           "      Not what a shader draws into a texture: raise ibl.version for that. Its textures are handles, not targets. */\n"
+           "  export interface SkyDesc extends ShaderInputs { mode?: SkyModeName; shader?: string; zenith?: [number, number, number]; horizon?: [number, number, number]; ground?: [number, number, number]; sunDirection?: [number, number, number] | null; sunColor?: [number, number, number] | null; sunIntensity?: number; exposure?: number; }\n";
     out << "  export interface IblDesc { enabled?: boolean; intensity?: number; envSize?: number; irradianceSize?: number; prefilterSize?: number; version?: number; }\n";
     out << "  export interface LutDesc { texture?: TextureHandle | null; intensity?: number; }\n";
     out << "  export interface AtmosphereDesc { hdr?: boolean; toneMap?: ToneMapName; exposure?: number; bloom?: BloomDesc; fog?: FogDesc; sky?: SkyDesc; ibl?: IblDesc; lut?: LutDesc; }\n";
@@ -21,13 +27,11 @@ void emitPipelineDts(std::ostream& out) {
     out << "  export type BufferAccessName = " << render::nameUnion<render::BufferAccess>() << ";\n";
     out << "  export type StorageAccessName = " << render::nameUnion<render::StorageAccess>() << ";\n";
     out << "  export interface RenderTargetDesc { name: string; width?: number; height?: number; scale?: number; format?: PixelFormat; usage?: readonly TextureUsageFlag[]; }\n";
-    out << "  export type PassTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; filter?: FilterMode; wrap?: WrapInput; };\n";
-    out << "  export type PassStorageTextureInput = string | TextureHandle | { target?: string; texture?: TextureHandle; mip?: number; layer?: number; access?: StorageAccessName; };\n";
-    out << "  export type PassBufferInput = BufferHandle | { buffer: BufferHandle; access?: BufferAccessName; };\n";
     out << "  export type PassOutputInput = string | TextureHandle | { target?: string; texture?: TextureHandle; mip?: number; layer?: number; /** Whole numbers for a target of integers. Without it the pass draws over what is there. */ clearColor?: [number, number, number, number]; blend?: BlendInput; channels?: string; };\n";
     out << "  export interface PassDrawDesc { vertices?: number; instances?: number; firstVertex?: number; firstInstance?: number; indirectBuffer?: BufferHandle; indirectOffset?: number; indirectCount?: number; indirectStride?: number; }\n";
     out << "  export interface PassCameraDesc { transform?: TransformData; lens?: LensData; }\n";
-    out << "  export interface RenderPassDesc {\n";
+    out << "  export type SceneQueueName = " << render::nameUnion<render::SceneQueue>() << ";\n";
+    out << "  export interface RenderPassDesc extends ShaderInputs {\n";
     out << "    name: string; kind?: PassKindName; slot?: PassSlotName; shader?: string;\n";
     out << "    after?: readonly string[]; before?: readonly string[];\n";
     out << "    dispatch?: readonly [number, number, number];\n";
@@ -38,13 +42,13 @@ void emitPipelineDts(std::ostream& out) {
     out << "    /** A \"d32f\" target or \"sceneDepth\" to test and write depth in. clearDepth: by default only with renderScene. */\n";
     out << "    depthTarget?: string; clearDepth?: boolean;\n";
     out << "    clearColor?: [number, number, number, number] | null;\n";
+    out << "    /** Draws the scene as it looks; with a shader that has the \"output\" hook, what that keeps of every surface, such as normals for later passes.\n"
+           "        queue: which part of it, by default all, or with a shader the opaque part. */\n";
+    out << "    queue?: SceneQueueName;\n";
     out << "    renderScene?: boolean; viewIndex?: number | null; camera?: PassCameraDesc; renderSky?: boolean;\n";
     out << "    draw?: PassDrawDesc; cull?: CullMode; blend?: BlendInput; channels?: string; depthCompare?: CompareName; stencil?: StencilDesc;\n";
     out << "    depthTest?: boolean; depthWrite?: boolean; attachSceneDepth?: boolean;\n";
-    out << "    uniforms?: Record<string, UniformValueInput>;\n";
-    out << "    textures?: Record<string, PassTextureInput>;\n";
     out << "    storageTextures?: Record<string, PassStorageTextureInput>;\n";
-    out << "    buffers?: Record<string, PassBufferInput>;\n";
     out << "  }\n";
     out << "  export interface RenderTextureDesc {\n";
     out << "    width: number; height: number;\n";
@@ -58,7 +62,9 @@ void emitPipelineDts(std::ostream& out) {
     out << "    /** Draws over this texture instead of creating one. It may be one of the inputs. */\n";
     out << "    into?: TextureHandle;\n";
     out << "  }\n";
-    out << "  export interface RenderPipelineDesc { targets?: readonly RenderTargetDesc[]; passes?: readonly RenderPassDesc[]; }\n";
+    out << "  export interface RenderPipelineDesc { targets?: readonly RenderTargetDesc[]; passes?: readonly RenderPassDesc[];\n"
+           "    /** What the engine itself draws of the scene, all by default. \"transparent\" leaves the opaque part to your passes: they fill \"sceneDepth\" before, and light it in the afterOpaque slot. */\n"
+           "    scene?: SceneQueueName; }\n";
 }
 
 }  // namespace haniya::script

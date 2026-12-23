@@ -141,31 +141,25 @@ float3 _haniyaHookLighting(Surface s, EnvContext env) {
     lctx.tick = env.tick;
     lctx.viewport = env.viewport;
     lctx.ambient = env.ambient;
-    uint localFirst = header.directionalCount, localCount = header.lightCount - header.directionalCount;
-    uint listAt = 0xffffffffu;
-    if (pc.views != 0xffffffffu) {
-        ViewData view = buffers[pc.views].Load<ViewData>(pc.view * 112);
-        float2 rel = (s.pixel - view.viewport.xy) / view.viewport.zw;
-        uint tx = min(uint(max(rel.x, 0.0) * float(clusterX)), clusterX - 1);
-        uint ty = min(uint(max(rel.y, 0.0) * float(clusterY)), clusterY - 1);
-        uint tz = sliceOf(view, -dot(view.row2, float4(s.position, 1.0)));
-        uint at = 4 + (view.base + (tz * clusterY + ty) * clusterX + tx) * clusterLights * 4;
-        uint count = buffers[pc.clusters].Load(at);
-        if (count < clusterLights) { listAt = at; localCount = count; }
-    }
-    for (uint k = 0; k < header.directionalCount + localCount; ++k) {
-        uint idx = k < header.directionalCount ? k
-                 : listAt == 0xffffffffu ? localFirst + (k - header.directionalCount)
-                 : buffers[pc.clusters].Load(listAt + 4 + (k - header.directionalCount) * 4);
-        LightData ld = buffers[pc.frame].Load<LightData>(lightsOffset + idx * 64);
-        LightSample ls;
-        ls.radiance = lightRadiance(ld, s.position, ls.direction);
-        ls.shadow = (idx == header.shadowLight) ? shadowFactor(header, s.position, b.n) : 1.0;
-        ls.kind = uint(ld.vector.w + 0.5);
+    _HaniyaLights lights = _haniyaLightsOf(s, header);
+    for (uint k = 0; k < lights.count; ++k) {
+        LightSample ls = _haniyaLight(header, _haniyaLightIndex(lights, k), s, b.n);
         sum += light(s, ls, lctx);
     }
     return sum;
 #endif
+}
+
+SurfaceContext _haniyaSurfaceContext(Surface s, uint material, bool front, EnvContext env) {
+    SurfaceContext sctx;
+    sctx.time = env.time;
+    sctx.tick = env.tick;
+    sctx.material = material;
+    sctx.eye = pc.eye.xyz;
+    sctx.viewport = env.viewport;
+    sctx.frontFace = front;
+    sctx.viewDir = normalize(pc.eye.xyz - s.position);
+    return sctx;
 }
 
 // The surface after its hook, before the alpha mask.
@@ -173,43 +167,62 @@ Surface _haniyaHooked(MaterialData m, VertexOut i, bool front, EnvContext env) {
     _haniyaBindMaterial(i.material);
     Surface s = _haniyaSurface(m, i, front);
 #ifdef _HANIYA_HAS_SURFACE
-    SurfaceContext sctx;
-    sctx.time = env.time;
-    sctx.tick = env.tick;
-    sctx.material = i.material;
-    sctx.eye = pc.eye.xyz;
-    sctx.viewport = env.viewport;
-    sctx.frontFace = front;
-    sctx.viewDir = normalize(pc.eye.xyz - s.position);
-    surface(s, sctx);
+    surface(s, _haniyaSurfaceContext(s, i.material, front, env));
 #endif
     return s;
 }
 
 float _haniyaAlpha(MaterialData m, VertexOut i, bool front) { return _haniyaHooked(m, i, front, makeEnvContext()).albedo.a; }
 
-[shader("fragment")]
-float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
-    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
-    EnvContext env = makeEnvContext();
-    Surface s = _haniyaHooked(m, i, front, env);
-    _haniyaMask(m, s.albedo.a);
+// The linear colour the scene shows.
+float3 _haniyaShaded(Surface s, EnvContext env) {
     float3 rgb;
     if (s.unlit) {
         rgb = s.albedo.rgb + s.emissive;
     } else {
         rgb = _haniyaHookLighting(s, env) + _haniyaEmitted(s);
     }
-#ifdef _HANIYA_HAS_FOG
+#if defined(_HANIYA_SCENE_FOG)
+    _haniyaFog::_haniyaBind();
+    rgb = _haniyaFog::fog(rgb, length(pc.eye.xyz - s.position), s.position, env);
+#elif defined(_HANIYA_HAS_FOG)
     rgb = fog(rgb, length(pc.eye.xyz - s.position), s.position, env);
 #else
     if ((pc.encode & 2u) == 0u)
         rgb = _haniyaApplyBuiltinFog(rgb, length(pc.eye.xyz - s.position), s.position);
 #endif
-    rgb = max(rgb, float3(0.0, 0.0, 0.0));
+    return max(rgb, float3(0.0, 0.0, 0.0));
+}
+
+#ifndef _HANIYA_OUTPUT
+[shader("fragment")]
+float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
+    EnvContext env = makeEnvContext();
+    Surface s = _haniyaHooked(m, i, front, env);
+    _haniyaMask(m, s.albedo.a);
+    float3 rgb = _haniyaShaded(s, env);
     if ((pc.encode & 1u) != 0u)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, s.albedo.a);
+}
+#endif
+)";
+
+// The end of a material that is compiled with an output hook; _HANIYA_OUTPUT is the type it returns.
+constexpr const char* outputHelpers = R"(
+// The linear colour this surface has in the picture of the scene: lit by the material's own hooks, with fog.
+float3 shadedColor(Surface s) { return _haniyaShaded(s, makeEnvContext()); }
+)";
+constexpr const char* outputEntry = R"(
+[shader("fragment")]
+_HANIYA_OUTPUT outputMain(VertexOut i, bool front : SV_IsFrontFace) _HANIYA_OUTPUT_SEMANTIC {
+    MaterialData m = buffers[pc.materials].Load<MaterialData>(i.material * 128);
+    EnvContext env = makeEnvContext();
+    Surface s = _haniyaHooked(m, i, front, env);
+    _haniyaMask(m, s.albedo.a);
+    _haniyaOutput::_haniyaBind();
+    return _HANIYA_WIDEN(_haniyaOutput::output(s, _haniyaSurfaceContext(s, i.material, front, env)));
 }
 )";
 

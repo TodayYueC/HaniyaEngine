@@ -1,0 +1,1 @@
+{ "mode": "pass", "uniforms": { "sigil": "vec4", "glow": "vec3" }, "textures": ["color", "normal", "emitted", "occlusion"] }

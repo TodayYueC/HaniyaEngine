@@ -1,5 +1,8 @@
 // Graph nodes of user-declared compute, scene-view and graphics passes.
 #include "PipelineGraph.hpp"
+#include "ViewMath.hpp"
+
+#include <haniya/render/Components.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -163,13 +166,73 @@ std::optional<std::array<float, 4>> PipelineGraphBuilder::clearOf(const Output& 
     return bits;
 }
 
+void PipelineGraphBuilder::readLights(PassNode& node) const {
+    if (shadowImage) node.textures.push_back({shadowImage, GraphAccess::Sampled});
+    for (auto t : ctx.iblReads) node.textures.push_back({t, GraphAccess::Sampled});
+}
+
+// The camera a pass sees the scene with: its own, one of the frame's, or the main one.
+Result<PassViewGpu> PipelineGraphBuilder::viewOf(const RenderPassDesc& p, std::uint32_t w, std::uint32_t h, GraphTexture shadows) const {
+    PassViewGpu out{};
+    out.frame = ctx.scene.frame;
+    HANIYA_TRY(shadow, shadowSlot(shadows));
+    out.hasShadowMap = shadow != noTexture;
+    out.shadowMap = shadow != noTexture ? shadow : 0;
+    out.views = noTexture;
+    out.rect[2] = out.rect[3] = 1;
+    render::Vec3 eye{};
+    const auto* seen = ctx.mainView;
+    if (p.viewIndex) {
+        if (*p.viewIndex >= ctx.frame.views.size()) return Error{ErrorCode::OutOfRange, "pipeline.pass." + p.name + ".viewIndex", "viewIndex exceeds frame views"};
+        const auto it = std::ranges::find_if(ctx.works, [&](const auto& work) { return work.view == &ctx.frame.views[*p.viewIndex] && !work.canvas && !work.shadow; });
+        if (it == ctx.works.end()) return Error{ErrorCode::InvalidValue, "pipeline.pass." + p.name + ".viewIndex", "this view draws nothing of the scene"};
+        seen = &*it;
+    }
+    if (p.camera) {
+        if (auto e = render::validate(p.camera->lens)) return *e;
+        viewRows({{}, p.camera->world, p.camera->lens}, static_cast<float>(w) / static_cast<float>(h), out.rows);
+        eye = p.camera->world.origin;
+    } else if (seen) {
+        std::memcpy(out.rows, seen->rows, sizeof out.rows);
+        eye = seen->eye;
+        out.views = ctx.scene.views;
+        out.clusters = ctx.scene.clusters;
+        out.viewRecord = seen->viewIndex;
+        if (!seen->offscreen) {
+            const float size[]{static_cast<float>(width), static_cast<float>(height)};
+            out.rect[0] = static_cast<float>(seen->rect.x) / size[0]; out.rect[1] = static_cast<float>(seen->rect.y) / size[1];
+            out.rect[2] = static_cast<float>(seen->rect.width) / size[0]; out.rect[3] = static_cast<float>(seen->rect.height) / size[1];
+        }
+    } else {
+        out.rows[0][0] = out.rows[1][1] = out.rows[2][2] = out.rows[3][3] = 1.0f;
+    }
+    out.eye[0] = eye.x; out.eye[1] = eye.y; out.eye[2] = eye.z;
+    double back[4][4];
+    invert(out.rows, back);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) out.back[r][c] = static_cast<float>(back[r][c]);
+    return out;
+}
+
+Result<std::uint32_t> PipelineGraphBuilder::uploadView(gpu::CommandList& l, const RenderPassDesc& p, const Materials::Impl::Entry& entry,
+                                                       std::uint32_t w, std::uint32_t h, GraphTexture shadows) const {
+    if (!entry.readsScene) return noTexture;
+    if (!ctx.mainView && !p.camera) return Error{ErrorCode::MissingInput, "pipeline.pass." + p.name, "shader '" + p.shader + "' includes haniya/scene.slang and there is no camera"};
+    HANIYA_TRY(view, viewOf(p, w, h, shadows));
+    HANIYA_TRY(buffer, impl.device->createBuffer({sizeof view, gpu::Storage, gpu::Memory::Device, "pass view"}, std::as_bytes(std::span(&view, 1))));
+    l.use(buffer);
+    l.release(buffer);
+    return impl.device->bindless(buffer);
+}
+
 Status PipelineGraphBuilder::computeNode(const RenderPassDesc& p, PassNode& node) {
     HANIYA_TRY(pipe, impl.customPasses->computePipeline(*impl.materials, p.shader));
     const auto& entry = impl.materials->entries.at(p.shader);
     HANIYA_TRY(packed, packPassBindings(impl, graph, ctx.frame, opt, p, &entry, namedTargets, currentColor, depthImage, false));
     node.textures = std::move(packed.texAccesses);
     node.buffers = std::move(packed.bufAccesses);
-    node.run = [this, &p, &entry, pipe, sc = currentColor](gpu::CommandList& l) -> Status {
+    if (entry.readsScene) readLights(node);
+    node.run = [this, &p, &entry, pipe, sc = currentColor, shadows = shadowImage](gpu::CommandList& l) -> Status {
         HANIYA_TRY(slots, uploadRuntimeBindings(impl, graph, ctx.frame, l, opt, p, entry, namedTargets, sc, depthImage, false));
         l.setPipeline(pipe);
         PassConstants pc{};
@@ -180,10 +243,12 @@ Status PipelineGraphBuilder::computeNode(const RenderPassDesc& p, PassNode& node
         HANIYA_TRY(sampler, impl.objects->samplerFor(entry.readsDepth ? render::Filter::Nearest : render::Filter::Linear, render::Wrap::Clamp));
         pc.sampler = sampler;
         pc.width = width; pc.height = height;
-        pc.frame = ctx.frameBufSlot;
+        pc.frame = ctx.scene.frame;
         pc.texelX = 1.0f / static_cast<float>(width);
         pc.texelY = 1.0f / static_cast<float>(height);
         pc.time = opt.time;
+        HANIYA_TRY(view, uploadView(l, p, entry, width, height, shadows));
+        pc.view = view;
         l.pushConstants(std::as_bytes(std::span(&pc, 1)));
         l.dispatch(p.dispatch[0], p.dispatch[1], p.dispatch[2]);
         ++ctx.stats.dispatches;
@@ -194,26 +259,84 @@ Status PipelineGraphBuilder::computeNode(const RenderPassDesc& p, PassNode& node
 
 Status PipelineGraphBuilder::sceneViewNode(std::size_t passIndex, PassNode& node) {
     const auto& p = opt.pipeline.passes[passIndex];
-    HANIYA_TRY(out, outputOf(p));
-    if (gpu::isInteger(out.format)) return Error{ErrorCode::InvalidValue, "pipeline.pass." + p.name, "the scene is drawn as colours, which a target of whole numbers cannot take"};
+    const std::string path = "pipeline.pass." + p.name;
+    const Materials::Impl::Entry* entry = nullptr;
+    std::vector<Output> outs;
+    PackedPass packed;
+    if (!p.shader.empty()) {
+        const auto it = impl.materials->entries.find(p.shader);
+        if (it == impl.materials->entries.end()) return Error{ErrorCode::MissingInput, path + ".shader", "unknown shader '" + p.shader + "'"};
+        if (it->second.mode != ShaderMode::Hooks || !hasHook(it->second.hooks, ShaderHook::Output))
+            return Error{ErrorCode::InvalidValue, path + ".shader", "'" + p.shader + "' has no output hook, which says what a pass with renderScene keeps of each surface"};
+        if (!impl.materials->variantCompiler) return Error{ErrorCode::Unsupported, path + ".shader", "output hooks need the shader compiler"};
+        entry = &it->second;
+        HANIYA_TRY(all, outputsOf(p, *entry));
+        outs = std::move(all);
+        HANIYA_TRY(inputs, packInputs(impl, graph, ctx.frame, opt, p, path, *entry, namedTargets, currentColor, depthImage));
+        packed = std::move(inputs);
+    } else {
+        HANIYA_TRY(one, outputOf(p));
+        if (gpu::isInteger(one.format)) return Error{ErrorCode::InvalidValue, path, "the scene is drawn as colours, which a target of whole numbers cannot take"};
+        outs.push_back(std::move(one));
+    }
+    const auto& out = outs[0];  // All have its size.
     HANIYA_TRY(named, depthOf(p, out));
     const GraphTexture depth = named ? named : graph.createTexture(node.name + ".depth",
         {out.width, out.height, ctx.depth.format, gpu::DepthTarget, "offscreen depth"});
-    node.textures.push_back({out.texture, GraphAccess::ColorWrite});
+    node.textures = std::move(packed.texAccesses);
+    node.buffers = std::move(packed.bufAccesses);
+    writeOutputs(outs, node);
     node.textures.push_back({depth, GraphAccess::DepthWrite});
     readSceneInputs(node, out.texture);
-    // Depth that stays has no samples, so such a pass is drawn without them.
-    const bool keepDepth = named && p.clearDepth == false;
+    // Depth that stays has no samples, and neither have the values of an output hook, which no average stands for.
+    const bool keepDepth = named && p.clearDepth == false, smooth = !keepDepth && !entry;
     // Slots after the shadow pass see its cascades; `shadowImage` is still empty before it.
-    const auto msColour = keepDepth ? GraphTexture{} : multisampled(node, node.name + ".samples", out.format, gpu::RenderTarget, out.width, out.height);
-    const auto msDepth = keepDepth ? GraphTexture{} : multisampled(node, node.name + ".depthSamples", ctx.depth.format, gpu::DepthTarget, out.width, out.height);
-    node.run = [this, passIndex, out, depth, keepDepth, named = bool(named), msColour, msDepth, shadows = shadowImage](gpu::CommandList& l) -> Status {
+    const auto msColour = smooth ? multisampled(node.name + ".samples", out.format, gpu::RenderTarget, out.width, out.height) : GraphTexture{};
+    const auto msDepth = smooth ? multisampled(node.name + ".depthSamples", ctx.depth.format, gpu::DepthTarget, out.width, out.height) : GraphTexture{};
+    if (msColour) {
+        node.textures.push_back({msColour, GraphAccess::ColorWrite});
+        node.textures.push_back({msDepth, GraphAccess::DepthWrite});
+    }
+    node.run = [this, passIndex, &p, entry, outs, depth, keepDepth, named = bool(named), msColour, msDepth, shadows = shadowImage, colour = currentColor](gpu::CommandList& l) -> Status {
+        if (auto e = bindFog()) return e;
+        const auto& out = outs[0];
         HANIYA_TRY(shadowMap, shadowSlot(shadows));
-        const SceneTargets to = msColour ? SceneTargets{graph.texture(msColour), graph.texture(msDepth), graph.texture(out.texture), named ? graph.texture(depth) : gpu::TextureHandle{}, out.mip, out.layer}
-                                         : SceneTargets{graph.texture(out.texture), graph.texture(depth), {}, {}, out.mip, out.layer};
-        return ctx.drawOffscreen(l, passIndex, to, out.format, isUnorm(out.format), shadowMap, keepDepth && !graph.undefined(depth));
+        const bool encode = !entry && isUnorm(out.format);
+        SceneDraw draw{.clear = out.clear ? std::array<float, 4>{out.clear->r, out.clear->g, out.clear->b, out.clear->a} : ctx.clearColour(!encode),
+                       .format = out.format, .encode = encode, .shadowMap = shadowMap, .queue = p.queue.value_or(entry ? render::SceneQueue::Opaque : render::SceneQueue::All)};
+        const auto far = keepDepth && !graph.undefined(depth) ? std::nullopt : std::optional(1.0f);
+        if (msColour) {
+            draw.samples = ctx.samples;
+            draw.into = {{{graph.texture(msColour), draw.clear, graph.texture(out.texture), out.mip, out.layer}},
+                         gpu::DepthAttachment{graph.texture(msDepth), far, named ? graph.texture(depth) : gpu::TextureHandle{}}};
+            return ctx.drawScene(l, draw, passIndex);
+        }
+        if (!entry) {
+            draw.into = {{{graph.texture(out.texture), draw.clear, {}, out.mip, out.layer}}, gpu::DepthAttachment{graph.texture(depth), far}};
+            return ctx.drawScene(l, draw, passIndex);
+        }
+        draw.background = false;
+        draw.output = SceneOutput{p.shader, {}, {}};
+        for (const auto& o : outs) {
+            draw.output->formats.push_back(o.format);
+            draw.output->states.push_back(o.state);
+            draw.into.colors.push_back({graph.texture(o.texture), clearOf(o), {}, o.mip, o.layer});
+        }
+        draw.into.depth = gpu::DepthAttachment{graph.texture(depth), far};
+        if (entry->extraBytes) {
+            HANIYA_TRY(slots, uploadRuntimeBindings(impl, graph, ctx.frame, l, opt, p, *entry, namedTargets, colour, depthImage, false));
+            draw.inputs = slots.first;
+        }
+        return ctx.drawScene(l, draw, passIndex);
     };
     return {};
+}
+
+void PipelineGraphBuilder::writeOutputs(const std::vector<Output>& outs, PassNode& node) const {
+    // Several levels or layers of one texture are one use of it; the same one twice stays a conflict.
+    for (std::size_t i = 0; i < outs.size(); ++i)
+        if (std::none_of(outs.begin(), outs.begin() + i, [&](const Output& o) { return o.texture == outs[i].texture && (o.mip != outs[i].mip || o.layer != outs[i].layer); }))
+            node.textures.push_back({outs[i].texture, GraphAccess::ColorWrite});
 }
 
 Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& node) {
@@ -242,12 +365,10 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
     node.textures = std::move(packed.texAccesses);
     node.buffers = std::move(packed.bufAccesses);
     if (isEffect) node.textures.push_back({inColor, GraphAccess::Sampled});
-    // Several levels or layers of one texture are one use of it; the same one twice stays a conflict.
-    for (std::size_t i = 0; i < outs.size(); ++i)
-        if (std::none_of(outs.begin(), outs.begin() + i, [&](const Output& o) { return o.texture == outs[i].texture && (o.mip != outs[i].mip || o.layer != outs[i].layer); }))
-            node.textures.push_back({outs[i].texture, GraphAccess::ColorWrite});
+    if (entry->readsScene || isRaw) readLights(node);
+    writeOutputs(outs, node);
     if (depth) node.textures.push_back({depth, GraphAccess::DepthWrite});
-    node.run = [this, &p, entry, pipe, inColor, outs, depth, isRaw, isEffect, keepScene, scene, indirect = packed.indirectBuf](gpu::CommandList& l) -> Status {
+    node.run = [this, &p, entry, pipe, inColor, outs, depth, isRaw, isEffect, keepScene, scene, indirect = packed.indirectBuf, shadows = shadowImage](gpu::CommandList& l) -> Status {
         const auto begin = [&]() -> Status {
             if (keepScene) {
                 l.beginPass({{{graph.texture(scene.texture), std::nullopt}}, std::nullopt});
@@ -277,14 +398,16 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
         if (auto e = begin()) return e;
         l.setPipeline(pipe);
         if (isRaw) {
+            HANIYA_TRY(view, viewOf(p, out.width, out.height, shadows));
             Constants c{};
-            if (ctx.mainView) {
-                std::memcpy(c.view, ctx.mainView->rows, sizeof c.view);
-                c.eye[0] = ctx.mainView->eye.x; c.eye[1] = ctx.mainView->eye.y; c.eye[2] = ctx.mainView->eye.z;
-            } else {
-                c.view[0][0] = c.view[1][1] = c.view[2][2] = c.view[3][3] = 1.0f;
-            }
-            c.frame = ctx.frameBufSlot;
+            std::memcpy(c.view, view.rows, sizeof c.view);
+            std::memcpy(c.eye, view.eye, sizeof c.eye);
+            c.frame = view.frame;
+            c.hasShadowMap = view.hasShadowMap;
+            c.shadowMap = view.shadowMap;
+            c.views = view.views;
+            c.viewRecord = view.viewRecord;
+            c.clusters = view.clusters;
             c.materials = slots.second;
             l.pushConstants(std::as_bytes(std::span(&c, 1)));
         } else {
@@ -297,9 +420,11 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
             HANIYA_TRY(sampler, impl.objects->samplerFor(wantDepth ? render::Filter::Nearest : render::Filter::Linear, render::Wrap::Clamp));
             pc.sampler = sampler;
             pc.width = out.width; pc.height = out.height;
-            pc.frame = ctx.frameBufSlot;
+            pc.frame = ctx.scene.frame;
             pc.texelX = texelX; pc.texelY = texelY;
             pc.time = opt.time;
+            HANIYA_TRY(view, uploadView(l, p, *entry, out.width, out.height, shadows));
+            pc.view = view;
             l.pushConstants(std::as_bytes(std::span(&pc, 1)));
         }
         if (indirect) l.drawIndirect(indirect, p.draw.indirectOffset, p.draw.indirectCount, p.draw.indirectStride);

@@ -1,6 +1,7 @@
 #include "DeviceObjects.hpp"
 #include "Materials.hpp"
 #include "PassCompiler.hpp"
+#include "SceneLibrary.hpp"
 #include "ShaderBindings.hpp"
 #include <haniya/render/Names.hpp>
 #include "ShaderCommon.hpp"
@@ -82,7 +83,7 @@ std::string loadUniformExpr(render::UniformType t, std::uint32_t off) {
 }
 
 Error formatCompileError(const Error& error, const std::string& file, const std::string& name,
-                         const std::string& altFile) {
+                         const std::vector<std::string>& others) {
     std::string where = error.path, line, col;
     if (auto last = where.rfind(':'); last != std::string::npos && last > 0) {
         if (auto colon = where.rfind(':', last - 1); colon != std::string::npos) {
@@ -91,8 +92,9 @@ Error formatCompileError(const Error& error, const std::string& file, const std:
             where.resize(colon);
         }
     }
-    const std::string path = "shader." + (name.empty() ? std::string("standard") : name);
-    if ((where == file || (!altFile.empty() && where == altFile)) && !line.empty()) {
+    const auto other = std::ranges::find_if(others, [&](const std::string& o) { return where == o + ".slang"; });
+    const std::string path = "shader." + (other != others.end() ? *other : name.empty() ? std::string("standard") : name);
+    if ((where == file || other != others.end()) && !line.empty()) {
         const std::string loc = col.empty() ? ("line " + line) : ("line " + line + ":" + col);
         return Error{ErrorCode::Script, path, loc + ": " + error.message};
     }
@@ -121,6 +123,38 @@ LayoutPlan planLayout(const ShaderSource& src) {
     p.extraBytes = cursor ? ((cursor + 15u) / 16u * 16u) : 0u;
     return p;
 }
+
+void describe(Materials::Impl::Entry& e, const ShaderSource& source) {
+    const auto plan = planLayout(source);
+    e.mode = source.mode;
+    e.hooks = source.hooks;
+    e.uniforms = plan.uniforms;
+    e.textures = source.textures;
+    e.buffers = source.buffers;
+    e.attributes = source.attributes;
+    e.storageTextures = source.storageTextures;
+    e.outputs = source.outputs;
+    e.texturesOffset = plan.texturesOffset;
+    e.buffersOffset = plan.buffersOffset;
+    e.storageOffset = plan.storageOffset;
+    e.extraBytes = plan.extraBytes;
+    e.sourceCode = source.code;
+}
+
+ShaderSource sourceOf(const std::string& name, const Materials::Impl::Entry& e) {
+    ShaderSource s;
+    s.name = name;
+    s.mode = e.mode;
+    s.hooks = e.hooks;
+    s.code = e.sourceCode;
+    for (const auto& u : e.uniforms) s.uniforms.push_back({u.name, u.type});
+    s.textures = e.textures;
+    s.buffers = e.buffers;
+    s.attributes = e.attributes;
+    s.storageTextures = e.storageTextures;
+    s.outputs = e.outputs;
+    return s;
+}
 }  // namespace detail
 
 namespace {
@@ -148,7 +182,7 @@ std::string emitBindingCode(const ShaderSource& src, const LayoutPlan& plan) {
     out << "}\n";
     out << "void bindMaterial(uint mat) { _haniyaBindMaterial(mat); }\n";
 
-    out << detail::bindingCode(src, plan, {"_haniyaExtraBuf", "_haniyaExtraOff", true});
+    out << detail::bindingCode(src, plan, {"_haniyaExtraBuf", "_haniyaExtraOff", true, true});
     for (const auto& a : src.attributes) {
         const auto h = detail::fnv1a32(a);
         out << "float4 attr_" << a << "(uint vertex) { return meshAttrFloat(vertex, " << h << "u, float4(0, 0, 0, 0)); }\n";
@@ -189,8 +223,11 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
                              hasHook(s.hooks, ShaderHook::Light) || hasHook(s.hooks, ShaderHook::Ambient) || hasHook(s.hooks, ShaderHook::Fog);
         if (hasSky && hasGeom)
             return Error{ErrorCode::InvalidValue, path, "sky hook cannot be combined with geometry hooks"};
-        if (hasSky && (!s.uniforms.empty() || !s.textures.empty() || !s.buffers.empty() || !s.attributes.empty() || !s.storageTextures.empty()))
-            return Error{ErrorCode::InvalidValue, path, "sky hook does not support uniforms, textures, buffers, storageTextures, or attributes"};
+        const bool hasOutput = hasHook(s.hooks, ShaderHook::Output);
+        if (hasOutput && s.hooks != ShaderHook::Output)
+            return Error{ErrorCode::InvalidValue, path, "the output hook stands alone; the materials a pass draws bring the other hooks"};
+        if ((hasSky || hasOutput) && !s.attributes.empty())
+            return Error{ErrorCode::InvalidValue, path, "sky and output hooks have no vertices, so no attributes"};
     }
     if (s.mode != ShaderMode::Compute && !s.storageTextures.empty())
         return Error{ErrorCode::InvalidValue, path, "storageTextures are only supported in compute shaders"};
@@ -215,8 +252,8 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
         if (dimension != render::TextureDimension::Tex2D && dimension != render::TextureDimension::Tex3D)
             return Error{ErrorCode::InvalidValue, path, "storage texture '" + st.name + "' is one layer or face, a 2d kind, or a whole 3d texture; choose the layer where it is bound"};
     }
-    if (!s.outputs.empty() && s.mode != ShaderMode::Pass && s.mode != ShaderMode::Raw)
-        return Error{ErrorCode::InvalidValue, path, "outputs belong to pass and raw shaders"};
+    if (!s.outputs.empty() && s.mode != ShaderMode::Pass && s.mode != ShaderMode::Raw && !(s.mode == ShaderMode::Hooks && hasHook(s.hooks, ShaderHook::Output)))
+        return Error{ErrorCode::InvalidValue, path, "outputs belong to pass and raw shaders and to the output hook"};
     std::set<std::string> outputNames;
     for (const auto& o : s.outputs) {
         if (!identifier(o.name)) return Error{ErrorCode::InvalidValue, path, "output '" + o.name + "' is not an identifier"};
@@ -234,7 +271,7 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
 
 Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, std::size_t& compilations,
                                                 std::uint64_t& generation, const ShaderSource& source,
-                                                std::string_view extraFogCode, const std::string& extraFogFile) {
+                                                const ShaderSource* fog = nullptr, const ShaderSource* output = nullptr) {
     const std::string file = (source.name.empty() ? std::string("standard") : source.name) + ".slang";
     const LayoutPlan plan = planLayout(source);
     const bool isSky = source.mode == ShaderMode::Hooks && hasHook(source.hooks, ShaderHook::Sky);
@@ -242,22 +279,15 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
     std::string text;
     std::vector<gpu::EntryPoint> points;
     if (isSky) {
-        text = std::string(detail::lightTypes) + detail::skyPrelude + detail::envContextHelpers;
-        text += "#line 1 \"" + file + "\"\n";
-        text += source.code;
-        text += "\n#line 1 \"sky-entries\"\n";
-        text += detail::skyEntries;
+        text = std::string(detail::lightTypes) + detail::skyPrelude + detail::envContextHelpers +
+               detail::sceneShaderCode(source, "_haniyaSky", "buffers[pc.frame].Load(skyInputsAt)", false) + detail::skyEntries;
         points = {{"skyVertex", gpu::Stage::Vertex}, {"skyFragment", gpu::Stage::Fragment}};
     } else {
-        text = std::string(detail::lightTypes) + detail::prelude + detail::motionTypes + detail::lighting + detail::shaderLayout +
+        text = std::string(detail::lightTypes) + detail::prelude + detail::environment + detail::sceneTypes + detail::motionTypes + detail::lighting + detail::shaderLayout +
                detail::vertexPullHelpers + detail::envContextHelpers + detail::hookPrelude;
         text += emitBindingCode(source, plan) + detail::outputCode(source);
         text += "#line 1 \"" + file + "\"\n";
         text += source.code;
-        if (!extraFogCode.empty()) {
-            text += "\n#line 1 \"" + extraFogFile + "\"\n";
-            text += extraFogCode;
-        }
         if (source.mode == ShaderMode::Hooks) {
             text += "\n#line 1 \"material-entries\"\n";
             text += detail::undefineBindings(source);
@@ -265,10 +295,17 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
             if (hasHook(source.hooks, ShaderHook::Surface)) text += "#define _HANIYA_HAS_SURFACE 1\n";
             if (hasHook(source.hooks, ShaderHook::Light)) text += "#define _HANIYA_HAS_LIGHT 1\n";
             if (hasHook(source.hooks, ShaderHook::Ambient)) text += "#define _HANIYA_HAS_AMBIENT 1\n";
-            if (hasHook(source.hooks, ShaderHook::Fog) || !extraFogCode.empty()) text += "#define _HANIYA_HAS_FOG 1\n";
+            if (hasHook(source.hooks, ShaderHook::Fog)) text += "#define _HANIYA_HAS_FOG 1\n";
+            if (fog) text += "#define _HANIYA_SCENE_FOG 1\n" + detail::sceneShaderCode(*fog, "_haniyaFog", "buffers[pc.frame].Load(fogInputsAt)", true);
+            if (output)
+                text += output->outputs.empty() ? "#define _HANIYA_OUTPUT float4\n#define _HANIYA_OUTPUT_SEMANTIC : SV_Target\n#define _HANIYA_WIDEN\n"
+                                                : "#define _HANIYA_OUTPUT _haniyaOutput::_HaniyaTargets\n#define _HANIYA_OUTPUT_SEMANTIC\n#define _HANIYA_WIDEN _haniyaOutput::_haniyaWiden\n";
             text += detail::sharedEntryHelpers;
             text += detail::hookEntries;
-            if (hasHook(source.hooks, ShaderHook::Vertex)) {
+            if (output) {
+                text += detail::outputHelpers + detail::sceneShaderCode(*output, "_haniyaOutput", "pc.hasShadowMap >> 1", true) + detail::outputEntry;
+                points = {{"vertexMain", gpu::Stage::Vertex}, {"outputMain", gpu::Stage::Fragment}};
+            } else if (hasHook(source.hooks, ShaderHook::Vertex)) {
                 points = {
                     {"vertexMain", gpu::Stage::Vertex}, {"fragmentMain", gpu::Stage::Fragment},
                     {"idVertexMain", gpu::Stage::Vertex}, {"idMain", gpu::Stage::Fragment},
@@ -278,7 +315,7 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
                 points = detail::materialPoints;
             }
             // Only what a hook can move or cut out needs its own motion pass.
-            if (hasHook(source.hooks, ShaderHook::Vertex) || hasHook(source.hooks, ShaderHook::Surface)) {
+            if (!output && (hasHook(source.hooks, ShaderHook::Vertex) || hasHook(source.hooks, ShaderHook::Surface))) {
                 text += detail::motionEntries;
                 points.push_back({"motionVertexMain", gpu::Stage::Vertex});
                 points.push_back({"motionMain", gpu::Stage::Fragment});
@@ -290,24 +327,17 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
 
     ++compilations;
     auto result = compiler.compile(text, file, points);
+    std::vector<std::string> others;
+    for (const auto* other : {fog, output})
+        if (other) others.push_back(other->name);
     if (auto* error = std::get_if<Error>(&result))
-        return formatCompileError(*error, file, source.name, extraFogFile);
+        return formatCompileError(*error, file, source.name, others);
 
     Materials::Impl::Entry e;
     e.shader = std::get<gpu::CompiledShader>(std::move(result));
     e.generation = ++generation;
-    e.mode = source.mode;
-    e.hooks = source.hooks;
     e.requiredPoints = std::move(points);
-    e.uniforms = plan.uniforms;
-    e.textures = source.textures;
-    e.buffers = source.buffers;
-    e.attributes = source.attributes;
-    e.outputs = source.outputs;
-    e.texturesOffset = plan.texturesOffset;
-    e.buffersOffset = plan.buffersOffset;
-    e.extraBytes = plan.extraBytes;
-    e.sourceCode = source.code;
+    detail::describe(e, source);
     return e;
 }
 }  // namespace
@@ -316,7 +346,7 @@ Status Materials::Impl::build(const std::string& name, std::string_view code, co
     if (!compiler)
         return Error{ErrorCode::InvalidValue, "shader." + name, "baked materials cannot compile source"};
     std::string text = effect ? std::string(detail::effectPrelude)
-                              : std::string(detail::lightTypes) + detail::prelude + detail::motionTypes + detail::lighting + detail::shaderLayout + detail::vertexPullHelpers;
+                              : std::string(detail::lightTypes) + detail::prelude + detail::environment + detail::sceneTypes + detail::motionTypes + detail::lighting + detail::shaderLayout + detail::vertexPullHelpers;
     static constexpr char lanes[] = "xyzw";
     for (std::size_t i = 0; i < params.size(); ++i)
         text += "#define " + params[i] + " s.material." + lanes[i] + "\n";
@@ -364,7 +394,19 @@ Status Materials::Impl::buildSource(const ShaderSource& source) {
         entries[source.name] = std::get<Entry>(std::move(compiled));
         return {};
     }
-    auto compiled = compileDualLayer(*compiler, compilations, generation, source, {}, {});
+    if (source.mode == ShaderMode::Hooks && hasHook(source.hooks, ShaderHook::Output)) {
+        // Every material gets it compiled in; the standard one shows whether it is right.
+        ShaderSource standard;
+        standard.mode = ShaderMode::Hooks;
+        auto compiled = compileDualLayer(*compiler, compilations, generation, standard, nullptr, &source);
+        if (auto* err = std::get_if<Error>(&compiled))
+            return *err;
+        auto entry = std::get<Entry>(std::move(compiled));
+        detail::describe(entry, source);
+        entries[source.name] = std::move(entry);
+        return {};
+    }
+    auto compiled = compileDualLayer(*compiler, compilations, generation, source);
     if (auto* err = std::get_if<Error>(&compiled))
         return *err;
     entries[source.name] = std::get<Entry>(std::move(compiled));
@@ -374,6 +416,7 @@ Status Materials::Impl::buildSource(const ShaderSource& source) {
 Result<std::unique_ptr<Materials::Impl>> Materials::Impl::compileBuiltins(gpu::ShaderCompiler& compiler) {
     auto impl = std::make_unique<Impl>();
     impl->compiler = &compiler;
+    compiler.setLibrary({{detail::sceneLibraryName, detail::sceneLibrary()}});
     if (auto error = impl->build("", "float4 shade(Surface s) { return standard(s); }\n", {}))
         return *error;
     auto cull = compiler.compile(detail::culling, "culling.slang", detail::cullPoints);
@@ -388,37 +431,29 @@ Result<std::unique_ptr<Materials::Impl>> Materials::Impl::compileBuiltins(gpu::S
         return *error;
 
     Materials::Impl* self = impl.get();
-    impl->fogCompiler = [self](const std::string& matName, const std::string& fogName) -> Result<const Entry*> {
-        const auto mIt = self->entries.find(matName);
-        const auto fIt = self->entries.find(fogName);
-        if (mIt == self->entries.end() || fIt == self->entries.end())
-            return Error{ErrorCode::MissingInput, "shader." + fogName, "fog or material shader not found"};
-        const auto key = std::pair{matName, fogName};
-        if (auto it = self->fogVariants.find(key); it != self->fogVariants.end()) {
-            if (std::get<0>(it->second) == mIt->second.generation && std::get<1>(it->second) == fIt->second.generation)
-                return &std::get<2>(it->second);
+    impl->variantCompiler = [self](const Variant& names) -> Result<const Entry*> {
+        const auto& [material, fog, output] = names;
+        std::array<const Entry*, 3> parts{};
+        std::array<std::uint64_t, 3> generations{};
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            if (i && names[i].empty()) continue;
+            const auto it = self->entries.find(names[i]);
+            if (it == self->entries.end()) return Error{ErrorCode::MissingInput, "shader." + names[i], "shader not found"};
+            parts[i] = &it->second;
+            generations[i] = it->second.generation;
         }
-        ShaderSource src;
-        src.name = matName.empty() ? ("standard+" + fogName) : (matName + "+" + fogName);
-        src.mode = ShaderMode::Hooks;
-        if (matName.empty()) {
-            src.hooks = ShaderHook::Fog;
-            src.code = "";
-        } else {
-            src.hooks = mIt->second.hooks | ShaderHook::Fog;
-            src.code = mIt->second.sourceCode;
-            for (const auto& u : mIt->second.uniforms) src.uniforms.push_back({u.name, u.type});
-            src.textures = mIt->second.textures;
-            src.buffers = mIt->second.buffers;
-            src.attributes = mIt->second.attributes;
-        }
-        auto compiled = compileDualLayer(*self->compiler, self->compilations, self->generation, src,
-                                         fIt->second.sourceCode, fogName + ".slang");
-        if (auto* err = std::get_if<Error>(&compiled))
-            return *err;
-        auto& slot = self->fogVariants[key];
-        slot = {mIt->second.generation, fIt->second.generation, std::get<Entry>(std::move(compiled))};
-        return &std::get<2>(slot);
+        auto& slot = self->variants[names];
+        if (slot.first == generations) return &slot.second;
+        ShaderSource source, fogSource, outputSource;
+        if (!material.empty()) source = detail::sourceOf(material, *parts[0]);
+        source.name = (material.empty() ? "standard" : material) + (fog.empty() ? "" : "+" + fog) + (output.empty() ? "" : "+" + output);
+        source.mode = ShaderMode::Hooks;
+        if (parts[1]) fogSource = detail::sourceOf(fog, *parts[1]);
+        if (parts[2]) outputSource = detail::sourceOf(output, *parts[2]);
+        HANIYA_TRY(compiled, compileDualLayer(*self->compiler, self->compilations, self->generation, source,
+                                              parts[1] ? &fogSource : nullptr, parts[2] ? &outputSource : nullptr));
+        slot = {generations, std::move(compiled)};
+        return &slot.second;
     };
     return impl;
 }
@@ -452,6 +487,7 @@ Result<std::vector<std::uint8_t>> compileToBytes(gpu::ShaderCompiler& compiler, 
         return *err;
     Materials::Impl impl;
     impl.compiler = &compiler;
+    compiler.setLibrary({{detail::sceneLibraryName, detail::sceneLibrary()}});
     if (auto err = impl.buildSource(source))
         return *err;
     const auto& entry = impl.entries.begin()->second;
@@ -466,9 +502,9 @@ Result<std::vector<std::uint8_t>> compileToBytes(gpu::ShaderCompiler& compiler, 
         for (const auto& name : all) text(name);
     };
     text("HNYM");
-    number(2);  // Version of this layout.
+    number(3);  // Version of this layout.
     for (const auto v : {std::uint32_t(entry.mode), std::uint32_t(entry.hooks), entry.texturesOffset, entry.buffersOffset, entry.storageOffset, entry.extraBytes,
-                         std::uint32_t(entry.readsColor), std::uint32_t(entry.readsDepth)})
+                         std::uint32_t(entry.readsColor), std::uint32_t(entry.readsDepth), std::uint32_t(entry.readsScene)})
         number(v);
     names(entry.legacyParams);
     number(std::uint32_t(entry.uniforms.size()));

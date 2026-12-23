@@ -37,9 +37,10 @@ HANIYA_NAMES(BufferUsage, {"uniform", Uniform}, {"storage", Storage}, {"indirect
 HANIYA_NAMES(UniformType, {"float", Float}, {"vec2", Vec2}, {"vec3", Vec3}, {"vec4", Vec4}, {"int", Int}, {"ivec2", IVec2}, {"ivec4", IVec4},
              {"uint", Uint}, {"uvec2", UVec2}, {"uvec4", UVec4}, {"bool", Bool}, {"mat3", Mat3}, {"mat4", Mat4})
 HANIYA_NAMES(ShaderMode, {"legacy", Legacy}, {"hooks", Hooks}, {"raw", Raw}, {"compute", Compute}, {"pass", Pass})
-HANIYA_NAMES(ShaderHook, {"vertex", Vertex}, {"surface", Surface}, {"light", Light}, {"ambient", Ambient}, {"sky", Sky}, {"fog", Fog})
+HANIYA_NAMES(ShaderHook, {"vertex", Vertex}, {"surface", Surface}, {"light", Light}, {"ambient", Ambient}, {"sky", Sky}, {"fog", Fog}, {"output", Output})
 HANIYA_NAMES(PassSlot, {"offscreen", Offscreen}, {"beforeShadow", BeforeShadow}, {"beforeOpaque", BeforeOpaque}, {"afterOpaque", AfterOpaque},
              {"afterTransparent", AfterTransparent}, {"beforePost", BeforePost}, {"afterPost", AfterPost})
+HANIYA_NAMES(SceneQueue, {"all", All}, {"opaque", Opaque}, {"transparent", Transparent}, {"none", None})
 HANIYA_NAMES(PassKind, {"graphics", Graphics}, {"compute", Compute})
 HANIYA_NAMES(BufferAccess, {"read", Read}, {"write", Write}, {"readWrite", ReadWrite})
 HANIYA_NAMES(StorageAccess, {"read", Read}, {"write", Write}, {"readWrite", ReadWrite})

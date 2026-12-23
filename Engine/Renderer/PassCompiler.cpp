@@ -4,6 +4,7 @@
 #include "ShaderBindings.hpp"
 #include "AtmosphereShaders.hpp"
 #include "IblShaders.hpp"
+#include "SceneLibrary.hpp"
 #include "ShaderCommon.hpp"
 #include "Shaders.hpp"
 #include "SmoothingShaders.hpp"
@@ -26,29 +27,12 @@ struct PassConstants {
     uint extraBuffer, extraOffset, sceneColor, sceneDepth;
     uint sampler, width, height, frame;
     float texelX, texelY, time, pad0;
-    uint encode, pad1, pad2, pad3;
+    uint encode, view, pad2, pad3;
 };
 [[vk::push_constant]] ConstantBuffer<PassConstants> pc;
 
-struct EnvGpu {
-    uint4 iblSlots;
-    float4 iblFog0;
-    float4 fog1;
-    float4 fogColor;
-    float4 fogSunDir;
-    float4 fogSunColor;
-    float4 cameraExtra;
-};
-
-float linearizeDepth(float d) {
-    EnvGpu e = buffers[pc.frame].Load<EnvGpu>(48);
-    float n = e.fogSunDir.w;
-    float f = e.fogSunColor.w;
-    if (e.cameraExtra.x > 0.5)
-        return n + d * (f - n);
-    return (n * f) / max(f - d * (f - n), 1e-6);
-}
-
+)";
+constexpr const char* passHelpers = R"(
 float2 passSize() { return float2(float(pc.width), float(pc.height)); }
 float2 texel() { return float2(pc.texelX, pc.texelY); }
 float passTime() { return pc.time; }
@@ -95,26 +79,13 @@ float4 passFrag(PassOut i) : SV_Target {
 }
 )";
 
-// The declared outputs, widened so that a target with more channels than the shader writes gets 0, 0, 0, 1 in them.
-std::string outputsEntry(const ShaderSource& source) {
-    std::ostringstream fields, writes;
-    for (std::size_t i = 0; i < source.outputs.size(); ++i) {
-        using U = render::UniformType;
-        const auto& [name, type] = source.outputs[i];
-        const int size = type == U::Float || type == U::Int || type == U::Uint ? 1 : type == U::Vec2 || type == U::IVec2 || type == U::UVec2 ? 2 : type == U::Vec3 ? 3 : 4;
-        const std::string wide = type <= U::Vec4 ? "float4" : type <= U::IVec4 ? "int4" : "uint4";
-        fields << "    " << wide << " t" << i << " : SV_Target" << i << ";\n";
-        writes << "    t.t" << i << " = " << wide << "(o." << name << (size == 1 ? ", 0, 0, 1" : size == 2 ? ", 0, 1" : size == 3 ? ", 1" : "") << ");\n";
-    }
-    return "struct _HaniyaTargets {\n" + fields.str() + R"(};
-[shader("fragment")]
+constexpr const char* outputsEntry = R"([shader("fragment")]
 _HaniyaTargets passFrag(PassOut i) {
     _haniyaPassPixel = i.position.xy;
     _haniyaBindPass();
-    Outputs o = effect(_haniyaPassPixel * float2(pc.texelX, pc.texelY));
-    _HaniyaTargets t;
-)" + writes.str() + "    return t;\n}\n";
+    return _haniyaWiden(effect(_haniyaPassPixel * float2(pc.texelX, pc.texelY)));
 }
+)";
 
 // Whether the code names the function in front of a parenthesis. A mention in a comment only costs an unused input.
 bool calls(std::string_view code, std::string_view function) {
@@ -155,7 +126,7 @@ Result<Materials::Impl::Entry> compilePassOrCompute(gpu::ShaderCompiler& compile
     const char* bufDecl = source.mode == ShaderMode::Compute
                               ? "[[vk::binding(2, 0)]] RWByteAddressBuffer buffers[];\n"
                               : "[[vk::binding(2, 0)]] ByteAddressBuffer buffers[];\n";
-    std::string text = std::string(bufDecl) + passPreludeCommon + emitPassBindings(source, plan) + outputCode(source);
+    std::string text = "#define _HANIYA_PASS 1\n" + std::string(bufDecl) + passPreludeCommon + environment + passHelpers + emitPassBindings(source, plan) + outputCode(source);
     text += "#line 1 \"" + file + "\"\n";
     text += source.code;
 
@@ -166,33 +137,32 @@ Result<Materials::Impl::Entry> compilePassOrCompute(gpu::ShaderCompiler& compile
         text += "\n#line 1 \"pass-entries\"\n";
         text += undefineBindings(source);
         text += passEntries;
-        text += source.outputs.empty() ? std::string(colorEntry) : outputsEntry(source);
+        text += source.outputs.empty() ? std::string(colorEntry) : targetsCode(source) + outputsEntry;
         points = {{"passVert", gpu::Stage::Vertex}, {"passFrag", gpu::Stage::Fragment}};
     }
 
     ++compilations;
     auto result = compiler.compile(text, file, points);
-    if (auto* err = std::get_if<Error>(&result))
-        return formatCompileError(*err, file, source.name);
+    if (auto* err = std::get_if<Error>(&result)) {
+        auto told = formatCompileError(*err, file, source.name);
+        for (const char* name : {"worldPosition", "screenPosition", "cameraPosition", "standardLighting", "standardLight", "standardAmbient", "surfaceAt", "Surface",
+                                 "lightCount", "lightAt", "LightSample", "sampleEnvironment", "sampleIrradiance", "applyFog"})
+            if (err->message.find("undefined identifier '" + std::string(name) + "'") != std::string::npos)
+                told.message += std::string("; add #include \"") + sceneLibraryName + "\"";
+        return told;
+    }
 
     Materials::Impl::Entry e;
     e.shader = std::get<gpu::CompiledShader>(std::move(result));
     e.generation = ++generation;
-    e.mode = source.mode;
-    e.hooks = ShaderHook::None;
     e.requiredPoints = std::move(points);
-    e.uniforms = plan.uniforms;
-    e.textures = source.textures;
-    e.buffers = source.buffers;
-    e.storageTextures = source.storageTextures;
-    e.outputs = source.outputs;
-    e.texturesOffset = plan.texturesOffset;
-    e.buffersOffset = plan.buffersOffset;
-    e.storageOffset = plan.storageOffset;
-    e.extraBytes = plan.extraBytes;
-    e.sourceCode = source.code;
-    e.readsColor = calls(source.code, "source") || calls(source.code, "sceneColorSlot");
-    e.readsDepth = calls(source.code, "sceneDepth") || calls(source.code, "sceneDepthSlot");
+    describe(e, source);
+    const auto uses = [&](std::string_view function) {
+        return calls(source.code, function) || std::ranges::any_of(e.shader.files, [&](const auto& f) { return calls(f.second, function); });
+    };
+    e.readsColor = uses("source") || uses("sceneColorSlot");
+    e.readsDepth = uses("sceneDepth") || uses("sceneDepthSlot");
+    e.readsScene = e.shader.files.contains(sceneLibraryName);
     return e;
 }
 
@@ -220,11 +190,8 @@ Status compileAtmosphereBuiltins(Materials::Impl& impl) {
             cached != self->skyCubeVariants.end() && cached->second.first == it->second.generation)
             return &cached->second.second;
         const std::string file = skyName + ".slang";
-        std::string text = std::string(lightTypes) + customSkyCubePrelude + envContextHelpers + iblCommon;
-        text += "#line 1 \"" + file + "\"\n";
-        text += it->second.sourceCode;
-        text += "\n#line 1 \"sky-cube-entry\"\n";
-        text += customSkyCubeEntry;
+        const std::string text = std::string(lightTypes) + customSkyCubePrelude + envContextHelpers + iblCommon +
+                                 sceneShaderCode(sourceOf(skyName, it->second), "_haniyaSky", "buffers[pc.frame].Load(skyInputsAt)", false) + customSkyCubeEntry;
         ++self->compilations;
         const std::vector<gpu::EntryPoint> pts{{"envCustomSkyMain", gpu::Stage::Compute}};
         auto res = self->compiler->compile(text, file, pts);

@@ -84,7 +84,18 @@ struct PassCamera {
     Lens lens;
 };
 
-struct RenderPassDesc {
+// What a shader declares, by name.
+struct ShaderInputs {
+    std::map<std::string, UniformValue> uniforms;
+    std::map<std::string, PassTexture> textures;
+    std::map<std::string, PassStorageTexture> storageTextures;
+    std::map<std::string, PassBuffer> buffers;
+};
+
+// Which part of a scene is drawn.
+enum class SceneQueue : std::uint8_t { All, Opaque, Transparent, None };
+
+struct RenderPassDesc : ShaderInputs {
     std::string name;
     PassKind kind = PassKind::Graphics;
     PassSlot slot = PassSlot::BeforePost;
@@ -101,8 +112,9 @@ struct RenderPassDesc {
     std::string depthTarget;  // A D32F target or "sceneDepth". Empty: none, or one of its own with renderScene.
     std::optional<bool> clearDepth;  // Unset: with renderScene only.
     std::optional<Color> clearColor;
-    // Offscreen scene rendering (for 3D monitors / reflections).
+    // Draws the scene (for 3D monitors / reflections), or with a shader that has the output hook whatever that says about it.
     bool renderScene = false;
+    std::optional<SceneQueue> queue;  // Unset: all, or with a shader the opaque part.
     std::optional<std::uint32_t> viewIndex;
     std::optional<PassCamera> camera;
     bool renderSky = true;
@@ -115,17 +127,13 @@ struct RenderPassDesc {
     bool depthWrite = false;
     bool attachSceneDepth = false;  // The same as depthTarget "sceneDepth".
     std::string_view depthName() const noexcept { return attachSceneDepth ? "sceneDepth" : std::string_view(depthTarget); }
-    // Named shader bindings.
-    std::map<std::string, UniformValue> uniforms;
-    std::map<std::string, PassTexture> textures;
-    std::map<std::string, PassStorageTexture> storageTextures;
-    std::map<std::string, PassBuffer> buffers;
 };
 
 struct RenderPipelineDesc {
     std::vector<RenderTargetDesc> targets;
     std::vector<RenderPassDesc> passes;
-    bool empty() const noexcept { return targets.empty() && passes.empty(); }
+    SceneQueue scene = SceneQueue::All;  // What the engine itself draws of the scene, besides the background.
+    bool empty() const noexcept { return targets.empty() && passes.empty() && scene == SceneQueue::All; }
 };
 
 enum class ToneMap : std::uint8_t { AgX, ACESFilmic, Neutral, None };
@@ -141,6 +149,7 @@ struct BloomSettings {
 
 struct FogSettings {
     std::string shader;  // A shader with the fog hook replaces the formula. Options::fogShader has precedence.
+    ShaderInputs inputs;
     bool enabled = true;
     float density = 0.004f;
     float start = 25.0f;
@@ -154,6 +163,7 @@ struct FogSettings {
 
 struct SkySettings {
     std::string shader;  // A shader with the sky hook, whatever the mode. Options::skyShader has precedence.
+    ShaderInputs inputs;  // Textures only by handle, for the sky is drawn before and outside of the passes too.
     SkyMode mode = SkyMode::RayleighMie;
     Vec3 zenith{0.10f, 0.28f, 0.68f};
     Vec3 horizon{0.58f, 0.75f, 0.92f};

@@ -1,6 +1,7 @@
 #pragma once
 #include <haniya/renderer/Renderer.hpp>
 
+#include <array>
 #include <functional>
 #include <map>
 #include <tuple>
@@ -55,15 +56,17 @@ struct Materials::Impl {
         std::uint32_t storageOffset = 0;
         std::uint32_t extraBytes = 0;
         bool readsColor = false, readsDepth = false;  // passes: calls source() or sceneDepth()
+        bool readsScene = false;  // passes: includes haniya/scene.slang
         std::string sourceCode;
         std::vector<std::string> legacyParams;
     };
     gpu::ShaderCompiler* compiler{};
     std::map<std::string, Entry, std::less<>> entries;  // "" is the standard material
     std::map<std::string, Entry, std::less<>> effects;
-    // Cached (matName, fogName) -> (matGen, fogGen, compiled Entry) for scene-level options.fogShader.
-    std::map<std::pair<std::string, std::string>, std::tuple<std::uint64_t, std::uint64_t, Entry>> fogVariants;
-    std::function<Result<const Entry*>(const std::string&, const std::string&)> fogCompiler;
+    // A material with the scene's fog and a pass's output hook compiled in: their names, either of the latter may be empty.
+    using Variant = std::array<std::string, 3>;
+    std::map<Variant, std::pair<std::array<std::uint64_t, 3>, Entry>> variants;  // with the generations they came from
+    std::function<Result<const Entry*>(const Variant&)> variantCompiler;
     gpu::CompiledShader cull;
     gpu::CompiledShader clusters;
     gpu::CompiledShader ibl;

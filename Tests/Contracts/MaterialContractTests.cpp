@@ -105,7 +105,7 @@ void runMaterialRejectionTests(Device& dev, rr::Materials& materials) {
         skyBind.name = "m2b_sky_bind";
         skyBind.mode = rr::ShaderMode::Hooks;
         skyBind.hooks = rr::ShaderHook::Sky;
-        skyBind.uniforms = {{"tint", r::UniformType::Vec3}};
+        skyBind.attributes = {"tint"};
         skyBind.code = "float3 sky(float3 d, EnvContext e) { return float3(0, 0, 0); }\n";
         auto esb = materials.compile(skyBind);
         CHECK(esb && esb->code == ErrorCode::InvalidValue);

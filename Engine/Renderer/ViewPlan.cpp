@@ -75,14 +75,14 @@ FrameRecorder::Work& FrameRecorder::acquire(bool canvas, bool shadow, std::uint3
     return w;
 }
 
-void FrameRecorder::emitView(Work& w, const render::ViewItem& view, bool canvas) {
+void FrameRecorder::emitView(Work& w, const render::ViewItem& view, bool canvas, bool jitter) {
     const std::uint32_t from = canvas ? frame.canvasBegin : 0;
     const std::uint32_t to = canvas ? static_cast<std::uint32_t>(frame.items.size()) : frame.canvasBegin;
     w.view = &view;
     w.aspect = static_cast<float>(w.rect.width) / static_cast<float>(w.rect.height);
     viewRows(view, w.aspect, w.rows);
     w.jitter = {};
-    if (temporal && !canvas && !w.offscreen) {
+    if (temporal && jitter) {
         w.jitter = {2 * jitterPixels[0] / static_cast<float>(w.rect.width), 2 * jitterPixels[1] / static_cast<float>(w.rect.height)};
         for (int i = 0; i < 2; ++i)
             for (int c = 0; c < 4; ++c) w.rows[i][c] += w.jitter[i] * w.rows[3][c];
@@ -179,7 +179,7 @@ Status FrameRecorder::planViews() {
             }
             auto& w = acquire(canvas, false, view.lens.layers, canvas || !render::needsBlendOrder(frame, view));
             w.rect = rect;
-            emitView(w, view, canvas);
+            emitView(w, view, canvas, !canvas);
         }
     };
     if (options.threeD && (frame.canvasBegin || !activeSky.empty() || hasDefaultSky || !options.pipeline.empty()))
@@ -204,7 +204,10 @@ Status FrameRecorder::planViews() {
             }
             auto& w = acquire(false, false, vptr->lens.layers, !render::needsBlendOrder(frame, *vptr), true, pi);
             w.rect = {0, 0, ext.first, ext.second};
-            emitView(w, *vptr, false);
+            // What is laid over the picture of the scene has to meet its pixels.
+            const auto shown = pixels(vptr->lens, width, height);
+            const bool beside = !p.shader.empty() || p.depthName() == "sceneDepth" || targetsSceneColor(p);
+            emitView(w, *vptr, false, beside && !p.camera && ext == std::pair{width, height} && shown.width == width && shown.height == height);
         }
     }
     if (options.canvas && frame.canvasBegin < frame.items.size())

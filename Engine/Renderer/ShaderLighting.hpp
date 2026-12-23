@@ -6,6 +6,13 @@ namespace haniya::renderer::detail {
 constexpr const char* lighting = R"(
 static const float PI = 3.14159265;
 
+struct LightSample {
+    float3 direction;  // towards the light
+    float3 radiance;
+    float shadow;
+    uint kind;         // 0 directional, 1 point, 2 spot
+};
+
 float3 lightRadiance(LightData l, float3 position, out float3 direction) {
     float kind = l.vector.w;
     if (kind < 0.5) {
@@ -44,7 +51,7 @@ float cascadeLight(float2 at, float depth, float bias) {
 // texel along the normal to avoid acne. The outer tenth of a cascade blends into the next one, and
 // of the last into full light: 1 outside every cascade.
 float shadowFactor(FrameHeader header, float3 position, float3 normal) {
-    if (pc.hasShadowMap == 0)
+    if ((pc.hasShadowMap & 1u) == 0u)
         return 1.0;
     float size = float(header.shadowSize);
     float limit = 1.0 - max(0.03, 6.0 / size);  // keeps the filter inside its part of the atlas
@@ -143,11 +150,14 @@ float3 _haniyaSurroundings(_HaniyaBrdf b, Surface s, float3 ambient) {
     return sum * e.iblFog0.x * s.occlusion;
 }
 
-// Adds the lights of the scene to `sum`.
-float3 _haniyaDirect(Surface s, _HaniyaBrdf b, FrameHeader header, float3 sum) {
-    // Directional lights, then the point and spot lights of this pixel's cluster (or all of them).
-    uint localFirst = header.directionalCount, localCount = header.lightCount - header.directionalCount;
-    uint listAt = 0xffffffffu;
+// Directional lights, then the point and spot lights of this pixel's cluster (or all of them).
+struct _HaniyaLights { uint directional, count, listAt; };
+
+_HaniyaLights _haniyaLightsOf(Surface s, FrameHeader header) {
+    _HaniyaLights lights;
+    lights.directional = header.directionalCount;
+    lights.count = header.lightCount;
+    lights.listAt = 0xffffffffu;
     if (pc.views != 0xffffffffu) {
         ViewData view = buffers[pc.views].Load<ViewData>(pc.view * 112);
         float2 rel = (s.pixel - view.viewport.xy) / view.viewport.zw;
@@ -157,14 +167,38 @@ float3 _haniyaDirect(Surface s, _HaniyaBrdf b, FrameHeader header, float3 sum) {
         uint at = 4 + (view.base + (tz * clusterY + ty) * clusterX + tx) * clusterLights * 4;
         uint count = buffers[pc.clusters].Load(at);
         if (count < clusterLights) {
-            listAt = at;
-            localCount = count;
+            lights.listAt = at;
+            lights.count = header.directionalCount + count;
         }
     }
-    for (uint k = 0; k < header.directionalCount + localCount; ++k) {
-        uint i = k < header.directionalCount ? k
-               : listAt == 0xffffffffu ? localFirst + (k - header.directionalCount)
-               : buffers[pc.clusters].Load(listAt + 4 + (k - header.directionalCount) * 4);
+    return lights;
+}
+
+uint _haniyaLightIndex(_HaniyaLights lights, uint k) {
+    return k < lights.directional || lights.listAt == 0xffffffffu ? k : buffers[pc.clusters].Load(lights.listAt + 4 + (k - lights.directional) * 4);
+}
+
+LightSample _haniyaLight(FrameHeader header, uint index, Surface s, float3 normal) {
+    LightData light = buffers[pc.frame].Load<LightData>(lightsOffset + index * 64);
+    LightSample l;
+    l.radiance = lightRadiance(light, s.position, l.direction);
+    l.shadow = index == header.shadowLight ? shadowFactor(header, s.position, normal) : 1.0;
+    l.kind = uint(light.vector.w + 0.5);
+    return l;
+}
+
+// The lights that may reach a surface, for lighting it by hand: for (uint i = 0; i < lightCount(s); ++i) lightAt(s, i).
+uint lightCount(Surface s) { return _haniyaLightsOf(s, buffers[pc.frame].Load<FrameHeader>(0)).count; }
+LightSample lightAt(Surface s, uint i) {
+    FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
+    return _haniyaLight(header, _haniyaLightIndex(_haniyaLightsOf(s, header), i), s, normalize(s.normal));
+}
+
+// Adds the lights of the scene to `sum`.
+float3 _haniyaDirect(Surface s, _HaniyaBrdf b, FrameHeader header, float3 sum) {
+    _HaniyaLights lights = _haniyaLightsOf(s, header);
+    for (uint k = 0; k < lights.count; ++k) {
+        uint i = _haniyaLightIndex(lights, k);
         LightData light = buffers[pc.frame].Load<LightData>(lightsOffset + i * 64);
         float3 l;
         float3 radiance = lightRadiance(light, s.position, l);
@@ -182,6 +216,54 @@ float3 standardLighting(Surface s) {
     FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
     _HaniyaBrdf b = _haniyaBrdf(s);
     return _haniyaDirect(s, b, header, _haniyaSurroundings(b, s, header.ambient.rgb));
+}
+
+// What the engine makes of one light, and of the light from all around.
+float3 standardLight(Surface s, LightSample l) {
+    _HaniyaBrdf b = _haniyaBrdf(s);
+    float nl = dot(b.n, l.direction);
+    return nl <= 0.0 ? float3(0.0, 0.0, 0.0) : _haniyaReflected(b, l.direction, nl) * (l.radiance * l.shadow);
+}
+float3 standardAmbient(Surface s) {
+    return _haniyaSurroundings(_haniyaBrdf(s), s, buffers[pc.frame].Load<FrameHeader>(0).ambient.rgb);
+}
+
+// The surroundings seen in a direction, blurred by the roughness; the uniform ambient light without IBL.
+float3 sampleEnvironment(float3 dir, float roughness) {
+    EnvGpu e = _haniyaLoadEnv();
+    if (e.iblSlots.y == 0xffffffffu)
+        return buffers[pc.frame].Load<FrameHeader>(0).ambient.rgb;
+    return _haniyaPrefiltered(e, normalize(dir), roughness) * e.iblFog0.x;
+}
+
+// What a white surface facing `dir` receives from all around.
+float3 sampleIrradiance(float3 dir) {
+    EnvGpu e = _haniyaLoadEnv();
+    if (e.iblSlots.x == 0xffffffffu)
+        return buffers[pc.frame].Load<FrameHeader>(0).ambient.rgb;
+    return cubeTextures[NonUniformResourceIndex(e.iblSlots.x)].SampleLevel(
+        samplers[NonUniformResourceIndex(e.iblSlots.w)], normalize(dir), 0.0).rgb * e.iblFog0.x;
+}
+
+// The formula of atmosphere.fog, whether or not a shader replaces it for materials.
+float3 applyFog(float3 color, float3 position) { return _haniyaApplyBuiltinFog(color, length(pc.eye.xyz - position), position); }
+
+// A surface to light, with the usual values for everything not named.
+Surface surfaceAt(float3 position, float3 normal, float3 albedo, float metallic, float roughness) {
+    Surface s = (Surface)0;
+    s.position = position;
+    s.normal = s.clearcoatNormal = normalize(normal);
+    s.albedo = float4(albedo, 1.0);
+    s.metallic = metallic;
+    s.roughness = roughness;
+    s.occlusion = 1.0;
+    s.f0 = float3(0.04, 0.04, 0.04);
+    s.f90 = 1.0;
+    if (pc.views != 0xffffffffu) {
+        float4 viewport = buffers[pc.views].Load<ViewData>(pc.view * 112).viewport, w = float4(position, 1.0);
+        s.pixel = viewport.xy + (float2(dot(pc.viewRow0, w), dot(pc.viewRow1, w)) / dot(pc.viewRow3, w) * float2(0.5, -0.5) + 0.5) * viewport.zw;
+    }
+    return s;
 }
 
 // What the surface emits, dimmed by a clear coat over it.

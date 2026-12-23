@@ -74,7 +74,7 @@ void FrameRecorder::resolveShaders() {
             if (material.shader.empty()) continue;
             const auto it = materials->entries.find(material.shader);
             if (it == materials->entries.end() ||
-                (it->second.mode == ShaderMode::Hooks && hasHook(it->second.hooks, ShaderHook::Sky)))
+                (it->second.mode == ShaderMode::Hooks && (hasHook(it->second.hooks, ShaderHook::Sky) || hasHook(it->second.hooks, ShaderHook::Output))))
                 pushFallback("shader." + material.shader);
         }
     std::string skyShader = options.skyShader, fogShader = options.fogShader;
@@ -92,7 +92,7 @@ void FrameRecorder::resolveShaders() {
     if (!ids && !fogShader.empty()) {
         const auto it = materials->entries.find(fogShader);
         if (it != materials->entries.end() && it->second.mode == ShaderMode::Hooks &&
-            hasHook(it->second.hooks, ShaderHook::Fog) && it->second.extraBytes == 0 && materials->fogCompiler)
+            hasHook(it->second.hooks, ShaderHook::Fog) && materials->variantCompiler)
             activeFog = fogShader;
         else
             pushFallback("shader." + fogShader);
@@ -174,8 +174,8 @@ Result<Stats> FrameRecorder::run() {
 Result<std::vector<std::string>> FrameRecorder::recordPipeline() {
     HANIYA_TRY(linSmp, impl.linearSampler());
     PipelineRunContext pctx{
-        frame, list, target, desc, options, stats, packed, effects, shadowLight, constants.frame,
-        skyParamsBuf, skyParams, activeSky, linSmp, mainView, hasCanvas(),
+        frame, list, target, desc, options, stats, packed, effects, shadowLight, constants, works,
+        skyParamsBuf, skyParams, activeSky, activeFog, fogInputs, skyReads, linSmp, mainView, hasCanvas(),
         !iblReads.empty(), std::move(iblReads), &graph,
         [&](gpu::CommandList& l, gpu::TextureHandle shTex) -> Status {
             l.beginPass({{}, gpu::DepthAttachment{shTex, 1.0f}});
@@ -183,26 +183,13 @@ Result<std::vector<std::string>> FrameRecorder::recordPipeline() {
             l.endPass();
             return d;
         },
-        [&](gpu::CommandList& l, const SceneTargets& to, gpu::Format fmt, bool enc, bool doOpaque, bool doTransparent, bool inlineCanvas,
-            std::uint32_t sm) -> Status {
-            const bool clearPass = doOpaque;
-            const auto clr = clearOf(!enc);
-            l.beginPass({{{to.colour, clearPass ? std::optional<std::array<float, 4>>(clr) : std::nullopt, to.colourResolve}},
-                         gpu::DepthAttachment{to.depth, clearPass ? std::optional<float>(1.0f) : std::nullopt, to.depthResolve}});
-            const Which w = (doOpaque && doTransparent) ? (inlineCanvas ? Which::All : Which::ThreeD)
-                          : doOpaque ? Which::OpaqueOnly : Which::TransparentOnly;
-            auto d = drawWorks(l, w, {fmt, enc, samples, depth->format}, clr, sm);
+        [&](bool linear) { return clearOf(linear); },
+        [&](gpu::CommandList& l, const SceneDraw& d, std::optional<std::size_t> pass) -> Status {
+            l.beginPass(d.into);
+            const PassShape shape{d.format, d.encode, d.samples, depth->format, d.queue, d.background, d.keepDepth, d.output ? &*d.output : nullptr, d.inputs};
+            auto drawn = drawWorks(l, pass ? Which::Offscreen : d.canvas ? Which::All : Which::ThreeD, shape, d.clear, d.shadowMap, pass.value_or(SIZE_MAX));
             l.endPass();
-            return d;
-        },
-        [&](gpu::CommandList& l, std::size_t pi, const SceneTargets& to, gpu::Format fmt, bool enc, std::uint32_t sm, bool keepDepth) -> Status {
-            const auto& p = options.pipeline.passes[pi];
-            const auto clr = p.clearColor ? std::array<float, 4>{p.clearColor->r, p.clearColor->g, p.clearColor->b, p.clearColor->a}
-                                          : clearOf(!enc);
-            l.beginPass({{{to.colour, clr, to.colourResolve, to.mip, to.layer}}, gpu::DepthAttachment{to.depth, keepDepth ? std::nullopt : std::optional(1.0f), to.depthResolve}});
-            auto d = drawWorks(l, Which::Offscreen, {fmt, enc, to.colourResolve ? samples : 1, depth->format}, clr, sm, pi);
-            l.endPass();
-            return d;
+            return drawn;
         },
         [&](gpu::CommandList& l, gpu::TextureHandle colTex) -> Status {
             l.beginPass({{{colTex, std::nullopt}}, std::nullopt});

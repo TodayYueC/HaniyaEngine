@@ -1,0 +1,1 @@
+{ "mode": "hooks", "hooks": ["output"], "outputs": { "color": "vec4", "normal": "vec4", "glow": "vec4" } }

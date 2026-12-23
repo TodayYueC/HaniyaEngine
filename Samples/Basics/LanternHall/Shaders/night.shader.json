@@ -1,0 +1,1 @@
+{ "mode": "hooks", "hooks": ["sky"], "uniforms": { "low": "vec3", "high": "vec3", "moon": "vec3" } }
