@@ -183,7 +183,7 @@ TypeScript 静态场景（循环、函数、分组；放置生成的模型、导
 | --- | --- | --- |
 | `vertex(inout VertexInput v, DrawContext ctx)` | 风吹草、树叶摇曳、海面波浪、顶点挤出/抖动、广告牌 | 自动同步到**阴影通道**与 **GPU ID 拾取通道**（阴影和拾取不漂移！）、GPU 实例化与剔除 |
 | `surface(inout Surface s, SurfaceContext ctx)` | 三平面映射、世界空间苔藓/积雪、程序噪声粗糙度、溶解裁剪 | PBR、IBL、级联阴影、分簇光照、雾、ID 拾取 |
-| `light(Surface s, LightSample l, LightContext ctx) -> float3`（现状：环境光与 IBL 总会先加上，写了 `light` 也改不了；`M3-H` 增加环境光钩子） | **卡通色阶（Toon Ramp）、吉卜力暖冷阴影偏移、边缘光（Rim）、半兰伯特、水彩/素描阴影** | 所有平行光/点光/聚光、分簇加速、阴影衰减、HDR、Bloom |
+| `light(Surface s, LightSample l, LightContext ctx) -> float3`；环境光与反射光由 `ambient(Surface s, AmbientContext ctx) -> float3` 决定 | **卡通色阶（Toon Ramp）、吉卜力暖冷阴影偏移、边缘光（Rim）、半兰伯特、水彩/素描阴影** | 所有平行光/点光/聚光、分簇加速、阴影衰减、HDR、Bloom |
 | `sky(float3 dir, EnvContext ctx) -> float3` | 落日、赛博朋克夜空、云层渐变、异星天空 | 自动参与 **M3 IBL 烘焙**，让 `.glb` 与程序化物体统一受这套天空照亮 |
 | `fog(float3 color, float depth, float3 worldPos, EnvContext ctx) -> float3` | 风格化色彩雾、垂直雾墙、远景水墨淡出 | 不透明与透明物体统一应用 |
 | `effect(PostContext ctx) -> float4` | 基于**颜色 + 深度 + 法线（可选）**的描边、暗角、色差、油画、像素化 | 可声明半分辨率、命名参数与输入纹理 |

@@ -112,11 +112,28 @@ void shadowMain(ShadowVertexOut i) {
 }
 #endif
 
-#ifdef _HANIYA_HAS_LIGHT
+float3 _haniyaAround(Surface s, _HaniyaBrdf b, EnvContext env) {
+#ifdef _HANIYA_HAS_AMBIENT
+    AmbientContext around;
+    around.viewDir = b.v;
+    around.eye = pc.eye.xyz;
+    around.time = env.time;
+    around.tick = env.tick;
+    around.viewport = env.viewport;
+    around.ambient = env.ambient;
+    return ambient(s, around);
+#else
+    return _haniyaSurroundings(b, s, env.ambient);
+#endif
+}
+
 float3 _haniyaHookLighting(Surface s, EnvContext env) {
     FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
     _HaniyaBrdf b = _haniyaBrdf(s);
-    float3 sum = _haniyaSurroundings(b, s, header.ambient.rgb);
+    float3 sum = _haniyaAround(s, b, env);
+#ifndef _HANIYA_HAS_LIGHT
+    return _haniyaDirect(s, b, header, sum);
+#else
     LightContext lctx;
     lctx.viewDir = b.v;
     lctx.eye = pc.eye.xyz;
@@ -148,8 +165,8 @@ float3 _haniyaHookLighting(Surface s, EnvContext env) {
         sum += light(s, ls, lctx);
     }
     return sum;
-}
 #endif
+}
 
 // The surface after its hook, before the alpha mask.
 Surface _haniyaHooked(MaterialData m, VertexOut i, bool front, EnvContext env) {
@@ -181,11 +198,7 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
     if (s.unlit) {
         rgb = s.albedo.rgb + s.emissive;
     } else {
-#ifdef _HANIYA_HAS_LIGHT
         rgb = _haniyaHookLighting(s, env) + _haniyaEmitted(s);
-#else
-        rgb = standardLighting(s) + _haniyaEmitted(s);
-#endif
     }
 #ifdef _HANIYA_HAS_FOG
     rgb = fog(rgb, length(pc.eye.xyz - s.position), s.position, env);

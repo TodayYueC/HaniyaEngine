@@ -1,30 +1,8 @@
 // M2-B rejection & resource-safety contract tests (linked into DualLayerShaderTests).
-#include "GpuSupport.hpp"
+#include "ShadingSupport.hpp"
 
-#include <haniya/render/Components.hpp>
-#include <haniya/renderer/Renderer.hpp>
-
-#include <cstring>
 #include <limits>
 #include <regex>
-
-namespace r = haniya::render;
-namespace rr = haniya::renderer;
-using namespace gputest;
-
-namespace m2btest {
-struct Drawn {
-    std::vector<std::uint8_t> rgba;
-    std::vector<std::uint32_t> ids;
-    rr::Stats stats;
-};
-r::MeshData makeQuad(float half, float z = 0.0f);
-r::TextureData makeSolidTex(std::uint8_t r0, std::uint8_t g0, std::uint8_t b0, std::uint8_t a0, bool srgb = false);
-r::MeshInstance makeInst(r::MeshHandle m, r::MaterialHandle mat, bool castShadows = true);
-Drawn renderFrame(Device& dev, rr::Materials& materials, r::World& w, r::Resources& res,
-                  std::uint32_t W, std::uint32_t H, rr::Options opt = {}, std::uint64_t frameNo = 1);
-std::array<std::uint8_t, 4> pxAt(const std::vector<std::uint8_t>& rgba, std::uint32_t W, std::uint32_t x, std::uint32_t y);
-}  // namespace m2btest
 
 namespace {
 r::TextureData makeTex2x2() {

@@ -182,7 +182,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "    | { type: \"vec2\" | \"vec3\" | \"vec4\" | \"ivec2\" | \"ivec4\" | \"uvec2\" | \"uvec4\" | \"mat3\" | \"mat4\"; value: readonly number[] };\n";
     out << "  export type TextureBindingInput = TextureHandle | { texture: TextureHandle; filter?: FilterMode; wrap?: WrapInput; };\n";
     out << "  export type ShaderModeName = \"legacy\" | \"hooks\" | \"raw\" | \"compute\" | \"pass\";\n";
-    out << "  export type ShaderHookName = \"vertex\" | \"surface\" | \"light\" | \"sky\" | \"fog\";\n";
+    out << "  export type ShaderHookName = \"vertex\" | \"surface\" | \"light\" | \"ambient\" | \"sky\" | \"fog\";\n";
     out << R"(  /**
    * Slang code. What it defines depends on the mode:
    * - "hooks" (materials that keep instancing, shadows, IBL and picking): the functions named in `hooks`.

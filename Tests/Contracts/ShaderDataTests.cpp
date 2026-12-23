@@ -1,28 +1,8 @@
 // Compact GPU pixel verification of F16/U16/U32 custom vertex attribute decoding and
 // Mat3 (3x vec4 row padding), Mat4, Int, IVec2, Uint, UVec2 uniform packing.
-#include "GpuSupport.hpp"
+#include "ShadingSupport.hpp"
 
-#include <haniya/render/Components.hpp>
-#include <haniya/renderer/Renderer.hpp>
-
-#include <cstring>
 #include <vector>
-
-namespace r = haniya::render;
-namespace rr = haniya::renderer;
-using namespace gputest;
-
-namespace m2btest {
-struct Drawn {
-    std::vector<std::uint8_t> rgba;
-    std::vector<std::uint32_t> ids;
-    rr::Stats stats;
-};
-r::MeshInstance makeInst(r::MeshHandle m, r::MaterialHandle mat, bool castShadows = true);
-Drawn renderFrame(Device& dev, rr::Materials& materials, r::World& w, r::Resources& res,
-                  std::uint32_t W, std::uint32_t H, rr::Options opt = {}, std::uint64_t frameNo = 1);
-std::array<std::uint8_t, 4> pxAt(const std::vector<std::uint8_t>& rgba, std::uint32_t W, std::uint32_t x, std::uint32_t y);
-}  // namespace m2btest
 
 namespace {
 std::uint16_t toF16(float f) {

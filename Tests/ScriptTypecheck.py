@@ -81,7 +81,7 @@ def main():
             '  ctx.replaceTexture(ft, { width: 2, height: 2, format: "r32f", pixels: new Float32Array(4) });\n'
             '  const bh: BufferHandle = ctx.createBuffer({ usage: ["storage", "transferDst"], data: new Float32Array(4) });\n'
             '  ctx.updateBuffer(bh, 0, new Float32Array(2));\n'
-            '  ctx.compileShader({ name: "toon", mode: "hooks", hooks: ["vertex", "light"], uniforms: { cutoff: "float", m: "mat4" }, textures: ["ramp"], buffers: ["pal"], attributes: ["aPhase"], code: "" });\n'
+            '  ctx.compileShader({ name: "toon", mode: "hooks", hooks: ["vertex", "light", "ambient"], uniforms: { cutoff: "float", m: "mat4" }, textures: ["ramp"], buffers: ["pal"], attributes: ["aPhase"], code: "" });\n'
             '  ctx.compileShader({ name: "sim", mode: "compute", storageTextures: ["outImg"], buffers: ["pal"], code: "" });\n'
             '  ctx.compileShader({ name: "edge", mode: "pass", textures: ["inTex"], code: "" });\n'
             '  ctx.setAtmosphere({ toneMap: "agx", exposure: 1.0, bloom: { enabled: true, intensity: 0.2 }, sky: { mode: "rayleighMie" }, ibl: { enabled: true, envSize: 64 }, lut: { texture: ft, intensity: 0.5 } });\n'

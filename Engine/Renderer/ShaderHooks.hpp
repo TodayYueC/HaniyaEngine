@@ -47,6 +47,15 @@ struct LightContext {
     float2 viewport;
     float3 ambient;
 };
+// For the light that comes from all around instead of from one of the lights.
+struct AmbientContext {
+    float3 viewDir;
+    float3 eye;
+    float time;
+    uint tick;
+    float2 viewport;
+    float3 ambient;  // The uniform ambient light.
+};
 
 uint materialOf(uint instance) { return buffers[pc.visible].Load(instance * 16 + 8); }
 uint pickOf(uint instance) { return buffers[pc.visible].Load(instance * 16 + 4); }
@@ -59,6 +68,26 @@ float3 sampleEnvironment(float3 dir, float roughness, EnvContext ctx) {
             samplers[NonUniformResourceIndex(e.iblSlots.w)], normalize(dir),
             saturate(roughness) * e.iblFog0.y).rgb * e.iblFog0.x;
     return ctx.ambient;
+}
+
+float3 sampleEnvironment(float3 dir, float roughness, AmbientContext ctx) {
+    EnvContext env;
+    env.ambient = ctx.ambient;
+    return sampleEnvironment(dir, roughness, env);
+}
+
+// What a white surface facing `dir` receives from all around.
+float3 sampleIrradiance(float3 dir, AmbientContext ctx) {
+    EnvGpu e = _haniyaLoadEnv();
+    if (e.iblSlots.x == 0xffffffffu)
+        return ctx.ambient;
+    return cubeTextures[NonUniformResourceIndex(e.iblSlots.x)].SampleLevel(
+        samplers[NonUniformResourceIndex(e.iblSlots.w)], normalize(dir), 0.0).rgb * e.iblFog0.x;
+}
+
+// What the engine does without an `ambient` hook, s.occlusion included.
+float3 standardAmbient(Surface s, AmbientContext ctx) {
+    return _haniyaSurroundings(_haniyaBrdf(s), s, ctx.ambient);
 }
 
 float3 standardLight(Surface s, LightSample l, LightContext ctx) {

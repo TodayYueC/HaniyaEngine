@@ -72,6 +72,7 @@ inline renderer::ShaderHook parseShaderHooks(const nlohmann::json& arr) {
         if (s == "vertex") h |= renderer::ShaderHook::Vertex;
         else if (s == "surface") h |= renderer::ShaderHook::Surface;
         else if (s == "light") h |= renderer::ShaderHook::Light;
+        else if (s == "ambient") h |= renderer::ShaderHook::Ambient;
         else if (s == "sky") h |= renderer::ShaderHook::Sky;
         else if (s == "fog") h |= renderer::ShaderHook::Fog;
         else throw std::invalid_argument("unknown shader hook '" + s + "'");

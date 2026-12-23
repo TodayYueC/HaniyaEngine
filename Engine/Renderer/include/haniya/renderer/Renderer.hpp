@@ -59,6 +59,7 @@ enum class ShaderHook : std::uint32_t {
     Light = 1u << 2,
     Sky = 1u << 3,
     Fog = 1u << 4,
+    Ambient = 1u << 5,
 };
 constexpr ShaderHook operator|(ShaderHook a, ShaderHook b) noexcept {
     return static_cast<ShaderHook>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
@@ -77,7 +78,7 @@ struct ShaderUniform {
     bool operator==(const ShaderUniform&) const = default;
 };
 
-// A custom material: Legacy (`float4 shade(Surface s)`), Hooks (pluggable vertex/surface/light/sky/fog),
+// A custom material: Legacy (`float4 shade(Surface s)`), Hooks (pluggable vertex/surface/light/ambient/sky/fog),
 // or Raw (full vsMain + fsMain escape hatch). Keep name/code/params first for braced-init compat.
 struct ShaderSource {
     std::string name, code;

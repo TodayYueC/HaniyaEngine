@@ -143,10 +143,8 @@ float3 _haniyaSurroundings(_HaniyaBrdf b, Surface s, float3 ambient) {
     return sum * e.iblFog0.x * s.occlusion;
 }
 
-float3 standardLighting(Surface s) {
-    FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
-    _HaniyaBrdf b = _haniyaBrdf(s);
-    float3 sum = _haniyaSurroundings(b, s, header.ambient.rgb);
+// Adds the lights of the scene to `sum`.
+float3 _haniyaDirect(Surface s, _HaniyaBrdf b, FrameHeader header, float3 sum) {
     // Directional lights, then the point and spot lights of this pixel's cluster (or all of them).
     uint localFirst = header.directionalCount, localCount = header.lightCount - header.directionalCount;
     uint listAt = 0xffffffffu;
@@ -178,6 +176,12 @@ float3 standardLighting(Surface s) {
         sum += _haniyaReflected(b, l, nl) * radiance;
     }
     return sum;
+}
+
+float3 standardLighting(Surface s) {
+    FrameHeader header = buffers[pc.frame].Load<FrameHeader>(0);
+    _HaniyaBrdf b = _haniyaBrdf(s);
+    return _haniyaDirect(s, b, header, _haniyaSurroundings(b, s, header.ambient.rgb));
 }
 
 // What the surface emits, dimmed by a clear coat over it.

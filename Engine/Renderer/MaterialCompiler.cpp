@@ -204,7 +204,7 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
             return Error{ErrorCode::InvalidValue, path, "hooks shader must enable at least one hook"};
         const bool hasSky = hasHook(s.hooks, ShaderHook::Sky);
         const bool hasGeom = hasHook(s.hooks, ShaderHook::Vertex) || hasHook(s.hooks, ShaderHook::Surface) ||
-                             hasHook(s.hooks, ShaderHook::Light) || hasHook(s.hooks, ShaderHook::Fog);
+                             hasHook(s.hooks, ShaderHook::Light) || hasHook(s.hooks, ShaderHook::Ambient) || hasHook(s.hooks, ShaderHook::Fog);
         if (hasSky && hasGeom)
             return Error{ErrorCode::InvalidValue, path, "sky hook cannot be combined with geometry hooks"};
         if (hasSky && (!s.uniforms.empty() || !s.textures.empty() || !s.buffers.empty() || !s.attributes.empty() || !s.storageTextures.empty()))
@@ -271,6 +271,7 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
             if (hasHook(source.hooks, ShaderHook::Vertex)) text += "#define _HANIYA_HAS_VERTEX 1\n";
             if (hasHook(source.hooks, ShaderHook::Surface)) text += "#define _HANIYA_HAS_SURFACE 1\n";
             if (hasHook(source.hooks, ShaderHook::Light)) text += "#define _HANIYA_HAS_LIGHT 1\n";
+            if (hasHook(source.hooks, ShaderHook::Ambient)) text += "#define _HANIYA_HAS_AMBIENT 1\n";
             if (hasHook(source.hooks, ShaderHook::Fog) || !extraFogCode.empty()) text += "#define _HANIYA_HAS_FOG 1\n";
             text += detail::sharedEntryHelpers;
             text += detail::hookEntries;

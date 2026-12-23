@@ -99,7 +99,7 @@
 | `haniya describe`、报错提示与开发指南对应 v2 | 已完成：另有 `haniya new` 与 `haniya dts` | `M3-N` ✅ |
 | 用代码给出的样本创建声音，边播放边送入新样本 | 已完成：`gen.sound`、`ctx.createSound`、`ctx.createSoundStream`（[Outside.md](../Contracts/Outside.md)） | `M3-O` ✅ |
 | 不开窗口、不用显卡运行游戏，用作服务端 | 已完成：`haniya serve` 与 `player --server`（[Outside.md](../Contracts/Outside.md)） | `M3-O` ✅ |
-| `light` 钩子之外的环境光与反射光 | 引擎总是先加上环境光与 IBL，自定义画风不能去掉或改写 | `M3-H` |
+| `light` 钩子之外的环境光与反射光 | 已完成：`ambient` 钩子 | `M3-H` ✅ |
 | 自定义投影矩阵、灯光只照指定图层 | 无 | `M3-H` |
 | 多盏平行光同时投影、柔和阴影 | 只有一盏灯投影 | `M4-K` |
 | 实时间接光 | 无 | `M4-L`，试验达标才加入 |

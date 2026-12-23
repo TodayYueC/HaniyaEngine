@@ -70,4 +70,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-先看 `M3-O` 推送后的 CI（Linux 首次构建 Mbed TLS 与 libcurl），再开始 `M3-H`，其中环境光最先。
+继续 `M3-H`：环境光钩子已完成。其余按 [ImplementationPlan.md](ImplementationPlan.md) 逐项做，每项单独提交；最后把着色器接口写进 `haniya describe shaders`（现在 AI 只能从引擎源码读到 `Surface` 的字段和钩子签名）。

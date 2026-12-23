@@ -248,9 +248,10 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 - **128 字节完整 PBR 材质与管线状态（`MaterialPipelines.cpp`）**：`MaterialGpu` 扩展至 128 字节，接入 `normalTexture` + `normalScale`、`metallicRoughnessTexture`、`occlusionTexture` + `occlusionStrength`、`emissiveTexture` + `emissive` 及额外绑定缓冲槽/偏移；管线键覆盖 `BlendMode`（含 `Multiply`）、`CullMode`、`depthTest`、`depthWrite` 与 `polygonOffset`。
 - **双层 Slang 着色（`MaterialCompiler.cpp` / `ShaderCommon.hpp` / `ShaderHooks.hpp` / `ShaderHookEntries.hpp`）**：
   - `ShaderMode::Legacy`：兼容既有 `float4 shade(Surface s)` 与至多 4 个 `params`；
-  - `ShaderMode::Hooks`：通过 `ShaderHook` 位掩码显式启用 `vertex`、`surface`、`light`、`sky`、`fog` 中任意组合（`sky` 不可与几何钩子混用，且禁止声明 `uniforms`/`textures`/`buffers`/`attributes`）；
+  - `ShaderMode::Hooks`：通过 `ShaderHook` 位掩码显式启用 `vertex`、`surface`、`light`、`ambient`、`sky`、`fog` 中任意组合（`sky` 不可与几何钩子混用，且禁止声明 `uniforms`/`textures`/`buffers`/`attributes`）；
     - `vertex(inout VertexInput v, DrawContext ctx)` 自动复用于主颜色、级联阴影与 GPU ID 拾取通道，配合 `displacementBounds` 扩张 AABB 防止误剔除且无阴影/拾取漂移；
     - `surface(inout Surface s, SurfaceContext ctx)` 与 `light(Surface s, LightSample l, LightContext ctx)` 自动继承完整 PBR 槽、级联阴影、分簇光照（`light` 不提前跳过 `nl <= 0`，便于暖冷包裹着色）并预留 `sampleEnvironment`（`M2-C` 接入预过滤 IBL）；
+    - `ambient(Surface s, AmbientContext ctx) -> float3`（`M3-H`）代替引擎加上的全部环境光与反射光：返回 0 或固定颜色时，画面不受天空与 IBL 影响。`standardAmbient(s, ctx)` 是引擎原来的结果，`sampleIrradiance(dir, ctx)` 与 `sampleEnvironment(dir, roughness, ctx)` 读取漫反射与反射。自己返回的颜色需要环境遮蔽时乘 `s.occlusion`。不写这个钩子时画面逐字节不变（`OpenShading`）；
     - `Options::{skyShader,fogShader,time}` 或 `Atmosphere` 的 `sky.shader`、`fog.shader`（TS 的 `setAtmosphere({ sky: { shader: "名称" } })`，前者优先）接入场景级天空（支持纯天穹无物体 3D 视图）与雾；场景级 `fogShader` 自动跳过 2D `canvas`、非标准 `Legacy` 与 `Raw` 材质并要求 `extraBytes == 0`，材质自身启用 `ShaderHook::Fog` 时覆盖场景雾且支持自定义绑定；
   - `ShaderMode::Raw`：完整自定义 `vsMain` + `fsMain` 逃生舱，支持任意命名 `uniforms`（无 `float[4]` 上限，`Mat3`/`Mat4` 按行主序打包）、命名 `textures`（`sample_<name>`/`sampleLevel_<name>` + 独立采样器覆盖）、只读 SSBO `buffers`（`buffer_<name>`）与自定义顶点属性（`attr_<name>`）；ID/阴影通道走标准路径提供稳定拾取输出（需位移拾取/阴影时请使用 `ShaderHook::Vertex`）；
   - **诊断与回滚**：编译失败保留上一版已编译管线并在 `shader.<name>` 报错中给出精确 `line <N>:<C>:` 定位；缺失/类型不匹配的 uniform、非 `Sampled` 纹理或非 `Storage` 缓冲在 `packMaterials` 阶段 fail-fast；`player` 仍仅链接 `haniya_baked_materials`（零 Slang 编译器依赖）；`GlCompat` 对新增字段明确返回 `ErrorCode::Unsupported`。

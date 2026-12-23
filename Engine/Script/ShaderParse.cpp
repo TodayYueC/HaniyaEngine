@@ -13,7 +13,7 @@ constexpr std::pair<std::string_view, render::UniformType> uniformTypes[]{
     {"uvec4", render::UniformType::UVec4}, {"bool", render::UniformType::Bool}, {"mat3", render::UniformType::Mat3},
     {"mat4", render::UniformType::Mat4}};
 constexpr std::string_view shaderModes[]{"legacy", "hooks", "raw", "compute", "pass"};  // ShaderCompileRequest::mode
-constexpr std::string_view shaderHooks[]{"vertex", "surface", "light", "sky", "fog"};   // Bits of ShaderCompileRequest::hooks
+constexpr std::string_view shaderHooks[]{"vertex", "surface", "light", "sky", "fog", "ambient"};   // Bits of ShaderCompileRequest::hooks
 
 bool readInt32(JSContext* ctx, JSValueConst v, std::int32_t& out) {
     double d = 0;
