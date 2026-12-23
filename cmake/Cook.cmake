@@ -22,6 +22,7 @@ endforeach()
 haniya_source_digest("${cook_digest}" engineDigest ${digested} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/*.cmake")
 
 add_library(haniya_cook STATIC
+  Engine/Cook/Files.cpp
   Engine/Cook/Store.cpp
   Engine/Cook/Builder.cpp
   Engine/Cook/Modules.cpp

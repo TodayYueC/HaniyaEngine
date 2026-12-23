@@ -1,4 +1,5 @@
 #include "FileLock.hpp"
+#include "Files.hpp"
 #include <haniya/base/Sha256.hpp>
 #include <haniya/cook/Store.hpp>
 #include <algorithm>
@@ -101,14 +102,14 @@ Result<std::unique_ptr<Store>> Store::open(const fs::path& folder) {
     std::error_code ec;
     for (const char* name : {"products", "results", "inputs", "unfinished", "last"}) {
         fs::create_directories(folder / layout / name, ec);
-        if (ec) return Error{ErrorCode::MissingInput, folder.string(), "the build cache cannot be created: " + ec.message() +
+        if (ec) return Error{ErrorCode::MissingInput, shown(folder), "the build cache cannot be created: " + reason(ec) +
                                                                            "; choose another folder with --cache or build.cache"};
     }
     // Version control never picks the cache up, wherever it is.
     if (const auto ignore = folder / ".gitignore"; !fs::exists(ignore, ec)) std::ofstream(ignore, std::ios::binary) << "*\n";
     store->shared_->lock = FileLock::open(folder / layout / "lock");
     if (!store->shared_->lock || !store->shared_->lock->share())
-        return Error{ErrorCode::Locked, folder.string(), "the build cache cannot be locked; choose another folder with --cache or build.cache"};
+        return Error{ErrorCode::Locked, shown(folder), "the build cache cannot be locked; choose another folder with --cache or build.cache"};
     std::random_device random;
     store->shared_->own = base::sha256(std::to_string(random()) + "/" + std::to_string(random())).substr(0, 16);
     return store;
@@ -146,7 +147,7 @@ Status Store::write(const fs::path& file, std::span<const std::uint8_t> bytes, b
         return {};
     }
     const auto failed = [&](const std::string& why) {
-        return Error{ErrorCode::MissingInput, file.string(), "the build cache cannot be written: " + why};
+        return Error{ErrorCode::MissingInput, shown(file), "the build cache cannot be written: " + why};
     };
     fs::create_directories(file.parent_path(), ec);
     const auto unfinished = folder_ / layout / "unfinished" / (shared_->own + "-" + std::to_string(shared_->next++));
@@ -169,7 +170,7 @@ Status Store::write(const fs::path& file, std::span<const std::uint8_t> bytes, b
         }
         if (attempt == 20) {
             fs::remove(unfinished, ignored);
-            return failed(ec.message());
+            return failed(reason(ec));
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }

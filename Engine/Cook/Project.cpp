@@ -1,3 +1,4 @@
+#include "Files.hpp"
 #include "Release.hpp"
 #include <haniya/runtime/Scene.hpp>
 #include "EngineDigest.inc"
@@ -80,9 +81,9 @@ Result<Released> release(Opened& project, const Hosting& hosting, Store& store, 
     Result<Stripped> stripped = Stripped{};
     if (!project.manifest.entry.empty()) stripped = stripScripts(project, hosting, store, sources, options, builder, before, scripts);
     if (auto* error = std::get_if<Error>(&stripped)) return *error;
-    const auto folder = fs::absolute(settings.out).lexically_normal();
-    auto map = settings.map;
-    if (map.empty()) map = folder, map += ".map.json";
+    auto folder = fs::absolute(settings.out).lexically_normal();
+    if (!folder.has_filename()) folder = folder.parent_path();  // "game/" is "game".
+    auto map = fs::absolute(settings.map.empty() ? fs::path(folder).concat(".map.json") : settings.map).lexically_normal();
     return writeRelease(project, hosting, program, std::get<Stripped>(stripped), builder, sources, folder, map);
 }
 }  // namespace
@@ -194,6 +195,6 @@ Result<Report> lastReport(const fs::path& path, const BuildOptions& settings) {
     if (auto* error = std::get_if<Error>(&store)) return *error;
     if (const auto text = std::get<0>(store)->last(reportName(m)))
         if (auto report = readReport(*text)) return std::move(*report);
-    return Error{ErrorCode::MissingInput, m.root.string(), "this cache has no build of the project"};
+    return Error{ErrorCode::MissingInput, shown(m.root), "this cache has no build of the project"};
 }
 }

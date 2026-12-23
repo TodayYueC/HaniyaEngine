@@ -1,5 +1,5 @@
 // Loads modules for the build and tells an observer what happens on the way.
-#include "Internal.hpp"
+#include "BuildShared.hpp"
 #include <haniya/base/Sha256.hpp>
 #include <haniya/script/Build.hpp>
 #include <haniya/world/Replay.hpp>
@@ -70,7 +70,7 @@ std::string instrumented(const BuildPlan& plan, const std::string& module, const
 class Run final : public BuildRun, public Modules {
 public:
     Run(Instance& inst, BuildObserver& observer, const BuildPlan& plan, Program& program)
-        : inst_(inst), observer_(observer), plan_(plan), program_(program) {}
+        : inst_(inst), observer_(observer), plan_(plan), program_(program), shared_(inst.ctx) {}
     ~Run() override {
         for (auto& [module, get] : tops_) JS_FreeValue(inst_.ctx, get);
         JS_FreeValue(inst_.ctx, capture_);
@@ -98,7 +98,7 @@ public:
             if (JS_IsException(made)) return formatException(ctx, inst_, name);
             *function = made;
         }
-        return {};
+        return shared_.remember(inst_);
     }
 
     void declared(JSContext* ctx, Kind kind, const std::string& name) override {
@@ -194,15 +194,35 @@ public:
     }
     Captured look(const std::string& module, const std::string& name, bool functions) override {
         Captured out;
-        auto* ctx = inst_.ctx;
-        JSValue args[2]{valueOf(module, name, out), JS_NewBool(ctx, functions)};
-        if (JS_IsUninitialized(args[0])) return out;
-        JSValue text = JS_Call(ctx, look_, JS_UNDEFINED, 2, args);
-        JS_FreeValue(ctx, args[0]);
-        if (JS_IsException(text)) out.why = formatException(ctx, inst_, module).message;
-        else out.text = jsReadString(ctx, text);
-        if (out.text.starts_with('?')) out.why = "holds something out of sight";
-        JS_FreeValue(ctx, text);
+        JSValue value = valueOf(module, name, out);
+        if (JS_IsUninitialized(value)) return out;
+        out = lookOf(value, functions, module);
+        JS_FreeValue(inst_.ctx, value);
+        return out;
+    }
+    SharedChanges shared() override {
+        using Kind = SharedObjects::Change::Kind;
+        SharedChanges out;
+        shared_.changes([&](const SharedObjects::Change& change) {
+            auto& to = out[change.name];
+            if (change.kind == Kind::Removed || change.kind == Kind::Closed) {
+                to.look = to.value.text = change.kind == Kind::Removed ? "removed" : "not extensible";
+            } else if (change.kind == Kind::Prototype) {
+                to.look = lookOf(change.prototype, false, change.name).text;
+                to.value.why = "is another object";
+            } else {
+                const auto flags = std::to_string(change.now->flags) + " ";
+                if (change.now->flags & JS_PROP_GETSET) {
+                    to.look = lookOf(change.now->getter, false, change.name).text + flags + lookOf(change.now->setter, false, change.name).text;
+                    to.value.why = "has a getter or setter";
+                } else {
+                    to.look = lookOf(change.now->value, false, change.name).text + flags;
+                    to.value = describe(change.now->value, false, false);
+                    to.value.text += flags;
+                }
+                if (change.kind == Kind::Added) to.added = change.key;
+            }
+        });
         return out;
     }
     std::size_t nodes() const override { return nodes_.size(); }
@@ -243,6 +263,17 @@ private:
         JS_FreeValue(ctx, JS_GetException(ctx));
         out = {{}, "has no value yet", true};
         return JS_UNINITIALIZED;
+    }
+    Captured lookOf(JSValueConst value, bool functions, const std::string& where) {
+        auto* ctx = inst_.ctx;
+        JSValueConst args[2]{value, JS_NewBool(ctx, functions)};
+        JSValue text = JS_Call(ctx, look_, JS_UNDEFINED, 2, args);
+        Captured out;
+        if (JS_IsException(text)) out.why = formatException(ctx, inst_, where).message;
+        else out.text = jsReadString(ctx, text);
+        if (out.text.starts_with('?')) out.why = "holds something out of sight";
+        JS_FreeValue(ctx, text);
+        return out;
     }
     Captured describe(JSValueConst value, bool functions, bool literal) {
         auto* ctx = inst_.ctx;
@@ -290,6 +321,7 @@ private:
     BuildObserver& observer_;
     const BuildPlan& plan_;
     Program& program_;
+    SharedObjects shared_;
     std::map<std::string, JSValue> tops_;
     JSValue capture_ = JS_UNDEFINED, look_ = JS_UNDEFINED;
     std::vector<Declared> nodes_, others_;

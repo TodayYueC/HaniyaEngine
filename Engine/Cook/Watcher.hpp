@@ -41,8 +41,10 @@ public:
     std::vector<SiteResult> sites;
     std::map<StatementId, std::set<NameId>> changed, unsure;
     std::map<std::string, std::set<NameId>> byGenerator, unsureGenerator;  // By asset.
-    std::set<StatementId> declares;
+    std::map<std::string, std::set<std::string>> sharedByGenerator;       // What it changed that all modules share, by asset.
+    std::set<StatementId> declares;                                       // Matter to the game whatever uses them.
     std::map<NameId, Captured> finals;
+    script::SharedChanges sharedFinals;
 
     void statement(script::Modules& modules, const std::string& module, int next) override;
 
@@ -55,19 +57,22 @@ public:
 
 private:
     struct Open {
-        std::size_t site, nodes, others;
+        std::size_t site, nodes, others, shared;
         std::map<NameId, Captured> before;
     };
     struct Running {
         std::size_t index{};
         std::map<NameId, Captured> before;
-        std::size_t others{};
+        std::size_t others{}, shared{};
     };
+    void follow(const script::SharedChanges& now);
     std::map<NameId, Captured> look(script::Modules& modules, const std::set<NameId>& names) const;
     void compare(script::Modules& modules, const std::map<NameId, Captured>& before, std::set<NameId>& changes, std::set<NameId>& unknown) const;
 
     std::map<std::string, Running> running_;
     std::vector<Open> open_;
+    script::SharedChanges shared_;
+    std::vector<std::string> changedShared_;  // One after the other, apart from what static generators change.
 };
 
 script::BuildPlan watchingPlan(const ModuleGraph& graph, const std::vector<script::BuildPlan::Site>& sites);

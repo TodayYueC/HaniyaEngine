@@ -3,7 +3,7 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A`、`M3-B` 完成，等待第 14 轮审查
+## 当前状态：`M3-A`、`M3-B` 完成，第 14 轮审查的三个问题已修复，等待第 15 轮审查
 
 - **`M3-B`**：静态生成器剥离、发行输出 `haniya build --out`、来源查询 `haniya trace`、统一工程文件与场景加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Runtime.md](Contracts/Runtime.md)。
 - **`M3-A`**：构建图、磁盘缓存与 `haniya build`，契约见 [Cook.md](Contracts/Cook.md)。
@@ -21,7 +21,7 @@
 
 ## 已验证（2026-12-23）
 
-- `build-c4` 与 `build-vk` 全部测试通过，数量见 [Progress.md](Progress.md)；`build-vk` 串行运行，校验层与同步校验 0 错误 0 警告。
+- 第 14 轮修复之前（`556c1d4`），`build-c4` 与 `build-vk` 全部测试通过，数量见 [Progress.md](Progress.md)；`build-vk` 串行运行，校验层与同步校验 0 错误 0 警告。修复之后只在 `build-vk` 跑了 `Cook`、`CookProject`、`Release`，其余留到阶段验收。
 - 抗锯齿与阴影各档、`StylizedBay` 在 RTX 4070 SUPER 和 UHD 770 上的耗时见 [Renderer.md](Contracts/Renderer.md) 与 [M2Report.md](Contracts/M2Report.md)。
 - 真实窗口：微软拼音输入中文、鼠标锁定、改键后重开、预览窗口热重载，逐项结果见 `M2Report.md` 第 8 节。
 - 推送后的 GitHub CI 结果以仓库 Actions 页面中最新提交的记录为准。
@@ -45,4 +45,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-`M3-B` 已完成，等待第 14 轮审查；在此之前不开始后续任务。审查通过后从 `M3-K` 开始，不先做 `M3-C`、`M3-D`、`M3-G`、`M3-H`。
+`M3-B` 与第 14 轮审查修复已完成，等待第 15 轮审查；在此之前不开始后续任务。审查通过后从 `M3-K` 开始，不先做 `M3-C`、`M3-D`、`M3-G`、`M3-H`。

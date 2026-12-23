@@ -211,6 +211,52 @@ export const g = defineAsset("after", () => gen.box({ width: state }));
     need(node(first, "generator:after").outcome.product == node(second, "generator:after").outcome.product, "a value after a change is not followed");
 }
 
+// However a module changes what all modules share, an old cache gives what an empty one does.
+void shared() {
+    const std::string head = "import { defineAsset, gen } from \"@haniya/engine\";\n";
+    const auto asset = [](const std::string& width) { return "export const a = defineAsset(\"a\", () => gen.box({ width: " + width + " }));\n"; };
+    const std::pair<std::string, std::string> ways[] = {  // "@" is the number that changes.
+        {"Object.defineProperty(Number.prototype, 'twice', { configurable: true, get() { return this * @; } });\n", "(3).twice"},
+        {"import { patch } from './patch.js';\npatch(Math);\n", "Math.extra()"},
+        {"(0, globalThis).size = @;\n", "size"},
+        {"(0, eval)('var made = @');\n", "made"},
+        {"Object.setPrototypeOf(Math, { below: @ });\n", "Math.below"},
+        {"import { patch } from './patch.js';\nclass Shape { width() { return 5; } }\npatch(Shape.prototype);\n", "new Shape().extra()"},
+        {"const inner = Object.getPrototypeOf([][Symbol.iterator]()), { next } = inner;\ninner.next = function () { const r = next.call(this); return r.done ? r : { value: r.value + @, done: false }; };\n", "[...[1]][0]"},
+    };
+    for (const auto& [change, width] : ways) {
+        Folder f("shared"), cache("cache-shared");
+        f.write("project.haniya", manifest);
+        const auto with = [&](const std::string& number) {
+            const auto put = [&](std::string text) {
+                for (auto at = text.find('@'); at != text.npos; at = text.find('@')) text.replace(at, 1, number);
+                return text;
+            };
+            f.write("dist/patch.js", put("export function patch(t) { t.extra = () => @; }\n"));
+            f.write("dist/main.js", head + put(change) + asset(width));
+        };
+        with("1");
+        const auto first = good(f, cache.path);
+        with("2");
+        Folder empty("cache-shared-empty");
+        const auto old = good(f, cache.path), fresh = good(f, empty.path);
+        const auto product = [](const Report& r) { return node(r, "content:a").outcome.product; };
+        need(product(old) == product(fresh), "an old cache gives another product after " + change);
+        need(product(old) != product(first), "the number does not matter in " + change);
+        const auto& again = node(good(f, cache.path), "generator:a").outcome;
+        need(again.state == State::Reused || !again.reason.empty(), "no reason after " + change);
+    }
+    // Plain values count by themselves, and a generator that makes the change says so.
+    Folder f("shared"), cache("cache-shared");
+    f.write("project.haniya", manifest);
+    f.write("dist/main.js", head + "globalThis.size = 2;\n" + asset("size"));
+    good(f, cache.path);
+    f.write("dist/main.js", head + "globalThis.size = 2;\n" + asset("size") + "// edited\n");
+    need(node(good(f, cache.path), "generator:a").outcome.state == State::Reused, "a plain global makes the generator run again");
+    f.write("dist/main.js", head + asset("Object.assign(Math, { extra: 3 }).extra"));
+    has(good(f, cache.path), "generator:a", "it changes Math.extra, which all modules share");
+}
+
 void errors() {
     Folder f("errors"), cache("cache-errors");
     f.write("project.haniya", manifest);
@@ -269,6 +315,7 @@ int main(int argc, char** argv) {
         incremental();
         places();
         uncacheable();
+        shared();
         errors();
         bakes();
     } catch (const std::exception& e) {

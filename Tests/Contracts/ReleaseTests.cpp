@@ -50,10 +50,11 @@ bool has(const std::string& text, const std::string& what) { return text.find(wh
 
 constexpr const char* manifest = R"({"format":2,"id":"0123456789abcdef0123456789abcdef","name":"Release","entry":"dist/main.js","source":"src/main.ts","limits":{"scriptStackKiB":2048}})";
 
-Report build(const Folder& f, const Folder& cache) {
+Report build(const Folder& f, const Folder& cache, const std::string& out = "out/game", const std::string& map = {}) {
     BuildOptions options;
     options.cache = cache.path;
-    options.out = f.path / "out/game";
+    options.out = f.path / out;
+    if (!map.empty()) options.map = f.path / map;
     return take(cook::build(f.path, {}, options));
 }
 Report release(const Folder& f, const Folder& cache) {
@@ -221,6 +222,39 @@ defineSystem({ name: "s", run() { return stones; } });
     fails("let n = 0;\ndefineAsset(\"a\", () => gen.box({ width: ++n }));\nconsole.log(n);\n", "dist/main.js:3:", "changes the variable n of dist/main.js");
 }
 
+// What modules change of the things they share stays in the game. What only the build runs can't.
+void shared() {
+    Folder f("shared"), cache("shared-cache");
+    f.write("project.haniya", manifest);
+    f.write("dist/patch.js", "export function patch(t) { t.extra = () => 4; }\n");
+    const std::string head = "import { defineAsset, defineSystem, gen } from \"@haniya/engine\";\n";
+    f.write("dist/main.js", head + R"(import { patch } from "./patch.js";
+Object.defineProperty(Number.prototype, "twice", { get() { return this * 2; } });
+patch(Math);
+function house(name) { patch(String); String.houses = (String.houses ?? 0) + 1; return defineAsset(name, gen.box({ width: Math.extra() })); }
+house("a"); house("b");
+defineAsset("c", () => gen.box({ width: (3).twice }));
+console.log((3).twice, Math.extra(), String.houses);
+)");
+    const auto js = same(f, release(f, cache));
+    need(!has(js, "gen.box"), "a generator is left:\n" + js);
+
+    const auto changes = [&](const std::string& change, const std::string& game) {
+        f.write("dist/main.js", head + "defineAsset(\"a\", () => {\n  " + change + "\n  return gen.box();\n});\n" + game);
+        return build(f, cache);
+    };
+    const auto refused = [&](const std::string& change, const std::string& game, const std::string& what) {
+        const auto e = changes(change, game).error;
+        need(e && has(e->path, "dist/main.js:2:") && has(e->message, "changes " + what), "not told about " + what + (e ? ": " + e->path + ": " + e->message : ""));
+    };
+    refused("Reflect.set(Math, \"extra\", 1);", "console.log(Math.extra);\n", "Math.extra");
+    refused("Array.prototype.at = () => 1;", "console.log([1, 2].at(1));\n", "Array.prototype.at");
+    refused("Object.assign(gen, { mine: 1 });", "console.log(gen.mine);\n", "gen.mine");
+    // Nobody asks for it, so the author only hears of it.
+    const auto alone = changes("Math.extra = 1;", "console.log(\"on\");\n");
+    need(!alone.error && alone.released->notes.size() == 1 && has(alone.released->notes[0], "changes Math.extra"), "a harmless change is refused or not mentioned");
+}
+
 // Each thing that static content may not read, with its place.
 void audit() {
     Folder f("audit"), cache("audit-cache");
@@ -332,6 +366,52 @@ void folders() {
     need(readFile(release(f, cache).released->folder / "Data/levels/one.txt") == "1", "build.include was not packed");
 }
 
+// Whatever goes wrong, the earlier release is there afterwards, and the next build works.
+void replaces() {
+    Folder f("replaces"), cache("replaces-cache");
+    f.write("project.haniya", manifest);
+    const auto version = [&](const std::string& text) { f.write("dist/main.js", "import { defineAsset, gen } from \"@haniya/engine\";\ndefineAsset(\"a\", gen.box());\n" + text); };
+    const auto made = [&](const Report& report, const std::string& what) {
+        need(!report.error, what + ": " + (report.error ? report.error->path + ": " + report.error->message : ""));
+        std::size_t entries = 0;
+        for (const auto& entry : fs::directory_iterator(f.path / "out")) (void)entry, ++entries;
+        need(entries == 2, what + ": something else than the release and its map is left");
+        return all(f.path / "out/game") + readFile(f.path / "out/game.map.json");
+    };
+    const auto now = [&] { return all(f.path / "out/game") + readFile(f.path / "out/game.map.json"); };
+    version("console.log(1);\n");
+    const auto first = made(build(f, cache), "the first release");
+    need(made(build(f, cache, "out/game/"), "with a slash") == first, "a slash at the end makes another release");
+    need(made(build(f, cache, (fs::path("out/game") / "").string()), "with a separator") == first, "a separator at the end makes another release");
+
+    const auto fails = [&](const Report& report, const std::string& what) {
+        need(report.error.has_value(), what + " does not fail");
+        need(now() == first, what + " damaged the earlier release");
+        need(Json::parse(reportJson(report)).at("error").is_object(), what + " gives no error");
+        (void)Game(f.path / "out/game");
+        return *report.error;
+    };
+    version("console.log(2;\n");
+    fails(build(f, cache), "a syntax error");
+    version("console.log(2);\n");
+    fails(build(f, cache, "out/game", "out/game/map.json"), "a map in the release");
+    fs::create_directories(f.path / "maps/full/folder");
+    fails(build(f, cache, "out/game", "maps/full"), "a map that can't be written");
+#ifdef _WIN32
+    {
+        std::ifstream held(f.path / "out/game/project.haniya");
+        const auto e = fails(build(f, cache), "a file in use");
+        need(has(e.path, "out/game") && has(e.message, "(error "), "the reason is missing: " + e.path + ": " + e.message);
+        need(Json(e.message).dump().size() > 0, "the reason is not UTF-8");
+    }
+#endif
+    const auto second = made(build(f, cache), "after the failures");
+    need(second != first, "the next build changed nothing");
+    // Killed between putting the old one away and the new one in its place.
+    fs::rename(f.path / "out/game", f.path / "out/game.haniya-previous");
+    need(made(build(f, cache), "after a killed build") == second, "a killed build changed the release");
+}
+
 // Not a test: releases a project from outside.
 int outside(char** argv) {
     BuildOptions options;
@@ -347,11 +427,13 @@ int main(int argc, char** argv) try {
     if (argc == 4) return outside(argv);
     strips();
     mixtures();
+    shared();
     audit();
     traces();
     scenes(false);
     scenes(true);
     folders();
+    replaces();
     std::cout << "releases ok\n";
 } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";

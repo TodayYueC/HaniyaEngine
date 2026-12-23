@@ -3,6 +3,7 @@
 // is noted with the statement that made it, functions of static generators can be answered from a
 // cache, and what must not decide a static product is found out. Players do not link this.
 #include <haniya/script/Types.hpp>
+#include <map>
 #include <memory>
 
 namespace haniya::script {
@@ -12,6 +13,15 @@ struct Captured {
     std::string why;     // Why there is no text.
     bool unset = false;  // Its declaration has not run yet.
 };
+
+// Something all modules share that is not as it was before the first of them ran: a global, a member of
+// a built-in object or prototype, or of something @haniya/engine exports.
+struct SharedChange {
+    std::string look;   // To compare with another time. It starts with "?" when parts are out of sight.
+    Captured value;     // All about it, as text, or why that is not known.
+    std::string added;  // The name of a property that was not there before.
+};
+using SharedChanges = std::map<std::string, SharedChange>;  // By name, such as "Math.extra".
 
 struct GeneratorProduct {
     std::vector<content::Node> nodes;  // Keys the generator did not choose are "\1" and a number.
@@ -42,7 +52,7 @@ struct BuildPlan {
     };
     std::map<std::string, Module> modules;
     std::string capture;  // The source of Capture.js.
-    std::string look;     // The source of Look.js, for Modules::look.
+    std::string look;     // The source of Look.js.
     std::vector<Site> sites;
 };
 
@@ -53,6 +63,7 @@ public:
     virtual Captured capture(const std::string& module, const std::string& name, bool functions, bool literal) = 0;
     // Tells whether two values look alike; with `why` set they could differ out of sight.
     virtual Captured look(const std::string& module, const std::string& name, bool functions) = 0;
+    virtual SharedChanges shared() = 0;                 // However they were made.
     virtual std::size_t nodes() const = 0;   // Declared so far.
     virtual std::size_t others() const = 0;  // Components, events, systems and tests, and what was logged outside of static generators.
 };

@@ -25,7 +25,12 @@
       const code = Function.prototype.toString.call(v);
       if (!functions && !code.includes("[native code]")) unsure = true;
       const own = Reflect.ownKeys(v).filter((key) => key !== "length" && key !== "name" && key !== "prototype");
-      return `function ${code}{${own.map((key) => `${String(key)}:${text(Object.getOwnPropertyDescriptor(v, key).value)}`).join(",")}}`;
+      const made = Object.getOwnPropertyDescriptor(v, "prototype")?.value;  // Members of a class may change.
+      const members = !made ? [] : Reflect.ownKeys(made).filter((key) => key !== "constructor").map((key) => {
+        const member = Object.getOwnPropertyDescriptor(made, key);
+        return `${String(key)}=${["value", "get", "set"].map((part) => Object.hasOwn(member, part) ? text(member[part]) : "").join()}`;
+      });
+      return `function ${code}{${members.join()}}{${own.map((key) => `${String(key)}:${text(Object.getOwnPropertyDescriptor(v, key).value)}`).join(",")}}`;
     }
     if (ArrayBuffer.isView(v)) return `${Object.prototype.toString.call(v)}${v.length} ${sha256(v)}`;
     if (v instanceof Map) return `Map{${[...v].map(([key, item]) => `${text(key)}=>${text(item)}`).join(",")}}`;

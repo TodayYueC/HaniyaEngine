@@ -18,6 +18,7 @@ public:
 
 protected:
     const ModuleGraph& graph_;
+    script::SharedChanges sharedBefore_, sharedAfter_;  // The last generator.
 
 private:
     // The code that leads to the generator and everything it uses, as parameters of its node.
@@ -30,6 +31,8 @@ private:
     std::map<std::pair<std::string, std::size_t>, int> calls_;
 };
 
+// Names of what is another in `b` than in `a`.
+std::set<std::string> differences(const script::SharedChanges& a, const script::SharedChanges& b);
 script::BuildPlan planOf(const ModuleGraph&);
 Values commonValues(const Opened&, const Hosting&, Sources&);  // All that modules can see besides their own text.
 Node scriptNode(const Opened&, Sources&, const std::vector<std::string>& paths, const Values& common, const std::string& id);

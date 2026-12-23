@@ -23,24 +23,31 @@ Result<std::map<std::string, Chain>> callsAround(const ModuleGraph& graph, const
     return out;
 }
 
+void Watcher::follow(const script::SharedChanges& now) {
+    for (const auto& name : differences(shared_, now)) changedShared_.push_back(name);
+    shared_ = now;
+}
+
 void Watcher::statement(script::Modules& modules, const std::string& module, int next) {
     const auto& m = graph_.modules().at(module);
+    follow(modules.shared());
     if (const auto it = running_.find(module); it != running_.end()) {
-        const auto& [index, before, others] = it->second;
+        const auto& [index, before, others, shared] = it->second;
         compare(modules, before, changed[{module, index}], unsure[{module, index}]);
-        if (modules.others() != others) declares.insert({module, index});
+        if (modules.others() != others || changedShared_.size() != shared) declares.insert({module, index});
         running_.erase(it);
     }
     if (next < 0 || m.statements[std::size_t(next)].quiet) return;
     const auto& s = m.statements[std::size_t(next)];
     auto variables = graph_.closure(module, s.uses).variables;
     for (const auto& name : s.names) variables.erase({module, name});
-    running_[module] = {std::size_t(next), look(modules, variables), modules.others()};
+    running_[module] = {std::size_t(next), look(modules, variables), modules.others(), changedShared_.size()};
 }
 
 void Watcher::enter(script::Modules& modules, std::size_t site) {
     sites.resize(places.size());
-    Open open{site, modules.nodes(), modules.others(), {}};
+    follow(modules.shared());
+    Open open{site, modules.nodes(), modules.others(), changedShared_.size(), {}};
     if (const auto it = running_.find(places[site].module); it != running_.end())
         if (const auto s = suspects.find({places[site].module, it->second.index}); s != suspects.end()) open.before = look(modules, s->second);
     open_.push_back(std::move(open));
@@ -56,6 +63,8 @@ void Watcher::leave(script::Modules& modules, std::size_t site, const Captured& 
     for (auto i = open.nodes; i < modules.nodes(); ++i) out.nodes.insert(i);
     if (!value.why.empty()) out.why = "its value " + value.why;
     if (modules.others() != open.others) out.why = "it does more than declare content";
+    follow(modules.shared());
+    if (changedShared_.size() != open.shared) out.why = "it changes " + changedShared_[open.shared] + ", which all modules share";
     std::set<NameId> ignored;
     compare(modules, open.before, out.changes, ignored);
 }
@@ -66,11 +75,15 @@ Result<GeneratorProduct> Watcher::generate(script::Modules& modules, script::Gen
     std::map<NameId, Captured> before;
     if (const auto* s = graph_.statementAt(place, &index)) before = look(modules, graph_.closure(place.module, s->uses).variables);
     auto out = Observer::generate(modules, call);
+    follow(sharedBefore_);
+    if (auto names = differences(sharedBefore_, sharedAfter_); !names.empty()) sharedByGenerator[call.key].merge(names);
+    shared_ = sharedAfter_;
     compare(modules, before, byGenerator[call.key], unsureGenerator[call.key]);
     return out;
 }
 
 void Watcher::finished(script::Modules& modules) {
+    sharedFinals = modules.shared();
     for (const auto& [path, m] : graph_.modules())
         for (const auto& [name, facts] : m.names)
             if (!m.isCode(name) && name != "*default*") finals[{path, name}] = modules.look(path, name, facts.functions);
@@ -93,7 +106,6 @@ void Watcher::compare(script::Modules& modules, const std::map<NameId, Captured>
 
 script::BuildPlan watchingPlan(const ModuleGraph& graph, const std::vector<script::BuildPlan::Site>& sites) {
     auto plan = planOf(graph);
-    plan.look = cookScript("Look.js");
     plan.sites = sites;
     for (const auto& [path, m] : graph.modules()) {
         auto& stops = plan.modules.at(path).stops;

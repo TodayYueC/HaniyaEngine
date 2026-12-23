@@ -1,6 +1,7 @@
 // Writes what a build made as a folder the game runs from, and beside it, for developers only, the
 // file that leads from there back to the TypeScript.
 #include "Release.hpp"
+#include "Files.hpp"
 #include <haniya/base/Digest.hpp>
 #include <haniya/base/Sha256.hpp>
 #include <haniya/content/Codec.hpp>
@@ -18,10 +19,6 @@ constexpr const char* contentFile = "built/content.bin";
 constexpr int mapFormat = 1;
 
 std::span<const std::uint8_t> bytesOf(std::string_view text) { return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}; }
-std::string shown(const fs::path& path) {
-    const auto text = path.generic_u8string();
-    return {text.begin(), text.end()};
-}
 Status write(const fs::path& file, std::span<const std::uint8_t> bytes) {
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
@@ -41,27 +38,22 @@ public:
         out_.folder = folder;
         out_.map = map;
         std::error_code ec;
+        const auto inside = map.lexically_relative(folder);
+        if (!inside.empty() && *inside.begin() != "..")
+            return Error{ErrorCode::InvalidValue, shown(map), "the map shows the source and must not be in the release; choose a place outside of " + shown(folder)};
+        Replacement place(folder, map);
+        if (auto error = place.recover()) return *error;
         if (fs::exists(folder, ec) && !fs::is_empty(folder, ec)) {
             // Only what an earlier build wrote may go.
             auto before = runtime::loadProject(folder);
             const auto* manifest = std::get_if<runtime::ProjectManifest>(&before);
             if (!manifest || !manifest->built) return Error{ErrorCode::Conflict, shown(folder), "is not empty and holds no earlier release; choose another folder"};
         }
-        work_ = folder;
-        work_ += ".partial";
-        fs::remove_all(work_, ec);
-        auto done = make();
-        if (!done) done = verify();
-        if (!done) {
-            fs::remove_all(folder, ec);
-            fs::rename(work_, folder, ec);
-            if (ec) done = Error{ErrorCode::MissingInput, shown(folder), "cannot be replaced: " + ec.message()};
-        }
-        if (!done && !map.empty()) done = write(map, bytesOf(mapJson().dump(1, ' ', false, Json::error_handler_t::replace)));
-        if (done) {
-            fs::remove_all(work_, ec);
-            return *done;
-        }
+        work_ = place.work();
+        if (auto error = make()) return *error;
+        if (auto error = verify()) return *error;
+        if (auto error = write(place.workMap(), bytesOf(mapJson().dump(1, ' ', false, Json::error_handler_t::replace)))) return *error;
+        if (auto error = place.commit()) return *error;
         for (const auto& entry : fs::recursive_directory_iterator(folder, ec))
             if (entry.is_regular_file(ec)) ++out_.files, out_.bytes += entry.file_size(ec);
         return std::move(out_);

@@ -329,19 +329,20 @@ private:
         struct Checker final : script::BuildObserver {
             const ModuleGraph& graph;
             std::map<NameId, Captured> finals;
+            script::SharedChanges shared;
             explicit Checker(const ModuleGraph& g) : graph(g) {}
             void statement(script::Modules&, const std::string&, int) override {}
             Result<GeneratorProduct> generate(script::Modules&, script::GeneratorCall& call) override {
                 return Error{ErrorCode::Conflict, call.location, "the static generator of \"" + call.key + "\" is still there"};
             }
             void finished(script::Modules& all) override {
+                shared = all.shared();
                 for (const auto& [path, m] : graph.modules())
                     for (const auto& [name, f] : m.names)
                         if (!m.isCode(name) && name != "*default*") finals[{path, name}] = all.look(path, name, f.functions);
             }
         } checker(left);
-        auto plan = planOf(left);
-        plan.look = cookScript("Look.js");
+        const auto plan = planOf(left);
         Context* reading = &context;
         auto loaded = loadModules(project_, hosting_, reading, std::move(modules), plan, checker, packed());
         if (auto* error = std::get_if<Error>(&loaded)) return fail(error->path, error->message);
@@ -354,10 +355,24 @@ private:
                 if (rewriter_->needed().contains(name))
                     return Error{ErrorCode::Undeclared, whereIs(asset), "the static generator of \"" + asset + "\" changes the variable " + name.second + " of " + name.first +
                                                                             ", which the game uses too; the build runs it, the game does not. Give the generator its own value"};
+        std::set<std::string> ofGenerators;
+        for (const auto& [asset, names] : watcher_->sharedByGenerator)
+            for (const auto& name : names) {
+                ofGenerators.insert(name);
+                if (sees(name)) return Error{ErrorCode::Undeclared, whereIs(asset), "the static generator of \"" + asset + "\" changes " + name + ", which all modules share and the game may use; "
+                                                                                    "the build runs it, the game does not. Make the change at the top of a module, where both run it"};
+            }
         const auto expected = contract(program_, varies_), got = contract(program, varies_);
         for (std::size_t i = 0; i < std::max(expected.size(), got.size()); ++i)
             if (i >= expected.size() || i >= got.size() || expected[i] != got[i])
                 return fail(project_.manifest.entry, i < expected.size() ? "missing or different: " + named(expected[i]) : "new: " + named(got[i]));
+        for (const auto& name : differences(watcher_->sharedFinals, checker.shared)) {
+            if (ofGenerators.contains(name)) continue;
+            const auto was = watcher_->sharedFinals.find(name), now = checker.shared.find(name);
+            const bool both = was != watcher_->sharedFinals.end() && now != checker.shared.end();
+            if (!both || (!varies_ && was->second.value.why.empty() && now->second.value.why.empty() && plain(was->second.look) != plain(now->second.look)))
+                return fail(project_.manifest.entry, name + ", which all modules share, is not the same");
+        }
         if (varies_) return {};
         for (const auto& [name, now] : checker.finals) {
             const auto was = watcher_->finals.find(name);
@@ -366,6 +381,16 @@ private:
         }
         return {};
     }
+    // Whether what is left of the modules may notice the change. A new property has to be asked for by
+    // name; what was there before is used in ways that no text shows.
+    bool sees(const std::string& name) const {
+        const auto it = watcher_->sharedFinals.find(name);
+        const auto added = it == watcher_->sharedFinals.end() ? std::string{} : it->second.added;
+        const bool symbol = added.starts_with('[');
+        return std::any_of(out_.modules.begin(), out_.modules.end(), [&](const auto& m) {
+            return m.second.find_first_not_of(" \t\r\n") != std::string::npos && (added.empty() || symbol || m.second.find(added) != std::string::npos);
+        });
+    }
     std::string whereIs(const std::string& asset) const {
         for (const auto& g : program_.generators) if (g.key == asset) return g.location;
         return asset;
@@ -373,6 +398,9 @@ private:
 
     void report() {
         for (const auto& [path, m] : graph().modules()) if (!out_.modules.contains(path)) out_.removed.push_back(path);
+        for (const auto& [asset, names] : watcher_->sharedByGenerator)
+            for (const auto& name : names)
+                out_.notes.push_back(whereIs(asset) + ": the static generator of \"" + asset + "\" changes " + name + ", which all modules share. The build runs it, the game does not");
         std::set<NameId> said;
         for (const auto& [asset, names] : watcher_->unsureGenerator)
             for (const auto& name : names)

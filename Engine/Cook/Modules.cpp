@@ -34,9 +34,6 @@ Uses usesOf(const Json& j) {
     }
     return out;
 }
-// Changing what every module shares cannot be followed by names.
-const std::set<std::string, std::less<>> shared = {"globalThis", "eval", "Function", "Reflect", "Object", "Array", "Math", "JSON", "Number", "String",
-    "Boolean", "BigInt", "Symbol", "Map", "Set", "Date", "RegExp", "Promise", "Error", "ArrayBuffer", "Float32Array", "Uint8Array", "console", "performance"};
 }  // namespace
 
 Place Place::parse(std::string_view text) {
@@ -182,7 +179,7 @@ void ModuleGraph::visit(Closure& out, const std::string& module, const std::stri
         if (name == "globalThis" || name == "eval" || name == "Function") out.obstacle = "it uses " + name;
         return;
     }
-    if (!m.isCode(name)) out.variables.insert({module, name});
+    (m.isCode(name) ? out.code : out.variables).insert({module, name});
     if (!out.statements.insert({module, it->second.statement}).second) return;
     const auto& statement = m.statements[it->second.statement];
     for (const auto& other : statement.names) if (!m.isCode(other)) out.variables.insert({module, other});
@@ -192,9 +189,6 @@ void ModuleGraph::visit(Closure& out, const std::string& module, const std::stri
 Closure ModuleGraph::closure(const std::string& module, const Uses& uses) const {
     Closure out;
     for (const auto& [name, members] : uses) visit(out, module, name, members);
-    for (const auto& [path, m] : modules_)
-        for (const auto& name : m.assigned)
-            if (shared.contains(name) && !m.names.contains(name) && !m.imports.contains(name)) out.obstacle = path + " changes the global " + name;
     return out;
 }
 

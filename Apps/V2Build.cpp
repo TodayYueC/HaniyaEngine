@@ -95,8 +95,8 @@ Json buildCommand(int argc, char** argv) {
     options.jobs = number(args, "--jobs", 0u);
     options.quality = option("--quality", options.quality);
     options.cancel = &stopped;
-    options.out = fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(option("--out", "").c_str())));
-    options.map = fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(option("--map", "").c_str())));
+    options.out = fs::path(option("--out", ""));
+    options.map = fs::path(option("--map", ""));
     if (!options.map.empty() && options.out.empty()) throw std::invalid_argument("--map belongs to --out");
     const auto show = option("--show", "changed");
     const auto& path = args.positional[0];

@@ -6,6 +6,26 @@
   const no = (why) => { throw { why }; };
   const open = new Set(), met = new Map();
   const isRef = (v) => typeof v.__nodeKey === "string" || typeof v.__component === "string";
+  // A function or class straight from the source, unless something was put in it or taken away later.
+  const source = (f) => {
+    if (Reflect.ownKeys(f).some((key) => key !== "length" && key !== "name" && key !== "prototype")) no("holds a function that was given properties while loading");
+    return Function.prototype.toString.call(f);
+  };
+  const code = (f) => {
+    const kinds = [() => {}, async () => {}, function* () {}, async function* () {}].map((each) => Object.getPrototypeOf(each));
+    const plain = [...kinds, Object.prototype, ...kinds.slice(2).map((each) => each.prototype)];
+    const all = source(f), own = Object.getOwnPropertyDescriptor(f, "prototype")?.value, members = [];
+    if (!plain.includes(Object.getPrototypeOf(f)) || (own && !plain.includes(Object.getPrototypeOf(own)))) no("has another prototype");
+    for (const key of own ? Reflect.ownKeys(own) : []) {
+      const member = Object.getOwnPropertyDescriptor(own, key);
+      for (const part of ["value", "get", "set"]) {
+        if (!Object.hasOwn(member, part) || member[part] === undefined || (key === "constructor" && member[part] === f)) continue;
+        if (typeof member[part] !== "function" || !all.includes(source(member[part]))) no(`had its member ${String(key)} changed while loading`);
+        members.push(`${part} ${String(key)}`);
+      }
+    }
+    return `function ${all}{${members.join()}}`;
+  };
   const list = (v) => {
     const out = [];
     for (let i = 0; i < v.length; i++) {
@@ -24,8 +44,8 @@
       case "symbol": return no("holds a symbol");
       case "function":
         if (literal) no("holds a function");
-        if (!functions || Reflect.ownKeys(v).some((key) => key !== "length" && key !== "name" && key !== "prototype")) no("holds a function made while loading");
-        return `function ${Function.prototype.toString.call(v)}`;
+        if (!functions) no("holds a function made while loading");
+        return code(v);
     }
     if (v === null) return "null";
     if (open.has(v)) no("refers to itself");
@@ -47,10 +67,11 @@
     }
     const proto = Object.getPrototypeOf(v);
     if (Array.isArray(v)) {
-      if (Object.keys(v).length !== v.length) no("holds an array with other properties");
+      if (Reflect.ownKeys(v).length !== v.length + 1 || proto !== Array.prototype) no("holds an array with other properties");
       const all = `[${list(v)}]`;
       return Object.isFrozen(v) ? `Object.freeze(${all})` : all;
     }
+    if ((v instanceof Map || v instanceof Set || v instanceof RegExp) && Reflect.ownKeys(v).length !== (v instanceof RegExp ? 1 : 0)) no("was given properties");
     if (proto === Map.prototype) return `new Map([${[...v].map(([key, item]) => `[${text(key)},${text(item)}]`).join(",")}])`;
     if (proto === Set.prototype) return `new Set([${[...v].map(text).join(",")}])`;
     if (proto === RegExp.prototype && v.lastIndex === 0) return String(v);

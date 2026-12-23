@@ -40,12 +40,21 @@ std::string joined(const std::vector<std::string>& names) {
 
 }  // namespace
 
+std::set<std::string> differences(const script::SharedChanges& a, const script::SharedChanges& b) {
+    std::set<std::string> out;
+    for (const auto& [from, to] : {std::pair{&a, &b}, std::pair{&b, &a}})
+        for (const auto& [name, change] : *from)
+            if (const auto it = to->find(name); it == to->end() || it->second.look != change.look) out.insert(name);
+    return out;
+}
+
 script::BuildPlan planOf(const ModuleGraph& graph) {
     script::BuildPlan plan;
     plan.capture = cookScript("Capture.js");
+    plan.look = cookScript("Look.js");
     for (const auto& [path, m] : graph.modules()) {
         auto& out = plan.modules[path];
-        for (const auto& [name, facts] : m.names) if (!m.isCode(name) && name != "*default*") out.names.push_back(name);
+        for (const auto& [name, facts] : m.names) if (name != "*default*") out.names.push_back(name);
         // One stop is enough to make the variables known: before the first statement that calls anything.
         for (std::size_t i = 1; i < m.statements.size(); ++i)
             if (m.statements[i].calls) {
@@ -66,6 +75,7 @@ Result<GeneratorProduct> Observer::generate(script::Modules& modules, script::Ge
     node.params = common_;
     node.params.emplace_back("asset", call.key);
     std::vector<std::tuple<NameId, bool, std::string>> values;  // As the generator found them.
+    sharedAfter_ = sharedBefore_ = modules.shared();
     describe(modules, call, node, values);
     std::optional<GeneratorProduct> made;
     node.run = [&](Context& context) -> Result<Made> {
@@ -75,11 +85,14 @@ Result<GeneratorProduct> Observer::generate(script::Modules& modules, script::Ge
         reading_ = outer;
         if (auto* error = std::get_if<Error>(&product)) return *error;
         made = std::get<GeneratorProduct>(std::move(product));
+        sharedAfter_ = modules.shared();
         Made out{join(made->result, made->nodes)};
         if (made->result.empty()) out.uncacheable = "it declares more than content";
         for (const auto& [name, functions, text] : values)
             if (out.uncacheable.empty() && modules.capture(name.first, name.second, functions, false).text != text)
                 out.uncacheable = "it changes the variable " + name.second + " of " + name.first;
+        if (const auto changed = differences(sharedBefore_, sharedAfter_); !changed.empty())
+            out.uncacheable = "it changes " + *changed.begin() + ", which all modules share";
         return out;
     };
     const auto id = node.id;
@@ -115,10 +128,21 @@ void Observer::describe(script::Modules& modules, const script::GeneratorCall& c
     node.params.emplace_back("call number", std::to_string(++calls_[{place.module, range.from}]));
     const auto closure = graph_.closure(place.module, around ? around->uses : statement->uses);
     if (!closure.obstacle.empty()) node.uncacheable = closure.obstacle;
+    // No text tells which code sees these, so they count for every generator that comes later.
+    for (const auto& [name, change] : sharedBefore_) {
+        if (!change.value.why.empty()) node.uncacheable = name + ", which all modules share, was changed before and " + change.value.why;
+        node.params.emplace_back("value of the shared " + name, brief(change.value.text));
+    }
     for (const auto& [module, at] : closure.statements) {
         const auto& used = graph_.modules().at(module);
         const auto& s = used.statements[at];
         node.params.emplace_back("code of " + joined(s.names) + " in " + module, base::sha256(used.textOf(s)));
+    }
+    for (const auto& name : closure.code) {
+        if (name.second == "*default*") continue;
+        const auto value = modules.capture(name.first, name.second, true, false);
+        if (!value.why.empty() && !value.unset) node.uncacheable = "it uses " + name.second + " of " + name.first + ", which " + value.why;
+        values.emplace_back(name, true, value.text);
     }
     for (const auto& name : closure.variables) {
         if (name.second == "*default*") {

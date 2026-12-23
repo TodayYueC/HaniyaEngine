@@ -70,6 +70,7 @@ using NameId = std::pair<std::string, std::string>;
 struct Closure {
     std::set<StatementId> statements;  // That declare what is needed, directly or not.
     std::set<NameId> variables;        // Among them those with values.
+    std::set<NameId> code;             // And functions and classes.
     std::set<std::string> engine;      // Names taken from @haniya/engine.
     std::string obstacle;              // What makes the closure incomplete.
 };
