@@ -23,6 +23,7 @@ struct DrawContext {
     float3 eye;
     float2 viewport;
     float4 instanceParams;
+    bool past;  // the hook runs once more for where things were in the previous frame
 };
 struct SurfaceContext {
     float time;

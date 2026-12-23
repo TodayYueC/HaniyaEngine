@@ -79,6 +79,7 @@ private:
     std::vector<TemporalView> temporalViews;
     std::uint32_t motionSlot = noTexture;
     bool motionAnything = false;
+    std::vector<std::uint32_t> pastMeshes;  // by mesh of the frame: a buffer of positions, or noTexture
 
     using Clock = std::chrono::steady_clock;
     Clock::time_point phaseStart;
@@ -101,6 +102,7 @@ private:
     Status beginTemporal();
     Status uploadPast();
     Status uploadMotion();
+    Status uploadPastMeshes();
     bool movesOnItsOwn(const Work& w, std::size_t batch) const;
 
     std::uint32_t slotOf(gpu::BufferHandle b) const { return std::get<std::uint32_t>(device->bindless(b)); }

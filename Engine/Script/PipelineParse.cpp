@@ -225,6 +225,7 @@ Status parsePass(JSContext* ctx, JSValueConst v, RenderPassDesc& p, const std::s
     if (auto e = jsOptName(ctx, v, "cull", p.cull, ppath + ".cull")) return e;
     if (auto e = jsOptBool(ctx, v, "depthTest", p.depthTest, ppath + ".depthTest")) return e;
     if (auto e = jsOptBool(ctx, v, "depthWrite", p.depthWrite, ppath + ".depthWrite")) return e;
+    if (auto e = jsOptBool(ctx, v, "multisample", p.multisample, ppath + ".multisample")) return e;
     if (auto e = jsOptBool(ctx, v, "attachSceneDepth", p.attachSceneDepth, ppath + ".attachSceneDepth")) return e;
     if (auto e = jsOptUint32(ctx, v, "outputMip", p.outputMip, ppath + ".outputMip")) return e;
     if (auto e = jsOptUint32(ctx, v, "outputLayer", p.outputLayer, ppath + ".outputLayer")) return e;

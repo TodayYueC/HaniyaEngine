@@ -24,6 +24,11 @@ struct PipelineGraphBuilder {
     std::vector<std::string> barrierAfter;  // passes the next stage runs after
     PackedPass fogReads;
     bool fogBound = false;
+    struct SceneSamples {
+        GraphTexture colour, depth, of;  // `of` is the finished image that holds the average of `colour`
+        bool depthStale = true;
+    } samples;
+    std::size_t restores = 0;
 
     Status build();
     // Adds the user passes of one slot, in declaration order.
@@ -51,8 +56,23 @@ private:
     Status addDepthReadback();
     Status addFull(std::string name, const char* fragment, GraphTexture source, GraphTexture target, gpu::Format format, std::uint32_t w,
                    std::uint32_t h, std::uint32_t flags);
-    // After passes drew into the resolved scene: puts it back into the samples.
-    void addRestore(GraphTexture msColour, GraphTexture msDepth, bool everything);
+    // SceneSamples.cpp
+    // Makes sure that the scene has images with samples, which hold the present picture and depth where these are kept.
+    void useSamples(bool keepColour, bool keepDepth);
+    void addRestore(bool depth);
+    // What a pass with `multisample` draws into, beside its outputs; empty for one without, or when the scene has none.
+    struct PassSamples {
+        std::vector<GraphTexture> colours;
+        GraphTexture depth;
+        bool clearDepth = false, writesDepth = false;
+    };
+    Result<PassSamples> samplesOf(const RenderPassDesc& p, const std::vector<Output>& outs, GraphTexture depth);
+    // Notes that a pass without samples drew into the picture or its depth.
+    void drewFlat(const std::vector<Output>& outs, GraphTexture depth) {
+        for (const auto& o : outs)
+            if (o.texture == samples.of) samples.of = {};
+        if (depth && depth == depthImage) samples.depthStale = true;
+    }
     // A multisampled image; empty without multisampling.
     GraphTexture multisampled(std::string name, gpu::Format format, std::uint32_t usage, std::uint32_t w, std::uint32_t h);
     // Fills the buffer with the inputs of the fog shader, before the first drawing that has it.

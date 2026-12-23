@@ -48,6 +48,9 @@ void emitPipelineDts(std::ostream& out) {
     out << "    renderScene?: boolean; viewIndex?: number | null; camera?: PassCameraDesc; renderSky?: boolean;\n";
     out << "    draw?: PassDrawDesc; cull?: CullMode; blend?: BlendInput; channels?: string; depthCompare?: CompareName; stencil?: StencilDesc;\n";
     out << "    depthTest?: boolean; depthWrite?: boolean; attachSceneDepth?: boolean;\n";
+    out << "    /** Draws into the samples of the scene (render.antialias.samples), so that edges are as smooth as those of the scene. For passes that draw shapes; one that covers\n"
+           "        the picture gains nothing. It cannot read the picture it draws into; \"sceneDepth\" it may read as long as it does not write depth. */\n";
+    out << "    multisample?: boolean;\n";
     out << "    storageTextures?: Record<string, PassStorageTextureInput>;\n";
     out << "  }\n";
     out << "  export interface RenderTextureDesc {\n";

@@ -159,6 +159,7 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
                 boundMesh = mesh;
             }
             const bool glyphs = w.records[4 * w.batches[b].first + 3] != 0;
+            if (motion) constants.hasShadowMap = pastMeshes[item.meshIndex] == noTexture ? 0u : (pastMeshes[item.meshIndex] + 1) << 1;
             constants.vertices = glyphs ? slotOf(w.buffers->glyphs) : mesh->bufferSlot;
             constants.vertexBase = glyphs ? 1u : mesh->vertexBase; // mesh offsets are 16-byte aligned
             const bool points = mesh->topology == render::Topology::Points;

@@ -115,6 +115,33 @@ Status FrameRecorder::uploadPast() {
     return {};
 }
 
+// Where the vertices of meshes were that have been written anew since the previous frame.
+Status FrameRecorder::uploadPastMeshes() {
+    auto& before = impl.smoothing->meshes;
+    std::vector<SmoothingState::Mesh> now(frame.meshes.size());
+    pastMeshes.assign(frame.meshes.size(), noTexture);
+    std::map<std::uint64_t, std::size_t> places;  // only needed when the order changed
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        const auto& source = frame.meshSources[i];
+        const auto handle = frame.meshes[i].first;
+        now[i] = {std::uint64_t(handle.generation) << 32 | handle.slot, source.version, source.data};
+        const SmoothingState::Mesh* old = i < before.size() && before[i].key == now[i].key ? &before[i] : nullptr;
+        if (!old && !before.empty()) {
+            if (places.empty())
+                for (std::size_t k = 0; k < before.size(); ++k) places[before[k].key] = k;
+            if (const auto it = places.find(now[i].key); it != places.end()) old = &before[it->second];
+        }
+        const auto count = render::vertexCount(*source.data);
+        if (!old || old->version == source.version || render::vertexCount(*old->data) != count) continue;
+        std::vector<render::Vec3> positions(count);
+        for (std::uint32_t v = 0; v < count; ++v) positions[v] = render::vertexPosition(*old->data, v);
+        HANIYA_TRY(b, transient(bytesOf(positions), bytesOf(positions).size(), gpu::Storage, "previous vertices"));
+        pastMeshes[i] = slotOf(b);
+    }
+    before = std::move(now);
+    return {};
+}
+
 // Views, times and uniforms of both frames; then this frame becomes the previous one.
 Status FrameRecorder::uploadMotion() {
     auto& s = *impl.smoothing;
@@ -127,7 +154,8 @@ Status FrameRecorder::uploadMotion() {
     for (std::size_t i = 0; i < frame.materials.size(); ++i) {
         const auto& [handle, material] = frame.materials[i];
         const auto it = material.shader.empty() ? materials->entries.end() : materials->entries.find(material.shader);
-        if (it == materials->entries.end() || it->second.uniforms.empty() || !hasHook(it->second.hooks, ShaderHook::Vertex)) continue;
+        if (it == materials->entries.end() || it->second.uniforms.empty()) continue;
+        if (it->second.mode == ShaderMode::Raw ? !it->second.shader.find("motionVertexMain") : !hasHook(it->second.hooks, ShaderHook::Vertex)) continue;
         const auto at = packed.materials[i].extraOffset;
         const auto begin = packed.extraBytes.begin() + at, end = begin + it->second.texturesOffset;
         if (const auto old = s.uniforms.find(keyOf(handle)); old != s.uniforms.end() && old->second.first == it->second.generation)
@@ -139,6 +167,8 @@ Status FrameRecorder::uploadMotion() {
         HANIYA_TRY(b, transient(past, past.size(), gpu::Storage, "previous material uniforms"));
         pastExtra = slotOf(b);
     }
+
+    if (auto e = uploadPastMeshes()) return e;
 
     std::vector<SmoothingState::View> views;
     std::vector<MotionViewGpu> data;
@@ -208,10 +238,10 @@ bool FrameRecorder::movesOnItsOwn(const Work& w, std::size_t b) const {
     const auto& material = frame.materials[item.materialIndex].second;
     if (!material.shader.empty())
         if (const auto it = materials->entries.find(material.shader); it != materials->entries.end()) {
-            if (it->second.mode == ShaderMode::Raw) return false;  // it has no motion entry points
+            if (it->second.mode == ShaderMode::Raw) return it->second.shader.find("motionVertexMain") != nullptr;
             if (it->second.mode == ShaderMode::Hooks && hasHook(it->second.hooks, ShaderHook::Vertex)) return true;
         }
-    if (w.kinds[b] == Kind::Blended) return true;
+    if (w.kinds[b] == Kind::Blended || pastMeshes[item.meshIndex] != noTexture) return true;
     const auto& moving = impl.smoothing->moving;
     for (std::uint32_t r = w.batches[b].first; r < w.batches[b].end; ++r)
         if (moving[w.records[4 * r]]) return true;

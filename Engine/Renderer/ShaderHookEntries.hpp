@@ -16,6 +16,7 @@ DrawContext _haniyaMakeDrawContext(InstanceData t, uint mat, uint instance) {
     _haniyaLookBack(ctx.time, ctx.tick, ctx.eye);
     ctx.viewport = float2(float(header.pad1), float(header.pad2));
     ctx.instanceParams = t.params;
+    ctx.past = _haniyaPast;
     return ctx;
 }
 

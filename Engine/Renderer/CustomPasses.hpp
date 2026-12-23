@@ -28,6 +28,7 @@ struct CustomPassState {
         bool depthTest = false, depthWrite = false;
         gpu::CompareOp compare{};
         std::optional<gpu::StencilState> stencil;
+        std::uint32_t samples = 1;
         auto operator<=>(const GfxKey&) const = default;
     };
     std::map<GfxKey, gpu::PipelineHandle> graphicsPipes;
@@ -38,7 +39,7 @@ struct CustomPassState {
     Result<gpu::PipelineHandle> computePipeline(const Materials::Impl& materials, const std::string& name);
     Result<gpu::PipelineHandle> graphicsPipeline(const Materials::Impl& materials, const RenderPassDesc& pass,
                                                  std::vector<gpu::Format> formats, std::vector<gpu::ColorState> states,
-                                                 std::optional<gpu::Format> depth);
+                                                 std::optional<gpu::Format> depth, std::uint32_t samples);
     // The entry of a graphics pass and whether it is Raw or a legacy effect.
     struct Shader {
         const Materials::Impl::Entry* entry = nullptr;

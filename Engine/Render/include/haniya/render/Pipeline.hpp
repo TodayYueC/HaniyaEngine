@@ -125,6 +125,7 @@ struct RenderPassDesc : ShaderInputs {
     PixelState pixels;
     bool depthTest = false;
     bool depthWrite = false;
+    bool multisample = false;       // Draws with as many samples as the scene has, for edges as smooth as its.
     bool attachSceneDepth = false;  // The same as depthTarget "sceneDepth".
     std::string_view depthName() const noexcept { return attachSceneDepth ? "sceneDepth" : std::string_view(depthTarget); }
 };

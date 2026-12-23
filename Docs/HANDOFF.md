@@ -71,4 +71,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-H`：环境光钩子、像素格式与 3D 纹理、多渲染目标与混合、模板、场景级着色器的输入与 `output` 钩子、延迟着色、相机的自定义投影、灯光的 `layers`、粗线已完成；下一步是运动向量与参与 MSAA 的 Pass，然后是异步读回与射线、C++ 扩展的原生 Vulkan 出口。其余按 [ImplementationPlan.md](ImplementationPlan.md) 逐项做，每项单独提交；最后把着色器接口写进 `haniya describe shaders`（现在 AI 只能从引擎源码读到 `Surface` 的字段和钩子签名）。
+继续 `M3-H`：环境光钩子、像素格式与 3D 纹理、多渲染目标与混合、模板、场景级着色器的输入与 `output` 钩子、延迟着色、相机的自定义投影、灯光的 `layers`、粗线、运动向量与参与多重采样的 Pass 已完成；下一步是异步读回与射线、C++ 扩展的原生 Vulkan 出口。其余按 [ImplementationPlan.md](ImplementationPlan.md) 逐项做，每项单独提交；最后把着色器接口写进 `haniya describe shaders`（现在 AI 只能从引擎源码读到 `Surface` 的字段和钩子签名）。

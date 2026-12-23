@@ -113,7 +113,7 @@ const std::string& Renderer::Impl::shaderOf(const render::Frame& frame, const re
     const bool idsOrShadow = kind == detail::Kind::Ids || kind == detail::Kind::IdsCanvas || kind == detail::Kind::Shadow;
     if (kind == detail::Kind::Motion)
         return entry.mode == ShaderMode::Hooks && (hasHook(entry.hooks, ShaderHook::Vertex) || hasHook(entry.hooks, ShaderHook::Surface))
-                   ? shader : standard;
+                   || entry.mode == ShaderMode::Raw ? shader : standard;
     if (idsOrShadow) {
         if (entry.mode == ShaderMode::Hooks && hasHook(entry.hooks, ShaderHook::Vertex))
             return shader;
@@ -191,11 +191,11 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
         }
     }
 
-    const char* vsName = isRaw ? "vsMain" : motion ? "motionVertexMain" : ((shadow || (unlit && !useFog)) ? "shadowVertexMain" : ids ? "idVertexMain" : "vertexMain");
-    const char* fsName = isRaw ? "fsMain" : motion ? "motionMain" : (shadow ? "shadowMain" : ids ? "idMain" : (unlit && !useFog) ? "unlitMain" : output ? "outputMain" : "fragmentMain");
+    const char* vsName = motion ? "motionVertexMain" : isRaw ? "vsMain" : ((shadow || (unlit && !useFog)) ? "shadowVertexMain" : ids ? "idVertexMain" : "vertexMain");
+    const char* fsName = motion ? "motionMain" : isRaw ? "fsMain" : (shadow ? "shadowMain" : ids ? "idMain" : (unlit && !useFog) ? "unlitMain" : output ? "outputMain" : "fragmentMain");
     const auto* vertex = entry->shader.find(vsName);
     const auto* fragment = entry->shader.find(fsName);
-    if (isRaw && topology == render::Topology::Points && !writesPointSize(vertex->spirv))
+    if (isRaw && !motion && topology == render::Topology::Points && !writesPointSize(vertex->spirv))
         return Error{ErrorCode::InvalidValue, "shader." + name, "vsMain must write SV_PointSize to draw a mesh made of points"};
     gpu::GraphicsPipelineDesc d;
     d.vertex = {vertex->spirv, vertex->name};

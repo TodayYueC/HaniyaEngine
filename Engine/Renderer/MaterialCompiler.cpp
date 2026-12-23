@@ -322,6 +322,12 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
             }
         } else {
             points = {{"vsMain", gpu::Stage::Vertex}, {"fsMain", gpu::Stage::Fragment}};
+            static const std::regex motion(R"(\bfloat3\s+motion\s*\()");
+            if (std::regex_search(source.code, motion)) {
+                text += "\n#line 1 \"motion-entries\"\n" + std::string(detail::rawMotionEntries);
+                points.push_back({"motionVertexMain", gpu::Stage::Vertex});
+                points.push_back({"motionMain", gpu::Stage::Fragment});
+            }
         }
     }
 

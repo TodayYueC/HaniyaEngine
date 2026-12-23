@@ -127,6 +127,12 @@ GraphTexture PassGraph::createTexture(std::string name, const gpu::TextureDesc& 
     return {static_cast<std::uint32_t>(textures_.size() - 1)};
 }
 
+bool PassGraph::written(GraphTexture t) const {
+    return textures_[t.id].imported || std::ranges::any_of(passes_, [&](const PassNode& p) {
+        return std::ranges::any_of(p.textures, [&](const auto& use) { return use.first == t && isTexWrite(use.second); });
+    });
+}
+
 std::size_t PassGraph::addPass(PassNode pass) {
     passes_.push_back(std::move(pass));
     return passes_.size() - 1;

@@ -44,11 +44,11 @@ Result<CustomPassState::Shader> CustomPassState::graphicsShader(const Materials:
 
 Result<gpu::PipelineHandle> CustomPassState::graphicsPipeline(const Materials::Impl& materials, const RenderPassDesc& pass,
                                                               std::vector<gpu::Format> formats, std::vector<gpu::ColorState> states,
-                                                              std::optional<gpu::Format> depth) {
+                                                              std::optional<gpu::Format> depth, std::uint32_t samples) {
     HANIYA_TRY(shader, graphicsShader(materials, pass.shader));
     const auto stencil = depth && gpu::hasStencil(*depth) ? mapStencil(pass.pixels.stencil) : std::nullopt;
     const auto compare = depth && pass.depthTest ? mapCompare(pass.pixels.depthCompare) : gpu::CompareOp::Always;
-    const GfxKey key{pass.shader, shader.effect, shader.entry->generation, formats, depth, states, pass.cull, pass.depthTest, pass.depthWrite, compare, stencil};
+    const GfxKey key{pass.shader, shader.effect, shader.entry->generation, formats, depth, states, pass.cull, pass.depthTest, pass.depthWrite, compare, stencil, samples};
     if (auto found = graphicsPipes.find(key); found != graphicsPipes.end())
         return found->second;
     std::erase_if(graphicsPipes, [&](const auto& old) {
@@ -70,6 +70,7 @@ Result<gpu::PipelineHandle> CustomPassState::graphicsPipeline(const Materials::I
     d.depthWrite = depth && pass.depthWrite;
     d.depthCompare = compare;
     d.stencil = stencil;
+    d.samples = samples;
     d.pushConstantBytes = shader.raw ? sizeof(Constants) : shader.effect ? sizeof(EffectConstants) : sizeof(PassConstants);
     d.label = "pass " + pass.name;
     HANIYA_TRY(p, device->createPipeline(d));

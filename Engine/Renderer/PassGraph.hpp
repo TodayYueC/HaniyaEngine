@@ -59,6 +59,8 @@ public:
     gpu::BufferHandle buffer(GraphBuffer b) const { return buffers_[b.id].handle; }
     const gpu::TextureDesc& textureDesc(GraphTexture t) const { return textures_[t.id].desc; }
 
+    // While passes are added: whether it holds anything by now.
+    bool written(GraphTexture t) const;
     // True while a pass runs if no earlier one wrote this transient: it holds a pooled texture's old texels.
     bool undefined(GraphTexture t) const { return !textures_[t.id].imported && !textures_[t.id].written; }
 

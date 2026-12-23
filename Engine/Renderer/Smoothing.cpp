@@ -61,6 +61,7 @@ Status SmoothingState::resize(std::uint32_t w, std::uint32_t h) {
 void SmoothingState::forget() {
     views.clear();
     uniforms.clear();
+    meshes.clear();
     changed.clear();
     fresh.clear();
     snapshot = 0;
@@ -87,43 +88,6 @@ Status drawFull(gpu::CommandList& list, gpu::PipelineHandle pipeline, const Smoo
     ++stats.drawCalls;
     ++stats.inputTriangles;
     return {};
-}
-
-void PipelineGraphBuilder::addRestore(GraphTexture msColour, GraphTexture msDepth, bool everything) {
-    bool colour = everything, depth = everything;
-    for (const auto& p : opt.pipeline.passes) {
-        if (p.slot != PassSlot::AfterOpaque) continue;
-        colour |= targetsSceneColor(p);
-        depth |= p.kind == PassKind::Graphics && p.depthName() == "sceneDepth" && p.depthWrite;
-    }
-    if (!colour && !depth) return;
-    PassNode node;
-    node.name = "scene.restore";
-    node.hasSideEffects = true;  // the transparent part draws on, which the graph does not count as reading
-    node.textures = {{currentColor, GraphAccess::Sampled}, {msColour, GraphAccess::ColorWrite}};
-    if (depth) {
-        node.textures.push_back({depthImage, GraphAccess::DepthRead});
-        node.textures.push_back({msDepth, GraphAccess::DepthWrite});
-    }
-    node.after = barrierAfter;
-    node.run = [this, msColour, msDepth, depth, source = currentColor, format = currentColorFmt](gpu::CommandList& l) -> Status {
-        HANIYA_TRY(pipe, impl.smoothing->pipeline(*impl.materials, depth ? "restoreFragment" : "copyFragment", {format}, depth ? std::optional(ctx.depth.format) : std::nullopt, ctx.samples));
-        SmoothingPush push;
-        HANIYA_TRY(image, impl.device->bindless(graph.texture(source)));
-        push.image = image;
-        std::optional<gpu::DepthAttachment> target;
-        if (depth) {
-            HANIYA_TRY(d, impl.device->bindless(graph.texture(depthImage)));
-            push.depth = d;
-            target = gpu::DepthAttachment{graph.texture(msDepth), std::nullopt};
-        }
-        l.beginPass({{{graph.texture(msColour), std::nullopt}}, target});
-        if (auto e = drawFull(l, pipe, push, ctx.stats)) return e;
-        l.endPass();
-        return {};
-    };
-    graph.addPass(std::move(node));
-    barrierAfter = {"scene.restore"};
 }
 
 // Accumulates the image so far, jittered depth included, into the history and goes on with that.

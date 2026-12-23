@@ -51,10 +51,12 @@ float _haniyaPointSize() { return max(float(pc.encode >> 8), 16.0) / 16.0; }
 // (which includes it) addresses the slot directly.
 InstanceData instanceAt(uint instance) {
     uint slot = buffers[pc.visible].Load(instance * 16);
-    return buffers[pc.instances].Load<InstanceData>(slot * 176);
+    InstanceData t = buffers[pc.instances].Load<InstanceData>(slot * 176);
+    _haniyaPastInstance(slot, t);
+    return t;
 }
 
-VertexData vertexAt(uint vertex, uint instance) {
+VertexData _haniyaVertexAt(uint vertex, uint instance) {
     // Low bits of the aligned vertex offset select the stream layout.
     if ((pc.vertexBase & 4u) != 0)
         return readCustomVertex(vertex);
@@ -102,6 +104,12 @@ VertexData vertexAt(uint vertex, uint instance) {
     v.uv = float2(right ? uv.z : uv.x, top ? uv.w : uv.y);
     v.color = float4(1, 1, 1, 1);
     v.uv1 = float2(0, 0);
+    return v;
+}
+
+VertexData vertexAt(uint vertex, uint instance) {
+    VertexData v = _haniyaVertexAt(vertex, instance);
+    _haniyaPastVertex(vertex, v.position);
     return v;
 }
 )";

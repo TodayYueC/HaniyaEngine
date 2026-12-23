@@ -143,13 +143,6 @@ Result<std::uint32_t> PipelineGraphBuilder::shadowSlot(GraphTexture image) const
     return impl.device->bindless(graph.texture(image));
 }
 
-GraphTexture PipelineGraphBuilder::multisampled(std::string name, gpu::Format format, std::uint32_t usage, std::uint32_t w, std::uint32_t h) {
-    if (ctx.samples == 1) return {};
-    gpu::TextureDesc desc{w, h, format, usage, "scene samples"};
-    desc.samples = ctx.samples;
-    return graph.createTexture(std::move(name), desc);
-}
-
 Status PipelineGraphBuilder::addScene(bool needIntermediate, bool split, bool canvasLast) {
     using Queue = render::SceneQueue;
     const auto queue = opt.pipeline.scene;
@@ -158,12 +151,13 @@ Status PipelineGraphBuilder::addScene(bool needIntermediate, bool split, bool ca
     const bool depthDrawn = !opaque && std::ranges::any_of(opt.pipeline.passes, [](const auto& p) {
         return p.slot < PassSlot::AfterOpaque && p.kind == PassKind::Graphics && p.depthName() == "sceneDepth" && (p.renderScene || p.depthWrite);
     });
-    GraphTexture msColour, msDepth;
-    const auto smooth = [&] {
-        msColour = multisampled("sceneSamples", currentColorFmt, gpu::RenderTarget, width, height);
-        msDepth = multisampled("depthSamples", ctx.depth.format, gpu::DepthTarget, width, height);
-    };
     const auto add = [&](std::string name, Queue part, bool first, bool last) {
+        GraphTexture msColour, msDepth;
+        // The background alone has no edges to smooth.
+        if (part != Queue::None) {
+            useSamples(!first, !first || depthDrawn);
+            msColour = samples.colour, msDepth = samples.depth;
+        }
         PassNode node;
         node.name = name;
         node.textures = {{currentColor, GraphAccess::ColorWrite}, {depthImage, GraphAccess::DepthWrite}};
@@ -191,19 +185,16 @@ Status PipelineGraphBuilder::addScene(bool needIntermediate, bool split, bool ca
         };
         graph.addPass(std::move(node));
         barrierAfter = {std::move(name)};
+        samples.of = msColour ? currentColor : GraphTexture{};
+        if (msColour || !depthDrawn) samples.depthStale = !msColour;
     };
     if (!split && !depthDrawn) {
-        smooth();
         add(needIntermediate ? "scene" : "frame", queue, true, true);
         return {};
     }
-    // The background alone has no edges to smooth.
-    if (opaque) smooth();
     add("scene.opaque", opaque ? Queue::Opaque : Queue::None, true, !transparent);
     if (auto e = emitSlot(PassSlot::AfterOpaque)) return e;
     if (!transparent) return {};
-    if (!opaque) smooth();
-    if (msColour) addRestore(msColour, msDepth, !opaque);
     add("scene.transparent", Queue::Transparent, false, true);
     return {};
 }

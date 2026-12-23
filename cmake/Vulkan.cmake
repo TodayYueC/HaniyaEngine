@@ -63,7 +63,7 @@ add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/
   Engine/Renderer/TextureUpload.cpp Engine/Renderer/TextureFormats.cpp Engine/Renderer/MaterialPipelines.cpp Engine/Renderer/Graph.cpp
   Engine/Renderer/PassGraph.cpp Engine/Renderer/Ibl.cpp Engine/Renderer/Atmosphere.cpp
   Engine/Renderer/PassBinding.cpp Engine/Renderer/CustomPasses.cpp
-  Engine/Renderer/PipelineGraph.cpp Engine/Renderer/Smoothing.cpp Engine/Renderer/Motion.cpp)
+  Engine/Renderer/PipelineGraph.cpp Engine/Renderer/Smoothing.cpp Engine/Renderer/SceneSamples.cpp Engine/Renderer/Motion.cpp)
 target_include_directories(haniya_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Renderer/include")
 target_link_libraries(haniya_renderer PUBLIC haniya_render haniya_gpu)
 
@@ -207,6 +207,11 @@ if(BUILD_TESTING)
   haniya_slang_runtime(AtmosphereTests)
   add_test(NAME Atmosphere COMMAND AtmosphereTests ${validation_args})
   set_tests_properties(Atmosphere PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
+  add_executable(PassSmoothTests Tests/Contracts/PassSmoothTests.cpp)
+  target_link_libraries(PassSmoothTests PRIVATE haniya_material_compiler)
+  haniya_slang_runtime(PassSmoothTests)
+  add_test(NAME PassSmooth COMMAND PassSmoothTests ${validation_args})
+  set_tests_properties(PassSmooth PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   add_executable(SmoothingTests Tests/Contracts/SmoothingTests.cpp)
   target_link_libraries(SmoothingTests PRIVATE haniya_material_compiler)
   haniya_slang_runtime(SmoothingTests)

@@ -61,6 +61,12 @@ struct SmoothingState {
     // Previous uniforms of materials with a vertex hook: shader generation and packed bytes.
     std::map<std::uint64_t, std::pair<std::uint64_t, std::vector<std::byte>>> uniforms;
 
+    struct Mesh {
+        std::uint64_t key = 0, version = 0;
+        std::shared_ptr<const render::MeshData> data;
+    };
+    std::vector<Mesh> meshes;  // of the previous draw
+
     gpu::BufferHandle past;
     std::uint32_t pastSlot = 0, capacity = 0;
     std::vector<PastInstance> drawn, stored;  // by slot: as last drawn, as held by `past`

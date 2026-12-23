@@ -54,13 +54,13 @@ Status PipelineGraphBuilder::emitSlot(PassSlot slot) {
         node.isGraphics = p.kind == PassKind::Graphics;
         node.after = p.after;
         node.before = p.before;
-        for (const auto& prev : barrierAfter)
-            if (std::find(node.after.begin(), node.after.end(), prev) == node.after.end())
-                node.after.push_back(prev);
         if (auto e = p.kind == PassKind::Compute ? computeNode(p, node)
                    : p.renderScene               ? sceneViewNode(pi, node)
                                                  : graphicsNode(p, node))
             return e;
+        for (const auto& prev : barrierAfter)  // Now, for the pass may have put one before itself.
+            if (std::find(node.after.begin(), node.after.end(), prev) == node.after.end())
+                node.after.push_back(prev);
         graph.addPass(std::move(node));
         emitted.push_back(p.name);
     }
@@ -295,6 +295,7 @@ Status PipelineGraphBuilder::sceneViewNode(std::size_t passIndex, PassNode& node
     // Slots after the shadow pass see its cascades; `shadowImage` is still empty before it.
     const auto msColour = smooth ? multisampled(node.name + ".samples", out.format, gpu::RenderTarget, out.width, out.height) : GraphTexture{};
     const auto msDepth = smooth ? multisampled(node.name + ".depthSamples", ctx.depth.format, gpu::DepthTarget, out.width, out.height) : GraphTexture{};
+    drewFlat(outs, named);
     if (msColour) {
         node.textures.push_back({msColour, GraphAccess::ColorWrite});
         node.textures.push_back({msDepth, GraphAccess::DepthWrite});
@@ -354,6 +355,7 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
     if (readsSceneColor(p) || isEffect)
         for (auto& out : outs)
             if (out.texture == inColor) {
+                if (p.multisample) return Error{ErrorCode::InvalidValue, "pipeline.pass." + p.name + ".multisample", "the pass reads the picture that it draws into; draw into a target instead"};
                 keepScene = !out.clear && !replacesTarget(p, *entry, isRaw, isEffect);
                 currentColor = out.texture = graph.createTexture(p.name + ".color",
                     {width, height, currentColorFmt, gpu::RenderTarget | gpu::Sampled, "pass pingpong"});
@@ -362,15 +364,23 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
     std::vector<gpu::Format> formats;
     std::vector<gpu::ColorState> states;
     for (const auto& out : outs) formats.push_back(out.format), states.push_back(out.state);
-    HANIYA_TRY(pipe, impl.customPasses->graphicsPipeline(*impl.materials, p, std::move(formats), std::move(states), depth ? std::optional(ctx.depth.format) : std::nullopt));
+    HANIYA_TRY(pipe, impl.customPasses->graphicsPipeline(*impl.materials, p, std::move(formats), std::move(states), depth ? std::optional(ctx.depth.format) : std::nullopt, p.multisample ? ctx.samples : 1u));
+    HANIYA_TRY(ms, samplesOf(p, outs, depth));
     HANIYA_TRY(packed, packPassBindings(impl, graph, ctx.frame, opt, p, entry, namedTargets, inColor, depthImage, isEffect));
     node.textures = std::move(packed.texAccesses);
     node.buffers = std::move(packed.bufAccesses);
     if (isEffect) node.textures.push_back({inColor, GraphAccess::Sampled});
     if (entry->readsScene || isRaw) readLights(node);
     writeOutputs(outs, node);
-    if (depth) node.textures.push_back({depth, GraphAccess::DepthWrite});
-    node.run = [this, &p, entry, pipe, inColor, outs, depth, isRaw, isEffect, keepScene, scene, indirect = packed.indirectBuf, shadows = shadowImage](gpu::CommandList& l) -> Status {
+    if (ms.colours.empty()) {
+        if (depth) node.textures.push_back({depth, GraphAccess::DepthWrite});
+        drewFlat(outs, depth && (p.depthWrite || p.clearDepth.value_or(false) || p.pixels.stencil) ? depth : GraphTexture{});
+    } else {
+        for (const auto image : ms.colours) node.textures.push_back({image, GraphAccess::ColorWrite});
+        if (ms.depth) node.textures.push_back({ms.depth, GraphAccess::DepthWrite});
+        if (ms.writesDepth) node.textures.push_back({depth, GraphAccess::DepthWrite});
+    }
+    node.run = [this, &p, entry, pipe, ms, inColor, outs, depth, isRaw, isEffect, keepScene, scene, indirect = packed.indirectBuf, shadows = shadowImage](gpu::CommandList& l) -> Status {
         const auto begin = [&]() -> Status {
             if (keepScene) {
                 l.beginPass({{{graph.texture(scene.texture), std::nullopt}}, std::nullopt});
@@ -378,6 +388,13 @@ Status PipelineGraphBuilder::graphicsNode(const RenderPassDesc& p, PassNode& nod
                 l.endPass();
             }
             gpu::RenderPass pass;
+            if (!ms.colours.empty()) {
+                for (std::size_t i = 0; i < outs.size(); ++i)
+                    pass.colors.push_back({graph.texture(ms.colours[i]), clearOf(outs[i]), graph.texture(outs[i].texture), outs[i].mip, outs[i].layer});
+                if (depth) pass.depth = gpu::DepthAttachment{graph.texture(ms.depth), ms.clearDepth ? std::optional(1.0f) : std::nullopt, ms.writesDepth ? graph.texture(depth) : gpu::TextureHandle{}};
+                l.beginPass(pass);
+                return {};
+            }
             for (const auto& out : outs) pass.colors.push_back({graph.texture(out.texture), keepScene && out.texture == scene.texture ? std::nullopt : clearOf(out), {}, out.mip, out.layer});
             if (depth) pass.depth = gpu::DepthAttachment{graph.texture(depth), p.clearDepth.value_or(false) || graph.undefined(depth) ? std::optional(1.0f) : std::nullopt};
             l.beginPass(pass);
