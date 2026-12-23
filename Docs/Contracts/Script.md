@@ -1,10 +1,10 @@
 # v2 TypeScript 宿主契约（`Engine/Script`）
 
-**状态**：已实现 `M1`、`M2-A/B/C` 与 `M2-G/D/E`（2026-12-22，新增内容见第 7–9 节）· 取代已冻结的 Lua `Engine/GameAPI`（见 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)、[D-007](../Decisions/D-007-JsRuntime.md)）。
+**状态**：已实现 `M1` 与 `M2-A/B/C/D/E/G/H/I`（最近更新 2026-12-23，新增内容见第 7–12 节）· 取代已冻结的 Lua `Engine/GameAPI`（见 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)、[D-007](../Decisions/D-007-JsRuntime.md)）。
 
 ## 1. 模块边界与依赖
 
-- 目标：`haniya_script`（`cmake/Script.cmake`），公开头位于 `Engine/Script/include/haniya/script/{Types.hpp,PipelineTypes.hpp,Host.hpp}`。
+- 目标：`haniya_script`（`cmake/Script.cmake`），公开头位于 `Engine/Script/include/haniya/script/{Types.hpp,Input.hpp,Events.hpp,PipelineTypes.hpp,Host.hpp}`。
 - 公开依赖：`haniya_world`、`haniya_render`、`haniya_content`。
 - 私有依赖：`haniya_quickjs`（`QuickJS-ng v0.18.0`，仅 4 核心 C 文件，无 `quickjs-libc.c`）、`nlohmann_json`。
 - **零泄漏守卫**：`Tests/Contracts/Dependencies.py` 强制禁止公开头包含 `quickjs.h`、`nlohmann/json.hpp`、`lua.h` 或链接 `raylib`、`haniya_lua`、`haniya_gpu`。
@@ -15,7 +15,7 @@
   - `Host::builtinDts()` / `Host::generateDts()` / `Host::generateDtsFor(registry, services)`：`declare module "@haniya/engine"` 严格类型声明（零 `any` 索引签名，5 个核心组件各自具精确 `CoreComponentRef` 与 `ctx.add`/`ctx.set`/`ctx.remove` 重载，并自动并入扩展 `ext.*` 与 `gen.*`）；
   - `Host::describe()`：机器可读 JSON（模块、组件、系统、生成器、算子、扩展原生函数、预算、重载计数）。
 - 无头 `.d.ts` 导出：`runtime::Session::dumpDts(projectPath)` 仅加载 `project.haniya` 声明的扩展到临时 `Registry` + `Services` 并生成完整 `.d.ts`，不调用 `simulation.start()`、不依赖 Vulkan，`Tools/BuildTs.py` 据此在 `build-c4`/`build-vk` 下完成无 `skipLibCheck` 的 `tsc --noEmit --strict` 与 `esbuild` 转译。
-- **64 位句柄与种子**：`EntityId` 为 branded `bigint`（`(generation << 32) | slot`，`0n` 为 `NULL_ENTITY`，负 `bigint` 为当步 `Pending` 临时令牌）；`Seed64` 为无符号 64 位 `bigint`。C++ 边界严格拒绝原始 JS `number` 与超界值。
+- **64 位句柄与种子**：`EntityId` 为 branded `bigint`（`(generation << 32) | slot`，`0n` 为 `NULL_ENTITY`）；`Seed64` 为无符号 64 位 `bigint`。C++ 边界严格拒绝原始 JS `number` 与超界值。
 
 ## 3. 组件与 TypedArray 批查询
 
@@ -40,6 +40,7 @@
 
 - 支持 ES 模块相对 `import`（允许菱形依赖），加载器构建有向依赖图并在 `normalize` 阶段检测**循环 `import`**（返回 `graph.cycle` 与完整环路）。
 - `Host::reload` 在隔离候选 `QuickJS` 运行时内完成编译、内容图求值、调度检查与资源暂存；任何失败（语法错含 `file:line:col`、循环导入、运行异常、超出 `Budget::memory`/`interrupts`/`maxStack` 或调度冲突）均回滚并**保留旧版 VM 与世界数据不变**；成功后按字段 `(name, kind)` 迁移保留组件数据，并复用 `render::Resources::Transaction::replace` 对网格/纹理/材质原地替换以保持已 `spawn` 实体的资源句柄稳定，随后释放不再使用的旧资源句柄（`Phase::Publish` 阶段禁止创建新资源）。
+- **`ctx.spawn()` 返回的就是最终 id**，可以存进变量或组件跨步使用。实体在步末出现，当步只能对它用命令（`add`、`setTransform`、`setParent`、`setLabel`、`destroy` 等）；对应步失败时 id 作废。实体销毁后，槽位换代，再用旧 id 报 `handle.stale`。
 - `ctx.spawn({ member })` 自动填充 `core.Origin`（含模块、系统、`file:line` 调用点、tick 与 `member`）。
 
 ## 5. 交互原语与运行时接入（`M1-C`）
@@ -83,4 +84,50 @@
 
 `asset.texture/model/sound/font`、`ctx.model` 与 `ctx.spawnModel` 见 [Import.md](Import.md)。扩展的 GPU 算子以 `gpu.<名称>` 出现，见 [Extensions.md](Extensions.md)。
 
-**限制**：`ctx.spawn()` 与 `spawnModel` 返回的 id 只在当步有效，之后用 `query` 取得正式 id（登记为 `M2-H`）。
+## 10. 画面设置（`M2-H`）
+
+- `ctx.setRenderSettings({ antialias: { msaa, taa, fxaa }, renderScale, shadows, ambient, interpolate })`，或在 `project.haniya` 写 `render`。每次调用替换全部设置，没写的取默认值。
+  - `msaa` 可用的档位在 `ctx.input.msaa`，阴影贴图的上限是适配器的纹理边长；超出时报错写明本机的值。
+  - 抗锯齿、`renderScale` 与阴影只作用于 3D 画面，画布与文字始终按窗口原始像素绘制。各档的用途见 [Renderer.md](Renderer.md)。
+- **显示插值**默认开启：画面取最近两步之间的位置，最多晚一步，不改变模拟、回放与摘要。物体瞬移或镜头切换时调用 `ctx.skipInterpolation(实体)`，这一步直接出现在新位置，TAA 也不留残影。`interpolate: false` 关闭。
+- **有状态的 Compute 粒子**：画面帧数与逻辑步数不同，每帧推进固定的量会让速度随刷新率变化。应在缓冲中保存上次的时间，用 `passTime()` 的差值推进。
+
+## 11. 事件、动作与系统功能（`M2-I`）
+
+- **事件**：`const Hit = defineEvent("game.Hit", { power: f32(1), who: entity() })`，字段类型与组件相同。系统在 `writes` 或 `reads` 中写上事件，用 `ctx.emit(Hit, {...})` 发送、`ctx.events(Hit)` 接收。
+  - 第 N 步发出的事件在第 N+1 步可读，顺序是系统执行顺序，再是发出的先后，因此录制与回放一致。
+  - 引擎的 C++ 系统用 `script::registerEvent<E>`，扩展用 `registerEvent`。同名事件共用一个通道，字段不一致时报错并列出两边的字段。
+- **动作**：`project.haniya` 的 `"actions": { "jump": ["key:Space", "pad:south"], "right": ["key:KeyD", { "input": "key:KeyA", "scale": -1 }, "pad:leftX"] }`。
+  - 可绑定键盘（按位置命名，如 `KeyW`）、鼠标、滚轮、手柄与触摸（分区域、虚拟摇杆）。
+  - `ctx.action(名称)` 是当前值，另有 `actionPressed` 与 `actionReleased`。
+  - 改键：`ctx.input.lastInput` 是玩家刚按下的输入，`ctx.rebind(名称, 绑定)` 立即生效，`null` 恢复默认。`player` 把改动写进用户目录的 `controls.json`，重开后仍有效；`--data <目录>` 指定别处。
+- **文字输入**：`ctx.setTextInput({ x, y, width, height, cursor })` 开启系统文字输入并告诉输入法候选框的位置，`null` 关闭。确定的文字在 `ctx.input.text`，未确定的在 `ctx.input.composition`，由游戏画在输入框里。
+- **系统**：`ctx.quit()`、`ctx.setClipboard(文字)`、`ctx.requestClipboard()`（下一步在 `ctx.input.clipboard`）、`ctx.input.language`、`ctx.input.displays`。
+- 以上输入全部进入录制与回放，包括剪贴板的内容与改键。
+
+## 12. 观察、调试与自动测试（`M2-I`）
+
+- **性能**：`haniya profile <工程> [--size 1280x720] [--warmup 60] [--steps 120] [--request 前置操作.json] [--gpu 序号或名称]`。
+  - 先看 `findings`：几句话写明 CPU 与 GPU 是否超出每步的时间，以及最慢的系统、它在源码的位置和其中最慢的部分。
+  - 其后是 `systems`、`parts`、`stages`、`passes`（平均、中位、P95、最差，由慢到快），以及逐帧的 `frames`（CPU、GPU、绘制与计算次数、三角形、进程、显存与脚本内存）和 `detail`。
+  - 每帧画完才开始下一帧，所以 CPU 与 GPU 时间互不重叠；它不等于窗口中的帧率。
+  - `ctx.measure("名称", () => …)` 在系统内部划出一段，出现在 `parts`。平时直接运行函数，不计时。
+- **调试画线**：`ctx.debug.line/arrow/path/box/sphere/axes`，画在第一个相机的画面上，默认只在当步显示，`seconds` 可延长。只在 `haniya` 的截图与预览中出现，操作 `{ "op": "debug", "visible": false }` 可隐藏。`player` 不含这段绘制代码；其中 `ctx.debug.enabled` 为 `false`，调用在检查参数之前就返回。
+- **自动测试**：`*.test.ts` 中用 `defineTest(名称, function* (t) { … })`，运行 `haniya test <工程> [名称的一部分] [--max-steps 36000]`。
+  - 每个测试从新的一局开始。`yield n` 运行 n 步，`yield { op: … }` 执行一个 `haniya v2` 操作（截图、拾取等）并得到结果。
+  - 通过输入操作游戏（`t.hold`、`t.press`、`t.mouse`、`t.type` …），只能查看世界，不能修改。
+  - `t.check`、`t.equal`、`t.near`、`t.ok`、`t.until` 失败时给出所在步、对象（含生成它的系统与源码位置）、期望值、实际值与断言的位置；有失败时退出码不为 0。
+  - 这些文件平时不加载，也不会被打包。
+- **`haniya v2` 新增操作**：`settings`、`debug`、`profile`；`capture` 可带 `alpha`（两步之间的位置），`step` 可带 `render: true`（逐步绘制，用于 TAA）；请求可带 `bindings`；三条命令都可用 `--gpu` 选择显卡。
+- **源码位置**：`Tools/BuildTs.py` 在 `dist/` 旁写出 `*.js.map`（不入库、不打包）。工程里有它时，报错、拾取、性能查询和测试失败都给出 TypeScript 的文件与行列；没有时给出 `dist/*.js` 的位置。损坏的映射文件会报错。实体的 `Origin` 本身仍记录 JS 位置，不影响摘要。
+
+## 13. 预览窗口（`M2-F`）
+
+`haniya preview <工程> [--size 1280x720] [--gpu 序号或名称] [--camera x,y,z,yaw,pitch]` 在窗口中运行游戏，与 `player` 用同一段主循环（`Apps/V2Play`）。
+
+- **自动重载**：保存 `src/**/*.ts` 后在后台运行 `Tools/BuildTs.py`，成功后重载脚本，世界保持不变；保存 `Shaders/*.slang` 或 `*.shader.json` 后只编译改过的那个着色器。只在第一步搭建场景的代码要按 `F5` 重新开局才会再次执行。
+- **出错**：保留上一个可用版本，画面左下角显示文件、行列与原因。游戏运行中抛错时停在最后一帧，下一次改对后自动重新开局。
+- **按键**：`F1` 自由相机（`WASD`、`QE`、鼠标、滚轮调速、`Shift` 加速），`F2` 隐藏数据，`F3` 调试画线，`F4` 暂停，`F5` 重新开局。这五个键不会传给游戏。
+- **左上角数据**：帧率、平均与最慢帧时间、逻辑、绘制与 GPU 耗时、绘制次数、步数。
+- **供 AI 使用**：每次开局、重载或出错都向标准输出写一行 JSON；`--record <目录>` 为每个事件保存窗口画面，`--events <n>` 在 n 个事件后退出，`--hidden` 不显示窗口。
+- **需要**：上级目录中有 `Tools/BuildTs.py`，并装有 Python、`tsc` 与 `esbuild`。缺少时窗口照常打开，画面上说明原因。

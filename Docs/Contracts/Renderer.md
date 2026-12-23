@@ -1,6 +1,6 @@
 # G03 / M2-A·B·C · Vulkan 渲染器、双层着色、声明式 Pass 与默认氛围契约
 
-> **2026-12-18 说明**：`M2-A`（`da94689`）、`M2-B`（`f7ec752`..`038bdc3`）与 `M2-C` 已在 `haniya_renderer` / `haniya_material_compiler` 落地开放几何/纹理/缓冲、128 字节完整 PBR、双层 Slang 着色、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/命名离屏 RT 与默认 HDR `RGBA16F` + `AgX` + Bloom + IBL + 雾 + 1D/3D LUT 氛围底座。`M2-G/D/E` 已于 2026-12-22 完成（见下文同名小节），`M2-H` 与 `M2-F` 尚未启动。
+> **2026-12-18 说明**：`M2-A`（`da94689`）、`M2-B`（`f7ec752`..`038bdc3`）与 `M2-C` 已在 `haniya_renderer` / `haniya_material_compiler` 落地开放几何/纹理/缓冲、128 字节完整 PBR、双层 Slang 着色、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/命名离屏 RT 与默认 HDR `RGBA16F` + `AgX` + Bloom + IBL + 雾 + 1D/3D LUT 氛围底座。`M2-G/D/E` 已于 2026-12-22 完成（见下文同名小节），`M2-H` 已于 2026-12-23 完成。
 
 依据 [D-003](../Decisions/D-003-ModernRendering.md)。`haniya_renderer` 用 `haniya_gpu` 绘制 `render::Frame`（[Frame 契约](Frame.md)），取代 R08 的 raylib `FrameRenderer`。[R08 契约](Pipeline.md)规定的内容都由它继承：
 
@@ -35,7 +35,7 @@ G03 分步交付，本页记录已完成的部分，以及仍未完成的部分�
   - `draw(frame, list, target, options)` 输出颜色，目标须为 8 位、16 位或 32 位浮点 RGBA 渲染目标。
   - `drawIds(frame, list, ids, options)` 输出拾取 ID，目标须为 `R32Uint`。
   - 帧必须已在缓存中 `prepare`，并在列表提交前保持有效。
-  - `Options` 为 `threeD`、`canvas`、`effects`、`clear`、`ambient`，以及阴影相关的 `shadows`（默认开）、`shadowDistance`（默认 60）、`shadowSize`（默认 1024），以及 `clusteredLights`（默认开，关闭后逐像素遍历全部光源，作为对照）。
+  - `Options` 为 `threeD`、`canvas`、`effects`、`clear`、`ambient`，以及阴影相关的 `shadows`（默认开）、`shadowDistance`（默认 60）、`shadowSize`（默认 1024）、`shadowCascades`（默认 3）与两种偏移、`antialias`、`renderScale`，以及 `clusteredLights`（默认开，关闭后逐像素遍历全部光源，作为对照）。
   - `Stats` 包含：
     - `drawCalls`：间接绘制数；
     - `instances`：按图层过滤后送去 GPU 剔除的实例数；
@@ -98,7 +98,7 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 ## 级联阴影
 
 - **光源与通道。** 帧中第一盏开启 `castShadows` 的平行光投射阴影。条件是 `Options::shadows` 开启，并且有 3D 视图；ID 通道不画阴影。阴影通道 `shadows` 在渲染图中排在场景通道之前，场景通道把阴影图声明为采样读取。
-- **级联划分。** 三个级联并排放在一张深度图集里，每个 `shadowSize` × `shadowSize`。级联按第一个 3D 视图从近平面到 `min(远平面, shadowDistance)` 划分，75% 对数、25% 均匀。
+- **级联划分。** 各级联（默认三个）并排放在一张深度图集里，每个 `shadowSize` × `shadowSize`。级联按第一个 3D 视图从近平面到 `min(远平面, shadowDistance)` 划分，75% 对数、25% 均匀。
 - **级联拟合。**
   - 每个级联取视锥切片的包围球，按纹素对齐，相机移动时阴影不闪烁；
   - 沿光线方向向光源延伸，把所有投射者都包括进来；
@@ -241,7 +241,7 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
   - `ShaderMode::Hooks`：通过 `ShaderHook` 位掩码显式启用 `vertex`、`surface`、`light`、`sky`、`fog` 中任意组合（`sky` 不可与几何钩子混用，且禁止声明 `uniforms`/`textures`/`buffers`/`attributes`）；
     - `vertex(inout VertexInput v, DrawContext ctx)` 自动复用于主颜色、级联阴影与 GPU ID 拾取通道，配合 `displacementBounds` 扩张 AABB 防止误剔除且无阴影/拾取漂移；
     - `surface(inout Surface s, SurfaceContext ctx)` 与 `light(Surface s, LightSample l, LightContext ctx)` 自动继承完整 PBR 槽、级联阴影、分簇光照（`light` 不提前跳过 `nl <= 0`，便于暖冷包裹着色）并预留 `sampleEnvironment`（`M2-C` 接入预过滤 IBL）；
-    - `Options::{skyShader,fogShader,time}` 接入场景级天空（支持纯天穹无物体 3D 视图）与雾；场景级 `fogShader` 自动跳过 2D `canvas`、非标准 `Legacy` 与 `Raw` 材质并要求 `extraBytes == 0`，材质自身启用 `ShaderHook::Fog` 时覆盖场景雾且支持自定义绑定；
+    - `Options::{skyShader,fogShader,time}` 或 `Atmosphere` 的 `sky.shader`、`fog.shader`（TS 的 `setAtmosphere({ sky: { shader: "名称" } })`，前者优先）接入场景级天空（支持纯天穹无物体 3D 视图）与雾；场景级 `fogShader` 自动跳过 2D `canvas`、非标准 `Legacy` 与 `Raw` 材质并要求 `extraBytes == 0`，材质自身启用 `ShaderHook::Fog` 时覆盖场景雾且支持自定义绑定；
   - `ShaderMode::Raw`：完整自定义 `vsMain` + `fsMain` 逃生舱，支持任意命名 `uniforms`（无 `float[4]` 上限，`Mat3`/`Mat4` 按行主序打包）、命名 `textures`（`sample_<name>`/`sampleLevel_<name>` + 独立采样器覆盖）、只读 SSBO `buffers`（`buffer_<name>`）与自定义顶点属性（`attr_<name>`）；ID/阴影通道走标准路径提供稳定拾取输出（需位移拾取/阴影时请使用 `ShaderHook::Vertex`）；
   - **诊断与回滚**：编译失败保留上一版已编译管线并在 `shader.<name>` 报错中给出精确 `line <N>:<C>:` 定位；缺失/类型不匹配的 uniform、非 `Sampled` 纹理或非 `Storage` 缓冲在 `packMaterials` 阶段 fail-fast；`player` 仍仅链接 `haniya_baked_materials`（零 Slang 编译器依赖）；`GlCompat` 对新增字段明确返回 `ErrorCode::Unsupported`。
   - **验收测试**：`OpenRenderer`（`M2-A`）与 `DualLayerShader`（`DualLayerShaderTests.cpp` + `MaterialContractTests.cpp` + `ShaderDataTests.cpp`，`M2-B`）在 RTX 4070 SUPER 与 Intel UHD 770 双适配器上通过真实 VVL + 同步校验（0 错误、0 警告）。
@@ -279,13 +279,47 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 - **材质槽不限**：40 个槽的模型渲染与拾取一致。
 - **验收测试**：`OpenRenderer`（含 `MaterialFeatureTests.cpp`）、`V2Textures`、`V2Limits`、`V2Assets`。
 
-## 尚未完成（`M2-H` 起）
+## M2-H 抗锯齿、阴影设置与渲染分辨率
 
-- 抗锯齿、阴影设置、渲染插值（`M2-H`）；轻量实时预览器与 `StylizedBay` 退出样例（`M2-F`）。
-- 点光与聚光的阴影。
+三种抗锯齿可以单独或同时使用，默认全部关闭；关闭时画面与之前的版本逐像素一致，也不增加任何通道。
+
+| 方式 | 能平滑 | 不能平滑 |
+| --- | --- | --- |
+| `msaa`（2、4、8 倍，以适配器为准） | 几何轮廓、`alphaMode: mask` 的边缘 | 高光、着色器内的硬边、之后的 Pass 画出的描边 |
+| `taa` | 以上全部，包括细线、高光与 `beforePost` 的描边 | `afterPost` 的 Pass |
+| `fxaa` | 最终画面中看得见的边缘，最便宜 | 断断续续的细线 |
+
+- **TAA** 用 16 个抖动位置累积，历史按方差裁剪。运动向量由单独的通道写出，覆盖移动的物体、实例化与 `vertex` 钩子的变形（钩子用上一帧的时间与参数再算一次）。镜头切换、`skipInterpolation`、改变尺寸或设置时丢弃历史。
+- **只作用于 3D 画面**：画布与文字在平滑之后按窗口原始像素绘制，ID 通道不抖动，因此拾取不受影响。
+- **`renderScale`** 改变 3D 画面的分辨率，再缩放到窗口；可以大于 1。
+- **阴影**：`distance`、`cascades`、`resolution`、`bias`、`normalBias` 可调，级联并排在一张贴图里，因此 `cascades × resolution` 不能超过适配器的纹理边长。
+
+**GPU 耗时**（`Tests/V2Display.py` 的场景：网格地面、栅栏、风吹草、粒子与描边，1920×1080，60 帧中位数，ms，用 `haniya profile` 测得）：
+
+| 设置 | RTX 4070 SUPER | UHD 770 |
+| --- | --- | --- |
+| 全部关闭 | 0.37 | 11.2 |
+| `fxaa` | 0.42 | 12.3 |
+| `msaa: 2` / `4` / `8` | 0.43 / 0.47 / 0.58 | 12.8 / 13.7 / 17.3 |
+| `taa` | 0.48 | 16.3 |
+| `taa` + `msaa: 4` | 0.57 | 18.9 |
+| `taa` + `renderScale: 0.5` | 0.23 | 6.0 |
+| `renderScale: 2` | 1.12 | 41.9 |
+| 阴影关闭 | 0.28 | 8.1 |
+| 阴影 4 级 × 2048，100 米 | 0.38 | 15.8 |
+
+**画面误差**（与 8×8 超采样参考图的均方根差，0–255）：关闭 14.2，`msaa` 2/4/8 为 11.2/5.3/3.8，`fxaa` 12.7，`taa` 7.6，`renderScale: 2` 8.1。`taa` 的数值含历史重采样带来的轻微柔化。
+
+## 尚未完成
+
+- 点光与聚光的阴影（`M3-H`）。
 
 ## 已知限制
 
+- **TAA 不知道的运动**：`Raw` 着色器自写的顶点变换、由 Compute 写入的缓冲所驱动的顶点、每步重写的网格，只按镜头运动追踪，移动时有短拖影（`M3-H`）。
+- 自定义 Pass 画进场景颜色时已经合并了多重采样，边缘不受 `msaa` 影响；`afterPost` 的 Pass 在 TAA 下读到带抖动的深度，描边应放在 `beforePost`。
+- `ambient` 只用于没有 IBL 的材质光照。
+- ID 与阴影通道不运行 `surface` 钩子，钩子改出的透明孔洞不影响拾取与影子。
 - 深度纹理不生成 mipmap。
 - **每帧缓冲区。** 每次绘制都会新建若干每帧缓冲区。
 - **半透明重排。** 半透明条目的深度顺序一变，全部视图与级联的计划都会重建，不透明部分也不例外。

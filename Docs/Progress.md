@@ -1,8 +1,19 @@
 # HaniyaEngine 当前进度
 
-更新于 2026-12-22。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
+更新于 2026-12-23。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
 
 ## 重构起点与本地验证
+
+- **`M2-H` 与 `M2-I`（2026-12-23，[Script.md](Contracts/Script.md) 第 10–12 节、[Renderer.md](Contracts/Renderer.md)、[Extensions.md](Contracts/Extensions.md)）**。逐条完成情况见 [D-009](Decisions/D-009-CapabilityFirst.md)。
+  - **`M2-H`**：MSAA、TAA、FXAA 与渲染分辨率缩放；阴影距离、级联、分辨率、偏移和环境光可设置；固定步之间的显示插值与 `ctx.skipInterpolation`；`ctx.spawn()` 的 id 可跨步使用。全部关闭时，三个场景的画面与 `9dc6e55` 逐像素一致。双 GPU 各档耗时与误差见 [Renderer.md](Contracts/Renderer.md)。
+  - **`M2-I`**：强类型事件，TS、引擎 C++ 与扩展互通（扩展 ABI 3）；动作映射与玩家改键；系统文字输入与候选框位置；退出、剪贴板、语言与显示器；`haniya profile`、`haniya test` 与调试画线。
+  - **慢系统验收**：在测试工程中放入一个每步 15 ms 的系统，`haniya profile` 的第二句话直接给出系统名、源码行列和其中最慢的部分。
+  - GPU 阶段标记原来每个列表最多 64 个，改为不限。
+
+- **第 11 轮审查修复（2026-12-23，`697959a`、`9dc6e55`，[Import.md](Contracts/Import.md)）**。
+  - 缺页、重复页与页序错乱的 Ogg 返回 `input.corrupt` 与位置；首尾相接的文件完整读出，各段格式不同时明确报错；Ogg FLAC 同样处理。
+  - 3 到 8 声道的 Ogg 导入后与 WAV 顺序一致，逐声道测试。冻结的 v1 `Audio/Mixer.cpp` 未改，仍拒绝部分文件。
+  - `Engine/Gpu/Device.cpp` 的提交、传输、资源与管线部分拆成单独的文件，现在每个文件都不到 700 行。
 
 - **第 10 轮审查修复（2026-12-22，基线 `20a86a6`，[Script.md](Contracts/Script.md)、[Import.md](Contracts/Import.md)）**。只修审查意见，未新增特性。
   - **损坏的 Ogg**（`a22ae1b`）：旧版 `contentc.exe` 对两个样本都以 `0xC0000374` 退出，现在返回 `input.corrupt` 与字节位置。`stb_vorbis` 从 stb 归档中的 1.22 换为上游提交 `142a31d`（1.25，文件未修改，单独固定 SHA-256），并在解码前核对每一页的校验和。注释区长度与数量改坏的 8 种样本进入 `Formats`；AddressSanitizer + UBSan 下 6,000 个随机损坏文件（原样与改对校验和各一次）0 个内存错误。77 个正常文件中 71 个逐位相同，其余 6 个（44.1 与 48 kHz 的 5.1 声道）旧库解出噪声，新库正确。v1 `Audio/Mixer.cpp` 共用该库，原先同样受影响，随库修复，v1 代码未改。
