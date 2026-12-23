@@ -1,5 +1,6 @@
 #include "V2VulkanPlayer.hpp"
 #include "V2Play.hpp"
+#include "V2Server.hpp"
 #include <haniya/renderer/Baked.hpp>
 #include <SDL3/SDL.h>
 #include <charconv>
@@ -42,7 +43,7 @@ bool parseWxH(std::string_view s, std::uint32_t& w, std::uint32_t& h) {
 bool shouldRunV2Player(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
-        if (a == "--v2") return true;
+        if (a == "--v2" || a == "--server" || a == "--") return true;
         if (!a.starts_with("--") && runtime::isV2Project(fs::path(a))) return true;
     }
     if (argc == 1 && runtime::isV2Project(exeDirectory() / "project.haniya")) return true;
@@ -56,10 +57,17 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     std::uint64_t maxTicks = 0;
     std::uint32_t resizeW = 0, resizeH = 0;
     fs::path projectPath, dataPath;
+    std::vector<std::string> arguments;
+    bool server = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--v2") continue;
+        if (a == "--") {  // The rest is for the game.
+            arguments.assign(argv + i + 1, argv + argc);
+            break;
+        }
+        if (a == "--server") { server = true; continue; }
         if (a == "--smoke") { smoke = true; hidden = true; }
         else if (a == "--startup") { startup = true; smoke = true; hidden = true; }
         else if (a == "--hidden") { hidden = true; }
@@ -81,14 +89,29 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     }
     if (projectPath.empty()) projectPath = exeDirectory() / "project.haniya";
 
+    if (server) {
+        runServer({projectPath, dataPath, exeDirectory() / "fonts", std::move(arguments), maxTicks});
+        return 0;
+    }
+
     V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, {}, 0, 0, hidden}, get(renderer::bakedMaterials()));
+    play.input().system.arguments = std::move(arguments);
+    play.extend = [](runtime::HostCallbacks& callbacks) {
+        callbacks.print = [](std::string_view level, std::string_view line) {
+            std::fprintf(level == "log" ? stdout : stderr, "%.*s\n", int(line.size()), line.data());
+            std::fflush(stdout);
+        };
+    };
     check(play.start());
     const auto readyTime = Clock::now();
     bool didResize = false;
     const auto tick = [&] { return play.session()->simulation().tick().value; };
 
     for (;;) {
-        if (!play.poll() && !smoke) break;
+        if (!play.poll() && !smoke) {
+            check(play.lastStep());
+            break;
+        }
         check(smoke || maxTicks > 0 ? play.step() : play.advance());
         if (play.quit()) break;
         const auto stats = play.draw();

@@ -211,6 +211,35 @@ void testReplaceFile(const fs::path& tmp) {
     check(!fs::exists(tmp / "secret/more"), "nothing outside is written");
 }
 
+// What the game was started with, its last step, and what it prints.
+void testLaunch(const fs::path& tmp) {
+    std::vector<std::string> printed;
+    {
+        Game game(tmp / "launch", R"js(import { defineSystem } from "@haniya/engine";
+defineSystem({ name: "a", run(ctx) {
+  const { launch, closing } = ctx.input;
+  if (ctx.tick === 0n) console.log(launch.server, launch.arguments, { big: 12n, list: new Uint8Array([1, 2]) }, "x");
+  if (closing) { ctx.files.write("last", "written"); console.error(new RangeError("the end")); }
+} });)js", tmp / "launched", false, "", [&](runtime::HostCallbacks& c) {
+            c.print = [&](std::string_view level, std::string_view line) { printed.push_back(std::string(level) + " " + std::string(line)); };
+        });
+        check(!game.session->recordStart(), "records");
+        auto input = game.session->input();
+        input.system.server = true;
+        input.system.arguments = {"--port", "7;=7", "名"};
+        game.session->setInput(input);
+        game.log(2);
+        input.closing = true;
+        game.session->setInput(input);
+        game.log(1);
+        const auto report = ok(game.session->verifyReplay(ok(game.session->recordFinish())));
+        check(report.matches() && !report.rebound(), "the last step replays");
+    }
+    check(get(tmp / "launched/last") == "written", "the last step still writes");
+    check(printed.size() == 2 && printed[0] == R"(log true ["--port","7;=7","名"] {"big":"12n","list":[1,2]} x)", "values are shown: " + printed.at(0));
+    check(printed[1].starts_with("error RangeError: the end\n") && printed[1].find("dist/main.js:5:") != std::string::npos, "errors say where: " + printed[1]);
+}
+
 // What was asked for is carried out although the game ends.
 void testEnding(const fs::path& tmp) {
     {
@@ -230,6 +259,7 @@ int main() {
     int result = 0;
     try {
         testReplaceFile(tmp / "a");
+        testLaunch(tmp);
         testEnding(tmp / "b");
         testFiles(tmp / "c");
         testState(tmp / "d");

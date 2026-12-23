@@ -307,6 +307,8 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
 
     impl.tasks.reset();  // They run the modules as they were, for those that are gone.
     auto oldActive = std::move(impl.active);
+    if (oldActive && impl.services.cancel)
+        for (const auto& [id, link] : oldActive->openLinks) impl.services.cancel(id);
     if (oldActive && impl.services.feedSound)
         for (const auto id : oldActive->madeSounds) impl.services.feedSound({id, SoundFeed::Kind::Release});
     impl.componentTypes = std::move(nextTypes);

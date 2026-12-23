@@ -58,6 +58,7 @@ haniya preview MyGame
 | 不开窗口运行、截图、拾取、录制与回放 | `haniya v2 <工程> <请求.json>` |
 | 运行游戏自带的测试 | `haniya test <工程>` |
 | 查出一帧中最慢的部分 | `haniya profile <工程>` |
+| 当联机的服务端运行，不开窗口 | `haniya serve <工程> -- <给游戏的参数>` |
 | 固化静态内容，输出玩家运行的工程 | `haniya build <工程> --out <目录>` |
 | 不开窗口修改场景，列出或撤回人工改动，导出 `.glb` | `haniya edit <工程> <请求>`，见 [Editing.md](Contracts/Editing.md) |
 | 从发行内容查回源码 | `haniya trace <来源表> <位置或资产>` |
@@ -89,11 +90,12 @@ haniya preview MyGame
 
 - **自己写**：玩法规则、存档系统、联机同步、界面控件、多语言、动作状态机、过场、粒子、破碎、天气与画风。
 - **引擎提供**：渲染、输入、声音、文字与自动合批；物理、骨骼动画与寻路在 `M4`。
-- **为此提供的基础接口**：`ctx.files` 读写玩家的文件，`ctx.capture` 与 `ctx.restore` 读出和恢复世界，`defineTask` 把费时的计算放到其他处理器核心。用法见 [Outside.md](Contracts/Outside.md)，可以直接参考的小样例在 `Samples/Basics`：`SavedGame` 是能升级旧版本的存档，`EndlessMap` 是边走边生成的无限地图，`LiveMusic` 是实时合成的音乐。
-- **还没有的接口**：网络在 `M3-O`。全部缺口与任务编号见 [D-009](Decisions/D-009-CapabilityFirst.md)。
+- **为此提供的基础接口**：`ctx.files` 读写玩家的文件，`ctx.net` 收发网络消息，`ctx.capture` 与 `ctx.restore` 读出和恢复世界，`defineTask` 把费时的计算放到其他处理器核心。用法见 [Outside.md](Contracts/Outside.md)，可以直接参考的小样例在 `Samples/Basics`：`SavedGame` 是能升级旧版本的存档，`EndlessMap` 是边走边生成的无限地图，`LiveMusic` 是实时合成的音乐，`Together` 是能断线重连的联机。
+- **还没有的接口**：全部缺口与任务编号见 [D-009](Decisions/D-009-CapabilityFirst.md)。
 
 ## 8. 写法要点
 
+- **用 `console.log` 查问题**：`haniya v2` 与 `test` 的结果在 `log` 中给出打印的内容，`preview` 输出 `log` 事件。对象按 JSON 显示。
 - **实体 id 是 `bigint`**，不要转成 `number`。`ctx.spawn` 返回的 id 可以保存并跨步使用；当步只能对它用命令（`add`、`setTransform` 等）。
 - **一次处理很多物体时用 `ctx.query` 的数组列**，不要逐个 `get` 与 `set`：后者的耗时在引擎一侧，编译也不会变快。
 - **单步超过几毫秒的计算放进 `defineTask`**，如生成地形、寻路，否则画面会停顿。

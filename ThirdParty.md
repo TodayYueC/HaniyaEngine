@@ -13,6 +13,20 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   ISC, Mapbox. CPU triangulation of validated contours in the content graph.
   Tools, Editor, Player and Game installations include `licenses/earcut.txt`.
 
+* [curl 8.24.0](https://github.com/curl/curl/releases/tag/curl-8_24_0):
+  the curl license (MIT style), Daniel Stenberg and contributors. libcurl alone, linked
+  statically: HTTP, HTTPS and WebSocket for `ctx.net`; all other protocols are left out. On
+  Windows the system's own Schannel encrypts. Pinned by SHA-256 in `cmake/Net.cmake`.
+  Tools, Editor, Player and Game installations include `licenses/curl.txt`.
+* [Mbed TLS 3.6.8](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8):
+  Apache-2.0 (chosen from Apache-2.0 OR GPL-2.0-or-later), The Mbed TLS Contributors. The
+  encryption of libcurl outside Windows, with the certificates of the system. Not built on
+  Windows. The archive is checked against the SHA-256 that its release publishes.
+  Installations for other systems than Windows include `licenses/mbedtls.txt`.
+* [ENet 2.7.3](https://github.com/zpl-c/enet/tree/v2.7.3), the zpl-c fork with IPv6:
+  MIT, Lee Salzman, Vladyslav Hrytsenko and Dominik Madarasz. One header, for reliable and
+  unreliable messages over UDP. Pinned by SHA-256 in `cmake/Net.cmake`.
+  Tools, Editor, Player and Game installations include `licenses/enet.txt`.
 * [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0):
   MIT, Niels Lohmann and contributors. Scene and command serialization.
 * [Dear ImGui 1.91.9b docking](https://github.com/ocornut/imgui/tree/v1.91.9b-docking):

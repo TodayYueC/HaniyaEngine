@@ -162,6 +162,13 @@ world::Status V2Play::step() {
     return {};
 }
 
+world::Status V2Play::lastStep() {
+    input_.closing = true;
+    auto error = step();
+    input_.closing = false;
+    return error;
+}
+
 world::Status V2Play::advance() {
     const auto now = Clock::now();
     const auto due = get(clock_->advance(std::chrono::duration_cast<std::chrono::nanoseconds>(now - last_)));

@@ -62,6 +62,7 @@ Json runTests(V2Host& host, const std::filesystem::path& project, const std::str
         const bool passed = failure.is_null();
         Json item = {{"test", tests[i].name}, {"source", tests[i].location}, {"passed", passed},
                      {"steps", host.session->simulation().tick().value}, {"seconds", std::round(seconds * 1000) / 1000}};
+        if (auto log = host.takeLog(); !log.is_null()) item["log"] = std::move(log);
         if (!passed) item["failure"] = std::move(failure);
         out[passed ? "passed" : "failed"] = out[passed ? "passed" : "failed"].get<int>() + 1;
         out["tests"].push_back(std::move(item));

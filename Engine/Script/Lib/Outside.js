@@ -27,6 +27,7 @@
       };
     }
   }
+  native.Pending = Pending;
   native.arrived((id, kind, code, text, data) => waiting.get(id)?.(kind, code, text, data));
 
   const files = Object.freeze({

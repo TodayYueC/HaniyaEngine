@@ -36,9 +36,7 @@ Result<world::Recording> Session::recordFinish() {
     return rec;
 }
 
-Result<world::ReplayReport> Session::verifyReplay(const world::Recording& recording, HostCallbacks callbacks) const {
-    // What a script asks of the renderer or window never changes the simulation, so a replay
-    // accepts those requests even when nothing carries them out.
+void seeNothing(HostCallbacks& callbacks) {
     if (!callbacks.compileShader) callbacks.compileShader = [](const auto&) -> Status { return {}; };
     if (!callbacks.setAtmosphere) callbacks.setAtmosphere = [](const auto&) -> Status { return {}; };
     if (!callbacks.setRenderPipeline) callbacks.setRenderPipeline = [](const auto&) -> Status { return {}; };
@@ -47,6 +45,11 @@ Result<world::ReplayReport> Session::verifyReplay(const world::Recording& record
         callbacks.renderTexture = [](const script::TextureJob& job, render::Resources&) -> Result<std::vector<std::uint8_t>> {
             return std::vector<std::uint8_t>(std::size_t(job.data.width) * job.data.height * render::bytesPerTexel(job.data.format));
         };
+}
+
+Result<world::ReplayReport> Session::verifyReplay(const world::Recording& recording, HostCallbacks callbacks) const {
+    seeNothing(callbacks);
+    callbacks.print = nullptr;
     callbacks.device = callbacks_.device;
     callbacks.savedBindings.clear();  // Those of the recording apply; the values of actions are recorded too.
     callbacks.saveBindings = nullptr;

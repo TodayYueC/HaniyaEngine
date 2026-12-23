@@ -39,6 +39,10 @@ struct V2Host {
     std::unique_ptr<runtime::Session> session;
     std::unique_ptr<VulkanObservation> observation;
     ObservedFrame image;
+    std::vector<std::string> log;  // What the scripts printed; whoever reports it empties it.
+    Json takeLog();  // As one text, or null.
+    bool server = false;                 // Set these before open.
+    std::vector<std::string> arguments;
     bool tests = false;      // Load *.test.js modules. Set before open.
     bool measuring = false;  // The device has timestamps, so `profile` works.
     std::function<void(std::string_view system, std::string_view part, double ms)> onPart;

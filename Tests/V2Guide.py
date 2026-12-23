@@ -28,7 +28,7 @@ def main():
 
     # Without a word, with "describe" and after any error, the way leads to v2.
     start = call()
-    assert start == call("describe") and set(start["commands"]) == {"build", "describe", "dts", "edit", "new", "preview", "profile", "test", "trace", "v2"}
+    assert start == call("describe") and set(start["commands"]) == {"build", "describe", "dts", "edit", "new", "preview", "profile", "serve", "test", "trace", "v2"}
     assert ".lua" not in json.dumps({k: v for k, v in start.items() if k != "old"}) and "scene.json" not in json.dumps(start)
     assert "commands" in call("describe", "v1") and "simulate scene replay" in call("describe", "v1")["commands"]
     lost = call("fly", good=False)

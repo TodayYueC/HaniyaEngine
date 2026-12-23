@@ -1,6 +1,7 @@
 #include "ActionMap.hpp"
 #include "InputCodec.hpp"
 #include <haniya/runtime/UserFiles.hpp>
+#include <haniya/net/Network.hpp>
 #include "Placement.hpp"
 #include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
@@ -8,8 +9,10 @@
 #include <haniya/runtime/Session.hpp>
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 namespace haniya::runtime {
 namespace {
@@ -143,6 +146,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.textOutline = session->callbacks_.textOutline;
     services.setLabel = session->callbacks_.setLabel;
     services.compileShader = session->callbacks_.compileShader;
+    services.print = session->callbacks_.print;
     services.setAtmosphere = session->callbacks_.setAtmosphere;
     services.setRenderPipeline = session->callbacks_.setRenderPipeline;
     services.renderTextures = bool(session->callbacks_.renderTexture);
@@ -173,12 +177,19 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
         raw->saveBindings();
         return {};
     };
-    if (!session->callbacks_.replays) session->files_ = std::make_unique<UserFiles>(session->callbacks_.userFolder);
+    if (!session->callbacks_.replays) {
+        session->files_ = std::make_unique<UserFiles>(session->callbacks_.userFolder);
+        session->net_ = std::make_unique<net::Network>();
+    }
     services.file = [raw](script::FileRequest request) {
         if (raw->files_) raw->files_->ask(std::move(request));
     };
+    services.net = [raw](script::NetRequest request) {
+        if (raw->net_) raw->net_->ask(std::move(request));
+    };
     services.cancel = [raw](std::uint64_t id) {
         if (raw->files_) raw->files_->cancel(id);
+        if (raw->net_) raw->net_->cancel(id);
     };
     services.debugLines = session->callbacks_.debugLines;
     services.partTime = session->callbacks_.partTime;
@@ -370,8 +381,17 @@ Status Session::renderTextures() {
 
 Status Session::receive() {
     if (!files_) return {};
-    if (callbacks_.waitForRequests) files_->finish();
+    if (callbacks_.waitForRequests) {
+        files_->finish();
+        net_->finish();
+        // Others live in real time, so steps take as long as in a player while there is a connection to them.
+        const auto now = std::chrono::steady_clock::now();
+        const auto due = lastStep_ + std::chrono::nanoseconds(1000000000ull / manifest_.tickHz);
+        if (net_->linked() && due > now) std::this_thread::sleep_until(due);
+        lastStep_ = std::max(now, due);
+    }
     auto arrived = files_->take();
+    for (auto& news : net_->take()) arrived.push_back(std::move(news));
     for (auto& task : host_->finishedTasks(callbacks_.waitForRequests)) arrived.push_back(std::move(task));
     if (callbacks_.soundLevels) {
         std::map<std::uint64_t, std::size_t> levels;

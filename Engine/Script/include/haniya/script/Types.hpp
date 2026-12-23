@@ -249,8 +249,11 @@ struct Services {
     std::function<void(SoundFeed)> feedSound;
     std::function<Result<std::function<void()>>(const std::string& key, const content::FontAsset&)> prepareFont;
     std::function<Status(const WindowRequest& request)> setWindow;
+    // Every line that scripts print with console, as it happens; level is log, warn or error. Host::log keeps the first of them.
+    std::function<void(std::string_view level, std::string_view line)> print;
     // Their results come back through Host::deliver, under the id of the request.
     std::function<void(FileRequest request)> file;
+    std::function<void(NetRequest request)> net;
     std::function<void(std::uint64_t id)> cancel;
     std::function<Status(const RumbleRequest& request)> rumble;
     // The project's action map. Without actions the names are only those that inputs were queued for.

@@ -281,6 +281,7 @@ JSValue makeInput(JSContext* ctx, const InputState& in) {
     number("logicalHeight", in.logicalHeight);
     number("dpiScale", in.dpiScale);
     boolean("focused", in.focused);
+    boolean("closing", in.closing);
     number("mouseX", in.mouseX);
     number("mouseY", in.mouseY);
     number("mouseDx", in.mouseDx);
@@ -306,6 +307,12 @@ JSValue makeInput(JSContext* ctx, const InputState& in) {
     text("bindingsError", in.bindingsError ? &*in.bindingsError : nullptr);
     text("language", &in.system.language);
     JS_SetPropertyStr(ctx, o, "displays", displayList(ctx, in.system));
+    JSValue launch = JS_NewObject(ctx), arguments = JS_NewArray(ctx);
+    for (std::size_t i = 0; i < in.system.arguments.size(); ++i)
+        JS_SetPropertyUint32(ctx, arguments, std::uint32_t(i), JS_NewStringLen(ctx, in.system.arguments[i].data(), in.system.arguments[i].size()));
+    JS_SetPropertyStr(ctx, launch, "server", JS_NewBool(ctx, in.system.server));
+    JS_SetPropertyStr(ctx, launch, "arguments", arguments);
+    JS_SetPropertyStr(ctx, o, "launch", launch);
     bool negative = false;
     const auto last = lastInput(in, negative);
     if (negative) {

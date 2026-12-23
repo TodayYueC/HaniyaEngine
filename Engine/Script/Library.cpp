@@ -28,6 +28,7 @@ void registerLibraryExports(JSContext* ctx, JSModuleDef* mod) {
 
 int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
     JSValue args[2]{JS_NewObject(ctx), JS_NewObject(ctx)};
+    attachConsoleNatives(ctx, args[0]);
     attachCanvasNatives(ctx, args[0]);
     attachGeometryNatives(ctx, args[0], inst);
     attachTestNatives(ctx, args[0], inst);
@@ -37,6 +38,7 @@ int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
     attachOutsideNatives(ctx, args[0]);
     attachTaskNatives(ctx, args[0]);
     attachSoundNatives(ctx, args[0]);
+    attachNetNatives(ctx, args[0]);
     attachStateNatives(ctx, args[0]);
     for (const char* op : {"asset.texture", "asset.model", "asset.sound", "asset.font"})
         JS_SetPropertyStr(ctx, args[0], op, operatorFunction(ctx, op));

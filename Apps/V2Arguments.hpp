@@ -34,6 +34,7 @@ struct Arguments {
     std::string gpu;
     std::vector<std::string> positional;
     std::map<std::string, std::string> options;
+    std::vector<std::string> game;  // After "--", where a command passes them on to the game.
 };
 
 inline Arguments parse(int argc, char** argv, const std::string& usage, const std::vector<std::string>& options = {},
@@ -45,6 +46,10 @@ inline Arguments parse(int argc, char** argv, const std::string& usage, const st
             if (++i >= argc) throw std::invalid_argument(arg + " needs a value; " + usage);
             return argv[i];
         };
+        if (arg == "--" && std::find(switches.begin(), switches.end(), arg) != switches.end()) {
+            out.game.assign(argv + i + 1, argv + argc);
+            break;
+        }
         if (arg == "--validation") out.validation = true;
         else if (arg == "--require-validation") out.validation = out.requireValidation = true;
         else if (arg == "--gpu") out.gpu = value();

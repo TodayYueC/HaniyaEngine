@@ -217,7 +217,7 @@ void testRefusals(const fs::path& tmp) {
         check(e && (e->path + ": " + e->message).find(says) != std::string::npos, actions + " should say " + says + (e ? ", not " + e->path + ": " + e->message : ""));
     };
     refused(R"({"a":["key:W"]})", "actions.a.key:W: unknown key");
-    refused(R"({"a":["pad:start2"]})", "unknown input");
+    refused(R"({"a":["pad:start2"]})", "a gamepad has leftX");
     refused(R"({"a":"key:KeyW"})", "actions.a: expected a name and a list");
     refused(R"({"a":[{"input":"key:KeyW","dead":1}]})", "actions.a.dead: unknown field");
     refused(R"({"a":[{"input":"pad:leftX","deadZone":1}]})", "deadZone: must be at least 0");

@@ -131,6 +131,7 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
         return {};
     };
     callbacks.warn = [](const std::string& message) { std::cerr << message << "\n"; };
+    callbacks.print = [this](std::string_view level, std::string_view line) { log.push_back((level == "log" ? "" : std::string(level) + ": ") + std::string(line)); };
     callbacks.debugLines = [this](std::span<const script::DebugLine> lines) {
         debugLines->add(lines, session->simulation().tick().value, session->manifest().tickHz);
     };
@@ -143,6 +144,8 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
     in.width = in.logicalWidth = width;
     in.height = in.logicalHeight = height;
     in.system.sampleCounts = v2pipeline::sampleCounts(device->adapter());
+    in.system.server = server;
+    in.system.arguments = arguments;
     session->setInput(in);
     resetObservation();
 }
@@ -197,6 +200,13 @@ void V2Host::step() {
     in.textInput = window_.contains("textInput") && !window_.at("textInput").is_null();
     if (std::exchange(clipboardAsked_, false)) in.clipboard = window_.value("clipboard", std::string{});
     session->setInput(in);
+}
+
+Json V2Host::takeLog() {
+    if (log.empty()) return nullptr;
+    std::string text;
+    for (const auto& line : std::exchange(log, {})) (text += text.empty() ? "" : "\n") += line;
+    return text;
 }
 
 void V2Host::releaseDevice() {

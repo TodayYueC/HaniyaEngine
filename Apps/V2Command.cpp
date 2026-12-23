@@ -1,8 +1,10 @@
 #include "V2Command.hpp"
 #include "V2Arguments.hpp"
 #include "V2Host.hpp"
+#include "V2Server.hpp"
 #include "V2Test.hpp"
 #include <algorithm>
+#include <iostream>
 
 namespace haniya {
 namespace {
@@ -18,7 +20,13 @@ template<class Fn> Json withHost(const Arguments& args, bool measure, Fn&& use) 
     V2Host host(options, args.gpu, measure);
     if (args.requireValidation && !host.instance->validating())
         throw std::runtime_error("vulkan validation layer required (--require-validation) but unavailable");
-    Json result = use(host);
+    Json result;
+    try {
+        result = use(host);
+    } catch (...) {
+        if (const auto log = host.takeLog(); !log.is_null()) std::cerr << log.get<std::string>() << "\n";  // Printed before it went wrong.
+        throw;
+    }
     host.releaseDevice();
     if (args.validation) {
         expectNoMessages(*host.instance);
@@ -35,6 +43,10 @@ void prepare(V2Host& host, const Json& request) {
         host.checkViewport();
     }
     if (request.contains("data")) host.data = base::pathOf(request.at("data").get<std::string>());
+    if (request.contains("launch")) {
+        host.server = request.at("launch").value("server", false);
+        host.arguments = request.at("launch").value("arguments", std::vector<std::string>{});
+    }
     if (request.contains("bindings")) host.bindings_ = request.at("bindings");  // What an earlier run saved.
 }
 
@@ -51,9 +63,11 @@ Json operations(int argc, char** argv) {
         host.open(args.positional[0], request.value("seed", std::uint64_t{1}));
         Json result{{"backend", "vulkan"}, {"device", host.device->adapter().name},
                     {"viewport", {host.width, host.height}}, {"results", Json::array()}};
+        if (auto log = host.takeLog(); !log.is_null()) result["log"] = std::move(log);  // While it loaded.
         for (const auto& op : ops) {
             auto item = host.run(op);
             item["op"] = op.at("op");
+            if (auto log = host.takeLog(); !log.is_null()) item["log"] = std::move(log);
             result["results"].push_back(std::move(item));
         }
         return result;
@@ -88,6 +102,17 @@ Json test(int argc, char** argv) {
         return runTests(host, args.positional[0], args.positional.size() > 1 ? args.positional[1] : "", number(args, "--max-steps", std::uint64_t{36000}));
     });
 }
+#ifdef HANIYA_PREVIEW
+Json serve(int argc, char** argv) {
+    const auto usage = usageOf("serve");
+    const auto args = parse(argc, argv, usage, {"--data", "--ticks"}, {"--"});
+    if (args.positional.size() != 1) throw std::invalid_argument(usage);
+    const auto data = args.options.find("--data");
+    runServer({args.positional[0], data == args.options.end() ? std::filesystem::path{} : base::pathOf(data->second), v2host::executableDirectory() / "fonts",
+               args.game, number(args, "--ticks", std::uint64_t{0}), true});
+    return {{"event", "ended"}};
+}
+#endif
 }  // namespace
 
 bool isV2Command(int argc, char** argv) {
@@ -111,6 +136,13 @@ Json v2Command(int argc, char** argv) {
         return previewCommand(argc, argv);
 #else
         throw std::invalid_argument("preview: this build has no window");
+#endif
+    }
+    if (command == "serve") {
+#ifdef HANIYA_PREVIEW
+        return serve(argc, argv);
+#else
+        throw std::invalid_argument("serve: this build has no player");
 #endif
     }
     if (command == "build") return buildCommand(argc, argv);

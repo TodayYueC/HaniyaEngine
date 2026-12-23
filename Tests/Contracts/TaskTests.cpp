@@ -100,6 +100,7 @@ const Dice = defineTask("dice", () => Math.random());
 defineSystem({ name: "a", run(ctx) { if (ctx.tick === 0n) ctx.tasks.run(Dice, undefined); } });)js", tmp / "user");
     check(!game.session->recordStart(), "records");
     (void)game.log(3);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // QuickJS seeds Math.random with the clock, which Windows can move on in steps of 16 ms.
     const auto report = ok(game.session->verifyReplay(ok(game.session->recordFinish())));
     check(report.rebound() && report.mismatches.front().name.starts_with("arrived@"), "the replay reports it");
 }

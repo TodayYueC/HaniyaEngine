@@ -46,6 +46,7 @@ public:
     // What a window event does to the game's input. False for the one that closes the window.
     bool pass(const platform::Event& event);
     world::Status step();
+    world::Status lastStep();  // The game hears that it ends now.
     world::Status advance();  // As many steps as the time since the last call calls for.
     void rest();             // Time passes without steps.
     bool quit() const { return asked_.quit; }

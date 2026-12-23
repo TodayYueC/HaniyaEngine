@@ -35,7 +35,7 @@ def unsaved_controls(player, d, env):
         return subprocess.run([str(player), "--hidden", "--ticks", "100", "--data", str(data), str(d)], capture_output=True, encoding="utf8", env=env, timeout=60)
 
     r = play(taken, "jump", False)
-    assert r.returncode == 0 and "controls are not saved" in r.stderr and str(taken) in r.stderr and "cannot be written: " in r.stderr, r
+    assert r.returncode == 0 and "controls are not saved" in r.stderr and taken.as_posix() in r.stderr and "cannot be written: " in r.stderr, r
     assert taken.read_text("utf8") == "not a folder"
     r = play(taken, "jmp", False)
     assert r.returncode == 1 and "no such action" in r.stderr and "not saved" not in r.stderr, r

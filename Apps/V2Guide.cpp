@@ -129,7 +129,7 @@ Json dts(int argc, char** argv) {
 
 std::string usageOf(const std::string& command) { return "usage: haniya " + guide().at("commands").at(command).at("usage").get<std::string>(); }
 bool isGuided(const std::string& command, bool onlyV2) {
-    return guide().at("commands").contains(command) && !(onlyV2 && (command == "profile" || command == "preview"));
+    return guide().at("commands").contains(command) && !(onlyV2 && (command == "profile" || command == "preview" || command == "serve"));
 }
 std::string commandNames() {
     std::string out = "commands are";

@@ -1,0 +1,16 @@
+{
+  "format": 2,
+  "id": "1dc5b81d0387493aaab7467271587525",
+  "name": "Together",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "tickHz": 60,
+  "window": { "title": "Together", "width": 1280, "height": 720, "resizable": true },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft"], "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"],
+    "up": ["key:KeyW", "key:ArrowUp"], "down": ["key:KeyS", "key:ArrowDown", "pad:leftY"],
+    "host": ["key:KeyH", "pad:north"], "join": ["key:KeyJ", "pad:west"], "leave": ["key:Escape", "pad:back"]
+  }
+}

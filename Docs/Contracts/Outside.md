@@ -1,6 +1,6 @@
-# 文件、世界状态、后台任务与代码生成的声音（M3-O）
+# 文件、网络、世界状态、后台任务与代码生成的声音（M3-O）
 
-游戏向外界提出的请求都用同一种写法：脚本在某一步提出，拿到一个 `Pending`，以后每步看它的 `state`。实现在 `Engine/Script/{Outside,Tasks,Parcel,StateApi}.cpp`、`Engine/Runtime/{UserFiles,ArrivalCodec}.cpp`；公开头为 `haniya/script/Outside.hpp` 与 `haniya/runtime/UserFiles.hpp`。小样例在 `Samples/Basics`。
+游戏向外界提出的请求都用同一种写法：脚本在某一步提出，拿到一个 `Pending`，以后每步看它的 `state`。实现在 `Engine/Script/{Outside,NetApi,Tasks,Parcel,StateApi}.cpp`、`Engine/Net/`、`Engine/Runtime/{UserFiles,ArrivalCodec}.cpp`；公开头为 `haniya/script/Outside.hpp` 与 `haniya/runtime/UserFiles.hpp`。小样例在 `Samples/Basics`。
 
 ```ts
 if (!save) save = ctx.files.readText("save.json");
@@ -11,7 +11,7 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 - `state` 为 `waiting`、`done`（有 `value`）或 `failed`（有 `error.code` 与 `error.message`），由 TypeScript 按状态收窄类型。`cancel()` 立即变为 `failed`、`cancelled`。
 - **失败不会中断游戏**：磁盘满、没有文件、任务抛错都是 `failed`。只有用法错误（如路径越界）当场抛出。
 - **结果只在两步之间到达**，写入录制。回放时文件取自录制，不读写磁盘；后台任务重新执行，结果的校验值与录制不同时，回放报告 `arrived@<步>`。
-- `haniya v2` 与 `haniya test` 没有真实时钟，每步开始前等所有请求完成，因此结果每次相同。`preview` 与 `player` 不等待。
+- `haniya v2` 与 `haniya test` 没有真实时钟，每步开始前等所有请求完成，因此结果每次相同。只有与其他电脑保持连接时例外：对方按真实时间运行，所以每步也用真实的时长。`preview` 与 `player` 不等待。
 - 脚本重载后，旧模块提出的请求作废，已经提出的写入仍会完成。
 
 ## 玩家的文件 `ctx.files`
@@ -24,6 +24,41 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 | 路径 | 相对路径，用 `/` 分隔，各系统规则相同：不接受 `..`、盘符、反斜杠、Windows 设备名等。指向目录外的符号链接报 `denied` |
 | 写入 | 先写到旁边的临时文件并落盘，再整体替换。中断或磁盘满时旧文件不变 |
 | 错误码 | `missing`、`full`、`denied`、`unavailable`、`failed` |
+
+## 网络 `ctx.net`
+
+| 写法 | 用途 |
+| --- | --- |
+| `ctx.net.fetch(url, { method, headers, body, timeout })` | HTTP 与 HTTPS 请求，得到 `Pending<HttpResponse>` |
+| `ctx.net.socket(url)` | WebSocket 连接 |
+| `ctx.net.host({ port, peers, timeout })` | 让其他电脑加入，走 UDP |
+| `ctx.net.join("192.168.1.5:7777")` | 加入一台主机 |
+
+- **连接的用法相同**：保存返回的对象，每步看 `state`（`opening`、`open`、`closed`），用 `receive()` 取走收到的全部消息。消息在取走之前一直保留，先后不变。
+- **可靠与不可靠**：`send(数据)` 重发到对方收到为止，并保持先后。`send(数据, { reliable: false })` 只发一次，可能丢失，晚到的旧消息自动丢弃，适合位置这类很快会被新值代替的数据。大块数据用另一个 `channel` 发送，不耽误其他消息。
+- **失败有明确原因**，游戏继续运行：
+
+| 对象 | `error.code` |
+| --- | --- |
+| `fetch`、`socket` | `unreachable` 找不到或没有应答，`timeout` 太久没有数据，`insecure` 证书不可信，`failed` 其他；`socket` 另有 `refused` 与 `lost` |
+| `join` | `unreachable`，`full` 主机已满，`lost` 超过 `timeout` 秒没有音讯 |
+| `host` | `denied` 端口被占用 |
+
+- 服务器返回的 404 等是应答，不是失败，看 `ok` 与 `status`。对方正常关闭时 `error` 为 `null`。
+- **主机的事件**：`receive()` 依次给出 `joined`、`message`、`left`。同一个人断线后再加入，得到新的 `peer`，由游戏用自己发的钥匙认出，做法见 `Samples/Basics/Together/src/room.ts`。
+- **回放不联网**：收到的内容取自录制。退出游戏时，已经发出的消息会先送达，最多等一秒。
+- **加入时会换端口重试**：没有应答时，从新的端口再连，间隔逐次加长，直到 `timeout`。原因是 VPN 与游戏加速器会把部分端口的回应送错地方；开发机上约五分之一的本机 UDP 连接因此失败，与引擎无关。
+- **安全**：HTTPS 与 `wss` 校验证书，Windows 用系统的加密，其他系统用 Mbed TLS 与系统证书。主机与加入者之间**不加密**，不要传密码。脚本只能访问 `http`、`https`、`ws`、`wss` 与自己打开的端口。
+- **互联网直连**需要主机的路由器转发 UDP 端口；引擎不提供打洞与中继。
+- 底层用 libcurl 与 ENet，都在同一个网络线程上，第一次使用时才启动。
+
+## 服务端：不开窗口、不用显卡
+
+- 开发时 `haniya serve <工程> -- <给游戏的参数>`，发行版 `player --server -- <参数>`。按真实时间运行，不创建窗口、声音与显卡设备。
+- `ctx.input.launch.server` 为真；`ctx.input.launch.arguments` 是 `--` 之后的参数，`preview` 与 `player` 也能传。两者写入录制。
+- `console` 的内容直接输出。绘制相关的调用照常接受，不产生画面；`ctx.renderTexture` 得到空白贴图。
+- 文件存在用户目录中工程文件夹的 `server` 下，与同一台电脑上的玩家分开；`--data` 可以另选。
+- **结束**：Ctrl+C、关闭控制台或系统要求退出时，游戏再运行一步，其中 `ctx.input.closing` 为真，此时要求写入的文件会写完。关闭游戏窗口也是如此。
 
 ## 世界状态 `ctx.capture` 与 `ctx.restore`
 
@@ -61,5 +96,8 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 ## 验证
 
 - `Outside`（`OutsideTests.cpp`、`TaskTests.cpp`）：读写、越界路径、写入失败保留旧文件、磁盘满（只在有 `/dev/full` 的 Linux 上，即 CI；Windows 上未测）、状态的读出与升级、任务的数据往返、各种错误、取消、退出、重载与回放，以及声音的次序、错误与录制。
+- `Net`（`Tests/Net.py`、`NetTests.cpp`）：对本机的 HTTP、HTTPS 与 WebSocket 服务器，以及一条单程延迟 50 毫秒、抖动 20 毫秒、丢包 5% 的 UDP 线路：300 条可靠消息双向按序到齐，40 万字节完整，人满、端口占用、无人应答、证书不可信、连接中断各有结果，回放一致。
+- `Together`（`Tests/Together.py`）：服务端与两名玩家共三个进程，线路同上；中途一人断线后回来，三方得分相同。
+- `Tests/BadNetwork.py` 可以单独运行，让自己的游戏经过差的线路。
 - `MixerTests`：声音流与一次给全的声音逐样本相同，断流后继续、停止后接着放、结束与移除。
 - `Basics`（`Tests/Basics.py`）：`Samples/Basics` 中的小样例通过自己的测试，且录制回放一致。

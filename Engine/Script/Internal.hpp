@@ -167,6 +167,7 @@ struct Instance {
     std::map<std::string, TaskEntry> tasks;  // What defineTask registers, by name.
     std::vector<JSValue> moving;             // Buffers named by transfer() that the next pack takes.
     std::set<std::uint64_t> madeSounds;      // ctx.createSound and createSoundStream; released with the modules.
+    std::map<std::uint64_t, bool> openLinks; // Of ctx.net; true for links and hosts, false for WebSockets. Closed with the modules.
     const std::atomic<bool>* stop{};         // Of the background task that runs here.
     // What all steps share: the methods of ctx, and ctx.input until the next setInput.
     JSValue contextMethods = JS_UNDEFINED, inputObject = JS_UNDEFINED;
@@ -205,7 +206,7 @@ struct Instance {
     ~Instance();
     void enter(world::StepContext& step, world::Phase phase, const std::string& system, const std::string& module);
     void resetInterrupt() noexcept { interruptChecks = 0; interruptHit = false; }
-    void appendLog(std::string_view line, std::size_t cap);
+    void appendLog(std::string_view line, std::size_t cap, std::string_view level = "log");
 };
 
 class Tasks;
@@ -358,6 +359,11 @@ void attachModelMethods(JSContext* ctx, JSValue obj);
 void attachOutsideNatives(JSContext* ctx, JSValue native);
 void emitOutsideDts(std::ostream& out);
 
+// Runtime.cpp
+void attachConsoleNatives(JSContext* ctx, JSValue native);
+// NetApi.cpp
+void attachNetNatives(JSContext* ctx, JSValue native);
+void emitNetDts(std::ostream& out);
 // SoundApi.cpp
 void attachSoundNatives(JSContext* ctx, JSValue native);
 // Tasks.cpp

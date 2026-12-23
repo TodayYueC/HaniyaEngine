@@ -247,6 +247,11 @@ def main():
              'import { defineComponent, defineTest, f32 } from "@haniya/engine";\nconst Hero = defineComponent("g.Hero", { x: f32(0) });\n'
              'defineTest("t", function* (t) { yield; t.check(t.find("hero"), Hero, { y: 1 }); });\n',
              "TS2353", "(3,"),
+            ("object sent without JSON",
+             'import { defineSystem } from "@haniya/engine";\n'
+             'defineSystem({ name: "g.bad", run(ctx) {\n  const link = ctx.net.join("127.0.0.1:7777"); if (link.state === "open") link.send(JSON.stringify({ x: 1 }), { reliable: false });\n'
+             '  for (const m of link.receive()) console.log(typeof m === "string" ? JSON.parse(m) : m.length);\n  link.send({ x: 1 });\n} });\n',
+             "TS2", "(5,"),
             ("invalid toneMap literal",
              'import { defineSystem } from "@haniya/engine";\n'
              'defineSystem({ name: "g.bad", run(ctx) {\n  ctx.setAtmosphere({ toneMap: "filmic" });\n} });\n',

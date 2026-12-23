@@ -11,6 +11,7 @@ script = root/"Engine/Script"
 extensions = root/"Engine/Extensions"
 runtime = root/"Engine/Runtime"
 cook = root/"Engine/Cook"
+network = root/"Engine/Net"
 operations = root/"Engine/Operations"
 render = root/"Engine/Render"
 assets = root/"Engine/Assets"
@@ -52,8 +53,11 @@ modules = {
                       [script/"include", content/"include", render/"include", world/"include", base/"include"]),
     "haniya_extensions": ("Extensions", extensions, extensions/"include", {"haniya_script", "haniya_import", "${CMAKE_DL_LIBS}"},
                           [extensions/"include", script/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
-    "haniya_runtime": ("Runtime", runtime, runtime/"include", {"haniya_script", "haniya_extensions", "haniya_systems", "haniya_import", "haniya_schema", "nlohmann_json::nlohmann_json"},
-                       [runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include",
+    # M3-O: other computers. libcurl and ENet stay out of its public header.
+    "haniya_net": ("Net", network, network/"include", {"haniya_script", "CURL::libcurl", "nlohmann_json::nlohmann_json", "ws2_32", "winmm", "iphlpapi"},
+                   [network/"include", script/"include", content/"include", render/"include", world/"include", base/"include"]),
+    "haniya_runtime": ("Runtime", runtime, runtime/"include", {"haniya_script", "haniya_extensions", "haniya_systems", "haniya_import", "haniya_schema", "haniya_net", "nlohmann_json::nlohmann_json"},
+                       [runtime/"include", network/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include",
                         root/"Engine/Schema/include"]),  # The component descriptions of scene files.
     # M3-K: changes to scenes, for commands, the preview and editors. Nothing links it but tools and tests.
     "haniya_scene_operations": ("Operations", operations, operations/"include", {"haniya_runtime", "haniya_authoring", "nlohmann_json::nlohmann_json"},
@@ -64,12 +68,13 @@ modules = {
                     [cook/"include", script/"Native", runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
 }
 # Fetched third-party sources and include directories a module may compile in, by label.
-fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include"), "Content": ("${earcut_SOURCE_DIR}/include",)}
+fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include"), "Content": ("${earcut_SOURCE_DIR}/include",), "Net": ("${enet_SOURCE_DIR}",)}
 # Third-party headers a module may include, by label. Public headers never include them.
 external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Script": {"quickjs.h", "nlohmann/json.hpp", "windows.h", "pthread.h", "sys/resource.h"},  # the thread's real stack size
             "Extensions": {"windows.h", "dlfcn.h"},
             "Runtime": {"nlohmann/json.hpp", "windows.h", "unistd.h", "io.h"},  # installed memory, and files that are on the disk
+            "Net": {"curl/curl.h", "enet.h", "nlohmann/json.hpp", "iphlpapi.h", "ifaddrs.h", "net/if.h"},  # the addresses of this computer
             "Operations": {"nlohmann/json.hpp"},
             "Cook": {"nlohmann/json.hpp", "windows.h", "fcntl.h", "sys/file.h", "unistd.h"},  # file locks between processes
             "Content": {"mapbox/earcut.hpp"},
@@ -167,6 +172,8 @@ if __name__ == "__main__":
     rejects(check_headers,world/"World.cpp",'#include <haniya/authoring/Hierarchy.hpp>')
     rejects(check_headers,world/"include"/"haniya"/"world"/"World.hpp",'#include "../../../World.cpp"')
     rejects(check_headers,base/"Base.cpp",'#include <haniya/world/World.hpp>')
+    rejects(check_headers,network/"include"/"haniya"/"net"/"Network.hpp",'#include <curl/curl.h>')
+    rejects(check_target, "target_link_libraries(haniya_net PUBLIC haniya_runtime)")
     rejects(check_headers,world/"World.cpp",'#include <haniya/systems/Physics.hpp>')
     rejects(check_target, "target_link_libraries(haniya_systems PUBLIC raylib)")
     rejects(check_headers,systems/"Physics.cpp",'#include "Engine/Collision.hpp"')

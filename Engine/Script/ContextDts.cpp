@@ -66,6 +66,10 @@ void emitContextDts(std::ostream& out) {
     readonly width: number; readonly height: number;
     readonly logicalWidth: number; readonly logicalHeight: number;
     readonly dpiScale: number; readonly focused: boolean;
+    /** True in the last step of the game, because its window was closed or its server told to stop. What ctx.files is asked to write now is still written. */
+    readonly closing: boolean;
+    /** server: the game runs with --server, without window, sound and GPU. arguments: what follows "--" on the command line. */
+    readonly launch: { readonly server: boolean; readonly arguments: readonly string[] };
     readonly mouseX: number; readonly mouseY: number;
     readonly mouseDx: number; readonly mouseDy: number;
     readonly wheelX: number; readonly wheelY: number;
@@ -208,6 +212,7 @@ void emitStepContextDts(std::ostream& out) {
     metric(name: string, value: number): void;
     readonly files: PlayerFiles;
     readonly tasks: BackgroundTasks;
+    readonly net: Network;
     /**
      * The chosen components of entities as plain values: of all that have every component of the first list, or of the entities in it.
      * With random also what ctx.random gives next. Reads the components, so the system declares them.

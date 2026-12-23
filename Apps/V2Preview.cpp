@@ -37,6 +37,7 @@ struct Settings {
     fs::path record;             // Pictures of the window after every event.
     std::uint64_t events = 0;    // Ends after that many.
     std::optional<FlyCamera> camera;
+    std::vector<std::string> arguments;  // For the game.
     bool control = false;        // Requests come through standard input.
 };
 
@@ -53,6 +54,10 @@ public:
             callbacks = editing_.prepare(std::move(callbacks));
             callbacks.warn = [said = std::set<std::string>(), warn = std::move(callbacks.warn)](const std::string& text) mutable {
                 if (said.insert(text).second) warn(text);  // Every change of the scene finds the same again.
+            };
+            callbacks.print = [this](std::string_view level, std::string_view text) {
+                const Json line{{"event", "log"}, {"level", level}, {"text", text}, {"tick", play_.session() ? play_.session()->simulation().tick().value : 0}};
+                std::cout << line.dump(-1, ' ', false, Json::error_handler_t::replace) << std::endl;
             };
             if (reusing_) callbacks.loading = reusing_;
             callbacks.compileShader = [this](const script::ShaderCompileRequest& request) {
@@ -95,6 +100,7 @@ public:
             if (auto error = panels_.draw(list, target, TextPanels::Corner::TopLeft, facts(), scale)) return error;
             return panels_.draw(list, target, TextPanels::Corner::BottomLeft, mistakes(), scale);
         };
+        play_.input().system.arguments = settings.arguments;
         if (settings.camera) {
             camera_ = *settings.camera;
             play_.holdMouse = true;
@@ -118,7 +124,11 @@ public:
             bool open = play_.poll([this](const platform::Event& event) { return take(event); });
             for (const auto& line : control_.take()) open = answer(line) && open;
             if (play_.quit() || !open) {
-                if (!keepOpen()) break;
+                if (!keepOpen()) {
+                    if (play_.session() && !halted_ && !play_.quit())
+                        if (auto error = play_.lastStep()) report("game", shown(*error));
+                    break;
+                }
             }
             const auto start = Clock::now();
             const double elapsed = std::chrono::duration<double, std::milli>(start - last).count();
@@ -467,7 +477,7 @@ private:
 
 nlohmann::json previewCommand(int argc, char** argv) {
     const auto usage = usageOf("preview");
-    const auto args = parse(argc, argv, usage, {"--size", "--camera", "--record", "--events"}, {"--hidden", "--control"});
+    const auto args = parse(argc, argv, usage, {"--size", "--camera", "--record", "--events"}, {"--hidden", "--control", "--"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     Settings settings;
     auto& play = settings.play;
@@ -479,6 +489,7 @@ nlohmann::json previewCommand(int argc, char** argv) {
     settings.control = args.options.contains("--control");
     play.loader = args.validation ? envLoader() : "";
     play.timing = true;
+    settings.arguments = args.game;
     settings.events = number(args, "--events", std::uint64_t{0});
     if (const auto it = args.options.find("--size"); it != args.options.end()) std::tie(play.width, play.height) = sizeOf(it->second);
     if (const auto it = args.options.find("--record"); it != args.options.end()) {

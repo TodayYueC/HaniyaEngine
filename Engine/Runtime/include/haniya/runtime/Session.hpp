@@ -8,11 +8,13 @@
 #include <haniya/script/Host.hpp>
 #include <haniya/systems/Audio.hpp>
 #include <haniya/world/Replay.hpp>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 
+namespace haniya::net { class Network; }
 namespace haniya::runtime {
 using world::Status;
 
@@ -50,6 +52,8 @@ struct HostCallbacks {
     // When it fails the game goes on with them; warn is told and the script sees ctx.input.bindingsError.
     std::string savedBindings;
     std::function<Status(const std::string& json)> saveBindings;
+    // What scripts print; see script::Services::print.
+    std::function<void(std::string_view level, std::string_view line)> print;
     // Something the game can go on without, for the log.
     std::function<void(const std::string&)> warn;
     std::function<Status(const script::ShaderCompileRequest&)> compileShader;
@@ -63,7 +67,8 @@ struct HostCallbacks {
     bool tests = false;
     // Where ctx.files keeps what a game writes, see UserFiles. Without it nothing is kept.
     std::filesystem::path userFolder;
-    // A step begins only when all that scripts asked for before is done. Runs without a clock then always go the same way.
+    // A step begins only when all that scripts asked for before is done. Runs without a clock then always go the same way,
+    // unless other computers take part: while a connection is open, steps take their real time.
     bool waitForRequests = false;
     bool replays = false;  // What scripts ask for is not carried out: the recording says what came of it.
     // Remember where things were a step ago, which extract needs to show the time between steps.
@@ -71,6 +76,10 @@ struct HostCallbacks {
     // Pixels of a texture drawn by a shader, in the layout of job.data.
     std::function<Result<std::vector<std::uint8_t>>(const script::TextureJob& job, render::Resources& resources)> renderTexture;
 };
+
+// Accepts what scripts ask of the renderer where nothing carries it out, as in replays and on servers: scripts cannot see
+// what is drawn, so it never changes what happens in the game.
+void seeNothing(HostCallbacks& callbacks);
 
 // Project limits with the engine's choice filled in for everything left open.
 script::Budget scriptBudget(const ProjectLimits& limits);
@@ -169,6 +178,8 @@ private:
     HostCallbacks callbacks_;
     std::unique_ptr<ActionMap> actionMap_;
     std::map<std::uint64_t, std::size_t> levels_;  // What the scripts know of soundLevels.
+    std::unique_ptr<net::Network> net_;
+    std::chrono::steady_clock::time_point lastStep_{};  // While waitForRequests is set.
     std::unique_ptr<UserFiles> files_;  // None in a replay, whose recording says what came of every request.
     std::optional<std::string> bindingsError_;
     script::Budget budget_;

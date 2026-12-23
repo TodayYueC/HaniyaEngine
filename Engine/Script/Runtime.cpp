@@ -129,6 +129,7 @@ int onInterrupt(JSContext*, void* opaque) {
     return 0;
 }
 
+// The raw functions, for modules that run before the engine's own; Lib/Console.js replaces them.
 JSValue jsConsoleLog(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     std::string line;
@@ -145,6 +146,12 @@ JSValue jsConsoleLog(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     return JS_UNDEFINED;
 }
 
+JSValue jsPrint(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
+    auto& inst = *static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    inst.appendLog(jsReadString(ctx, argv[1]) + "\n", inst.host->budget.log, jsReadString(ctx, argv[0]));
+    return JS_UNDEFINED;
+}
+
 int initEngineModule(JSContext* ctx, JSModuleDef* mod) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     attachCoreModule(ctx, mod, *inst);
@@ -156,6 +163,8 @@ int initEngineModule(JSContext* ctx, JSModuleDef* mod) {
 }
 
 }  // namespace
+
+void attachConsoleNatives(JSContext* ctx, JSValue native) { JS_SetPropertyStr(ctx, native, "print", JS_NewCFunction(ctx, jsPrint, "print", 2)); }
 
 Instance::~Instance() {
     if (ctx) {
@@ -191,7 +200,8 @@ JSAtom Instance::literal(const char* name) {
     return it->second;
 }
 
-void Instance::appendLog(std::string_view line, std::size_t cap) {
+void Instance::appendLog(std::string_view line, std::size_t cap, std::string_view level) {
+    if (host->services.print && !line.empty()) host->services.print(level, line.substr(0, line.size() - (line.back() == '\n')));
     if (log.size() >= cap) return;
     const std::size_t take = std::min(line.size(), cap - log.size());
     log.append(line.data(), take);
@@ -270,7 +280,8 @@ std::string_view elsewhere(std::string_view name) {
          "only browsers have it; pictures, sound, windows and input come from @haniya/engine"},
         {" localStorage sessionStorage indexedDB File FileReader ", "files of the player are read and written with ctx.files"},
         {" Worker ", "work on other processor cores is given to ctx.tasks; see defineTask"},
-        {" fetch XMLHttpRequest WebSocket Blob URL URLSearchParams crypto ", "only browsers and Node.js have it"},
+        {" fetch XMLHttpRequest WebSocket EventSource RTCPeerConnection ", "other computers are reached with ctx.net"},
+        {" Blob URL URLSearchParams crypto ", "only browsers and Node.js have it"},
         {" process Buffer require module exports __dirname __filename global ", "only Node.js has it; a game can use code that only calculates, as ES modules"},
     };
     for (const auto& each : known)

@@ -1,11 +1,11 @@
-# HaniyaEngine 交接 · 2026-12-23
+# HaniyaEngine 交接 · 2026-12-24
 
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A`、`M3-B`、`M3-K`–`M3-N` 完成，`M3-O` 进行中
+## 当前状态：`M3-A`、`M3-B`、`M3-K`–`M3-O` 完成，下一项 `M3-H`
 
-- **`M3-O`**：玩家文件、世界状态、后台任务与代码生成的声音已完成，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`、`LiveMusic`）。剩余：网络、不开窗口的服务端，以及联机小样例。
+- **`M3-O`**：玩家文件、网络、世界状态、后台任务、代码生成的声音与不开窗口的服务端，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`、`LiveMusic`、`Together`）。
 - **`M3-N`**：`haniya` 自带 v2 说明书、`haniya new`、npm 包、约 0.6 秒的重载，契约见 [Script.md](Contracts/Script.md) 第 13、14 节，实测见 [Progress.md](Progress.md)。
 - **`M3-M`**：发行构建把脚本编译成机器码，目标达到，见 [D-011](Decisions/D-011-CompiledScripts.md)。
 - **`M3-L`**：预览窗口按 `F6` 直接编辑，契约见 [Editing.md](Contracts/Editing.md)。
@@ -33,7 +33,7 @@
 
 ## 未测与未达到
 
-- **未测**：Windows 上真实写满的磁盘（`ctx.files` 的 `full`）；高刷新率显示器；实体手柄与触摸屏；原生 Ubuntu 硬件 GPU；超过 2^31 个顶点的 OBJ；接近 2 GiB 的 Ogg。
+- **未测**：Windows 上真实写满的磁盘（`ctx.files` 的 `full`）；跨互联网的真人联机；无显示器的 Linux 主机上的 `player --server`；高刷新率显示器；实体手柄与触摸屏；原生 Ubuntu 硬件 GPU；超过 2^31 个顶点的 OBJ；接近 2 GiB 的 Ogg。
 - **未达到**：UHD 770 在 1080p 默认画质下约 19 帧；与 Three.js 相比的核心缺口见 `M2Report.md` 第 3 节，由 `M3-H`、`M4-C` 与 `M4-K` 补齐。
 - RTX 4070 SUPER 的垂直同步节奏：该机上 FIFO 呈现不限帧，原因未查明；需要稳定帧率时用 `maxFps`。
 
@@ -50,6 +50,7 @@
   - 素材在 CPU 上保留两份（内容图与资源库），登记在 `M3-E`。
   - 打包后的 `player` 不能编译自定义着色器（`StylizedBay` 因此只能用 `haniya preview` 运行），也不能用 `renderTexture` 与扩展 GPU 算子，属于 `M3-D`。
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
+- **运行测试前先完整构建** `build-vk`，否则旧的测试程序会照样通过（`6d0a68a` 的 CI 因此失败）。
 - **常用构建目录**：`build-c4`、`build-vk`，保持 31 个，不要新增；Windows 上不要同时跑两个 MSBuild `--parallel`；测试运行期间不要改 CMake 文件。
 
 ## 连续开发指令（维护者，2026-12-23）
@@ -69,4 +70,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-O`：先看上一次 CI（Windows 的 npm 安装、Ubuntu 的 `V2Guide` 与 `V2PreviewEdit` 刚修复；`Outside` 中磁盘满只在 CI 的 Linux 上测到），再依次做网络与不开窗口的服务端。请求与结果沿用 `Arrival`，只在两步之间到达并写入录制。
+先看 `M3-O` 推送后的 CI（Linux 首次构建 Mbed TLS 与 libcurl），再开始 `M3-H`，其中环境光最先。

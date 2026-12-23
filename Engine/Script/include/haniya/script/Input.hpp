@@ -48,6 +48,8 @@ struct DisplayInfo {
 
 // What seldom changes. Recordings store it apart from the rest.
 struct SystemInfo {
+    bool server = false;                 // Runs without a window, for others to join.
+    std::vector<std::string> arguments;  // What the game was started with, after "--".
     std::string language;  // The user's first choice, as "zh-CN"; empty when unknown.
     std::vector<DisplayInfo> displays;  // The first is the main one.
     std::uint32_t display{};            // The one with the window.
@@ -71,6 +73,7 @@ struct InputState {
     std::uint32_t logicalWidth{1280}, logicalHeight{720};
     float dpiScale{1.0f};
     bool focused{true};
+    bool closing{false};  // The last step: the window was closed, or the server told to stop.
     std::string text;  // Typed in this step, finished input method text included.
     std::optional<Composition> composition;
     bool textInput{false};  // The system sends text and shows input methods.

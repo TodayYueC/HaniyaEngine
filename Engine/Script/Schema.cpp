@@ -83,6 +83,9 @@ std::string buildModuleDts(const content::Registry& registry,
                            const Instance* active) {
     std::ostringstream out;
     out << "// Generated from single-source Engine/Script/Schema.cpp. Do not hand-edit.\n";
+    out << "/** Lines for whoever develops the game: haniya v2, test and preview give them as \"log\", servers print them. Objects are shown as JSON. */\n"
+           "interface Console { log(...values: unknown[]): void; info(...values: unknown[]): void; debug(...values: unknown[]): void; warn(...values: unknown[]): void; error(...values: unknown[]): void; }\n"
+           "declare var console: Console;\n";
     out << "declare module \"@haniya/engine\" {\n";
     out << "  const EntityBrand: unique symbol;\n";
     out << "  const ResourceBrand: unique symbol;\n";
@@ -137,6 +140,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export type AnyEventRef = EventRef<string, ComponentSchema>;\n";
     emitEventsDts(out);
     emitOutsideDts(out);
+    emitNetDts(out);
     emitStateDts(out);
 
     emitLibraryDts(out);
