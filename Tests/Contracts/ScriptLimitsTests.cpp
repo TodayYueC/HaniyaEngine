@@ -105,6 +105,32 @@ void largeWork() {
     }
 }
 
+// createMaterial and replaceMaterial can start from another material, also several times in one step.
+void materialsFromOthers() {
+    Rig rig;
+    rig.system(R"(
+      const g = globalThis;
+      if (ctx.tick === 0n) {
+        g.dot = ctx.createTexture({ width: 1, height: 1, pixels: new Uint8Array(4) });
+        g.base = ctx.createMaterial({ baseColor: [0.2, 0.4, 0.6, 1], metallic: 0.5, specularColor: [0.1, 0.2, 0.3], alpha: "blend",
+          baseTexture: { texture: g.dot, scale: [2, 2] }, normalTexture: g.dot, shader: "one", uniforms: { a: 1, b: 2 } });
+        g.copy = ctx.createMaterial({ from: g.base, shader: "two", alpha: "opaque", uniforms: { b: 5 }, baseTexture: g.dot, normalTexture: null });
+        ctx.replaceMaterial(g.base, { from: g.base, metallic: 0.75 });
+        ctx.replaceMaterial(g.base, { from: g.base, roughness: 0.25 });
+        ctx.metric("base", Number(g.base & 0xffffffffn)); ctx.metric("copy", Number(g.copy & 0xffffffffn));
+        let stale = false;
+        try { ctx.createMaterial({ from: 77n }); } catch (e) { stale = /handle/.test(e.message); }
+        assert(stale, "an unknown source is refused");
+      })");
+    rig.step();
+    const auto read = [&](const char* name) { return *rig.resources.material({std::uint32_t(rig.host->metrics().at(name)), 1}); };
+    const auto base = read("base"), copy = read("copy");
+    CHECK(base.metallic == 0.75f && base.roughness == 0.25f && base.shader == "one" && base.normalTexture && base.uv.size() == 1);
+    CHECK(copy.metallic == 0.5f && copy.baseColor.b == 0.6f && copy.specularColor.y == 0.2f && copy.shader == "two");
+    CHECK(copy.alpha == render::AlphaMode::Opaque && copy.uniforms.size() == 2 && copy.uniforms.at("b") != base.uniforms.at("b"));
+    CHECK(copy.baseTexture == base.baseTexture && copy.uv.empty() && !copy.normalTexture);
+}
+
 void releasing() {
     Rig rig;
     rig.system(R"(
@@ -300,7 +326,8 @@ int main() {
     try {
         budgetsNameTheirSetting();
         largeWork();
-        releasing();
+        materialsFromOthers();
+    releasing();
         readingComponents();
         inputWindowAndSound();
         std::puts("script limits tests passed");

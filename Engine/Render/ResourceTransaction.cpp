@@ -92,57 +92,68 @@ Result<BufferHandle> Resources::Transaction::buffer(BufferData data, std::string
 Status Resources::Transaction::replace(MeshHandle handle, MeshData data) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
-    if (auto error = checkHandle(impl.meshes, handle, "mesh")) return error;
+    if (auto error = checkHandle(impl.meshes, handle, "mesh", id_)) return error;
     auto& s = impl.meshes.slots[handle.slot];
-    if (s.next) return Error{ErrorCode::Conflict, "mesh", "mesh " + s.name + " already has a staged replacement"};
+    if (s.next && s.nextTransaction != id_)
+        return Error{ErrorCode::Conflict, "mesh", "mesh " + s.name + " already has a staged replacement in another transaction"};
     if (auto error = validate(data)) return error;
     if (vertexCount(data) > impl.limits.vertices)
         return Error{ErrorCode::Exhausted, "mesh.positions", "more than " + std::to_string(impl.limits.vertices) + " vertices"};
     const auto size = bytes(data);
     if (auto error = impl.memory(size, "mesh")) return error;
+    // The last replacement in a transaction counts.
+    if (s.next) impl.bytes -= s.nextBytes;
+    else created_.emplace_back(ReplaceMeshKind, handle.slot);
     s.next = std::make_shared<MeshVersion>(std::move(data));
     s.nextBytes = size;
     s.nextTransaction = id_;
     s.patchFromVersion = 0;
+    s.stagedVertexPatches.clear();
+    s.stagedIndexPatches.clear();
     impl.bytes += size;
-    created_.emplace_back(ReplaceMeshKind, handle.slot);
     return {};
 }
 
 Status Resources::Transaction::replace(TextureHandle handle, TextureData data) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
-    if (auto error = checkHandle(impl.textures, handle, "texture")) return error;
+    if (auto error = checkHandle(impl.textures, handle, "texture", id_)) return error;
     auto& s = impl.textures.slots[handle.slot];
-    if (s.next) return Error{ErrorCode::Conflict, "texture", "texture " + s.name + " already has a staged replacement"};
+    if (s.next && s.nextTransaction != id_)
+        return Error{ErrorCode::Conflict, "texture", "texture " + s.name + " already has a staged replacement in another transaction"};
     if (auto error = validate(data)) return error;
     if (auto error = impl.fits(data)) return error;
     data.append = {};
     const auto size = data.bytes();
     if (auto error = impl.memory(size, "texture")) return error;
+    // The last replacement in a transaction counts.
+    if (s.next) impl.bytes -= s.nextBytes;
+    else created_.emplace_back(ReplaceTextureKind, handle.slot);
     s.next = std::make_shared<TextureData>(std::move(data));
     s.nextBytes = size;
     s.nextTransaction = id_;
     impl.bytes += size;
-    created_.emplace_back(ReplaceTextureKind, handle.slot);
     return {};
 }
 
 Status Resources::Transaction::replace(MaterialHandle handle, MaterialData data) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
-    if (auto error = checkHandle(impl.materials, handle, "material")) return error;
+    if (auto error = checkHandle(impl.materials, handle, "material", id_)) return error;
     auto& s = impl.materials.slots[handle.slot];
-    if (s.next) return Error{ErrorCode::Conflict, "material", "material " + s.name + " already has a staged replacement"};
+    if (s.next && s.nextTransaction != id_)
+        return Error{ErrorCode::Conflict, "material", "material " + s.name + " already has a staged replacement in another transaction"};
     if (auto error = validate(data)) return error;
     if (auto error = impl.checkMaterialRefs(data, id_)) return error;
     const auto size = bytes(data);
     if (auto error = impl.memory(size, "material")) return error;
+    // The last replacement in a transaction counts.
+    if (s.next) impl.bytes -= s.nextBytes;
+    else created_.emplace_back(ReplaceMaterialKind, handle.slot);
     s.next = std::make_shared<MaterialData>(std::move(data));
     s.nextBytes = size;
     s.nextTransaction = id_;
     impl.bytes += size;
-    created_.emplace_back(ReplaceMaterialKind, handle.slot);
     return {};
 }
 
@@ -150,7 +161,7 @@ Status Resources::Transaction::updateVertices(MeshHandle handle, std::uint64_t b
                                               std::span<const std::byte> patch, std::uint32_t stream) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
-    if (auto error = checkHandle(impl.meshes, handle, "mesh")) return error;
+    if (auto error = checkHandle(impl.meshes, handle, "mesh", id_)) return error;
     auto& s = impl.meshes.slots[handle.slot];
     if (s.next && s.nextTransaction != id_)
         return Error{ErrorCode::Conflict, "mesh", "mesh " + s.name + " already has a staged update in another transaction"};
@@ -222,7 +233,7 @@ Status Resources::Transaction::updateIndices(MeshHandle handle, std::uint64_t by
                                              std::span<const std::byte> patch) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
-    if (auto error = checkHandle(impl.meshes, handle, "mesh")) return error;
+    if (auto error = checkHandle(impl.meshes, handle, "mesh", id_)) return error;
     auto& s = impl.meshes.slots[handle.slot];
     if (s.next && s.nextTransaction != id_)
         return Error{ErrorCode::Conflict, "mesh", "mesh " + s.name + " already has a staged update in another transaction"};
@@ -262,7 +273,7 @@ Status Resources::Transaction::updateBuffer(BufferHandle handle, std::uint64_t b
                                             std::span<const std::byte> patch) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
-    if (auto error = checkHandle(impl.buffers, handle, "buffer")) return error;
+    if (auto error = checkHandle(impl.buffers, handle, "buffer", id_)) return error;
     auto& s = impl.buffers.slots[handle.slot];
     if (s.next && s.nextTransaction != id_)
         return Error{ErrorCode::Conflict, "buffer", "buffer " + s.name + " already has a staged update in another transaction"};

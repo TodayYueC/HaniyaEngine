@@ -188,9 +188,12 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export interface ShaderDesc { name: string; code: string; params?: readonly string[]; mode?: ShaderModeName; hooks?: readonly ShaderHookName[]; uniforms?: Record<string, UniformTypeName>; textures?: readonly string[]; buffers?: readonly string[]; attributes?: readonly string[]; storageTextures?: readonly string[]; }\n";
     out << R"(  /** Where a material texture reads: uv = offset + rotation(scale * uv). uv picks the mesh's uvs (0) or uvs1 (1); rotation is in radians. */
   export interface MaterialTextureDesc { texture: TextureHandle; uv?: 0 | 1; offset?: [number, number]; scale?: [number, number]; rotation?: number; }
-  export type MaterialTextureInput = TextureHandle | MaterialTextureDesc;
+  export type MaterialTextureInput = TextureHandle | MaterialTextureDesc | null;
   export interface MaterialDesc {
     name?: string;
+    /** Starts from everything this material has, and the other fields change it: give imported materials a shader of your
+        own, or replaceMaterial(m, { from: m, uniforms: { heat: 1 } }) to change one value. A texture of null is taken away. */
+    from?: MaterialHandle;
     baseColor?: [number, number, number, number]; baseTexture?: MaterialTextureInput;
     normalTexture?: MaterialTextureInput; normalScale?: number;
     /** Metallic is 0 and roughness 1 by default. The texture multiplies them: green is roughness, blue is metallic. */

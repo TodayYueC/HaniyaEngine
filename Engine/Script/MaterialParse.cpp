@@ -41,6 +41,7 @@ Status parseTextureSlot(JSContext* ctx, JSValueConst v, render::MaterialTexture 
     if (auto* err = std::get_if<Error>(&h)) return *err;
     mat.texture(which) = std::get<render::TextureHandle>(h);
     if (uv != render::TextureUv{}) mat.uv[which] = uv;
+    else mat.uv.erase(which);
     return {};
 }
 
@@ -50,6 +51,10 @@ Status parseTextureSlots(JSContext* ctx, JSValueConst obj, render::MaterialData&
         "specularTexture", "specularColorTexture", "clearcoatTexture", "clearcoatRoughnessTexture", "clearcoatNormalTexture"};
     for (std::size_t i = 0; i < render::materialTextureCount; ++i) {
         JSValue v = JS_GetPropertyStr(ctx, obj, names[i]);
+        if (JS_IsNull(v)) {
+            mat.texture(render::MaterialTexture(i)) = {};
+            mat.uv.erase(render::MaterialTexture(i));
+        }
         auto e = JS_IsUndefined(v) || JS_IsNull(v) ? Status{}
                : parseTextureSlot(ctx, v, render::MaterialTexture(i), mat, std::string("material.") + names[i]);
         JS_FreeValue(ctx, v);
@@ -61,6 +66,15 @@ Status parseTextureSlots(JSContext* ctx, JSValueConst obj, render::MaterialData&
 Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData& mat, std::string* name) {
     if (!JS_IsObject(obj) || JS_IsNull(obj))
         return Error{ErrorCode::InvalidValue, "material", "expected material descriptor"};
+    JSValue from = JS_GetPropertyStr(ctx, obj, "from");
+    if (!JS_IsUndefined(from)) {
+        auto handle = unpackHandle<render::MaterialTag>(ctx, from, "material.from");
+        JS_FreeValue(ctx, from);
+        if (auto* err = std::get_if<Error>(&handle)) return *err;
+        const auto* source = static_cast<Instance*>(JS_GetContextOpaque(ctx))->host->services.resources->staged(std::get<render::MaterialHandle>(handle));
+        if (!source) return Error{ErrorCode::StaleHandle, "material.from", "material was released or never committed"};
+        mat = *source;
+    }
     float bc[4]{mat.baseColor.r, mat.baseColor.g, mat.baseColor.b, mat.baseColor.a};
     if (auto e = jsOptFloatArray(ctx, obj, "baseColor", bc, 4, "material.baseColor")) return e;
     mat.baseColor = {bc[0], bc[1], bc[2], bc[3]};
@@ -74,7 +88,7 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
     if (auto e = jsOptFloat(ctx, obj, "roughness", mat.roughness, "material.roughness")) return e;
     if (auto e = jsOptFloat(ctx, obj, "ior", mat.ior, "material.ior")) return e;
     if (auto e = jsOptFloat(ctx, obj, "specular", mat.specular, "material.specular")) return e;
-    float sc[3]{1, 1, 1};
+    float sc[3]{mat.specularColor.x, mat.specularColor.y, mat.specularColor.z};
     if (auto e = jsOptFloatArray(ctx, obj, "specularColor", sc, 3, "material.specularColor")) return e;
     mat.specularColor = {sc[0], sc[1], sc[2]};
     if (auto e = jsOptFloat(ctx, obj, "clearcoat", mat.clearcoat, "material.clearcoat")) return e;
@@ -91,8 +105,8 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
     if (hasAlpha) {
         if (alpha == "mask") mat.alpha = render::AlphaMode::Mask;
         else if (alpha == "blend") mat.alpha = render::AlphaMode::Blend;
-        else if (alpha != "opaque")
-            return Error{ErrorCode::InvalidValue, "material.alpha", "expected 'opaque', 'mask', or 'blend'"};
+        else if (alpha == "opaque") mat.alpha = render::AlphaMode::Opaque;
+        else return Error{ErrorCode::InvalidValue, "material.alpha", "expected 'opaque', 'mask', or 'blend'"};
     }
     std::string blendStr;
     bool hasBlend = false;

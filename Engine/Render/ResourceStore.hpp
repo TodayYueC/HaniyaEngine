@@ -151,12 +151,13 @@ struct Store {
     }
 };
 
+// What a transaction made itself counts as well, given its number.
 template<class H, class T>
-Status checkHandle(const Store<T>& store, H h, const char* kind) {
+Status checkHandle(const Store<T>& store, H h, const char* kind, std::uint64_t transaction = 0) {
     if (!h) return Error{ErrorCode::InvalidId, kind, std::string("null ") + kind + " handle"};
     const auto* s = store.find(h);
     if (!s) return Error{ErrorCode::StaleHandle, kind, std::string(kind) + " was released or never committed"};
-    if (s->state != State::Live) return Error{ErrorCode::StaleHandle, kind, std::string(kind) + " is not committed yet"};
+    if (s->state != State::Live && s->transaction != transaction) return Error{ErrorCode::StaleHandle, kind, std::string(kind) + " is not committed yet"};
     return {};
 }
 

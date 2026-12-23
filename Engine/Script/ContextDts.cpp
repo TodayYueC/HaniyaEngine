@@ -21,7 +21,7 @@ void emitComponentDts(std::ostream& out) {
   export type CanvasState = Required<CanvasData>;
   export type LightState = Required<LightData>;
   export type LensState = Required<LensData>;
-  export type ComponentState<S extends ComponentSchema> = { [K in keyof S]: S[K] extends FieldToken<string, infer V, unknown> ? V : never };
+  export type ComponentState<S extends ComponentSchema> = { -readonly [K in keyof S]: S[K] extends FieldToken<string, infer V, unknown> ? V : never };
   export const Transform: TransformRef;
   export const MeshInstance: MeshInstanceRef;
   export const Canvas: CanvasRef;

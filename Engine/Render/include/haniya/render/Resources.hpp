@@ -487,8 +487,8 @@ public:
         Result<TextureHandle> texture(TextureData data, std::string name = {});
         Result<MaterialHandle> material(MaterialData data, std::string name = {});
         Result<BufferHandle> buffer(BufferData data, std::string name = {});
-        // Swaps the data of a live resource at commit and bumps its version. Frames that still
-        // hold the old data keep it until they are dropped.
+        // Swaps the data of a resource at commit and bumps its version; the last call of a transaction counts.
+        // Frames that still hold the old data keep it until they are dropped.
         Status replace(MeshHandle handle, MeshData data);
         Status replace(TextureHandle handle, TextureData data);
         Status replace(MaterialHandle handle, MaterialData data);
@@ -556,6 +556,7 @@ public:
     bool usable(BufferHandle handle) const;
     const MeshData* staged(MeshHandle handle) const;
     const TextureData* staged(TextureHandle handle) const;
+    const MaterialData* staged(MaterialHandle handle) const;  // As it will be after an open replacement.
 
     // Whether transactional releases are waiting for a sweep.
     bool releasing() const noexcept;

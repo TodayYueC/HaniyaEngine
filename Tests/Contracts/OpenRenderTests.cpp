@@ -378,6 +378,44 @@ void testTexturesBuffersAndInPlaceReplace() {
     CHECK(dev.destroyed == 1);  // old texture version retired once f1 completes
     cache.complete(2, res);
 }
+
+// Several systems may change the same thing in one step, also one made in that step: the last change counts.
+void testRepeatedReplace() {
+    Resources res;
+    const auto start = res.stats().bytes;
+    TextureData dot; dot.width = 1; dot.height = 1; dot.pixels = {9, 9, 9, 255};
+    for (const bool keep : {false, true}) {
+        auto made = res.begin();
+        const auto th = value(made.texture(dot, "dot"));
+        const auto mh = value(made.material({}, "paint"));
+        const auto bh = value(made.buffer({.size = 8, .usage = BufferUsage::Storage}, "numbers"));
+        for (std::uint8_t i = 1; i <= 3; ++i) {
+            auto next = dot; next.pixels[0] = i;
+            ok(made.replace(th, next));
+            MaterialData md; md.baseTexture = th; md.metallic = 0.25f * i;
+            ok(made.replace(mh, md));
+            CHECK(res.staged(mh)->metallic == 0.25f * i);
+            const std::byte b{i};
+            ok(made.updateBuffer(bh, i, {&b, 1}));
+        }
+        if (!keep) {
+            made.rollback();
+            CHECK(res.stats().bytes == start && !res.known(mh) && !res.known(th));
+            continue;
+        }
+        ok(made.commit());
+        CHECK(res.texture(th)->pixels[0] == 3 && res.material(mh)->metallic == 0.75f);
+        CHECK(res.buffer(bh)->data[1] == 1 && res.buffer(bh)->data[3] == 3);
+        const auto settled = res.stats().bytes;
+        auto again = res.begin(), other = res.begin();
+        ok(again.replace(th, dot));
+        CHECK(other.replace(th, dot)->code == ErrorCode::Conflict);
+        ok(again.replace(th, dot));
+        again.rollback();
+        CHECK(res.stats().bytes == settled && res.texture(th)->pixels[0] == 3);
+        CHECK(!other.replace(mh, {}) && !other.commit() && res.material(mh)->metallic == 0);
+    }
+}
 }  // namespace
 
 int main() {
@@ -385,6 +423,7 @@ int main() {
         testVertexLayoutAndPicking();
         testPartialMeshUpdatesAndDeviceCache();
         testTexturesBuffersAndInPlaceReplace();
+        testRepeatedReplace();
         std::cout << "OpenRenderTests: all passed\n";
         return 0;
     } catch (const std::exception& e) {
