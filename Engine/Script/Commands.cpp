@@ -234,6 +234,7 @@ static JSValue contextMethods(JSContext* ctx, Instance& inst) {
     attachComponentAccess(ctx, obj);
     attachEvents(ctx, obj);
     attachHostCalls(ctx, obj);
+    for (const auto& [name, method] : inst.libraryMethods) JS_SetProperty(ctx, obj, name, JS_DupValue(ctx, method));
     attachRenderSettings(ctx, obj);
     attachResourceMethods(ctx, obj, inst);
     attachDevelopment(ctx, obj, inst);

@@ -371,6 +371,12 @@ static const HnApi hn_api = {
     .real2 = { js_math_atan2, js_math_pow, fmod },
 };
 
+void *hnBlockOf(void *data, size_t size)
+{
+    /* Small ones share a block with others. */
+    return size > JS_ARENA_MAX_SMALL_SIZE ? container_of(data, JSMallocBlockHeader, user_data) : NULL;
+}
+
 int hnUnsigned64(JSValueConst val, uint64_t *out)
 {
     const JSBigInt *p;

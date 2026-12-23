@@ -287,7 +287,7 @@ def models(exe, root, args):
         while (deeper := w.click(screen(0, 1, 1))["selected"]) != part:
             part = deeper
         assert part["object"] == "imported" and part["member"].endswith("house1"), part
-        w.drag(screen(0, 1, 1), screen(3, 1, 6))
+        w.drag(screen(-0.7, 1, 1), screen(2.3, 1, 6))  # Beside the handles, whose size on the house depends on the display.
         moved = w.values(part["member"], "imported")
         assert near(moved["translation"], [3, 0, 5], 0.1), (part, moved, w.values("", "imported"), w.problems)
         w.key("Escape")

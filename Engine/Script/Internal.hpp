@@ -4,6 +4,7 @@
 #include <haniya/script/Host.hpp>
 #include <quickjs.h>
 #include <algorithm>
+#include <atomic>
 #include <deque>
 #include <iosfwd>
 #include <map>
@@ -86,6 +87,8 @@ struct SystemEntry {
 struct ScriptMemory {
     std::size_t limit{}, used{};
     std::size_t refused{};  // Size of the last allocation that did not fit.
+    void* leaving{};        // Freed next, but kept: it goes to another heap.
+    void* arriving{};       // Taken by the next allocation, which it was made for in another heap.
 };
 
 // Running function of defineAsset.
@@ -122,7 +125,7 @@ struct KnownComponent {
     std::string name;
     std::uint32_t type{};
     bool scripted = false;        // Its pool is a TypedPool.
-    std::vector<JSAtom> fields;   // Of a scripted one.
+    std::vector<JSAtom> fields{};  // Of a scripted one.
     std::uint64_t turn{};         // The run of a system `reads` and `writes` are about.
     bool reads = false, writes = false;
 };
@@ -160,8 +163,14 @@ struct Instance {
     std::vector<SystemEntry> systems;
     std::vector<TestEntry> tests;
     JSValue testDriver = JS_UNDEFINED;
+    struct TaskEntry { std::string module; JSValue run = JS_UNDEFINED; };
+    std::map<std::string, TaskEntry> tasks;  // What defineTask registers, by name.
+    std::vector<JSValue> moving;             // Buffers named by transfer() that the next pack takes.
+    const std::atomic<bool>* stop{};         // Of the background task that runs here.
     // What all steps share: the methods of ctx, and ctx.input until the next setInput.
     JSValue contextMethods = JS_UNDEFINED, inputObject = JS_UNDEFINED;
+    std::vector<std::pair<JSAtom, JSValue>> libraryMethods;  // Those of ctx that Lib/ defines.
+    JSValue arrived = JS_UNDEFINED;  // Lib/Outside.js
     std::vector<content::Node> contentNodes;
     std::unordered_map<std::string, std::size_t> contentKeys;  // Index into contentNodes.
     std::size_t packedNodes{};  // The first of contentNodes: made by the build of a released project.
@@ -198,7 +207,10 @@ struct Instance {
     void appendLog(std::string_view line, std::size_t cap);
 };
 
+class Tasks;
 struct Host::Impl {
+    Impl();
+    ~Impl();
     Simulation* simulation{};
     Budget budget;
     Services services;
@@ -212,6 +224,8 @@ struct Host::Impl {
     std::size_t reloads{};
     Host::ContentWork work;
     std::uint64_t nextSound{1};  // Survives reloads, so old handles never name a new sound.
+    std::uint64_t nextRequest{1};  // Likewise, for Services::file and the like.
+    std::unique_ptr<Tasks> tasks;  // Of the active modules, from the first one that runs.
     bool observerInstalled{};
     // What the renderer was last told to use; keeps released resources alive while it does.
     std::optional<AtmosphereDesc> atmosphere;
@@ -285,6 +299,8 @@ Result<render::Handle<Tag>> unpackHandle(JSContext* ctx, JSValueConst val, std::
 void attachCompiled(Instance& inst, JSValueConst made, const std::string& name);
 Status initRuntime(Instance& inst, const Budget& budget);
 Status evalModule(Instance& inst, const std::string& path);
+// Everything before the first module runs. Host.cpp
+Result<std::unique_ptr<Instance>> prepareInstance(Host::Impl& impl, std::vector<Source> sources, std::string entry);
 Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackPath);
 std::string callerChain(JSContext* ctx);     // In the TypeScript: "src/a.ts:3:1 < src/a.ts:9:5", from the inside out, up to the engine.
 std::string callerLocation(JSContext* ctx);  // In the JavaScript, which is what worlds and replays store.
@@ -337,8 +353,47 @@ void releaseClocks(Instance& inst);
 // ModelApi.cpp
 void attachModelMethods(JSContext* ctx, JSValue obj);
 
+// Outside.cpp
+void attachOutsideNatives(JSContext* ctx, JSValue native);
+void emitOutsideDts(std::ostream& out);
+
+// Tasks.cpp
+void attachTaskNatives(JSContext* ctx, JSValue native);
+
+// StateApi.cpp
+void attachStateNatives(JSContext* ctx, JSValue native);
+void emitStateDts(std::ostream& out);
+
 // OperatorParams.cpp
 Status readOperatorParams(JSContext* ctx, JSValueConst obj, const std::string& op, const content::Operator& desc, content::Node& node);
+
+// Limits.cpp: memory of an ArrayBuffer on its way between two heaps, on whatever threads they are.
+class Block {
+public:
+    Block() = default;
+    Block(Block&& other) noexcept : raw_(std::exchange(other.raw_, nullptr)), small_(std::move(other.small_)), data_(std::exchange(other.data_, nullptr)), size_(std::exchange(other.size_, 0)) {}
+    Block& operator=(Block&&) = delete;
+    ~Block();
+    // Takes the memory out of the buffer, which is empty from then on.
+    static Block take(JSContext* ctx, JSValueConst buffer);
+    JSValue adopt(JSContext* ctx) &&;  // A new ArrayBuffer.
+    std::span<const std::uint8_t> bytes() const { return {data_, size_}; }
+
+private:
+    void* raw_{};  // Of the allocator; otherwise the bytes are in small_.
+    std::vector<std::uint8_t> small_;
+    const std::uint8_t* data_{};
+    std::size_t size_{};
+};
+
+// Parcel.cpp: plain values on their way between two heaps. Buffers named by transfer() move, others are copied by the sender.
+struct Parcel {
+    std::vector<std::uint8_t> shape;
+    std::vector<Block> blocks;
+    std::string digest() const;
+};
+Result<Parcel> pack(JSContext* ctx, JSValueConst value, std::string_view what);
+JSValue unpack(JSContext* ctx, Parcel parcel);
 
 // Library.cpp, CanvasApi.cpp, GeometryApi.cpp & LibraryDts.cpp: the part of @haniya/engine written in JavaScript
 void registerLibraryExports(JSContext* ctx, JSModuleDef* mod);

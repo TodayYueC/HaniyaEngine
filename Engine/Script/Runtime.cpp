@@ -119,6 +119,7 @@ JSModuleDef* moduleLoader(JSContext* ctx, const char* name, void* opaque) {
 
 int onInterrupt(JSContext*, void* opaque) {
     auto& inst = *static_cast<Instance*>(opaque);
+    if (inst.stop && inst.stop->load(std::memory_order_relaxed)) return 1;
     ++inst.interruptChecks;
     const auto limit = inst.registering ? inst.host->budget.loadInterrupts : inst.host->budget.interrupts;
     if (inst.interruptChecks >= limit) {
@@ -163,12 +164,18 @@ Instance::~Instance() {
             s.fn = JS_UNDEFINED;
         }
         for (auto& t : tests) JS_FreeValue(ctx, t.fn);
+        for (auto& [name, task] : tasks) JS_FreeValue(ctx, task.run);
+        for (JSValue buffer : moving) JS_FreeValue(ctx, buffer);
         for (auto& [atom, component] : known) {
             for (const JSAtom field : component.fields) JS_FreeAtom(ctx, field);
             JS_FreeAtom(ctx, atom);
         }
         for (const auto& [name, atom] : literals) JS_FreeAtom(ctx, atom);
-        for (auto* v : {&testDriver, &contextMethods, &inputObject, &restoreClocks}) JS_FreeValue(ctx, std::exchange(*v, JS_UNDEFINED));
+        for (const auto& [name, method] : libraryMethods) {
+            JS_FreeAtom(ctx, name);
+            JS_FreeValue(ctx, method);
+        }
+        for (auto* v : {&testDriver, &contextMethods, &inputObject, &restoreClocks, &arrived}) JS_FreeValue(ctx, std::exchange(*v, JS_UNDEFINED));
         JS_FreeContext(ctx);
         ctx = nullptr;
     }
@@ -261,7 +268,9 @@ std::string_view elsewhere(std::string_view name) {
         {" setTimeout setInterval clearTimeout clearInterval setImmediate requestAnimationFrame ", "a game has no timers; count ctx.tick or ctx.dt in a system"},
         {" window document navigator location HTMLElement HTMLCanvasElement Image Audio AudioContext customElements history screen alert ",
          "only browsers have it; pictures, sound, windows and input come from @haniya/engine"},
-        {" fetch XMLHttpRequest WebSocket Worker localStorage sessionStorage indexedDB Blob File FileReader URL URLSearchParams crypto ", "only browsers and Node.js have it"},
+        {" localStorage sessionStorage indexedDB File FileReader ", "files of the player are read and written with ctx.files"},
+        {" Worker ", "work on other processor cores is given to ctx.tasks; see defineTask"},
+        {" fetch XMLHttpRequest WebSocket Blob URL URLSearchParams crypto ", "only browsers and Node.js have it"},
         {" process Buffer require module exports __dirname __filename global ", "only Node.js has it; a game can use code that only calculates, as ES modules"},
     };
     for (const auto& each : known)

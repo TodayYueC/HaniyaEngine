@@ -1,10 +1,12 @@
 // Script memory, stack and execution budgets. Each one is a runaway guard that a project can
 // raise in project.haniya, so every message names its setting.
 #include "Internal.hpp"
+#include "Native/Describe.h"
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -21,7 +23,14 @@ namespace {
 constexpr std::size_t header = alignof(std::max_align_t);
 static_assert(header >= sizeof(std::size_t));
 
+std::size_t sizeOf(const void* block);
+
 void* allocate(ScriptMemory& memory, std::size_t size, bool zero) {
+    if (memory.arriving) {
+        void* block = std::exchange(memory.arriving, nullptr);
+        memory.used += sizeOf(block);
+        return block;
+    }
     if (size > memory.limit - std::min(memory.limit, memory.used)) {
         memory.refused = size;
         return nullptr;
@@ -48,7 +57,12 @@ void* scriptCalloc(void* opaque, std::size_t count, std::size_t size) {
 void* scriptMalloc(void* opaque, std::size_t size) { return allocate(*static_cast<ScriptMemory*>(opaque), size, false); }
 void scriptFree(void* opaque, void* block) {
     if (!block) return;
-    static_cast<ScriptMemory*>(opaque)->used -= sizeOf(block);
+    auto& memory = *static_cast<ScriptMemory*>(opaque);
+    memory.used -= sizeOf(block);
+    if (block == memory.leaving) {
+        memory.leaving = nullptr;
+        return;
+    }
     std::free(static_cast<std::byte*>(block) - header);
 }
 void* scriptRealloc(void* opaque, void* block, std::size_t size) {
@@ -108,6 +122,36 @@ std::string mib(std::size_t bytes) {
 std::string megaOps(std::uint64_t checks) { return std::to_string(checks / Budget::checksPerMegaOp) + " million"; }
 
 }  // namespace
+
+Block::~Block() {
+    if (raw_) std::free(static_cast<std::byte*>(raw_) - header);
+}
+
+Block Block::take(JSContext* ctx, JSValueConst buffer) {
+    auto& memory = static_cast<Instance*>(JS_GetContextOpaque(ctx))->memory;
+    Block out;
+    auto* data = JS_GetArrayBuffer(ctx, &out.size_, buffer);
+    memory.leaving = hnBlockOf(data, out.size_);
+    if (!memory.leaving) out.small_.assign(data, data + out.size_);
+    void* raw = memory.leaving;
+    JS_DetachArrayBuffer(ctx, buffer);
+    if (raw && !memory.leaving) {
+        out.raw_ = raw;
+        out.data_ = data;
+        return out;
+    }
+    if (std::exchange(memory.leaving, nullptr)) out.small_.assign(data, data + out.size_);  // Not of this heap, and still there.
+    out.data_ = out.small_.data();
+    return out;
+}
+
+JSValue Block::adopt(JSContext* ctx) && {
+    if (!raw_) return JS_NewArrayBufferCopy(ctx, data_, size_);
+    auto& memory = static_cast<Instance*>(JS_GetContextOpaque(ctx))->memory;
+    memory.arriving = std::exchange(raw_, nullptr);
+    auto* data = static_cast<std::uint8_t*>(js_malloc_rt(JS_GetRuntime(ctx), size_));
+    return JS_NewArrayBuffer(ctx, data, size_, 0, [](JSRuntime* rt, void*, void* at, std::size_t size) { return js_realloc_rt(rt, at, size); }, nullptr, false);
+}
 
 static constexpr std::size_t reserve = 512u << 10;  // Engine functions called from the deepest script frame.
 

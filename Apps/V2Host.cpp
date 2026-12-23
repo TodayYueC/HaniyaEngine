@@ -14,6 +14,7 @@
 #include <fstream>
 #include <sstream>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <utility>
 #ifdef _WIN32
@@ -70,6 +71,11 @@ V2Host::V2Host(const gpu::InstanceOptions& options, const std::string& gpu, bool
     debugLines = std::make_unique<DebugLines>(*device, *compiler);
 }
 
+V2Host::Scratch::~Scratch() {
+    std::error_code gone;
+    fs::remove_all(path, gone);
+}
+
 void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
     const auto manifest = require(runtime::loadProject(projectPath));
     compiler->setFiles(v2shaders::includes(manifest.shadersDir, v2shaders::projectFiles(manifest)));
@@ -112,6 +118,9 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
                             {"rightTrigger", r.rightTrigger}, {"seconds", r.seconds}});
         return {};
     };
+    if (data.empty()) scratch.reset(new Scratch{fs::temp_directory_path() / ("haniya-data-" + std::to_string(std::random_device{}()) + std::to_string(std::random_device{}()))});
+    callbacks.userFolder = data.empty() ? scratch->path : data;
+    callbacks.waitForRequests = true;  // There is no clock here either.
     if (!bindings_.empty()) callbacks.savedBindings = bindings_.dump();
     callbacks.saveBindings = [this](const std::string& json) -> world::Status {
         bindings_ = Json::parse(json);
@@ -198,6 +207,7 @@ void V2Host::close() {
     image = {};
     observation.reset();  // Before the resources of the session it draws.
     session.reset();
+    scratch.reset();
     debugLines->clear();
     hasMouse = false;
     skyShader_.clear();

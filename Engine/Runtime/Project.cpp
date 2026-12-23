@@ -42,7 +42,8 @@ std::optional<Error> readLimits(const Json& doc, ProjectLimits& out) {
     const Field fields[] = {
         {"scriptMemoryMiB", &out.scriptMemoryMiB, 1ull << 40}, {"scriptStackKiB", &out.scriptStackKiB, 1ull << 40},
         {"scriptLoadMegaOps", &out.scriptLoadMegaOps, UINT32_MAX / 100}, {"scriptStepMegaOps", &out.scriptStepMegaOps, UINT32_MAX / 100},
-        {"resourceMemoryMiB", &out.resourceMemoryMiB, 1ull << 40}, {"voices", &voices, UINT32_MAX}};
+        {"resourceMemoryMiB", &out.resourceMemoryMiB, 1ull << 40}, {"voices", &voices, UINT32_MAX},
+        {"taskThreads", &out.taskThreads, 4096}};
     for (const auto& [key, value] : limits.items()) {
         const auto* field = std::find_if(std::begin(fields), std::end(fields), [&](const Field& f) { return key == f.name; });
         if (field == std::end(fields)) {

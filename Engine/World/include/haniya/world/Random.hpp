@@ -3,6 +3,7 @@
 // simulation seed and the stream name, so adding, removing or reordering one system never shifts
 // the numbers another system sees. Stream state is part of the state digest.
 #include <haniya/base/Digest.hpp>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <string_view>
@@ -49,6 +50,9 @@ public:
         return std::int64_t(std::uint64_t(low) + x % span);
     }
     std::uint64_t draws() const noexcept { return draws_; }
+    // To go on later from here.
+    std::array<std::uint64_t, 3> state() const noexcept { return {state_, increment_, draws_}; }
+    explicit Random(const std::array<std::uint64_t, 3>& state) noexcept : state_(state[0]), increment_(state[1] | 1), draws_(state[2]) {}
     bool operator==(const Random&) const = default;
 
 private:

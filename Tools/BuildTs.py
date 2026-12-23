@@ -20,11 +20,13 @@ def dump(build_dir: Path, config: str, project: Path, out: Path) -> str:
     attempts = ([[str(haniya), "dts", "--out", str(out), str(project)]] if haniya else []) + ([[str(tests), "--dump-dts", str(project), str(out)]] if tests else [])
     if not attempts:
         raise SystemExit(f"FAIL: haniya is not in {build_dir}; build it first, or name its folder with --build-dir")
+    said = ""
     for command in attempts:
         done = subprocess.run(command, capture_output=True, text=True, encoding="utf8", errors="replace", timeout=60)
         if done.returncode == 0:
             return out.read_text(encoding="utf8")
-    raise SystemExit(f"FAIL: no declarations for {project}:\n{done.stdout}{done.stderr}")
+        said = said or done.stdout + done.stderr
+    raise SystemExit(f"FAIL: no declarations for {project}:\n{said}")
 
 
 def generate_dts(project_root: Path, manifest: dict, build_dir: Path, config: str, ext_dirs: list[Path], tmp: Path) -> str:
@@ -74,19 +76,20 @@ def start_typecheck(tsc: str, src_dir: Path, dts_file: Path, tmp: Path, cache: P
     return subprocess.Popen([*command, "-p", str(config)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace")
 
 
-def syntax_errors(text: str) -> str:
-    """What esbuild says about scripts, in the form of tsc."""
+def syntax_errors(text: str, folder: Path) -> str:
+    """What esbuild, run in the folder, says about scripts, in the form of tsc."""
     found = re.findall(r"\[ERROR\] (.+)\n\s+(\S.*?):(\d+):(\d+):\n", text)
-    return "\n".join(f"{path}({line},{int(column) + 1}): error: {what}" for what, path, line, column in found)
+    return "\n".join(f"{(folder / path).as_posix()}({line},{int(column) + 1}): error: {what}" for what, path, line, column in found)
 
 
 def transpile(esbuild: str, project_root: Path, src_dir: Path, modules_dir: Path, ts_files: list[Path], tmp: Path) -> tuple[dict[str, str], list[str]]:
     """Everything that belongs into dist/ by its path there, and what the author should know."""
     out = tmp / "dist"
-    done = subprocess.run([esbuild, *map(str, ts_files), "--format=esm", "--target=es2022", "--sourcemap=external", "--sources-content=false",
-                           f"--outbase={src_dir}", f"--outdir={out}", "--log-limit=0", "--color=false"], capture_output=True, text=True, encoding="utf8", errors="replace", timeout=60)
+    # Relative names: esbuild takes characters such as quotes out of the names it writes, and folders above can have them.
+    done = subprocess.run([esbuild, *(p.relative_to(src_dir).as_posix() for p in ts_files), "--format=esm", "--target=es2022", "--sourcemap=external", "--sources-content=false",
+                           "--outbase=.", f"--outdir={out}", "--log-limit=0", "--color=false"], capture_output=True, text=True, encoding="utf8", errors="replace", timeout=60, cwd=src_dir)
     if done.returncode:
-        raise SystemExit(f"FAIL: {project_root.name} has scripts that cannot be read:\n{syntax_errors(done.stderr) or done.stdout + done.stderr}")
+        raise SystemExit(f"FAIL: {project_root.name} has scripts that cannot be read:\n{syntax_errors(done.stderr, src_dir) or done.stdout + done.stderr}")
     files = {p.relative_to(out).as_posix(): p.read_text(encoding="utf8").replace("\r\n", "\n") for p in sorted(out.rglob("*.js"))}
     packages, notes = TsPackages.used(files), []
     if packages:

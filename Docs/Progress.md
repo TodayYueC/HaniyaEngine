@@ -1,9 +1,15 @@
 # HaniyaEngine 当前进度
 
-更新于 2026-12-23。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
+更新于 2026-12-24。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
 
 ## 重构起点与本地验证
 
+- **`M3-O` 玩家文件、世界状态与后台任务（2026-12-24，进行中，[Outside.md](Contracts/Outside.md)）**。
+  - **后台任务**：`Samples/Basics/EndlessMap` 在 RTX 4070 SUPER 的预览窗口中连续行走 16 秒，每 2 秒最慢的一帧为 3.5–6.5 毫秒。生成一块地形约 0.2 秒（解释执行），放在游戏线程会明显停顿。生成最初 81 块并运行 3 步，2、4、8、16 个线程分别用 8.8、5.1、3.5、2.9 秒；编译后的发行版 1.3 秒。
+  - **存档**：`Samples/Basics/SavedGame` 重开后恢复花朵、位置与随机数，并能读第一版的存档。
+  - **`ctx.get` 与 `ctx.set`** 变快约三成，见 [D-009](Decisions/D-009-CapabilityFirst.md)。
+  - **顺带改进**：预览窗口的 `state` 给出帧时间；手柄按键名写错时列出全部名称；`BuildTs.py` 显示第一个错误，不再显示旧测试程序的错误。
+  - **测试**：`build-vk` 中 `Outside`、`Basics`、`Script`、`Replay`、`V2Preview` 等 15 项通过；WSL（GCC 12）中 `Outside`、`Script` 通过。磁盘写满只能由 CI 的 Linux 测到，Windows 未测。
 - **`M3-N` AI 入口、npm 包与更快的重载（2026-12-23，[Script.md](Contracts/Script.md) 第 13、14 节）**。`Apps/V2Guide`、`Apps/Guide`、`Tools/TsPackages.py`、`Engine/Cook/Reuse.cpp`。
   - **入口**：直接运行 `haniya` 得到 v2 的命令、工程结构与起步步骤，`describe <命令>` 给出全部操作与例子，`haniya new` 写出能运行的小游戏，`haniya dts --find` 只取相关的接口。写错命令或参数时提示正确的用法。旧 v1 的说明移到 `describe v1`。测试按说明书原文执行全部 22 个操作与 13 种场景请求，并核对说明书与代码中的操作一一对应。
   - **npm 包**：真实的 `simplex-noise`（ES 模块）与 `pathfinding`（CommonJS，带依赖 `heap`）完成类型检查、运行、构建与发行，三份许可证进入发行版。自动测试改用临时写出的小包，不联网。

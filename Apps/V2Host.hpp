@@ -19,6 +19,13 @@ struct V2Host {
     std::unique_ptr<renderer::Materials> materials;
     std::unique_ptr<DebugLines> debugLines;
     std::unique_ptr<V2TextBridge> textBridge;
+    // What ctx.files keeps. A folder that lasts, set before open; otherwise a new one for every game, gone when it is closed.
+    std::filesystem::path data;
+    struct Scratch {
+        std::filesystem::path path;
+        ~Scratch();
+    };
+    std::unique_ptr<Scratch> scratch;  // Before the session, which writes until it ends.
     std::unique_ptr<runtime::Session> session;
     std::unique_ptr<VulkanObservation> observation;
     ObservedFrame image;

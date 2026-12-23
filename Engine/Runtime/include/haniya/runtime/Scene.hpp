@@ -68,15 +68,15 @@ struct PlacedMember {
     world::Transform local;
     bool moves = true;           // False for what only hangs on its node.
     bool mesh = false, light = false, lens = false, visible = true;
-    std::vector<std::string> components;
-    std::string owner;           // The member to change for it: the node, for a mesh that only hangs on it.
+    std::vector<std::string> components{};
+    std::string owner{};         // The member to change for it: the node, for a mesh that only hangs on it.
     std::int32_t parent = -1;    // Among the members of its object.
 };
 struct PlacedThing {
     ObjectId id;
     std::string name, content, only;  // `only` is the member of the content it shows, for copies.
     bool automatic = false;           // A map of modules that the scene file does not mention.
-    std::vector<PlacedMember> members;
+    std::vector<PlacedMember> members{};
 };
 
 // Something of a scene as a model of its own: how code, files and changes by hand have it before the

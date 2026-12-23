@@ -32,7 +32,7 @@ struct WindowConfig {
 // an unset value lets the engine choose from the machine it runs on.
 struct ProjectLimits {
     std::optional<std::uint64_t> scriptMemoryMiB, scriptStackKiB, scriptLoadMegaOps, scriptStepMegaOps;
-    std::optional<std::uint64_t> resourceMemoryMiB;
+    std::optional<std::uint64_t> resourceMemoryMiB, taskThreads;
     std::uint32_t voices = 256;
 };
 

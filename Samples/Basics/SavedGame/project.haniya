@@ -1,0 +1,17 @@
+{
+  "format": 2,
+  "id": "478f47392b6d496985d01393d426b91a",
+  "name": "Saved game",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "tickHz": 60,
+  "window": { "title": "Saved game", "width": 1280, "height": 720, "resizable": true },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft"], "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"],
+    "up": ["key:KeyW", "key:ArrowUp"], "down": ["key:KeyS", "key:ArrowDown", "pad:leftY"],
+    "plant": ["key:Space", "pad:south"],
+    "save": ["key:KeyK"], "load": ["key:KeyL"]
+  }
+}

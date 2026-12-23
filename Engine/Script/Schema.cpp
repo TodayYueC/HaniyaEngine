@@ -136,6 +136,8 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export function defineComponent<const N extends string, const S extends ComponentSchema>(name: N, schema: S): ComponentRef<N, S>;\n";
     out << "  export type AnyEventRef = EventRef<string, ComponentSchema>;\n";
     emitEventsDts(out);
+    emitOutsideDts(out);
+    emitStateDts(out);
 
     emitLibraryDts(out);
     emitComponentDts(out);

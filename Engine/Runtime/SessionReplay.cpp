@@ -50,6 +50,7 @@ Result<world::ReplayReport> Session::verifyReplay(const world::Recording& record
     callbacks.device = callbacks_.device;
     callbacks.savedBindings.clear();  // Those of the recording apply; the values of actions are recorded too.
     callbacks.saveBindings = nullptr;
+    callbacks.replays = true;
     auto fresh = Session::open(manifest_.manifestPath, recording.seed, std::move(callbacks), budget_);
     if (auto* err = std::get_if<Error>(&fresh)) return *err;
     auto& s = *std::get<std::unique_ptr<Session>>(fresh);
@@ -70,6 +71,13 @@ Result<world::ReplayReport> Session::verifyReplay(const world::Recording& record
             next.system = std::get<script::SystemInfo>(std::move(decoded));
             s.setInput(next);
             return c.binding;
+        }
+        if (is("arrived")) {
+            auto decoded = decodeArrivals(c.binding.value);
+            if (auto* err = std::get_if<Error>(&decoded)) return *err;
+            auto& arrived = std::get<0>(decoded);
+            if (auto err = s.host_->deliver(arrived)) return *err;
+            return world::Binding{c.binding.kind, c.binding.name, encodeArrivals(arrived)};  // Tasks ran again.
         }
         if (is("bindings")) {
             auto decoded = parseBindings(c.binding.value, "replay.bindings");

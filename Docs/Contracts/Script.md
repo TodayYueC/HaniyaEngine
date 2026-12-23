@@ -72,6 +72,7 @@
   | `scriptLoadMegaOps` / `scriptStepMegaOps` | 20000 / 2000 | 加载全部模块 / 一次系统运行的循环与调用次数（百万） |
   | `resourceMemoryMiB` | 按显存与系统内存确定 | 网格、纹理、材质与缓冲，以及单个素材解码 |
   | `voices` | 256 | 同时发声数 |
+  | `taskThreads` | 核心数减一 | 同时执行的后台任务数，见 [Outside.md](Outside.md) |
 
 - **释放**：`releaseMesh`、`releaseTexture`、`releaseMaterial`、`releaseBuffer`。释放后不能再被新对象引用；仍在使用它的实体、材质与 Pass 继续正常绘制，最后一处引用消失且 GPU 用完后才回收。`resourceStats()` 给出数量、字节数与等待回收的数量。
 - **组件**：`query`、`get`、`has` 可读全部内置组件；`set` 只修改给出的字段，也支持自定义组件。

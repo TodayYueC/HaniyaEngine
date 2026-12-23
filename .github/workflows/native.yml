@@ -41,7 +41,8 @@ jobs:
           -DHANIYA_BUILD_GL_COMPAT=${{ matrix.backend == 'sdlgl' && 'ON' || 'OFF' }}
       - name: Install the TypeScript tools
         if: matrix.backend == 'vulkan'
-        run: npm install --prefix Tools/ts --no-audit --no-fund
+        working-directory: Tools/ts
+        run: npm install --no-audit --no-fund
       - run: ${{ runner.os == 'Linux' && 'python3' || 'python' }} Tests/Contracts/BuildInventory.py build Release
       - run: cmake --build build --config Release --parallel 4
       - if: matrix.backend != 'offline' && matrix.backend != 'sdlgl'

@@ -38,6 +38,8 @@ const char* hnAtomText(JSContext*, uint32_t atom);
 int hnBind(JSContext*, JSValueConst compiled, const char* name, const struct HnImage*);
 /* How often compiled functions handed over to the interpreter, and how many were given up. */
 void hnCounts(JSRuntime*, uint32_t* rests, uint32_t* retired);
+/* What the allocator of the runtime returned for memory of js_malloc, or null when it holds more than that. */
+void* hnBlockOf(void* data, size_t size);
 /* Reads a bigint without making others on the way. 0 when it is not within 0 and 2^64 - 1. */
 int hnUnsigned64(JSValueConst bigint, uint64_t* out);
 #ifdef __cplusplus

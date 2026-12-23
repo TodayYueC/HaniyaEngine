@@ -98,9 +98,13 @@ base::Result<Control> controlNamed(std::string_view input) {
     if (device == "pad") {
         if (const auto at = indexIn(buttons, name)) return Control{Kind::PadButton, *at};
         if (const auto at = indexIn(axes, name)) return Control{Kind::PadAxis, *at};
+        std::string known;
+        for (const char* n : axes) known += std::string(known.empty() ? "" : ", ") + n;
+        for (const char* n : buttons) known += std::string(", ") + n;
+        return Error{ErrorCode::InvalidValue, std::string(input), "a gamepad has " + known + "; south is A on an Xbox and the cross on a PlayStation controller"};
     }
     return Error{ErrorCode::InvalidValue, std::string(input),
-                 "unknown input; use key:<code>, mouse:left|middle|right|x1|x2|x|y, wheel:x|y, pad:<button or axis> or touch:press|x|y|stickX|stickY"};
+                 "unknown input; use key:<code>, mouse:left|middle|right|x1|x2|x|y, wheel:x|y, pad:south and the other buttons and axes, or touch:press|x|y|stickX|stickY"};
 }
 
 std::optional<Error> checkBinding(const ActionBinding& b) {

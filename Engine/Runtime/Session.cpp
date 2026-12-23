@@ -1,5 +1,6 @@
 #include "ActionMap.hpp"
 #include "InputCodec.hpp"
+#include <haniya/runtime/UserFiles.hpp>
 #include "Placement.hpp"
 #include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
@@ -171,6 +172,13 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
         if (auto err = raw->actionMap_->rebind(action, std::move(bindings))) return err;
         raw->saveBindings();
         return {};
+    };
+    if (!session->callbacks_.replays) session->files_ = std::make_unique<UserFiles>(session->callbacks_.userFolder);
+    services.file = [raw](script::FileRequest request) {
+        if (raw->files_) raw->files_->ask(std::move(request));
+    };
+    services.cancel = [raw](std::uint64_t id) {
+        if (raw->files_) raw->files_->cancel(id);
     };
     services.debugLines = session->callbacks_.debugLines;
     services.partTime = session->callbacks_.partTime;
@@ -359,6 +367,17 @@ Status Session::renderTextures() {
     return {};
 }
 
+Status Session::receive() {
+    if (!files_) return {};
+    if (callbacks_.waitForRequests) files_->finish();
+    auto arrived = files_->take();
+    for (auto& task : host_->finishedTasks(callbacks_.waitForRequests)) arrived.push_back(std::move(task));
+    if (arrived.empty()) return {};
+    auto err = host_->deliver(arrived);
+    if (recorder_) recorder_->change({"input", "arrived", encodeArrivals(arrived)});
+    return err;
+}
+
 Result<world::StepReport> Session::step() {
     // Without a place to store them this is a replay, whose input says what the recorded game was told.
     if (callbacks_.saveBindings && host_->input().bindingsError != bindingsError_) {
@@ -367,6 +386,7 @@ Result<world::StepReport> Session::step() {
         host_->setInput(input);
     }
     if (recorder_) recordInput();
+    if (auto err = receive()) return *err;
     for (auto& [action, value] : actionMap_->update(host_->input()))
         if (auto err = simulation_->actions().queue(simulation_->tick(), std::move(action), value)) return *err;
     pendingSounds_.clear();

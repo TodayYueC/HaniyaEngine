@@ -57,6 +57,11 @@ struct HostCallbacks {
     std::function<void(std::span<const script::DebugLine>)> debugLines;
     std::function<void(std::string_view system, std::string_view part, double milliseconds)> partTime;
     bool tests = false;
+    // Where ctx.files keeps what a game writes, see UserFiles. Without it nothing is kept.
+    std::filesystem::path userFolder;
+    // A step begins only when all that scripts asked for before is done. Runs without a clock then always go the same way.
+    bool waitForRequests = false;
+    bool replays = false;  // What scripts ask for is not carried out: the recording says what came of it.
     // Remember where things were a step ago, which extract needs to show the time between steps.
     bool interpolation = false;
     // Pixels of a texture drawn by a shader, in the layout of job.data.
@@ -70,6 +75,7 @@ Result<std::vector<std::uint8_t>> readProjectFile(const std::filesystem::path& r
 render::Limits resourceLimits(const ProjectLimits& limits, const DeviceLimits& device);
 
 class ActionMap;
+class UserFiles;
 class Placement;
 
 class Session {
@@ -140,6 +146,7 @@ private:
     void restoreBindings();
     void saveBindings();
     void recordInput();
+    [[nodiscard]] Status receive();  // What came of the requests of earlier steps.
     [[nodiscard]] Status syncLabels();
     [[nodiscard]] Status renderTextures();  // Carries out ctx.renderTexture calls of the last step.
 
@@ -157,6 +164,7 @@ private:
     systems::AudioQueue audioQueue_;
     HostCallbacks callbacks_;
     std::unique_ptr<ActionMap> actionMap_;
+    std::unique_ptr<UserFiles> files_;  // None in a replay, whose recording says what came of every request.
     std::optional<std::string> bindingsError_;
     script::Budget budget_;
     std::vector<systems::AudioRequest> pendingSounds_;

@@ -34,6 +34,7 @@ void prepare(V2Host& host, const Json& request) {
         host.height = vp.at(1).get<std::uint32_t>();
         host.checkViewport();
     }
+    if (request.contains("data")) host.data = base::pathOf(request.at("data").get<std::string>());
     if (request.contains("bindings")) host.bindings_ = request.at("bindings");  // What an earlier run saved.
 }
 

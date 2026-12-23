@@ -171,7 +171,7 @@ build-vk/Release/haniya.exe preview Samples/Games/StylizedBay
 Install the TypeScript tools once, edit the files in `Samples/Games/Starter/src`, then rebuild the scripts and repeat step 2.
 
 ```powershell
-npm install --prefix Tools/ts
+cd Tools/ts && npm install && cd ../..
 python Tools/BuildTs.py Samples/Games/Starter
 ```
 

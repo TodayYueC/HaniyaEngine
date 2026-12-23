@@ -19,6 +19,10 @@ public:
 
     void setInput(const InputState& input);
     const InputState& input() const noexcept;
+    // Between steps. Those about requests of modules that were reloaded since are left out. A task that is not done yet is
+    // waited for; its checksum becomes that of this run.
+    [[nodiscard]] Status deliver(std::span<Arrival> arrivals);
+    std::vector<Arrival> finishedTasks(bool wait);  // To deliver. With `wait` all that were started.
 
     // Single-source-of-truth metadata: JSON capability description and @haniya/engine .d.ts.
     std::string describe() const;

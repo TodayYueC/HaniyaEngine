@@ -69,7 +69,7 @@ fetched = {"Gpu": ("${volk_SOURCE_DIR}", "${vma_SOURCE_DIR}/include"), "Content"
 external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Script": {"quickjs.h", "nlohmann/json.hpp", "windows.h", "pthread.h", "sys/resource.h"},  # the thread's real stack size
             "Extensions": {"windows.h", "dlfcn.h"},
-            "Runtime": {"nlohmann/json.hpp", "windows.h", "unistd.h"},  # installed memory
+            "Runtime": {"nlohmann/json.hpp", "windows.h", "unistd.h", "io.h"},  # installed memory, and files that are on the disk
             "Operations": {"nlohmann/json.hpp"},
             "Cook": {"nlohmann/json.hpp", "windows.h", "fcntl.h", "sys/file.h", "unistd.h"},  # file locks between processes
             "Content": {"mapbox/earcut.hpp"},

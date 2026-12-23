@@ -131,6 +131,8 @@ public:
     std::uint64_t seed() const noexcept { return seed_; }
     // Streams drawn from so far, by name ("system" or "system/stream").
     const std::map<std::string, Random, std::less<>>& randoms() const noexcept { return randoms_; }
+    // Those of a saved game; streams not in it start as they do in a new one.
+    void setRandoms(std::map<std::string, Random, std::less<>> streams) { randoms_ = std::move(streams); }
     // Events queued per channel, by name.
     struct Queued {
         std::string name;

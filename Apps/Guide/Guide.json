@@ -16,6 +16,7 @@
     "Extensions/": "C++ libraries; optional",
     "dist/": "written by Tools/BuildTs.py; never edit it"
   },
+  "examples": "Samples/Basics in the engine's folder has one small game for each: a save file that later versions still read, an endless map made by background tasks.",
   "more": "haniya describe <command> says what a command takes, such as haniya describe v2",
   "old": "haniya describe v1 is about the frozen first version (scenes with .lua scripts). New games do not use it.",
   "commands": {
@@ -30,6 +31,7 @@
       "does": "The game in a window. Saved TypeScript, shaders and scenes take effect at once while the game goes on. F6 edits the scene with the mouse.",
       "output": "One JSON object a line, as things happen: started, reloaded, checked (the types are right), error, edited. --record adds a picture to each.",
       "control": "With --control one JSON object a line is read from standard input, and each gets an answer event: any request of haniya edit, or one of these.",
+      "state": "What is selected, and in frames the mean and the slowest frame time since it was last asked.",
       "requests": {
         "input": {"op": "input", "events": [{"move": [640, 360]}, {"press": "left"}, {"release": "left"}, {"keyDown": "KeyW"}, {"keyUp": "KeyW"}, {"wheel": 1}, {"focus": false}]},
         "state": {"op": "state"},
@@ -39,7 +41,7 @@
     },
     "v2": {
       "usage": "v2 [--validation] [--require-validation] [--gpu <index or part of its name>] <project.haniya|dir> <request.json>",
-      "does": "Plays without a window and answers questions about it. The request is a JSON file; its operations run in order in one game.",
+      "does": "Plays without a window and answers questions about it. The request is a JSON file; its operations run in order in one game. What the game keeps with ctx.files is gone afterwards; \"data\": \"<folder>\" beside ops keeps it there.",
       "example": {"seed": 1, "viewport": [1280, 720], "ops": [{"op": "step", "count": 60}, {"op": "capture", "path": "picture.png"}, {"op": "query", "x": 640, "y": 360}]},
       "operations": {
         "step": {"takes": {"op": "step", "count": 60, "render": false}, "does": "Fixed steps of the game, as many as count. Gives the tick and the metrics of the scripts."},

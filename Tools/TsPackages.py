@@ -123,11 +123,11 @@ def bundle_from(stubs: Path, esbuild: str, project: Path, packages: dict[str, di
         if names:
             lines.append(f"export {{ {', '.join(names)} }} from {json.dumps(name)};")
         stub.write_text("\n".join(lines or [f"import {json.dumps(name)};"]) + "\n", encoding="utf8", newline="\n")
-        entries.append(str(stub))
+        entries.append(stub.relative_to(project).as_posix())
     meta = tmp / "packages.json"
     done = subprocess.run([esbuild, *entries, "--bundle", "--splitting", "--format=esm", "--target=es2022", "--platform=neutral", "--main-fields=module,main",
                            "--conditions=module,import,default", '--define:process.env.NODE_ENV="production"', f"--external:{ENGINE}", "--legal-comments=inline",
-                           f"--outbase={stubs}", f"--outdir={out}", f"--metafile={meta}", "--log-limit=0", "--color=false"],
+                           f"--outbase={stubs.relative_to(project).as_posix()}", f"--outdir={out}", f"--metafile={meta}", "--log-limit=0", "--color=false"],
                           capture_output=True, text=True, encoding="utf8", errors="replace", timeout=120, cwd=project)
     if done.returncode:
         raise SystemExit("FAIL: " + explain(done.stderr, project))

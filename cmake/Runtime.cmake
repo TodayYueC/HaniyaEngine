@@ -11,6 +11,8 @@ add_library(haniya_runtime STATIC
   Engine/Runtime/SessionReplay.cpp
   Engine/Runtime/ActionMap.cpp
   Engine/Runtime/InputCodec.cpp
+  Engine/Runtime/ArrivalCodec.cpp
+  Engine/Runtime/UserFiles.cpp
   Engine/Runtime/Limits.cpp)
 target_include_directories(haniya_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Runtime/include")
 target_link_libraries(haniya_runtime PUBLIC haniya_script haniya_extensions haniya_systems haniya_import haniya_schema)
@@ -34,6 +36,12 @@ if(BUILD_TESTING)
     target_compile_options(ControlTests PRIVATE /W4 /permissive- /utf-8)
   endif()
   add_test(NAME Controls COMMAND ControlTests)
+  add_executable(OutsideTests Tests/Contracts/OutsideTests.cpp Tests/Contracts/TaskTests.cpp)
+  target_link_libraries(OutsideTests PRIVATE haniya_runtime)
+  if(MSVC)
+    target_compile_options(OutsideTests PRIVATE /W4 /permissive- /utf-8)
+  endif()
+  add_test(NAME Outside COMMAND OutsideTests)
   add_executable(SceneFileTests Tests/Contracts/SceneFileTests.cpp)
   target_link_libraries(SceneFileTests PRIVATE haniya_runtime haniya_authoring nlohmann_json::nlohmann_json)
   if(MSVC)

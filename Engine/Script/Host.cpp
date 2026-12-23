@@ -1,4 +1,5 @@
 #include "Events.hpp"
+#include "Tasks.hpp"
 #include <algorithm>
 #include <set>
 
@@ -42,7 +43,9 @@ std::vector<world::System> buildWorldSystems(Host::Impl& impl, Instance& inst) {
     return out;
 }
 
-Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector<Source> sources, std::string entry) {
+}  // namespace
+
+Result<std::unique_ptr<Instance>> prepareInstance(Host::Impl& impl, std::vector<Source> sources, std::string entry) {
     if (sources.empty())
         return Error{ErrorCode::MissingInput, "script", "at least one JS module source is required"};
     if (entry.empty()) entry = sources.front().path;
@@ -61,6 +64,14 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
     }
     if (auto err = initRuntime(*inst, impl.budget)) return *err;
     if (impl.services.packed) knowPacked(*inst, *impl.services.packed);
+    return inst;
+}
+
+namespace {
+Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector<Source> sources, std::string entry) {
+    auto prepared = prepareInstance(impl, std::move(sources), std::move(entry));
+    if (auto* err = std::get_if<Error>(&prepared)) return *err;
+    auto inst = std::get<0>(std::move(prepared));
     std::unique_ptr<BuildRun> watch;
     if (impl.services.loading) {
         auto begun = impl.services.loading->begin(*inst);
@@ -132,6 +143,8 @@ void Host::Impl::finishStepTx(bool committed) {
 
 std::vector<TextureJob> Host::drainTextureJobs() { return std::exchange(impl_->textureJobs, {}); }
 
+Host::Impl::Impl() = default;
+Host::Impl::~Impl() = default;
 Host::Host() : impl_(std::make_unique<Impl>()) {}
 Host::~Host() {
     if (impl_) {
@@ -292,6 +305,7 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
     for (const auto& publish : std::get<0>(fonts)) publish();
     publishSounds(*candidate, impl.active.get());
 
+    impl.tasks.reset();  // They run the modules as they were, for those that are gone.
     auto oldActive = std::move(impl.active);
     impl.componentTypes = std::move(nextTypes);
     addWork(impl.work, *candidate);

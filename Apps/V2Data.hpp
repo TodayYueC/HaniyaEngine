@@ -1,13 +1,13 @@
 #pragma once
 // Small files a game keeps for the person playing, outside the game's own folder.
 #include <haniya/platform/Window.hpp>
+#include <haniya/base/Paths.hpp>
+#include <haniya/runtime/UserFiles.hpp>
 #include <haniya/world/World.hpp>
-#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
-#include <system_error>
 
 namespace haniya {
 class V2Data {
@@ -28,29 +28,16 @@ public:
         return text.str();
     }
 
-    // Written beside the old file first, so a crash leaves one or the other.
+    std::filesystem::path files() const { return folder_ / "files"; }  // Of ctx.files.
+
     world::Status saveControls(const std::string& json) const {
-        const auto path = folder_ / "controls.json", next = folder_ / "controls.json.new";
-        std::error_code ec;
-        std::filesystem::create_directories(folder_, ec);
-        if (ec) return failed(folder_, ec);
-        errno = 0;
-        {
-            std::ofstream out(next, std::ios::binary);
-            out << json;
-            if (!out.flush()) return failed(next, {errno ? errno : EIO, std::generic_category()});
-        }
-        std::filesystem::rename(next, path, ec);
-        if (ec) return failed(path, ec);
-        return {};
+        const auto path = folder_ / "controls.json";
+        const auto failed = runtime::replaceFile(path, {reinterpret_cast<const std::uint8_t*>(json.data()), json.size()});
+        if (!failed) return {};
+        return base::Error{base::ErrorCode::Unknown, base::pathText(path), "cannot be written: " + failed->message};
     }
 
 private:
-    static base::Error failed(const std::filesystem::path& path, const std::error_code& why) {
-        const auto name = path.u8string();
-        // The system's own message can be in the language and code page of the user; this one is plain ASCII.
-        return {base::ErrorCode::Unknown, std::string(name.begin(), name.end()), "cannot be written: " + why.default_error_condition().message()};
-    }
     std::filesystem::path folder_;
 };
 }  // namespace haniya

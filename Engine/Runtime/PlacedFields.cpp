@@ -13,7 +13,6 @@ Vec3 three(const Value& v) {
     const auto& a = std::get<schema::Vec3>(v);
     return {float(a[0]), float(a[1]), float(a[2])};
 }
-float number(const Value& v) { return float(std::get<double>(v)); }
 
 template<class T> struct Field {
     const char* name;

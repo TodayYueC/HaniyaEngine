@@ -3,8 +3,9 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A`、`M3-B`、`M3-K`–`M3-N` 完成，下一项 `M3-O`
+## 当前状态：`M3-A`、`M3-B`、`M3-K`–`M3-N` 完成，`M3-O` 进行中
 
+- **`M3-O`**：玩家文件、世界状态与后台任务已完成，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`）。剩余：代码给出的声音、网络、不开窗口的服务端，以及对应的两个小样例。
 - **`M3-N`**：`haniya` 自带 v2 说明书、`haniya new`、npm 包、约 0.6 秒的重载，契约见 [Script.md](Contracts/Script.md) 第 13、14 节，实测见 [Progress.md](Progress.md)。
 - **`M3-M`**：发行构建把脚本编译成机器码，目标达到，见 [D-011](Decisions/D-011-CompiledScripts.md)。
 - **`M3-L`**：预览窗口按 `F6` 直接编辑，契约见 [Editing.md](Contracts/Editing.md)。
@@ -32,7 +33,7 @@
 
 ## 未测与未达到
 
-- **未测**：高刷新率显示器；实体手柄与触摸屏；原生 Ubuntu 硬件 GPU；超过 2^31 个顶点的 OBJ；接近 2 GiB 的 Ogg。
+- **未测**：Windows 上真实写满的磁盘（`ctx.files` 的 `full`）；高刷新率显示器；实体手柄与触摸屏；原生 Ubuntu 硬件 GPU；超过 2^31 个顶点的 OBJ；接近 2 GiB 的 Ogg。
 - **未达到**：UHD 770 在 1080p 默认画质下约 19 帧；与 Three.js 相比的核心缺口见 `M2Report.md` 第 3 节，由 `M3-H`、`M4-C` 与 `M4-K` 补齐。
 - RTX 4070 SUPER 的垂直同步节奏：该机上 FIFO 呈现不限帧，原因未查明；需要稳定帧率时用 `maxFps`。
 
@@ -68,4 +69,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M3-O`：先看上一次 CI 中 Ubuntu 的 `V2PreviewEdit`（断言现在输出实际位置）与首次在 CI 上运行的 `V2Preview`；再按执行手册依次补文件、世界状态、后台任务、网络、声音与无窗口服务端，并让 `ctx.get`、`ctx.set` 变快。
+继续 `M3-O`：先看上一次 CI（Windows 的 npm 安装、Ubuntu 的 `V2Guide` 与 `V2PreviewEdit` 刚修复；`Outside` 中磁盘满只在 CI 的 Linux 上测到），再依次做声音、网络与不开窗口的服务端。请求与结果沿用 `Arrival`，只在两步之间到达并写入录制。

@@ -3,6 +3,7 @@
 #include <haniya/content/Graph.hpp>
 #include <haniya/render/Resources.hpp>
 #include <haniya/script/Input.hpp>
+#include <haniya/script/Outside.hpp>
 #include <haniya/script/PipelineTypes.hpp>
 #include <haniya/world/Replay.hpp>
 #include <haniya/world/Simulation.hpp>
@@ -94,6 +95,7 @@ struct Budget {
     std::uint32_t loadInterrupts = 2'000'000;   // limits.scriptLoadMegaOps: evaluating all modules.
     std::uint32_t interrupts = 200'000;         // limits.scriptStepMegaOps: one system run.
     std::size_t log = 1u << 20;                 // Captured console bytes.
+    std::uint32_t taskThreads = 0;              // limits.taskThreads: background tasks at the same time. 0 leaves one core to the game.
 };
 
 struct TextStyle {
@@ -246,6 +248,9 @@ struct Services {
     std::function<void(const std::string& key, std::shared_ptr<const content::SoundAsset>)> addSound;
     std::function<Result<std::function<void()>>(const std::string& key, const content::FontAsset&)> prepareFont;
     std::function<Status(const WindowRequest& request)> setWindow;
+    // Their results come back through Host::deliver, under the id of the request.
+    std::function<void(FileRequest request)> file;
+    std::function<void(std::uint64_t id)> cancel;
     std::function<Status(const RumbleRequest& request)> rumble;
     // The project's action map. Without actions the names are only those that inputs were queued for.
     std::vector<std::string> actions;

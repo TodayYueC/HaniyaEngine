@@ -190,6 +190,18 @@ void emitStepContextDts(std::ostream& out) {
     /** Changes the controls of an action from the next step on and keeps them for the next start; null returns to the project's own. */
     rebind(name: ActionName, bindings: readonly ActionBinding[] | null): void;
     metric(name: string, value: number): void;
+    readonly files: PlayerFiles;
+    readonly tasks: BackgroundTasks;
+    /**
+     * The chosen components of entities as plain values: of all that have every component of the first list, or of the entities in it.
+     * With random also what ctx.random gives next. Reads the components, so the system declares them.
+     */
+    capture(which: readonly QueryableRef[] | readonly EntityId[], components: readonly QueryableRef[], options?: { random?: boolean }): WorldState;
+    /**
+     * Brings captured entities back when the step ends, and returns them in the order of the state; what the scene has lost since is undefined.
+     * replace names components: entities that have them all and are not in the state are destroyed.
+     */
+    restore(state: WorldState, options?: { replace?: readonly QueryableRef[] }): { entities: (EntityId | undefined)[]; lost: string[] };
     measureText(text: string, style?: TextStyle): TextMetrics;
     setLabel(entity: EntityId, desc: LabelDesc): void;
     /** Starts with this step's commit. The handle stays harmless after the sound has ended. */

@@ -34,6 +34,7 @@ script::Budget scriptBudget(const ProjectLimits& limits) {
     if (limits.scriptStackKiB) out.maxStack = std::size_t(*limits.scriptStackKiB * 1024);
     if (limits.scriptLoadMegaOps) out.loadInterrupts = std::uint32_t(*limits.scriptLoadMegaOps * script::Budget::checksPerMegaOp);
     if (limits.scriptStepMegaOps) out.interrupts = std::uint32_t(*limits.scriptStepMegaOps * script::Budget::checksPerMegaOp);
+    if (limits.taskThreads) out.taskThreads = std::uint32_t(*limits.taskThreads);
     return out;
 }
 

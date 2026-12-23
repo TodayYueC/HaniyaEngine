@@ -170,7 +170,7 @@ build-vk/Release/haniya.exe preview Samples/Games/StylizedBay
 首次使用先安装 TypeScript 工具。修改 `Samples/Games/Starter/src` 中的文件后，重新构建脚本，再重复第 2 步。
 
 ```powershell
-npm install --prefix Tools/ts
+cd Tools/ts && npm install && cd ../..
 python Tools/BuildTs.py Samples/Games/Starter
 ```
 

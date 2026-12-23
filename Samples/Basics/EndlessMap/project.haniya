@@ -1,0 +1,17 @@
+{
+  "format": 2,
+  "id": "e579bb189ba69100c2c820ca491d6881",
+  "name": "Endless map",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "tickHz": 60,
+  "window": { "title": "Endless map", "width": 1280, "height": 720, "resizable": true },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft"],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"],
+    "forward": ["key:KeyW", "key:ArrowUp"],
+    "back": ["key:KeyS", "key:ArrowDown", "pad:leftY"]
+  }
+}

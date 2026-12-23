@@ -8,7 +8,18 @@
 namespace haniya::script {
 namespace {
 constexpr const char* exports[] = {"Scalar", "Vec2", "Vec3", "Vec4", "Quat", "Mat4", "Ray", "Box3",
-                                   "SeededRng", "Curve", "DataTexture", "CanvasTexture", "geometry", "asset", "defineMaterial", "defineScene", "defineTest"};
+                                   "SeededRng", "Curve", "DataTexture", "CanvasTexture", "geometry", "asset", "defineMaterial", "defineScene", "defineTest", "defineTask", "transfer"};
+
+// native.context({ ... }): methods and objects of ctx.
+JSValue jsContext(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
+    JSPropertyEnum* props = nullptr;
+    std::uint32_t count = 0;
+    if (JS_GetOwnPropertyNames(ctx, &props, &count, argv[0], JS_GPN_STRING_MASK) != 0) return JS_EXCEPTION;
+    auto& methods = static_cast<Instance*>(JS_GetContextOpaque(ctx))->libraryMethods;
+    for (std::uint32_t i = 0; i < count; ++i) methods.emplace_back(JS_DupAtom(ctx, props[i].atom), JS_GetProperty(ctx, argv[0], props[i].atom));
+    JS_FreePropertyEnum(ctx, props, count);
+    return JS_UNDEFINED;
+}
 }
 
 void registerLibraryExports(JSContext* ctx, JSModuleDef* mod) {
@@ -22,6 +33,10 @@ int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
     attachTestNatives(ctx, args[0], inst);
     attachContentNatives(ctx, args[0]);
     attachSceneNatives(ctx, args[0]);
+    JS_SetPropertyStr(ctx, args[0], "context", JS_NewCFunction(ctx, jsContext, "context", 1));
+    attachOutsideNatives(ctx, args[0]);
+    attachTaskNatives(ctx, args[0]);
+    attachStateNatives(ctx, args[0]);
     for (const char* op : {"asset.texture", "asset.model", "asset.sound", "asset.font"})
         JS_SetPropertyStr(ctx, args[0], op, operatorFunction(ctx, op));
     bool ok = true;

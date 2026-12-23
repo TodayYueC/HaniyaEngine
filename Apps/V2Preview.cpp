@@ -201,6 +201,9 @@ private:
                 out["answer"] = editing_.state();
             } else if (op == "state") {
                 out["answer"] = editing_.state();
+                const auto s = std::exchange(asked_, {});
+                const double n = std::max(s.frames, 1u);
+                out["answer"]["frames"] = {{"count", s.frames}, {"ms", s.frame / n}, {"worstMs", s.worst}, {"stepsMs", s.steps / n}, {"drawMs", s.draw / n}, {"gpuMs", play_.gpuMs()}};
             } else if (op == "close") {
                 open = false;
             } else {
@@ -407,11 +410,13 @@ private:
 
     // Numbers that can be read: means over a quarter of a second, and the slowest frame of it.
     void measure(double frame, double steps, double draw, const std::optional<renderer::Stats>& stats) {
-        sum_.frames++;
-        sum_.frame += frame;
-        sum_.steps += steps;
-        sum_.draw += draw;
-        sum_.worst = std::max(sum_.worst, frame);
+        for (auto* s : {&sum_, &asked_}) {
+            s->frames++;
+            s->frame += frame;
+            s->steps += steps;
+            s->draw += draw;
+            s->worst = std::max(s->worst, frame);
+        }
         if (sum_.frame < 250) return;
         const auto s = std::exchange(sum_, {});
         const double n = s.frames;
@@ -452,7 +457,7 @@ private:
     std::map<std::string, std::string> problems_;
     std::vector<TextPanels::Line> numbers_;
     std::string note_, rest_;
-    struct { std::uint32_t frames = 0; double frame = 0, steps = 0, draw = 0, worst = 0; } sum_;
+    struct Sum { std::uint32_t frames = 0; double frame = 0, steps = 0, draw = 0, worst = 0; } sum_, asked_;  // Since the last numbers, and since the last "state".
     std::uint64_t count_ = 0;
     bool halted_ = false, paused_ = false, hidden_ = false, cut_ = false, pausedBefore_ = false, closing_ = false, broken_ = false;
 };

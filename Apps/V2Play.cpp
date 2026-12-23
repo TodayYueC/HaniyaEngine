@@ -94,6 +94,7 @@ world::Status V2Play::start() {
     if (auto* error = std::get_if<base::Error>(&folder)) return *error;
     const auto data = std::get<V2Data>(std::move(folder));
     callbacks.savedBindings = data.controls();
+    callbacks.userFolder = data.files();
     callbacks.saveBindings = [data](const std::string& json) { return data.saveControls(json); };
     callbacks.warn = [](const std::string& message) { std::fprintf(stderr, "%s\n", message.c_str()); };
     callbacks.interpolation = true;
