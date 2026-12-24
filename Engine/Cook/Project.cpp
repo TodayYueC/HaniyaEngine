@@ -87,7 +87,7 @@ Result<std::unique_ptr<Opened>> openProject(const fs::path& path, const Hosting&
     if (auto error = systems::installAudio(*out->simulation)) return *error;
     out->limit = {std::size_t(runtime::resourceLimits(out->manifest.limits, {}).bytes)};
     out->registry = content::Registry::standard();
-    auto table = importers::standard();
+    auto table = std::make_shared<assets::Importers>(importers::standard());
     for (const auto& extension : out->manifest.extensions)
         if (auto error = out->extensions.load(out->manifest.root, extension, *out->simulation, out->registry, table, out->services)) return *error;
     for (const auto& extension : out->extensions.loaded()) {
@@ -95,7 +95,7 @@ Result<std::unique_ptr<Opened>> openProject(const fs::path& path, const Hosting&
         if (auto* error = std::get_if<Error>(&bytes)) return *error;
         out->libraries.emplace_back("extension " + extension.name, base::sha256(std::span<const std::uint8_t>(std::get<0>(bytes))));
     }
-    out->importers = std::make_shared<const assets::Importers>(std::move(table));
+    out->importers = std::move(table);
     if (auto error = importers::addOperators(out->registry, out->importers)) return *error;
     if (auto error = runtime::addSceneOperators(out->registry)) return *error;
     if (auto error = content::addBakeContent(out->registry, hosting.painter ? hosting.painter(out->manifest) : content::Painter{})) return *error;

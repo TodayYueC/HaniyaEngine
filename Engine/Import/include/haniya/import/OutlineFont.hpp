@@ -1,9 +1,12 @@
 #pragma once
 // Writes TrueType fonts, so that every kind of font becomes one the text library reads.
-#include "Module.hpp"
+#include <array>
+#include <cstdint>
 #include <map>
+#include <string>
+#include <vector>
 
-namespace haniya::formats {
+namespace haniya::importers {
 struct Table {
     std::string tag;
     std::vector<std::uint8_t> bytes;
@@ -11,9 +14,14 @@ struct Table {
 // The file of a font with these tables. `flavour` is its first word: 0x00010000 for TrueType outlines.
 std::string fontFile(std::uint32_t flavour, std::vector<Table> tables);
 
+struct FontPoint {
+    int x = 0, y = 0;
+    bool control = false;  // Of a quadratic curve, which passes by it. Between two of them is a point of the curve.
+    bool operator==(const FontPoint&) const = default;
+};
 struct OutlineGlyph {
     int advance = 0;
-    std::vector<std::vector<std::array<int, 2>>> contours;  // Corners in font units, y up, with the inside on the right.
+    std::vector<std::vector<FontPoint>> contours;  // In font units, y up, with the inside on the right.
 };
 struct OutlineFont {
     std::string family;
@@ -22,7 +30,7 @@ struct OutlineFont {
     std::map<std::uint32_t, std::uint32_t> characters;   // To glyphs.
     std::map<std::pair<std::uint32_t, std::uint32_t>, int> kerning;  // Of glyphs.
 };
-std::string write(const OutlineFont&);
+std::string write(const OutlineFont&);  // Throws base::Error for what a font cannot hold.
 
 // Where a grid of values crosses one half, or the edges of its texels when they are all 0 or 1. Corners in texels from the top left, y down,
 // with the inside on the right.

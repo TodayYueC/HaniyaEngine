@@ -74,10 +74,10 @@ Result<Prepared> prepare(const Registry& registry, const Node& node, std::string
     const auto& op = found->second;
     if (!op.optionalContours && op.contours != !node.rings.empty())
         return Error{ErrorCode::InvalidValue, where, op.contours ? "expected rings" : "unexpected rings"};
-    const auto maxIn = op.maxInputs.value_or(op.inputs);
+    const auto maxIn = op.more ? SIZE_MAX : op.maxInputs.value_or(op.inputs);
     if (node.inputs.size() < op.inputs || node.inputs.size() > maxIn)
         return Error{ErrorCode::InvalidValue, where,
-                     node.op + " needs " + (op.inputs == maxIn ? std::to_string(op.inputs)
+                     node.op + " needs " + (op.inputs == maxIn ? std::to_string(op.inputs) : op.more ? std::to_string(op.inputs) + " or more"
                          : std::to_string(op.inputs) + ".." + std::to_string(maxIn)) + " inputs"};
     Prepared out{&node, &op, {}, op.defaults, op.stringDefaults, op.arrayDefaults};
     for (const auto& [name, value] : node.params) {
@@ -146,8 +146,8 @@ Result<Evaluated> evaluate(const Prepared& prepared, std::span<const Value* cons
     const auto& op = *prepared.op;
     const auto& node = *prepared.node;
     const auto& where = prepared.where;
-    for (std::size_t i = 0; i < inputs.size() && i < op.inputKinds.size(); ++i)
-        if (const auto& kind = op.inputKinds[i]; !kind.empty() && kind != "any" && valueKind(*inputs[i]) != kind)
+    for (std::size_t i = 0; i < inputs.size() && !op.inputKinds.empty() && (op.more || i < op.inputKinds.size()); ++i)
+        if (const auto& kind = op.inputKinds[std::min(i, op.inputKinds.size() - 1)]; !kind.empty() && kind != "any" && valueKind(*inputs[i]) != kind)
             return Error{ErrorCode::InvalidValue, where, "input " + std::to_string(i + 1) + " (" + node.inputs[i] + ") expected " + kind +
                                                              ", got " + std::string(valueKind(*inputs[i]))};
     const std::function<Result<std::string_view>(std::string_view)> view = [&](std::string_view path) -> Result<std::string_view> {

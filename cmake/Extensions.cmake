@@ -7,6 +7,8 @@ add_library(haniya_extensions STATIC
   Engine/Extensions/Loader.cpp
   Engine/Extensions/Bridge.cpp
   Engine/Extensions/ContentSink.cpp
+  Engine/Extensions/ContentKeep.cpp
+  Engine/Extensions/ContentView.cpp
   Engine/Extensions/Events.cpp
   Engine/Extensions/NativeParts.cpp
   Engine/Extensions/Contents.cpp)
@@ -22,6 +24,13 @@ if(BUILD_TESTING)
   add_library(SampleExtension MODULE Tests/Contracts/SampleExtension.cpp)
   target_link_libraries(SampleExtension PRIVATE haniya_ext_headers)
   set_target_properties(SampleExtension PROPERTIES PREFIX "")
+
+  add_library(ContentExtension MODULE Tests/Contracts/ContentExtension.cpp)
+  target_link_libraries(ContentExtension PRIVATE haniya_ext_headers)
+  set_target_properties(ContentExtension PROPERTIES PREFIX "")
+  add_executable(ExtensionContentTests Tests/Contracts/ExtensionContentTests.cpp)
+  target_link_libraries(ExtensionContentTests PRIVATE haniya_runtime)
+  add_test(NAME ExtensionContent COMMAND ExtensionContentTests $<TARGET_FILE:ContentExtension> "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Fixtures")
 
   foreach(bad_idx 1 2 3 4 5 6)
     add_library(BadExtension${bad_idx} MODULE Tests/Contracts/BadExtension.cpp)

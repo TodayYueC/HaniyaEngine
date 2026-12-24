@@ -24,23 +24,6 @@ std::uint8_t display(float linear) {  // sRGB, for programs that only take 8 bit
 }
 std::uint8_t byte(float v) { return std::uint8_t(std::lround(std::clamp(v, 0.f, 1.f) * 255)); }
 
-std::array<float, 4> valueOf(const render::MeshData& mesh, const render::VertexAttribute& a, std::uint32_t vertex) {
-    std::array<float, 4> out{0, 0, 0, 1};
-    const auto* from = mesh.vertexStreams[a.stream].data() + std::size_t(vertex) * mesh.layout.streams[a.stream].stride + a.offset;
-    const auto read = [&]<class T>(T value, std::size_t i) {
-        std::memcpy(&value, from + i * sizeof(T), sizeof(T));
-        return value;
-    };
-    for (std::size_t i = 0; i < a.components; ++i) switch (a.format) {
-        case render::AttributeFormat::F32: out[i] = read(0.f, i); break;
-        case render::AttributeFormat::F16: out[i] = render::fromHalf(read(std::uint16_t{}, i)); break;
-        case render::AttributeFormat::U8Norm: out[i] = float(read(std::uint8_t{}, i)) / 255; break;
-        case render::AttributeFormat::U16: out[i] = float(read(std::uint16_t{}, i)); break;
-        case render::AttributeFormat::U32: out[i] = float(read(std::uint32_t{}, i)); break;
-    }
-    return out;
-}
-
 class Writer {
 public:
     Writer(const ModelAsset& model, std::vector<Loss>& losses) : model_(model), losses_(losses) {}
@@ -270,7 +253,7 @@ private:
                 std::vector<float> values;
                 values.reserve(std::size_t(own.vertexCount) * width);
                 for (std::uint32_t i = 0; i < own.vertexCount; ++i) {
-                    const auto v = valueOf(mesh, a, i);
+                    const auto v = render::attributeValue(mesh, a, i);
                     values.insert(values.end(), v.begin(), v.begin() + width);
                 }
                 out[name] = push("accessors", {{"bufferView", view(values.data(), values.size() * 4, 0, true)}, {"componentType", 5126}, {"count", own.vertexCount}, {"type", types[width]}});

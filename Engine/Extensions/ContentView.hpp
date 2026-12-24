@@ -1,0 +1,38 @@
+#pragma once
+// Content as an operator of an extension sees it: descriptions like those it hands over, pointing into what the graph holds.
+#include "Internal.hpp"
+#include <haniya/content/Content.hpp>
+#include <deque>
+
+namespace haniya::extensions {
+class ContentView {
+public:
+    // Unpacks compressed images. Throws base::Error. The value must outlive this.
+    explicit ContentView(const content::Value&);
+    ContentView(const ContentView&) = delete;
+    ContentView& operator=(const ContentView&) = delete;
+    HaniyaContentView get();
+
+private:
+    void image(const content::ImageAsset&);
+    void material(const content::MaterialAsset&);
+    void mesh(const content::MeshAsset&);
+    void node(const content::NodeAsset&);
+    void sound(const content::SoundAsset&);
+    const float* values(const render::MeshData&, const render::VertexAttribute&, std::size_t width);
+
+    HaniyaContentKind kind_;
+    std::vector<HaniyaImageDesc> images_;
+    std::vector<HaniyaMaterialDesc> materials_;
+    std::vector<HaniyaMeshDesc> meshes_;
+    std::vector<HaniyaNodeDesc> nodes_;
+    HaniyaSoundDesc sound_{};
+    const content::FontAsset* font_ = nullptr;
+    std::vector<const render::TextureData*> textures_;
+    // What the descriptions point to and the content does not hold in that form.
+    std::deque<content::ImageAsset> unpacked_;
+    std::deque<std::vector<float>> floats_;
+    std::deque<std::vector<HaniyaSubmesh>> parts_;
+    std::deque<std::vector<HaniyaVertexValues>> named_;
+};
+}

@@ -1,3 +1,4 @@
+#include <haniya/render/Half.hpp>
 #include <haniya/render/Resources.hpp>
 #include <algorithm>
 #include <cctype>
@@ -63,6 +64,23 @@ Vec3 vertexPosition(const MeshData& m, std::uint32_t index) noexcept {
     Vec3 out{};
     if (byteOffset + sizeof(Vec3) <= m.vertexStreams[pos->stream].size())
         std::memcpy(&out, m.vertexStreams[pos->stream].data() + byteOffset, sizeof(Vec3));
+    return out;
+}
+
+std::array<float, 4> attributeValue(const MeshData& mesh, const VertexAttribute& a, std::uint32_t vertex) noexcept {
+    std::array<float, 4> out{0, 0, 0, 1};
+    const auto* from = mesh.vertexStreams[a.stream].data() + std::size_t(vertex) * mesh.layout.streams[a.stream].stride + a.offset;
+    const auto read = [&]<class T>(T value, std::size_t i) {
+        std::memcpy(&value, from + i * sizeof(T), sizeof(T));
+        return value;
+    };
+    for (std::size_t i = 0; i < a.components; ++i) switch (a.format) {
+        case AttributeFormat::F32: out[i] = read(0.f, i); break;
+        case AttributeFormat::F16: out[i] = fromHalf(read(std::uint16_t{}, i)); break;
+        case AttributeFormat::U8Norm: out[i] = float(read(std::uint8_t{}, i)) / 255; break;
+        case AttributeFormat::U16: out[i] = float(read(std::uint16_t{}, i)); break;
+        case AttributeFormat::U32: out[i] = float(read(std::uint32_t{}, i)); break;
+    }
     return out;
 }
 

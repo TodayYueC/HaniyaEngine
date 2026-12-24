@@ -1,9 +1,10 @@
-#include "OutlineFont.hpp"
+#include "Readers.hpp"
+#include <haniya/import/OutlineFont.hpp>
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
-namespace haniya::formats {
+namespace haniya::importers {
 namespace {
 struct Out {
     std::vector<std::uint8_t> bytes;
@@ -56,7 +57,7 @@ std::string write(const OutlineFont& font) {
         std::size_t points = 0;
         for (const auto& contour : glyph.contours) {
             points += contour.size();
-            for (const auto& [x, y] : contour) box = {std::min(box[0], fits(x, where)), std::min(box[1], fits(y, where)), std::max(box[2], x), std::max(box[3], y)};
+            for (const auto& p : contour) box = {std::min(box[0], fits(p.x, where)), std::min(box[1], fits(p.y, where)), std::max(box[2], p.x), std::max(box[3], p.y)};
         }
         const int advance = std::clamp<int>(glyph.advance, 0, UINT16_MAX);
         widest = std::max(widest, advance);
@@ -69,11 +70,12 @@ std::string write(const OutlineFont& font) {
         std::size_t end = 0;
         for (const auto& contour : glyph.contours) glyf.u16(std::int64_t(end += contour.size()) - 1);
         glyf.u16(0);  // No instructions.
-        glyf.bytes.insert(glyf.bytes.end(), points, 1);  // All are corners, each with 16 bits to go in x and y.
-        for (int axis = 0; axis < 2; ++axis) {
+        for (const auto& contour : glyph.contours)
+            for (const auto& p : contour) glyf.n(!p.control, 1);  // On the curve or not, each with 16 bits to go in x and y.
+        for (const auto axis : {&FontPoint::x, &FontPoint::y}) {
             int last = 0;
             for (const auto& contour : glyph.contours)
-                for (const auto& p : contour) glyf.u16(fits(p[std::size_t(axis)] - last, where)), last = p[std::size_t(axis)];
+                for (const auto& p : contour) glyf.u16(fits(p.*axis - last, where)), last = p.*axis;
         }
         padded(glyf.bytes);
     }

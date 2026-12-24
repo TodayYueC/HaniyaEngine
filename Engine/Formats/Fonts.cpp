@@ -1,7 +1,8 @@
 // WOFF and WOFF2: the tables of a TrueType or OpenType font, compressed. What comes out is that font.
-#include "OutlineFont.hpp"
+#include "Module.hpp"
 #include <algorithm>
 #include <cstring>
+#include <haniya/import/OutlineFont.hpp>
 #include <libdeflate.h>
 #include <memory>
 #include <woff2/decode.h>

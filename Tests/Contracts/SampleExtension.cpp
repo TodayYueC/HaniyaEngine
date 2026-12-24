@@ -99,7 +99,7 @@ int32_t triImport(void*, const HaniyaImportRequest* req, const HaniyaContentOutp
     mesh.name = "triangle";
     mesh.material = static_cast<int32_t>(paint);
     out->loss(out->ctx, "header", "the author's name is not kept");
-    return out->mesh(out->ctx, &mesh);
+    return out->mesh(out->ctx, &mesh, nullptr);
 }
 
 int32_t opExtQuad(void*, const HaniyaOpRequest* req, const HaniyaContentOutput* out, HaniyaExtError* err) {
@@ -114,7 +114,7 @@ int32_t opExtQuad(void*, const HaniyaOpRequest* req, const HaniyaContentOutput* 
     auto mesh = haniya::ext::mesh(pos, idx);
     mesh.normals = norm;
     mesh.uvs = uv;
-    return out->mesh(out->ctx, &mesh);
+    return out->mesh(out->ctx, &mesh, nullptr);
 }
 
 int32_t sysTick(void* user, const HaniyaSystemCtx* ctx, HaniyaExtError* err) {

@@ -1,4 +1,5 @@
 // Operators, importers and GPU programs that extensions register.
+#include "ContentView.hpp"
 #include "Staging.hpp"
 #include <haniya/render/Names.hpp>
 #include <algorithm>
@@ -12,17 +13,29 @@ std::vector<std::string> list(const char* const* names) {
     return out;
 }
 
-content::Operator operatorOf(const HaniyaOperatorDesc& d, const std::string& name) {
+const char* kindName(std::uint32_t kind) {
+    constexpr const char* names[] = {"model", "image", "sound", "font", "any"};
+    return names[kind];
+}
+
+content::Operator operatorOf(const HaniyaOperatorDesc& d, const std::string& name, std::shared_ptr<const assets::Importers> table) {
     content::Operator op;
     op.version = d.version ? d.version : 1u;
-    op.outputKind = d.output == HANIYA_CONTENT_IMAGE ? "image" : d.output == HANIYA_CONTENT_SOUND ? "sound" : "model";
+    op.outputKind = kindName(d.output);
     op.summary = d.summary ? d.summary : "";
     for (std::uint32_t i = 0; i < d.param_count; ++i) op.defaults[d.params[i].name] = d.params[i].default_value;
     for (std::uint32_t i = 0; i < d.option_count; ++i) {
         op.stringDefaults[d.options[i].name] = d.options[i].default_value ? d.options[i].default_value : "";
         if (d.options[i].choices) op.paramMeta[d.options[i].name].choices = list(d.options[i].choices);
     }
-    op.evaluate = [run = d.evaluate, user = d.user, name, kind = HaniyaContentKind(d.output)](const content::Request& r) -> Result<content::Value> {
+    for (std::uint32_t i = 0; i < d.input_count; ++i) {
+        op.inputKinds.emplace_back(kindName(d.inputs[i].kind));
+        op.inputNames.emplace_back(d.inputs[i].name);
+        if (!d.inputs[i].optional) op.inputs = i + 1;
+    }
+    if (d.input_count > op.inputs) op.maxInputs = d.input_count;
+    op.more = d.more_inputs != 0;
+    op.evaluate = [run = d.evaluate, user = d.user, name, kind = HaniyaContentKind(d.output), table = std::move(table)](const content::Request& r) -> Result<content::Value> {
         std::vector<HaniyaOpParamDesc> params;
         for (const auto& [key, value] : r.params) params.push_back({key.c_str(), value});
         std::vector<const char*> names, values;
@@ -31,9 +44,19 @@ content::Operator operatorOf(const HaniyaOperatorDesc& d, const std::string& nam
                 names.push_back(key.c_str());
                 values.push_back(value.c_str());
             }
+        std::deque<ContentView> contents;
+        std::vector<HaniyaContentView> inputs;
+        try {
+            for (const auto* input : r.inputs) inputs.push_back(contents.emplace_back(*input).get());
+        } catch (const Error& error) {
+            return Error{error.code, "input " + std::to_string(inputs.size() + 1), error.message};
+        }
         const HaniyaOpRequest request{sizeof(HaniyaOpRequest), params.data(), std::uint32_t(params.size()), names.data(), values.data(),
-                                      std::uint32_t(names.size()), r.seed, r.tick ? r.tick->value : 0, r.tick ? 1u : 0u, 0u};
-        ContentSink sink("gen." + name, r.limit, nullptr, r.losses);
+                                      std::uint32_t(names.size()), r.seed, r.tick ? r.tick->value : 0, r.tick ? 1u : 0u, std::uint32_t(inputs.size()), inputs.data()};
+        const importers::Source nothing{name, {}, [](std::string_view path) -> Result<std::string_view> {
+            return Error{ErrorCode::Undeclared, std::string(path), "an operator reads no files; give it an asset as an input"};
+        }, table.get()};
+        ContentSink sink("gen." + name, r.limit, nothing, r.losses, r.inputs);
         const auto output = sink.output();
         ErrorText text;
         const auto code = run(user, &request, &output, &text.raw);
@@ -53,7 +76,8 @@ public:
     std::string_view name() const noexcept override { return name_; }
     std::uint32_t version() const noexcept override { return version_; }
     assets::Kind kind() const noexcept override {
-        return kind_ == HANIYA_CONTENT_IMAGE ? assets::Kind::Image : kind_ == HANIYA_CONTENT_SOUND ? assets::Kind::Sound : assets::Kind::Model;
+        return kind_ == HANIYA_CONTENT_IMAGE ? assets::Kind::Image : kind_ == HANIYA_CONTENT_SOUND ? assets::Kind::Sound
+             : kind_ == HANIYA_CONTENT_FONT ? assets::Kind::Font : assets::Kind::Model;
     }
     std::vector<std::string_view> extensions() const override { return {extensions_.begin(), extensions_.end()}; }
     bool matches(std::string_view bytes) const override { return matches_ && matches_(user_, bytes.data(), bytes.size()) != 0; }
@@ -82,6 +106,11 @@ public:
         request.size = source.bytes.size();
         request.usage = settings.usage == content::Usage::Color ? HANIYA_IMAGE_COLOR
                       : settings.usage == content::Usage::Data ? HANIYA_IMAGE_DATA : HANIYA_IMAGE_NORMAL;
+        request.image_size = settings.size;
+        request.layer = settings.layer.c_str();
+        request.frames = settings.frames == importers::Frames::Sheet ? 1 : settings.frames == importers::Frames::Array ? 2 : 0;
+        request.face = settings.face;
+        request.track = settings.track ? std::int32_t(*settings.track) : -1;
         request.ctx = &files;
         request.read_file = [](void* ctx, const char* name, HaniyaBufferView* out, HaniyaExtError* err) -> int32_t {
             auto& self = *static_cast<Files*>(ctx);
@@ -98,7 +127,7 @@ public:
             *out = {view.data(), view.size(), HANIYA_DTYPE_U8, 0};
             return HANIYA_EXT_OK;
         };
-        ContentSink sink(name_, settings.limit, &source, &losses);
+        ContentSink sink(name_, settings.limit, source, &losses);
         const auto output = sink.output();
         ErrorText text;
         const auto code = import_(user_, &request, &output, &text.raw);
@@ -127,7 +156,7 @@ private:
 
 int32_t registerOperator(void* host, const HaniyaOperatorDesc* d, HaniyaExtError* err) {
     auto& self = *static_cast<Staging*>(host);
-    if (!d || d->struct_size < sizeof(*d) || !plainName(d->name) || !d->evaluate || d->output > HANIYA_CONTENT_SOUND)
+    if (!d || d->struct_size < sizeof(*d) || !plainName(d->name) || !d->evaluate || d->output > HANIYA_CONTENT_FONT)
         return refuse(err, HANIYA_EXT_INVALID_VALUE, "invalid HaniyaOperatorDesc");
     const std::string name = d->name;
     if (self.registry->operators().contains(name) ||
@@ -137,7 +166,14 @@ int32_t registerOperator(void* host, const HaniyaOperatorDesc* d, HaniyaExtError
         if (!plainName(d->params[i].name)) return refuse(err, HANIYA_EXT_INVALID_VALUE, name + ": invalid parameter name");
     for (std::uint32_t i = 0; i < d->option_count; ++i)
         if (!plainName(d->options[i].name)) return refuse(err, HANIYA_EXT_INVALID_VALUE, name + ": invalid option name");
-    auto op = operatorOf(*d, name);
+    for (std::uint32_t i = 0; i < d->input_count; ++i) {
+        const auto& input = d->inputs[i];
+        if (!plainName(input.name) || input.kind > HANIYA_CONTENT_ANY) return refuse(err, HANIYA_EXT_INVALID_VALUE, name + ": invalid input");
+        if (i && !input.optional && d->inputs[i - 1].optional)
+            return refuse(err, HANIYA_EXT_INVALID_VALUE, name + ": the input " + input.name + " cannot follow one that may be left out");
+    }
+    if (d->more_inputs && !d->input_count) return refuse(err, HANIYA_EXT_INVALID_VALUE, name + ": more_inputs needs an input that they are like");
+    auto op = operatorOf(*d, name, self.importers);
     op.owner = self.path;
     self.operators.emplace_back(name, std::move(op));
     return HANIYA_EXT_OK;
@@ -145,7 +181,7 @@ int32_t registerOperator(void* host, const HaniyaOperatorDesc* d, HaniyaExtError
 
 int32_t registerImporter(void* host, const HaniyaImporterDesc* d, HaniyaExtError* err) {
     auto& self = *static_cast<Staging*>(host);
-    if (!d || d->struct_size < sizeof(*d) || !plainName(d->name) || !d->import || d->kind > HANIYA_CONTENT_SOUND || !d->extensions || !*d->extensions)
+    if (!d || d->struct_size < sizeof(*d) || !plainName(d->name) || !d->import || d->kind > HANIYA_CONTENT_FONT || !d->extensions || !*d->extensions)
         return refuse(err, HANIYA_EXT_INVALID_VALUE, "invalid HaniyaImporterDesc");
     const std::string name = d->name;
     for (const auto& ext : list(d->extensions)) {

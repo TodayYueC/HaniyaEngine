@@ -56,7 +56,7 @@ public:
     // Loads and validates one extension relative to projectRoot. Any error leaves manager & targets untouched.
     [[nodiscard]] Status load(const std::filesystem::path& projectRoot, std::string_view relPath,
                               world::Simulation& simulation, content::Registry& registry,
-                              assets::Importers& importers, script::Services& services);
+                              const std::shared_ptr<assets::Importers>& importers, script::Services& services);
     // The host whose components native systems query. Call it before the first step.
     void attach(script::Host& host);
 

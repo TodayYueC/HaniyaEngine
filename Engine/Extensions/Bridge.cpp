@@ -47,6 +47,7 @@ int32_t codeOf(ErrorCode code) {
     case ErrorCode::Unsupported: return HANIYA_EXT_UNSUPPORTED;
     case ErrorCode::Conflict: return HANIYA_EXT_CONFLICT;
     case ErrorCode::Undeclared: return HANIYA_EXT_UNDECLARED;
+    case ErrorCode::Corrupt: return HANIYA_EXT_CORRUPT;
     default: return HANIYA_EXT_ERROR;
     }
 }
@@ -237,7 +238,7 @@ std::map<std::string, double> ExtensionManager::metrics() const { return impl_->
 
 Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::string_view relPath,
                               world::Simulation& simulation, content::Registry& registry,
-                              assets::Importers& importers, script::Services& services) {
+                              const std::shared_ptr<assets::Importers>& importers, script::Services& services) {
     if (simulation.started())
         return Error{ErrorCode::Locked, std::string(relPath), "cannot load extensions after simulation has started"};
     auto libRes = DynamicLib::open(projectRoot, relPath);
@@ -255,7 +256,7 @@ Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::str
     staging.path = std::string(relPath);
     staging.registry = &registry;
     staging.services = &services;
-    staging.importers = &importers;
+    staging.importers = importers;
     const auto hostApi = staging.api();
     HaniyaExtensionDesc desc{};
     ErrorText text;
@@ -303,7 +304,7 @@ Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::str
     }
     for (auto& format : staging.formats) {
         info.importers.emplace_back(format->name());
-        (void)importers.add(std::move(format));
+        (void)importers->add(std::move(format));
     }
     for (auto& fn : staging.functions) {
         info.functions.push_back(fn.name);

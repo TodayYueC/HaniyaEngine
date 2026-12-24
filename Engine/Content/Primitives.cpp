@@ -298,6 +298,6 @@ Registry Registry::standard() {
 }
 
 bool Registry::immediate(const Operator& op) {
-    return op.file.empty() && !op.inputs && !op.maxInputs && op.outputKind == "model" && op.category != "raw";
+    return op.file.empty() && !op.inputs && !op.maxInputs && !op.more && op.outputKind == "model" && op.category != "raw";
 }
 }

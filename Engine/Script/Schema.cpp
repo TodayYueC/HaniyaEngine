@@ -48,12 +48,25 @@ bool isJsIdent(std::string_view s) {
     return true;
 }
 
+bool isParameter(std::string_view s) {
+    static const std::set<std::string_view> reserved{"arguments", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do",
+        "else", "enum", "eval", "export", "extends", "false", "finally", "for", "function", "if", "implements", "import", "in", "instanceof", "interface", "let", "new",
+        "null", "opts", "package", "params", "private", "protected", "public", "return", "static", "super", "switch", "this", "throw", "true", "try", "typeof", "var",
+        "void", "while", "with", "yield"};
+    return isJsIdent(s) && !reserved.contains(s);
+}
+
 void emitOperatorsDts(std::ostringstream& out, const content::Registry& registry) {
     out << "  export interface NodeOptions extends AssetOptions { key?: string; }\n";
     out << "  export const gen: {\n";
     for (const auto& [name, op] : registry.operators()) {
         if (op.category == "asset" || op.category == "scene") continue;  // asset.* has its own declarations; scenes and materials are functions.
-        if (!op.summary.empty()) out << "    /** " << op.summary << " */\n";
+        // What it takes, where the parameters of the function cannot say it.
+        std::string takes;
+        for (std::size_t i = 0; i < op.inputNames.size(); ++i)
+            takes += (i ? ", " : "Takes ") + op.inputNames[i] + " (" + (op.inputKinds[i] == "any" ? "all kinds" : op.inputKinds[i]) + (i >= op.inputs ? ", optional)" : ")");
+        if (!takes.empty()) takes += op.more ? " and more of the last." : ".";
+        if (!op.summary.empty() || !takes.empty()) out << "    /** " << op.summary << (op.summary.empty() || takes.empty() ? "" : " ") << takes << " */\n";
         std::ostringstream params;
         params << "NodeOptions";
         const bool hasFields = !op.defaults.empty() || !op.stringDefaults.empty() ||
@@ -64,12 +77,12 @@ void emitOperatorsDts(std::ostringstream& out, const content::Registry& registry
             params << "}";
         }
         out << "    " << tsPropName(name) << "(";
-        if (op.maxInputs && *op.maxInputs > op.inputs) {
+        if (op.more || (op.maxInputs && *op.maxInputs > op.inputs)) {
             out << "...args: (ContentNode | (" << params.str() << "))[]";
         } else {
             for (std::size_t i = 0; i < op.inputs; ++i) {
                 if (i) out << ", ";
-                out << "in" << i << ": ContentNode";
+                out << (i < op.inputNames.size() && isParameter(op.inputNames[i]) ? op.inputNames[i] : "in" + std::to_string(i)) << ": ContentNode";
             }
             if (op.inputs) out << ", ";
             out << "params?: " << params.str() << ", opts?: NodeOptions";
@@ -406,7 +419,8 @@ std::string buildDescribeJson(const Host::Impl& impl, const Host::Compiled& comp
     Json ops = Json::object();
     for (const auto& [name, op] : impl.registry.operators()) {
         if (op.category == "scene") continue;
-        ops[name] = {{"version", op.version}, {"inputs", op.inputs}, {"output", op.outputKind}, {"owner", op.owner},
+        ops[name] = {{"version", op.version}, {"inputs", op.inputs}, {"maxInputs", op.more ? Json(nullptr) : Json(op.maxInputs.value_or(op.inputs))},
+                     {"inputKinds", op.inputKinds}, {"inputNames", op.inputNames}, {"output", op.outputKind}, {"owner", op.owner},
                      {"category", op.category}, {"summary", op.summary}, {"geometry", content::Registry::immediate(op)}};
     }
     doc["operators"] = std::move(ops);

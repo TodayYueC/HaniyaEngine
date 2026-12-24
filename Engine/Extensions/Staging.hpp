@@ -24,7 +24,7 @@ struct Staging {
     std::string path;
     const content::Registry* registry{};
     const script::Services* services{};
-    const assets::Importers* importers{};
+    std::shared_ptr<const assets::Importers> importers;  // Of the project, for operators that hand over files in memory.
 
     std::vector<script::NativeFunction> functions;
     std::vector<std::pair<std::string, content::Operator>> operators;
@@ -51,9 +51,10 @@ int32_t registerGpuOperator(void* host, const HaniyaGpuOperatorDesc*, HaniyaExtE
 // Collects what an operator or importer hands over, copying it into normalized content.
 class ContentSink {
 public:
-    // `source` gives access to the importers that read encoded images.
-    ContentSink(std::string name, content::ByteLimit limit, const importers::Source* source, std::vector<content::Loss>* losses)
-        : name_(std::move(name)), limit_(limit), source_(source), losses_(losses) {}
+    // `source` gives access to the importers that read encoded images and fonts, `inputs` is what an operator takes.
+    ContentSink(std::string name, content::ByteLimit limit, const importers::Source& source, std::vector<content::Loss>* losses,
+                std::span<const content::Value* const> inputs = {})
+        : name_(std::move(name)), limit_(limit), source_(source), losses_(losses), inputs_(inputs), kept_(inputs.size()) {}
     HaniyaContentOutput output();
     Result<content::Value> take(HaniyaContentKind kind);
 
@@ -63,20 +64,34 @@ private:
     std::uint32_t encoded(const char* name, const void* bytes, std::size_t size, std::uint32_t usage);
     std::uint32_t material(const HaniyaMaterialDesc&);
     std::uint32_t node(const HaniyaNodeDesc&);
-    void mesh(const HaniyaMeshDesc&);
+    std::uint32_t mesh(const HaniyaMeshDesc&);
     void sound(const HaniyaSoundDesc&);
+    void font(const HaniyaFontDesc&);
+    // What is kept of an input; index -> index here. ContentKeep.cpp
+    struct Kept {
+        std::map<std::uint32_t, std::uint32_t> images, materials, meshes;
+    };
+    const content::ModelAsset& model(std::uint32_t input) const;
+    std::uint32_t keepImage(std::uint32_t input, std::uint32_t index);
+    std::uint32_t keepMaterial(std::uint32_t input, std::uint32_t index);
+    std::uint32_t keepMesh(std::uint32_t input, std::uint32_t index);
+    std::uint32_t keepModel(std::uint32_t input, const HaniyaNodeDesc& place);
+    content::Value decoded(assets::Kind, const std::string& where, const void* bytes, std::size_t size, importers::Settings);
     std::string key(std::string_view kind, const char* name, std::size_t index);
     std::uint32_t keep(content::ImageAsset);
     template<class Fn> static int32_t guard(void* ctx, std::uint32_t* index, Fn&&);
 
     std::string name_;
     content::ByteLimit limit_;
-    const importers::Source* source_;
+    const importers::Source& source_;
     std::vector<content::Loss>* losses_;
     double used_ = 0;
     std::set<std::string> keys_;
     content::ModelAsset model_;
     std::optional<content::SoundAsset> sound_;
+    std::optional<content::FontAsset> font_;
+    std::span<const content::Value* const> inputs_;
+    std::vector<Kept> kept_;
     Status failed_;
 };
 }

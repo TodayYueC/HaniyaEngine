@@ -165,7 +165,7 @@ void testAtomicLoadRollback(const fs::path& tmp, const fs::path& sampleLib) {
         check(!sim.addSystem(std::move(existing)), "add colliding dummy system");
         auto reg = content::Registry::standard();
         script::Services svc;
-        auto table = importers::standard();
+        const auto table = std::make_shared<assets::Importers>(importers::standard());
         extensions::ExtensionManager mgr;
         auto err = mgr.load(dir, extRel, sim, reg, table, svc);
         check(err.has_value() && err->code == base::ErrorCode::Conflict, "colliding system returns Conflict");
@@ -183,7 +183,7 @@ void testAtomicLoadRollback(const fs::path& tmp, const fs::path& sampleLib) {
         check(!sim.start(), "start empty simulation");
         auto reg = content::Registry::standard();
         script::Services svc;
-        auto table = importers::standard();
+        const auto table = std::make_shared<assets::Importers>(importers::standard());
         extensions::ExtensionManager mgr;
         auto err = mgr.load(dir, extRel, sim, reg, table, svc);
         check(err.has_value() && err->code == base::ErrorCode::Locked, "started simulation rejects load with Locked");
@@ -212,11 +212,11 @@ void testNegativeExtensionCases(const fs::path& tmp, const fs::path& badAbi, con
     world::Simulation sim(w);
     auto reg = content::Registry::standard();
     script::Services svc;
-    auto table = importers::standard();
+    const auto table = std::make_shared<assets::Importers>(importers::standard());
     extensions::ExtensionManager mgr;
 
     auto e1 = mgr.load(dir, pAbi, sim, reg, table, svc);
-    check(e1.has_value() && e1->code == base::ErrorCode::Unsupported && e1->message.find("ABI 102") != std::string::npos &&
+    check(e1.has_value() && e1->code == base::ErrorCode::Unsupported && e1->message.find("ABI 103") != std::string::npos &&
           e1->message.find("rebuild") != std::string::npos, "a newer ABI is refused by number before anything is called");
     auto old = mgr.load(dir, copyExt(oldAbi, "old_abi"), sim, reg, table, svc);
     check(old.has_value() && old->code == base::ErrorCode::Unsupported && old->message.find("rebuild") != std::string::npos,

@@ -87,6 +87,8 @@ struct Operator {
     bool contours = false;
     std::optional<std::size_t> maxInputs{};
     std::vector<std::string> inputKinds{};
+    std::vector<std::string> inputNames{};  // For the declarations, where they are known.
+    bool more = false;                      // Any number of inputs may follow, of the last kind.
     std::string outputKind{};
     Options stringDefaults{};
     Arrays arrayDefaults{};

@@ -69,7 +69,7 @@ int32_t evalPrismOp(void*, const HaniyaOpRequest* req, const HaniyaContentOutput
     };
     auto mesh = haniya::ext::mesh(pos, idx);
     mesh.uvs = uvs;
-    return out->mesh(out->ctx, &mesh);
+    return out->mesh(out->ctx, &mesh, nullptr);
 }
 
 // Native ECS system that records a lightweight deterministic pulse metric each tick.

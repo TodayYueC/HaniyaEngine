@@ -285,7 +285,7 @@ haniya_format_module(fbx SOURCES Engine/Formats/Fbx.cpp Engine/Formats/FbxMesh.c
 haniya_format_module(dae SOURCES Engine/Formats/Dae.cpp Engine/Formats/DaeFile.cpp Engine/Formats/DaeMesh.cpp Engine/Formats/DaeMaterial.cpp Engine/Formats/ModelParts.cpp
   LIBRARIES haniya_pugixml NOTICES "${pugixml_SOURCE_DIR}/LICENSE.md")
 haniya_format_module(draco SOURCES Engine/Formats/Draco.cpp LIBRARIES haniya_draco NOTICES "${draco_SOURCE_DIR}/LICENSE")
-haniya_format_module(fonts SOURCES Engine/Formats/Fonts.cpp Engine/Formats/BitmapFont.cpp Engine/Formats/OutlineFont.cpp LIBRARIES haniya_woff2 haniya_deflate
+haniya_format_module(fonts SOURCES Engine/Formats/Fonts.cpp Engine/Formats/BitmapFont.cpp Engine/Import/OutlineFont.cpp LIBRARIES haniya_woff2 haniya_deflate
   NOTICES "${woff2_SOURCE_DIR}/LICENSE" "${brotli_SOURCE_DIR}/LICENSE" "${openexr_SOURCE_DIR}/external/deflate/COPYING")
 haniya_format_module(textures SOURCES Engine/Formats/Dds.cpp Engine/Formats/Ktx.cpp Engine/Formats/Blocks.cpp Engine/Formats/Container.cpp
   LIBRARIES haniya_blocks haniya_basisu haniya_zstd

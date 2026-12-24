@@ -3,9 +3,9 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A`–`M3-D`、`M3-H`、`M3-K`–`M3-O` 完成，`M3-G` 进行中
+## 当前状态：`M3-E` 与 `M3-F` 之外的 `M3` 任务全部完成
 
-- **`M3-G`**：图片、字体、块压缩、FBX、DAE 与 glTF 的压缩、灯光、相机扩展已完成，契约见 [Import.md](Contracts/Import.md)；格式库在 `Engine/Formats`，与主程序的接口是 `Engine/Import/FormatModule.hpp`。剩余见文末。
+- **`M3-G`**：主流格式的图片、字体、模型与声音，块压缩，C++ 扩展的内容输入与字体，契约见 [Import.md](Contracts/Import.md) 与 [Extensions.md](Contracts/Extensions.md)；格式库在 `Engine/Formats`，与主程序的接口是 `Engine/Import/FormatModule.hpp`。
 - **`M3-D`**：发行版不编译着色器；贴图、材质、天空与调色可以烘焙，契约见 [Cook.md](Contracts/Cook.md)，样例 `Samples/Basics/BakedLook`。
 - **`M3-C`**：几何与批次优化，契约见 [Renderer.md](Contracts/Renderer.md) 的“几何优化”。
 - **`M3-H`**：开放渲染能力，契约见 [Renderer.md](Contracts/Renderer.md)、[Extensions.md](Contracts/Extensions.md) 第 3a 节；`haniya describe shaders` 列出全部着色器接口。
@@ -78,4 +78,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-G`（[ImplementationPlan.md](ImplementationPlan.md) 该行）：C++ 内容算子的输入与扩展字体导入器。缺口清单见 [D-009](Decisions/D-009-CapabilityFirst.md) 第 3 节。
+开始 `M3-E`（[ImplementationPlan.md](ImplementationPlan.md) 该行）：资源分块、后台加载、开发包与发行包。

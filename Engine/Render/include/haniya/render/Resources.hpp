@@ -502,6 +502,8 @@ std::uint32_t vertexCount(const MeshData& mesh) noexcept;
 const VertexAttribute* findAttribute(const VertexLayout& layout, std::string_view name) noexcept;
 const VertexAttribute* positionAttribute(const VertexLayout& layout) noexcept;
 Vec3 vertexPosition(const MeshData& mesh, std::uint32_t index) noexcept;
+// What a shader reads of a custom layout: missing components are 0, 0, 0 and 1.
+std::array<float, 4> attributeValue(const MeshData& mesh, const VertexAttribute& attribute, std::uint32_t vertex) noexcept;
 
 std::size_t channels(PixelFormat format) noexcept;
 bool isFloatOrDepth(PixelFormat format) noexcept;

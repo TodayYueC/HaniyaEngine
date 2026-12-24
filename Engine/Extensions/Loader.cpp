@@ -173,6 +173,7 @@ Error mapExtError(int32_t code, std::string_view path, std::string_view msg) {
     case HANIYA_EXT_UNSUPPORTED: ec = ErrorCode::Unsupported; break;
     case HANIYA_EXT_CONFLICT: ec = ErrorCode::Conflict; break;
     case HANIYA_EXT_UNDECLARED: ec = ErrorCode::Undeclared; break;
+    case HANIYA_EXT_CORRUPT: ec = ErrorCode::Corrupt; break;
     default: ec = ErrorCode::Script; break;
     }
     return Error{ec, std::string(path), msg.empty() ? "extension error" : std::string(msg)};

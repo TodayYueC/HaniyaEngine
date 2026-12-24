@@ -8,6 +8,7 @@
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 // Emitted even though nothing here calls it: the engine looks it up by name.
 #if defined(__GNUC__) || defined(__clang__)
@@ -67,7 +68,36 @@ inline HaniyaMeshDesc mesh(std::span<const float> positions, std::span<const uin
 }
 inline HaniyaImageDesc image(uint32_t width, uint32_t height, const void* pixels,
                              HaniyaPixelFormat format = HANIYA_PIXEL_RGBA8, HaniyaImageUsage usage = HANIYA_IMAGE_COLOR) noexcept {
-    return {sizeof(HaniyaImageDesc), nullptr, width, height, static_cast<uint32_t>(format), static_cast<uint32_t>(usage), pixels};
+    HaniyaImageDesc d{};
+    d.struct_size = sizeof(d);
+    d.width = width, d.height = height;
+    d.format = static_cast<uint32_t>(format), d.usage = static_cast<uint32_t>(usage);
+    d.pixels = pixels;
+    return d;
+}
+// At the origin of its parent.
+inline HaniyaNodeDesc node(const char* name = nullptr, int32_t parent = -1) noexcept {
+    HaniyaNodeDesc d{};
+    d.struct_size = sizeof(d);
+    d.name = name;
+    d.parent = parent;
+    d.matrix[0] = d.matrix[5] = d.matrix[10] = d.matrix[15] = 1;
+    return d;
+}
+
+// What an operator was given.
+inline std::span<const HaniyaContentView> inputsOf(const HaniyaOpRequest* req) noexcept { return {req->inputs, req->input_count}; }
+inline std::span<const HaniyaMeshDesc> meshesOf(const HaniyaContentView& v) noexcept { return {v.meshes, v.mesh_count}; }
+inline std::span<const HaniyaMaterialDesc> materialsOf(const HaniyaContentView& v) noexcept { return {v.materials, v.material_count}; }
+inline std::span<const HaniyaNodeDesc> nodesOf(const HaniyaContentView& v) noexcept { return {v.nodes, v.node_count}; }
+inline std::span<const HaniyaImageDesc> imagesOf(const HaniyaContentView& v) noexcept { return {v.images, v.image_count}; }
+// Red, green, blue and alpha of every texel, whatever the format; colours as they are stored.
+inline std::vector<float> texelsOf(const HaniyaContentView& v, uint32_t index = 0) {
+    if (index >= v.image_count) return {};
+    const auto& image = v.images[index];
+    std::vector<float> out(std::size_t(image.width) * image.height * image.layers * 4);
+    v.texels(v.ctx, index, out.data());
+    return out;
 }
 
 template<class T>
@@ -196,10 +226,17 @@ public:
                              HaniyaOperatorFn fn, void* user = nullptr, HaniyaExtError* err = nullptr,
                              std::span<const HaniyaOpOptionDesc> options = {}, HaniyaContentKind output = HANIYA_CONTENT_MODEL,
                              const char* summary = nullptr) const noexcept {
-        HaniyaOperatorDesc d{sizeof(HaniyaOperatorDesc), name, summary, version, static_cast<uint32_t>(output),
-                             params.data(), static_cast<uint32_t>(params.size()),
-                             options.data(), static_cast<uint32_t>(options.size()), fn, user};
-        return api_->register_operator(api_->host_ctx, &d, err);
+        HaniyaOperatorDesc d{};
+        d.name = name, d.summary = summary, d.version = version, d.output = static_cast<uint32_t>(output);
+        d.params = params.data(), d.param_count = static_cast<uint32_t>(params.size());
+        d.options = options.data(), d.option_count = static_cast<uint32_t>(options.size());
+        d.evaluate = fn, d.user = user;
+        return registerOperator(d, err);
+    }
+    // Fills in struct_size. For operators that take other content.
+    int32_t registerOperator(HaniyaOperatorDesc desc, HaniyaExtError* err = nullptr) const noexcept {
+        desc.struct_size = sizeof(desc);
+        return api_->register_operator(api_->host_ctx, &desc, err);
     }
 
     int32_t registerEvent(const char* name, std::span<const HaniyaEventField> fields, HaniyaExtError* err = nullptr) const noexcept {

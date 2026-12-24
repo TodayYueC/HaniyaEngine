@@ -4,7 +4,7 @@
 
 ## 重构起点与本地验证
 
-- **`M3-G` 第二批素材格式（进行中，2026-12-24，[Import.md](Contracts/Import.md)）**。
+- **`M3-G` 第二批素材格式（2026-12-24，[Import.md](Contracts/Import.md)）**。
   - **图片**：WebP、OpenEXR、SVG、PSD、DDS、KTX、KTX2 与 GIF、WebP 动画；JPEG 按 EXIF 方向转正。用 Blender、Photoshop、GIMP、Pillow 与 Khronos 工具导出的真实文件核对。
   - **字体**：WOFF、WOFF2 与 BMFont；位图字体描成轮廓，标签与画布都能用。
   - **块压缩**：BC1 到 BC7，用于图片文件、模型贴图、生成与烘焙的图片；`bc7` 约 49 dB，4096² 约 1.1 秒。
@@ -17,7 +17,8 @@
   - **织物光泽、拉丝与薄膜**：渲染、三种模型格式、烘焙与代码接口一并支持，用 Khronos 官方样例看过画面；普通材质的着色器裁掉这些代码，在 UHD 770 上比改动前略快。网格的切线进入着色器。
   - **Ogg**：改用 `libvorbis`，支持超过 2 GiB 的文件、64 与 128 样本的块、多条音轨、格式不同的拼接。
   - **图片**：PNG、BMP、TGA、GIF 换成 Wuffs（4096² 的 PNG 由 415 降到 323 毫秒），文件与解码结果都可以超过 2 GiB；PNG 的校验和不符时报错；HDR 支持全部八种存储方向与旧式重复编码。
-  - **尚未完成**：C++ 内容算子的输入与扩展字体导入器。
+  - **C++ 扩展**：内容算子可以接收其他模型、图片、声音与字体，扩展可以生成与导入字体（ABI 4，[Extensions.md](Contracts/Extensions.md) 第 3 节）。
+  - **纠正**：上一次提交的薄膜测试没有重跑就推送，在 CI 上失败；着色器正确，测试对 400 纳米薄膜的颜色判断错误，已按干涉公式重写。
 - **`M3-D` 程序化渲染固化（2026-12-24，[Cook.md](Contracts/Cook.md)）**。
   - **着色器**：发行版带上编译好的全部组合，不含编译器与源码，运行时编译 0 次；确实要在游戏中写着色器的工程可以自带编译器。
   - **烘焙**：贴图、材质、天空与环境光、调色表。1080p 下场景 Pass 在 RTX 4070 SUPER 上 3.42 → 0.54 ms，在 UHD 770 上 114.5 → 14.0 ms；与实时计算的平均误差不到 0.3 级。
@@ -243,7 +244,7 @@
 | `Engine/{Base,Schema,World,Platform,Gpu,Text,Assets,Import,Content}` | **可用实现** | 零 Lua 依赖底座（含 `binding 3` 存储图像与 `useStorage`），已端到端接进 v2 独立迷你游戏 `Starter` 并通过 `build-c4` 与 `build-vk` 全部测试（数量见本页第一条） |
 | `Engine/{Render,Renderer}` | **可用实现（`M2` 收盘）** | 开放 `VertexLayout` + 局部更新、8 种像素格式/`Cube`/`2DArray`/RT/Storage、通用 `GpuBuffer`、完整 PBR 槽、管线状态、`displacementBounds`、双层 Slang、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/离屏命名 RT 与默认 HDR/AgX/Bloom/IBL/雾/LUT 氛围底座，双 GPU VVL + 同步校验零错误；程序纹理、点线图元、镜像环绕、第二套 UV 与常用 glTF 材质扩展已接入；抗锯齿、阴影设置与渲染缩放，并在 `StylizedBay` 中端到端使用。点光与聚光阴影、环境光遮蔽、多渲染目标与遮挡剔除待 `M3-H` |
 | v2 TypeScript 运行时与 `.d.ts` | **可用实现** | `Engine/Script/` + QuickJS-ng v0.18.0 + 单一来源严格 `.d.ts` + `Tools/BuildTs.py`（`tsc --noEmit` + `esbuild`）+ 热重载零泄漏/回滚；数学与几何库、`CanvasTexture`、素材加载、资源释放、手柄/触摸/窗口/声音控制与可调预算；事件、改键、文字输入、`haniya profile`、`haniya test` 与 `haniya preview` |
-| 项目级 C++ 原生扩展与 `Packages/` | **基础实现** | `M1-D` 纯 C11 ABI + C++20 薄包装 + 动态库加载/卸载已在 `ExtensionTests` 与 `Starter/Extensions/starter_ext` 落地；ABI 2 可返回缓冲区并注册 GPU 算子与导入器，ABI 3 可收发事件；可选 `Packages/` 生态待 `M4` |
+| 项目级 C++ 原生扩展与 `Packages/` | **基础实现** | `M1-D` 纯 C11 ABI + C++20 薄包装 + 动态库加载/卸载已在 `ExtensionTests` 与 `Starter/Extensions/starter_ext` 落地；ABI 2 可返回缓冲区并注册 GPU 算子与导入器，ABI 3 可收发事件，ABI 4 的内容算子可以接收其他内容；可选 `Packages/` 生态待 `M4` |
 | v2 `player` 运行、键鼠/音频/2D 原语与独立打包 | **可用实现** | Vulkan `player`、`haniya v2` 无窗口观察、`Tools/PackV2.py` 与 `Samples/Games/Starter` 全流程实测通过（见 [M1Report.md](Contracts/M1Report.md)）；原生 Ubuntu 硬件与人工可见窗口长时手测仍未测；自定义着色器在打包后不可用（`M3-D`） |
 | 构建期双烘焙（几何 + Shader-to-Texture/IBL/LUT）与零开销发行包 | **未开始** | 当前 `static` 生成器仍于加载期求值，构建期剥离与双烘焙待 `M3` |
 | 统一桌面编辑器（含与 `.glb` 同构拖动） | **未开始（`M5` 后置）** | 旧 v1 编辑器已冻结 |

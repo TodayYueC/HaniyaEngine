@@ -211,12 +211,12 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.readFile = [raw](std::string_view rel) { return raw->findFile(rel); };
 
     auto operators = content::Registry::standard();
-    auto importers = importers::standard();
+    auto importers = std::make_shared<assets::Importers>(importers::standard());
     for (const auto& extRel : session->manifest_.extensions) {
         if (auto err = session->extensions_->load(session->manifest_.root, extRel, *session->simulation_, operators, importers, services))
             return *err;
     }
-    session->importers_ = std::make_shared<const assets::Importers>(std::move(importers));
+    session->importers_ = std::move(importers);
     if (auto err = importers::addOperators(operators, session->importers_)) return *err;
     if (auto err = addSceneOperators(operators)) return *err;
     if (auto err = content::addBakeContent(operators, session->callbacks_.painter)) return *err;
@@ -269,13 +269,13 @@ Result<std::string> Session::declarationsOf(const ProjectManifest* manifest) {
         world::World w;
         world::Simulation sim(w, 1.0f / 60);
         auto reg = content::Registry::standard();
-        auto table = importers::standard();
+        auto table = std::make_shared<assets::Importers>(importers::standard());
         script::Services svc;
         if (manifest) svc.actions = ActionMap(manifest->actions).names();
         for (const auto& extRel : manifest ? manifest->extensions : std::vector<std::string>{}) {
             if (auto err = extMgr.load(manifest->root, extRel, sim, reg, table, svc)) return *err;
         }
-        if (auto err = importers::addOperators(reg, std::make_shared<const assets::Importers>(std::move(table)))) return *err;
+        if (auto err = importers::addOperators(reg, table)) return *err;
         dts = script::Host::generateDtsFor(reg, svc);
     }
     extMgr.unloadAll();

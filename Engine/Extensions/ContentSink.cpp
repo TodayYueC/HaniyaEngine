@@ -1,4 +1,6 @@
 #include "Staging.hpp"
+#include <haniya/render/Names.hpp>
+#include <algorithm>
 #include <cstring>
 
 namespace haniya::extensions {
@@ -55,11 +57,32 @@ HaniyaContentOutput ContentSink::output() {
     out.node = [](void* c, const HaniyaNodeDesc* d, std::uint32_t* i) -> int32_t {
         return guard(c, i, [&](ContentSink& s) { return s.node(known(d, "node")); });
     };
-    out.mesh = [](void* c, const HaniyaMeshDesc* d) -> int32_t {
-        return guard(c, nullptr, [&](ContentSink& s) { s.mesh(known(d, "mesh")); return 0u; });
+    out.mesh = [](void* c, const HaniyaMeshDesc* d, std::uint32_t* i) -> int32_t {
+        return guard(c, i, [&](ContentSink& s) { return s.mesh(known(d, "mesh")); });
     };
     out.sound = [](void* c, const HaniyaSoundDesc* d) -> int32_t {
         return guard(c, nullptr, [&](ContentSink& s) { s.sound(known(d, "sound")); return 0u; });
+    };
+    out.font = [](void* c, const HaniyaFontDesc* d) -> int32_t {
+        return guard(c, nullptr, [&](ContentSink& s) { s.font(known(d, "font")); return 0u; });
+    };
+    out.encoded_font = [](void* c, const char* name, const void* bytes, std::size_t size, std::uint32_t face) -> int32_t {
+        return guard(c, nullptr, [&](ContentSink& s) {
+            require(!s.font_, "font", "only one font can be handed over");
+            importers::Settings settings;
+            settings.face = face;
+            s.font_ = std::get<content::FontAsset>(s.decoded(assets::Kind::Font, name && *name ? name : "font", bytes, size, settings));
+            return 0u;
+        });
+    };
+    out.keep = [](void* c, std::uint32_t input, std::uint32_t part, std::uint32_t index, std::uint32_t* i) -> int32_t {
+        return guard(c, i, [&](ContentSink& s) {
+            require(part <= HANIYA_PART_MESH, "keep", "unknown part");
+            return part == HANIYA_PART_IMAGE ? s.keepImage(input, index) : part == HANIYA_PART_MATERIAL ? s.keepMaterial(input, index) : s.keepMesh(input, index);
+        });
+    };
+    out.keep_model = [](void* c, std::uint32_t input, const HaniyaNodeDesc* place, std::uint32_t* i) -> int32_t {
+        return guard(c, i, [&](ContentSink& s) { return s.keepModel(input, known(place, "keep_model")); });
     };
     out.loss = [](void* c, const char* where, const char* what) -> int32_t {
         return guard(c, nullptr, [&](ContentSink& s) {
@@ -93,40 +116,54 @@ std::uint32_t ContentSink::keep(content::ImageAsset image) {
 std::uint32_t ContentSink::image(const HaniyaImageDesc& d) {
     const std::string where = d.name && *d.name ? d.name : "image/#" + std::to_string(model_.images.size());
     require(d.width && d.height && d.pixels, where, "an image needs a size and pixels");
-    require(d.format <= HANIYA_PIXEL_RGBA32F, where, "unknown pixel format");
+    const auto format = render::PixelFormat(d.format);
+    require(d.format <= HANIYA_PIXEL_BC7 && render::traits(format).bytes && format != render::PixelFormat::D32F, where, "unknown pixel format");
+    require(d.dimension <= HANIYA_IMAGE_VOLUME && d.wrap_u <= HANIYA_WRAP_MIRROR && d.wrap_v <= HANIYA_WRAP_MIRROR && d.filter <= HANIYA_FILTER_CRISP &&
+                d.mipmaps <= HANIYA_MIPMAPS_NEVER, where, "unknown dimension, wrap, filter or mipmaps");
     content::ImageAsset out;
     out.usage = usageOf(d.usage, where);
-    out.sourceChannels = 4;
     auto& t = out.texture;
     t.width = d.width;
     t.height = d.height;
-    t.format = d.format == HANIYA_PIXEL_RGBA8 ? render::PixelFormat::RGBA8
-             : d.format == HANIYA_PIXEL_RGBA16F ? render::PixelFormat::RGBA16F : render::PixelFormat::RGBA32F;
-    t.srgb = out.usage == Usage::Color && d.format == HANIYA_PIXEL_RGBA8;
-    out.bitDepth = d.format == HANIYA_PIXEL_RGBA8 ? 8 : d.format == HANIYA_PIXEL_RGBA16F ? 16 : 32;
-    out.sourceFormat = d.format == HANIYA_PIXEL_RGBA8 ? "rgba8" : d.format == HANIYA_PIXEL_RGBA16F ? "rgba16f" : "rgba32f";
-    const std::size_t bytes = std::size_t(d.width) * d.height * (out.bitDepth / 2);
-    afford(double(bytes));
-    copy(t.pixels, d.pixels, bytes);
-    if (d.format == HANIYA_PIXEL_RGBA8)
-        for (std::size_t i = 3; i < bytes && !out.alpha; i += 4) out.alpha = t.pixels[i] != 255;
+    t.layers = std::max(d.layers, 1u);
+    t.dimension = render::TextureDimension(d.dimension);
+    t.format = format;
+    t.wrap = render::Wrap(d.wrap_u);
+    if (d.wrap_v != d.wrap_u) t.wrapV = render::Wrap(d.wrap_v);
+    t.filter = render::traits(format).integer() ? render::Filter::Nearest : render::Filter(d.filter);
+    if (d.mipmaps) t.mipmaps = d.mipmaps == HANIYA_MIPMAPS_ALWAYS;
+    if (d.frame_count) out.frameSeconds.assign(d.frame_seconds, d.frame_seconds + d.frame_count);
+    out.frameColumns = d.frame_columns;
+    const auto traits = render::traits(format);
+    out.sourceChannels = traits.channels;
+    out.bitDepth = traits.compressed() ? 8u : traits.bytes * 8u / traits.channels;
+    out.sourceFormat = render::nameOf(format);
+    const double bytes = double(render::imageBytes(format, d.width, d.height)) * t.layers;
+    afford(bytes);
+    copy(t.pixels, d.pixels, std::size_t(bytes));
+    t.srgb = out.usage == Usage::Color && render::supportsSrgb(t);
+    if (format == render::PixelFormat::RGBA8)
+        for (std::size_t i = 3; i < t.pixels.size() && !out.alpha; i += 4) out.alpha = t.pixels[i] != 255;
     return keep(std::move(out));
+}
+
+content::Value ContentSink::decoded(assets::Kind kind, const std::string& where, const void* bytes, std::size_t size, importers::Settings settings) {
+    require(bytes && size, where, "no data");
+    settings.limit = limit_;
+    settings.limit.bytes -= std::min(settings.limit.bytes, std::size_t(used_));
+    const importers::Source source{where, {static_cast<const char*>(bytes), size}, source_.file, source_.table};
+    std::vector<content::Loss> losses;
+    auto loaded = importers::load(*source_.table, source, kind, settings, losses);
+    if (auto* error = std::get_if<Error>(&loaded)) throw *error;
+    if (losses_) losses_->insert(losses_->end(), losses.begin(), losses.end());
+    return std::get<content::Value>(std::move(loaded));
 }
 
 std::uint32_t ContentSink::encoded(const char* name, const void* bytes, std::size_t size, std::uint32_t usage) {
     const std::string where = name && *name ? name : "image/#" + std::to_string(model_.images.size());
-    require(source_, where, "encoded images can only be read while importing a file");
-    require(bytes && size, where, "no data");
     importers::Settings settings;
     settings.usage = usageOf(usage, where);
-    settings.limit = limit_;
-    settings.limit.bytes -= std::min(settings.limit.bytes, std::size_t(used_));
-    const importers::Source source{where, {static_cast<const char*>(bytes), size}, source_->file, source_->table};
-    std::vector<content::Loss> losses;
-    auto loaded = importers::load(*source_->table, source, assets::Kind::Image, settings, losses);
-    if (auto* error = std::get_if<Error>(&loaded)) throw *error;
-    if (losses_) losses_->insert(losses_->end(), losses.begin(), losses.end());
-    auto image = std::get<content::ImageAsset>(std::get<content::Value>(std::move(loaded)));
+    auto image = std::get<content::ImageAsset>(decoded(assets::Kind::Image, where, bytes, size, settings));
     afford(double(image.texture.bytes()));
     return keep(std::move(image));
 }
@@ -134,6 +171,13 @@ std::uint32_t ContentSink::encoded(const char* name, const void* bytes, std::siz
 std::uint32_t ContentSink::material(const HaniyaMaterialDesc& d) {
     const auto index = model_.materials.size();
     content::MaterialAsset out;
+    if (d.like) {
+        require(d.like <= index, "material/#" + std::to_string(index), "is like a material that was not handed over before");
+        out = model_.materials[d.like - 1];
+        std::erase_if(out.textures, [](const content::TextureSlot& slot) {
+            return !slot.ofShader && (slot.role == "baseColor" || slot.role == "normal" || slot.role == "metallicRoughness" || slot.role == "occlusion" || slot.role == "emissive");
+        });
+    }
     out.key = key("material", d.name, index);
     out.name = d.name ? d.name : "";
     require(d.alpha <= 2, out.key, "alpha is 0 (opaque), 1 (mask) or 2 (blend)");
@@ -172,11 +216,40 @@ std::uint32_t ContentSink::node(const HaniyaNodeDesc& d) {
     const auto* m = d.matrix;
     require(m[3] == 0 && m[7] == 0 && m[11] == 0 && m[15] == 1, out.key, "the last row of the matrix must be 0 0 0 1");
     out.local = {{base::Vec3{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}}, {m[12], m[13], m[14]}};
+    for (std::uint32_t i = 0; i < d.mesh_count; ++i) {
+        require(d.meshes[i] < model_.meshes.size(), out.key, "shows a mesh that was not handed over before");
+        out.meshes.push_back(d.meshes[i]);
+    }
     model_.nodes.push_back(std::move(out));
     return std::uint32_t(index);
 }
 
-void ContentSink::mesh(const HaniyaMeshDesc& d) {
+namespace {
+// One stream with everything, since the usual arrays have no room for other values.
+void addValues(render::MeshData& m, const HaniyaMeshDesc& d) {
+    std::vector<std::pair<const float*, std::uint32_t>> columns;
+    std::uint32_t stride = 0;
+    const auto add = [&](const char* name, std::uint32_t components, const float* values) {
+        if (!values) return;
+        m.layout.attributes.push_back({name, render::AttributeFormat::F32, std::uint8_t(components), stride * 4, 0});
+        columns.push_back({values, components});
+        stride += components;
+    };
+    add("position", 3, d.positions);
+    add("normal", 3, m.normals.empty() ? nullptr : &m.normals[0].x);
+    add("tangent", 4, d.tangents), add("uv", 2, d.uvs), add("uv1", 2, d.uvs1), add("color", 4, d.colors);
+    for (std::uint32_t i = 0; i < d.value_count; ++i) add(d.values[i].name, d.values[i].components, d.values[i].values);
+    m.layout.streams = {{stride * 4}};
+    m.vertexCount = d.vertex_count;
+    auto& stream = m.vertexStreams.emplace_back(std::size_t(d.vertex_count) * stride * 4);
+    auto* to = stream.data();
+    for (std::size_t v = 0; v < d.vertex_count; ++v)
+        for (const auto& [from, components] : columns) std::memcpy(to, from + v * components, components * 4), to += components * 4;
+    m.positions.clear(), m.normals.clear(), m.tangents.clear(), m.uvs.clear(), m.uvs1.clear(), m.colors.clear();
+}
+}
+
+std::uint32_t ContentSink::mesh(const HaniyaMeshDesc& d) {
     const auto index = model_.meshes.size();
     content::MeshAsset out;
     out.key = key("mesh", d.name, index);
@@ -184,9 +257,14 @@ void ContentSink::mesh(const HaniyaMeshDesc& d) {
     require(d.positions && d.vertex_count && d.indices && d.index_count, out.key, "a mesh needs positions and indices");
     require(d.topology <= HANIYA_POINTS, out.key, "unknown topology");
     const std::size_t n = d.vertex_count;
+    double more = 0;
+    for (std::uint32_t i = 0; i < d.value_count; ++i) {
+        const auto& v = d.values[i];
+        require(v.name && v.values && v.components >= 1 && v.components <= 4, out.key, "further values need a name and 1 to 4 components");
+        more += v.components * 4;
+    }
+    afford(double(n) * (12 + (d.normals ? 12 : 0) + (d.tangents ? 16 : 0) + (d.uvs ? 8 : 0) + (d.uvs1 ? 8 : 0) + (d.colors ? 16 : 0) + more) + double(d.index_count) * 4);
     auto& m = out.data;
-    afford(double(n) * (12 + (d.normals ? 12 : 0) + (d.tangents ? 16 : 0) + (d.uvs ? 8 : 0) + (d.uvs1 ? 8 : 0) + (d.colors ? 16 : 0)) +
-           double(d.index_count) * 4);
     copy(m.positions, d.positions, n);
     copy(m.normals, d.normals, n);
     copy(m.tangents, d.tangents, n);
@@ -194,20 +272,22 @@ void ContentSink::mesh(const HaniyaMeshDesc& d) {
     copy(m.uvs1, d.uvs1, n);
     copy(m.colors, d.colors, n);
     copy(m.indices, d.indices, d.index_count);
-    m.topology = d.topology == HANIYA_LINES ? render::Topology::Lines : d.topology == HANIYA_POINTS ? render::Topology::Points
-                                                                                                  : render::Topology::Triangles;
+    m.topology = render::Topology(d.topology);
     if (m.normals.empty() && m.topology == render::Topology::Triangles)
         if (auto error = render::computeNormals(m)) fail(error->code, out.key, error->message);
-    if (d.material >= 0) {
-        require(std::size_t(d.material) < model_.materials.size(), out.key, "names a material that was not handed over before");
-        out.materials = {std::uint32_t(d.material)};
-    } else {
-        out.materials = {std::uint32_t(-1)};  // Filled in by take().
-    }
-    if (d.node >= 0) {
-        require(std::size_t(d.node) < model_.nodes.size(), out.key, "names a node that was not handed over before");
-        model_.nodes[std::size_t(d.node)].meshes.push_back(std::uint32_t(index));
-    } else {
+    if (d.value_count) addValues(m, d);
+    const auto slot = [&](std::int32_t material) {
+        require(material < std::int32_t(model_.materials.size()), out.key, "names a material that was not handed over before");
+        const auto wanted = material < 0 ? std::uint32_t(-1) : std::uint32_t(material);  // The plain one is filled in by take().
+        const auto at = std::find(out.materials.begin(), out.materials.end(), wanted);
+        if (at == out.materials.end()) out.materials.push_back(wanted);
+        return std::uint32_t(std::find(out.materials.begin(), out.materials.end(), wanted) - out.materials.begin());
+    };
+    if (!d.part_count) slot(d.material);
+    for (std::uint32_t i = 0; i < d.part_count; ++i) m.submeshes.push_back({d.parts[i].first_index, d.parts[i].index_count, slot(d.parts[i].material)});
+    require(d.node >= HANIYA_LATER && d.node < std::int32_t(model_.nodes.size()), out.key, "names a node that was not handed over before");
+    if (d.node >= 0) model_.nodes[std::size_t(d.node)].meshes.push_back(std::uint32_t(index));
+    else if (d.node != HANIYA_LATER) {
         content::NodeAsset own;
         own.key = key("node", d.name, model_.nodes.size());
         own.name = out.name;
@@ -215,6 +295,7 @@ void ContentSink::mesh(const HaniyaMeshDesc& d) {
         model_.nodes.push_back(std::move(own));
     }
     model_.meshes.push_back(std::move(out));
+    return std::uint32_t(index);
 }
 
 void ContentSink::sound(const HaniyaSoundDesc& d) {
@@ -227,6 +308,7 @@ void ContentSink::sound(const HaniyaSoundDesc& d) {
     out.frames = d.frames;
     out.seconds = double(d.frames) / d.sample_rate;
     out.sourceFormat = "float32";
+    if (d.loop_last) out.loop.emplace(d.loop_first, d.loop_last);
     copy(out.samples, d.samples, std::size_t(d.frames) * d.channels);
 }
 
@@ -237,15 +319,26 @@ Result<content::Value> ContentSink::take(HaniyaContentKind kind) {
         if (auto error = content::validate(*sound_)) return *error;
         return content::Value{std::move(*sound_)};
     }
+    if (kind == HANIYA_CONTENT_FONT) {
+        if (!font_) return Error{ErrorCode::InvalidValue, name_, "handed over no font"};
+        if (auto error = content::validate(*font_)) return *error;
+        return content::Value{std::move(*font_)};
+    }
     if (kind == HANIYA_CONTENT_IMAGE) {
         if (model_.images.size() != 1) return Error{ErrorCode::InvalidValue, name_, "must hand over exactly one image"};
         if (auto error = content::validate(model_.images[0])) return *error;
         return content::Value{std::move(model_.images[0])};
     }
     if (model_.meshes.empty()) return Error{ErrorCode::InvalidValue, name_, "handed over no mesh"};
+    std::vector<bool> shown(model_.meshes.size());
+    for (const auto& node : model_.nodes)
+        for (const auto mesh : node.meshes) shown[mesh] = true;
+    if (const auto lost = std::find(shown.begin(), shown.end(), false); lost != shown.end())
+        return Error{ErrorCode::InvalidValue, model_.meshes[std::size_t(lost - shown.begin())].key, "is shown by no node; HANIYA_LATER is for meshes that nodes name afterwards"};
     std::optional<std::uint32_t> plain;
     for (auto& mesh : model_.meshes)
-        if (mesh.materials[0] == std::uint32_t(-1)) {
+        for (auto& material : mesh.materials) {
+            if (material != std::uint32_t(-1)) continue;
             if (!plain) {
                 plain = std::uint32_t(model_.materials.size());
                 content::MaterialAsset gray;
@@ -254,7 +347,7 @@ Result<content::Value> ContentSink::take(HaniyaContentKind kind) {
                 gray.data.baseColor = {0.8f, 0.8f, 0.8f, 1.0f};
                 model_.materials.push_back(std::move(gray));
             }
-            mesh.materials[0] = *plain;
+            material = *plain;
         }
     if (auto error = content::normalize(model_)) return *error;
     return content::Value{std::move(model_)};

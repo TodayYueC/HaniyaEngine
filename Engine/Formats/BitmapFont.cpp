@@ -1,11 +1,12 @@
 // BMFont (.fnt): a font as pictures of its characters, written as text, XML or binary. The pictures become outlines, so that
 // labels, canvases, kerning and every size work as with other fonts.
-#include "OutlineFont.hpp"
+#include "Module.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstring>
 #include <haniya/import/Import.hpp>
+#include <haniya/import/OutlineFont.hpp>
 #include <haniya/render/Half.hpp>
 #include <iterator>
 
@@ -281,9 +282,9 @@ FontAsset readBitmapFont(const Source& source, const Settings& settings, std::ve
             for (int y = 0; y < c.height; ++y)
                 for (int x = 0; x < c.width; ++x) values.push_back(covered(&page.values[(std::size_t(c.y + y) * page.width + std::size_t(c.x + x)) * 4], d, page, c.channels));
             for (const auto& contour : outline(values, std::size_t(c.width), std::size_t(c.height))) {
-                std::vector<std::array<int, 2>> corners;
+                std::vector<FontPoint> corners;
                 for (const auto& [x, y] : contour) {
-                    const std::array<int, 2> p{int(std::lround((float(c.xOffset) + x) * float(unit))), int(std::lround((float(d.base - c.yOffset) - y) * float(unit)))};
+                    const FontPoint p{int(std::lround((float(c.xOffset) + x) * float(unit))), int(std::lround((float(d.base - c.yOffset) - y) * float(unit)))};
                     if (corners.empty() || corners.back() != p) corners.push_back(p);
                 }
                 while (corners.size() > 1 && corners.back() == corners.front()) corners.pop_back();
