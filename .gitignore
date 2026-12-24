@@ -25,3 +25,6 @@ Samples/Games/*/dist/**/*.js.map
 # C++ extensions put beside the project to try it
 Samples/**/Extensions/*.dll
 Samples/**/Extensions/*.so
+
+# Benchmarks are built where they run
+Tests/Benchmarks/*/dist/

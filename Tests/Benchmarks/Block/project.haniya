@@ -1,0 +1,4 @@
+{
+  "format": 2, "id": "e01b10c0e01b10c0e01b10c0e01b10c0", "name": "Block", "entry": "dist/coded.js", "source": "src/coded.ts", "modulesDir": "dist",
+  "window": { "title": "Block", "width": 1920, "height": 1080, "vsync": false }
+}

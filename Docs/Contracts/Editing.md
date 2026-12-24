@@ -27,7 +27,7 @@ haniya edit --dry-run <工程> -
 | `undo` `redo` | | 同一批请求内的撤销与重做 |
 | `list` | | 全部人工改动与断开的物体 |
 | `objects` | `object` `member` | 场景中的物体、位置、组件与源码行 |
-| `export` | `object` `member` `file` | 导出 `.glb`，不改场景，返回 `losses` |
+| `export` | `object` `member` `file` | 导出 `.glb`，不改场景，返回 `losses`；`file` 从工程目录算起，也可以写完整路径 |
 
 ## 在预览窗口中修改（M3-L）
 

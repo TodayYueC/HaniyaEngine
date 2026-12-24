@@ -255,7 +255,7 @@ void byHandAlone(const fs::path& root) {
     put(root / "project.haniya", manifest);
     put(root / "dist/main.js", town(4));
     Desk d(root);
-    d.run({{"op", "export"}, {"object", "town"}, {"member", "tree"}, {"file", (root / "tree.glb").string()}});
+    d.run({{"op", "export"}, {"object", "town"}, {"member", "tree"}, {"file", "tree.glb"}});  // Beside project.haniya.
     d.run({{"op", "add"}, {"name", "yard"}, {"translation", {0, 0, 50}}});
     d.run({{"op", "add"}, {"shows", "tree.glb"}, {"parent", "yard"}, {"translation", {1, 0, 0}}});
     d.run({{"op", "add"}, {"shows", "cart"}, {"parent", "yard"}, {"translation", {2, 0, 0}}});

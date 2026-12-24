@@ -1,5 +1,6 @@
 // G04-P1: exercise a persistent extractor against full extraction, without a device.
 #include <haniya/render/Frame.hpp>
+#include <cmath>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -154,15 +155,17 @@ void motion() {
     std::vector<EntityHandle> trains;
     for (int i = 0; i < 1000; ++i) trains.push_back(s.place({float(i) * 3, 0, 0}));
     auto original = d.next(s, trains.size());
-    CHECK(d.next(s, 0)->items.data() == original->items.data());
+    CHECK(!d.next(s, 0)->items.blocksUnlike(original->items));
     ok(s.world.setTransform(s.camera, Transform{{3, 0, 10}}));
     auto cameraOnly = d.next(s, 0);
-    CHECK(cameraOnly->items.data() == original->items.data());
+    CHECK(!cameraOnly->items.blocksUnlike(original->items));
     CHECK(value(cameraOnly->pick(0, 0, 0, 1)).entity == trains[1]);
     for (std::size_t i = 0; i < trains.size(); i += 2)
         ok(s.world.setTransform(trains[i], Transform{{float(i) * 3, 2, 0}}));
-    CHECK(d.next(s, 500)->items.data() != original->items.data());
-    d.next(s, 0);
+    CHECK(d.next(s, 500)->items.blocksUnlike(original->items) == 4);
+    const auto before = d.next(s, 0);
+    ok(s.world.setTransform(trains[300], Transform{{900, 3, 0}}));
+    CHECK(d.next(s, 1)->items.blocksUnlike(before->items) == 1);  // The rest is shared, however many there are.
     for (std::size_t i = 0; i < trains.size(); ++i)
         ok(s.world.setTransform(trains[i], Transform{{float(i) * 3, 4, 0}}));
     d.next(s, trains.size());
@@ -173,7 +176,7 @@ void motion() {
 void orderingAndWrites() {
     Scene s;
     Differential d;
-    const auto left = s.place({-2, 0, 0}), right = s.place({2, 0, 0});
+    const auto left = s.place({-2, 0, 0}), right = s.place({2, 0, 1});
     const auto a = s.place(), b = s.place();
     ok(s.world.add(a, Canvas{0, 1}));
     ok(s.world.add(b, Canvas{0, 2}));
@@ -183,7 +186,7 @@ void orderingAndWrites() {
     s.world.find<MeshInstance>(right)->materials[0] = s.glass;
     auto first = d.next(s);
     CHECK(first->items.front().entity == left && value(first->pick(0, 0, 0, 1)).entity == b);
-    ok(s.world.setTransform(s.camera, Transform{{-2, 0, 10}}));
+    ok(s.world.setTransform(s.camera, Transform{{-2, 0, -10}, {0, 1, 0, 0}}));  // From behind.
     CHECK(d.next(s, 0)->items.front().entity == right);
     ok(s.world.setTransform(s.camera, Transform{{0, 0, 10}}));
     s.world.find<Canvas>(a)->order = 3;
@@ -219,20 +222,29 @@ void blendedLayout() {
     s.place({0, 0, -5});
     const auto left = s.place({-2, 0, 0}), right = s.place({2, 0, 0});
     for (auto e : {left, right}) s.world.find<MeshInstance>(e)->materials[0] = s.glass;
-    const auto look = [&](float x) { ok(s.world.setTransform(s.camera, Transform{{x, 0, 10}})); };
+    const auto look = [&](float x, float yaw = .1f) { ok(s.world.setTransform(s.camera, Transform{{x, 0, 10}, {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)}})); };
     look(-1);
     const auto first = d.next(s, 3);
     look(-2);
     const auto same = d.next(s, 0);
     CHECK(same->batchLayout == first->batchLayout && same->changesFrom == first->snapshot);
-    CHECK(same->items.data() == first->items.data());
+    CHECK(!same->items.blocksUnlike(first->items));
     ok(s.world.setTransform(left, Transform{{-2, .5f, 0}}));
     const auto moved = d.next(s, 1);
     CHECK(moved->batchLayout == first->batchLayout && moved->changesFrom == same->snapshot && moved->changedItems.size() == 1);
-    look(2);
-    const auto swapped = d.next(s, 0);
-    CHECK(swapped->batchLayout != first->batchLayout && swapped->changesFrom == 0);
-    CHECK(swapped->items[1].entity == left && first->items[1].entity == right);
+    look(-2, -.1f);
+    ok(s.world.setTransform(left, Transform{{-2, 1, 0}}));
+    const auto swapped = d.next(s, 1);
+    CHECK(swapped->batchLayout != first->batchLayout && swapped->changesFrom == moved->snapshot);
+    CHECK(swapped->items[1].entity == right && first->items[1].entity == left);
+    CHECK(swapped->reordered.size() == 1 && swapped->reordered[0].first == 1 && swapped->reordered[0].from == std::vector<std::uint32_t>{2, 1});
+    CHECK(swapped->changedItems == std::vector<std::uint32_t>{2} && swapped->items[2].entity == left);
+
+    // Pieces of glass that lie in layers stay so, however far apart they are: distances to the camera would say otherwise.
+    look(0, 0);
+    ok(s.world.setTransform(left, Transform{{-9, 0, 1}}));
+    ok(s.world.setTransform(right, Transform{{0, 0, .9f}}));
+    CHECK(d.next(s, 2)->items[2].entity == left);
 }
 
 void hierarchy() {

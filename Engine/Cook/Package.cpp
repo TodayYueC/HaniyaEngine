@@ -20,12 +20,15 @@ constexpr const char* ending = "";
 
 bool isWide(std::uint32_t c) { return (c >= 0x3000 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF); }
 
-// "My Game: 2" becomes "My Game 2.exe".
-std::string programName(const std::string& game) {
+// "My Game: 2" becomes "My Game 2.exe". Where programs have no ending, a game called "Sounds" may have a folder of that name.
+std::string programName(const std::string& game, const fs::path& folder) {
     std::string out;
     for (const char c : game) if (static_cast<unsigned char>(c) >= 32 && std::string_view("<>:\"/\\|?*").find(c) == std::string_view::npos) out += c;
     const auto from = out.find_first_not_of(" ."), to = out.find_last_not_of(" .");
-    return (from == out.npos ? "game" : out.substr(from, to - from + 1)) + ending;
+    auto name = from == out.npos ? "game" : out.substr(from, to - from + 1);
+    std::error_code ec;
+    while (fs::exists(folder / base::pathOf(name + ending), ec)) name += " game";
+    return name + ending;
 }
 bool same(const fs::path& a, const fs::path& b) {
     std::error_code ec;
@@ -82,7 +85,7 @@ Result<Packed> package(const fs::path& folder, const runtime::ProjectManifest& m
         fs::remove(folder / (player + ending), ec);
         player = "player-shaders";
     }
-    const auto program = programName(manifest.name);
+    const auto program = programName(manifest.name, folder);
     fs::rename(folder / (player + ending), folder / base::pathOf(program), ec);
     if (ec) return Error{ErrorCode::MissingInput, program, "cannot be made of the player: " + reason(ec)};
     if (how.wide == Packaging::WideFont::Always || (how.wide == Packaging::WideFont::IfShown && showsWide)) {

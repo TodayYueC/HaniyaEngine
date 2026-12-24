@@ -1,5 +1,6 @@
 #include <haniya/render/Projection.hpp>
 #include <haniya/render/Frame.hpp>
+#include <haniya/render/ViewOrder.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -19,11 +20,19 @@ struct Between {
     }
 };
 
-struct FrameWriter {
-    static std::vector<DrawItem>& items(Frame& frame) {
-        auto& p = frame.items.data_;
-        if (p.use_count() != 1) p = std::make_shared<std::vector<DrawItem>>(*p);
-        return *p;
+struct ItemWriter {
+    DrawItems& items;
+    DrawItem& operator[](std::size_t index) const {
+        auto& block = items.blocks_[index / DrawItems::blockSize];
+        if (block.use_count() > 1) block = std::make_shared<DrawItems::Block>(*block);  // The snapshot before has it, too.
+        return (*block)[index % DrawItems::blockSize];
+    }
+    void add(DrawItem&& item) const {
+        if (items.size_++ % DrawItems::blockSize == 0) {
+            items.blocks_.push_back(std::make_shared<DrawItems::Block>());
+            items.blocks_.back()->reserve(DrawItems::blockSize);
+        }
+        items.blocks_.back()->push_back(std::move(item));
     }
 };
 
@@ -200,8 +209,8 @@ auto opaqueKey(const Frame& frame, const DrawItem& i) {
 }
 
 void assignPicksAndBatches(Frame& frame) {
-    auto& items = FrameWriter::items(frame);
-    for (std::uint32_t i = 0; i < items.size(); ++i) {
+    const ItemWriter items{frame.items};
+    for (std::uint32_t i = 0; i < frame.items.size(); ++i) {
         auto& item = items[i];
         item.pick = item.pickable ? i + 1 : 0;
         if (i >= frame.blendedBegin) continue;
@@ -247,23 +256,22 @@ std::uint32_t addMaterial(Frame& frame, ResourceIndices& indices, MaterialHandle
     return it->second;
 }
 
-auto blendOrder(Vec3 eye) {
-    return [eye](const DrawItem& a, const DrawItem& b) {
-        const auto depth = [eye](const DrawItem& i) {
-            const auto offset = (i.bounds.low + i.bounds.high) * .5f - eye;
-            return base::dot(offset, offset);
-        };
-        const float da = depth(a), db = depth(b);
+auto blendOrder(const Frame& frame) {
+    return [depth = ViewDepth(frame.views.empty() ? Affine{} : frame.views.front().world)](const DrawItem& a, const DrawItem& b) {
+        const float da = depth(a.bounds), db = depth(b.bounds);
         return da != db ? da > db : std::tuple{a.entity.slot, a.slot, a.part} < std::tuple{b.entity.slot, b.slot, b.part};
     };
 }
 
+// Where the items were before; empty when they stay.
 template<class Less>
-void reorder(std::vector<DrawItem>& items, std::uint32_t first, std::uint32_t last, Less less) {
-    if (std::is_sorted(items.begin() + first, items.begin() + last, less)) return;
+std::vector<std::uint32_t> reorder(DrawItems& all, std::uint32_t first, std::uint32_t last, Less less) {
+    if (std::is_sorted(all.begin() + first, all.begin() + last, less)) return {};
     std::vector<std::uint32_t> order(last - first);
     std::iota(order.begin(), order.end(), first);
-    std::sort(order.begin(), order.end(), [&](auto a, auto b) { return less(items[a], items[b]); });
+    std::sort(order.begin(), order.end(), [&](auto a, auto b) { return less(all[a], all[b]); });
+    auto from = order;
+    const ItemWriter items{all};
     // Apply each permutation cycle once. Don't sort the large records themselves.
     for (auto i = first; i < last; ++i) {
         if (order[i - first] == i) continue;
@@ -278,7 +286,8 @@ void reorder(std::vector<DrawItem>& items, std::uint32_t first, std::uint32_t la
         items[dst] = std::move(saved);
         order[dst - first] = dst;
     }
-    for (auto i = first; i < last; ++i) items[i].pick = items[i].pickable ? i + 1 : 0;
+    for (auto i = first; i < last; ++i) items[i].pick = all[i].pickable ? i + 1 : 0;
+    return from;
 }
 
 // The resource stamp guards submesh validity. Recheck every entity and published component
@@ -291,11 +300,11 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
     }
     bool canvasChanged = false, materialsChanged = false, opacityChanged = false;
     bool compatible = true;
-    const auto eye = [](const Frame& f) { return f.views.empty() ? Vec3{} : f.views.front().world.origin; };
-    bool blendChanged = eye(frame) != eye(old);
+    const auto look = [](const Frame& f) { return ViewDepth(f.views.empty() ? Affine{} : f.views.front().world).forward; };
+    bool blendChanged = look(frame) != look(old);
     std::size_t rebuilt = 0;
     frame.items = old.items;
-    std::vector<DrawItem>* edits = nullptr;
+    const ItemWriter edits{frame.items};
     for (std::size_t i = 0; i < old.items.size(); ++i) {
         const auto& prior = old.items[i];
         const auto* source = world.find<MeshInstance>(prior.entity);
@@ -317,8 +326,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         const bool style = source->tint != prior.tint || source->params != prior.params;
         if (!moved && !order && !clipChanged && !style && !rebind && source->pickable == prior.pickable &&
             source->layers == prior.layers && source->castShadows == prior.castShadows) continue;
-        if (!edits) edits = &FrameWriter::items(frame);
-        auto& item = (*edits)[i];
+        auto& item = edits[i];
         compatible &= !clipChanged && source->pickable == prior.pickable && source->layers == prior.layers &&
                       source->castShadows == prior.castShadows &&
                       (m->determinant() < 0) == (prior.world.determinant() < 0);
@@ -425,7 +433,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         if (stats) stats->sortMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         ResourceIndices indices;
         for (auto i : order) {
-            auto& item = (*edits)[i];
+            auto& item = edits[i];
             item.materialIndex = addMaterial(frame, indices, item.material, resources);
         }
         if (stats) start = Clock::now();
@@ -434,8 +442,8 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         const auto blended = [&](const DrawItem& i) {
             return i.tint.a < 1 || frame.materials[i.materialIndex].second.isBlended();
         };
-        const auto byDepth = blendOrder(eye(frame));
-        reorder(*edits, 0, frame.canvasBegin, [&](const DrawItem& a, const DrawItem& b) {
+        const auto byDepth = blendOrder(frame);
+        (void)reorder(frame.items, 0, frame.canvasBegin, [&](const DrawItem& a, const DrawItem& b) {
             if (blended(a) != blended(b)) return !blended(a);
             if (blended(a)) return byDepth(a, b);
             return opaqueKey(frame, a) < opaqueKey(frame, b);
@@ -445,23 +453,32 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
     } else {
         frame.batches = old.batches;
         // Most camera and object motion leaves the depth order as it was, and with it every layout.
-        const auto byDepth = blendOrder(eye(frame));
+        const auto byDepth = blendOrder(frame);
         blendChanged = blendChanged && !std::is_sorted(frame.items.begin() + frame.blendedBegin,
                                                        frame.items.begin() + frame.canvasBegin, byDepth);
-        if (blendChanged) reorder(FrameWriter::items(frame), frame.blendedBegin, frame.canvasBegin, byDepth);
+        if (blendChanged) frame.reordered.push_back({frame.blendedBegin, reorder(frame.items, frame.blendedBegin, frame.canvasBegin, byDepth)});
     }
-    if (canvasChanged) reorder(*edits, frame.canvasBegin, std::uint32_t(frame.items.size()),
-                               [](const DrawItem& a, const DrawItem& b) { return canvasKey(a) < canvasKey(b); });
+    if (canvasChanged) {
+        auto from = reorder(frame.items, frame.canvasBegin, std::uint32_t(frame.items.size()), [](const DrawItem& a, const DrawItem& b) { return canvasKey(a) < canvasKey(b); });
+        if (!from.empty()) frame.reordered.push_back({frame.canvasBegin, std::move(from)});
+    }
     if (stats) {
         stats->rebuiltItems = rebuilt;
         stats->sortMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     }
     if (materialsChanged || opacityChanged) assignPicksAndBatches(frame);
-    if (!canvasChanged && !materialsChanged && !opacityChanged && !blendChanged) {
-        frame.changesFrom = old.snapshot;
-        if (compatible) frame.batchLayout = old.batchLayout;
-    } else
+    if (materialsChanged || opacityChanged) {
         frame.changedItems.clear();
+        frame.reordered.clear();
+        return true;
+    }
+    frame.changesFrom = old.snapshot;
+    if (compatible && frame.reordered.empty()) frame.batchLayout = old.batchLayout;
+    for (const auto& [first, from] : frame.reordered) {
+        std::vector<std::uint32_t> now(from.size());
+        for (std::uint32_t i = 0; i < from.size(); ++i) now[from[i] - first] = first + i;
+        for (auto& item : frame.changedItems) if (item >= first && item - first < now.size()) item = now[item - first];
+    }
     return true;
 }
 
@@ -613,23 +630,16 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
         return opaqueKey(*frame, a) < opaqueKey(*frame, b);
     });
     // Blended: back to front from the first view.
-    const Vec3 eye = frame->views.empty() ? Vec3{} : frame->views.front().world.origin;
-    std::sort(blended.begin(), blended.end(), blendOrder(eye));
+    std::sort(blended.begin(), blended.end(), blendOrder(*frame));
     std::stable_sort(canvas.begin(), canvas.end(), [](const DrawItem& a, const DrawItem& b) {
         return canvasKey(a) < canvasKey(b);
     });
     if (stats) stats->sortMs += elapsedMs(itemsStart);
     frame->blendedBegin = std::uint32_t(opaque.size());
     frame->canvasBegin = std::uint32_t(opaque.size() + blended.size());
-    auto& items = FrameWriter::items(*frame);
-    if (!frame->canvasBegin) {
-        items = std::move(canvas);
-    } else {
-        items = std::move(opaque);
-        items.reserve(items.size() + blended.size() + canvas.size());
-        for (auto& i : blended) items.push_back(std::move(i));
-        for (auto& i : canvas) items.push_back(std::move(i));
-    }
+    const ItemWriter items{frame->items};
+    for (auto* part : {&opaque, &blended, &canvas})
+        for (auto& item : *part) items.add(std::move(item));
     assignPicksAndBatches(*frame);
     if (stats) stats->rebuiltItems = frame->items.size();
     markJumps(*frame, between.motion);

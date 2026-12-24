@@ -53,25 +53,60 @@ struct DrawItem {
     std::uint32_t part{};  // Submesh ordinal; multiple ranges may share a material slot.
 };
 
-// Camera-only frames share the immutable draw array. Only the extractor can
-// request writable storage; it detaches before changing an earlier snapshot.
+// In blocks that frames share: what changes from one to the next costs the blocks of the changed items, not all of them.
+// Only the extractor can write; it detaches a block before changing what an earlier snapshot has.
 class DrawItems {
 public:
+    static constexpr std::size_t blockSize = 256;
     using value_type = DrawItem;
-    using const_iterator = std::vector<DrawItem>::const_iterator;
-    const_iterator begin() const noexcept { return data_->begin(); }
-    const_iterator end() const noexcept { return data_->end(); }
-    std::size_t size() const noexcept { return data_->size(); }
-    bool empty() const noexcept { return data_->empty(); }
-    const DrawItem* data() const noexcept { return data_->data(); }
-    const DrawItem& operator[](std::size_t index) const noexcept { return (*data_)[index]; }
-    const DrawItem& at(std::size_t index) const { return data_->at(index); }
-    const DrawItem& front() const { return data_->front(); }
-    const DrawItem& back() const { return data_->back(); }
+    class const_iterator {
+    public:
+        using iterator_category = std::random_access_iterator_tag;
+        using value_type = DrawItem;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const DrawItem*;
+        using reference = const DrawItem&;
+        const_iterator() = default;
+        const_iterator(const DrawItems& items, std::size_t index) : items_(&items), index_(index) {}
+        reference operator*() const noexcept { return (*items_)[index_]; }
+        pointer operator->() const noexcept { return &**this; }
+        reference operator[](difference_type n) const noexcept { return *(*this + n); }
+        const_iterator& operator+=(difference_type n) noexcept { return index_ += std::size_t(n), *this; }
+        const_iterator& operator-=(difference_type n) noexcept { return *this += -n; }
+        const_iterator& operator++() noexcept { return *this += 1; }
+        const_iterator& operator--() noexcept { return *this += -1; }
+        const_iterator operator++(int) noexcept { auto was = *this; ++*this; return was; }
+        const_iterator operator--(int) noexcept { auto was = *this; --*this; return was; }
+        friend const_iterator operator+(const_iterator i, difference_type n) noexcept { return i += n; }
+        friend const_iterator operator+(difference_type n, const_iterator i) noexcept { return i += n; }
+        friend const_iterator operator-(const_iterator i, difference_type n) noexcept { return i -= n; }
+        friend difference_type operator-(const_iterator a, const_iterator b) noexcept { return difference_type(a.index_) - difference_type(b.index_); }
+        friend bool operator==(const_iterator a, const_iterator b) noexcept { return a.index_ == b.index_; }
+        friend auto operator<=>(const_iterator a, const_iterator b) noexcept { return a.index_ <=> b.index_; }
+    private:
+        const DrawItems* items_ = nullptr;
+        std::size_t index_ = 0;
+    };
+    const_iterator begin() const noexcept { return {*this, 0}; }
+    const_iterator end() const noexcept { return {*this, size_}; }
+    std::size_t size() const noexcept { return size_; }
+    bool empty() const noexcept { return !size_; }
+    const DrawItem& operator[](std::size_t index) const noexcept { return (*blocks_[index / blockSize])[index % blockSize]; }
+    const DrawItem& at(std::size_t index) const { return blocks_.at(index / blockSize)->at(index % blockSize); }
+    const DrawItem& front() const { return at(0); }
+    const DrawItem& back() const { return at(size_ - 1); }
+    // Blocks that are not those of the other one.
+    std::size_t blocksUnlike(const DrawItems& other) const noexcept {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < blocks_.size(); ++i) n += i >= other.blocks_.size() || blocks_[i] != other.blocks_[i];
+        return n;
+    }
 
 private:
-    friend struct FrameWriter;
-    std::shared_ptr<std::vector<DrawItem>> data_ = std::make_shared<std::vector<DrawItem>>();
+    friend struct ItemWriter;
+    using Block = std::vector<DrawItem>;
+    std::vector<std::shared_ptr<Block>> blocks_;  // All full but the last.
+    std::size_t size_ = 0;
 };
 
 // Items [begin, end) share mesh data, range and material and can be drawn instanced.
@@ -102,8 +137,13 @@ struct Hit {
 struct Frame {
     FrameKey key;
     // Process-local identities, not replay or picking ids. A nonzero changesFrom names
-    // the exact snapshot whose ordered instance slots changed only at changedItems.
+    // the exact snapshot that this one comes from by putting some items in another order, then changing changedItems.
     std::uint64_t store{}, snapshot{}, changesFrom{};
+    struct Reordered {
+        std::uint32_t first;
+        std::vector<std::uint32_t> from;  // items[first + i] was at from[i].
+    };
+    std::vector<Reordered> reordered;
     std::uint64_t batchLayout{}; // Shared only while order, visibility and draw compatibility match.
     std::vector<std::uint32_t> changedItems;
     std::vector<ViewItem> views;  // In entity slot order.

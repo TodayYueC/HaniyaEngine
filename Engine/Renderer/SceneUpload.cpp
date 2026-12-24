@@ -65,7 +65,14 @@ Result<std::span<const std::uint32_t>> Renderer::Impl::updateScene(const Frame& 
     const bool delta = stay && residentSnapshot && residentSnapshot == frame.changesFrom;
     residentSnapshot = 0; // After a failed upload retry from the complete snapshot.
     newSlots.clear();
-    if (!same && !delta) reconcileSlots(frame);
+    if (delta) {
+        for (const auto& [first, from] : frame.reordered) {
+            ++slotLayout;
+            const std::vector<SlotKey> keys(layout.begin() + first, layout.begin() + first + from.size());
+            const std::vector<std::uint32_t> slots(orderedSlots.begin() + first, orderedSlots.begin() + first + from.size());
+            for (std::size_t i = 0; i < from.size(); ++i) layout[first + i] = keys[from[i] - first], orderedSlots[first + i] = slots[from[i] - first];
+        }
+    } else if (!same) reconcileSlots(frame);
     next.resize(slotCount);
 
     if (!scene || slotCount > sceneCapacity) {

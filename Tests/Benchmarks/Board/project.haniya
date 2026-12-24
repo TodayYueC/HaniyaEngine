@@ -1,0 +1,4 @@
+{
+  "format": 2, "id": "e01b0a4de01b0a4de01b0a4de01b0a4d", "name": "Board", "entry": "dist/coded.js", "source": "src/coded.ts", "modulesDir": "dist",
+  "window": { "title": "Board", "width": 1920, "height": 1080, "vsync": false }
+}

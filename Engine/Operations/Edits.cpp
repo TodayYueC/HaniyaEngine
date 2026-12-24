@@ -316,12 +316,15 @@ Status SceneEditor::rename(Session& session, const Target& target, const std::st
     });
 }
 
-Result<std::vector<content::Loss>> exportGlb(Session& session, const Target& target, const fs::path& file) {
+Result<std::vector<content::Loss>> exportGlb(Session& session, const Target& target, const fs::path& to) {
     std::vector<content::Loss> losses;
+    const auto file = session.manifest().root / to;  // Like every other path of a project, or anywhere when it is a full one.
     if (auto error = guarded([&] {
             auto taken = take(session.take(target.object, target.member));
             losses = std::move(taken.losses);
             const auto bytes = take(importers::writeGlb(taken.model, losses));
+            std::error_code ec;
+            fs::create_directories(file.parent_path(), ec);
             std::ofstream out(file, std::ios::binary);
             out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
             out.close();

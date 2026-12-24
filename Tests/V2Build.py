@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix="haniya-build-") as folder:
     many = build(copy, folder/"many", "--jobs", "16", "--show", "all")
     assert products(one) == products(many)
     assert built(build(copy, folder/"one")) == []
-    places = copy/"dist/places.js"
+    places = copy/"src/places.ts"
     text = places.read_text(encoding="utf8")
     changed = text.replace("build.pine(i)", "build.pine(i + 10)")
     assert changed != text
