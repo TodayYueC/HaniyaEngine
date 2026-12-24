@@ -207,6 +207,9 @@ std::pair<VkPipelineStageFlags2, VkAccessFlags2> scope(VkImageLayout layout);
 void imageBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspects, VkImageLayout from, VkImageLayout to,
                   bool conservative);
 void memoryBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd);
+// Of uploads, valid on transfer-only queues: shader stages are not named; the semaphore (or the next
+// submission's memory barrier) carries visibility to shaders.
+void uploadBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to);
 // Records a copy of mip 0 to a host-visible buffer and makes it readable by the host.
 void copyRegion(const VolkDeviceTable& vk, VkCommandBuffer cmd, const TextureObject& src, VkBuffer dst, const TextureRegion& region);
 // Makes a copy visible to mapped reads by the host, after the wait for the submission and an invalidate.
@@ -308,7 +311,11 @@ struct Device::Impl {
     static std::unique_ptr<Device> wrap(std::unique_ptr<Impl> impl) { return std::unique_ptr<Device>(new Device(std::move(impl))); }
 
     // All below expect `lock` held exclusively unless noted.
-    void collect();
+    void collect(bool all = false);  // Of what waits to be freed as much as a millisecond allows, or all.
+    void collectAll() {  // Without `lock`: before giving up for want of memory.
+        std::unique_lock guard(lock);
+        collect(true);
+    }
     detail::Timeline completed() const;  // any lock state
     bool reached(QueueValue v) const;     // any lock state
     std::optional<Error> waitFor(const detail::Timeline& values, std::uint64_t timeout = UINT64_MAX) const;  // any lock state

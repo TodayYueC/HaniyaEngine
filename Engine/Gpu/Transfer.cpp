@@ -8,10 +8,7 @@
 namespace haniya::gpu {
 using namespace detail;
 
-namespace {
-// Barriers recorded by upload batches, valid on transfer-only queues: shader stages are not named;
-// the semaphore (or the next submission's memory barrier) carries visibility to shaders.
-void uploadBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to) {
+void detail::uploadBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to) {
     VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     if (from == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
         b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
@@ -36,7 +33,6 @@ void uploadBarrier(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage image
     dep.imageMemoryBarrierCount = 1;
     dep.pImageMemoryBarriers = &b;
     vk.vkCmdPipelineBarrier2(cmd, &dep);
-}
 }
 
 void detail::copyRegion(const VolkDeviceTable& vk, VkCommandBuffer cmd, const TextureObject& src, VkBuffer dst, const TextureRegion& region) {

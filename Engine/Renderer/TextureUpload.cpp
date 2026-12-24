@@ -64,9 +64,70 @@ Result<std::uint32_t> GpuDevice::Impl::samplerFor(render::Filter filter, render:
     return samplerSlots[which];
 }
 
+namespace {
+// Every level and layer of a texture as the adapter takes them.
+struct Levels {
+    std::vector<gpu::TexturePixels> all;
+    std::vector<std::vector<std::uint8_t>> own;  // Those that are not in the texture itself.
+    std::uint64_t bytes = 0;
+
+    std::span<const std::uint8_t> keep(std::vector<std::uint8_t> pixels) { return own.emplace_back(std::move(pixels)); }
+    void add(std::span<const std::uint8_t> pixels, std::uint32_t mip, std::uint32_t layer) {
+        all.push_back({std::as_bytes(pixels), mip, layer});
+        bytes += pixels.size();
+    }
+};
+
+Levels levelsOf(const render::TextureData& texture, bool expandR8, const gpu::TextureDesc& desc) {
+    Levels out;
+    const std::size_t texels = std::size_t{texture.width} * texture.height;
+    const std::size_t layerBytes = std::size_t(render::imageBytes(texture.format, texture.width, texture.height));
+    const auto uploadFormat = expandR8 ? render::PixelFormat::RGBA8 : texture.format;
+    const auto firstBytes = expandR8 ? texels * 4 : layerBytes;
+    const bool volume = texture.dimension == render::TextureDimension::Tex3D;
+    std::span<const std::uint8_t> first = texture.pixels;  // Of all layers.
+    if (expandR8) {
+        std::vector<std::uint8_t> rgba(firstBytes * desc.layers);
+        for (std::size_t i = 0; i < texels * desc.layers; ++i) {
+            rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = texture.pixels[i];
+            rgba[i * 4 + 3] = 255;
+        }
+        first = out.keep(std::move(rgba));
+    }
+    for (std::uint32_t layer = 0; layer < desc.layers; ++layer) out.add(first.subspan(layer * firstBytes, firstBytes), 0, layer);
+    if (desc.mips == 1) return out;
+    auto prepared = std::span(texture.mipPixels);
+    for (std::uint32_t image = 0; image < (volume ? 1u : desc.layers); ++image) {  // Each with levels of its own.
+        const auto* previous = first.data() + image * firstBytes;
+        auto width = desc.width, height = desc.height, depth = volume ? desc.layers : 1u;
+        for (unsigned level = 1; level < desc.mips; ++level) {
+            const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2), slices = std::max(1u, depth / 2);
+            const auto slice = std::size_t(render::imageBytes(uploadFormat, w, h));
+            std::span<const std::uint8_t> pixels;
+            if (!prepared.empty()) {
+                pixels = prepared.first(slice * slices);
+                prepared = prepared.subspan(slice * slices);
+            } else {
+                std::vector<std::uint8_t> smaller(slice * slices);
+                render::smaller(texture.srgb, uploadFormat, previous, smaller.data(), width, height, depth);
+                pixels = out.keep(std::move(smaller));
+                previous = pixels.data();
+            }
+            for (std::uint32_t z = 0; z < slices; ++z) out.add(pixels.subspan(z * slice, slice), level, volume ? z : image);
+            width = w, height = h, depth = slices;
+        }
+    }
+    return out;
+}
+}  // namespace
+
 Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
+    HANIYA_TRY(fresh, Impl::make(*impl_->device, texture, false));
+    return impl_->take(*fresh);
+}
+
+Result<std::unique_ptr<GpuDevice::Impl::Fresh>> GpuDevice::Impl::make(gpu::Device& d, const render::TextureData& texture, bool aside) {
     if (auto error = render::validate(texture)) return *error;
-    auto& d = *impl_->device;
     const bool expandR8 = render::expandsR8(texture);
     const std::uint32_t layers = texture.dimension == render::TextureDimension::Cube ? 6u : texture.layers;
     gpu::TextureDesc desc;
@@ -77,87 +138,34 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
     desc.label = "texture";
     desc.dimension = mapDimension(texture.dimension);
     desc.layers = layers;
-    const auto uploadFormat = expandR8 ? render::PixelFormat::RGBA8 : texture.format;
     if (!texture.mipPixels.empty()) desc.mips = 1 + render::preparedLevels(texture);
     else if (render::hasLevels(texture))
         desc.mips = std::bit_width(std::max({texture.width, texture.height, texture.dimension == render::TextureDimension::Tex3D ? layers : 1u}));
 
+    auto fresh = std::make_unique<Fresh>(d);
+    auto& o = fresh->object;
     HANIYA_TRY(handle, d.createTexture(desc));
-    auto fail = [&](Error e) -> Result<std::uint64_t> {
-        d.destroy(handle);
-        return e;
-    };
-
-    if (!texture.pixels.empty()) {
-        std::vector<std::uint8_t> scratch;
-        const std::size_t texels = std::size_t{texture.width} * texture.height;
-        const std::size_t layerBytes = std::size_t(render::imageBytes(texture.format, texture.width, texture.height));
-        for (std::uint32_t layer = 0; layer < layers; ++layer) {
-            std::span<const std::uint8_t> src(texture.pixels.data() + layer * layerBytes, layerBytes);
-            if (expandR8) {
-                scratch.resize(texels * 4);
-                for (std::size_t i = 0; i < texels; ++i) {
-                    scratch[i * 4] = scratch[i * 4 + 1] = scratch[i * 4 + 2] = src[i];
-                    scratch[i * 4 + 3] = 255;
-                }
-                src = scratch;
-            }
-            if (auto r = d.upload(handle, std::as_bytes(src), 0, layer); std::holds_alternative<Error>(r))
-                return fail(std::get<Error>(r));
-            impl_->uploadedBytes += src.size();
-        }
-        if (desc.mips > 1) {
-            const bool volume = texture.dimension == render::TextureDimension::Tex3D;
-            const auto images = volume ? 1u : layers;  // Each with levels of its own.
-            auto prepared = std::span(texture.mipPixels);
-            for (std::uint32_t image = 0; image < images; ++image) {
-                std::vector<std::uint8_t> level0;  // Only when the pixels were expanded.
-                if (expandR8) level0.swap(scratch);
-                const auto* previous = expandR8 ? level0.data() : texture.pixels.data() + image * layerBytes;
-                auto width = desc.width, height = desc.height, depth = volume ? layers : 1u;
-                for (unsigned level = 1; level < desc.mips; ++level) {
-                    const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2), slices = std::max(1u, depth / 2);
-                    const auto slice = std::size_t(render::imageBytes(uploadFormat, w, h));
-                    std::span<const std::uint8_t> pixelsAtLevel;
-                    if (!prepared.empty()) {
-                        pixelsAtLevel = prepared.first(slice * slices);
-                        prepared = prepared.subspan(slice * slices);
-                    } else {
-                        if (level == 1) scratch.resize(slice * slices);
-                        render::smaller(texture.srgb, uploadFormat, previous, scratch.data(), width, height, depth);
-                        pixelsAtLevel = std::span(scratch.data(), slice * slices);
-                        previous = scratch.data();
-                    }
-                    for (std::uint32_t z = 0; z < slices; ++z)
-                        if (auto r = d.upload(handle, std::as_bytes(pixelsAtLevel.subspan(z * slice, slice)), level, volume ? z : image); std::holds_alternative<Error>(r))
-                            return fail(std::get<Error>(r));
-                    impl_->uploadedBytes += pixelsAtLevel.size();
-                    width = w, height = h, depth = slices;
-                }
-            }
-        }
-    }
-
-    Impl::Object o;
     o.texture = handle;
+    if (!texture.pixels.empty()) {
+        const auto levels = levelsOf(texture, expandR8, desc);
+        if (aside) {
+            if (auto e = d.fill(handle, levels.all)) return *e;
+        } else {
+            for (const auto& each : levels.all)
+                if (auto r = d.upload(handle, each.pixels, each.mip, each.layer); std::holds_alternative<Error>(r)) return std::get<Error>(r);
+        }
+        fresh->bytes = levels.bytes;
+    }
     o.dimension = texture.dimension;
     o.format = texture.format;
     o.filter = texture.filter;
     o.wrap = texture.wrap;
     o.wrapV = texture.wrapV.value_or(texture.wrap);
     if (desc.usage & gpu::Sampled) {
-        auto samplerSlot = impl_->samplerFor(texture.filter, texture.wrap, texture.wrapV);
-        if (auto* error = std::get_if<Error>(&samplerSlot))
-            return fail(*error);
-        auto slot = d.bindless(handle);
-        if (auto* error = std::get_if<Error>(&slot))
-            return fail(*error);
-        o.textureSlot = std::get<std::uint32_t>(slot);
-        o.samplerSlot = std::get<std::uint32_t>(samplerSlot);
+        HANIYA_TRY(slot, d.bindless(handle));
+        o.textureSlot = slot;
     }
-    const auto id = impl_->next++;
-    impl_->objects.emplace(id, std::move(o));
-    return id;
+    return fresh;
 }
 
 Result<bool> GpuDevice::uploadAtlas(std::uint64_t object, const render::TextureData& texture) {

@@ -24,6 +24,13 @@ struct Job {
     std::atomic<bool> stop{};
     Demand::Outcome outcome;
 };
+
+struct Awaiting {
+    std::atomic<int>& count;
+    const int by;
+    explicit Awaiting(std::atomic<int>& c, bool really = true) : count(c), by(really) { count += by; }
+    ~Awaiting() { count -= by; }
+};
 }  // namespace
 
 struct Demand::State {
@@ -41,6 +48,7 @@ struct Demand::State {
     std::set<std::uint64_t> over;
     std::size_t most{}, idle{};
     bool ending = false;
+    std::atomic<int> awaited{};  // While the thread of the game waits for others, which then must not wait for it to draw.
     std::vector<std::thread> threads;
 
     State(Host::Impl& impl) : host(impl), scope(impl.active->entry), limit(contentLimit(*impl.active)) {}
@@ -164,10 +172,21 @@ struct Demand::State {
         if (node.internal) return Made{std::move(*out), {}};
         auto ready = readyAsset(*out);
         if (auto* err = std::get_if<Error>(&ready)) return Error{err->code, node.key + ": " + err->path, err->message};
-        return Made{std::move(*out), std::get<0>(std::move(ready))};
+        auto& checked = std::get<0>(ready);
+        if (host.services.prepareGpu) {
+            Arriving what;
+            for (const auto& mesh : checked.meshes) what.meshes.push_back(mesh.data);
+            for (const auto& texture : checked.textures) what.textures.push_back(texture.data);
+            if (const auto* model = std::get_if<content::ModelAsset>(out->shown().get()))
+                for (const auto& material : model->materials) what.materials.push_back(material.data);
+            else if (const auto* surface = std::get_if<content::SurfaceAsset>(out->value.get())) what.materials.push_back(surface->data);
+            host.services.prepareGpu(what, [&] { return job.stop || awaited; });
+        }
+        return Made{std::move(*out), std::move(checked)};
     }
 
     void run(const std::shared_ptr<Job>& job, std::unique_lock<std::mutex>& held) {  // On the thread of the game.
+        const Awaiting awaiting(awaited);
         held.unlock();
         carryOut(*job);
         release(*job);
@@ -266,6 +285,7 @@ std::vector<std::uint64_t> Demand::finished(bool wait) {
     auto& s = *state_;
     std::unique_lock held(s.lock);
     s.runHere(held);
+    const Awaiting awaiting(s.awaited, wait);
     while (wait && s.over.size() != s.jobs.size()) {
         s.done.wait(held, [&] { return s.over.size() == s.jobs.size() || s.forHere(); });
         s.runHere(held);
@@ -281,6 +301,7 @@ std::optional<Demand::Outcome> Demand::result(std::uint64_t id) {
     std::unique_lock held(s.lock);
     const auto job = s.jobs.find(id);
     if (job == s.jobs.end()) return {};
+    const Awaiting awaiting(s.awaited);
     s.done.wait(held, [&] { return s.over.contains(id) || job->second->here; });
     if (!s.over.contains(id)) s.run(std::shared_ptr(job->second), held);
     std::erase(s.fresh, id);

@@ -26,14 +26,14 @@ enum class Curve : std::uint32_t { None, Gamma22, ToSrgb, FromSrgb };
 
 struct AtmosphereState {
     gpu::Device* device = nullptr;
-    using Pipes = std::map<std::tuple<gpu::Format, std::optional<gpu::Format>, std::uint32_t>, gpu::PipelineHandle>;  // by formats and samples
+    Pipelines* pipes = nullptr;
+    using Pipes = std::map<std::tuple<gpu::Format, std::optional<gpu::Format>, std::uint32_t>, Pipe>;  // by formats and samples
     Pipes skyPipes;
     Pipes bloomDownPipes;
     Pipes bloomUpPipes;
     Pipes tonemapPipes;
 
-    explicit AtmosphereState(gpu::Device& d) : device(&d) {}
-    ~AtmosphereState();
+    AtmosphereState(gpu::Device& d, Pipelines& p) : device(&d), pipes(&p) {}
 
     static Status validate(const Atmosphere& atm);
     static SkyParamsGpu resolveSkyParams(const Atmosphere& atm, const render::Frame& frame);

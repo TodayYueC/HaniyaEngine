@@ -80,6 +80,7 @@ struct HostCallbacks {
     // Without them, as on a server, scripts hear that they are unavailable.
     std::function<void(script::GpuRequest)> askGpu;
     std::function<std::vector<script::Arrival>(bool wait)> gpuAnswers;
+    std::function<void(const script::Arriving& what, const std::function<bool()>& stopped)> prepareGpu;  // See script::Services.
     // Pixels of a texture drawn by a shader, in the layout of job.data.
     std::function<Result<std::vector<std::uint8_t>>(const script::TextureJob& job, render::Resources& resources)> renderTexture;
 };

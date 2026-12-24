@@ -67,9 +67,9 @@ void V2Play::stop() {
     if (session_) retire();
     flights_.clear();
     reads_.reset();
-    stage_.reset();
     native_.reset();
-    session_.reset();
+    session_.reset();  // Its threads load into the stage.
+    stage_.reset();
     audio_.reset();
 }
 
@@ -86,9 +86,8 @@ world::Status V2Play::start() {
             return base::Error{base::ErrorCode::Unsupported, "project.extensions", "these extensions need another graphics device; close the window and open the game again"};
     }
     if (auto error = v2shaders::loadBuiltShaders(manifest_, *materials_)) return error;
-    atmosphere_.reset();
-    pipeline_ = {};
-    settings_ = {};
+    look_ = std::make_shared<Look>();
+    shown_.reset();
     asked_ = {};
     alpha_ = 1;
     pacer_.limit(manifest_.window.maxFps);
@@ -121,23 +120,26 @@ world::Status V2Play::start() {
     callbacks.askGpu = [this](script::GpuRequest request) { reads_->ask(std::move(request)); };
     callbacks.gpuAnswers = [this](bool wait) { return reads_->take(wait); };
     callbacks.setRenderSettings = [this](const script::RenderSettings& s) -> world::Status {
-        settings_ = s;
+        wish().settings = s;
         return {};
     };
     callbacks.setAtmosphere = [this](const std::optional<script::AtmosphereDesc>& desc) -> world::Status {
-        atmosphere_ = desc;
+        wish().atmosphere = desc;
         return {};
     };
     callbacks.setRenderPipeline = [this](const script::RenderPipelineDesc& desc) -> world::Status {
-        pipeline_ = desc;
+        wish().pipeline = desc;
         return {};
     };
     callbacks.compileShader = [this](const script::ShaderCompileRequest& request) { return materials_->compile(request); };
     callbacks.renderTexture = [this](const script::TextureJob& job, render::Resources& resources) { return bakeTexture(*device_, *materials_, resources, job.data, job.pass); };
+    callbacks.prepareGpu = [this](const script::Arriving& what, const std::function<bool()>& stopped) { stage_->loader.load(what, stopped); };
     if (extend) extend(callbacks);
 
+    stage_ = std::make_unique<Stage>(*device_, *materials_);
     auto opened = runtime::Session::open(manifest_.manifestPath, 1, std::move(callbacks));
     if (auto* error = std::get_if<base::Error>(&opened)) {
+        stage_.reset();
         audio_.reset();
         return *error;
     }
@@ -150,7 +152,6 @@ world::Status V2Play::start() {
     native_ = std::get<std::unique_ptr<native::Parts>>(std::move(native));
     input_.system.native = native_ ? native_->problems() : std::map<std::string, std::string>{};
     session_->setInput(input_);
-    stage_ = std::make_unique<Stage>(*device_, *materials_);
     clock_ = get(world::FixedClock::make(manifest_.tickHz, std::max(8u, manifest_.tickHz / 8)));
     last_ = Clock::now();
     return {};
@@ -204,12 +205,13 @@ world::Status V2Play::lastStep() {
 
 world::Status V2Play::advance() {
     const auto now = Clock::now();
-    const auto due = get(clock_->advance(std::chrono::duration_cast<std::chrono::nanoseconds>(now - last_)));
+    auto due = get(clock_->advance(std::chrono::duration_cast<std::chrono::nanoseconds>(now - last_)));
+    if (!session_->simulation().tick().value) due.steps = std::max(due.steps, 1u);  // Games set up their look in the first one.
     audio_->pass(std::chrono::duration<double>(now - last_).count());
     last_ = now;
     for (std::uint32_t i = 0; i < due.steps && !asked_.quit; ++i)
         if (auto error = step()) return error;
-    alpha_ = settings_.interpolate && session_->simulation().tick().value ? due.alpha : 1;
+    alpha_ = look_->settings.interpolate && session_->simulation().tick().value ? due.alpha : 1;
     return {};
 }
 
@@ -228,12 +230,32 @@ void V2Play::retire() {
     }
 }
 
-renderer::Options V2Play::options() const {
+V2Play::Look& V2Play::wish() {
+    if (look_.use_count() > 1) look_ = std::make_shared<Look>(*look_);
+    return *look_;
+}
+
+renderer::Options V2Play::steady(const render::Frame& frame, renderer::Options wanted) {
+    auto& renderer = stage_->renderer;
+    wanted.leaveUnready = true;
+    if (!renderer.ready(frame, swapchain_->format(), wanted)) {
+        if (shown_) {
+            auto before = options(*shown_);
+            before.leaveUnready = true;
+            if (renderer::Renderer::standsIn(before, wanted)) return before;
+        }
+        renderer.finish();
+    }
+    shown_ = look_;
+    return wanted;
+}
+
+renderer::Options V2Play::options(const Look& look) const {
     renderer::Options options;
     options.resources = &session_->resources();
-    options.atmosphere = atmosphere_;
-    options.pipeline = pipeline_;
-    v2pipeline::apply(settings_, options);
+    options.atmosphere = look.atmosphere;
+    options.pipeline = look.pipeline;
+    v2pipeline::apply(look.settings, options);
     options.mergeDraws = manifest_.optimize.mergeDraws;
     options.time = static_cast<float>((static_cast<double>(session_->simulation().tick().value) - 1 + alpha_) / manifest_.tickHz);
     options.canvas = canvas;
@@ -242,7 +264,7 @@ renderer::Options V2Play::options() const {
 }
 
 renderer::Stats V2Play::record(gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame) {
-    return get(stage_->renderer.draw(frame, list, target, options()));
+    return get(stage_->renderer.draw(frame, list, target, options(*look_)));
 }
 
 std::shared_ptr<const render::Frame> V2Play::frame() {
@@ -265,7 +287,7 @@ std::optional<V2Play::Picked> V2Play::pick(std::uint32_t x, std::uint32_t y) {
     check(stage_->cache.prepare(*seen));
     const auto ids = get(device_->createTexture({swapchain_->width(), swapchain_->height(), gpu::Format::R32Uint, gpu::RenderTarget | gpu::CopySource, "picked"}));
     auto commands = device_->commands();
-    auto how = options();
+    auto how = options(*look_);
     how.atmosphere.reset();
     how.pipeline = {};
     (void)get(stage_->renderer.drawIds(*seen, commands, ids, how));
@@ -288,6 +310,7 @@ std::optional<V2Play::Picked> V2Play::pick(std::uint32_t x, std::uint32_t y) {
 }
 
 std::optional<renderer::Stats> V2Play::draw() {
+    if (session_) stage_->loader.pump();  // Even when nothing is visible, as with a minimized window.
     auto target = get(swapchain_->acquire());
     retire();
     if (!target) return {};
@@ -297,8 +320,9 @@ std::optional<renderer::Stats> V2Play::draw() {
     if (session_) {
         frame = this->frame();
         check(stage_->cache.prepare(*frame));
-        auto how = options();
+        auto how = options(*look_);
         reads_->before(how);
+        how = steady(*frame, std::move(how));
         stats = get(stage_->renderer.draw(*frame, commands, target, how));
         check(reads_->after(stage_->renderer, commands, frame, how, swapchain_->width(), swapchain_->height(), stats));
     } else {

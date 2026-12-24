@@ -1,5 +1,6 @@
 #pragma once
 // A v2 game in a window. The player and the preview run it through this same code.
+#include "GpuLoader.hpp"
 #include "GpuReads.hpp"
 #include "V2Data.hpp"
 #include "V2Text.hpp"
@@ -82,7 +83,14 @@ private:
         renderer::GpuDevice objects;
         render::DeviceCache cache;
         renderer::Renderer renderer;
-        Stage(gpu::Device& device, renderer::Materials& materials) : objects(device), cache(objects), renderer(device, objects, cache, materials) {}
+        GpuLoader loader;
+        Stage(gpu::Device& device, renderer::Materials& materials)
+            : objects(device), cache(objects), renderer(device, objects, cache, materials), loader(objects, cache, renderer) {}
+    };
+    struct Look {
+        std::optional<renderer::Atmosphere> atmosphere;
+        renderer::RenderPipelineDesc pipeline;
+        script::RenderSettings settings;
     };
     struct Platform {
         explicit Platform(const std::string& loader);
@@ -90,7 +98,7 @@ private:
     } platform_;
 
     void retire();
-    renderer::Options options() const;
+    renderer::Options options(const Look& look) const;
     std::shared_ptr<const render::Frame> frame();
     renderer::Stats record(gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame);
 
@@ -117,9 +125,11 @@ private:
     LoopRequests asked_;
     script::WindowRequest mouse_;  // Held back by holdMouse.
     script::InputState input_;
-    std::optional<renderer::Atmosphere> atmosphere_;
-    renderer::RenderPipelineDesc pipeline_;
-    script::RenderSettings settings_;
+    Look& wish();  // The look the game asks for, to change it.
+    // Or, while pipelines for it are made, the last one that had all of its own.
+    renderer::Options steady(const render::Frame& frame, renderer::Options wanted);
+    std::shared_ptr<Look> look_ = std::make_shared<Look>();
+    std::shared_ptr<const Look> shown_;
     std::uint64_t frame_ = 0;
     float alpha_ = 1;  // Between the last two steps; 1 shows the present state.
     double gpuMs_ = 0;

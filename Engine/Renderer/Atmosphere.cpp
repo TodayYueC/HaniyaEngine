@@ -27,13 +27,6 @@ bool finiteVec3(const render::Vec3& v) noexcept {
 
 }  // namespace
 
-AtmosphereState::~AtmosphereState() {
-    if (!device) return;
-    for (auto* table : {&skyPipes, &bloomDownPipes, &bloomUpPipes, &tonemapPipes})
-        for (auto& [k, p] : *table)
-            device->destroy(p);
-}
-
 Status AtmosphereState::validate(const Atmosphere& a) {
     if (!std::isfinite(a.exposure) || a.exposure < 0.0f)
         return Error{ErrorCode::InvalidValue, "atmosphere.exposure", "exposure must be finite and >= 0"};
@@ -150,7 +143,7 @@ Result<gpu::PipelineHandle> AtmosphereState::getPipe(Pipes& table, Materials::Im
                                                      const char* fragName, gpu::Format format, std::optional<gpu::Format> depth, std::uint32_t samples) {
     const auto key = std::tuple{format, depth, samples};
     if (auto it = table.find(key); it != table.end())
-        return it->second;
+        return pipes->handle(it->second);
     const auto* vs = materials.atmosphere.find("fsVert");
     const auto* fs = materials.atmosphere.find(fragName);
     if (!vs || !fs)
@@ -169,9 +162,7 @@ Result<gpu::PipelineHandle> AtmosphereState::getPipe(Pipes& table, Materials::Im
     d.blend = gpu::Blend::Opaque;
     d.pushConstantBytes = sizeof(AtmPush);
     d.label = std::string("atmosphere ") + fragName;
-    HANIYA_TRY(p, device->createPipeline(d));
-    table.emplace(key, p);
-    return p;
+    return pipes->handle(table.emplace(key, pipes->store->want(std::move(d))).first->second);
 }
 
 Status AtmosphereState::drawDefaultSky(gpu::CommandList& list, Materials::Impl& materials, gpu::Format format, gpu::Format depth, std::uint32_t samples,

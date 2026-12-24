@@ -9,7 +9,6 @@
 namespace haniya::renderer::detail {
 
 SmoothingState::~SmoothingState() {
-    for (auto& [key, p] : pipelines) device->destroy(p);
     for (auto* pair : {&colour, &state})
         for (auto t : *pair)
             if (t) device->destroy(t);
@@ -19,7 +18,7 @@ SmoothingState::~SmoothingState() {
 Result<gpu::PipelineHandle> SmoothingState::pipeline(const Materials::Impl& materials, const char* fragment,
                                                      std::vector<gpu::Format> colours, std::optional<gpu::Format> depth, std::uint32_t samples) {
     const auto key = std::make_tuple(std::string(fragment), colours, depth, samples);
-    if (auto it = pipelines.find(key); it != pipelines.end()) return it->second;
+    if (auto it = pipelines.find(key); it != pipelines.end()) return pipes->handle(it->second);
     const auto* vs = materials.smoothing.find("fullVertex");
     const auto* fs = materials.smoothing.find(fragment);
     gpu::GraphicsPipelineDesc d;
@@ -35,9 +34,7 @@ Result<gpu::PipelineHandle> SmoothingState::pipeline(const Materials::Impl& mate
     d.samples = samples;
     d.pushConstantBytes = sizeof(SmoothingPush);
     d.label = std::string("smoothing ") + fragment;
-    HANIYA_TRY(p, device->createPipeline(d));
-    pipelines.emplace(key, p);
-    return p;
+    return pipes->handle(pipelines.emplace(key, pipes->store->want(std::move(d))).first->second);
 }
 
 Status SmoothingState::resize(std::uint32_t w, std::uint32_t h) {

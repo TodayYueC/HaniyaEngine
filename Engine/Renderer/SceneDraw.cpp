@@ -64,7 +64,7 @@ Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, const PassShap
         ++stats.drawCalls;
         ++stats.inputTriangles;
     } else if (hasDefaultSky && skyParamsBuf) {
-        if (!impl.atm) impl.atm = std::make_unique<AtmosphereState>(*device);
+        if (!impl.atm) impl.atm = std::make_unique<AtmosphereState>(*device, impl.pipes);
         return impl.atm->drawDefaultSky(l, *materials, pass.format, *pass.depth, pass.samples, *w.view, w.aspect, w.jitter, slotOf(skyParamsBuf), pass.encode, stats);
     }
     return {};
@@ -112,6 +112,11 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
     // the shader's branch. Slot zero can also be a real atlas, so use a separate flag.
     constants.hasShadowMap = (!motion && shadowMap != noTexture ? 1u : 0u) | pass.inputs << 1;
     constants.shadowMap = shadowMap != noTexture ? shadowMap : 0;
+    if (impl.pipes.rehearsing && which != Which::Canvas) {
+        const auto kind = motion ? Kind::Motion : which == Which::Shadow ? Kind::Shadow : Kind::Opaque;
+        const Renderer::Impl::Shape shape{kind, pass.format, pass.samples, pass.depth, pass.output ? std::optional(*pass.output) : std::nullopt, pass.queue, unlit && kind != Kind::Shadow, activeFog};
+        if (std::ranges::find(impl.shapes, shape) == impl.shapes.end()) impl.shapes.push_back(shape);
+    }
     const auto lit = std::pair{constants.frame, constants.clusters};
     for (const auto& w : works) {
         if (which == Which::Offscreen) {
@@ -173,7 +178,17 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
                 shader = &standard;
             }
             HANIYA_TRY(handle, impl.pipeline(*shader, kind, material, pass.format, unlit && !w.shadow,
-                                             mesh->topology, activeFog, pass.samples, pass.depth, pass.output));
+                                             mesh->topology, activeFog, pass.samples, pass.depth, pass.output, options.leaveUnready));
+            if (!handle) {
+                ++stats.leftOut;
+                const auto end = b + w.draws[b];
+                // Once it is drawn, the history knows only what was behind it.
+                if (temporal && !motion && !w.shadow)
+                    for (; b < end; ++b)
+                        for (auto k = w.batches[b].first; k < w.batches[b].end; ++k) impl.smoothing->fresh.push_back(w.records[4 * k]);
+                b = end;
+                continue;
+            }
             if (handle.index != current.index || handle.generation != current.generation) {
                 l.setPipeline(handle);
                 current = handle;

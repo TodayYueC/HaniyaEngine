@@ -38,18 +38,13 @@ IblState::~IblState() {
     for (auto t : {envCube, irradianceCube, prefilterCube, brdfLut})
         if (t) device->destroy(t);
     if (iblSampler) device->destroy(iblSampler);
-    for (auto p : {envSkyPipe, envMipPipe, irrPipe, prefPipe, brdfPipe})
-        if (p) device->destroy(p);
-    for (auto& [k, p] : customSkyPipes)
-        device->destroy(p);
 }
 
-Status IblState::pipe(Materials::Impl& materials, gpu::PipelineHandle& dst, const char* entry) {
+Status IblState::pipe(Materials::Impl& materials, Pipe& dst, const char* entry) {
     if (dst) return {};
     const auto* e = materials.ibl.find(entry);
     if (!e) return Error{ErrorCode::MissingInput, std::string("shader.ibl.") + entry, "missing IBL shader entry"};
-    HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{e->spirv, e->name}, sizeof(IblPush), std::string("ibl ") + entry}));
-    dst = p;
+    dst = pipes->store->want(gpu::ComputePipelineDesc{{e->spirv, e->name}, sizeof(IblPush), std::string("ibl ") + entry});
     return {};
 }
 
@@ -79,7 +74,8 @@ Result<GraphTexture> IblState::brdf(PassGraph& graph, gpu::CommandList& list, Ma
     node.hasSideEffects = true;
     node.textures = {{table, GraphAccess::StorageWrite}};
     node.run = [this, storage, &stats](gpu::CommandList& l) -> Status {
-        l.setPipeline(brdfPipe);
+        HANIYA_TRY(pipeline, pipes->handle(brdfPipe));
+        l.setPipeline(pipeline);
         IblPush pc{};
         pc.dst[0] = storage;
         pc.size = 128;
@@ -128,7 +124,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     for (const auto& [handle, entry] : {std::pair{&envSkyPipe, "envSkyMain"}, {&envMipPipe, "envMipMain"}, {&irrPipe, "irradianceMain"}, {&prefPipe, "prefilterMain"}})
         if (auto e = pipe(materials, *handle, entry)) return *e;
 
-    gpu::PipelineHandle customSkyPipe{};
+    Pipe customSkyPipe;
     std::uint64_t skyGen = 0;
     if (useCustomSky) {
         skyGen = materials.entries.at(activeSky).generation;
@@ -138,7 +134,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         } else {
             for (auto pit = customSkyPipes.begin(); pit != customSkyPipes.end();) {
                 if (pit->first.first == activeSky && pit->first.second != skyGen) {
-                    device->destroy(pit->second);
+                    pipes->store->forget(pit->second);
                     pit = customSkyPipes.erase(pit);
                 } else {
                     ++pit;
@@ -147,9 +143,8 @@ Result<std::vector<GraphTexture>> IblState::prepare(
             HANIYA_TRY(compiled, materials.skyCube(activeSky));
             const auto* entry = compiled->find("envCustomSkyMain");
             if (!entry) return Error{ErrorCode::MissingInput, "shader." + activeSky, "missing envCustomSkyMain"};
-            HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{entry->spirv, entry->name}, sizeof(SkyCubePush), "ibl sky " + activeSky}));
-            customSkyPipes.emplace(pkey, p);
-            customSkyPipe = p;
+            customSkyPipe = pipes->store->want(gpu::ComputePipelineDesc{{entry->spirv, entry->name}, sizeof(SkyCubePush), "ibl sky " + activeSky});
+            customSkyPipes.emplace(pkey, customSkyPipe);
         }
     }
 
@@ -271,16 +266,19 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     node.run = [this, useCustomSky, customSkyPipe, envSlot, skyParamsSlot, frameBufSlot,
                 sunIsLight = nextKey.sunIsLight, envStorage = std::move(envStorage), irrStorage,
                 prefStorage = std::move(prefStorage), &stats](gpu::CommandList& l) -> Status {
+        HANIYA_TRY(sky, pipes->handle(useCustomSky ? customSkyPipe : envSkyPipe));
+        HANIYA_TRY(smaller, pipes->handle(envMipPipe));
+        HANIYA_TRY(irradiance, pipes->handle(irrPipe));
+        HANIYA_TRY(reflections, pipes->handle(prefPipe));
         l.useStorage(envCube);
+        l.setPipeline(sky);
         if (useCustomSky) {
-            l.setPipeline(customSkyPipe);
             SkyCubePush pc{};
             for (int f = 0; f < 6; ++f) pc.dst[f] = envStorage[0][f];
             pc.size = envSize;
             pc.frame = frameBufSlot;
             l.pushConstants(std::as_bytes(std::span(&pc, 1)));
         } else {
-            l.setPipeline(envSkyPipe);
             IblPush pc{};
             for (int f = 0; f < 6; ++f) pc.dst[f] = envStorage[0][f];
             pc.src = skyParamsSlot;
@@ -290,7 +288,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         }
         l.dispatch((envSize + 7) / 8, (envSize + 7) / 8, 6);
         ++stats.dispatches;
-        l.setPipeline(envMipPipe);
+        l.setPipeline(smaller);
         for (std::size_t m = 1; m < envStorage.size(); ++m) {
             l.barrier();
             for (int f = 0; f < 6; ++f) {
@@ -305,7 +303,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         }
         l.use(envCube);  // GENERAL -> SHADER_READ_ONLY_OPTIMAL
 
-        l.setPipeline(irrPipe);
+        l.setPipeline(irradiance);
         {
             IblPush pc{};
             for (int f = 0; f < 6; ++f) pc.dst[f] = irrStorage[f];
@@ -317,7 +315,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
             l.dispatch((irrSize + 7) / 8, (irrSize + 7) / 8, 6);
             ++stats.dispatches;
         }
-        l.setPipeline(prefPipe);
+        l.setPipeline(reflections);
         for (std::uint32_t m = 0; m < prefMips; ++m) {
             const std::uint32_t mSize = std::max(1u, prefSize >> m);
             IblPush pc{};

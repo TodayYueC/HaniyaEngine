@@ -15,6 +15,10 @@ bool colourTarget(gpu::Format f) {
 }
 }  // namespace
 
+bool allUnlit(const render::Frame& frame) {
+    return !frame.materials.empty() && std::ranges::all_of(frame.materials, [](const auto& m) { return m.second.unlit && m.second.shader.empty(); });
+}
+
 void FrameRecorder::finishPhase(double& ms) {
     if (!options.measureCpu) return;
     const auto now = Clock::now();
@@ -103,8 +107,7 @@ void FrameRecorder::resolveShaders() {
     stats.reads.resize(options.reads.size());
     hasDefaultSky = !ids && activeSky.empty() && options.atmosphere.has_value() && (options.atmosphere->sky.texture || options.atmosphere->sky.mode != SkyMode::None);
     const bool plain = !ids && !useM2C && activeSky.empty() && activeFog.empty();
-    unlit = plain && std::all_of(frame.materials.begin(), frame.materials.end(),
-                                 [](const auto& m) { return m.second.unlit && m.second.shader.empty(); });
+    unlit = plain && allUnlit(frame);
     // Effects that exist run on the 3D image; missing ones are reported and left out.
     if (!ids)
         for (const auto& name : options.effects) {

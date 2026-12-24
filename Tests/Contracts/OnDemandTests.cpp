@@ -1,6 +1,7 @@
 // Assets with onDemand: loaded beside the running game, let go again, and the same from a project as from its release.
 #include "GameUnderTest.hpp"
 #include <haniya/cook/Project.hpp>
+#include <atomic>
 #include <iostream>
 #include <random>
 #include <thread>
@@ -184,6 +185,51 @@ defineSystem({ name: "s", run(ctx) {
     ok(game.session->step());
 }
 
+// The graphics card gets an asset before the game hears of it, but nobody waits for a picture that cannot come.
+void testCard(const fs::path& tmp) {
+    const std::string text = R"js(import { defineAsset, defineMaterial, defineSystem, gen } from "@haniya/engine";
+const dots = defineAsset("dots", gen.checker({ width: 64, height: 64 }), { onDemand: true });
+const box = defineAsset("box", gen.box({ width: 1, height: 1, depth: 1 }), { onDemand: true });
+const dotted = defineMaterial("dotted", { baseTexture: dots, shader: "sparks" }, { onDemand: true });
+let loading;
+defineSystem({ name: "s", run(ctx) {
+  if (!loading) loading = [ctx.assets.load(box), ctx.assets.load(dotted)];
+  else if (loading.every((l) => l.state === "done")) { console.log("both there"); loading = [loading[0], { state: "over" }]; }
+} });)js";
+    struct Card { std::atomic<int> meshes{}, textures{}, materials{}, inside{}; std::atomic<bool> has{}; };
+    const auto run = [&](const char* name, bool waits, Card& card) {
+        return Game(tmp / name, text, tmp / "user", waits, "", [&](runtime::HostCallbacks& callbacks) {
+            callbacks.prepareGpu = [&](const script::Arriving& what, const std::function<bool()>& stopped) {
+                ++card.inside;
+                card.meshes += int(what.meshes.size()), card.textures += int(what.textures.size());
+                for (const auto& material : what.materials) card.materials += material.shader == "sparks";
+                while (!card.has && !stopped()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                --card.inside;
+            };
+        });
+    };
+    {
+        Card card;
+        auto game = run("card", false, card);
+        for (int i = 0; i < 2000 && !(card.meshes == 1 && card.textures == 1); ++i) ok(game.session->step()), std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        check(card.meshes == 1 && card.textures == 1, "it is asked to take them");
+        for (int i = 0; i < 20; ++i) ok(game.session->step());
+        check(game.session->host().log().empty() && card.inside > 0, "the game hears nothing before it has them");
+        card.has = true;
+        for (int i = 0; i < 2000 && game.session->host().log().empty(); ++i) ok(game.session->step()), std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        expect(game.session->host().log(), "both there");
+        check(card.materials == 1, "materials say what they are drawn with");
+    }
+    Card never;
+    expect(run("waits", true, never).log(6), "both there");  // Steps wait for what was asked for.
+    {
+        auto game = run("closed", false, never);
+        for (int i = 0; i < 2000 && !never.inside; ++i) ok(game.session->step()), std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        check(never.inside > 0, "something is under way when the game ends");
+    }
+    check(never.inside == 0, "it ends with the game");
+}
+
 void testDamage(const fs::path& tmp) {
     auto bytes = get(tmp / "release/built/content.bin");
     const auto opened = [&](const std::string& content) {
@@ -224,6 +270,7 @@ int main() {
         testLoading(tmp);
         testBeside(tmp);
         testMany(tmp);
+        testCard(tmp);
         testDamage(tmp);
         std::cout << "OnDemandTests passed\n";
     } catch (const std::exception& e) {

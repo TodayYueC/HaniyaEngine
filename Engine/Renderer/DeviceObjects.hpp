@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -85,6 +86,25 @@ struct GpuDevice::Impl {
         render::Filter filter = render::Filter::Linear;
         render::Wrap wrap = render::Wrap::Repeat, wrapV = render::Wrap::Repeat;
     };
+    // Made, but not known to the others yet.
+    struct Fresh {
+        gpu::Device* device{};
+        Object object;
+        std::vector<std::byte> indices;  // Of a mesh, for a page.
+        std::uint64_t bytes = 0;
+        Fresh(gpu::Device& d) : device(&d) {}
+        Fresh(const Fresh&) = delete;
+        ~Fresh() {
+            if (!device) return;
+            if (object.buffer) device->destroy(object.buffer);
+            if (object.texture) device->destroy(object.texture);
+        }
+    };
+    // With `aside` from any thread, not through the ring that the one which draws uses.
+    static Result<std::unique_ptr<Fresh>> make(gpu::Device& device, const render::MeshData& mesh, bool aside);
+    static Result<std::unique_ptr<Fresh>> make(gpu::Device& device, const render::TextureData& texture, bool aside);
+    Result<std::uint64_t> take(Fresh& fresh);
+
     gpu::Device* device{};
     std::unordered_map<std::uint64_t, Object> objects;
     std::uint64_t next = 1;

@@ -3,6 +3,7 @@
 #include "DeviceObjects.hpp"
 #include "Graph.hpp"
 #include "Materials.hpp"
+#include "PipelineStore.hpp"
 
 #include <array>
 #include <atomic>
@@ -215,7 +216,29 @@ struct Renderer::Impl {
     GpuDevice::Impl* objects{};
     render::DeviceCache* cache{};
     Materials::Impl* materials{};
-    std::map<detail::PipelineKey, gpu::PipelineHandle> pipelines;
+    detail::Pipelines pipes;
+    struct MaterialPipe {
+        detail::Pipe pipe;
+        bool drawn = false;
+    };
+    std::map<detail::PipelineKey, MaterialPipe> pipelines;
+    // A pass that draws the scene, for materials that come later.
+    struct Shape {
+        detail::Kind kind{};  // Of what is solid: Opaque, Shadow or Motion.
+        gpu::Format format{};
+        std::uint32_t samples = 1;
+        std::optional<gpu::Format> depth;
+        std::optional<detail::SceneOutput> output;
+        render::SceneQueue queue = render::SceneQueue::All;
+        bool unlit = false;
+        std::string fog;
+        bool operator==(const Shape&) const = default;
+    };
+    std::vector<Shape> shapes;  // Of the look that is drawn, or while rehearsing of the one that is rehearsed.
+    std::map<std::string, std::vector<Shape>> looks;  // Whose pipelines are all there, with their passes.
+    std::string coming;                               // The look that was rehearsed last, while pipelines are missing.
+    std::vector<Shape> rehearsed;
+    std::vector<detail::Pipe> awaited;
     // The scene's depth; pick ids need a second one while the 3D image has another size.
     struct Depth {
         gpu::TextureHandle texture;
@@ -223,10 +246,10 @@ struct Renderer::Impl {
         gpu::Format format = gpu::Format::D32Float;  // With stencil only while something uses it.
     };
     std::array<Depth, 2> depths;
-    std::array<gpu::PipelineHandle, 3> cullers{};
-    gpu::PipelineHandle clusterer{};
-    std::map<std::tuple<std::string, std::uint64_t, int>, gpu::PipelineHandle> effectPipelines;
-    std::map<std::tuple<std::string, std::uint64_t, int, gpu::Format, std::uint32_t>, gpu::PipelineHandle> skyPipelines;
+    std::array<detail::Pipe, 3> cullers{};
+    detail::Pipe clusterer{};
+    std::map<std::tuple<std::string, std::uint64_t, int>, detail::Pipe> effectPipelines;
+    std::map<std::tuple<std::string, std::uint64_t, int, gpu::Format, std::uint32_t>, detail::Pipe> skyPipelines;
     gpu::SamplerHandle sampler;
     std::uint32_t samplerSlot = 0;
     std::unique_ptr<detail::TexturePool> poolStorage;
@@ -295,18 +318,25 @@ struct Renderer::Impl {
     // A deque: planning keeps references to earlier views while it appends shadow cascades.
     std::array<std::deque<Work>, 2> plans;
 
-    explicit Impl(gpu::Device& d);
+    Impl(gpu::Device& d, std::shared_ptr<detail::PipelineStore> store);
     ~Impl();
 
     Result<std::uint32_t> linearSampler();
-    const std::string& shaderOf(const render::Frame& frame, const render::DrawItem& item, detail::Kind kind) const;
+    const std::string& shaderOf(const std::string& shader, detail::Kind kind) const;
+    const std::string& shaderOf(const render::Frame& frame, const render::DrawItem& item, detail::Kind kind) const {
+        return shaderOf(frame.materials[item.materialIndex].second.shader, kind);
+    }
     bool batchable(const render::Frame& frame, const render::DrawItem& a, const render::DrawItem& b, bool ids) const;
     // Whether coarser levels of its mesh look the same: not when a shader moves the vertices or does everything itself.
     bool takesLevels(const render::Frame& frame, const render::DrawItem& item) const;
+    // Null when the pipeline is not there yet: in a rehearsal, and for what was never drawn if that is to be left out.
     Result<gpu::PipelineHandle> pipeline(const std::string& name, detail::Kind kind, const render::MaterialData& mat,
                                          gpu::Format format, bool unlit, render::Topology topology,
                                          const std::string& activeFog, std::uint32_t samples, std::optional<gpu::Format> depthFormat,
-                                         const detail::SceneOutput* output = nullptr);
+                                         const detail::SceneOutput* output = nullptr, bool leaveOut = false);
+    bool drawnBefore(const detail::PipelineKey& key) const;  // The same look of a material, in whatever pass.
+    // Asks for what these materials need in the known passes.
+    void expect(std::span<const render::MaterialData* const> wanted);
     Result<gpu::PipelineHandle> skyPipeline(const std::string& name, gpu::Format format, gpu::Format depth, std::uint32_t samples);
     Result<gpu::PipelineHandle> effectPipeline(const std::string& name, gpu::Format format);
     Result<gpu::PipelineHandle> clusterPipeline();

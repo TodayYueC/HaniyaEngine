@@ -47,7 +47,10 @@ Result<BufferHandle> Device::createBuffer(const BufferDesc& desc, std::span<cons
     object.usage = desc.usage;
     object.label = desc.label;
     VmaAllocationInfo allocated{};
-    if (VkResult r = vmaCreateBuffer(d.allocator, &info, &alloc, &object.buffer, &object.allocation, &allocated); r != VK_SUCCESS)
+    const auto create = [&] { return vmaCreateBuffer(d.allocator, &info, &alloc, &object.buffer, &object.allocation, &allocated); };
+    VkResult r = create();
+    if (r != VK_SUCCESS) d.collectAll(), r = create();
+    if (r != VK_SUCCESS)
         return vkError("buffer." + desc.label, "vmaCreateBuffer", r);
     object.mapped = allocated.pMappedData;
     if (object.mapped && !initial.empty()) {
@@ -149,7 +152,10 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     object.samples = desc.samples;
     object.usage = desc.usage;
     object.label = desc.label;
-    if (VkResult r = vmaCreateImage(d.allocator, &info, &alloc, &object.image, &object.allocation, nullptr); r != VK_SUCCESS)
+    const auto create = [&] { return vmaCreateImage(d.allocator, &info, &alloc, &object.image, &object.allocation, nullptr); };
+    VkResult r = create();
+    if (r != VK_SUCCESS) d.collectAll(), r = create();
+    if (r != VK_SUCCESS)
         return vkError(where, "vmaCreateImage", r);
     // Transfer-only images are valid copy sources but cannot have a Vulkan image view.
     if (desc.usage & (Sampled | RenderTarget | DepthTarget | StorageImage))

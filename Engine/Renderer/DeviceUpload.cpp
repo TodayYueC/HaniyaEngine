@@ -83,7 +83,23 @@ void writeClusters(std::byte* at, const render::MeshData& mesh) {
     }
 }
 
-Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::MeshData& mesh) {
+using Fresh = GpuDevice::Impl::Fresh;
+
+// The buffer of a mesh and its place in the table.
+Status createMesh(gpu::Device& d, Fresh& fresh, const std::vector<std::byte>& data, std::uint32_t usage, bool aside) {
+    const gpu::BufferDesc desc{data.size(), usage | gpu::TransferDestination, gpu::Memory::Device, "mesh", d.needs().meshUsage};
+    HANIYA_TRY(buffer, aside ? d.createBuffer(desc) : d.createBuffer(desc, data));
+    fresh.object.buffer = buffer;
+    if (aside)
+        if (auto e = d.fill(buffer, data)) return e;
+    HANIYA_TRY(slot, d.bindless(buffer));
+    fresh.object.bufferSlot = slot;
+    fresh.object.totalSize = data.size();
+    fresh.bytes = data.size() + fresh.indices.size();
+    return {};
+}
+
+Result<std::unique_ptr<Fresh>> makeCustomMesh(gpu::Device& d, const render::MeshData& mesh, bool aside) {
     if (auto error = render::validate(mesh))
         return *error;
     const std::uint32_t vcount = render::vertexCount(mesh);
@@ -137,33 +153,19 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
         if (!mesh.vertexStreams[s].empty())
             std::memcpy(data.data() + streamOffsets[s], mesh.vertexStreams[s].data(), mesh.vertexStreams[s].size());
 
-    auto& d = *impl.device;
-    HANIYA_TRY(buffer, d.createBuffer({data.size(), gpu::Index | gpu::Storage | gpu::Vertex | gpu::TransferDestination, gpu::Memory::Device, "mesh", d.needs().meshUsage}, data));
-    auto slot = d.bindless(buffer);
-    if (auto* error = std::get_if<Error>(&slot)) {
-        d.destroy(buffer);
-        return *error;
-    }
-    GpuDevice::Impl::Object o;
-    o.buffer = buffer;
-    o.bufferSlot = std::get<std::uint32_t>(slot);
+    auto fresh = std::make_unique<Fresh>(d);
+    fresh->indices = std::move(indices);
+    if (auto e = createMesh(d, *fresh, data, gpu::Index | gpu::Storage | gpu::Vertex, aside)) return *e;
+    auto& o = fresh->object;
     o.wideIndices = wide;
     o.customLayout = true;
     o.topology = mesh.topology;
     o.indexBytes = indexBytes;
     o.clusterBase = static_cast<std::uint32_t>(clusterBase);
-    o.totalSize = data.size();
     o.vertexBase = static_cast<std::uint32_t>(headerBase) | 4u;
     o.streamOffsets = std::move(streamOffsets);
     o.streamSizes = std::move(streamSizes);
-    if (auto e = impl.place(o, indices)) {
-        d.destroy(buffer);
-        return *e;
-    }
-    impl.uploadedBytes += data.size() + indices.size();
-    const auto id = impl.next++;
-    impl.objects.emplace(id, std::move(o));
-    return id;
+    return fresh;
 }
 
 Status uploadIndexRange(gpu::Device& d, const GpuDevice::Impl::Object& o, const render::MeshData& mesh,
@@ -202,9 +204,46 @@ GpuDevice::~GpuDevice() {
             impl_->device->destroy(s);
 }
 
-Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
+class GpuDevice::Loaded {
+public:
+    std::unique_ptr<Impl::Fresh> fresh;
+};
+
+Result<std::shared_ptr<GpuDevice::Loaded>> GpuDevice::load(const render::MeshData& mesh) const {
+    HANIYA_TRY(fresh, Impl::make(*impl_->device, mesh, true));
+    return std::make_shared<Loaded>(std::move(fresh));
+}
+
+Result<std::shared_ptr<GpuDevice::Loaded>> GpuDevice::load(const render::TextureData& texture) const {
+    HANIYA_TRY(fresh, Impl::make(*impl_->device, texture, true));
+    return std::make_shared<Loaded>(std::move(fresh));
+}
+
+Result<std::uint64_t> GpuDevice::take(Loaded& loaded) { return impl_->take(*loaded.fresh); }
+
+Result<std::uint64_t> GpuDevice::upload(const render::MeshData& mesh) {
+    HANIYA_TRY(fresh, Impl::make(*impl_->device, mesh, false));
+    return impl_->take(*fresh);
+}
+
+Result<std::uint64_t> GpuDevice::Impl::take(Fresh& fresh) {
+    auto& o = fresh.object;
+    if (o.texture && o.textureSlot != detail::noTexture) {
+        HANIYA_TRY(sampler, samplerFor(o.filter, o.wrap, o.wrapV));
+        o.samplerSlot = sampler;
+    }
+    if (o.buffer)
+        if (auto e = place(o, fresh.indices)) return *e;
+    uploadedBytes += fresh.bytes;
+    fresh.device = nullptr;
+    const auto id = next++;
+    objects.emplace(id, std::move(o));
+    return id;
+}
+
+Result<std::unique_ptr<Fresh>> GpuDevice::Impl::make(gpu::Device& d, const render::MeshData& source, bool aside) {
     if (!source.layout.empty())
-        return uploadCustomMesh(*impl_, source);
+        return makeCustomMesh(d, source, aside);
     render::MeshData mesh = source;
     if (mesh.normals.empty())
         if (auto error = render::computeNormals(mesh))
@@ -251,32 +290,18 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
         detail::Vertex v{{p.x, p.y, p.z}, {n.x, n.y, n.z}, {uv.x, uv.y}, {c.r, c.g, c.b, c.a}};
         std::memcpy(data.data() + vertexBase + i * stride, &v, stride);
     }
-    auto& d = *impl_->device;
-    HANIYA_TRY(buffer, d.createBuffer({data.size(), gpu::Index | gpu::Storage | gpu::TransferDestination, gpu::Memory::Device, "mesh", d.needs().meshUsage}, data));
-    auto slot = d.bindless(buffer);
-    if (auto* error = std::get_if<Error>(&slot)) {
-        d.destroy(buffer);
-        return *error;
-    }
-    Impl::Object o;
-    o.buffer = buffer;
-    o.bufferSlot = std::get<std::uint32_t>(slot);
+    auto fresh = std::make_unique<Fresh>(d);
+    fresh->indices = std::move(indices);
+    if (auto e = createMesh(d, *fresh, data, gpu::Index | gpu::Storage, aside)) return *e;
+    auto& o = fresh->object;
     o.wideIndices = wide;
     o.indexBytes = indexBytes;
     o.clusterBase = static_cast<std::uint32_t>(clusterBase);
-    o.totalSize = data.size();
     o.legacyVertexCount = static_cast<std::uint32_t>(mesh.positions.size());
     o.vertexBase = static_cast<std::uint32_t>(vertexBase) | (mesh.colors.empty() ? 2u : 0u) |
                    (mesh.uvs1.empty() ? 0u : 8u) | (mesh.tangents.empty() ? 0u : 1u);
     o.topology = mesh.topology;
-    if (auto e = impl_->place(o, indices)) {
-        d.destroy(buffer);
-        return *e;
-    }
-    impl_->uploadedBytes += data.size() + indices.size();
-    const auto id = impl_->next++;
-    impl_->objects.emplace(id, std::move(o));
-    return id;
+    return fresh;
 }
 
 Result<bool> GpuDevice::updateMesh(std::uint64_t object, const render::MeshData& mesh,

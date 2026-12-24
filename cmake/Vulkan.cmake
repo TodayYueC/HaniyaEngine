@@ -26,7 +26,7 @@ endif()
 FetchContent_MakeAvailable(vulkan_headers volk vma slang)
 
 add_library(haniya_gpu STATIC Engine/Gpu/Instance.cpp Engine/Gpu/Formats.cpp Engine/Gpu/Device.cpp Engine/Gpu/Resources.cpp Engine/Gpu/Pipelines.cpp Engine/Gpu/StorageViews.cpp
-  Engine/Gpu/Commands.cpp Engine/Gpu/Submit.cpp Engine/Gpu/Transfer.cpp Engine/Gpu/Statistics.cpp Engine/Gpu/Swapchain.cpp Engine/Gpu/Needs.cpp Engine/Gpu/Native.cpp
+  Engine/Gpu/Commands.cpp Engine/Gpu/Submit.cpp Engine/Gpu/Transfer.cpp Engine/Gpu/Fill.cpp Engine/Gpu/Statistics.cpp Engine/Gpu/Swapchain.cpp Engine/Gpu/Needs.cpp Engine/Gpu/Native.cpp
   Engine/Gpu/Vma.cpp "${volk_SOURCE_DIR}/volk.c")
 target_include_directories(haniya_gpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Gpu/include")
 target_include_directories(haniya_gpu SYSTEM PRIVATE "${volk_SOURCE_DIR}" "${vma_SOURCE_DIR}/include")
@@ -56,7 +56,7 @@ target_link_libraries(haniya_shaders PUBLIC haniya_base PRIVATE haniya_slang)
 install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.txt COMPONENT Editor OPTIONAL)
 
 # G03: draws render frames with haniya_gpu; replaces the raylib FrameRenderer.
-add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/Materials.cpp Engine/Renderer/ShaderLibrary.cpp
+add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/PipelineStore.cpp Engine/Renderer/Rehearsal.cpp Engine/Renderer/Materials.cpp Engine/Renderer/ShaderLibrary.cpp
   Engine/Renderer/FrameRecorder.cpp Engine/Renderer/SceneUpload.cpp Engine/Renderer/ViewPlan.cpp
   Engine/Renderer/FrameUpload.cpp Engine/Renderer/SceneDraw.cpp
   Engine/Renderer/ViewMath.cpp Engine/Renderer/DeviceUpload.cpp
@@ -231,6 +231,11 @@ if(BUILD_TESTING)
   haniya_slang_runtime(SmoothingSceneTests)
   add_test(NAME SmoothingScene COMMAND SmoothingSceneTests ${validation_args})
   set_tests_properties(SmoothingScene PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
+  add_executable(BackgroundTests Tests/Contracts/BackgroundTests.cpp)
+  target_link_libraries(BackgroundTests PRIVATE haniya_material_compiler)
+  haniya_slang_runtime(BackgroundTests)
+  add_test(NAME Background COMMAND BackgroundTests ${validation_args})
+  set_tests_properties(Background PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   if(HANIYA_GRAPHICS_TESTS)
     add_executable(WindowTests Tests/Contracts/WindowTests.cpp)
     target_link_libraries(WindowTests PRIVATE haniya_gpu haniya_platform SDL3::SDL3-static)

@@ -423,9 +423,7 @@ void CommandList::setLineWidth(float pixels) {
 }
 
 void CommandList::release(BufferHandle h) {
-    auto& s = *impl_;
-    if (s.error)
-        return;
+    auto& s = *impl_;  // Also after an error: the buffer goes with the list.
     std::shared_lock guard(s.device->lock);
     if (!s.device->buffers.get(h))
         return s.fail(stale("commands.release", "buffer"));

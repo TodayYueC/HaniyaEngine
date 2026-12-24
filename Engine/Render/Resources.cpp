@@ -47,6 +47,12 @@ std::vector<BufferDelta> Resources::bufferDeltas(BufferHandle h) const {
 const MeshData* Resources::mesh(MeshHandle h) const { return live(impl_->meshes, h); }
 const TextureData* Resources::texture(TextureHandle h) const { return live(impl_->textures, h); }
 const MaterialData* Resources::material(MaterialHandle h) const { return live(impl_->materials, h); }
+std::vector<const MaterialData*> Resources::materials() const {
+    std::vector<const MaterialData*> out;
+    for (const auto& s : impl_->materials.slots)
+        if (s.state == State::Live) out.push_back(s.data.get());
+    return out;
+}
 const BufferData* Resources::buffer(BufferHandle h) const { return live(impl_->buffers, h); }
 
 std::string Resources::name(MeshHandle h) const { const auto* s = impl_->meshes.find(h); return s ? s->name : std::string(); }

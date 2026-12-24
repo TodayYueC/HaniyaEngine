@@ -125,7 +125,7 @@ Swapchain::Impl::~Impl() {
     auto& vki = d.instance->vki;
     std::unique_lock guard(d.lock);
     d.vk.vkDeviceWaitIdle(d.device);
-    d.collect();
+    d.collect(true);
     destroyImages();
     for (auto s : acquired)
         if (s)

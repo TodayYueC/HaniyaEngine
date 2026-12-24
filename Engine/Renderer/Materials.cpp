@@ -117,6 +117,20 @@ Status Materials::compile(const ShaderSource& source) {
                  "project.haniya for shaders that are written while the game runs"};
 }
 
+bool Materials::Impl::knows(const Variant& names) const {
+    std::array<std::uint64_t, 3> generations{};
+    detail::ShaderLibrary::Digests digests;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (names[i].empty()) continue;
+        const auto it = entries.find(names[i]);
+        if (it == entries.end()) return false;
+        generations[i] = it->second.generation;
+        digests[i] = it->second.digest;
+    }
+    const auto it = variants.find(names);
+    return (it != variants.end() && it->second.first == generations) || (library && library->variants.contains(digests));
+}
+
 Result<const Materials::Impl::Entry*> Materials::Impl::variant(const Variant& names) {
     std::array<std::uint64_t, 3> generations{};
     detail::ShaderLibrary::Digests digests;

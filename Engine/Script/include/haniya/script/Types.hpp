@@ -209,6 +209,13 @@ struct DebugLine {
 };
 struct TestInfo { std::string name, location; };
 
+// What an asset with onDemand brings for the graphics card. The materials have no textures yet.
+struct Arriving {
+    std::vector<std::shared_ptr<const render::MeshData>> meshes;
+    std::vector<std::shared_ptr<const render::TextureData>> textures;
+    std::vector<render::MaterialData> materials;
+};
+
 class LoadWatch;  // For tools; see watchLoads in Build.hpp.
 struct Services {
     render::Resources* resources = nullptr;
@@ -261,6 +268,8 @@ struct Services {
     std::shared_ptr<const std::vector<content::Packed>> packed;
     std::function<Result<std::shared_ptr<const content::Value>>(const content::Packed&)> readPacked;  // Of those that were made. Any thread.
     std::vector<std::string> startContent;  // Assets that are there from the start although they are declared with onDemand.
+    // Any thread: brings what an asset on demand holds to the graphics card before the game hears that it is there.
+    std::function<void(const Arriving& what, const std::function<bool()>& stopped)> prepareGpu;
     bool levels = true;  // Static models get levels of detail where they have none.
     struct Stripped { std::string path, original, text; };  // Digests as in Host::bindings.
     std::vector<Stripped> stripped;

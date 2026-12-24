@@ -92,6 +92,7 @@ Status PipelineGraphBuilder::nativeNode(const RenderPassDesc& p, PassNode& node)
             l.useStorage(texture);
             pass.images[name] = {texture, NativeUse::Storage, ref.mip, ref.layer};
         }
+        if (impl.pipes.rehearsing) return {};  // The extension makes its own.
         for (const auto& [name, ref] : p.buffers) {
             HANIYA_TRY(object, resolveResourceBuf(impl, ctx.frame, opt, ref.buffer, "pipeline.pass." + p.name));
             l.use(object->buffer);

@@ -32,7 +32,7 @@ void reproject(const float now[4][4], const float past[4][4], float out[4][4]) {
 
 // Before the views are planned: history images, and this draw's place in the jitter pattern.
 Status FrameRecorder::beginTemporal() {
-    if (!impl.smoothing) impl.smoothing = std::make_unique<SmoothingState>(*device);
+    if (!impl.smoothing) impl.smoothing = std::make_unique<SmoothingState>(*device, impl.pipes);
     auto& s = *impl.smoothing;
     if (auto e = s.resize(width, height)) return e;
     // Drawing the same frame again accumulates; what it says about jumps counts once.
@@ -241,7 +241,7 @@ bool FrameRecorder::movesOnItsOwn(const Work& w, std::size_t b) const {
             if (it->second.mode == ShaderMode::Raw) return it->second.shader.find("motionVertexMain") != nullptr;
             if (it->second.mode == ShaderMode::Hooks && hasHook(it->second.hooks, ShaderHook::Vertex)) return true;
         }
-    if (w.kinds[b] == Kind::Blended || pastMeshes[item.meshIndex] != noTexture) return true;
+    if (impl.pipes.rehearsing || w.kinds[b] == Kind::Blended || pastMeshes[item.meshIndex] != noTexture) return true;
     const auto& moving = impl.smoothing->moving;
     for (std::uint32_t r = w.batches[b].first; r < w.batches[b].end; ++r)
         if (moving[w.records[4 * r]]) return true;

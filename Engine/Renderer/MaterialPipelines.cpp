@@ -111,9 +111,8 @@ detail::MaterialExtensionGpu extensionOf(const render::MaterialData& m) {
 }
 }  // namespace
 
-const std::string& Renderer::Impl::shaderOf(const render::Frame& frame, const render::DrawItem& item, detail::Kind kind) const {
+const std::string& Renderer::Impl::shaderOf(const std::string& shader, detail::Kind kind) const {
     static const std::string standard;
-    const auto& shader = frame.materials[item.materialIndex].second.shader;
     if (shader.empty()) return standard;
     const auto it = materials->entries.find(shader);
     if (it == materials->entries.end()) return standard;
@@ -153,7 +152,7 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
                                                      const render::MaterialData& mat, gpu::Format format,
                                                      bool unlit, render::Topology topology,
                                                      const std::string& activeFog, std::uint32_t samples, std::optional<gpu::Format> depthFormat,
-                                                     const detail::SceneOutput* output) {
+                                                     const detail::SceneOutput* output, bool leaveOut) {
     const auto& baseEntry = materials->entries.at(name);
     const bool ids = kind == detail::Kind::Ids || kind == detail::Kind::IdsCanvas;
     const bool canvas = kind == detail::Kind::Canvas || kind == detail::Kind::IdsCanvas;
@@ -193,12 +192,18 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
         depthTest, depthWrite, std::bit_cast<std::uint32_t>(biasSlope), std::bit_cast<std::uint32_t>(biasConst),
         static_cast<int>(format), unlit && !useFog, topology, fogKeyName, output ? *output : detail::SceneOutput{}, samples, depthFormat, compare, stencil, coverage, features,
     };
+    const auto use = [&](const detail::PipelineKey& which, MaterialPipe& made) -> Result<gpu::PipelineHandle> {
+        if (made.drawn) return pipes.handle(made.pipe);
+        HANIYA_TRY(handle, pipes.handle(made.pipe, !leaveOut || detail::PipelineStore::done(made.pipe) || drawnBefore(which)));
+        made.drawn = bool(handle);
+        return handle;
+    };
     if (auto it = pipelines.find(key); it != pipelines.end())
-        return it->second;
+        return use(it->first, it->second);
     for (auto it = pipelines.begin(); it != pipelines.end();) {
         const auto& k = it->first;
         if (k.name == name && k.fogName == fogKeyName && k.output.shader == key.output.shader && k.generation != entry->generation) {
-            device->destroy(it->second);
+            pipes.store->forget(it->second.pipe);
             it = pipelines.erase(it);
         } else {
             ++it;
@@ -231,19 +236,26 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     d.stencil = stencil;
     d.pushConstantBytes = sizeof(detail::Constants);
     d.label = "material " + (name.empty() ? std::string("standard") : name);
-    HANIYA_TRY(handle, device->createPipeline(d));
-    pipelines.emplace(key, handle);
-    return handle;
+    const auto made = pipelines.emplace(key, MaterialPipe{pipes.store->want(std::move(d))}).first;
+    return use(made->first, made->second);
+}
+
+bool Renderer::Impl::drawnBefore(const detail::PipelineKey& key) const {
+    return std::ranges::any_of(pipelines, [&](const auto& each) {
+        const auto& k = each.first;
+        return each.second.drawn && k.name == key.name && k.kind == key.kind && k.features == key.features && k.topology == key.topology && k.blend == key.blend &&
+               k.cull == key.cull && k.depthTest == key.depthTest && k.depthWrite == key.depthWrite && k.depthCompare == key.depthCompare && k.stencil == key.stencil;
+    });
 }
 
 Result<gpu::PipelineHandle> Renderer::Impl::skyPipeline(const std::string& name, gpu::Format format, gpu::Format depth, std::uint32_t samples) {
     const auto& entry = materials->entries.at(name);
     const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format), depth, samples);
     if (auto it = skyPipelines.find(key); it != skyPipelines.end())
-        return it->second;
+        return pipes.handle(it->second);
     for (auto it = skyPipelines.begin(); it != skyPipelines.end();) {
         if (std::get<0>(it->first) == name && std::get<1>(it->first) != entry.generation) {
-            device->destroy(it->second);
+            pipes.store->forget(it->second);
             it = skyPipelines.erase(it);
         } else {
             ++it;
@@ -263,19 +275,17 @@ Result<gpu::PipelineHandle> Renderer::Impl::skyPipeline(const std::string& name,
     d.depthCompare = gpu::CompareOp::Always;
     d.pushConstantBytes = sizeof(detail::SkyConstants);
     d.label = "sky " + name;
-    HANIYA_TRY(handle, device->createPipeline(d));
-    skyPipelines.emplace(key, handle);
-    return handle;
+    return pipes.handle(skyPipelines.emplace(key, pipes.store->want(std::move(d))).first->second);
 }
 
 Result<gpu::PipelineHandle> Renderer::Impl::effectPipeline(const std::string& name, gpu::Format format) {
     const auto& entry = materials->effects.at(name);
     const auto key = std::make_tuple(name, entry.generation, static_cast<int>(format));
     if (auto it = effectPipelines.find(key); it != effectPipelines.end())
-        return it->second;
+        return pipes.handle(it->second);
     for (auto it = effectPipelines.begin(); it != effectPipelines.end();) {
         if (std::get<0>(it->first) == name && std::get<1>(it->first) != entry.generation) {
-            device->destroy(it->second);
+            pipes.store->forget(it->second);
             it = effectPipelines.erase(it);
         } else {
             ++it;
@@ -288,9 +298,7 @@ Result<gpu::PipelineHandle> Renderer::Impl::effectPipeline(const std::string& na
     d.cull = gpu::Cull::None;
     d.pushConstantBytes = sizeof(detail::EffectConstants);
     d.label = "effect " + name;
-    HANIYA_TRY(handle, device->createPipeline(d));
-    effectPipelines.emplace(key, handle);
-    return handle;
+    return pipes.handle(effectPipelines.emplace(key, pipes.store->want(std::move(d))).first->second);
 }
 
 Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Frame& frame, std::uint32_t) {

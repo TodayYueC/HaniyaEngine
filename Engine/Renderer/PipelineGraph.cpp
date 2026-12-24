@@ -269,9 +269,9 @@ Status PipelineGraphBuilder::addPost(bool hasAfterPost) {
 }
 
 Result<std::vector<std::string>> recordPipelineGraph(Renderer::Impl& impl, PipelineRunContext& ctx) {
-    if (!impl.customPasses) impl.customPasses = std::make_unique<CustomPassState>(*impl.device);
-    if (!impl.smoothing) impl.smoothing = std::make_unique<SmoothingState>(*impl.device);
-    if (!impl.atm) impl.atm = std::make_unique<AtmosphereState>(*impl.device);
+    if (!impl.customPasses) impl.customPasses = std::make_unique<CustomPassState>(impl.pipes);
+    if (!impl.smoothing) impl.smoothing = std::make_unique<SmoothingState>(*impl.device, impl.pipes);
+    if (!impl.atm) impl.atm = std::make_unique<AtmosphereState>(*impl.device, impl.pipes);
     PipelineGraphBuilder builder(impl, ctx);
     if (auto e = builder.build()) return *e;
     return ctx.graph->execute(ctx.list, impl.pool);

@@ -10,6 +10,8 @@
 
 namespace haniya::renderer::detail {
 
+bool allUnlit(const render::Frame& frame);  // Such frames can do with simpler pipelines.
+
 struct FrameRecorder {
     using Work = Renderer::Impl::Work;
     enum class Which { All, ThreeD, Canvas, Shadow, Offscreen, Motion };

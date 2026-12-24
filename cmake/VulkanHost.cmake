@@ -134,7 +134,7 @@ endif()
 
 # player-shaders is the one of games that write shaders while they run (build.shaderCompiler).
 foreach(player_target player player-shaders)
-  add_executable(${player_target} Apps/VulkanPlayer.cpp Apps/V2VulkanPlayer.cpp Apps/V2Play.cpp Apps/TextureBaker.cpp Apps/GpuReads.cpp Apps/V2Server.cpp Apps/PlayerHud.cpp)
+  add_executable(${player_target} Apps/VulkanPlayer.cpp Apps/V2VulkanPlayer.cpp Apps/V2Play.cpp Apps/GpuLoader.cpp Apps/TextureBaker.cpp Apps/GpuReads.cpp Apps/V2Server.cpp Apps/PlayerHud.cpp)
   target_link_libraries(${player_target} PRIVATE haniya_presentation haniya_baked_materials haniya_text haniya_runtime haniya_native
     haniya_sdl_audio haniya_platform SDL3::SDL3-static)
 endforeach()
@@ -150,7 +150,7 @@ else()
 endif()
 install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.txt COMPONENT PlayerShaders)
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
-  target_sources(haniya PRIVATE Apps/V2Preview.cpp Apps/SceneEditing.cpp Apps/SceneEditingView.cpp Apps/Gizmo.cpp Apps/PreviewControl.cpp Apps/V2Play.cpp Apps/V2Server.cpp Apps/ScriptBuild.cpp Apps/TextPanel.cpp)
+  target_sources(haniya PRIVATE Apps/V2Preview.cpp Apps/SceneEditing.cpp Apps/SceneEditingView.cpp Apps/Gizmo.cpp Apps/PreviewControl.cpp Apps/V2Play.cpp Apps/GpuLoader.cpp Apps/V2Server.cpp Apps/ScriptBuild.cpp Apps/TextPanel.cpp)
   target_compile_definitions(haniya PRIVATE HANIYA_PREVIEW)
   target_link_libraries(haniya PRIVATE haniya_presentation haniya_sdl_audio haniya_platform SDL3::SDL3-static)
 endif()

@@ -11,7 +11,9 @@
 #include <haniya/renderer/Native.hpp>
 #include <haniya/renderer/Pipeline.hpp>
 
+#include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -38,6 +40,11 @@ public:
                             std::span<const render::ByteRange> indices) override;
     Result<bool> updateBuffer(std::uint64_t object, const render::BufferData& buffer,
                               std::span<const render::ByteRange> ranges) override;
+    // upload() in two steps. The first may run on any thread and takes all the time; take() belongs to the thread that draws.
+    class Loaded;
+    Result<std::shared_ptr<Loaded>> load(const render::MeshData& mesh) const;
+    Result<std::shared_ptr<Loaded>> load(const render::TextureData& texture) const;
+    Result<std::uint64_t> take(Loaded& loaded);
     void destroy(std::uint64_t object) override;
     std::size_t live() const;
     std::uint64_t uploadedBytes() const noexcept;
@@ -157,6 +164,9 @@ struct Options {
     // One call for all the small meshes in a row that are drawn alike; off only to compare.
     bool mergeDraws = true;
     bool traceBatches = false;
+    // Things whose material was never drawn are left out for the few frames that their pipelines take, instead of
+    // holding up the frame. For windows; pictures that have to be complete wait.
+    bool leaveUnready = false;
     // Optional M2-B scene-level sky and fog hook shaders, plus elapsed time in seconds.
     std::string skyShader;
     std::string fogShader;
@@ -182,6 +192,7 @@ struct Stats {
     // Material shaders drawn with the standard material, and effects left out, because they are
     // not compiled. The picture stays complete; callers show these names.
     std::vector<std::string> fallbacks;
+    std::size_t leftOut{};  // Draws for which Options::leaveUnready did that.
     std::vector<std::string> limits;  // What the graphics card draws smaller than asked for.
     std::vector<std::string> passes;  // render graph passes that ran, in order
     // Disjoint CPU wall times (zero unless measureCpu). Excludes target, mesh and material
@@ -212,6 +223,17 @@ public:
     // Records pick ids into an R32Uint render target: the nearest pickable surface per pixel,
     // canvas on top, 0 where nothing is pickable.
     Result<Stats> drawIds(const render::Frame& frame, gpu::CommandList& list, gpu::TextureHandle target, const Options& options = {});
+
+    // Graphics drivers take long to make a pipeline, up to a quarter of a second each. Whether all that a frame like
+    // this takes are there; the rest is begun on other cores. Prepare the frame in the cache first. Cheap while the
+    // options lead to the same shaders, passes and formats of images, whatever their numbers. draw() waits for what is missing.
+    bool ready(const render::Frame& frame, gpu::Format target, const Options& options);
+    void finish();  // Waits for what ready() found missing.
+    // Whether frames may go on for a moment with the options `shown` while `wanted` is not ready: what `shown` names
+    // still exists, and no pass runs too often or too seldom that leaves something behind for later frames.
+    static bool standsIn(const Options& shown, const Options& wanted);
+    // Begins what these materials take in the passes that are drawn now. The answer says whether all of it is there.
+    std::function<bool()> expect(std::span<const render::MaterialData* const> coming);
 
     struct Impl;
 private:

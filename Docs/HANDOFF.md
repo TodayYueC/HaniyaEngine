@@ -5,7 +5,7 @@
 
 ## 当前状态：`M3-E` 进行中，`M3-F` 之外的其余 `M3` 任务全部完成
 
-- **`M3-E`**（分四步提交）：① 内容文件分块、并行读取、`ctx.assets` 按需加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Outside.md](Contracts/Outside.md)，已完成；② 渲染管线后台创建、上传显卡不停顿；③ 加载时窗口不卡住；④ 开发包、许可证收集、ZIP 校验与模板。
+- **`M3-E`**（分四步提交）：① 内容文件分块、并行读取、`ctx.assets` 按需加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Outside.md](Contracts/Outside.md)，已完成；② 渲染管线后台创建、上传显卡不停顿，契约见 [Renderer.md](Contracts/Renderer.md) 的“不停顿的管线与上传”，已完成；③ 加载时窗口不卡住；④ 开发包、许可证收集、ZIP 校验与模板。
 - **`M3-G`**：主流格式的图片、字体、模型与声音，块压缩，C++ 扩展的内容输入与字体，契约见 [Import.md](Contracts/Import.md) 与 [Extensions.md](Contracts/Extensions.md)；格式库在 `Engine/Formats`，与主程序的接口是 `Engine/Import/FormatModule.hpp`。
 - **`M3-D`**：发行版不编译着色器；贴图、材质、天空与调色可以烘焙，契约见 [Cook.md](Contracts/Cook.md)，样例 `Samples/Basics/BakedLook`。
 - **`M3-C`**：几何与批次优化，契约见 [Renderer.md](Contracts/Renderer.md) 的“几何优化”。
@@ -44,6 +44,7 @@
 
 ## 纠偏警报记录与工作区
 
+- **A6**（`M3-E`）：测试发现被略过的物体补上时残留旧画面 → 修正时间抗锯齿的历史，没有放宽测试。
 - **A1**（`M3-B`）：`Engine/Cook/Strip.cpp` 写到 578 行 → 拆出 `Watcher` 与 `Rewriter`。
 - **A1**（`M3-M`）：`Engine/Script/Native/Abi.h` 写到 501 行 → 拆出 `Inline.h`。
 - **A1**（`M3-L`）：`Apps/SceneEditing.cpp` 写到 487 行 → 拆出 `SceneEditingView.cpp`。
@@ -52,7 +53,6 @@
 - **已知风险**：
   - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；复用同一图像的临时纹理也一样；`PassGraph` 与 `Graph` 的 `execute` 已加全局内存屏障规避，成因未确认。
   - 升级 QuickJS-ng 时，`cmake/QuickJs.cmake` 的补丁位置可能变化，配置阶段会报错，须逐处核对。
-  - 渲染管线在第一次绘制时同步创建，没有驱动缓存时一次停顿 300–600 毫秒，须在 `M3-E` 改为后台创建或加载时预热（`M6-F` 要求没有超过 50 毫秒的卡顿）。
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
 - **未重现的失败**：`V2Shaders` 在一次串行测试中失败，之后 7 次都通过，当时的输出没有留下；再失败时先存下完整输出。
 - **程序崩溃时**：Windows 的崩溃转储在 `%LOCALAPPDATA%\CrashDumps`。用环境变量 `_LINK_=/MAP:文件` 重新链接同一份代码得到符号地址，就能把转储里的地址对应到函数。
@@ -79,4 +79,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-E` 第 ② 步：渲染管线在后台创建，按需载入的资源先传到显卡再报告 `done`，用 `haniya profile` 与真实窗口确认没有超过 50 毫秒的停顿。
+继续 `M3-E` 第 ③ 步：打开工程、读取内容与生成资源时窗口保持响应，并显示加载画面；开局的贴图与网格用 `GpuDevice::load` 并行上传。

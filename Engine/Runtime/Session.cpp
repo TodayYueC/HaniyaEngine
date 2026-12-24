@@ -192,6 +192,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.net = [raw](script::NetRequest request) {
         if (raw->net_) raw->net_->ask(std::move(request));
     };
+    services.prepareGpu = session->callbacks_.prepareGpu;
     services.gpu = [raw](script::GpuRequest request) {
         if (raw->callbacks_.replays) return;
         if (raw->callbacks_.askGpu) raw->callbacks_.askGpu(std::move(request));

@@ -109,6 +109,7 @@ else if (loading.state === "done") ctx.spawnModel(boss);
 ```
 
 - **在后台进行**：读文件、解码、检查，以及 `load` 生成器，都在其他 CPU 核心上执行，游戏照常运行。`static` 的内容由构建做好，发行版中只读取。
+- **`done` 时已在显卡上**：有窗口时，贴图与网格先传到显卡，材质的渲染管线也先建好，然后才报告 `done`，所以显示它的那一帧不会停顿。
 - `load` 接受一个或多个资源：名字、`defineAsset` / `defineMaterial` / `asset.*` 的返回值，或 `defineSky` 的天空。返回值有 `state`、`progress`（0 到 1）、`error` 与 `cancel()`。已经载入的当场为 `done`。
 - **组成部分自动处理**：材质用到的贴图、按需资源之间共用的贴图只载入一次，最后一个使用者卸载后才释放。
 - `unload` 在这一步结束时归还内存；仍在场景中的物体继续正常显示，销毁后才释放。正在进行的载入变为 `failed`、`cancelled`。没有声明 `onDemand` 的资源不能卸载，会当场报错。字体会一直留在内存中。

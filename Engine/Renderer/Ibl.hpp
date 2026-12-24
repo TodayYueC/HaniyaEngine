@@ -52,14 +52,15 @@ struct IblState {
     gpu::SamplerHandle iblSampler;
     std::uint32_t iblSamplerSlot = 0;
     std::uint32_t envSize = 0, irrSize = 0, prefSize = 0, prefMips = 0;
-    gpu::PipelineHandle envSkyPipe, envMipPipe, irrPipe, prefPipe, brdfPipe;
-    std::map<std::pair<std::string, std::uint64_t>, gpu::PipelineHandle> customSkyPipes;
+    Pipelines* pipes = nullptr;
+    Pipe envSkyPipe, envMipPipe, irrPipe, prefPipe, brdfPipe;
+    std::map<std::pair<std::string, std::uint64_t>, Pipe> customSkyPipes;
     bool brdfReady = false;
     bool hasKey = false;
     IblKey key;
     std::shared_ptr<const std::atomic<gpu::SubmissionState>> pendingBuild, pendingBrdf;
 
-    explicit IblState(gpu::Device& d) : device(&d) {}
+    IblState(gpu::Device& d, Pipelines& p) : device(&d), pipes(&p) {}
     ~IblState();
 
     // Validates IBL settings, populates header.env IBL fields, and adds an "ibl" compute pass if dirty.
@@ -73,7 +74,7 @@ struct IblState {
         EnvGpu& envOut, Stats& stats);
 
 private:
-    Status pipe(Materials::Impl& materials, gpu::PipelineHandle& dst, const char* entry);
+    Status pipe(Materials::Impl& materials, Pipe& dst, const char* entry);
     // The table that both kinds of light need, computed once.
     Result<GraphTexture> brdf(PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials, EnvGpu& envOut, Stats& stats);
 };

@@ -90,6 +90,7 @@ struct Materials::Impl {
     Impl();
     ~Impl();
     Result<const Entry*> variant(const Variant& names);
+    bool knows(const Variant& names) const;  // Whether variant() has nothing to compile.
     Result<const gpu::CompiledShader*> skyCube(const std::string& sky);
     void use(const std::string& digest);  // of a shader in the library
 

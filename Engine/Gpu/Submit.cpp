@@ -208,7 +208,7 @@ std::optional<Error> Device::wait(Ticket ticket, std::uint64_t timeout) {
     if (auto e = d.waitFor(values, timeout))
         return e;
     std::unique_lock guard(d.lock);
-    d.collect();
+    d.collect(true);
     return std::nullopt;
 }
 
@@ -236,7 +236,7 @@ std::optional<Error> Device::waitIdle() {
     if (auto e = d.waitFor(values))
         return e;
     std::unique_lock guard(d.lock);
-    d.collect();
+    d.collect(true);
     return std::nullopt;
 }
 }

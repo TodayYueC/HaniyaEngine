@@ -2,6 +2,7 @@
 #include "Internal.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -473,7 +474,7 @@ std::optional<Error> Device::Impl::waitFor(const Timeline& values, std::uint64_t
     return std::nullopt;
 }
 
-void Device::Impl::collect() {
+void Device::Impl::collect(bool all) {
     Timeline done = completed();
     for (std::size_t i = 0; i < retired.size();) {
         if (done[retired[i].when.slot] >= retired[i].when.value) {
@@ -515,18 +516,18 @@ void Device::Impl::collect() {
         std::scoped_lock guard(poolLock);
         oldestOpen = openLists.empty() ? UINT64_MAX : *openLists.begin();
     }
-    std::vector<std::function<void()>> releases;
+    const auto start = std::chrono::steady_clock::now();
     std::erase_if(garbage, [&](Garbage& g) {
+        // Giving memory back takes drivers about a millisecond for 10 MiB, and frames have to go on.
+        if (!all && std::chrono::steady_clock::now() - start > std::chrono::milliseconds(1)) return false;
         for (std::size_t q = 0; q < QueueSlots; ++q)
             if (g.after[q] > done[q])
                 return false;
         if (g.listSerial > oldestOpen)
             return false;
-        releases.push_back(std::move(g.release));
+        g.release();
         return true;
     });
-    for (auto& r : releases)
-        r();
 }
 
 void Device::Impl::defer(const Tracking& t, std::function<void()> release) {
@@ -595,6 +596,7 @@ std::uint32_t Device::Impl::allocateSlot(int binding) {
                            : binding == BufferBinding  ? bindlessLimits.buffers
                                                        : bindlessLimits.storageImages;
     auto& free = freeSlots[binding];
+    if (free.empty() && nextSlot[binding] >= capacity) collect(true);
     if (!free.empty()) {
         std::uint32_t slot = free.back();
         free.pop_back();

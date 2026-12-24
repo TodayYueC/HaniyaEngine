@@ -2,15 +2,20 @@
 #include "V2Play.hpp"
 #include "V2Server.hpp"
 #include "V2Shaders.hpp"
+#include <haniya/base/Paths.hpp>
 #include <haniya/renderer/Baked.hpp>
 #include <haniya/renderer/Library.hpp>
 #include <SDL3/SDL.h>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 namespace haniya {
 namespace {
@@ -40,6 +45,31 @@ bool parseWxH(std::string_view s, std::uint32_t& w, std::uint32_t& h) {
            r2.ec == std::errc{} && r2.ptr == b.data() + b.size() &&
            w > 0 && h > 0 && w <= 16384 && h <= 16384;
 }
+// Where the time between two pictures went, for --times.
+class FrameTimes {
+public:
+    void begin() { start_ = Clock::now(); }
+    void stepped() { stepped_ = Clock::now(); }
+    void drawn(std::uint64_t tick) {
+        const auto now = Clock::now();
+        const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+        rows_.push_back({double(tick), last_ ? ms(now - *last_) : ms(now - start_), ms(stepped_ - start_), ms(now - stepped_)});
+        last_ = now;
+    }
+    void save(const fs::path& path) const {
+        std::ofstream out(path);
+        out << "{\"columns\":[\"step\",\"sinceLastMs\",\"gameMs\",\"drawMs\"],\"rows\":[";
+        for (std::size_t i = 0; i < rows_.size(); ++i)
+            out << (i ? ",[" : "[") << std::uint64_t(rows_[i][0]) << ',' << rows_[i][1] << ',' << rows_[i][2] << ',' << rows_[i][3] << ']';
+        out << "]}\n";
+        if (!out.flush()) throw std::runtime_error("could not write " + base::pathText(path));
+    }
+private:
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start_, stepped_;
+    std::optional<Clock::time_point> last_;
+    std::vector<std::array<double, 4>> rows_;
+};
 }  // namespace
 
 bool shouldRunV2Player(int argc, char** argv) {
@@ -58,7 +88,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     bool smoke = false, startup = false, hidden = false;
     std::uint64_t maxTicks = 0;
     std::uint32_t resizeW = 0, resizeH = 0;
-    fs::path projectPath, dataPath;
+    fs::path projectPath, dataPath, timesPath;
     std::vector<std::string> arguments;
     bool server = false;
 
@@ -80,6 +110,8 @@ int runV2VulkanPlayer(int argc, char** argv) try {
                 throw std::invalid_argument("--ticks expects a positive integer");
         } else if (a == "--data" && i + 1 < argc) {
             dataPath = fs::path(argv[++i]);  // Instead of the user's own folder.
+        } else if (a == "--times" && i + 1 < argc) {
+            timesPath = fs::path(argv[++i]);  // Of every frame, as JSON.
         } else if (a == "--resize" && i + 1 < argc) {
             if (!parseWxH(argv[++i], resizeW, resizeH))
                 throw std::invalid_argument("--resize expects WxH (e.g. 640x360)");
@@ -117,16 +149,19 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     };
     check(play.start());
     const auto readyTime = Clock::now();
+    FrameTimes times;
     bool didResize = false;
     const auto tick = [&] { return play.session()->simulation().tick().value; };
 
     for (;;) {
+        times.begin();
         if (!play.poll() && !smoke) {
             check(play.lastStep());
             break;
         }
         check(smoke || maxTicks > 0 ? play.step() : play.advance());
         if (play.quit()) break;
+        times.stepped();
         const auto stats = play.draw();
         if (!stats) {
             if (hidden) throw std::runtime_error("no drawable swapchain image");
@@ -134,6 +169,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
             continue;
         }
         if (!stats->fallbacks.empty()) throw std::runtime_error("missing player shader: " + stats->fallbacks.front());
+        times.drawn(tick());
         if (!smoke) play.pace();
 
         if (startup) {
@@ -154,6 +190,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
         if (smoke || (maxTicks > 0 && tick() >= maxTicks)) break;
     }
 
+    if (!timesPath.empty()) times.save(timesPath);
     if (didResize && !startup) {
         (void)play.poll();
         const auto& in = play.input();

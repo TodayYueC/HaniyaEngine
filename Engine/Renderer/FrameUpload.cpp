@@ -118,7 +118,7 @@ Status FrameRecorder::uploadFrame() {
         skyParamsBuf = spb;
     }
     if (useM2C && options.atmosphere && options.atmosphere->ibl.enabled && !impl.ibl)
-        impl.ibl = std::make_unique<IblState>(*device);
+        impl.ibl = std::make_unique<IblState>(*device, impl.pipes);
     const auto cascadesAt = sizeof(Header) + frame.lights.size() * sizeof(LightGpu);
     std::vector<std::byte> frameData(cascadesAt + cascades.size() * sizeof(CascadeGpu));
     std::copy_n(bytesOf(cascades).data(), bytesOf(cascades).size(), frameData.data() + cascadesAt);

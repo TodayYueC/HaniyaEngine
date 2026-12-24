@@ -56,6 +56,8 @@ public:
     // by a scene material) is uploaded and kept alive through `frame`.
     Status ensureTexture(const Resources& resources, TextureHandle texture, std::uint64_t frame);
     Status ensureBuffer(const Resources& resources, BufferHandle buffer, std::uint64_t frame);
+    // An object that the device made from this content before a frame needs it. It stays as long as the content does.
+    void hold(const std::shared_ptr<const void>& source, std::uint64_t object);
     // The object for a mesh/texture/buffer version, or 0 if it is not uploaded.
     std::uint64_t object(MeshHandle mesh, std::uint64_t version) const;
     std::uint64_t object(TextureHandle texture) const;
@@ -93,6 +95,7 @@ private:
     std::map<Key, Entry> entries_;
     std::unordered_map<std::uint64_t, Object> objects_;
     std::unordered_map<const void*, std::uint64_t> bySource_;
+    std::vector<std::uint64_t> held_;
     std::set<std::uint64_t> inFlight_;
     std::size_t created_{}, destroyed_{};
     std::size_t cacheHits_{}, cacheMisses_{};

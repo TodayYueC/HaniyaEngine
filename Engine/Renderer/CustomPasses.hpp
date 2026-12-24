@@ -15,8 +15,8 @@
 namespace haniya::renderer::detail {
 
 struct CustomPassState {
-    gpu::Device* device = nullptr;
-    std::map<std::pair<std::string, std::uint64_t>, gpu::PipelineHandle> computePipes;
+    Pipelines* pipes = nullptr;
+    std::map<std::pair<std::string, std::uint64_t>, Pipe> computePipes;
     struct GfxKey {
         std::string name;
         bool effect = false;
@@ -31,10 +31,9 @@ struct CustomPassState {
         std::uint32_t samples = 1;
         auto operator<=>(const GfxKey&) const = default;
     };
-    std::map<GfxKey, gpu::PipelineHandle> graphicsPipes;
+    std::map<GfxKey, Pipe> graphicsPipes;
 
-    explicit CustomPassState(gpu::Device& d) : device(&d) {}
-    ~CustomPassState();
+    explicit CustomPassState(Pipelines& p) : pipes(&p) {}
 
     Result<gpu::PipelineHandle> computePipeline(const Materials::Impl& materials, const std::string& name);
     Result<gpu::PipelineHandle> graphicsPipeline(const Materials::Impl& materials, const RenderPassDesc& pass,

@@ -1,6 +1,7 @@
 #include <haniya/render/Device.hpp>
 #include <algorithm>
 #include <chrono>
+#include <utility>
 #include <vector>
 
 namespace haniya::render {
@@ -63,6 +64,15 @@ void DeviceCache::moved(std::uint64_t id, const std::shared_ptr<const void>& sou
     object.source = source;
     object.at = source.get();
     bySource_[source.get()] = id;
+}
+
+void DeviceCache::hold(const std::shared_ptr<const void>& source, std::uint64_t id) {
+    const auto known = bySource_.find(source.get());
+    if (closed_ || (known != bySource_.end() && objects_.at(known->second).source.lock() == source)) return device_->destroy(id);
+    objects_[id] = {};
+    moved(id, source);
+    ++created_;
+    held_.push_back(id);
 }
 
 void DeviceCache::drop(std::uint64_t id) {
@@ -421,10 +431,16 @@ void DeviceCache::complete(std::uint64_t frame, const Resources& resources) {
             ++it;
         }
     }
+    std::erase_if(held_, [&](std::uint64_t id) {
+        if (!objects_.at(id).source.expired()) return false;
+        drop(id);
+        return true;
+    });
 }
 
 void DeviceCache::shutdown() {
     if (closed_) return;
+    for (const auto id : std::exchange(held_, {})) drop(id);
     for (const auto& [key, entry] : entries_) drop(entry.object);
     entries_.clear();
     inFlight_.clear();

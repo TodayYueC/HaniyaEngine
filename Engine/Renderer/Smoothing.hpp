@@ -43,7 +43,8 @@ struct SmoothingState {
     static constexpr std::uint32_t frames = 16;  // jitter positions, and the longest average
 
     gpu::Device* device;
-    std::map<std::tuple<std::string, std::vector<gpu::Format>, std::optional<gpu::Format>, std::uint32_t>, gpu::PipelineHandle> pipelines;
+    Pipelines* pipes;
+    std::map<std::tuple<std::string, std::vector<gpu::Format>, std::optional<gpu::Format>, std::uint32_t>, Pipe> pipelines;
 
     // History images, written and read in turn.
     std::array<gpu::TextureHandle, 2> colour{}, state{};
@@ -75,7 +76,7 @@ struct SmoothingState {
     std::uint64_t snapshot = 0;               // the frame of that draw
     std::vector<bool> moving;                 // slots whose previous transform differs from the current one
 
-    explicit SmoothingState(gpu::Device& d) : device(&d) {}
+    SmoothingState(gpu::Device& d, Pipelines& p) : device(&d), pipes(&p) {}
     ~SmoothingState();
     Result<gpu::PipelineHandle> pipeline(const Materials::Impl& materials, const char* fragment, std::vector<gpu::Format> colours,
                                          std::optional<gpu::Format> depth = {}, std::uint32_t samples = 1);

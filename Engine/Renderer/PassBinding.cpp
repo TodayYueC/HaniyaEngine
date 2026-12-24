@@ -6,22 +6,16 @@
 
 namespace haniya::renderer::detail {
 
-CustomPassState::~CustomPassState() {
-    if (!device) return;
-    for (auto& [k, p] : computePipes) device->destroy(p);
-    for (auto& [k, p] : graphicsPipes) device->destroy(p);
-}
-
 Result<gpu::PipelineHandle> CustomPassState::computePipeline(const Materials::Impl& materials, const std::string& name) {
     const auto it = materials.entries.find(name);
     if (it == materials.entries.end() || it->second.mode != ShaderMode::Compute)
         return Error{ErrorCode::MissingInput, "pipeline.shader." + name, "compute shader '" + name + "' is not compiled"};
     const auto key = std::pair{name, it->second.generation};
     if (auto found = computePipes.find(key); found != computePipes.end())
-        return found->second;
+        return pipes->handle(found->second);
     for (auto pit = computePipes.begin(); pit != computePipes.end();) {
         if (pit->first.first == name && pit->first.second != it->second.generation) {
-            device->destroy(pit->second);
+            pipes->store->forget(pit->second);
             pit = computePipes.erase(pit);
         } else {
             ++pit;
@@ -30,9 +24,8 @@ Result<gpu::PipelineHandle> CustomPassState::computePipeline(const Materials::Im
     const auto* entry = it->second.shader.find("csMain");
     if (!entry)
         return Error{ErrorCode::MissingInput, "pipeline.shader." + name, "missing csMain entry point"};
-    HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{entry->spirv, entry->name}, sizeof(PassConstants), "compute " + name}));
-    computePipes.emplace(key, p);
-    return p;
+    auto pipe = pipes->store->want(gpu::ComputePipelineDesc{{entry->spirv, entry->name}, sizeof(PassConstants), "compute " + name});
+    return pipes->handle(computePipes.emplace(key, std::move(pipe)).first->second);
 }
 
 Result<CustomPassState::Shader> CustomPassState::graphicsShader(const Materials::Impl& materials, const std::string& name) {
@@ -50,10 +43,10 @@ Result<gpu::PipelineHandle> CustomPassState::graphicsPipeline(const Materials::I
     const auto compare = depth && pass.depthTest ? mapCompare(pass.pixels.depthCompare) : gpu::CompareOp::Always;
     const GfxKey key{pass.shader, shader.effect, shader.entry->generation, formats, depth, states, pass.cull, pass.depthTest, pass.depthWrite, compare, stencil, samples};
     if (auto found = graphicsPipes.find(key); found != graphicsPipes.end())
-        return found->second;
+        return pipes->handle(found->second);
     std::erase_if(graphicsPipes, [&](const auto& old) {
         const bool stale = old.first.name == key.name && old.first.effect == key.effect && old.first.generation != key.generation;
-        if (stale) device->destroy(old.second);
+        if (stale) pipes->store->forget(old.second);
         return stale;
     });
     const auto* vs = shader.entry->shader.find(shader.raw ? "vsMain" : shader.effect ? "effectVertex" : "passVert");
@@ -73,9 +66,7 @@ Result<gpu::PipelineHandle> CustomPassState::graphicsPipeline(const Materials::I
     d.samples = samples;
     d.pushConstantBytes = shader.raw ? sizeof(Constants) : shader.effect ? sizeof(EffectConstants) : sizeof(PassConstants);
     d.label = "pass " + pass.name;
-    HANIYA_TRY(p, device->createPipeline(d));
-    graphicsPipes.emplace(key, p);
-    return p;
+    return pipes->handle(graphicsPipes.emplace(key, pipes->store->want(std::move(d))).first->second);
 }
 
 std::uint32_t mapTargetUsage(render::TextureUsage u, render::PixelFormat f) noexcept {
