@@ -319,7 +319,10 @@ void layers(Rig& rig) {
     const auto mirror = [](r::MaterialData& m) { m.metallic = 1, m.roughness = .6f; };
     const auto film = [&](float nanometres) { return [&mirror, nanometres](r::MaterialData& m) { mirror(m), m.iridescence = 1, m.iridescenceThickness = {nanometres, nanometres}; }; };
     const auto gray = shade(mirror), thin = shade(film(0)), one = shade(film(250)), two = shade(film(400));
-    CHECK(near(thin, gray, 3) && std::abs(one[0] - one[2]) > 15 && std::abs(two[0] - two[2]) > 15 && (one[0] > one[2]) != (two[0] > two[2]));
+    CHECK(near(thin, gray, 3));
+    // Light goes 2 x 1.3 x the thickness further: 650 nm adds up and 433 nm cancels out, then 520 nm adds up while 693 and 416 nm cancel out.
+    CHECK(one[0] > one[1] + 10 && one[1] > one[2] + 10 && one[0] > gray[0] && one[2] < gray[2] - 20);
+    CHECK(two[1] > two[0] + 15 && two[1] > two[2] + 15 && two[0] < gray[0] - 15 && two[2] < gray[2] - 15);
     const auto half = rig.texture(colors(1, 1, {{255, 0, 0, 255}}));
     CHECK(near(shade([&](auto& m) { film(400)(m), m.iridescenceThickness = {250, 900}, m.iridescenceThicknessTexture = half; }), one, 1));
     CHECK(near(shade([&](auto& m) { film(400)(m), m.iridescenceTexture = rig.texture(colors(1, 1, {black})); }), gray, 1));
