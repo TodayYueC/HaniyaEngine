@@ -6,6 +6,7 @@
 #include <haniya/content/Graph.hpp>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 
 namespace haniya::importers {
@@ -28,6 +29,7 @@ struct Settings {
     float size = 0;                  // The longer side of a vector drawing in pixels; 0 is what it asks for.
     std::string layer;               // Which picture of a file that holds several; empty is its first.
     std::uint32_t face = 0;          // Which font of a collection.
+    std::optional<std::uint32_t> track;  // Which of the sounds that play at the same time in an Ogg file; none is the first, and the others are losses.
     bool strict = false;             // Fail instead of leaving something out.
     content::ByteLimit limit{};      // For everything decoded from one file.
 };

@@ -100,7 +100,16 @@ archives are pinned by SHA-256 in `cmake/Formats.cmake`.
 * [stb_vorbis 1.25](https://github.com/nothings/stb/blob/142a31d651b375e93e1c43db82b1c9b49d59c126/stb_vorbis.c):
   MIT option, Sean Barrett and contributors. One unmodified file from a later stb commit (2026-12-07, `dev` branch),
   pinned by its own SHA-256, because the pinned stb archive still holds 1.22, whose header parser
-  writes out of bounds and frees uninitialised pointers. Covered by the installed stb license.
+  writes out of bounds and frees uninitialised pointers. Covered by the installed stb license. Only the v1 mixer uses it.
+* [Wuffs 0.4.0-alpha.13](https://github.com/google/wuffs-mirror-release-c/tree/04a296e3ba98e00bcf0476f23a996e409eddc5c6):
+  Apache-2.0 or MIT, The Wuffs Authors. Reads PNG, BMP, TGA and GIF for v2, and JPEG beyond 2 GiB. One generated C file
+  pinned by SHA-256 in `cmake/Decoders.cmake`, of which `Engine/Import/Wuffs.c` names the parts that are compiled.
+  Installations include `licenses/wuffs.txt`.
+* [libvorbis 1.3.7](https://github.com/xiph/vorbis/tree/v1.3.7) and
+  [libogg 1.3.6](https://github.com/xiph/ogg/tree/v1.3.6): BSD-3-Clause, Xiph.Org Foundation. They read the
+  Vorbis sounds of v2: the decoder without the encoder settings and the file reader, and of libogg only
+  `bitwise.c`. Pinned by SHA-256 in `cmake/Decoders.cmake`; installations include `licenses/vorbis.txt` and
+  `licenses/ogg.txt`.
 * [dr_libs](https://github.com/mackron/dr_libs/tree/dfbebc36e7a17a0f9511798c1bd77d96f0e74413):
   dr_mp3, dr_flac and dr_wav, MIT-0 option, David Reid and contributors.
   These independent CPU decoders are pinned in `cmake/Decoders.cmake`.

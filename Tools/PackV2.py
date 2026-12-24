@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 from V2Common import find_exe, find_ext_binary, is_safe_rel
@@ -44,13 +45,29 @@ def with_extensions(project_root: Path, manifest: dict, ext_dirs: list[Path]):
     if all((project_root / rel).resolve() == binary.resolve() for rel, binary in binaries.items()):
         yield project_root
         return
-    with tempfile.TemporaryDirectory(prefix="haniya-pack-project-") as td:
+    with temporary(prefix="haniya-pack-project-") as td:
         copy = Path(td) / "project"
         shutil.copytree(project_root, copy, ignore=shutil.ignore_patterns("node_modules", ".git", ".haniya"))
         for rel, binary in binaries.items():
             (copy / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(binary, copy / rel)
         yield copy
+
+
+@contextlib.contextmanager
+def temporary(prefix: str):
+    """A folder that goes away. Windows keeps a program that has just ended open for a moment, which is no failure."""
+    folder = Path(tempfile.mkdtemp(prefix=prefix))
+    try:
+        yield str(folder)
+    finally:
+        until = time.monotonic() + 10
+        while folder.exists():
+            shutil.rmtree(folder, ignore_errors=True)
+            if time.monotonic() > until:
+                print(f"cannot remove {folder}, which is not needed any more", file=sys.stderr)
+                break
+            time.sleep(0.05)
 
 
 def build_release(haniya: Path, project: Path, out: Path, map_path: Path, cache: str | None) -> dict:
@@ -91,7 +108,7 @@ def validate_stage(stage: Path, manifest: dict, repo: Path, build_dir: Path) -> 
     player_name = "player.exe" if sys.platform == "win32" else "player"
     compiler = manifest["built"].get("shaderCompiler", False)
     for req in (player_name, "project.haniya", *(["licenses/slang.txt"] if compiler else []), *([manifest["built"]["shaders"]["file"]] if "shaders" in manifest["built"] else []), *([manifest["entry"]] if manifest.get("entry") else []),
-                "licenses/quickjs-ng.txt", "licenses/earcut.txt", "licenses/meshoptimizer.txt", "licenses/curl.txt", "licenses/enet.txt", "licenses/LICENSE"):
+                "licenses/quickjs-ng.txt", "licenses/earcut.txt", "licenses/meshoptimizer.txt", "licenses/ogg.txt", "licenses/vorbis.txt", "licenses/wuffs.txt", "licenses/curl.txt", "licenses/enet.txt", "licenses/LICENSE"):
         if not (stage / req).is_file():
             raise SystemExit(f"FAIL: packed stage missing required file: {req}")
 
@@ -136,7 +153,7 @@ def write_zip(stage: Path, zip_path: Path) -> None:
 
 
 def verify_package(repo: Path, build_dir: Path, zip_path: Path) -> dict:
-    with tempfile.TemporaryDirectory(prefix="haniya-pack-verify-") as td:
+    with temporary(prefix="haniya-pack-verify-") as td:
         ext_dir = Path(td) / "game"
         with zipfile.ZipFile(zip_path, "r") as zf:
             zf.extractall(ext_dir)
@@ -147,7 +164,7 @@ def verify_package(repo: Path, build_dir: Path, zip_path: Path) -> dict:
             for so in (ext_dir / "Extensions").rglob("*.so") if (ext_dir / "Extensions").is_dir() else ():
                 so.chmod(so.stat().st_mode | 0o755)
         no_gl = subprocess.run([sys.executable, str(repo / "Tests" / "NoOpenGL.py"), str(build_dir), str(ext_dir)],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, encoding="utf8", errors="replace", timeout=120)
         if no_gl.returncode != 0:
             raise SystemExit(f"FAIL: NoOpenGL.py failed:\n{no_gl.stdout}{no_gl.stderr}")
 
@@ -161,7 +178,7 @@ def verify_package(repo: Path, build_dir: Path, zip_path: Path) -> dict:
             ("--startup", ["--startup", str(proj)]),
         ):
             proc = subprocess.run([str(player), *extra], cwd=str(ext_dir), env=env,
-                                  capture_output=True, text=True, timeout=60)
+                                  capture_output=True, text=True, encoding="utf8", timeout=60)
             if proc.returncode != 0:
                 raise SystemExit(f"FAIL: packed player {label} failed (rc={proc.returncode}):\n{proc.stdout}{proc.stderr}")
             if label == "--startup":
@@ -215,7 +232,7 @@ def main() -> int:
     for component in ("Player", *(("PlayerShaders",) if compiler else ())):
         inst = subprocess.run(
             ["cmake", "--install", str(build_dir), "--config", args.config, "--component", component, "--prefix", str(out_dir)],
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, encoding="utf8", errors="replace", timeout=120)
         if inst.returncode != 0:
             raise SystemExit(f"FAIL: cmake --install {component} failed:\n{inst.stdout}{inst.stderr}")
     if compiler:
@@ -228,7 +245,7 @@ def main() -> int:
         project_root / "Extensions",
     ]
     map_path = Path(args.map).resolve() if args.map else out_dir.with_name(out_dir.name + ".map.json")
-    with with_extensions(project_root, manifest, ext_dirs) as source, tempfile.TemporaryDirectory(prefix="haniya-pack-release-") as td:
+    with with_extensions(project_root, manifest, ext_dirs) as source, temporary(prefix="haniya-pack-release-") as td:
         release = Path(td) / "release"
         released = build_release(haniya, source, release, map_path, args.cache)
         shutil.copytree(release, out_dir, dirs_exist_ok=True)
@@ -273,4 +290,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf8")  # Messages of the system may hold any letters.
     raise SystemExit(main())

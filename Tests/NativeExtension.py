@@ -74,7 +74,7 @@ def main():
 
         # In a window, with frames in flight, and started again without closing it.
         window = subprocess.Popen([str(exe), "preview", "--hidden", "--control", "--record", str(d / "seen"), *flags, str(game)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, text=True, encoding="utf8")
+                                  stderr=subprocess.PIPE, text=True, encoding="utf8", env={**os.environ, "SDL_AUDIO_DRIVER": "dummy"})  # Not every computer has a sound card.
         try:
             assert json.loads(window.stdout.readline())["event"] == "started"
             time.sleep(1)

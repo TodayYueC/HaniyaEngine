@@ -20,12 +20,13 @@ fs::path beside(fs::path path, const char* what) {
     path += std::string(".haniya-") + what;
     return path;
 }
-// A virus scanner may look at files for a moment after they were written.
+// A virus scanner may look at files after they were written: at programs for a second or more.
 bool move(const fs::path& from, const fs::path& to, std::error_code& ec) {
-    for (int attempt = 0;; ++attempt) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    for (;;) {
         fs::rename(from, to, ec);
         if (!ec) return true;
-        if (attempt == 40 || ec == std::errc::no_such_file_or_directory) return false;
+        if (ec == std::errc::no_such_file_or_directory || std::chrono::steady_clock::now() > until) return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }

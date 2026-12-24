@@ -27,7 +27,7 @@ text = root/"Engine/Text"
 modules = {
     "haniya_content": ("Content", content, content/"include", {"haniya_render", "haniya_meshopt"},
                        [content/"include", render/"include", world/"include", base/"include"]),
-    "haniya_import": ("Import", importers, importers/"include", {"haniya_assets", "haniya_content", "haniya_codecs", "haniya_meshopt", "nlohmann_json::nlohmann_json", "${CMAKE_DL_LIBS}"},
+    "haniya_import": ("Import", importers, importers/"include", {"haniya_assets", "haniya_content", "haniya_codecs", "haniya_vorbis", "haniya_wuffs", "haniya_meshopt", "nlohmann_json::nlohmann_json", "${CMAKE_DL_LIBS}"},
                       [importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
     # M3-G: one library for each of the less common formats. Tools and players load them when a file needs them, and nothing links them.
     "haniya_format_*": ("Formats", formats, formats/"include", set(), [importers, importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
@@ -87,7 +87,7 @@ external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Cook": {"nlohmann/json.hpp", "windows.h", "fcntl.h", "sys/file.h", "unistd.h"},  # file locks between processes
             "Content": {"mapbox/earcut.hpp", "meshoptimizer.h"},
             "Formats": {"webp/decode.h", "webp/demux.h", "lunasvg.h", "plutovg.h", "openexr.h", "basisu_transcoder.h", "basisu_astc_helpers.h", "basisu_astc_hdr_core.h", "zstd.h", "bcdec.h", "etcdec.h", "bc7enc.h", "rgbcx.h", "woff2/decode.h", "libdeflate.h", "ufbx.h", "pugixml.hpp", "draco/compression/decode.h"},
-            "Import": {"windows.h", "dlfcn.h", "unistd.h", "nlohmann/json.hpp", "stb_image_write.h", "stb_image.h", "stb_vorbis.c", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h", "meshoptimizer.h"},
+            "Import": {"windows.h", "dlfcn.h", "unistd.h", "nlohmann/json.hpp", "stb_image_write.h", "stb_image.h", "wuffs-v0.4.c", "vorbis/codec.h", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h", "meshoptimizer.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
             "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftoutln.h", "freetype/ftmodapi.h", "hb.h"},
             "Gpu": {"dlfcn.h", "volk.h", "vk_mem_alloc.h", "SDL3/SDL_vulkan.h", "slang.h", "slang-com-ptr.h", "tracy/Tracy.hpp"}}

@@ -51,6 +51,7 @@ void emitAssetDts(std::ostream& out) {
     /** Brings the lights and cameras of the file along as Light and Lens of the spawned entities; left out by default. */ lights?: boolean; cameras?: boolean;
     /** Times the intensity of its lights: programs disagree about their unit. A glTF that Blender wrote with its usual settings needs 1 / 683. */ lightScale?: number;
     /** "skip" leaves out pictures that the file or its .mtl names but that are not in the project, and lists them in the losses; by default they are an error. */ missing?: "error" | "skip"; }
+  export interface SoundFileOptions extends AssetFileOptions { /** Which sound of an Ogg file with several that play at the same time, counted from 0. */ track?: number; }
   export interface FontFileOptions extends AssetFileOptions { /** Which font of a .ttc or .otc collection. */ face?: number; }
   export type TextureAsset = ContentNode & { readonly op: "asset.texture" };
   export type ModelAsset = ContentNode & { readonly op: "asset.model" };
@@ -67,7 +68,7 @@ void emitAssetDts(std::ostream& out) {
     /** glTF, GLB, FBX, COLLADA (.dae) or OBJ. Everything arrives in meters with +Y up, whatever the file says. Use it with ctx.spawnModel or ctx.model. */
     model(path: string, opts?: ModelFileOptions): ModelAsset;
     /** WAV, Ogg Vorbis, MP3 or FLAC. Use it with ctx.playSound. */
-    sound(path: string, opts?: AssetFileOptions): SoundAsset;
+    sound(path: string, opts?: SoundFileOptions): SoundAsset;
     /** TTF, OTF, TTC, OTC, WOFF, WOFF2 or BMFont (.fnt with its pictures, which become outlines). Its key is a font name for labels and canvas text once the modules have loaded. */
     font(path: string, opts?: FontFileOptions): FontAsset;
   };

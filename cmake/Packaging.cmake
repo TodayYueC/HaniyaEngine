@@ -7,6 +7,10 @@ install(FILES "${lua_SOURCE_DIR}/src/lua.h" DESTINATION licenses RENAME lua.txt 
 foreach(codec stb cgltf dr_libs)
   install(FILES "${${codec}_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME "${codec}.txt" COMPONENT Tools)
 endforeach()
+foreach(codec ogg vorbis)
+  install(FILES "${${codec}_SOURCE_DIR}/COPYING" DESTINATION licenses RENAME "${codec}.txt" COMPONENT Tools)
+endforeach()
+install(FILES "${wuffs_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME wuffs.txt COMPONENT Tools)
 install(FILES "${PROJECT_BINARY_DIR}/jsmn.txt" DESTINATION licenses COMPONENT Tools)
 if(BUILD_TESTING)
   add_test(NAME AssetPack COMMAND Python3::Interpreter

@@ -6,6 +6,10 @@
 namespace haniya::importers {
 float toLinear(float srgb);
 
+// The kinds of files that Image.cpp chooses between. They fill the whole image.
+void readPicture(ImageAsset&, std::string_view bytes, std::string_view format, const Settings&, std::vector<Loss>&);  // "png", "bmp", "tga", "gif" or "jpeg".
+void readHdr(ImageAsset&, std::string_view bytes, const Settings&);
+
 // The size of a picture, checked against what may be used: `bytes` for each of its texels.
 void sized(ImageAsset&, const Settings&, double width, double height, double bytes);
 

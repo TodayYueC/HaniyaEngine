@@ -94,9 +94,10 @@ assets::Importers standard() {
     std::map<std::string_view, Decode> decoders;
     for (const char* name : {"png", "jpeg", "bmp", "gif", "hdr", "tga"})
         decoders[name] = [name](const Source& s, const auto&, const Settings& o, auto& losses) { return readImage(s.bytes, name, o, losses); };
-    decoders["wav"] = [](const Source& s, const auto&, const Settings& o, auto&) { return readWave(s.bytes, o); };
-    decoders["mp3"] = [](const Source& s, const auto&, const Settings& o, auto&) { return readMp3(s.bytes, o); };
-    decoders["flac"] = [](const Source& s, const auto&, const Settings& o, auto&) { return readFlac(s.bytes, o); };
+    const auto only = [](const Settings& o) { if (o.track.value_or(0)) fail(ErrorCode::OutOfRange, "track", "track " + std::to_string(*o.track) + " of a file with one sound; only Ogg files hold several"); };
+    decoders["wav"] = [only](const Source& s, const auto&, const Settings& o, auto&) { return only(o), readWave(s.bytes, o); };
+    decoders["mp3"] = [only](const Source& s, const auto&, const Settings& o, auto&) { return only(o), readMp3(s.bytes, o); };
+    decoders["flac"] = [only](const Source& s, const auto&, const Settings& o, auto&) { return only(o), readFlac(s.bytes, o); };
     decoders["ogg"] = [](const Source& s, const auto&, const Settings& o, auto& losses) { return readOgg(s.bytes, o, losses); };
     decoders["font"] = [](const Source& s, const auto&, const Settings& o, auto&) { return readFont(s.bytes, o); };
     decoders["gltf"] = [](const Source& s, const auto& scan, const Settings& o, auto& losses) { return readGltf(s, false, scan, o, losses); };

@@ -1,5 +1,5 @@
-// PNG, JPEG, BMP, TGA, GIF (first frame) and Radiance HDR through stb_image. 8-bit files stay
-// RGBA8; 16-bit and HDR files become linear float textures and keep their precision.
+// PNG, JPEG, BMP, TGA, GIF and Radiance HDR. 8-bit files stay RGBA8; 16-bit and HDR files become linear float
+// textures and keep their precision.
 #include "ImageParts.hpp"
 #include <stb_image.h>
 #include <algorithm>
@@ -38,8 +38,8 @@ template<class T> Pixels<T> decoded(T* pixels, const Reader& reader) {
     return out;
 }
 
-// Counts image descriptors without decoding them. The data of each must be all there.
-std::size_t gifFrames(std::string_view b) {
+// Walks the frames without decoding them. The data of each must be all there.
+void gifFrames(std::string_view b) {
     const auto at = [&](std::size_t i) { return i < b.size() ? static_cast<unsigned char>(b[i]) : 0u; };
     const auto palette = [](unsigned flags) { return flags & 0x80 ? std::size_t(3) << ((flags & 7) + 1) : 0; };
     std::size_t pos = 13 + palette(at(10)), frames = 0;
@@ -57,7 +57,6 @@ std::size_t gifFrames(std::string_view b) {
         ++pos;
         require(pos <= b.size(), "frames/" + std::to_string(frames), "the file ends before its frames do");
     }
-    return frames;
 }
 
 // The Exif orientation of a JPEG, or 1.
@@ -77,74 +76,33 @@ int orientation(std::string_view b) {
     return 1;
 }
 
-struct FreeInts { void operator()(int* p) const { stbi_image_free(p); } };
-void readGif(ImageAsset& image, std::string_view bytes, std::size_t frames, const Settings& settings, std::vector<Loss>& losses) {
-    auto& t = image.texture;
-    if (double(t.width) * t.height * 4 * double(frames) > INT32_MAX) fail(ErrorCode::OutOfRange, "frames", "the frames need more than the 2 GiB the decoder can address");
-    afford(settings, "frames", double(t.width) * t.height * 4 * double(frames));
-    int w = 0, h = 0, layers = 0, channels = 0;
-    int* raw = nullptr;
-    const Pixels<stbi_uc> pixels(stbi_load_gif_from_memory(reinterpret_cast<const stbi_uc*>(bytes.data()), int(bytes.size()), &raw, &w, &h, &layers, &channels, 4), stbi_image_free);
-    const std::unique_ptr<int, FreeInts> delays(raw);
-    if (!pixels || std::size_t(layers) != frames) fail(ErrorCode::Corrupt, "pixels", "the file ends before its frames do");
-    std::vector<float> seconds;
-    for (int i = 0; i < layers; ++i) seconds.push_back(raw[i] > 10 ? float(raw[i]) / 1000 : .1f);  // As browsers show frames with no usable time.
-    storeFrames(image, pixels.get(), seconds, settings, losses);
-}
 }
 
 ImageAsset readImage(std::string_view bytes, std::string_view format, const Settings& settings, std::vector<Loss>& losses) {
-    if (bytes.size() > INT32_MAX) fail(ErrorCode::OutOfRange, "header", "compressed images are read up to 2 GiB");
+    ImageAsset image;
+    if (format == "hdr") return readHdr(image, bytes, settings), image;
+    if (format == "gif") gifFrames(bytes);
+    if (format != "jpeg") return readPicture(image, bytes, format, settings, losses), image;
+
+    // stb_image decodes these twice as fast as Wuffs, up to what an int counts.
     int w = 0, h = 0, channels = 0;
     {
         Reader reader{bytes};
         if (!stbi_info_from_callbacks(&callbacks, &reader, &w, &h, &channels) || w < 1 || h < 1)
             fail(ErrorCode::Corrupt, "header", std::string("invalid image header: ") + (stbi_failure_reason() ? stbi_failure_reason() : "no size"));
     }
-    const auto side = std::to_string(w) + "x" + std::to_string(h);
-    const bool hdr = format == "hdr";
-    bool deep = false;
-    if (format == "png") {
-        Reader reader{bytes};
-        deep = stbi_is_16_bit_from_callbacks(&callbacks, &reader) != 0;
-    }
     const std::size_t count = std::size_t(w) * std::size_t(h) * 4;
-    const std::size_t decodedBytes = count * (hdr ? 4 : deep ? 2 : 1);
-    afford(settings, "header", double(count) * (hdr || (deep && settings.usage == Usage::Data) ? 4 : deep ? 2 : 1));
-    if (decodedBytes > INT32_MAX) fail(ErrorCode::OutOfRange, "header", side + " needs more than the 2 GiB the decoder can address");
-
-    ImageAsset image;
-    image.usage = settings.usage;
-    image.bitDepth = deep ? 16 : hdr ? 32 : 8;
-    image.sourceChannels = std::uint32_t(channels);
-    static constexpr const char* names[] = {"", "gray", "grayAlpha", "rgb", "rgba"};
-    image.sourceFormat = names[std::clamp(channels, 0, 4)];
-    if (format == "png") {
-        const auto type = static_cast<unsigned char>(bytes[25]);
-        image.bitDepth = static_cast<unsigned char>(bytes[24]);
-        if (type == 3) {
-            image.sourceFormat = "palette";
-            image.sourceChannels = 1;
-        }
-    }
-    image.sourceFormat = hdr ? "rgbe" : image.sourceFormat + std::to_string(image.bitDepth);
-    auto& t = image.texture;
-    t.width = std::uint32_t(w);
-    t.height = std::uint32_t(h);
-    Reader reader{bytes};
-    if (hdr) {
-        const auto pixels = decoded(stbi_loadf_from_callbacks(&callbacks, &reader, &w, &h, &channels, 4), reader);
-        storeFloat(image, {pixels.get(), pixels.get() + count}, false);
-    } else if (deep) {
-        const auto pixels = decoded(stbi_load_16_from_callbacks(&callbacks, &reader, &w, &h, &channels, 4), reader);
-        store16(image, pixels.get());
-    } else if (const auto frames = format == "gif" ? gifFrames(bytes) : 1; frames > 1) {
-        readGif(image, bytes, frames, settings, losses);
-    } else {
+    if (count > INT32_MAX) readPicture(image, bytes, format, settings, losses);
+    else {
+        sized(image, settings, w, h, 4);
+        image.bitDepth = 8;
+        image.sourceChannels = std::uint32_t(channels);
+        image.sourceFormat = channels == 1 ? "gray8" : "rgb8";
+        Reader reader{bytes};
         const auto pixels = decoded(stbi_load_from_callbacks(&callbacks, &reader, &w, &h, &channels, 4), reader);
         store8(image, {pixels.get(), pixels.get() + count});
-        if (format == "jpeg") turn(t, orientation(bytes));
     }
+    turn(image.texture, orientation(bytes));
     return image;
 }
 }

@@ -68,8 +68,10 @@ Godot 一栏依据其官方文档（2026-12-22 查阅）：[图片](https://docs
 
 | 用途 | 候选 | 许可 |
 | --- | --- | --- |
-| PNG、JPEG、BMP、TGA、GIF、HDR | `stb_image`（已在依赖中） | MIT / 公有领域 |
-| MP3、FLAC、Ogg Vorbis | `dr_mp3`、`dr_flac`、`stb_vorbis`（已在依赖中） | MIT / 公有领域 |
+| PNG、BMP、TGA、GIF | Wuffs | Apache-2.0 / MIT |
+| JPEG | `stb_image`（已在依赖中），超过 2 GiB 时用 Wuffs | MIT / 公有领域 |
+| HDR | 自写 | — |
+| MP3、FLAC、Ogg Vorbis | `dr_mp3`、`dr_flac`、`libvorbis`（`stb_vorbis` 只剩 v1 使用） | MIT / 公有领域 / BSD-3-Clause |
 | FBX | `ufbx`（Godot 同款，单文件，不需要 Autodesk SDK） | MIT / 公有领域 |
 | DAE | 比较自写精简读取与 Assimp 单格式构建后决定 | 待定 |
 | WebP | `libwebp` | BSD-3-Clause |

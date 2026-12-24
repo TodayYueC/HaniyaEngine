@@ -1,10 +1,8 @@
 // Ogg files with Vorbis or FLAC inside. Every page is checked before a decoder sees it: the decoders
 // skip what they miss, which would turn a damaged file into a shorter sound.
-#include "Samples.hpp"
-#define STB_VORBIS_HEADER_ONLY
-#include <stb_vorbis.c>
+#include "Ogg.hpp"
 #include <array>
-#include <memory>
+#include <string>
 
 namespace haniya::importers {
 namespace {
@@ -24,12 +22,6 @@ std::uint32_t checksum(std::string_view page) {
     std::uint32_t sum = 0;
     for (std::size_t i = 0; i < page.size(); ++i) sum = sum << 8 ^ table[sum >> 24 ^ (i >= 22 && i < 26 ? 0u : u8(page, i))];
     return sum;
-}
-
-// True when no packet ends on the page.
-bool isInside(std::string_view page) {
-    return page.substr(6, 8) == std::string_view("\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF", 8) &&
-           page.substr(27, u8(page, 26)).find_first_not_of('\xFF') == std::string_view::npos;
 }
 
 struct Stream {
@@ -97,96 +89,47 @@ std::vector<Section> readPages(std::string_view bytes) {
     return out;
 }
 
-// Vorbis puts the centre between left and right and the low frequencies last. Every other format,
-// and the mixer, use the order of WAVE: left, right, centre, low, back pair or centre, side pair.
-void waveOrder(SoundAsset& sound) {
-    static constexpr std::array<std::array<unsigned char, 8>, 9> from{{
-        {}, {0}, {0, 1}, {0, 2, 1}, {0, 1, 2, 3}, {0, 2, 1, 3, 4}, {0, 2, 1, 5, 3, 4}, {0, 2, 1, 6, 5, 3, 4}, {0, 2, 1, 7, 5, 6, 3, 4}}};
-    const std::size_t n = sound.channels;
-    if (n < 3 || n == 4 || n > 8) return;  // The format gives more than eight channels no meaning.
-    std::array<float, 8> frame{};
-    for (std::size_t at = 0; at < sound.samples.size(); at += n) {
-        for (std::size_t c = 0; c < n; ++c) frame[c] = sound.samples[at + from[n][c]];
-        std::copy_n(frame.begin(), n, sound.samples.begin() + std::ptrdiff_t(at));
-    }
-}
-
-SoundAsset readVorbis(std::string_view bytes, std::string_view first, const Settings& settings) {
-    if (bytes.size() > INT32_MAX) fail(ErrorCode::OutOfRange, "header", "Ogg Vorbis files are read up to 2 GiB; split it, or convert it to FLAC or WAV");
-    // The format also allows blocks of 64 and 128 samples, which no known encoder writes.
-    const unsigned smaller = first.size() > 28 ? std::min(u8(first, 28) & 15, u8(first, 28) >> 4) : 0;
-    if (smaller == 6 || smaller == 7)
-        fail(ErrorCode::Unsupported, "header", "Ogg Vorbis with blocks of fewer than 256 samples is not read (planned for M3-G)");
-    int error = 0;
-    const std::unique_ptr<stb_vorbis, decltype(&stb_vorbis_close)> input(
-        stb_vorbis_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()), int(bytes.size()), &error, nullptr), stb_vorbis_close);
-    if (!input) fail(ErrorCode::Corrupt, "header", "cannot decode Ogg Vorbis (code " + std::to_string(error) + ")");
-    const auto info = stb_vorbis_get_info(input.get());
-    SoundAsset sound;
-    sound.channels = std::uint32_t(info.channels);
-    sound.sampleRate = info.sample_rate;
-    sound.sourceFormat = "vorbis";
-    pull(sound, settings, 0, [&](float* out, std::size_t n) {
-        return std::uint64_t(stb_vorbis_get_samples_float_interleaved(input.get(), info.channels, out, int(n) * info.channels));
-    });
-    // The pages are whole, so the decoder only stops early at a packet that it cannot read.
-    if (const int stopped = stb_vorbis_get_error(input.get()); stopped != VORBIS__no_error)
-        fail(ErrorCode::Corrupt, "data", "cannot decode Ogg Vorbis after sample " + std::to_string(sound.frames) + " (code " + std::to_string(stopped) + ")");
-    waveOrder(sound);
-    return sound;
+// dr_flac expects one piece of memory with nothing but its stream. `joined` holds it where other pages are between.
+std::string_view contiguous(const std::vector<std::string_view>& pages, std::string& joined) {
+    const std::string_view span(pages.front().data(), std::size_t(pages.back().data() + pages.back().size() - pages.front().data()));
+    std::size_t length = 0;
+    for (const auto& page : pages) length += page.size();
+    if (length == span.size()) return span;
+    joined.reserve(length);
+    for (const auto& page : pages) joined += page;
+    return joined;
 }
 }
 
 SoundAsset readOgg(std::string_view bytes, const Settings& settings, std::vector<Loss>& losses) {
     SoundAsset whole;
     for (const auto& section : readPages(bytes)) {
-        const Stream* chosen = nullptr;
+        std::vector<const Stream*> sounds;
         std::size_t others = 0;
         for (const auto& stream : section.streams) {
-            if (!chosen && stream.sound()) chosen = &stream;
-            else if (stream.sound() || !stream.first.starts_with(std::string_view("fishead", 8))) ++others;
+            if (stream.sound()) sounds.push_back(&stream);
+            else others += !stream.first.starts_with(std::string_view("fishead", 8));
         }
-        if (!chosen) {
+        if (sounds.empty()) {
             for (const auto& stream : section.streams)
                 if (stream.first.starts_with("OpusHead"))
-                    fail(ErrorCode::Unsupported, "header", "Ogg Opus is not read yet (planned for M3-G); convert it to Ogg Vorbis");
+                    fail(ErrorCode::Unsupported, "header", "Ogg Opus is not read yet (planned for M4-E); convert it to Ogg Vorbis");
             fail(ErrorCode::Unsupported, "header", "expected Ogg Vorbis or Ogg FLAC");
         }
-        if (others) losses.push_back({"pages", "the first sound is read; " + std::to_string(others) + " more stream(s) that play with it are not"});
-        if (!chosen->ended)
+        const auto where = "the part that begins at byte " + std::to_string(section.at);
+        const auto track = settings.track.value_or(0);
+        if (track >= sounds.size())
+            fail(ErrorCode::OutOfRange, "track", "track " + std::to_string(track) + ": " + where + " has " + std::to_string(sounds.size()) + " sound(s) that play at the same time, counted from 0");
+        if (sounds.size() > 1 && !settings.track)
+            losses.push_back({"pages", "the first of " + std::to_string(sounds.size()) + " sounds that play at the same time is read; track: 1 reads the next one"});
+        if (others) losses.push_back({"pages", std::to_string(others) + " stream(s) that are no Vorbis or FLAC sound are left out"});
+        const auto& chosen = *sounds[track];
+        if (!chosen.ended)
             losses.push_back({"pages", "the stream that begins at byte " + std::to_string(section.at) + " has no end marker, so its end may be missing"});
-
-        // The decoders expect one stream. Its pages are already in one piece unless others are between them.
-        // A page inside a long packet, such as a comment with a cover picture, has no place in time, which
-        // the format writes as -1. stb_vorbis refuses that value and never needs it there, so it gets a 0.
-        const auto& pages = chosen->pages;
         std::string joined;
-        std::string_view stream(pages.front().data(), std::size_t(pages.back().data() + pages.back().size() - pages.front().data()));
-        std::size_t length = 0;
-        bool inside = false;
-        for (const auto& page : pages) length += page.size(), inside = inside || isInside(page);
-        if (length != stream.size() || inside) {
-            joined.reserve(length);
-            for (const auto& page : pages) {
-                joined += page;
-                if (isInside(page)) joined.replace(joined.size() - page.size() + 6, 8, 8, '\0');
-            }
-            stream = joined;
-        }
-        auto part = chosen->first.starts_with("\x01vorbis") ? readVorbis(stream, chosen->first, settings) : readFlac(stream, settings);
-        if (!whole.frames) {
-            whole = std::move(part);
-            continue;
-        }
-        if (part.channels != whole.channels || part.sampleRate != whole.sampleRate)
-            fail(ErrorCode::Unsupported, "pages",
-                 "the sound that begins at byte " + std::to_string(section.at) + " has " + std::to_string(part.channels) + " channel(s) at " +
-                 std::to_string(part.sampleRate) + " Hz, the one before it " + std::to_string(whole.channels) + " at " + std::to_string(whole.sampleRate) +
-                 "; joined sounds that differ are not read (planned for M3-G), so split the file or convert it to one format");
-        afford(settings, "data", double(whole.samples.size() + part.samples.size()) * 4);
-        whole.samples.insert(whole.samples.end(), part.samples.begin(), part.samples.end());
-        whole.frames += part.frames;
-        whole.seconds = double(whole.frames) / whole.sampleRate;
+        auto part = chosen.first.starts_with("\x01vorbis") ? readVorbis(chosen.pages, settings) : readFlac(contiguous(chosen.pages, joined), settings);
+        if (whole.frames) append(whole, std::move(part), settings);
+        else whole = std::move(part);
     }
     return whole;
 }

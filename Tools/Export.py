@@ -20,7 +20,7 @@ RUNTIME = {
     "opengl": {"licenses/glfw.txt", "licenses/raylib.txt", "licenses/raylib-external.txt"},
     "vulkan": {"fonts/NotoSans-Regular.ttf"} | {"licenses/" + name for name in (
         "sdl3.txt", "volk.txt", "vma.txt", "vulkan-headers.txt", "Apache-2.0.txt", "Noto-OFL.txt",
-        "freetype.txt", "harfbuzz.txt", "stb.txt", "cgltf.txt", "dr_libs.txt", "jsmn.txt", "quickjs-ng.txt", "earcut.txt", "meshoptimizer.txt", "curl.txt", "enet.txt", *(() if sys.platform == "win32" else ("mbedtls.txt",)))},
+        "freetype.txt", "harfbuzz.txt", "stb.txt", "cgltf.txt", "dr_libs.txt", "jsmn.txt", "quickjs-ng.txt", "earcut.txt", "meshoptimizer.txt", "ogg.txt", "vorbis.txt", "wuffs.txt", "curl.txt", "enet.txt", *(() if sys.platform == "win32" else ("mbedtls.txt",)))},
 }
 
 
@@ -253,4 +253,6 @@ def main():
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf8")  # Messages of the system may hold any letters.
     sys.exit(main())

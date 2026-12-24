@@ -1,6 +1,7 @@
 // asset.texture, asset.model, asset.sound and asset.font: files as content nodes, cached and combined
 // like generated ones.
 #include "Readers.hpp"
+#include <algorithm>
 #include <haniya/content/Geometry.hpp>
 #include <haniya/render/Names.hpp>
 
@@ -68,6 +69,8 @@ content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind ki
             settings.skipMissing = r.option("missing") == "skip";
         } else if (kind == Kind::Font) {
             settings.face = std::uint32_t(r.params.at("face"));
+        } else if (const auto track = r.params.at("track"); track >= 0) {
+            settings.track = std::uint32_t(track);
         }
         const auto path = r.option("path");
         auto bytes = (*r.viewFileFn)(path);
@@ -152,6 +155,10 @@ Status addOperators(content::Registry& registry, std::shared_ptr<const assets::I
     auto sound = reader(table, Kind::Sound);
     sound.summary = "A sound or music file for ctx.playSound.";
     sound.example = "asset.sound(\"Music/theme.ogg\")";
+    sound.defaults["track"] = -1;
+    sound.paramMeta["track"].integer = true;
+    sound.paramMeta["track"].min = -1;
+    sound.paramMeta["track"].description = "Which sound of an Ogg file with several that play at the same time, counted from 0; -1 is the first, and says so.";
     if (auto error = registry.add("asset.sound", std::move(sound))) return error;
 
     auto font = reader(table, Kind::Font);

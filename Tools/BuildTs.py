@@ -225,4 +225,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf8")  # Messages of the system may hold any letters.
     raise SystemExit(main())
