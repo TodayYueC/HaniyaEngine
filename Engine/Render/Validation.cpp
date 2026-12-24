@@ -121,7 +121,7 @@ std::uint64_t imageBytes(PixelFormat format, std::uint32_t width, std::uint32_t 
 bool samePipeline(const MaterialData& a, const MaterialData& b) noexcept {
     return a.effectiveCull() == b.effectiveCull() && a.effectiveBlend() == b.effectiveBlend() && a.pixels == b.pixels &&
            a.depthTest == b.depthTest && a.effectiveDepthWrite() == b.effectiveDepthWrite() && a.polygonOffset == b.polygonOffset &&
-           a.pointSize == b.pointSize && a.lineWidth == b.lineWidth;
+           a.pointSize == b.pointSize && a.lineWidth == b.lineWidth && a.extended() == b.extended() && a.layered() == b.layered();
 }
 bool isFloatOrDepth(PixelFormat format) noexcept {
     const auto v = traits(format).values;
@@ -419,6 +419,15 @@ Status validate(const MaterialData& m) {
     if (!unit(m.clearcoat)) return Error{ErrorCode::OutOfRange, "material.clearcoat", "must be within 0..1"};
     if (!unit(m.clearcoatRoughness)) return Error{ErrorCode::OutOfRange, "material.clearcoat_roughness", "must be within 0..1"};
     if (!std::isfinite(m.clearcoatNormalScale)) return invalid("material.clearcoat_normal_scale", "must be finite");
+    if (!finite(m.sheenColor) || m.sheenColor.x < 0 || m.sheenColor.y < 0 || m.sheenColor.z < 0)
+        return invalid("material.sheen_color", "must be finite and not negative");
+    if (!unit(m.sheenRoughness)) return Error{ErrorCode::OutOfRange, "material.sheen_roughness", "must be within 0..1"};
+    if (!unit(m.anisotropy)) return Error{ErrorCode::OutOfRange, "material.anisotropy", "must be within 0..1"};
+    if (!std::isfinite(m.anisotropyRotation)) return invalid("material.anisotropy_rotation", "must be finite");
+    if (!unit(m.iridescence)) return Error{ErrorCode::OutOfRange, "material.iridescence", "must be within 0..1"};
+    if (!std::isfinite(m.iridescenceIor) || m.iridescenceIor < 1) return Error{ErrorCode::OutOfRange, "material.iridescence_ior", "must be at least 1"};
+    if (!std::isfinite(m.iridescenceThickness.x) || !std::isfinite(m.iridescenceThickness.y) || m.iridescenceThickness.x < 0 || m.iridescenceThickness.y < 0)
+        return Error{ErrorCode::OutOfRange, "material.iridescence_thickness", "must be nanometres, at least 0"};
     if (!std::isfinite(m.pointSize) || m.pointSize < 1) return Error{ErrorCode::OutOfRange, "material.point_size", "must be at least 1 pixel"};
     if (!std::isfinite(m.lineWidth) || m.lineWidth < 1) return Error{ErrorCode::OutOfRange, "material.line_width", "must be at least 1 pixel"};
     for (const auto& [which, uv] : m.uv) {

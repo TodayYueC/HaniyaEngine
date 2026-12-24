@@ -178,6 +178,26 @@ void GltfMaterials::one(const cgltf_material& m, MaterialAsset& mat) {
         texture(mat, c.clearcoat_normal_texture, "clearcoatNormal", Usage::Normal, "rgb");
         if (c.clearcoat_normal_texture.texture) out.clearcoatNormalScale = c.clearcoat_normal_texture.scale;
     }
+    if (m.has_sheen) {
+        const auto& s = m.sheen;
+        out.sheenColor = {s.sheen_color_factor[0], s.sheen_color_factor[1], s.sheen_color_factor[2]};
+        out.sheenRoughness = s.sheen_roughness_factor;
+        texture(mat, s.sheen_color_texture, "sheenColor", Usage::Color, "rgb");
+        texture(mat, s.sheen_roughness_texture, "sheenRoughness", Usage::Data, "a");
+    }
+    if (m.has_anisotropy) {
+        out.anisotropy = m.anisotropy.anisotropy_strength;
+        out.anisotropyRotation = m.anisotropy.anisotropy_rotation;
+        texture(mat, m.anisotropy.anisotropy_texture, "anisotropy", Usage::Data, "rg:direction b:strength");
+    }
+    if (m.has_iridescence) {
+        const auto& f = m.iridescence;
+        out.iridescence = f.iridescence_factor;
+        out.iridescenceIor = f.iridescence_ior;
+        out.iridescenceThickness = {f.iridescence_thickness_min, f.iridescence_thickness_max};
+        texture(mat, f.iridescence_texture, "iridescence", Usage::Data, "r");
+        texture(mat, f.iridescence_thickness_texture, "iridescenceThickness", Usage::Data, "g");
+    }
 }
 
 void GltfMaterials::read() {

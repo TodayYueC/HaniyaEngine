@@ -58,6 +58,9 @@ void writeUniform(std::byte* dst, const render::UniformValue& v) noexcept {
 }  // namespace detail
 
 namespace {
+// The specialization constant _haniyaFeatures and its value for everything.
+constexpr std::uint32_t materialFeaturesId = 4000, materialFeatures = 3;
+
 std::uint64_t handleKey(std::uint32_t slot, std::uint32_t gen) noexcept {
     return (std::uint64_t(gen) << 32) | slot;
 }
@@ -85,6 +88,13 @@ detail::MaterialExtensionGpu extensionOf(const render::MaterialData& m) {
     e.clearcoat = m.clearcoat;
     e.clearcoatRoughness = m.clearcoatRoughness;
     e.clearcoatNormalScale = m.clearcoatNormalScale;
+    e.sheen[0] = m.sheenColor.x, e.sheen[1] = m.sheenColor.y, e.sheen[2] = m.sheenColor.z;
+    e.sheenRoughness = m.sheenRoughness;
+    e.anisotropy = m.anisotropy;
+    e.anisotropyAlong = std::cos(m.anisotropyRotation), e.anisotropyUp = std::sin(m.anisotropyRotation);
+    e.iridescence = m.iridescence;
+    e.iridescenceIor = m.iridescenceIor;
+    e.iridescenceThinnest = m.iridescenceThickness.x, e.iridescenceThickest = m.iridescenceThickness.y;
     for (std::size_t i = 0; i < render::materialTextureCount; ++i) {
         const auto it = m.uv.find(render::MaterialTexture(i));
         const auto uv = it == m.uv.end() ? render::TextureUv{} : it->second;
@@ -175,10 +185,13 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     const bool isRaw = entry->mode == ShaderMode::Raw && !ids && !shadow;
     const bool coverage = samples > 1 && kind == detail::Kind::Opaque && mat.effectiveAlphaMode() == 1 && !isRaw;
 
+    // Ids, shadows and motion look at little of a material and do with one pipeline for all.
+    const std::uint32_t features = !shown ? materialFeatures : entry->features | (mat.extended() ? 1u : 0u) | (mat.layered() ? 2u : 0u);
+
     const detail::PipelineKey key{
         name, entry->generation, static_cast<int>(kind), blend, static_cast<int>(cull),
         depthTest, depthWrite, std::bit_cast<std::uint32_t>(biasSlope), std::bit_cast<std::uint32_t>(biasConst),
-        static_cast<int>(format), unlit && !useFog, topology, fogKeyName, output ? *output : detail::SceneOutput{}, samples, depthFormat, compare, stencil, coverage,
+        static_cast<int>(format), unlit && !useFog, topology, fogKeyName, output ? *output : detail::SceneOutput{}, samples, depthFormat, compare, stencil, coverage, features,
     };
     if (auto it = pipelines.find(key); it != pipelines.end())
         return it->second;
@@ -200,7 +213,7 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
         return Error{ErrorCode::InvalidValue, "shader." + name, "vsMain must write SV_PointSize to draw a mesh made of points"};
     gpu::GraphicsPipelineDesc d;
     d.vertex = {vertex->spirv, vertex->name};
-    d.fragment = {fragment->spirv, fragment->name};
+    d.fragment = {fragment->spirv, fragment->name, {{materialFeaturesId, features}}};
     d.topology = topology == render::Topology::Lines ? gpu::Topology::Lines
                : topology == render::Topology::Points ? gpu::Topology::Points : gpu::Topology::Triangles;
     if (output)
@@ -283,7 +296,7 @@ Result<gpu::PipelineHandle> Renderer::Impl::effectPipeline(const std::string& na
 Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Frame& frame, std::uint32_t) {
     detail::PackedMaterials out;
     out.count = std::max<std::size_t>(frame.materials.size(), 1);
-    out.materials.resize(out.count + 4 * std::size_t(std::count_if(frame.materials.begin(), frame.materials.end(),
+    out.materials.resize(out.count + detail::materialsPerExtension * std::size_t(std::count_if(frame.materials.begin(), frame.materials.end(),
                                                                   [](const auto& m) { return m.second.extended(); })));
     std::size_t nextExtension = out.count;
     std::unordered_map<std::uint64_t, std::uint64_t> texVersion;
@@ -349,7 +362,8 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
         if (m.extended()) {
             auto e = extensionOf(m);
             static constexpr const char* names[] = {".specularTexture", ".specularColorTexture", ".clearcoatTexture",
-                                                    ".clearcoatRoughnessTexture", ".clearcoatNormalTexture"};
+                                                    ".clearcoatRoughnessTexture", ".clearcoatNormalTexture", ".sheenColorTexture", ".sheenRoughnessTexture",
+                                                    ".anisotropyTexture", ".iridescenceTexture", ".iridescenceThicknessTexture"};
             for (std::size_t k = 0; k < std::size(names); ++k) {
                 const auto which = std::size_t(render::MaterialTexture::Specular) + k;
                 if (auto error = resolveTex(m.texture(render::MaterialTexture(which)), flat, {}, {}, {}, matPath + names[k],
@@ -360,7 +374,7 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
             const auto at = nextExtension * sizeof(detail::MaterialGpu);
             if (at > UINT32_MAX) return Error{ErrorCode::OutOfRange, matPath, "more materials than a 4 GiB buffer holds"};
             g.extension = std::uint32_t(at);
-            nextExtension += 4;
+            nextExtension += detail::materialsPerExtension;
         }
 
         const auto entryIt = m.shader.empty() ? materials->entries.end() : materials->entries.find(m.shader);

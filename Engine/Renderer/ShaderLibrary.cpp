@@ -10,7 +10,7 @@ namespace detail {
 namespace {
 using Entry = Materials::Impl::Entry;
 constexpr std::string_view magic = "HNYS";
-constexpr std::uint32_t version = 1;
+constexpr std::uint32_t version = 2;
 
 std::span<const std::uint8_t> bytesOf(const std::vector<std::uint32_t>& words) {
     return {reinterpret_cast<const std::uint8_t*>(words.data()), words.size() * 4};
@@ -87,7 +87,7 @@ void write(Writer& w, const ShaderLibrary::Item& item) {
     const auto names = [&](const std::vector<std::string>& all) { w.list(all, [&](const auto& name) { w(std::string_view(name)); }); };
     w(std::string_view(item.name)), w(item.ready);
     w(e.mode), w(e.hooks);
-    for (const auto offset : {e.texturesOffset, e.buffersOffset, e.storageOffset, e.extraBytes}) w(offset);
+    for (const auto offset : {e.texturesOffset, e.buffersOffset, e.storageOffset, e.extraBytes, e.features}) w(offset);
     for (const bool flag : {e.readsColor, e.readsDepth, e.readsScene, e.levels}) w(flag);
     names(e.legacyParams);
     w.list(e.uniforms, [&](const auto& u) { w(std::string_view(u.name)), w(u.type), w(u.offset); });
@@ -115,7 +115,7 @@ ShaderLibrary::Item read(Reader& r, std::size_t modules) {
     item.name = r.text(), item.ready = r.flag();
     e.mode = r.choice<ShaderMode>(std::uint32_t(ShaderMode::Pass) + 1);
     e.hooks = ShaderHook(r.number());
-    for (auto* offset : {&e.texturesOffset, &e.buffersOffset, &e.storageOffset, &e.extraBytes}) *offset = r.number();
+    for (auto* offset : {&e.texturesOffset, &e.buffersOffset, &e.storageOffset, &e.extraBytes, &e.features}) *offset = r.number();
     for (auto* flag : {&e.readsColor, &e.readsDepth, &e.readsScene, &e.levels}) *flag = r.flag();
     names(e.legacyParams);
     r.list([&] { auto name = r.text(); const auto type = r.choice<render::UniformType>(uniformTypes); e.uniforms.push_back({std::move(name), type, r.number()}); });

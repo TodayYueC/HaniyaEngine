@@ -79,6 +79,7 @@ void codec() {
     m.doubleSided = m.unlit = m.distanceField = true;
     m.shader = "toon", m.params = {1, 2, 3, 4}, m.normalScale = 2, m.occlusionStrength = .3f, m.ior = 1.4f, m.specular = .2f;
     m.specularColor = {.1f, .2f, .3f}, m.clearcoat = .4f, m.clearcoatRoughness = .5f, m.clearcoatNormalScale = .6f;
+    m.sheenColor = {.3f, .2f, .1f}, m.sheenRoughness = .7f, m.anisotropy = .8f, m.anisotropyRotation = .9f, m.iridescence = .1f, m.iridescenceIor = 1.7f, m.iridescenceThickness = {12, 34};
     m.uv[render::MaterialTexture::Normal] = {1, {.1f, .2f}, {2, 3}, .4f};
     m.pointSize = 3, m.lineWidth = 2, m.blend = render::BlendMode::Additive, m.depthTest = false, m.depthWrite = false, m.cull = render::CullMode::Front;
     m.pixels = {render::BlendState{{render::BlendFactor::Zero, render::BlendFactor::One}, {}}, 3, render::CompareOp::Always, render::StencilState{render::CompareOp::Less, 9}};

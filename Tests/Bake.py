@@ -104,6 +104,23 @@ const material = defineMaterial("waves", live ? {{ ...from, shader: waves }} : b
     s.clearcoat = saturate(h * 2.0); s.clearcoatRoughness = 0.2; s.clearcoatNormal = bentNormal(s, normalize(float3(0.3 * h, 0.0, 1.0)));""")
              .replace("const from = {", "const from = { clearcoat: 1,").replace("height: 512 }))", 'height: 512, maps: ["baseColor", "normal", "orm", "emissive", "clearcoat", "clearcoatNormal"] }))'), 1.0, 12)
 
+        # Cloth, brushed metal and thin films, set by a file that the shader includes, on a material that has nothing of the kind itself.
+        layers = {"layered.shader.json": '{"hooks": ["surface"]}', "layered.slang": '#include "lib/layers.slang"\nvoid surface(inout Surface s, SurfaceContext ctx) { layer(s, s.uv.x * 3.0); }\n',
+                  "lib/layers.slang": """void layer(inout Surface s, float x) {
+    if (x < 1.0) { s.sheen = float3(0.9, 0.3, 0.1) * s.uv.y; s.sheenRoughness = 0.3 + 0.5 * s.uv.y; s.albedo.rgb *= 0.2; }
+    else if (x < 2.0) { s.metallic = 1.0; s.roughness = 0.35; s.anisotropy = 0.8 * s.uv.y; s.anisotropyDirection = bentNormal(s, float3(0.6, 0.8, 0.0)); }
+    else { s.metallic = 1.0; s.roughness = 0.4; s.iridescence = 1.0; s.iridescenceThickness = 100.0 + 500.0 * s.uv.y; }
+}"""}
+        layered = shapes + """const from = { baseColor: [0.6, 0.6, 0.6, 1], iridescenceThickness: [100, 600] };
+const material = defineMaterial("layered", live ? { ...from, shader: "layered" } : bake.material({ ...from, shader: "layered", width: 512, height: 512, maps: ["baseColor", "orm", "sheen", "anisotropy", "iridescence"] }));
+""" + things + "function start() {}\n"
+        both("layered", layered, 1.0, 14, layers)
+        b.error("film too thick", HEAD % "false" + STAGE + layered.replace("[100, 600]", "[100, 300]"), "makes a film of", "iridescenceThickness: [100, 300]", shaders=layers)
+        b.error("no such field", HEAD % "false" + STAGE + layered.replace(', "sheen", ', ", "), "sheen", shaders=layers)
+        b.error("image in the way", HEAD % "false" + STAGE + layered.replace('from, shader: "layered", w', 'from, sheenColorTexture: drawn(4, 4, () => [255, 0, 0, 255]), shader: "layered", w'),
+                    "sheenColorTexture would be replaced", shaders=layers)
+        both("other images stay", waves.replace("const from = {", "const spots = defineAsset('spots', () => drawn(8, 8, (x, y) => [255, 255, 255, (x ^ y) & 1 ? 255 : 0]));\nconst from = { sheenColor: [0.4, 0.4, 0.9], sheenRoughnessTexture: spots, specularTexture: spots,"), 1.0, 12)
+
         # Colours by position, on the mesh that wears them.
         both("on a mesh", shapes + f"""const cells = defineShader({{ name: "cells", hooks: ["surface"], code: `void surface(inout Surface s, SurfaceContext ctx) {{
   s.albedo.rgb = 0.5 + 0.4 * sin(s.position * 5.0) * abs(s.normal.zxy + 0.2); s.roughness = 0.6; }}` }});

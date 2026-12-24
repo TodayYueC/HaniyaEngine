@@ -158,6 +158,26 @@ void glossiness() {
     check(mirror.material("m").data.ior == 1000, "an index of refraction of 0 is a mirror");
 }
 
+void layers() {
+    const std::string used = R"("extensionsUsed":["KHR_materials_sheen","KHR_materials_anisotropy","KHR_materials_iridescence"],"images":[{"uri":")" + data(slurp(folder / "ramps.png")) + R"("}],"textures":[{"source":0}])";
+    const auto r = good("a.gltf", {{"a.gltf", withMaterial(R"({"name":"m","extensions":{
+        "KHR_materials_sheen":{"sheenColorFactor":[0.1,0.2,0.3],"sheenRoughnessFactor":0.4,"sheenColorTexture":{"index":0},"sheenRoughnessTexture":{"index":0}},
+        "KHR_materials_anisotropy":{"anisotropyStrength":0.6,"anisotropyRotation":0.5,"anisotropyTexture":{"index":0}},
+        "KHR_materials_iridescence":{"iridescenceFactor":0.7,"iridescenceIor":1.4,"iridescenceThicknessMinimum":200,"iridescenceTexture":{"index":0},"iridescenceThicknessTexture":{"index":0}}}})", used)}});
+    const auto& m = r.material("m");
+    check(r.losses.empty() && near(m.data.sheenColor, {.1f, .2f, .3f}) && m.data.sheenRoughness == .4f && m.data.anisotropy == .6f && m.data.anisotropyRotation == .5f && m.data.iridescence == .7f &&
+              m.data.iridescenceIor == 1.4f && m.data.iridescenceThickness == render::Vec2{200, 400}, "every number");
+    for (const char* role : {"sheenColor", "sheenRoughness", "anisotropy", "iridescence", "iridescenceThickness"})
+        check(r.picture(m, role).usage == (std::string(role) == "sheenColor" ? content::Usage::Color : content::Usage::Data), role);
+    const auto& tangents = r.model.meshes.at(0).data.tangents;
+    check(tangents.size() == 4 && near(tangents[0].x, 1) && tangents[0].w == -1, "a mesh with stretched highlights gets its tangents");
+    check(good("a.gltf", {{"a.gltf", withMaterial(R"({"name":"m"})", R"("extras":1)")}}).model.meshes.at(0).data.tangents.empty(), "others do without");
+    const auto bare = good("a.gltf", {{"a.gltf", withMaterial(R"({"name":"m","extensions":{"KHR_materials_sheen":{"sheenColorFactor":[1,1,1]}}})", R"("extensionsUsed":["KHR_materials_sheen"])")}});
+    check(bare.material("m").data.sheenRoughness == 0, "what the file leaves out is what glTF says, not what the engine says");
+    const auto obj = good("a.obj", {{"a.obj", "mtllib a.mtl\nusemtl m\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n"}, {"a.mtl", "newmtl m\nPs 0.5\naniso 0.25\nanisor 0.5\n"}});
+    check(obj.material("m").data.sheenColor.x == .5f && obj.material("m").data.anisotropy == .25f && near(obj.material("m").data.anisotropyRotation, pi), "MTL");
+}
+
 void missing() {
     const Files files{{"a.gltf", withMaterial(R"({"name":"m","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[1,0,0,1]}})", R"("images":[{"uri":"gone.png"}],"textures":[{"source":0}])")}};
     bad(import("a.gltf", files), ErrorCode::MissingInput, "gone.png", "a missing picture");
@@ -170,7 +190,7 @@ int main(int, char** args) {
     folder = args[1];
     int failed = 0;
     const std::pair<const char*, void (*)()> tests[]{{"Draco", draco}, {"meshopt", meshopt}, {"pictures", pictures}, {"samplers", samplers}, {"lights and cameras", lights},
-                                                     {"texture coordinates", coordinates}, {"specular and glossiness", glossiness}, {"missing pictures", missing}};
+                                                     {"texture coordinates", coordinates}, {"specular and glossiness", glossiness}, {"sheen, anisotropy and thin film", layers}, {"missing pictures", missing}};
     for (const auto& [name, run] : tests) try {
         run();
     } catch (const std::exception& e) {

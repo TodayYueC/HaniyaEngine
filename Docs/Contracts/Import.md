@@ -76,8 +76,9 @@
 ## 2. glTF 与 GLB
 
 - 支持外部文件、data URI 与 GLB 内嵌缓冲区；全部分量类型、归一化与稀疏访问器；七种图元模式（条带、扇形和环展开为列表）；两套 UV；`KHR_texture_transform`；镜像环绕，横纵可以不同；`EXT_mesh_gpu_instancing`（展开为节点）。
-- 材质：全部 PBR 贴图槽、`KHR_materials_unlit`、`emissive_strength`、`ior`、`specular`、`clearcoat`，以及旧文件常用的 `pbrSpecularGlossiness`（换算后画面与金属度写法一致）。
+- 材质：全部 PBR 贴图槽、`KHR_materials_unlit`、`emissive_strength`、`ior`、`specular`、`clearcoat`、`sheen`、`anisotropy`、`iridescence`，以及旧文件常用的 `pbrSpecularGlossiness`（换算后画面与金属度写法一致）。
 - **压缩**：`KHR_draco_mesh_compression`（格式库 `draco`）、`EXT_meshopt_compression` 与 `KHR_meshopt_compression`、`KHR_mesh_quantization`；贴图 `KHR_texture_basisu`、`EXT_texture_webp`、`MSFT_texture_dds` 优先于给其他程序准备的 PNG、JPEG。
+- **切线**：文件自带的保留；拉丝材质的网格没有切线时，导入时按贴图坐标算出。
 - 材质中每张图片可以各自是任一图片格式。
 - **UV**：文件可以有任意多套，每个材质读取其中任意两套；同一材质用到第三套时略过那张贴图并报告。
 - **过滤**：放大清晰、缩小平滑的贴图对应 `filter: "crisp"`。
@@ -91,7 +92,7 @@
 - 多边形经 `earcut` 三角化，凹多边形正确；支持负索引、续行、平滑组、顶点色、`l` 与 `p` 图元。每个对象或组按材质与图元类型拆成网格。
 - 错误精确到行，例如 `Models/a.obj#line 4`。
 - 顶点、UV、法线、顶点色、面与平滑法线都计入导入预算，读到超出的那一行就停止。索引为 32 位无符号，单个文件最多 4,294,967,294 个顶点、UV、法线或三角形角。
-- MTL 支持 `Kd`、`Ks`、`Ke`、`Ns`、`Ni`、`d`/`Tr`、`illum` 与 PBR 扩展 `Pr`、`Pm`、`Pc`、`Pcr`、`norm` 及对应贴图；颜色按 sRGB 解释。多张贴图合成一张时大小与位数可以不同。
+- MTL 支持 `Kd`、`Ks`、`Ke`、`Ns`、`Ni`、`d`/`Tr`、`illum` 与 PBR 扩展 `Pr`、`Pm`、`Pc`、`Pcr`、`norm` 及对应贴图，另有 `Ps`（织物光泽）、`aniso` 与 `anisor`（拉丝强度与方向，一整圈为 1）；颜色按 sRGB 解释。多张贴图合成一张时大小与位数可以不同。
 - `bump` 与 `map_bump` 为灰度时按高度转成法线贴图（`-bm` 是强度，白色比黑色高出图片宽度的 `强度 / 200`）；彩色的按法线贴图使用。
 - 解析器自写。曾评估 `tinyobjloader`：它会丢掉线与点的材质，对错误索引只给文字警告，无法满足逐行报错。
 

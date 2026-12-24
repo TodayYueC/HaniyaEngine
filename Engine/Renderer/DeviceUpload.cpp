@@ -3,6 +3,7 @@
 
 #include <haniya/render/Half.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -57,6 +58,18 @@ std::vector<std::byte> indicesOf(const render::MeshData& mesh, bool wide) {
     return data;
 }
 
+// An octahedron unfolded into 16 and 15 bits, and the sign of w; see _haniyaUnpackTangent.
+std::uint32_t packTangent(const render::Vec4& t) {
+    const float sum = std::abs(t.x) + std::abs(t.y) + std::abs(t.z);
+    float x = t.x / sum, y = t.y / sum;
+    if (t.z < 0) {
+        const float fold = 1 - std::abs(y);
+        y = std::copysign(1 - std::abs(x), y), x = std::copysign(fold, x);
+    }
+    const auto bits = [](float v, float most) { return std::uint32_t(std::clamp(v * .5f + .5f, 0.f, 1.f) * most + .5f); };
+    return bits(x, 65535) | bits(y, 32767) << 16 | (t.w < 0 ? 0x80000000u : 0u);
+}
+
 void writeClusters(std::byte* at, const render::MeshData& mesh) {
     for (const auto& c : mesh.clusters) {
         detail::ClusterGpu g{{c.low.x, c.low.y, c.low.z}, -1, {c.high.x, c.high.y, c.high.z}, 0};
@@ -100,7 +113,7 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
 
     detail::MeshLayoutHeaderGpu header;
     header.namedCount = static_cast<std::uint32_t>(mesh.layout.attributes.size());
-    header.pos = header.nrm = header.uv = header.col = header.uv1 = absentSlot();
+    header.pos = header.nrm = header.uv = header.col = header.uv1 = header.tangent = absentSlot();
     std::vector<detail::NamedAttrGpu> named;
     named.reserve(mesh.layout.attributes.size());
     for (const auto& attr : mesh.layout.attributes) {
@@ -109,6 +122,7 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
         else if (attr.name == "normal" || attr.name == "aNormal") header.nrm = slot;
         else if (attr.name == "uv" || attr.name == "aUv" || attr.name == "texcoord") header.uv = slot;
         else if (attr.name == "uv1" || attr.name == "aUv1") header.uv1 = slot;
+        else if ((attr.name == "tangent" || attr.name == "aTangent") && attr.components == 4 && attr.format <= render::AttributeFormat::F16) header.tangent = slot;
         else if (attr.name == "color" || attr.name == "aColor") header.col = slot;
         const auto h = detail::fnv1a32(attr.name);
         if (std::any_of(named.begin(), named.end(), [&](const auto& e) { return e.hash == h; }))
@@ -208,12 +222,17 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
     // so unlit, ID and shadow passes need only 20 bytes per vertex.
     const auto stride = mesh.colors.empty() ? offsetof(detail::Vertex, color) : sizeof(detail::Vertex);
     const auto vertexEnd = vertexBase + mesh.positions.size() * stride;
-    const auto end = vertexEnd + mesh.uvs1.size() * sizeof(render::Vec2);
+    const auto tangents = vertexEnd + mesh.uvs1.size() * sizeof(render::Vec2);
+    const auto end = tangents + mesh.tangents.size() * sizeof(std::uint32_t);
     if (end > 0xffffffffull)
         return Error{ErrorCode::OutOfRange, "device.mesh", "a mesh is limited to 4 GiB"};
     std::vector<std::byte> data(static_cast<std::size_t>(end));
     if (!mesh.uvs1.empty())
         std::memcpy(data.data() + vertexEnd, mesh.uvs1.data(), mesh.uvs1.size() * sizeof(render::Vec2));
+    for (std::size_t i = 0; i < mesh.tangents.size(); ++i) {
+        const auto packed = packTangent(mesh.tangents[i]);
+        std::memcpy(data.data() + tangents + i * sizeof packed, &packed, sizeof packed);
+    }
     if (!paged) std::ranges::copy(std::exchange(indices, {}), data.begin());
     writeClusters(data.data() + clusterBase, mesh);
     for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
@@ -248,7 +267,7 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
     o.totalSize = data.size();
     o.legacyVertexCount = static_cast<std::uint32_t>(mesh.positions.size());
     o.vertexBase = static_cast<std::uint32_t>(vertexBase) | (mesh.colors.empty() ? 2u : 0u) |
-                   (mesh.uvs1.empty() ? 0u : 8u);
+                   (mesh.uvs1.empty() ? 0u : 8u) | (mesh.tangents.empty() ? 0u : 1u);
     o.topology = mesh.topology;
     if (auto e = impl_->place(o, indices)) {
         d.destroy(buffer);
@@ -301,7 +320,7 @@ Result<bool> GpuDevice::updateMesh(std::uint64_t object, const render::MeshData&
 
     const bool compact = (o->vertexBase & 2u) != 0;
     if (mesh.positions.size() != o->legacyVertexCount || mesh.colors.empty() != compact ||
-        mesh.uvs1.empty() != ((o->vertexBase & 8u) == 0) ||
+        mesh.uvs1.empty() != ((o->vertexBase & 8u) == 0) || !mesh.tangents.empty() || (o->vertexBase & 1u) != 0 ||
         (!compact && mesh.normals.empty()))
         return false;
     const std::uint64_t vertexBase = o->vertexBase & ~15u;

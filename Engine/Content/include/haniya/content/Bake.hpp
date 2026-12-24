@@ -14,7 +14,9 @@ enum class BakeKind : std::uint8_t {
     Grade,        // What a full-screen pass makes of every colour, as a table.
 };
 // Channels are as in glTF.
-enum class SurfaceMap : std::uint8_t { BaseColor, Normal, OcclusionRoughnessMetallic, Emissive, Clearcoat, ClearcoatNormal };
+enum class SurfaceMap : std::uint8_t { BaseColor, Normal, OcclusionRoughnessMetallic, Emissive, Clearcoat, ClearcoatNormal, Sheen, Anisotropy, Iridescence };
+// Which more fields the hook has: those of the maps that are wanted beyond the first four.
+enum SurfaceFields : std::uint8_t { coatFields = 1, sheenFields = 2, anisotropyFields = 4, iridescenceFields = 8 };
 
 struct BakeJob {
     BakeKind kind = BakeKind::Texture;
@@ -25,6 +27,7 @@ struct BakeJob {
     Usage usage = Usage::Color;
     // Of a surface: what it is before its hook, and the model whose texture coordinates are the picture, as the last input.
     SurfaceMap map = SurfaceMap::BaseColor;
+    std::uint8_t fields = 0;  // SurfaceFields
     render::MaterialData material;
     bool onMesh = false, secondUv = false, sharedUv = false;
     std::optional<std::uint32_t> slot;  // Only what wears this material.

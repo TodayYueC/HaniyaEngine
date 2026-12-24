@@ -266,6 +266,72 @@ void reflection(Rig& rig) {
     ok(rig.world.destroy(sun));
 }
 
+// Cloth, brushed metal and thin films.
+void layers(Rig& rig) {
+    auto sun = value(rig.world.create());
+    ok(rig.world.add(sun, r::Light{.intensity = .4f}));
+    // Turned around y by an angle, so that the highlight moves along x.
+    const auto turn = [&](float angle) { ok(rig.world.setTransform(sun, {{}, {0, std::sin(angle / 2), 0, std::cos(angle / 2)}, {1, 1, 1}})); };
+    const auto shade = [&](const std::function<void(r::MaterialData&)>& change, r::MeshData mesh = quad()) {
+        r::MaterialData m;
+        m.baseColor = {.5f, .5f, .5f, 1};
+        m.roughness = .4f;
+        change(m);
+        rig.add(std::move(mesh), m);
+        rig.draw();
+        rig.clear();
+        return rig.at(32, 32);
+    };
+    const auto sum = [](Texel t) { return t[0] + t[1] + t[2]; };
+    turn(.9f);
+    const auto metal = [](r::MaterialData& m) { m.metallic = 1, m.roughness = .35f; };
+    const auto stretched = [&](float rotation) { return [&metal, rotation](r::MaterialData& m) { metal(m), m.anisotropy = .8f, m.anisotropyRotation = rotation; }; };
+    const auto round = shade(metal), along = shade(stretched(0)), across = shade(stretched(1.5707963f));
+    CHECK(sum(along) > sum(round) + 30 && sum(across) <= sum(round));
+    // The direction comes from the texture, too, and from the tangents of the mesh.
+    const auto up = rig.texture(colors(1, 1, {{128, 255, 255, 255}})), right = rig.texture(colors(1, 1, {{255, 128, 255, 255}})), none = rig.texture(colors(1, 1, {{255, 128, 0, 255}}));
+    const auto painted = [&](r::TextureHandle t) { return [&, t](r::MaterialData& m) { stretched(0)(m), m.anisotropyTexture = t; }; };
+    CHECK(near(shade(painted(up)), across, 2) && near(shade(painted(right)), along, 2) && near(shade(painted(none)), round, 1));
+    auto turned = quad();
+    for (std::size_t i = 0; i < turned.positions.size(); ++i) turned.tangents.push_back({0, 1, 0, 1});
+    CHECK(near(shade(stretched(0), turned), across, 2) && near(shade(stretched(1.5707963f), turned), along, 2));
+    for (const bool second : {false, true}) {  // However the vertices are packed.
+        auto packed = turned;
+        packed.colors.assign(packed.positions.size(), {1, 1, 1, 1});
+        if (second) packed.uvs1 = packed.uvs;
+        CHECK(near(shade(stretched(0), packed), across, 2));
+        packed.colors.clear();
+        CHECK(near(shade(stretched(0), packed), across, 2));
+    }
+    // A normal map leans along the tangents as well.
+    const auto lean = rig.texture(colors(1, 1, {{200, 128, 232, 255}}));
+    const auto leaning = [&](r::MaterialData& m) { m.normalTexture = lean; };
+    CHECK(std::abs(sum(shade(leaning)) - sum(shade(leaning, turned))) > 10);
+
+    const auto plain = shade([](auto&) {});
+    const auto cloth = [](r::MaterialData& m) { m.sheenColor = {0, 0, 1}, m.sheenRoughness = .8f; };
+    const auto velvet = shade(cloth);
+    CHECK(velvet[2] > plain[2] + 3 && velvet[0] < plain[0]);  // Blue is added, and what it takes is missing below.
+    CHECK(near(shade([&](auto& m) { cloth(m), m.sheenColorTexture = rig.texture(colors(1, 1, {black})); }), plain, 1));
+    CHECK(near(shade([&](auto& m) { cloth(m), m.sheenRoughness = 1, m.sheenRoughnessTexture = rig.texture(colors(1, 1, {{255, 255, 255, 204}})); }), velvet, 1));
+
+    turn(0);
+    const auto mirror = [](r::MaterialData& m) { m.metallic = 1, m.roughness = .6f; };
+    const auto film = [&](float nanometres) { return [&mirror, nanometres](r::MaterialData& m) { mirror(m), m.iridescence = 1, m.iridescenceThickness = {nanometres, nanometres}; }; };
+    const auto gray = shade(mirror), thin = shade(film(0)), one = shade(film(250)), two = shade(film(400));
+    CHECK(near(thin, gray, 3) && std::abs(one[0] - one[2]) > 15 && std::abs(two[0] - two[2]) > 15 && (one[0] > one[2]) != (two[0] > two[2]));
+    const auto half = rig.texture(colors(1, 1, {{255, 0, 0, 255}}));
+    CHECK(near(shade([&](auto& m) { film(400)(m), m.iridescenceThickness = {250, 900}, m.iridescenceThicknessTexture = half; }), one, 1));
+    CHECK(near(shade([&](auto& m) { film(400)(m), m.iridescenceTexture = rig.texture(colors(1, 1, {black})); }), gray, 1));
+    ok(rig.world.destroy(sun));
+
+    r::MaterialData bad;
+    bad.anisotropy = 1.5f;
+    CHECK(r::validate(bad)->path == "material.anisotropy");
+    bad = {}, bad.iridescenceIor = .5f;
+    CHECK(r::validate(bad)->path == "material.iridescence_ior");
+}
+
 void floatMipmaps(Rig& rig) {
     for (const auto format : {r::PixelFormat::RGBA16F, r::PixelFormat::RGBA32F}) {
         r::TextureData t;  // A checkerboard far finer than the picture.
@@ -293,7 +359,7 @@ void floatMipmaps(Rig& rig) {
 void testMaterialFeatures(Device& dev, rr::Materials& materials) {
     Rig rig(dev, materials);
     const std::pair<const char*, void (*)(Rig&)> tests[] = {{"wrapping", wrapping}, {"coordinates", coordinates},
-        {"lines and points", linesAndPoints}, {"reflection", reflection}, {"float mipmaps", floatMipmaps}};
+        {"lines and points", linesAndPoints}, {"reflection", reflection}, {"layers", layers}, {"float mipmaps", floatMipmaps}};
     for (const auto& [name, test] : tests) {
         try {
             test(rig);

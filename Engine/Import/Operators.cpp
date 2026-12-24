@@ -1,6 +1,7 @@
 // asset.texture, asset.model, asset.sound and asset.font: files as content nodes, cached and combined
 // like generated ones.
 #include "Readers.hpp"
+#include <haniya/content/Geometry.hpp>
 #include <haniya/render/Names.hpp>
 
 namespace haniya::importers {
@@ -17,6 +18,17 @@ Status pack(ImageAsset& image, const content::Request& r) {
     return {};
 }
 
+// Stretched highlights follow the tangents of a mesh, which many files leave to be worked out from its texture coordinates.
+Status directions(ModelAsset& model) {
+    for (auto& mesh : model.meshes) {
+        auto& d = mesh.data;
+        if (!d.tangents.empty() || d.uvs.empty() || !d.layout.empty() || d.topology != render::Topology::Triangles) continue;
+        if (std::none_of(mesh.materials.begin(), mesh.materials.end(), [&](std::uint32_t i) { return model.materials.at(i).data.anisotropy > 0; })) continue;
+        if (auto error = content::computeTangents(d)) return error;
+    }
+    return {};
+}
+
 void addCompression(content::Operator& op, const char* standard) {
     op.stringDefaults["compress"] = standard;
     op.paramMeta["compress"].choices = {"none", "auto", "bc7", "bc1", "bc3", "bc4", "bc5", "bc6h"};
@@ -25,7 +37,7 @@ void addCompression(content::Operator& op, const char* standard) {
 
 content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind kind) {
     content::Operator op;
-    op.version = 1;
+    op.version = kind == Kind::Model ? 2 : 1;
     op.category = "asset";
     op.outputKind = kind == Kind::Image ? "image" : kind == Kind::Model ? "model" : kind == Kind::Sound ? "sound" : "font";
     op.stringDefaults["path"] = "";
@@ -62,9 +74,11 @@ content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind ki
         if (auto* error = std::get_if<Error>(&bytes)) return *error;
         auto loaded = load(*table, {path, std::get<std::string_view>(bytes), *r.viewFileFn, table.get()}, kind, settings, *r.losses);
         auto* value = std::get_if<Value>(&loaded);
-        if (auto* model = value ? std::get_if<ModelAsset>(value) : nullptr)
+        if (auto* model = value ? std::get_if<ModelAsset>(value) : nullptr) {
             for (auto& each : model->images)
                 if (auto error = pack(each, r)) return *error;
+            if (auto error = directions(*model)) return *error;
+        }
         auto* image = value ? std::get_if<ImageAsset>(value) : nullptr;
         if (!image) return loaded;
         const auto wrap = r.option("wrap");

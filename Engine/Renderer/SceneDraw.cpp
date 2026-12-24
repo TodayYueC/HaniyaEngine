@@ -195,7 +195,7 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
             const auto count = drawnTogether(w, b, *shader, kind, motion);
             const bool several = count > w.draws[b];
             constants.vertices = glyphs ? slotOf(w.buffers->glyphs) : several ? noTexture : mesh->bufferSlot;
-            constants.vertexBase = glyphs ? 1u : mesh->vertexBase; // mesh offsets are 16-byte aligned
+            constants.vertexBase = glyphs ? 5u : mesh->vertexBase; // mesh offsets are 16-byte aligned
             const bool points = mesh->topology == render::Topology::Points;
             if (points) limited("pointSize", material.pointSize, device->adapter().maxPointSize);
             if (mesh->topology == render::Topology::Lines) {

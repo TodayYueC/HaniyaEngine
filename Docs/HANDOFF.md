@@ -78,4 +78,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-G`（[ImplementationPlan.md](ImplementationPlan.md) 该行）：① sheen、anisotropy、iridescence 三种材质（渲染器、glTF、FBX 一并接上）；② Ogg 的缺口、超过 2 GiB 的图片；③ C++ 内容算子的输入与扩展字体导入器。缺口清单见 [D-009](Decisions/D-009-CapabilityFirst.md) 第 3 节。
+继续 `M3-G`（[ImplementationPlan.md](ImplementationPlan.md) 该行）：① Ogg 的缺口、超过 2 GiB 的图片；② C++ 内容算子的输入与扩展字体导入器。缺口清单见 [D-009](Decisions/D-009-CapabilityFirst.md) 第 3 节。

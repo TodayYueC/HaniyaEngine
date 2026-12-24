@@ -84,11 +84,20 @@ Result<PipelineHandle> Device::createPipeline(const GraphicsPipelineDesc& desc) 
     VkShaderModule modules[2] = {std::get<VkShaderModule>(vertex), std::get<VkShaderModule>(fragment)};
     const ShaderStage* stages[2] = {&desc.vertex, &desc.fragment};
     VkPipelineShaderStageCreateInfo shaderStages[2]{};
+    using Constant = std::pair<std::uint32_t, std::uint32_t>;
+    std::vector<VkSpecializationMapEntry> constantPlaces[2];
+    VkSpecializationInfo specializations[2]{};
     for (int i = 0; i < 2; ++i) {
         shaderStages[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         shaderStages[i].stage = i == 0 ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
         shaderStages[i].module = modules[i];
         shaderStages[i].pName = stages[i]->entry.c_str();
+        const auto& constants = stages[i]->constants;
+        if (constants.empty()) continue;
+        for (std::uint32_t k = 0; k < constants.size(); ++k)
+            constantPlaces[i].push_back({constants[k].first, std::uint32_t(k * sizeof constants[0] + offsetof(Constant, second)), sizeof(std::uint32_t)});
+        specializations[i] = {std::uint32_t(constants.size()), constantPlaces[i].data(), constants.size() * sizeof constants[0], constants.data()};
+        shaderStages[i].pSpecializationInfo = &specializations[i];
     }
     std::vector<VkVertexInputBindingDescription> bindings;
     for (auto& b : desc.bindings)

@@ -123,6 +123,11 @@ std::uint64_t digest(const ModelAsset& a) {
             for (const auto& [which, uv] : m.uv)
                 h.u64(unsigned(which)).u64(uv.set).f32(uv.offset.x).f32(uv.offset.y).f32(uv.scale.x).f32(uv.scale.y).f32(uv.rotation);
         }
+        if (m.layered()) {
+            h.text("layered/1").f32(m.sheenRoughness).f32(m.anisotropy).f32(m.anisotropyRotation).f32(m.iridescence).f32(m.iridescenceIor);
+            hashValue(h,m.sheenColor);
+            h.f32(m.iridescenceThickness.x).f32(m.iridescenceThickness.y);
+        }
         if (m.blend || !m.depthTest || m.depthWrite || m.cull || m.polygonOffset != render::PolygonOffset{} || m.displacementBounds != base::Vec3{} ||
             !m.uniforms.empty() || !m.textures.empty() || m.pixels != render::PixelState{})
             h.text("state/1").text(encoded(SurfaceAsset{m, {}}));

@@ -233,6 +233,11 @@ Json materialExtras(const MaterialAsset& material) {
     if (m.normalScale != 1 && !has("normal")) out["normalScale"] = m.normalScale;
     if (m.occlusionStrength != 1 && !has("occlusion")) out["occlusionStrength"] = m.occlusionStrength;
     if (m.clearcoatNormalScale != 1 && !has("clearcoatNormal")) out["clearcoatNormalScale"] = m.clearcoatNormalScale;
+    // Without the effect itself its extension is not written.
+    if (m.sheenColor == plain.sheenColor && !has("sheenColor") && !has("sheenRoughness") && m.sheenRoughness != plain.sheenRoughness) out["sheenRoughness"] = m.sheenRoughness;
+    if (m.anisotropy == 0 && !has("anisotropy") && m.anisotropyRotation != 0) out["anisotropyRotation"] = m.anisotropyRotation;
+    if (m.iridescence == 0 && !has("iridescence") && !has("iridescenceThickness") && (m.iridescenceIor != plain.iridescenceIor || m.iridescenceThickness != plain.iridescenceThickness))
+        out["iridescenceIor"] = m.iridescenceIor, out["iridescenceThickness"] = {m.iridescenceThickness.x, m.iridescenceThickness.y};
     if (m.alpha != render::AlphaMode::Mask && m.cutoff != plain.cutoff) out["cutoff"] = m.cutoff;
     if (m.blend) out["alpha"] = render::nameOf(m.alpha);
     if (m.cull) out["doubleSided"] = m.doubleSided;
@@ -266,6 +271,9 @@ void applyMaterial(const Json& json, const std::string& where, MaterialAsset& ma
     read("polygonOffset", offset), m.polygonOffset = {offset[0], offset[1]};
     read("displacementBounds", m.displacementBounds), read("pointSize", m.pointSize), read("lineWidth", m.lineWidth), read("baseColor", m.baseColor), read("emissive", m.emissive);
     read("normalScale", m.normalScale), read("occlusionStrength", m.occlusionStrength), read("clearcoatNormalScale", m.clearcoatNormalScale);
+    read("sheenRoughness", m.sheenRoughness), read("anisotropyRotation", m.anisotropyRotation), read("iridescenceIor", m.iridescenceIor);
+    std::array<float, 2> film{m.iridescenceThickness.x, m.iridescenceThickness.y};
+    read("iridescenceThickness", film), m.iridescenceThickness = {film[0], film[1]};
     read("cutoff", m.cutoff), read("alpha", m.alpha), read("doubleSided", m.doubleSided);
     if (const auto* all = read.find("uniforms"))
         for (const auto& [name, u] : all->items()) {

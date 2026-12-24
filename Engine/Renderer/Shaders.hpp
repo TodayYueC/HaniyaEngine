@@ -60,7 +60,7 @@ struct Constants {
 };
 [[vk::push_constant]] ConstantBuffer<Constants> pc;
 
-struct VertexData { float3 position; float3 normal; float2 uv; float4 color; float2 uv1; };  // in the space of the mesh
+struct VertexData { float3 position; float3 normal; float2 uv; float4 color; float2 uv1; float4 tangent; };  // in the space of the mesh; a tangent of zero stands for none
 struct _HaniyaPackedVertex { float3 position; float3 normal; float2 uv; float4 color; };  // 48 bytes in the mesh buffer
 struct InstanceData {
     float4 row0, row1, row2;       // world transform rows
@@ -88,14 +88,19 @@ struct MaterialData {
 struct _HaniyaMaterialExtension {
     float3 f0; float f90;  // dielectric reflectance
     float clearcoat, clearcoatRoughness, clearcoatNormalScale, pad;
+    float3 sheen; float sheenRoughness;
+    float anisotropy; float2 anisotropyDirection; float pad1;
+    float iridescence, iridescenceIor; float2 iridescenceThickness;  // nanometres, from and to
 };
+static const uint _haniyaSlotsAt = 176;  // behind the start of the extension
 struct _HaniyaTextureSlot {
     float4 rows;    // 2x2 matrix from mesh to texture coordinates
     float2 offset;
     uint set, texture, sampler, pad0, pad1, pad2;
 };
 static const uint _texBase = 0, _texNormal = 1, _texMetallicRoughness = 2, _texOcclusion = 3, _texEmissive = 4,
-                  _texSpecular = 5, _texSpecularColor = 6, _texClearcoat = 7, _texClearcoatRoughness = 8, _texClearcoatNormal = 9;
+                  _texSpecular = 5, _texSpecularColor = 6, _texClearcoat = 7, _texClearcoatRoughness = 8, _texClearcoatNormal = 9,
+                  _texSheenColor = 10, _texSheenRoughness = 11, _texAnisotropy = 12, _texIridescence = 13, _texIridescenceThickness = 14;
 )";
 
 // The scene's surroundings. Reads the frame buffer that pc names.
@@ -179,7 +184,15 @@ struct Surface {
     float clearcoat;  // strength of a clear lacquer over the surface
     float clearcoatRoughness;
     float3 clearcoatNormal;
+    float3 sheen;     // the soft shine of cloth; black for none
+    float sheenRoughness;
+    float anisotropy; // how far highlights are stretched, 0..1
+    float3 anisotropyDirection;  // and where to, in the world
+    float iridescence;           // strength of a thin film with the colours of a soap bubble
+    float iridescenceIor;
+    float iridescenceThickness;  // nanometres
     uint layers;      // of the instance; lights with other layers do not reach it
+    float4 tangent;   // of the mesh, along growing u, with the side of shrinking v in w; zero when the mesh has none
 };
 )";
 
@@ -194,6 +207,7 @@ VertexOut _haniyaVertex(uint vertex, uint instance) {
     o.position = project(world);
     o.world = world;
     o.normal = float3(dot(t.normal0.xyz, v.normal), dot(t.normal1.xyz, v.normal), dot(t.normal2.xyz, v.normal));
+    o.tangent = _haniyaWorldTangent(t, v.tangent);
     o.uvs = float4(v.uv, v.uv1);
     o.color = v.color * t.tint;
     o.instance = t.params;

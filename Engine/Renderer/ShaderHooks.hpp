@@ -14,6 +14,7 @@ struct VertexInput {
     uint vertexId;
     uint instanceId;
     float2 uv1;
+    float4 tangent;   // along growing u, with the side of shrinking v in w; zero when the mesh has none
 };
 struct DrawContext {
     float time;       // seconds of the simulation

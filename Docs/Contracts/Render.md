@@ -24,7 +24,7 @@
 
 **材质**。`MaterialData` 为开放金属度–粗糙度 PBR + 双层着色绑定：
 - 完整 PBR 贴图槽：`baseColor`/`baseTexture`、`normalTexture` + `normalScale`、`metallic`/`roughness`/`metallicRoughnessTexture`、`occlusionTexture` + `occlusionStrength`（0..1）、`emissive`/`emissiveTexture`；
-- `uv`：按贴图槽选择 UV 套、偏移、缩放与旋转；`ior`、`specular`/`specularColor`、`clearcoat`/`clearcoatRoughness` 及对应贴图；`pointSize`、`lineWidth` 为点与线图元的像素大小；取默认值时不占用额外的材质数据，画面与旧版一致；
+- `uv`：按贴图槽选择 UV 套、偏移、缩放与旋转；`ior`、`specular`/`specularColor`、`clearcoat`/`clearcoatRoughness`、`sheenColor`/`sheenRoughness`（织物边缘的光泽）、`anisotropy`/`anisotropyRotation`（拉丝金属被拉长的高光）、`iridescence`/`iridescenceIor`/`iridescenceThickness`（肥皂泡、珠光一类薄膜，厚度以纳米计，一个数或 `[最薄, 最厚]`）及对应贴图，通道与 glTF 相同；`pointSize`、`lineWidth` 为点与线图元的像素大小；取默认值时不占用额外的材质数据，画面与旧版一致；
 - 管线状态：兼容既有 `alpha`/`doubleSided`，并开放可选 `blend`（`Opaque`/`Mask`/`AlphaBlend`/`Additive`/`Multiply`/`Premultiplied`）、`depthTest`、可选 `depthWrite`、可选 `cull`（`Back`/`Front`/`None`）、`polygonOffset`（`factor`, `units`）、`pixels`（自定义混合、写入通道、深度比较与模板，见 [Renderer.md](Renderer.md)）以及 `cutoff`/`unlit`/`distanceField`；
 - 保守位移包围盒扩张：`displacementBounds`（`Vec3`，有限且非负），提取帧与增量刷新时按局部 `±displacementBounds` 扩张 AABB，供视锥剔除与阴影拟合；
 - 命名绑定：兼容既有 `shader`/`params`（`float[4]`），并开放 `uniforms`（任意数量命名 `UniformValue`，支持 `Float`/`Vec2`/`Vec3`/`Vec4`/`Int`/`IVec2`/`IVec4`/`Uint`/`UVec2`/`UVec4`/`Bool`/`Mat3`/`Mat4`，矩阵按行主序打包）、`textures`（命名 `TextureBinding`，支持独立 `filter`/`wrap` 覆盖）与 `buffers`（命名只读 SSBO `BufferHandle`）。

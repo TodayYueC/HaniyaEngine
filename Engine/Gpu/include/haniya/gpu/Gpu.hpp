@@ -210,6 +210,7 @@ enum class Topology : std::uint8_t { Triangles, TriangleStrip, Lines, Points };
 struct ShaderStage {
     std::span<const std::uint32_t> spirv;
     std::string entry = "main";
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> constants{};  // Values of specialization constants by their id; those the shader does not have count for nothing.
 };
 
 // Every pipeline sees the bindless table as descriptor set 0 (see Device::bindless) and up to

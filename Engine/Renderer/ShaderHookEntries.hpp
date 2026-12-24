@@ -27,6 +27,7 @@ VertexInput _haniyaEvalVertex(uint vertId, uint instId, InstanceData t, uint mat
     vi.normal = vd.normal;
     vi.uv = vd.uv;
     vi.uv1 = vd.uv1;
+    vi.tangent = vd.tangent;
     vi.color = vd.color;
     vi.vertexId = vertId;
     vi.instanceId = instId;
@@ -48,6 +49,7 @@ VertexOut _haniyaVertex(uint vertId, uint instId) {
     o.position = project(world);
     o.world = world;
     o.normal = float3(dot(t.normal0.xyz, vi.normal), dot(t.normal1.xyz, vi.normal), dot(t.normal2.xyz, vi.normal));
+    o.tangent = _haniyaWorldTangent(t, vi.tangent);
     o.uvs = float4(vi.uv, vi.uv1);
     o.color = vi.color * t.tint;
     o.instance = t.params;

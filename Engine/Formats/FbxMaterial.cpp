@@ -2,6 +2,7 @@
 #include "Fbx.hpp"
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace haniya::formats::fbx {
 std::string fileOf(const ufbx_texture& texture) {
@@ -151,6 +152,24 @@ void Looks::surface(const ufbx_material& m, Materials::Draft& draft) {
             if (coatRough) maps_.bind(out, "clearcoatRoughness", *coatRough, Usage::Data, "g"), reads("clearcoatRoughness", p.coat_roughness);
             if (const auto normal = map(m, p.coat_normal, "coat normal")) maps_.bind(out, "clearcoatNormal", *normal, Usage::Normal, "rgb"), reads("clearcoatNormal", p.coat_normal);
         }
+        const auto level = [&](const ufbx_material_map& map, double fallback) { return std::clamp(float(map.has_value ? map.value_real : fallback), 0.f, 1.f); };
+        const auto cloth = map(m, p.sheen_color, "sheen color");
+        d.sheenColor = color(p.sheen_color, cloth.has_value(), {1, 1, 1}) * level(p.sheen_factor, type == UFBX_SHADER_GLTF_MATERIAL && m.features.sheen.enabled ? 1 : 0);
+        d.sheenRoughness = level(p.sheen_roughness, .5);
+        if (d.sheenColor != base::Vec3{} && cloth) maps_.bind(out, "sheenColor", *cloth, Usage::Color, "rgb"), reads("sheenColor", p.sheen_color);
+        const bool max = type == UFBX_SHADER_3DS_MAX_PHYSICAL_MATERIAL;  // Where 1 stands for round highlights.
+        d.anisotropy = max ? 1 - level(p.specular_anisotropy, 1) : level(p.specular_anisotropy, 0);
+        d.anisotropyRotation = p.specular_rotation.has_value ? float(p.specular_rotation.value_real) * 2 * std::numbers::pi_v<float> : 0;
+        d.iridescence = level(p.thin_film_factor, 0);
+        if (p.thin_film_ior.has_value && p.thin_film_ior.value_real >= 1) d.iridescenceIor = float(p.thin_film_ior.value_real);
+        if (p.thin_film_thickness.has_value) {
+            const float nanometres = std::max(0.f, float(p.thin_film_thickness.value_real)) * (type == UFBX_SHADER_OPENPBR_MATERIAL ? 1000.f : 1.f);
+            d.iridescenceThickness = {nanometres, nanometres};
+            // Older materials have no strength, only a thickness that is 0 without a film.
+            if (!p.thin_film_factor.has_value && nanometres > 0) d.iridescence = 1;
+        }
+        for (const auto* from : {&p.sheen_factor, &p.sheen_roughness, &p.specular_anisotropy, &p.specular_rotation, &p.thin_film_factor, &p.thin_film_thickness})
+            if (map(m, *from, "sheen, anisotropy or thin film")) lost("the pictures of the strength of its sheen, anisotropy and thin film are not used");
         if (p.transmission_factor.has_value && p.transmission_factor.value_real > 0) lost("light that passes through it is left out (planned for M4-H)");
         if (p.subsurface_factor.has_value && p.subsurface_factor.value_real > 0) lost("scattering below the surface is left out (planned for M4-H)");
     }

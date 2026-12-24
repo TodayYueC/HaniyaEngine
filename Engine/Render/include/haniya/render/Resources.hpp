@@ -366,10 +366,11 @@ struct TextureBinding {
 enum class MaterialTexture : std::uint8_t {
     Base, Normal, MetallicRoughness, Occlusion, Emissive,
     Specular, SpecularColor, Clearcoat, ClearcoatRoughness, ClearcoatNormal,
+    SheenColor, SheenRoughness, Anisotropy, Iridescence, IridescenceThickness,
 };
-inline constexpr std::size_t materialTextureCount = 10;
+inline constexpr std::size_t materialTextureCount = 15;
 constexpr bool linearTexture(MaterialTexture t) noexcept {
-    return t != MaterialTexture::Base && t != MaterialTexture::Emissive && t != MaterialTexture::SpecularColor;
+    return t != MaterialTexture::Base && t != MaterialTexture::Emissive && t != MaterialTexture::SpecularColor && t != MaterialTexture::SheenColor;
 }
 
 // Where a texture reads: uv = offset + rotation(scale * uv of the set), as KHR_texture_transform.
@@ -416,6 +417,19 @@ struct MaterialData {
     // A clear lacquer over the surface. Textures: red is strength, green is roughness.
     float clearcoat = 0, clearcoatRoughness = 0, clearcoatNormalScale = 1;
     TextureHandle clearcoatTexture, clearcoatRoughnessTexture, clearcoatNormalTexture;
+    // The soft shine of cloth, strongest where the surface turns away; black for none. The roughness texture uses alpha.
+    Vec3 sheenColor{};
+    float sheenRoughness = .5f;
+    TextureHandle sheenColorTexture, sheenRoughnessTexture;
+    // Highlights stretched along a direction, as on brushed metal and hair, 0 to 1. The direction is that of growing u, turned
+    // counter-clockwise by the rotation in radians; the texture has a direction in red and green, 0.5 for none, and the strength in blue.
+    float anisotropy = 0, anisotropyRotation = 0;
+    TextureHandle anisotropyTexture;
+    // The colours of a thin film such as a soap bubble or oil, 0 to 1. The thickness is in nanometres: the second one without a
+    // texture, else between both by its green. The strength is in red of its own.
+    float iridescence = 0, iridescenceIor = 1.3f;
+    Vec2 iridescenceThickness{100, 400};
+    TextureHandle iridescenceTexture, iridescenceThicknessTexture;
     std::map<MaterialTexture, TextureUv> uv;  // Only textures that do not read the first set as it is.
     float pointSize = 1, lineWidth = 1;       // Pixels, for meshes made of points and of lines.
 
@@ -433,16 +447,18 @@ struct MaterialData {
     const TextureHandle& texture(MaterialTexture t) const noexcept {
         const TextureHandle* const all[] = {&baseTexture, &normalTexture, &metallicRoughnessTexture, &occlusionTexture,
             &emissiveTexture, &specularTexture, &specularColorTexture, &clearcoatTexture, &clearcoatRoughnessTexture,
-            &clearcoatNormalTexture};
+            &clearcoatNormalTexture, &sheenColorTexture, &sheenRoughnessTexture, &anisotropyTexture, &iridescenceTexture,
+            &iridescenceThicknessTexture};
         return *all[std::size_t(t)];
     }
     TextureHandle& texture(MaterialTexture t) noexcept {
         return const_cast<TextureHandle&>(std::as_const(*this).texture(t));
     }
+    bool layered() const noexcept { return sheenColor != Vec3{} || anisotropy != 0 || iridescence != 0; }
     // True when the plain 128-byte record cannot describe the material.
     bool extended() const noexcept {
         return !uv.empty() || ior != 1.5f || specular != 1 || specularColor != Vec3{1, 1, 1} || specularTexture ||
-               specularColorTexture || clearcoat != 0;
+               specularColorTexture || clearcoat != 0 || layered();
     }
 
     constexpr BlendMode effectiveBlend() const noexcept {

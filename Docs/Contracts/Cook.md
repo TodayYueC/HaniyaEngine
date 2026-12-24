@@ -131,7 +131,7 @@ haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 
 | 写法 | 得到 |
 | --- | --- |
 | `bake.texture({ shader, width, height, ... })` | 一张图：全屏 `pass` 着色器画出的内容。卡通色阶画成 `宽 × 1` |
-| `bake.material({ shader, width, height, ... })` | 一个材质：`surface` 钩子算出的颜色、法线、遮蔽 / 粗糙 / 金属、自发光，按需加清漆两张 |
+| `bake.material({ shader, width, height, ... })` | 一个材质：`surface` 钩子算出的颜色、法线、遮蔽 / 粗糙 / 金属、自发光；`maps` 中按需加清漆两张、`sheen`、`anisotropy`、`iridescence`。钩子开始时看到的是材质自己的数值；会被烘焙结果顶替的贴图给出错误，其余贴图原样留在材质上 |
 | `defineSky(name, { shader \| panorama \| mode, ... })` | 天空立方体、漫反射环境光、按粗糙度分级的反射，用 `ctx.setAtmosphere({ sky: { baked } })` 一起启用 |
 | `bake.grade({ shader })` | 调色表，代替只看自己颜色的 `afterPost` Pass，用 `lut: { baked }` 启用 |
 

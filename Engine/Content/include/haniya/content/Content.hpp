@@ -37,7 +37,8 @@ struct ImageAsset {
 
 // One texture a material uses, with the channels it reads. Roles: baseColor, normal,
 // metallicRoughness (G roughness, B metallic), occlusion (R), emissive, specular (A),
-// specularColor, clearcoat (R), clearcoatRoughness (G), clearcoatNormal. Where it reads is in
+// specularColor, clearcoat (R), clearcoatRoughness (G), clearcoatNormal, sheenColor, sheenRoughness (A), anisotropy
+// (RG direction, B strength), iridescence (R), iridescenceThickness (G). Where it reads is in
 // MaterialData::uv.
 struct TextureSlot {
     bool operator==(const TextureSlot&) const = default;

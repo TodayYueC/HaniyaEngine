@@ -6,6 +6,7 @@
 #include "ShaderBindings.hpp"
 #include <haniya/render/Names.hpp>
 #include "ShaderCommon.hpp"
+#include "ShaderLayers.hpp"
 #include "ShaderHookEntries.hpp"
 #include "ShaderHooks.hpp"
 #include "ShaderLayout.hpp"
@@ -165,6 +166,20 @@ using detail::formatCompileError;
 using detail::LayoutPlan;
 using detail::planLayout;
 
+// What the own code of a shader may set in a surface, whatever its material has: to do so, it has to name it.
+std::uint32_t featuresOf(const gpu::CompiledShader& shader, std::initializer_list<std::string_view> codes) {
+    std::uint32_t bits = 0;
+    const auto look = [&](std::string_view code) {
+        const auto named = [&](std::string_view field) { return code.find(field) != code.npos; };
+        if (named("sheen") || named("anisotropy") || named("iridescence")) bits |= 3;
+        if (named("clearcoat")) bits |= 1;
+    };
+    for (const auto code : codes) look(code);
+    for (const auto& [name, code] : shader.files)
+        if (name != detail::sceneLibraryName) look(code);
+    return bits;
+}
+
 std::string emitBindingCode(const ShaderSource& src, const LayoutPlan& plan) {
     std::ostringstream out;
     out << detail::uniformCode(plan);
@@ -288,7 +303,7 @@ Result<Materials::Impl::Entry> detail::compileDualLayer(gpu::ShaderCompiler& com
                detail::sceneShaderCode(source, "_haniyaSky", "buffers[pc.frame].Load(skyInputsAt)", false) + detail::skyEntries;
         points = {{"skyVertex", gpu::Stage::Vertex}, {"skyFragment", gpu::Stage::Fragment}};
     } else {
-        text = std::string(detail::lightTypes) + detail::prelude + detail::environment + detail::sceneTypes + detail::motionTypes + detail::lighting + detail::shaderLayout +
+        text = std::string(detail::lightTypes) + detail::prelude + detail::environment + detail::sceneTypes + detail::motionTypes + detail::layeredShading + detail::lighting + detail::shaderLayout +
                detail::vertexPullHelpers + detail::envContextHelpers + detail::hookPrelude;
         text += emitBindingCode(source, plan) + detail::outputCode(source);
         text += "#line 1 \"" + file + "\"\n";
@@ -347,6 +362,7 @@ Result<Materials::Impl::Entry> detail::compileDualLayer(gpu::ShaderCompiler& com
     Materials::Impl::Entry e;
     e.shader = std::get<gpu::CompiledShader>(std::move(result));
     e.generation = ++generation;
+    e.features = featuresOf(e.shader, {source.code, fog ? std::string_view(fog->code) : "", output ? std::string_view(output->code) : ""});
     e.requiredPoints = std::move(points);
     detail::describe(e, source);
     return e;
@@ -357,7 +373,7 @@ Status Materials::Impl::build(const std::string& name, std::string_view code, co
     if (!compiler)
         return Error{ErrorCode::InvalidValue, "shader." + name, "baked materials cannot compile source"};
     std::string text = effect ? std::string(detail::effectPrelude)
-                              : std::string(detail::lightTypes) + detail::prelude + detail::environment + detail::sceneTypes + detail::motionTypes + detail::lighting + detail::shaderLayout + detail::vertexPullHelpers;
+                              : std::string(detail::lightTypes) + detail::prelude + detail::environment + detail::sceneTypes + detail::motionTypes + detail::layeredShading + detail::lighting + detail::shaderLayout + detail::vertexPullHelpers;
     static constexpr char lanes[] = "xyzw";
     for (std::size_t i = 0; i < params.size(); ++i)
         text += "#define " + params[i] + " s.material." + lanes[i] + "\n";
@@ -386,6 +402,7 @@ Status Materials::Impl::build(const std::string& name, std::string_view code, co
     Entry e;
     e.shader = std::get<gpu::CompiledShader>(std::move(result));
     e.generation = ++generation;
+    e.features = featuresOf(e.shader, {code});
     e.requiredPoints = std::move(points);
     e.sourceCode = std::string(code);
     e.legacyParams = params;

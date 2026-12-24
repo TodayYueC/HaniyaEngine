@@ -16,7 +16,8 @@ constexpr std::pair<std::string_view, BakeKind> kinds[]{{"texture", BakeKind::Te
                                                         {"irradiance", BakeKind::Irradiance}, {"reflections", BakeKind::Reflections}, {"grade", BakeKind::Grade}};
 constexpr std::pair<std::string_view, content::SurfaceMap> maps[]{{"baseColor", content::SurfaceMap::BaseColor}, {"normal", content::SurfaceMap::Normal},
     {"occlusionRoughnessMetallic", content::SurfaceMap::OcclusionRoughnessMetallic}, {"emissive", content::SurfaceMap::Emissive},
-    {"clearcoat", content::SurfaceMap::Clearcoat}, {"clearcoatNormal", content::SurfaceMap::ClearcoatNormal}};
+    {"clearcoat", content::SurfaceMap::Clearcoat}, {"clearcoatNormal", content::SurfaceMap::ClearcoatNormal},
+    {"sheen", content::SurfaceMap::Sheen}, {"anisotropy", content::SurfaceMap::Anisotropy}, {"iridescence", content::SurfaceMap::Iridescence}};
 constexpr std::pair<std::string_view, content::Usage> usages[]{{"color", content::Usage::Color}, {"data", content::Usage::Data}, {"normal", content::Usage::Normal}};
 
 Status readVector(JSContext* ctx, JSValueConst desc, const char* name, std::optional<base::Vec3>& out) {
@@ -54,9 +55,9 @@ Status readSurface(JSContext* ctx, JSValueConst desc, BakeJob& job) {
     auto e = parseMaterialDesc(ctx, material, job.material, nullptr);
     JS_FreeValue(ctx, material);
     if (e) return e;
-    bool coat = false;
-    if (auto err = jsOptBool(ctx, desc, "coat", coat, "maps")) return err;
-    job.material.clearcoat = coat ? 1.f : 0.f;  // The hook has the fields of one.
+    std::uint32_t fields = 0;
+    if (auto err = jsOptUint32(ctx, desc, "fields", fields, "maps")) return err;
+    job.fields = std::uint8_t(fields);
     std::uint32_t uv = 0, slot = UINT32_MAX;
     if (auto err = jsOptUint32(ctx, desc, "uv", uv, "uv")) return err;
     if (uv > 1) return Error{ErrorCode::OutOfRange, "uv", "a mesh has texture coordinates 0 and 1"};
@@ -165,7 +166,7 @@ void emitBakeDts(std::ostream& out) {
     usage?: "color" | "data" | "normal"; format?: "rgba8" | "r8" | "rg8" | "rgba16f" | "rg16f" | "r16f" | "rgba32f" | "r32f";
     filter?: FilterMode; wrap?: WrapInput; mipmaps?: boolean; compress?: TextureCompression;
   }
-  export type BakedMap = "baseColor" | "normal" | "orm" | "emissive" | "clearcoat" | "clearcoatNormal";
+  export type BakedMap = "baseColor" | "normal" | "orm" | "emissive" | "clearcoat" | "clearcoatNormal" | "sheen" | "anisotropy" | "iridescence";
   export interface BakedMaterialDesc extends Omit<StaticMaterialDesc, "shader" | "uniforms" | "textures" | "params">, BakedInputs {
     /** With the hook "surface" alone. The other fields are what the surface is before it runs. */
     shader: string; width: number; height: number;
@@ -177,7 +178,8 @@ void emitBakeDts(std::ostream& out) {
     slot?: number;
     /** Several triangles may show the same part of the image, and the last one decides. */
     allowSharedUv?: boolean;
-    /** By default the first four. What is the same everywhere takes one texel. orm: occlusion, roughness and metallic. */
+    /** By default the first four; the others give the hook their fields, such as s.clearcoat or s.sheen. What is the same everywhere takes one texel.
+        orm: occlusion, roughness and metallic. iridescence reaches from the first to the second thickness of iridescenceThickness. */
     maps?: readonly BakedMap[];
     filter?: FilterMode; wrap?: WrapInput; mipmaps?: boolean; compress?: TextureCompression;
   }

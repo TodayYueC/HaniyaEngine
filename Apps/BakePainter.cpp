@@ -34,7 +34,8 @@ std::string hint(BakeKind kind) {
     switch (kind) {
     case BakeKind::Surface:
         return "\nA baked surface is the same at any time and from everywhere: Surface has position, normal, uv, uv1, albedo, emissive, material, metallic, roughness and occlusion, "
-               "with maps including \"clearcoat\" also clearcoat, clearcoatRoughness and clearcoatNormal; SurfaceContext has material and frontFace";
+               "with maps including \"clearcoat\" also clearcoat, clearcoatRoughness and clearcoatNormal, with \"sheen\" sheen and sheenRoughness, with \"anisotropy\" anisotropy and anisotropyDirection, "
+               "with \"iridescence\" iridescence and iridescenceThickness; SurfaceContext has material and frontFace";
     case BakeKind::Sky: return "\nA baked sky is the same at any time and from everywhere: EnvContext has sunDir and sunColor when sunDirection and sunColor are given, and ambient when that is given";
     case BakeKind::Grade: return "\nA baked grade makes a colour from a colour: source(uv) with the uv that effect(uv) was given is all it can look at";
     default: return "\nA baked image is drawn once, before there is a scene or a time";
@@ -177,13 +178,20 @@ struct BakePainter::Impl {
 };
 
 Result<ImageAsset> BakePainter::Impl::surface(const BakeJob& job, const Request& request, Drawing& d, const std::optional<MeshTexels>& mesh) {
-    const bool colour = job.map == SurfaceMap::BaseColor || job.map == SurfaceMap::Emissive;
+    const bool film = job.map == SurfaceMap::Iridescence, colour = job.map == SurfaceMap::BaseColor || job.map == SurfaceMap::Emissive || job.map == SurfaceMap::Sheen;
     d.shape.srgb = false;
-    d.shape.format = colour ? PixelFormat::RGBA16F : PixelFormat::RGBA8;
+    d.shape.format = colour || film ? PixelFormat::RGBA16F : PixelFormat::RGBA8;
     d.pass.uniforms[renderer::bake::map] = UniformValue::fromUint(std::uint32_t(job.map));
     d.pass.uniforms[renderer::bake::turned] = UniformValue::fromBool(false);
     HANIYA_TRY(pixels, draw(d));
-    const auto finish = [&](Pixels& p) { return colour ? narrow(p, true) : 0.f; };
+    if (film)
+        for (std::size_t i = 1; i < pixels.size() / 2; i += 4)
+            if (const float at = halfAt(pixels, i); at < -.001f || at > 1.001f) {
+                const auto range = job.material.iridescenceThickness;
+                return wrong("shader." + job.shader.name, "makes a film of " + std::to_string(int(std::lround(range.x + at * (range.y - range.x)))) + " nanometres; iridescenceThickness: [" + std::to_string(int(range.x)) + ", " +
+                                                              std::to_string(int(range.y)) + "] of the material says from where to where the image reaches");
+            }
+    const auto finish = [&](Pixels& p) { return colour || film ? narrow(p, colour) : 0.f; };
     Pixels wide = job.map == SurfaceMap::Emissive ? pixels : Pixels{};
     const float most = finish(pixels);
     if (!mesh) {
@@ -203,7 +211,7 @@ Result<ImageAsset> BakePainter::Impl::surface(const BakeJob& job, const Request&
         texture.srgb = false;
         texture.mipmaps = texture.mipmaps.value_or(texture.filter != render::Filter::Nearest);
     } else if (most > 1.001f && request.losses)
-        request.losses->push_back({"baseColor", "is brighter than white in places, which a texture cuts off"});
+        request.losses->push_back({job.map == SurfaceMap::Sheen ? "sheen" : "baseColor", "is brighter than white in places, which a texture cuts off"});
     const auto bytes = render::bytesPerTexel(texture.format);
     if (mesh) spread(*mesh, pixels, bytes);
     // What is the same everywhere needs a single texel.
@@ -316,11 +324,14 @@ Result<ImageAsset> BakePainter::Impl::paint(const BakeJob& job, const Request& r
         if (!source.name.empty()) vector(renderer::bake::sunDirection, job.sunDirection), vector(renderer::bake::sunColor, job.sunDirection ? job.sunColor : std::nullopt), vector(renderer::bake::ambient, job.ambient);
         break;
     case BakeKind::Surface: {
-        start.coat = job.map == SurfaceMap::Clearcoat || job.map == SurfaceMap::ClearcoatNormal || job.material.clearcoat > 0;
+        start.coat = job.fields & coatFields, start.sheen = job.fields & sheenFields, start.anisotropy = job.fields & anisotropyFields, start.iridescence = job.fields & iridescenceFields;
         made = renderer::bakedSurface(source, start);
         const auto& m = job.material;
         d.pass.uniforms[renderer::bake::start] = UniformValue::fromMat4({m.baseColor.r, m.baseColor.g, m.baseColor.b, m.baseColor.a, m.metallic, m.roughness, m.occlusionStrength, m.normalScale,
                                                                          m.emissive.x, m.emissive.y, m.emissive.z, 0, m.params[0], m.params[1], m.params[2], m.params[3]});
+        d.pass.uniforms[renderer::bake::more] = UniformValue::fromMat4({m.clearcoat, m.clearcoatRoughness, 0, 0, m.sheenColor.x, m.sheenColor.y, m.sheenColor.z, m.sheenRoughness,
+                                                                        m.anisotropy, std::cos(m.anisotropyRotation), std::sin(m.anisotropyRotation), 0,
+                                                                        m.iridescence, m.iridescenceThickness.x, m.iridescenceThickness.y, 0});
         break;
     }
     }

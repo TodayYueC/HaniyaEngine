@@ -202,6 +202,22 @@ private:
             c = {{"clearcoatFactor", m.clearcoat}, {"clearcoatRoughnessFactor", m.clearcoatRoughness}};
             put(c, "clearcoatTexture", "clearcoat"), put(c, "clearcoatRoughnessTexture", "clearcoatRoughness"), put(c, "clearcoatNormalTexture", "clearcoatNormal", "scale", m.clearcoatNormalScale);
         }
+        const auto any = [&](std::initializer_list<const char*> roles) { return std::any_of(roles.begin(), roles.end(), [&](const char* role) { return textured(material, role).has_value(); }); };
+        if (m.sheenColor != base::Vec3{} || any({"sheenColor", "sheenRoughness"})) {
+            auto& s = extension(out, "KHR_materials_sheen");
+            s = {{"sheenColorFactor", {m.sheenColor.x, m.sheenColor.y, m.sheenColor.z}}, {"sheenRoughnessFactor", m.sheenRoughness}};
+            put(s, "sheenColorTexture", "sheenColor"), put(s, "sheenRoughnessTexture", "sheenRoughness");
+        }
+        if (m.anisotropy != 0 || any({"anisotropy"})) {
+            auto& a = extension(out, "KHR_materials_anisotropy");
+            a = {{"anisotropyStrength", m.anisotropy}, {"anisotropyRotation", m.anisotropyRotation}};
+            put(a, "anisotropyTexture", "anisotropy");
+        }
+        if (m.iridescence != 0 || any({"iridescence", "iridescenceThickness"})) {
+            auto& f = extension(out, "KHR_materials_iridescence");
+            f = {{"iridescenceFactor", m.iridescence}, {"iridescenceIor", m.iridescenceIor}, {"iridescenceThicknessMinimum", m.iridescenceThickness.x}, {"iridescenceThicknessMaximum", m.iridescenceThickness.y}};
+            put(f, "iridescenceTexture", "iridescence"), put(f, "iridescenceThicknessTexture", "iridescenceThickness");
+        }
         if (auto own = materialExtras(material); !own.empty()) out["extras"] = {{"haniya", std::move(own)}};
         push("materials", std::move(out));
         if (!m.shader.empty()) lose(material.key, "other programs do not run its shader " + m.shader + "; they show its colours, factors and standard textures");

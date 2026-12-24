@@ -234,6 +234,16 @@ std::string buildModuleDts(const content::Registry& registry,
     clearcoat?: number; clearcoatTexture?: MaterialTextureInput;
     clearcoatRoughness?: number; clearcoatRoughnessTexture?: MaterialTextureInput;
     clearcoatNormalTexture?: MaterialTextureInput; clearcoatNormalScale?: number;
+    /** The soft shine of cloth such as velvet, strongest where the surface turns away: black for none, roughness 0.5. The roughness texture uses alpha. */
+    sheenColor?: [number, number, number]; sheenColorTexture?: MaterialTextureInput;
+    sheenRoughness?: number; sheenRoughnessTexture?: MaterialTextureInput;
+    /** Highlights stretched in one direction, as on brushed metal, hair and vinyl records: 0 (round) to 1. The direction is that of growing u,
+        turned counter-clockwise by anisotropyRotation in radians. Texture: red and green are a direction (0.5 is none), blue is strength. */
+    anisotropy?: number; anisotropyRotation?: number; anisotropyTexture?: MaterialTextureInput;
+    /** The colours of soap bubbles, oil and beetles, from a thin film: 0 (none) to 1; its texture uses red. The thickness is in nanometres (400); with
+        a texture, [from, to] for green from black to white ([100, 400]). iridescenceIor is that of the film (1.3). */
+    iridescence?: number; iridescenceTexture?: MaterialTextureInput; iridescenceIor?: number;
+    iridescenceThickness?: number | [number, number]; iridescenceThicknessTexture?: MaterialTextureInput;
     /** Pixels, for meshes made of points. */
     pointSize?: number;
     /** Pixels, for meshes made of lines, at most what the graphics card draws (often 64, sometimes 1); a capture's "limits" says when it was less. */

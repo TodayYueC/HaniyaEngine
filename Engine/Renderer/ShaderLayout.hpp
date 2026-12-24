@@ -17,7 +17,7 @@ struct NamedAttr {
 };
 struct MeshLayoutHeader {
     uint namedCount, pad0, pad1, pad2;
-    AttrSlot pos, nrm, uv, col, uv1;
+    AttrSlot pos, nrm, uv, col, uv1, tangent;
 };
 
 float _haniyaHalfToFloat(uint h) {
@@ -103,7 +103,7 @@ bool _haniyaFindNamedAttr(uint buf, uint headerBase, uint nameHash, out AttrSlot
     slot = {0xffffffffu, 0u, 0u, 0u};
     uint count = buffers[buf].Load(headerBase);
     for (uint i = 0u; i < count; ++i) {
-        NamedAttr na = buffers[buf].Load<NamedAttr>(headerBase + 96u + i * 20u);
+        NamedAttr na = buffers[buf].Load<NamedAttr>(headerBase + 112u + i * 20u);
         if (na.hash == nameHash) {
             slot = na.slot;
             return true;
@@ -114,7 +114,7 @@ bool _haniyaFindNamedAttr(uint buf, uint headerBase, uint nameHash, out AttrSlot
 
 float4 meshAttrFloat(uint vertex, uint nameHash, float4 fallback) {
     uint2 mesh = _haniyaMesh();
-    if ((mesh.y & 4u) == 0u) return fallback;
+    if ((mesh.y & 5u) != 4u) return fallback;
     AttrSlot slot;
     if (!_haniyaFindNamedAttr(mesh.x, mesh.y & ~4u, nameHash, slot))
         return fallback;
@@ -123,7 +123,7 @@ float4 meshAttrFloat(uint vertex, uint nameHash, float4 fallback) {
 
 uint4 meshAttrUint(uint vertex, uint nameHash, uint4 fallback) {
     uint2 mesh = _haniyaMesh();
-    if ((mesh.y & 4u) == 0u) return fallback;
+    if ((mesh.y & 5u) != 4u) return fallback;
     AttrSlot slot;
     if (!_haniyaFindNamedAttr(mesh.x, mesh.y & ~4u, nameHash, slot))
         return fallback;
@@ -140,6 +140,7 @@ VertexData readCustomVertex(uint vertex) {
     v.uv = _haniyaLoadAttrFloat(mesh.x, h.uv, vertex, float4(0, 0, 0, 0)).xy;
     v.color = _haniyaLoadAttrFloat(mesh.x, h.col, vertex, float4(1, 1, 1, 1));
     v.uv1 = _haniyaLoadAttrFloat(mesh.x, h.uv1, vertex, float4(0, 0, 0, 0)).xy;
+    v.tangent = _haniyaLoadAttrFloat(mesh.x, h.tangent, vertex, float4(0, 0, 0, 0));
     return v;
 }
 )";

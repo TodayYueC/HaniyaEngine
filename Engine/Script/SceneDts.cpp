@@ -7,7 +7,8 @@ void emitSceneDts(std::ostream& out) {
     out << R"(  /** An image as content, or how to read one. */
   export type StaticTexture = ContentNode | (Omit<MaterialTextureDesc, "texture"> & { texture: ContentNode });
   type StaticTextureSlots = "baseTexture" | "normalTexture" | "metallicRoughnessTexture" | "occlusionTexture" | "emissiveTexture" | "specularTexture" | "specularColorTexture"
-    | "clearcoatTexture" | "clearcoatRoughnessTexture" | "clearcoatNormalTexture";
+    | "clearcoatTexture" | "clearcoatRoughnessTexture" | "clearcoatNormalTexture" | "sheenColorTexture" | "sheenRoughnessTexture" | "anisotropyTexture"
+    | "iridescenceTexture" | "iridescenceThicknessTexture";
   /** What ctx.createMaterial takes, with images as content: asset.texture(path), gen.image(canvas) or defineAsset. Buffers are given in a step. */
   export type StaticMaterialDesc = Omit<MaterialDesc, StaticTextureSlots | "from" | "buffers" | "textures" | "name">
     & { [K in StaticTextureSlots]?: StaticTexture }

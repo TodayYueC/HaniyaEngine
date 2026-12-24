@@ -73,6 +73,8 @@ ModelAsset everything() {
     MaterialAsset plain{"material/stone", "stone", {}, {}};
     plain.data.roughness = .3f, plain.data.metallic = .7f, plain.data.normalScale = .4f, plain.data.ior = 1.33f, plain.data.clearcoat = .5f, plain.data.clearcoatRoughness = .2f;
     plain.data.specular = .3f, plain.data.alpha = render::AlphaMode::Mask, plain.data.cutoff = .25f, plain.data.doubleSided = true;
+    plain.data.sheenColor = {.1f, 0, .2f}, plain.data.sheenRoughness = .7f, plain.data.anisotropy = .6f, plain.data.anisotropyRotation = -1, plain.data.iridescence = .4f, plain.data.iridescenceThickness = {150, 250};
+    w.sheenRoughness = .2f, w.anisotropyRotation = 2, w.iridescenceIor = 1.6f;  // Kept although nothing shows them.
     plain.textures = {{"baseColor", 0, Usage::Color, "rgba", false}, {"normal", 2, Usage::Normal, "rgb", false}};
     out.materials = {water, plain};
 

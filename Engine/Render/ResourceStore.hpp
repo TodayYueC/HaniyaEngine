@@ -224,7 +224,8 @@ struct Resources::Impl {
             "material.base_texture", "material.normal_texture", "material.metallic_roughness_texture",
             "material.occlusion_texture", "material.emissive_texture", "material.specular_texture",
             "material.specular_color_texture", "material.clearcoat_texture", "material.clearcoat_roughness_texture",
-            "material.clearcoat_normal_texture"};
+            "material.clearcoat_normal_texture", "material.sheen_color_texture", "material.sheen_roughness_texture",
+            "material.anisotropy_texture", "material.iridescence_texture", "material.iridescence_thickness_texture"};
         for (std::size_t i = 0; i < materialTextureCount; ++i)
             if (auto e = usable(data.texture(MaterialTexture(i)), transaction, paths[i])) return e;
         for (const auto& [k, tb] : data.textures)

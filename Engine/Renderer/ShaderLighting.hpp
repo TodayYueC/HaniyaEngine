@@ -4,8 +4,6 @@
 
 namespace haniya::renderer::detail {
 constexpr const char* lighting = R"(
-static const float PI = 3.14159265;
-
 struct LightSample {
     float3 direction;  // towards the light
     float3 radiance;
@@ -85,6 +83,12 @@ struct _HaniyaBrdf {
     float f90, alpha, nv;
     float coat, coatAlpha, coatNv;
     float3 coatN;
+    float3 sheen;
+    float sheenAlpha, sheenAll;  // what the sheen takes from the light for the rest is sheenAll times its brightest colour
+    float stretched, along;      // how far highlights are stretched, and their roughness that way
+    float3 t, bt;
+    float film;
+    float3 filmed, filmF0;       // reflection of the thin film as seen from here, and what it would be facing the surface
 };
 
 float _haniyaSchlick(float x) { return pow(1.0 - x, 5.0); }
@@ -99,10 +103,32 @@ _HaniyaBrdf _haniyaBrdf(Surface s) {
     b.f90 = lerp(s.f90, 1.0, metallic);
     b.diffuse = s.albedo.rgb * (1.0 - metallic);
     b.nv = max(dot(b.n, b.v), 1e-4);
-    b.coat = s.clearcoat;
+    b.coat = _haniyaExtends() ? s.clearcoat : 0.0;
     b.coatAlpha = max(s.clearcoatRoughness * s.clearcoatRoughness, 0.002);
     b.coatN = s.clearcoatNormal;
     b.coatNv = max(dot(b.coatN, b.v), 1e-4);
+    b.sheen = s.sheen;
+    b.sheenAlpha = b.sheenAll = 0.0;
+    if (_haniyaLayers() && any(s.sheen > 0.0)) {
+        float roughness = max(s.sheenRoughness, 0.07);
+        b.sheenAlpha = roughness * roughness;
+        b.sheenAll = _haniyaSheenAll(b.nv, roughness);
+    }
+    b.stretched = _haniyaLayers() && dot(s.anisotropyDirection, s.anisotropyDirection) > 0.0 ? saturate(s.anisotropy) : 0.0;
+    b.along = b.alpha;
+    b.t = b.bt = float3(0.0, 0.0, 0.0);
+    if (_haniyaLayers() && b.stretched > 0.0) {
+        b.along = lerp(b.alpha, 1.0, b.stretched * b.stretched);
+        b.bt = normalize(cross(b.n, s.anisotropyDirection));
+        b.t = cross(b.bt, b.n);
+    }
+    b.film = _haniyaLayers() ? saturate(s.iridescence) : 0.0;
+    b.filmed = b.filmF0 = b.f0;
+    if (_haniyaLayers() && b.film > 0.0) {
+        b.filmed = _haniyaFilm(b.f0, s.iridescenceIor, s.iridescenceThickness, saturate(b.nv));
+        float grazing = min(_haniyaSchlick(saturate(b.nv)), 0.9999);
+        b.filmF0 = saturate((b.filmed - b.f90 * grazing) / (1.0 - grazing));
+    }
     return b;
 }
 
@@ -115,14 +141,22 @@ float _haniyaGgx(float nh, float nl, float nv, float alpha) {
     return distribution * (0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k)));
 }
 
+// What is left of the light for the surface below the sheen.
+float _haniyaUnderSheen(_HaniyaBrdf b) { return 1.0 - saturate(max(b.sheen.x, max(b.sheen.y, b.sheen.z)) * b.sheenAll); }
+
 // Light reflected towards the eye per unit of radiance from direction l, with nl = dot(n, l) > 0.
 float3 _haniyaReflected(_HaniyaBrdf b, float3 l, float nl) {
     float3 h = normalize(l + b.v);
     float grazing = _haniyaSchlick(saturate(dot(b.v, h)));
     float3 fresnel = b.f0 + (b.f90 - b.f0) * grazing;
-    float3 specular = _haniyaGgx(saturate(dot(b.n, h)), nl, b.nv, b.alpha) * fresnel * PI;
-    float3 sum = (b.diffuse * (1.0 - fresnel) + specular) * nl;
-    if (b.coat > 0.0) {
+    if (_haniyaLayers() && b.film > 0.0)
+        fresnel = lerp(fresnel, b.filmed, b.film);
+    float nh = saturate(dot(b.n, h));
+    float shine = _haniyaLayers() && b.stretched > 0.0 ? _haniyaStretched(h, l, b.v, nh, nl, b.nv, b.t, b.bt, b.along, b.alpha) : _haniyaGgx(nh, nl, b.nv, b.alpha);
+    float3 sum = (b.diffuse * (1.0 - saturate(fresnel)) + shine * fresnel * PI) * nl;
+    if (_haniyaLayers() && b.sheenAlpha > 0.0)
+        sum = sum * _haniyaUnderSheen(b) + b.sheen * (_haniyaSheen(nh, nl, b.nv, b.sheenAlpha) * PI * nl);
+    if (_haniyaExtends() && b.coat > 0.0) {
         float share = b.coat * (0.04 + 0.96 * grazing);
         float coatNl = max(dot(b.coatN, l), 0.0);
         sum = sum * (1.0 - share) + share * _haniyaGgx(saturate(dot(b.coatN, h)), coatNl, b.coatNv, b.coatAlpha) * PI * coatNl;
@@ -138,16 +172,25 @@ float3 _haniyaPrefiltered(EnvGpu e, float3 direction, float roughness) {
 // Light from the surroundings: image based when enabled, else the uniform ambient.
 float3 _haniyaSurroundings(_HaniyaBrdf b, Surface s, float3 ambient) {
     EnvGpu e = _haniyaLoadEnv();
+    float3 f0 = _haniyaLayers() && b.film > 0.0 ? lerp(b.f0, b.filmF0, b.film) : b.f0;
     if (any(e.iblSlots.xyz == 0xffffffffu))
-        return ambient * (b.diffuse + b.f0) * s.occlusion;
-    float3 fRough = b.f0 + (max(float3(1.0 - s.roughness, 1.0 - s.roughness, 1.0 - s.roughness) * b.f90, b.f0) - b.f0) * _haniyaSchlick(b.nv);
+        return ambient * (_haniyaLayers() ? (b.diffuse + f0) * _haniyaUnderSheen(b) + b.sheen * b.sheenAll : b.diffuse + f0) * s.occlusion;
+    float3 fRough = f0 + (max(float3(1.0 - s.roughness, 1.0 - s.roughness, 1.0 - s.roughness) * b.f90, f0) - f0) * _haniyaSchlick(b.nv);
     float3 irradiance = cubeTextures[NonUniformResourceIndex(e.iblSlots.x)].SampleLevel(
         samplers[NonUniformResourceIndex(e.iblSlots.w)], b.n, 0.0).rgb;
     float2 brdf = textures[NonUniformResourceIndex(e.iblSlots.z)].SampleLevel(
         samplers[NonUniformResourceIndex(e.iblSlots.w)], float2(b.nv, saturate(s.roughness)), 0.0).rg;
+    float3 mirror = b.n;
+    if (_haniyaLayers() && b.stretched > 0.0) {  // Leans towards the eye along the direction, which draws the surroundings out that way.
+        float keep = 1.0 - b.stretched * (1.0 - s.roughness);
+        keep *= keep;
+        mirror = normalize(lerp(normalize(b.v - b.bt * dot(b.bt, b.v)), b.n, keep * keep));
+    }
     float3 sum = (1.0 - fRough) * b.diffuse * irradiance +
-                 _haniyaPrefiltered(e, reflect(-b.v, b.n), s.roughness) * (b.f0 * brdf.x + b.f90 * brdf.y);
-    if (b.coat > 0.0) {
+                 _haniyaPrefiltered(e, reflect(-b.v, mirror), s.roughness) * (f0 * brdf.x + b.f90 * brdf.y);
+    if (_haniyaLayers() && b.sheenAlpha > 0.0)
+        sum = sum * _haniyaUnderSheen(b) + b.sheen * b.sheenAll * _haniyaPrefiltered(e, reflect(-b.v, b.n), max(s.sheenRoughness, 0.5));
+    if (_haniyaExtends() && b.coat > 0.0) {
         float share = b.coat * (0.04 + 0.96 * _haniyaSchlick(b.coatNv));
         sum = sum * (1.0 - share) + share * _haniyaPrefiltered(e, reflect(-b.v, b.coatN), s.clearcoatRoughness);
     }
@@ -278,6 +321,9 @@ Surface surfaceAt(float3 position, float3 normal, float3 albedo, float metallic,
     s.f0 = float3(0.04, 0.04, 0.04);
     s.f90 = 1.0;
     s.layers = 0xffffffffu;
+    s.sheenRoughness = 0.5;
+    s.iridescenceIor = 1.3;
+    s.iridescenceThickness = 400.0;
     if (pc.views != 0xffffffffu) {
         float4 viewport = buffers[pc.views].Load<ViewData>(pc.view * 112).viewport, w = float4(position, 1.0);
         s.pixel = viewport.xy + (float2(dot(pc.viewRow0, w), dot(pc.viewRow1, w)) / dot(pc.viewRow3, w) * float2(0.5, -0.5) + 0.5) * viewport.zw;
@@ -287,7 +333,7 @@ Surface surfaceAt(float3 position, float3 normal, float3 albedo, float metallic,
 
 // What the surface emits, dimmed by a clear coat over it.
 float3 _haniyaEmitted(Surface s) {
-    if (s.clearcoat <= 0.0)
+    if (!_haniyaExtends() || s.clearcoat <= 0.0)
         return s.emissive;
     float nv = max(dot(s.clearcoatNormal, _haniyaToEye(s.position)), 1e-4);
     return s.emissive * (1.0 - s.clearcoat * (0.04 + 0.96 * _haniyaSchlick(nv)));

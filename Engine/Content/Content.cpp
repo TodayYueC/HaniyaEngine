@@ -24,7 +24,8 @@ std::string_view usageName(Usage usage) noexcept {
 std::optional<render::MaterialTexture> materialTexture(std::string_view role) noexcept {
     static constexpr std::string_view names[render::materialTextureCount] = {
         "baseColor", "normal", "metallicRoughness", "occlusion", "emissive",
-        "specular", "specularColor", "clearcoat", "clearcoatRoughness", "clearcoatNormal"};
+        "specular", "specularColor", "clearcoat", "clearcoatRoughness", "clearcoatNormal",
+        "sheenColor", "sheenRoughness", "anisotropy", "iridescence", "iridescenceThickness"};
     const auto it = std::find(std::begin(names), std::end(names), role);
     if (it == std::end(names)) return {};
     return render::MaterialTexture(it - std::begin(names));

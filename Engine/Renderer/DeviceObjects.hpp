@@ -50,9 +50,9 @@ struct NamedAttrGpu {
 };
 struct MeshLayoutHeaderGpu {
     std::uint32_t namedCount = 0, pad0 = 0, pad1 = 0, pad2 = 0;
-    AttrSlotGpu pos, nrm, uv, col, uv1;
+    AttrSlotGpu pos, nrm, uv, col, uv1, tangent;
 };
-static_assert(sizeof(AttrSlotGpu) == 16 && sizeof(NamedAttrGpu) == 20 && sizeof(MeshLayoutHeaderGpu) == 96);
+static_assert(sizeof(AttrSlotGpu) == 16 && sizeof(NamedAttrGpu) == 20 && sizeof(MeshLayoutHeaderGpu) == 112);
 }
 
 // Tries a gpu result; on an error returns it from the enclosing function.

@@ -67,7 +67,7 @@
 | 光照贴图与光照探针烘焙 | 只有设计 | `M4-O` |
 | 引擎免编译开发包、新建项目命令与模板 | 须自行编译引擎 | `M3-E` |
 | 打包后的 `player` 使用自定义着色器、`renderTexture` 与扩展 GPU 算子 | 已完成：构建时编译全部组合（[Cook.md](../Contracts/Cook.md)） | `M3-D` ✅ |
-| glTF 的 sheen、anisotropy、iridescence | 记为损失（Draco、Meshopt、Basis 压缩、多套 UV、放大与缩小不同的过滤已实现） | `M3-G` |
+| glTF 的 sheen、anisotropy、iridescence | 已实现，渲染、glTF、FBX、MTL 与烘焙一并支持（透射、体积与色散在 `M4-H`） | `M3-G` |
 | 逐个实体的 `ctx.get` 与 `ctx.set`：每次约 0.6 微秒，脚本编译成机器码后几乎没有变快 | 已改为按编号缓存组件与字段名：读取自定义组件 450 → 270 纳秒，读取 `Transform` 620 → 420 纳秒，其余主要是运行时创建对象本身的耗时。一次处理很多物体时仍应使用 `ctx.query` | `M3-O` ✅ |
 | 单个 Ogg Vorbis 文件超过 2 GiB | 报错并建议拆分或改用 FLAC、WAV。依据：`stb_vorbis` 用 32 位有符号整数表示文件长度 | `M3-G` |
 | Ogg Vorbis 的 64 与 128 样本块 | 报错。格式允许，但已知编码器都不写；上游 `stb_vorbis` 1.25 因该路径有问题而拒绝 | `M3-G` |

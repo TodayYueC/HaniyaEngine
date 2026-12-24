@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
 #include <set>
 
 namespace haniya::importers {
@@ -130,6 +131,9 @@ struct Library {
         if (e.get("ni", 0) > 1) m.ior = e.get("ni", 1.5f);
         m.clearcoat = std::clamp(e.get("pc", 0), 0.f, 1.f);
         m.clearcoatRoughness = std::clamp(e.get("pcr", 0), 0.f, 1.f);
+        if (const float sheen = std::clamp(e.get("ps", 0), 0.f, 1.f); sheen > 0) m.sheenColor = {sheen, sheen, sheen};
+        m.anisotropy = std::clamp(e.get("aniso", 0), 0.f, 1.f);
+        m.anisotropyRotation = e.get("anisor", 0) * 2 * std::numbers::pi_v<float>;
         m.unlit = e.values.contains("illum") && e.get("illum", 2) == 0;
     }
 
@@ -143,8 +147,6 @@ struct Library {
         else if (const auto* bump = picture(e, "map_bump")) maps.bump(out, *bump, bump->strength);
         for (const char* key : {"map_ns", "disp", "map_disp", "decal", "map_ps", "refl", "map_refl"})
             if (e.map(key)) lost(e, std::string(key) + " is not used");
-        for (const char* key : {"ps", "aniso"})
-            if (e.get(key, 0) != 0) lost(e, std::string(key) + " is not used");
     }
 };
 }

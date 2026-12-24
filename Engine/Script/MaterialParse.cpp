@@ -31,7 +31,8 @@ Status parseTextureSlot(JSContext* ctx, JSValueConst v, render::MaterialTexture 
 Status parseTextureSlots(JSContext* ctx, JSValueConst obj, render::MaterialData& mat) {
     static constexpr const char* names[render::materialTextureCount] = {
         "baseTexture", "normalTexture", "metallicRoughnessTexture", "occlusionTexture", "emissiveTexture",
-        "specularTexture", "specularColorTexture", "clearcoatTexture", "clearcoatRoughnessTexture", "clearcoatNormalTexture"};
+        "specularTexture", "specularColorTexture", "clearcoatTexture", "clearcoatRoughnessTexture", "clearcoatNormalTexture",
+        "sheenColorTexture", "sheenRoughnessTexture", "anisotropyTexture", "iridescenceTexture", "iridescenceThicknessTexture"};
     for (std::size_t i = 0; i < render::materialTextureCount; ++i) {
         JSValue v = JS_GetPropertyStr(ctx, obj, names[i]);
         if (JS_IsNull(v)) {
@@ -43,6 +44,21 @@ Status parseTextureSlots(JSContext* ctx, JSValueConst obj, render::MaterialData&
         JS_FreeValue(ctx, v);
         if (e) return e;
     }
+    return {};
+}
+
+// One thickness everywhere, or the two that the texture chooses between.
+Status parseThickness(JSContext* ctx, JSValueConst obj, render::Vec2& out) {
+    constexpr const char* path = "material.iridescenceThickness";
+    JSValue v = JS_GetPropertyStr(ctx, obj, "iridescenceThickness");
+    const bool one = JS_IsNumber(v);
+    JS_FreeValue(ctx, v);
+    float both[2]{out.x, out.y};
+    if (one) {
+        if (auto e = jsOptFloat(ctx, obj, "iridescenceThickness", both[0], path)) return e;
+        both[1] = both[0];
+    } else if (auto e = jsOptFloatArray(ctx, obj, "iridescenceThickness", both, 2, path)) return e;
+    out = {both[0], both[1]};
     return {};
 }
 
@@ -79,6 +95,15 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
     if (auto e = jsOptFloat(ctx, obj, "clearcoat", mat.clearcoat, "material.clearcoat")) return e;
     if (auto e = jsOptFloat(ctx, obj, "clearcoatRoughness", mat.clearcoatRoughness, "material.clearcoatRoughness")) return e;
     if (auto e = jsOptFloat(ctx, obj, "clearcoatNormalScale", mat.clearcoatNormalScale, "material.clearcoatNormalScale")) return e;
+    float sheen[3]{mat.sheenColor.x, mat.sheenColor.y, mat.sheenColor.z};
+    if (auto e = jsOptFloatArray(ctx, obj, "sheenColor", sheen, 3, "material.sheenColor")) return e;
+    mat.sheenColor = {sheen[0], sheen[1], sheen[2]};
+    if (auto e = jsOptFloat(ctx, obj, "sheenRoughness", mat.sheenRoughness, "material.sheenRoughness")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "anisotropy", mat.anisotropy, "material.anisotropy")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "anisotropyRotation", mat.anisotropyRotation, "material.anisotropyRotation")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "iridescence", mat.iridescence, "material.iridescence")) return e;
+    if (auto e = jsOptFloat(ctx, obj, "iridescenceIor", mat.iridescenceIor, "material.iridescenceIor")) return e;
+    if (auto e = parseThickness(ctx, obj, mat.iridescenceThickness)) return e;
     if (auto e = jsOptFloat(ctx, obj, "pointSize", mat.pointSize, "material.pointSize")) return e;
     if (auto e = jsOptFloat(ctx, obj, "lineWidth", mat.lineWidth, "material.lineWidth")) return e;
     if (auto e = jsOptFloat(ctx, obj, "cutoff", mat.cutoff, "material.cutoff")) return e;

@@ -9,6 +9,7 @@
   const roles = {
     baseTexture: "baseColor", normalTexture: "normal", metallicRoughnessTexture: "metallicRoughness", occlusionTexture: "occlusion", emissiveTexture: "emissive",
     specularTexture: "specular", specularColorTexture: "specularColor", clearcoatTexture: "clearcoat", clearcoatRoughnessTexture: "clearcoatRoughness", clearcoatNormalTexture: "clearcoatNormal",
+    sheenColorTexture: "sheenColor", sheenRoughnessTexture: "sheenRoughness", anisotropyTexture: "anisotropy", iridescenceTexture: "iridescence", iridescenceThicknessTexture: "iridescenceThickness",
   };
   const material = (desc, key) => {
     if (isNode(desc)) return desc;

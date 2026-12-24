@@ -58,9 +58,9 @@ with TemporaryDirectory() as tmp:
     path.write_text(json.dumps(doc))
     result = call(root, path.name, "strict=true")
     assert [s["role"] for s in result["model"]["materials"][0]["textures"]] == ["baseColor", "normal", "occlusion"]
-    doc["extensionsUsed"] = ["KHR_materials_sheen"]  # Optional, and not understood.
+    doc["extensionsUsed"] = ["KHR_materials_transmission"]  # Optional, and not understood.
     path.write_text(json.dumps(doc))
-    assert "KHR_materials_sheen" in call(root, path.name)["losses"][0]["what"]
+    assert "KHR_materials_transmission" in call(root, path.name)["losses"][0]["what"]
     call(root, path.name, "strict=true", error="format.unsupported")
     doc["images"][0]["uri"] = "%2e%2e/wall.png"
     path.write_text(json.dumps(doc))

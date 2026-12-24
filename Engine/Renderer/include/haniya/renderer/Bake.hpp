@@ -10,6 +10,7 @@ namespace bake {
 inline constexpr const char* map = "haniyaMap";                // uint: which map of a surface, in the order of SurfaceMaps.
 inline constexpr const char* turned = "haniyaTurned";          // bool: a surface without a mesh lies elsewhere and the other way round.
 inline constexpr const char* start = "haniyaStart";            // mat4: baseColor; metallic, roughness, occlusion strength, normal scale; emissive; params.
+inline constexpr const char* more = "haniyaMore";              // mat4: clear coat, its roughness; sheen, its roughness; anisotropy, cos and sin of its rotation; iridescence, from and to of its thickness.
 inline constexpr const char* places = "haniyaPlaces";          // Of a mesh, by texel: position and whether there is any,
 inline constexpr const char* normals = "haniyaNormals";        // normal,
 inline constexpr const char* tangents = "haniyaTangents";      // tangent and the sign of the other one,
@@ -26,7 +27,7 @@ inline constexpr const char* panorama = "panorama";
 // Images that the material has before the hook, as textures of these names.
 struct SurfaceStart {
     bool baseColor = false, normal = false, metallicRoughness = false, occlusion = false, emissive = false;
-    bool mesh = false, coat = false;
+    bool mesh = false, coat = false, sheen = false, anisotropy = false, iridescence = false;
 };
 inline constexpr const char* startTextures[] = {"haniyaBaseColor", "haniyaNormal", "haniyaMetallicRoughness", "haniyaOcclusion", "haniyaEmissive"};
 

@@ -45,7 +45,7 @@ struct MaterialGpu {
     std::uint32_t extension, pad1;
 };
 // A material that MaterialGpu cannot describe points to one of these in the same buffer. They
-// follow the materials, each as long as four of them.
+// follow the materials, each as long as `materialsPerExtension` of them.
 struct TextureSlotGpu {
     float rows[4];
     float offset[2];
@@ -54,8 +54,13 @@ struct TextureSlotGpu {
 struct MaterialExtensionGpu {
     float f0[3], f90;
     float clearcoat, clearcoatRoughness, clearcoatNormalScale, pad;
+    float sheen[3], sheenRoughness;
+    float anisotropy, anisotropyAlong, anisotropyUp, pad1;  // Strength, and the turned direction.
+    float iridescence, iridescenceIor, iridescenceThinnest, iridescenceThickest;
+    float pad2[24];  // To a whole number of materials.
     TextureSlotGpu slots[render::materialTextureCount];
 };
+inline constexpr std::size_t materialsPerExtension = 7;
 struct CascadeGpu {
     float rows[4][4];
     float info[4];  // texel size in world units, radius, normal bias in texels, depth bias
@@ -138,7 +143,7 @@ struct CullConstants {
 };
 constexpr std::uint32_t cullGroup = 256;
 constexpr std::size_t cullViewFloats = 28;  // six planes, then Work::detail
-static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128 && sizeof(MaterialExtensionGpu) == 4 * sizeof(MaterialGpu));
+static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128 && sizeof(MaterialExtensionGpu) == materialsPerExtension * sizeof(MaterialGpu));
 static_assert(offsetof(Header, env) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112 && offsetof(Header, env.fogInputs) == 148);
 static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 160 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
 static_assert(sizeof(SkyConstants) == 96 && sizeof(SkyParamsGpu) == 80 && sizeof(PassConstants) == 64 && sizeof(PassViewGpu) == 192);
@@ -192,6 +197,7 @@ struct PipelineKey {
     gpu::CompareOp depthCompare{};
     std::optional<gpu::StencilState> stencil;
     bool coverage = false;  // alpha decides which samples a masked pixel covers
+    std::uint32_t features = 0;  // of _haniyaFeatures
     auto operator<=>(const PipelineKey&) const = default;
 };
 

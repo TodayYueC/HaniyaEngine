@@ -126,7 +126,8 @@ template<class S> void item(S& s, render::MaterialData& m) {
     all(s, m.baseColor, m.metallic, m.roughness, m.emissive, m.alpha, m.cutoff, m.doubleSided, m.unlit, m.distanceField, m.shader);
     for (auto& p : m.params) flat(s, p);
     all(s, m.normalScale, m.occlusionStrength, m.ior, m.specular, m.specularColor, m.clearcoat, m.clearcoatRoughness,
-        m.clearcoatNormalScale, m.uv, m.pointSize, m.lineWidth, m.blend, m.depthTest, m.depthWrite, m.cull, m.polygonOffset.factor,
+        m.clearcoatNormalScale, m.sheenColor, m.sheenRoughness, m.anisotropy, m.anisotropyRotation, m.iridescence, m.iridescenceIor,
+        m.iridescenceThickness, m.uv, m.pointSize, m.lineWidth, m.blend, m.depthTest, m.depthWrite, m.cull, m.polygonOffset.factor,
         m.polygonOffset.units, m.displacementBounds, m.uniforms, m.pixels.blend, m.pixels.channels, m.pixels.depthCompare, m.pixels.stencil);
 }
 template<class S> void item(S& s, render::TextureBinding& b) { all(s, b.filter, b.wrap, b.wrapV); }
@@ -173,7 +174,7 @@ template<class S> void item(S& s, render::ShaderSource& p) {
     all(s, p.name, p.code, p.params, p.mode, p.hooks, p.uniforms, p.textures, p.buffers, p.attributes, p.storageTextures, p.outputs, p.levels);
 }
 template<class S> void item(S& s, BakeJob& j) {
-    all(s, j.kind, j.shader, j.uniforms, j.textures, j.picture, j.usage, j.map, j.material, j.onMesh, j.secondUv, j.sharedUv, j.slot, j.sunDirection, j.sunColor, j.ambient);
+    all(s, j.kind, j.shader, j.uniforms, j.textures, j.picture, j.usage, j.map, j.fields, j.material, j.onMesh, j.secondUv, j.sharedUv, j.slot, j.sunDirection, j.sunColor, j.ambient);
 }
 template<class S> void item(S& s, Value& v) { variant(s, v); }
 template<class S> void item(S& s, Packed& p) {

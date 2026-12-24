@@ -48,6 +48,18 @@ struct Surface {
     float clearcoatRoughness;
     float3 clearcoatNormal;
 #endif
+#ifdef _HANIYA_SHEEN
+    float3 sheen;
+    float sheenRoughness;
+#endif
+#ifdef _HANIYA_ANISOTROPY
+    float anisotropy;
+    float3 anisotropyDirection;
+#endif
+#ifdef _HANIYA_IRIDESCENCE
+    float iridescence;
+    float iridescenceThickness;
+#endif
 };
 struct SurfaceContext {
     uint material;
@@ -81,7 +93,7 @@ float4 effect(float2 uv) {
     b = cross(n, t);
     s.position = u.haniyaTurned ? float3(31.7, 5.3, -12.9) + t * (uv.x * 3.0) - b * (uv.y * 3.0) : t * (uv.x - 0.5) + b * (0.5 - uv.y);
 #endif
-    float4x4 first = u.haniyaStart;
+    float4x4 first = u.haniyaStart, more = u.haniyaMore;
     s.albedo = first[0];
     s.metallic = first[1].x;
     s.roughness = first[1].y;
@@ -109,9 +121,21 @@ float4 effect(float2 uv) {
     s.emissive *= sample_haniyaEmissive(uv).rgb;
 #endif
 #ifdef _HANIYA_COAT
-    s.clearcoat = 0.0;
-    s.clearcoatRoughness = 0.0;
+    s.clearcoat = more[0].x;
+    s.clearcoatRoughness = more[0].y;
     s.clearcoatNormal = n;
+#endif
+#ifdef _HANIYA_SHEEN
+    s.sheen = more[1].rgb;
+    s.sheenRoughness = more[1].w;
+#endif
+#ifdef _HANIYA_ANISOTROPY
+    s.anisotropy = more[2].x;
+    s.anisotropyDirection = t * more[2].y + b * more[2].z;
+#endif
+#ifdef _HANIYA_IRIDESCENCE
+    s.iridescence = more[3].x;
+    s.iridescenceThickness = more[3].z;
 #endif
     SurfaceContext ctx;
     ctx.material = 0u;
@@ -125,6 +149,18 @@ float4 effect(float2 uv) {
 #ifdef _HANIYA_COAT
     if (u.haniyaMap == 4u) return float4(s.clearcoat, s.clearcoatRoughness, 0.0, 1.0);
     if (u.haniyaMap == 5u) s.normal = s.clearcoatNormal;
+#endif
+#ifdef _HANIYA_SHEEN
+    if (u.haniyaMap == 6u) return float4(s.sheen, s.sheenRoughness);
+#endif
+#ifdef _HANIYA_ANISOTROPY
+    if (u.haniyaMap == 7u) {
+        float2 way = float2(dot(s.anisotropyDirection, t), dot(s.anisotropyDirection, b));
+        return float4(way / max(length(way), 1e-6) * 0.5 + 0.5, s.anisotropy, 1.0);
+    }
+#endif
+#ifdef _HANIYA_IRIDESCENCE
+    if (u.haniyaMap == 8u) return float4(s.iridescence, (s.iridescenceThickness - more[3].y) / max(more[3].z - more[3].y, 1e-3), 0.0, 1.0);
 #endif
     float3 v = normalize(s.normal);
     return float4(float3(dot(v, t), dot(v, b), dot(v, n)) * 0.5 + 0.5, 1.0);
@@ -232,7 +268,8 @@ Result<ShaderSource> bakedSurface(ShaderSource hooks, const SurfaceStart& start)
             before += "#define _HANIYA_FROM_" + std::to_string(i) + " 1\n";
             hooks.textures.emplace_back(startTextures[i]);
         }
-    if (start.coat) before += "#define _HANIYA_COAT 1\n";
+    for (const auto& [has, name] : {std::pair{start.coat, "COAT"}, {start.sheen, "SHEEN"}, {start.anisotropy, "ANISOTROPY"}, {start.iridescence, "IRIDESCENCE"}})
+        if (has) before += std::string("#define _HANIYA_") + name + " 1\n";
     if (start.mesh) {
         before += "#define _HANIYA_ON_MESH 1\n";
         for (const char* name : {bake::places, bake::normals, bake::tangents, bake::coordinates}) hooks.textures.emplace_back(name);
@@ -240,6 +277,7 @@ Result<ShaderSource> bakedSurface(ShaderSource hooks, const SurfaceStart& start)
     hooks.uniforms.push_back({bake::map, UniformType::Uint});
     hooks.uniforms.push_back({bake::turned, UniformType::Bool});
     hooks.uniforms.push_back({bake::start, UniformType::Mat4});
+    hooks.uniforms.push_back({bake::more, UniformType::Mat4});
     return passOf(std::move(hooks), before + surfaceTypes, surfaceBake);
 }
 

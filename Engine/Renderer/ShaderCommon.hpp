@@ -62,20 +62,30 @@ InstanceData instanceAt(uint instance) {
     return t;
 }
 
+// 16 bits and 15 bits of an octahedron unfolded, and which side of it v shrinks to.
+float4 _haniyaUnpackTangent(uint bits) {
+    float2 f = float2(float(bits & 0xffffu) / 65535.0, float(bits >> 16 & 0x7fffu) / 32767.0) * 2.0 - 1.0;
+    float3 t = float3(f, 1.0 - abs(f.x) - abs(f.y));
+    float fold = saturate(-t.z);
+    t.x += t.x >= 0.0 ? -fold : fold;
+    t.y += t.y >= 0.0 ? -fold : fold;
+    return float4(normalize(t), (bits & 0x80000000u) != 0u ? -1.0 : 1.0);
+}
+
 VertexData _haniyaVertexAt(uint vertex, uint instance) {
     // Draws of several meshes at once know theirs from the instance.
     if (pc.vertices == 0xffffffffu)
         _haniyaMeshes = buffers[pc.instances].Load2(buffers[pc.visible].Load(instance * 16) * 176 + 132);
     uint2 mesh = _haniyaMesh();
     // Low bits of the aligned vertex offset select the stream layout.
-    if ((mesh.y & 4u) != 0)
+    if ((mesh.y & 5u) == 4u)
         return readCustomVertex(vertex);
-    bool second = (mesh.y & 8u) != 0;  // a second set of texture coordinates ends the buffer
+    bool second = (mesh.y & 8u) != 0, sided = (mesh.y & 1u) != 0;  // a second set of texture coordinates and tangents end the buffer
     if ((mesh.y & 2u) != 0) {
         uint start = mesh.y & ~15u;
         uint bytes;
         buffers[mesh.x].GetDimensions(bytes);
-        uint count = (bytes - start) / (second ? 40 : 32);
+        uint count = (bytes - start) / (32 + (second ? 8 : 0) + (sided ? 4 : 0));
         uint normals = start + count * 20;
         VertexData compact;
         compact.position = asfloat(buffers[mesh.x].Load3(start + vertex * 20));
@@ -83,9 +93,10 @@ VertexData _haniyaVertexAt(uint vertex, uint instance) {
         compact.uv = asfloat(buffers[mesh.x].Load2(start + vertex * 20 + 12));
         compact.color = float4(1, 1, 1, 1);
         compact.uv1 = second ? asfloat(buffers[mesh.x].Load2(start + count * 32 + vertex * 8)) : float2(0, 0);
+        compact.tangent = sided ? _haniyaUnpackTangent(buffers[mesh.x].Load(start + count * (second ? 40 : 32) + vertex * 4)) : float4(0, 0, 0, 0);
         return compact;
     }
-    if (mesh.y != 1) {
+    if (mesh.y != 5) {
         uint start = mesh.y & ~15u;
         _HaniyaPackedVertex p = buffers[mesh.x].Load<_HaniyaPackedVertex>(start + vertex * 48);
         VertexData full;
@@ -94,10 +105,15 @@ VertexData _haniyaVertexAt(uint vertex, uint instance) {
         full.uv = p.uv;
         full.color = p.color;
         full.uv1 = float2(0, 0);
-        if (second) {
+        full.tangent = float4(0, 0, 0, 0);
+        if (second || sided) {
             uint bytes;
             buffers[mesh.x].GetDimensions(bytes);
-            full.uv1 = asfloat(buffers[mesh.x].Load2(start + (bytes - start) / 56 * 48 + vertex * 8));
+            uint count = (bytes - start) / (48 + (second ? 8 : 0) + (sided ? 4 : 0));
+            if (second)
+                full.uv1 = asfloat(buffers[mesh.x].Load2(start + count * 48 + vertex * 8));
+            if (sided)
+                full.tangent = _haniyaUnpackTangent(buffers[mesh.x].Load(start + count * (second ? 56 : 48) + vertex * 4));
         }
         return full;
     }
@@ -114,6 +130,7 @@ VertexData _haniyaVertexAt(uint vertex, uint instance) {
     v.uv = float2(right ? uv.z : uv.x, top ? uv.w : uv.y);
     v.color = float4(1, 1, 1, 1);
     v.uv1 = float2(0, 0);
+    v.tangent = float4(0, 0, 0, 0);
     return v;
 }
 
@@ -135,7 +152,16 @@ struct VertexOut {
     float4 color : COLOR;
     float4 instance : INSTANCE;
     nointerpolation uint2 ids : IDS;  // material and layers, per instance: a draw may mix materials
+    float4 tangent : TANGENT;  // in the world, zero without
 };
+
+float4 _haniyaWorldTangent(InstanceData t, float4 tangent) {
+    if (tangent.w == 0.0)
+        return float4(0.0, 0.0, 0.0, 0.0);
+    // A mirrored instance turns the side around.
+    float side = dot(cross(t.row0.xyz, t.row1.xyz), t.row2.xyz) < 0.0 ? -tangent.w : tangent.w;
+    return float4(dot(t.row0.xyz, tangent.xyz), dot(t.row1.xyz, tangent.xyz), dot(t.row2.xyz, tangent.xyz), side);
+}
 
 // The ID pass needs only what the alpha mask reads, and the item's pick.
 struct IdVertexOut {
@@ -156,16 +182,16 @@ struct ShadowVertexOut {
 
 // A texture's coordinates: the first set as it is, unless the material's extension says otherwise.
 float2 _haniyaUv(MaterialData m, uint which, float4 uvs) {
-    if (m.extension == 0u)
+    if (!_haniyaExtends() || m.extension == 0u)
         return uvs.xy;
-    _HaniyaTextureSlot t = buffers[pc.materials].Load<_HaniyaTextureSlot>(m.extension + 32 + which * 48);
+    _HaniyaTextureSlot t = buffers[pc.materials].Load<_HaniyaTextureSlot>(m.extension + _haniyaSlotsAt + which * 48);
     float2 uv = t.set != 0u ? uvs.zw : uvs.xy;
     return float2(dot(t.rows.xy, uv), dot(t.rows.zw, uv)) + t.offset;
 }
 
 // One of the textures only extensions have, white when it is not set.
 float4 _haniyaTexel(MaterialData m, uint which, float4 uvs) {
-    _HaniyaTextureSlot t = buffers[pc.materials].Load<_HaniyaTextureSlot>(m.extension + 32 + which * 48);
+    _HaniyaTextureSlot t = buffers[pc.materials].Load<_HaniyaTextureSlot>(m.extension + _haniyaSlotsAt + which * 48);
     float2 uv = _haniyaUv(m, which, uvs);
     if (t.texture == 0xffffffffu)
         return float4(1, 1, 1, 1);
@@ -215,34 +241,57 @@ float3 _haniyaEmissive(MaterialData m, float4 uvs) {
 // Recover the tangent frame from world-space derivatives, including the sign
 // of mirrored UVs and transforms. No tangent stream is required. As in glTF, green points up in the
 // picture, which is where v becomes smaller.
-float3 _haniyaBend(float3 v, float2 uv, float3 world, float3 n) {
+// Along growing u and along shrinking v, both at right angles to n: from the tangent of the mesh, or else from how uv changes
+// over the triangle. False where that says nothing.
+bool _haniyaTangents(float4 tangent, float2 uv, float3 world, float3 n, out float3 along, out float3 up) {
+    along = tangent.xyz - n * dot(n, tangent.xyz);
+    if (tangent.w != 0.0 && dot(along, along) > 1e-8) {
+        along = normalize(along);
+        up = cross(n, along) * sign(tangent.w);
+        return true;
+    }
     float2 dx = ddx(uv), dy = ddy(uv);
     float3 px = ddx(world), py = ddy(world);
     float det = dx.x * dy.y - dx.y * dy.x;
+    along = up = float3(0.0, 0.0, 0.0);
     if (det * det <= 1e-10 * dot(dx, dx) * dot(dy, dy))
-        return n;
+        return false;
     float3 du = (px * dy.y - py * dx.y) * sign(det);
     float3 dv = (py * dx.x - px * dy.x) * sign(det);
     float3 t = du - n * dot(n, du);
     float3 b = cross(n, t);
     float handedness = dot(b, dv);
     if (handedness * handedness <= 1e-10 * dot(du, du) * dot(dv, dv))
-        return n;
+        return false;
+    along = normalize(t);
+    up = -normalize(b) * sign(handedness);
+    return true;
+}
+
+float3 _haniyaBend(float3 v, float4 tangent, float2 uv, float3 world, float3 n) {
+    float3 along, up;
     // Opposing normals may cancel during minification (including UNORM rounding).
-    if (dot(v, v) < 1e-4)
+    if (!_haniyaTangents(tangent, uv, world, n, along, up) || dot(v, v) < 1e-4)
         return n;
-    return normalize(normalize(t) * v.x - normalize(b) * (sign(handedness) * v.y) + n * v.z);
+    return normalize(along * v.x + up * v.y + n * v.z);
 }
 
 // The normal of s turned by one as a normal map holds it: x along u, y towards smaller v, z outwards.
-float3 bentNormal(Surface s, float3 tangentNormal) { return _haniyaBend(tangentNormal, s.uv, s.position, s.normal); }
+float3 bentNormal(Surface s, float3 tangentNormal) { return _haniyaBend(tangentNormal, s.tangent, s.uv, s.position, s.normal); }
 
-float3 mappedNormal(uint texture, uint sampler, float scale, float2 uv, float3 world, float3 n) {
+float3 mappedNormal(uint texture, uint sampler, float scale, float4 tangent, float2 uv, float3 world, float3 n) {
     float3 v = textures[NonUniformResourceIndex(texture)].Sample(samplers[NonUniformResourceIndex(sampler)], uv).xyz * 2.0 - 1.0;
     if (v.z <= -1.0)  // The map has two channels, such as BC5.
         v.z = sqrt(saturate(1.0 - dot(v.xy, v.xy)));
     v.xy *= scale;
-    return _haniyaBend(v, uv, world, n);
+    return _haniyaBend(v, tangent, uv, world, n);
+}
+
+// The tangent of the mesh goes with its first set of texture coordinates.
+float4 _haniyaTangentFor(MaterialData m, uint which, float4 tangent) {
+    if (_haniyaExtends() && m.extension != 0u && buffers[pc.materials].Load(m.extension + _haniyaSlotsAt + which * 48 + 24) != 0u)
+        return float4(0.0, 0.0, 0.0, 0.0);
+    return tangent;
 }
 
 // Everything the material and its textures say about a pixel. The alpha mask is up to the caller.
@@ -250,10 +299,11 @@ Surface _haniyaSurface(MaterialData m, VertexOut i, bool front) {
     float3 geometric = normalize(i.normal);
     float3 n = geometric;
     if (m.normalTexture != 0xffffffffu)
-        n = mappedNormal(m.normalTexture, m.normalSampler, m.normalScale, _haniyaUv(m, _texNormal, i.uvs), i.world, n);
+        n = mappedNormal(m.normalTexture, m.normalSampler, m.normalScale, _haniyaTangentFor(m, _texNormal, i.tangent), _haniyaUv(m, _texNormal, i.uvs), i.world, n);
     Surface s;
     s.position = i.world;
     s.normal = front ? n : -n;
+    s.tangent = float4(i.tangent.xyz, front ? i.tangent.w : -i.tangent.w);
     s.uv = i.uvs.xy;
     s.uv1 = i.uvs.zw;
     s.layers = i.ids.y;
@@ -282,18 +332,48 @@ Surface _haniyaSurface(MaterialData m, VertexOut i, bool front) {
     s.clearcoat = 0.0;
     s.clearcoatRoughness = 0.0;
     s.clearcoatNormal = s.normal;
-    if (m.extension != 0u) {
+    s.sheen = float3(0.0, 0.0, 0.0);
+    s.sheenRoughness = 0.5;
+    s.anisotropy = 0.0;
+    s.anisotropyDirection = float3(0.0, 0.0, 0.0);
+    s.iridescence = 0.0;
+    s.iridescenceIor = 1.3;
+    s.iridescenceThickness = 400.0;
+    if (_haniyaExtends() && m.extension != 0u) {
         _HaniyaMaterialExtension e = buffers[pc.materials].Load<_HaniyaMaterialExtension>(m.extension);
         s.f90 = e.f90 * _haniyaTexel(m, _texSpecular, i.uvs).a;
         s.f0 = min(e.f0 * _haniyaTexel(m, _texSpecularColor, i.uvs).rgb, float3(1.0, 1.0, 1.0)) * s.f90;
         if (e.clearcoat > 0.0) {
             s.clearcoat = e.clearcoat * _haniyaTexel(m, _texClearcoat, i.uvs).r;
             s.clearcoatRoughness = e.clearcoatRoughness * _haniyaTexel(m, _texClearcoatRoughness, i.uvs).g;
-            _HaniyaTextureSlot t = buffers[pc.materials].Load<_HaniyaTextureSlot>(m.extension + 32 + _texClearcoatNormal * 48);
+            _HaniyaTextureSlot t = buffers[pc.materials].Load<_HaniyaTextureSlot>(m.extension + _haniyaSlotsAt + _texClearcoatNormal * 48);
             float3 coat = geometric;
             if (t.texture != 0xffffffffu)
-                coat = mappedNormal(t.texture, t.sampler, e.clearcoatNormalScale, _haniyaUv(m, _texClearcoatNormal, i.uvs), i.world, coat);
+                coat = mappedNormal(t.texture, t.sampler, e.clearcoatNormalScale, _haniyaTangentFor(m, _texClearcoatNormal, i.tangent), _haniyaUv(m, _texClearcoatNormal, i.uvs), i.world, coat);
             s.clearcoatNormal = front ? coat : -coat;
+        }
+        if (_haniyaLayers() && any(e.sheen > 0.0)) {
+            s.sheen = e.sheen * _haniyaTexel(m, _texSheenColor, i.uvs).rgb;
+            s.sheenRoughness = e.sheenRoughness * _haniyaTexel(m, _texSheenRoughness, i.uvs).a;
+        }
+        if (_haniyaLayers() && e.anisotropy > 0.0) {
+            // Without a picture the texel is white, which is no direction.
+            bool painted = buffers[pc.materials].Load(m.extension + _haniyaSlotsAt + _texAnisotropy * 48 + 28) != 0xffffffffu;
+            float4 texel = _haniyaTexel(m, _texAnisotropy, i.uvs);
+            float2 own = painted ? texel.xy * 2.0 - 1.0 : float2(1.0, 0.0), turn = e.anisotropyDirection;
+            float2 way = float2(own.x * turn.x - own.y * turn.y, own.x * turn.y + own.y * turn.x);
+            float3 along, up;
+            if (!_haniyaTangents(_haniyaTangentFor(m, _texAnisotropy, s.tangent), painted ? _haniyaUv(m, _texAnisotropy, i.uvs) : i.uvs.xy, i.world, s.normal, along, up)) {
+                along = normalize(cross(abs(s.normal.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0), s.normal));
+                up = cross(s.normal, along);
+            }
+            s.anisotropy = e.anisotropy * texel.b;
+            s.anisotropyDirection = along * way.x + up * way.y;
+        }
+        if (_haniyaLayers() && e.iridescence > 0.0) {
+            s.iridescence = e.iridescence * _haniyaTexel(m, _texIridescence, i.uvs).r;
+            s.iridescenceIor = e.iridescenceIor;
+            s.iridescenceThickness = lerp(e.iridescenceThickness.x, e.iridescenceThickness.y, _haniyaTexel(m, _texIridescenceThickness, i.uvs).g);
         }
     }
     return s;

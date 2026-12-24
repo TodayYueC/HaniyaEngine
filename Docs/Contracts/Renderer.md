@@ -350,7 +350,10 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 
 - **discard 只查一次**：着色器是否含 `discard` 在编译或加载时记录，不再每帧扫描 SPIR-V。
 - **图元**：线与点走同一套实例化、剔除、阴影与 GPU ID 拾取；点大小取材质的 `pointSize`，线宽取 `lineWidth`，默认都是 1 像素。
-- **材质扩展记录**：UV 变换、第二套 UV、ior、specular 与 clearcoat 放在材质缓冲末尾，只有用到的材质才有这份记录；默认材质的数据与画面不变。
+- **材质扩展记录**：UV 变换、第二套 UV、ior、specular、clearcoat、sheen、anisotropy 与 iridescence 放在材质缓冲末尾，只有用到的材质才有这份记录；默认材质的数据与画面不变。
+- **多层材质的光照**（`ShaderLayers.hpp`）：织物光泽用 Estevez 与 Kulla 的模型，拉丝高光用各向异性 GGX，薄膜用 Belcour 与 Barla 的模型。`surface` 钩子可以读写 `s.sheen`、`s.sheenRoughness`、`s.anisotropy`、`s.anisotropyDirection`、`s.iridescence`、`s.iridescenceIor`、`s.iridescenceThickness`，不要求材质本身设了这些字段。
+- **普通材质不承担这些计算**：特化常量 `_haniyaFeatures` 决定管线里有没有扩展记录与多层光照的代码，取值来自材质用到的字段，以及着色器（含它包含的文件）是否写出这些字段的名字。UHD 770 上 `StylizedBay` 的不透明阶段：不裁剪时 19.5 → 31.8 毫秒，裁剪后 18.4 毫秒。
+- **网格的切线**：有切线的网格每个顶点多 4 字节，法线贴图、拉丝方向、`bentNormal` 与钩子中的 `v.tangent`、`s.tangent` 用它；没有切线时按像素由贴图坐标的变化推算，在每个三角形内方向不变。自定义布局的网格用名为 `tangent` 的四分量属性。
 - **采样**：横纵环绕可以不同，支持镜像；`RGBA16F` 与 `RGBA32F` 等浮点纹理同样生成 mip。
 - **Shader-to-Texture**：`ctx.renderTexture` 在步末用 Pass 着色器绘制一次并读回为普通纹理。
 - **材质槽不限**：40 个槽的模型渲染与拾取一致。

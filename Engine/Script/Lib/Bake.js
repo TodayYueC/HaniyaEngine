@@ -26,7 +26,11 @@
     emissive: { map: "emissive", slots: ["emissiveTexture"], factors: { emissive: [1, 1, 1] } },
     clearcoat: { map: "clearcoat", slots: ["clearcoatTexture", "clearcoatRoughnessTexture"], factors: { clearcoat: 1, clearcoatRoughness: 1 } },
     clearcoatNormal: { map: "clearcoatNormal", slots: ["clearcoatNormalTexture"], factors: { clearcoatNormalScale: 1 } },
+    sheen: { map: "sheen", slots: ["sheenColorTexture", "sheenRoughnessTexture"], factors: { sheenColor: [1, 1, 1], sheenRoughness: 1 } },
+    anisotropy: { map: "anisotropy", slots: ["anisotropyTexture"], factors: { anisotropy: 1, anisotropyRotation: 0 } },
+    iridescence: { map: "iridescence", slots: ["iridescenceTexture", "iridescenceThicknessTexture"], factors: { iridescence: 1 } },
   };
+  const fields = { clearcoat: 1, clearcoatNormal: 1, sheen: 2, anisotropy: 4, iridescence: 8 };
   const material = (desc) => {
     if (typeof desc !== "object" || desc === null) fail("bake.material: expected a description");
     const { shader, width, height, uniforms, textures, mesh, uv, slot, allowSharedUv, maps: wanted = ["baseColor", "normal", "orm", "emissive"], filter, wrap, mipmaps, compress, ...rest } = desc;
@@ -37,12 +41,15 @@
       delete rest[field];
     }
     if (mesh !== undefined && !isNode(mesh)) fail("bake.material: mesh takes a model as content, as gen.* and asset.model return it");
-    const coat = wanted.includes("clearcoat") || wanted.includes("clearcoatNormal");
-    const start = { ...rest };
-    if (coat) delete rest.clearcoat, delete rest.clearcoatRoughness;
+    // What the surface is before the hook. Images of the other slots stay with the material, and the hook does not see them.
+    const start = Object.fromEntries(Object.entries(rest).filter(([name]) => !name.endsWith("Texture")));
+    const extra = wanted.reduce((all, name) => all | (fields[name] ?? 0), 0);
+    if (wanted.includes("clearcoat")) delete rest.clearcoat, delete rest.clearcoatRoughness;
     for (const name of wanted) {
       const one = maps[name] ?? fail(`bake.material: maps has no ${name}; there are ${Object.keys(maps).join(", ")}`);
-      const node = packed(native.bake("surface", { shader, width, height, uniforms, filter, wrap, mipmaps, map: one.map, material: start, coat, uv, slot, allowSharedUv }, given, mesh?.__nodeKey), compress);
+      const taken = one.slots.find((field) => rest[field] !== undefined && rest[field] !== null);
+      if (taken) fail(`bake.material: ${taken} would be replaced by the baked map ${name}; give that image to the shader in textures, or leave ${name} out of maps`);
+      const node = packed(native.bake("surface", { shader, width, height, uniforms, filter, wrap, mipmaps, map: one.map, material: start, fields: extra, uv, slot, allowSharedUv }, given, mesh?.__nodeKey), compress);
       for (const field of one.slots) rest[field] = uv ? { texture: node, uv } : node;
       Object.assign(rest, one.factors);
     }

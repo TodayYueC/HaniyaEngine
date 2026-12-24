@@ -1,5 +1,6 @@
 #pragma once
 // "haniya/scene.slang": the camera, the lights and the engine's lighting for shaders that draw no surfaces themselves.
+#include "ShaderLayers.hpp"
 #include "ShaderLighting.hpp"
 #include "Shaders.hpp"
 
@@ -20,7 +21,7 @@ struct _HaniyaPassView {
 };
 static _HaniyaPassView _haniyaScene = buffers[NonUniformResourceIndex(pc.view)].Load<_HaniyaPassView>(0);
 #define pc _haniyaScene
-)" + sceneTypes + lighting + R"(
+)" + sceneTypes + layeredShading + lighting + R"(
 #undef pc
 float3 cameraPosition() { return _haniyaScene.eye.xyz; }
 
