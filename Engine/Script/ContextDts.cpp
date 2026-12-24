@@ -282,8 +282,7 @@ void emitStepContextDts(std::ostream& out) {
     createTexture(desc: TextureDesc): TextureHandle;
     /**
      * Draws a texture with a shader, once, when the step ends. The result is an ordinary texture with mip maps:
-     * use it for patterns that do not change, and passes or materials for those that do. Development only for now:
-     * packed players cannot compile shaders before M3-D.
+     * use it for patterns that do not change, and passes or materials for those that do.
      */
     renderTexture(desc: RenderTextureDesc): TextureHandle;
     replaceTexture(handle: TextureHandle, desc: TextureDesc): void;
@@ -297,6 +296,8 @@ void emitStepContextDts(std::ostream& out) {
     releaseMaterial(handle: MaterialHandle): void;
     releaseBuffer(handle: BufferHandle): void;
     resourceStats(): ResourceStats;
+    /** A shader from now on. Releases have those of the game's first second; use defineShader for others that are known beforehand, and
+        "build": {"shaderCompiler": true} in project.haniya for those that are written while the game runs. */
     compileShader(desc: ShaderDesc): void;
     setAtmosphere(desc: AtmosphereDesc | null): void;
     setRenderPipeline(desc: RenderPipelineDesc | null): void;

@@ -4,7 +4,8 @@
 #include "FlyCamera.hpp"
 #include "Png.hpp"
 #include "PreviewControl.hpp"
-#include "TextureBaker.hpp"
+#include <haniya/renderer/Baked.hpp>
+#include <haniya/renderer/Library.hpp>
 #include "SceneEditing.hpp"
 #include "ScriptBuild.hpp"
 #include "TextPanel.hpp"
@@ -45,11 +46,13 @@ class Preview {
 public:
     explicit Preview(const Settings& settings)
         : settings_(settings), compiler_(v2host::require(gpu::ShaderCompiler::create())),
-          play_(settings.play, v2host::require(renderer::Materials::create(*compiler_))), root_(play_.manifest().root),
+          play_(settings.play, v2host::require(renderer::bakedMaterials())), root_(play_.manifest().root),
           lines_(play_.device(), *compiler_), handles_(play_.device(), *compiler_), editing_(play_, settings.play.project), panels_(play_.device(), *compiler_, settings.play.fonts),
           scripts_(root_ / "src", {".ts"}), shaders_(root_ / play_.manifest().shadersDir, {".slang", ".shader.json"}),
           project_(root_, {"project.haniya"}), scenes_(root_ / "Scenes", {".json"}), folder_(fs::temp_directory_path() / ("haniya-preview-" + std::to_string(SDL_GetTicksNS()))),
           build_(v2host::executableDirectory(), root_, folder_) {
+        const auto& built = play_.manifest().built;  // Players of a release have what is compiled and nothing else.
+        renderer::attachCompiler(play_.materials(), built && !built->shaderCompiler ? nullptr : compiler_.get());
         play_.extend = [this](runtime::HostCallbacks& callbacks) {
             callbacks = editing_.prepare(std::move(callbacks));
             callbacks.warn = [said = std::set<std::string>(), warn = std::move(callbacks.warn)](const std::string& text) mutable {
@@ -60,12 +63,6 @@ public:
                 std::cout << line.dump(-1, ' ', false, Json::error_handler_t::replace) << std::endl;
             };
             if (reusing_) callbacks.loading = reusing_;
-            callbacks.compileShader = [this](const script::ShaderCompileRequest& request) {
-                return play_.materials().compile(request);
-            };
-            callbacks.renderTexture = [this](const script::TextureJob& job, render::Resources& resources) {
-                return bakeTexture(play_.device(), play_.materials(), resources, job.data, job.pass);
-            };
             callbacks.debugLines = [this](std::span<const script::DebugLine> lines) {
                 lines_.add(lines, play_.session()->simulation().tick().value, play_.manifest().tickHz);
             };

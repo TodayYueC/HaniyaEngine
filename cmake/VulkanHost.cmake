@@ -123,9 +123,23 @@ if(NOT vulkan_player)
   return()
 endif()
 
-add_executable(player Apps/VulkanPlayer.cpp Apps/V2VulkanPlayer.cpp Apps/V2Play.cpp Apps/GpuReads.cpp Apps/V2Server.cpp Apps/PlayerHud.cpp)
-target_link_libraries(player PRIVATE haniya_presentation haniya_baked_materials haniya_text haniya_runtime haniya_native
-  haniya_sdl_audio haniya_platform SDL3::SDL3-static)
+# player-shaders is the one of games that write shaders while they run (build.shaderCompiler).
+foreach(player_target player player-shaders)
+  add_executable(${player_target} Apps/VulkanPlayer.cpp Apps/V2VulkanPlayer.cpp Apps/V2Play.cpp Apps/TextureBaker.cpp Apps/GpuReads.cpp Apps/V2Server.cpp Apps/PlayerHud.cpp)
+  target_link_libraries(${player_target} PRIVATE haniya_presentation haniya_baked_materials haniya_text haniya_runtime haniya_native
+    haniya_sdl_audio haniya_platform SDL3::SDL3-static)
+endforeach()
+target_compile_definitions(player-shaders PRIVATE HANIYA_SHADER_COMPILER)
+target_link_libraries(player-shaders PRIVATE haniya_material_compiler)
+haniya_slang_runtime(player-shaders)
+install(TARGETS player-shaders RUNTIME DESTINATION . COMPONENT PlayerShaders)
+if(WIN32)
+  install(FILES ${HANIYA_SLANG_RUNTIME} DESTINATION . COMPONENT PlayerShaders)
+else()
+  set_target_properties(player-shaders PROPERTIES INSTALL_RPATH "$ORIGIN")
+  install(DIRECTORY "${slang_SOURCE_DIR}/lib/" DESTINATION . COMPONENT PlayerShaders FILES_MATCHING PATTERN "libslang-compiler.so*" PATTERN "libslang-glsl*.so*")
+endif()
+install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.txt COMPONENT PlayerShaders)
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   target_sources(haniya PRIVATE Apps/V2Preview.cpp Apps/SceneEditing.cpp Apps/SceneEditingView.cpp Apps/Gizmo.cpp Apps/PreviewControl.cpp Apps/V2Play.cpp Apps/V2Server.cpp Apps/ScriptBuild.cpp Apps/TextPanel.cpp)
   target_compile_definitions(haniya PRIVATE HANIYA_PREVIEW)
@@ -174,6 +188,9 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2Starter COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Starter.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:starter_ext> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
   set_tests_properties(V2Starter PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  add_test(NAME V2Shaders COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Shaders.py"
+    $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:player-shaders> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
+  set_tests_properties(V2Shaders PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Release COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Release.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:starter_ext> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
   set_tests_properties(V2Release PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")

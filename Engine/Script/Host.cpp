@@ -178,6 +178,7 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
     if (auto err = evaluateAndUploadContent(*candidate, tx ? &*tx : nullptr, nullptr)) return *err;
     auto fonts = prepareFonts(*candidate, nullptr);
     if (auto* err = std::get_if<Error>(&fonts)) return *err;
+    if (auto err = compileShaders(impl.services, *candidate, nullptr)) return *err;
 
     if (auto err = simulation.world().checkStructural("load")) return *err;
     std::set<std::string> candidateComps;
@@ -233,6 +234,7 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
     if (auto err = evaluateAndUploadContent(*candidate, tx ? &*tx : nullptr, impl.active.get())) return err;
     auto fonts = prepareFonts(*candidate, impl.active.get());
     if (auto* err = std::get_if<Error>(&fonts)) return *err;
+    if (auto err = compileShaders(impl.services, *candidate, impl.active.get())) return err;
 
     if (auto err = sim.world().checkStructural("reload")) return err;
 

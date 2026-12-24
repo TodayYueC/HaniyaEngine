@@ -292,7 +292,6 @@ Status PipelineGraphBuilder::sceneViewNode(std::size_t passIndex, PassNode& node
         if (it == impl.materials->entries.end()) return Error{ErrorCode::MissingInput, path + ".shader", "unknown shader '" + p.shader + "'"};
         if (it->second.mode != ShaderMode::Hooks || !hasHook(it->second.hooks, ShaderHook::Output))
             return Error{ErrorCode::InvalidValue, path + ".shader", "'" + p.shader + "' has no output hook, which says what a pass with renderScene keeps of each surface"};
-        if (!impl.materials->variantCompiler) return Error{ErrorCode::Unsupported, path + ".shader", "output hooks need the shader compiler"};
         entry = &it->second;
         HANIYA_TRY(all, outputsOf(p, *entry));
         outs = std::move(all);

@@ -71,6 +71,9 @@ std::optional<Error> readBuild(const Json& doc, BuildSettings& out) {
             if (!value.is_number_unsigned() || value.get<std::uint64_t>() > (1ull << 40))
                 return Error{ErrorCode::OutOfRange, "build.cacheMiB", "expected a whole number from 0 to " + std::to_string(1ull << 40)};
             out.cacheMiB = value.get<std::uint64_t>();
+        } else if (key == "shaderCompiler") {
+            if (!value.is_boolean()) return Error{ErrorCode::InvalidValue, "build.shaderCompiler", "expected true or false"};
+            out.shaderCompiler = value.get<bool>();
         } else if (key == "include") {
             if (!value.is_array()) return Error{ErrorCode::InvalidValue, "build.include", "expected an array of paths"};
             for (const auto& path : value) {
@@ -79,7 +82,7 @@ std::optional<Error> readBuild(const Json& doc, BuildSettings& out) {
                 out.include.push_back(path.get<std::string>());
             }
         } else {
-            return Error{ErrorCode::InvalidValue, "build." + key, "unknown setting; use cache, cacheMiB, include"};
+            return Error{ErrorCode::InvalidValue, "build." + key, "unknown setting; use cache, cacheMiB, include, shaderCompiler"};
         }
     }
     return std::nullopt;
@@ -172,6 +175,12 @@ std::optional<Error> readBuilt(const Json& doc, std::optional<BuiltContent>& out
         b.scripts = BuiltContent::Scripts{text(s, "file"), text(s, "sha256"), text(s, "platform")};
         if (!isCleanRelativePath(b.scripts->file) || b.scripts->sha256.size() != 64) return Error{ErrorCode::Corrupt, "built.scripts", "not written by haniya build --out"};
     }
+    if (built.contains("shaders")) {
+        const auto& s = built.at("shaders");
+        b.shaders = BuiltContent::File{text(s, "file"), text(s, "sha256")};
+        if (!isCleanRelativePath(b.shaders->path) || b.shaders->sha256.size() != 64) return Error{ErrorCode::Corrupt, "built.shaders", "not written by haniya build --out"};
+    }
+    b.shaderCompiler = built.value("shaderCompiler", false);
     out = std::move(b);
     return std::nullopt;
 }

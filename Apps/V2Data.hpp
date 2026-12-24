@@ -6,8 +6,10 @@
 #include <haniya/world/World.hpp>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace haniya {
 class V2Data {
@@ -26,6 +28,18 @@ public:
         std::ostringstream text;
         if (in) text << in.rdbuf();
         return text.str();
+    }
+
+    // What the graphics driver made of the shaders, so that the next start need not wait for it again.
+    std::vector<std::byte> pipelines() const {
+        std::ifstream in(folder_ / "pipelines.bin", std::ios::binary | std::ios::ate);
+        std::vector<std::byte> out(in ? std::size_t(in.tellg()) : 0);
+        in.seekg(0);
+        if (!in.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()))) out.clear();
+        return out;
+    }
+    void savePipelines(std::span<const std::byte> bytes) const {
+        (void)runtime::replaceFile(folder_ / "pipelines.bin", {reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});  // Only a slower start without it.
     }
 
     std::filesystem::path files() const { return folder_ / "files"; }  // Of ctx.files.

@@ -259,7 +259,10 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "    after?: readonly string[]; before?: readonly string[];\n";
     out << "    run(ctx: StepContext): void;\n";
     out << "  }\n";
-    out << "  export function defineSystem(desc: SystemDesc): void;\n\n";
+    out << "  export function defineSystem(desc: SystemDesc): void;\n"
+           "  /** Compiles a shader before the first step and gives its name for materials, passes and atmospheres. `haniya build` compiles it into the\n"
+           "      release, with every fog and output hook it can be drawn with. Files in Shaders/ are defined by themselves. */\n"
+           "  export function defineShader(desc: ShaderDesc): string;\n\n";
     emitTestingDts(out);
 
     out << "  export interface ContentNode { readonly key: string; readonly op: string; }\n";

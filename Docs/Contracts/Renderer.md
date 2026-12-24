@@ -387,9 +387,9 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 
 **画面误差**（与 8×8 超采样参考图的均方根差，0–255）：关闭 14.2，`msaa` 2/4/8 为 11.2/5.3/3.8，`fxaa` 12.7，`taa` 7.6，`renderScale: 2` 8.1。`taa` 的数值含历史重采样带来的轻微柔化。
 
-## 着色器产物（`M3-A`）
+## 着色器产物（`M3-A`、`M3-D`）
 
-`compileToBytes(编译器, 源码)` 把一个工程着色器的全部变体编成一段字节，供 [Cook.md](Cook.md) 的缓存使用。运行时从这段字节建立管线属于 `M3-D`。
+`haniya/renderer/Library.hpp`：`usesOf` 列出一组着色器绘制时可能用到的全部组合，`compileToBytes` 把一个组合编成一段字节，`joinLibraries` 合并并去重，`Materials::add` 读入。`Materials::compile` 先查库，查不到才用编译器；`attachCompiler` 给烘焙的或从库读入的材质接上编译器，传空指针则去掉。规则见 [Cook.md](Cook.md) 的“着色器预编译”。`haniya` 的全部命令也从烘焙的内置着色器启动，不再每次重新编译它们。
 
 ## 尚未完成
 

@@ -40,7 +40,6 @@ bool same(const std::optional<render::MeshInstance>& a, const std::optional<rend
 Result<std::vector<Standing>> standingObjects(runtime::Session& session) {
     if (auto stepped = session.step(); auto* error = std::get_if<Error>(&stepped)) return *error;
     auto first = look(session);
-    if (first.empty()) return std::vector<Standing>{};
     for (int i = 1; i < steps; ++i) if (auto stepped = session.step(); auto* error = std::get_if<Error>(&stepped)) return *error;
     const auto last = look(session);
     std::map<std::string, std::size_t> counts;

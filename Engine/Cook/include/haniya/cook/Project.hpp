@@ -12,6 +12,14 @@ struct ShaderTool {
     std::string version;
     // Reads the file, what describes it and what it includes through the context.
     std::function<Result<Made>(Context&, const std::string& file)> compile;
+    // For a release: nodes for everything drawing can ask for beyond the nodes of these files, and how one file
+    // comes from the products of `parts`, which are ids of nodes. `asked` are shaders that scripts make.
+    struct Library {
+        std::vector<Node> nodes;
+        std::vector<std::string> parts;
+        std::function<Result<Bytes>(const std::vector<std::shared_ptr<const Bytes>>&)> join;
+    };
+    std::function<Result<Library>(const std::vector<std::string>& files, const std::vector<script::ShaderCompileRequest>& asked, const content::FileReader&)> library;
 };
 // Adds nodes that work on the products of others, such as "content:tower".
 using Bake = std::function<Status(const runtime::ProjectManifest&, const script::Program&, std::vector<Node>&)>;
@@ -56,6 +64,7 @@ struct Released {
     std::vector<std::string> interpreted{};   // Functions that cannot be compiled, and why.
     std::uint64_t scriptBytes{};
     script::Host::ContentWork work{};         // What loading it cost: no static generators.
+    std::size_t shaders{};                    // Programs in its shader library.
     std::vector<runtime::EditState> edits{};  // Changes by hand, and what the code has there.
     std::vector<Standing> standing{};
 };

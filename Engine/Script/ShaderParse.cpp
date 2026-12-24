@@ -211,31 +211,22 @@ std::vector<std::string_view> shaderHookNames(render::ShaderHook hooks) {
     return out;
 }
 
-JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    if (!inst || !inst->stepCtx)
-        return throwError(ctx, Error{ErrorCode::Locked, "compileShader", "outside step"});
-    if (inst->activePhase == world::Phase::Publish)
-        return throwError(ctx, Error{ErrorCode::Locked, "compileShader", "cannot compile shaders in Publish phase"});
-    if (!inst->host || !inst->host->services.compileShader)
-        return throwError(ctx, Error{ErrorCode::Unsupported, "compileShader", "shader compiler not enabled"});
-    if (argc < 1 || !JS_IsObject(argv[0]) || JS_IsNull(argv[0]))
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "compileShader", "expected shader descriptor"});
+static Result<ShaderCompileRequest> readShader(JSContext* ctx, JSValueConst desc) {
     ShaderCompileRequest req;
     bool hasName = false, hasCode = false;
-    if (auto e = jsOptString(ctx, argv[0], "name", req.name, "shader.name", &hasName)) return throwError(ctx, *e);
+    if (auto e = jsOptString(ctx, desc, "name", req.name, "shader.name", &hasName)) return *e;
     if (!hasName || req.name.empty())
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.name", "expected non-empty string"});
-    if (auto e = jsOptString(ctx, argv[0], "code", req.code, "shader.code", &hasCode)) return throwError(ctx, *e);
+        return Error{ErrorCode::InvalidValue, "shader.name", "expected non-empty string"};
+    if (auto e = jsOptString(ctx, desc, "code", req.code, "shader.code", &hasCode)) return *e;
     if (!hasCode)
-        return throwError(ctx, Error{ErrorCode::InvalidValue, "shader.code", "expected string"});
-    if (auto e = parseStringArray(ctx, argv[0], "params", req.params, "shader.params")) return throwError(ctx, *e);
+        return Error{ErrorCode::InvalidValue, "shader.code", "expected string"};
+    if (auto e = parseStringArray(ctx, desc, "params", req.params, "shader.params")) return *e;
     std::optional<render::ShaderMode> mode;
-    if (auto e = jsOptName(ctx, argv[0], "mode", mode, "shader.mode")) return throwError(ctx, *e);
-    if (auto e = jsOptFlags(ctx, argv[0], "hooks", req.hooks, "shader.hooks")) return throwError(ctx, *e);
+    if (auto e = jsOptName(ctx, desc, "mode", mode, "shader.mode")) return *e;
+    if (auto e = jsOptFlags(ctx, desc, "hooks", req.hooks, "shader.hooks")) return *e;
     req.mode = mode.value_or(req.hooks == render::ShaderHook::None ? render::ShaderMode::Legacy : render::ShaderMode::Hooks);
     {
-        JSValue uo = JS_GetPropertyStr(ctx, argv[0], "uniforms");
+        JSValue uo = JS_GetPropertyStr(ctx, desc, "uniforms");
         if (!JS_IsUndefined(uo)) {
             auto e = forEachJsOwnProp(ctx, uo, "shader.uniforms", [&](const std::string& k, JSValueConst v) -> Status {
                 if (!JS_IsString(v))
@@ -247,13 +238,13 @@ JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
                 return {};
             });
             JS_FreeValue(ctx, uo);
-            if (e) return throwError(ctx, *e);
+            if (e) return *e;
         } else JS_FreeValue(ctx, uo);
     }
-    if (auto e = parseShaderTextures(ctx, argv[0], "textures", req.textures, "shader.textures")) return throwError(ctx, *e);
-    if (auto e = parseStringArray(ctx, argv[0], "buffers", req.buffers, "shader.buffers")) return throwError(ctx, *e);
-    if (auto e = parseStringArray(ctx, argv[0], "attributes", req.attributes, "shader.attributes")) return throwError(ctx, *e);
-    if (auto e = parseSubObj(ctx, argv[0], "outputs", "shader.outputs", [&](JSValueConst all) {
+    if (auto e = parseShaderTextures(ctx, desc, "textures", req.textures, "shader.textures")) return *e;
+    if (auto e = parseStringArray(ctx, desc, "buffers", req.buffers, "shader.buffers")) return *e;
+    if (auto e = parseStringArray(ctx, desc, "attributes", req.attributes, "shader.attributes")) return *e;
+    if (auto e = parseSubObj(ctx, desc, "outputs", "shader.outputs", [&](JSValueConst all) {
             return forEachJsOwnProp(ctx, all, "shader.outputs", [&](const std::string& name, JSValueConst v) -> Status {
                 const auto type = render::named<render::UniformType>(jsReadString(ctx, v));
                 if (!type) return Error{ErrorCode::InvalidValue, "shader.outputs." + name, "expected a type such as 'vec4' or 'uint'"};
@@ -261,11 +252,60 @@ JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
                 return {};
             });
         }))
-        return throwError(ctx, *e);
-    if (auto e = parseShaderTextures(ctx, argv[0], "storageTextures", req.storageTextures, "shader.storageTextures")) return throwError(ctx, *e);
-    if (auto e = jsOptBool(ctx, argv[0], "levels", req.levels, "shader.levels")) return throwError(ctx, *e);
-    if (auto e = inst->host->services.compileShader(req)) return throwError(ctx, *e);
+        return *e;
+    if (auto e = parseShaderTextures(ctx, desc, "storageTextures", req.storageTextures, "shader.storageTextures")) return *e;
+    if (auto e = jsOptBool(ctx, desc, "levels", req.levels, "shader.levels")) return *e;
+    return req;
+}
+
+JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    if (!inst || !inst->stepCtx)
+        return throwError(ctx, Error{ErrorCode::Locked, "compileShader", "outside step"});
+    if (inst->activePhase == world::Phase::Publish)
+        return throwError(ctx, Error{ErrorCode::Locked, "compileShader", "cannot compile shaders in Publish phase"});
+    if (!inst->host || !inst->host->services.compileShader)
+        return throwError(ctx, Error{ErrorCode::Unsupported, "compileShader", "shader compiler not enabled"});
+    if (argc < 1 || !JS_IsObject(argv[0]) || JS_IsNull(argv[0]))
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "compileShader", "expected shader descriptor"});
+    const auto req = readShader(ctx, argv[0]);
+    if (auto* e = std::get_if<Error>(&req)) return throwError(ctx, *e);
+    if (auto e = inst->host->services.compileShader(std::get<0>(req))) return throwError(ctx, *e);
     return JS_UNDEFINED;
+}
+
+static JSValue jsDefineShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    if (!inst || !inst->registering)
+        return throwError(ctx, Error{ErrorCode::Locked, "defineShader", "shaders must be defined at module load; ctx.compileShader makes them later"});
+    if (argc < 1 || !JS_IsObject(argv[0]))
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "defineShader", "expected shader descriptor"});
+    auto req = readShader(ctx, argv[0]);
+    if (auto* e = std::get_if<Error>(&req)) return throwError(ctx, *e);
+    auto& shader = std::get<0>(req);
+    if (std::ranges::any_of(inst->shaders, [&](const DefinedShader& s) { return s.source.name == shader.name; }))
+        return throwError(ctx, Error{ErrorCode::Conflict, "shader." + shader.name, "defined twice"});
+    inst->shaders.push_back({std::move(shader), callerSource(ctx)});
+    const auto& made = inst->shaders.back().source;
+    if (inst->build) inst->build->declared(ctx, BuildRun::Kind::Shader, made.name);
+    return JS_NewStringLen(ctx, made.name.data(), made.name.size());
+}
+
+void registerShaderExports(JSContext* ctx, JSModuleDef* mod) { JS_AddModuleExport(ctx, mod, "defineShader"); }
+void attachShaderModule(JSContext* ctx, JSModuleDef* mod) {
+    JS_SetModuleExport(ctx, mod, "defineShader", JS_NewCFunction(ctx, jsDefineShader, "defineShader", 1));
+}
+
+Status compileShaders(const Services& services, const Instance& inst, const Instance* before) {
+    for (const auto& [source, location] : inst.shaders) {
+        if (before && std::ranges::any_of(before->shaders, [&](const DefinedShader& s) { return s.source == source; })) continue;
+        if (!services.compileShader) return Error{ErrorCode::Unsupported, "defineShader", "shader compiler not enabled"};
+        if (auto e = services.compileShader(source)) {
+            e->message += " (defined at " + location + ")";
+            return e;
+        }
+    }
+    return {};
 }
 
 }  // namespace haniya::script

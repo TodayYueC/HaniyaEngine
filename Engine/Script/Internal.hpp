@@ -83,6 +83,10 @@ struct SystemEntry {
     SystemDesc desc;
     JSValue fn = JS_UNDEFINED;
 };
+struct DefinedShader {
+    ShaderCompileRequest source;
+    std::string location;
+};
 
 // Usage of one JavaScript heap; see Limits.cpp.
 struct ScriptMemory {
@@ -106,7 +110,7 @@ struct Generating {
 // Build.cpp implements it, for builds and for tools that run a game while it is written.
 struct Instance;
 struct BuildRun {
-    enum class Kind { Node, Component, Event, System, Test };
+    enum class Kind { Node, Component, Event, System, Test, Shader };
     virtual ~BuildRun() = default;
     virtual void declared(JSContext* ctx, Kind kind, const std::string& name) = 0;
     virtual JSValue generate(JSContext* ctx, const Generating& generator, JSValueConst fn) = 0;
@@ -162,6 +166,7 @@ struct Instance {
     std::map<std::string, std::size_t> componentByName;
     std::vector<ComponentDesc> events;
     std::vector<SystemEntry> systems;
+    std::vector<DefinedShader> shaders;
     std::vector<TestEntry> tests;
     JSValue testDriver = JS_UNDEFINED;
     struct TaskEntry { std::string module; JSValue run = JS_UNDEFINED; };
@@ -558,6 +563,9 @@ Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData&
 JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReplaceMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+void registerShaderExports(JSContext* ctx, JSModuleDef* mod);
+void attachShaderModule(JSContext* ctx, JSModuleDef* mod);
+Status compileShaders(const Services& services, const Instance& inst, const Instance* before);  // What defineShader names and `before` had not.
 JSValue jsSetAtmosphere(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 Status parsePassBindings(JSContext* ctx, JSValueConst v, render::ShaderInputs& p, const std::string& path);
 JSValue jsRenderTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);

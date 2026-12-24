@@ -9,8 +9,7 @@ JSValue jsRenderTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
     if (!tx) return JS_EXCEPTION;
     if (!inst->host->services.renderTextures)
         return throwError(ctx, Error{ErrorCode::Unsupported, "renderTexture",
-                                     "needs the shader compiler of the development tools; packed players get prebuilt shaders with M3-D. "
-                                     "CanvasTexture, DataTexture and packed images work in both"});
+                                     "this program draws no pictures; CanvasTexture, DataTexture and images work without"});
     if (argc < 1) return throwError(ctx, Error{ErrorCode::InvalidValue, "renderTexture", "expected { width, height, shader }"});
     TextureJob job;
     std::string name;

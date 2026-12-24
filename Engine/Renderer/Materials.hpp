@@ -8,6 +8,7 @@
 
 namespace haniya::renderer {
 namespace detail {
+struct ShaderLibrary;
 inline const std::vector<gpu::EntryPoint> materialPoints{
     {"vertexMain", gpu::Stage::Vertex}, {"fragmentMain", gpu::Stage::Fragment}};
 // Shared by the development compiler, the baker and the runtime validator.
@@ -60,6 +61,7 @@ struct Materials::Impl {
         bool levels = false;      // materials: coarser levels of a mesh do although the shader moves its vertices
         bool anything = false;    // stands for a native pass, which takes textures of any kind
         std::string sourceCode;
+        std::string digest;       // of all it was compiled from; empty for the standard material
         std::vector<std::string> legacyParams;
     };
     gpu::ShaderCompiler* compiler{};
@@ -68,20 +70,32 @@ struct Materials::Impl {
     // A material with the scene's fog and a pass's output hook compiled in: their names, either of the latter may be empty.
     using Variant = std::array<std::string, 3>;
     std::map<Variant, std::pair<std::array<std::uint64_t, 3>, Entry>> variants;  // with the generations they came from
-    std::function<Result<const Entry*>(const Variant&)> variantCompiler;
     gpu::CompiledShader cull;
     gpu::CompiledShader clusters;
     gpu::CompiledShader ibl;
     gpu::CompiledShader atmosphere;
     gpu::CompiledShader smoothing;
     std::map<std::string, std::pair<std::uint64_t, gpu::CompiledShader>> skyCubeVariants;
-    std::function<Result<const gpu::CompiledShader*>(const std::string&)> skyCubeCompiler;
+    std::unique_ptr<const detail::ShaderLibrary> library;  // what a build compiled, asked before any compiler
+    // Empty without haniya_material_compiler.
+    struct Compile {
+        std::function<Status(const ShaderSource&)> source;
+        std::function<Result<Entry>(const Variant&)> variant;
+        std::function<Result<gpu::CompiledShader>(const std::string&)> skyCube;
+    } compile;
     std::uint64_t generation = 0;
     std::size_t compilations = 0;
+
+    Impl();
+    ~Impl();
+    Result<const Entry*> variant(const Variant& names);
+    Result<const gpu::CompiledShader*> skyCube(const std::string& sky);
+    void use(const std::string& digest);  // of a shader in the library
 
     // Only haniya_material_compiler provides these functions.
     Status build(const std::string& name, std::string_view code, const std::vector<std::string>& params, bool effect = false);
     Status buildSource(const ShaderSource& source);
+    Status compileSource(const ShaderSource& source);  // the same, checked before
     static Result<std::unique_ptr<Impl>> compileBuiltins(gpu::ShaderCompiler& compiler);
 
     static Result<std::unique_ptr<Materials>> load(std::unique_ptr<Impl> impl);

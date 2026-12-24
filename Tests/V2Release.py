@@ -175,9 +175,8 @@ def main():
                 assert not any((out/"Props").glob("*")) if (out/"Props").exists() else True
                 bay = (out/"dist/buildings.js").read_text("utf8")
                 assert "gen." not in bay and "geometry" not in bay, bay
-                refused = subprocess.run([sys.executable, str(ROOT/"Tools/PackV2.py"), str(project), "--build-dir", build_dir, "--config", config, "--cache", str(d/"cache"),
-                                          "--out", str(d/"bay-pack")], capture_output=True, text=True, encoding="utf8", timeout=600)
-                assert refused.returncode and "M3-D" in refused.stderr and "Shaders/water.slang" in refused.stderr, refused
+                assert not (out/"Shaders").exists() and b"_haniya" not in (out/"built/shaders.bin").read_bytes()
+                pack(project, build_dir, config, d, name)
     print("V2Release: all passed")
 
 

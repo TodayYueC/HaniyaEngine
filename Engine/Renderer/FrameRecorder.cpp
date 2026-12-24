@@ -92,7 +92,7 @@ void FrameRecorder::resolveShaders() {
     if (!ids && !fogShader.empty()) {
         const auto it = materials->entries.find(fogShader);
         if (it != materials->entries.end() && it->second.mode == ShaderMode::Hooks &&
-            hasHook(it->second.hooks, ShaderHook::Fog) && materials->variantCompiler)
+            hasHook(it->second.hooks, ShaderHook::Fog))
             activeFog = fogShader;
         else
             pushFallback("shader." + fogShader);

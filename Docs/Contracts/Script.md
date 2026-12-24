@@ -82,7 +82,8 @@
 ## 8. 纹理、数学与几何（`M2-D`）
 
 - `DataTexture` 按数值读写像素；`CanvasTexture` 在 CPU 上绘制矩形、圆角、路径、描边、渐变与文字，文字取字体轮廓，因此任意字号都清晰。二者交给 `createTexture`、`replaceTexture` 或 `gen.image`。
-- `ctx.renderTexture` 用 Pass 着色器画一次纹理并生成 mip。当前只在开发期可用，打包后的预编译属于 `M3-D`。
+- `ctx.renderTexture` 用 Pass 着色器画一次纹理并生成 mip，发行版中同样可用。
+- `defineShader(desc)` 在模块顶层声明着色器并返回它的名字，第一步之前编译好；字段与 `ctx.compileShader` 相同。热重载只重编改动过的。发行版收进哪些着色器见 [Cook.md](Cook.md)。
 - `Vec2/3/4`、`Quat`、`Mat4`、`Ray`、`Box3`、`SeededRng`、`Curve` 与 `Scalar` 都是普通数组上的函数，结果可以直接写进组件、uniform 与网格。
 - `geometry.*` 与 `gen.*` 使用同一批生成器和参数；另有 `merge`、`transform`、`normals`、`tangents` 与 `raycast`。轮廓校验近似线性：200,000 点 0.10 s，400,000 点 0.23 s。
 - **场景射线（`M3-H`，`Engine/Render/Rays.cpp`，测试 `Rays`、`ScriptLibrary`，样例 `Samples/Basics/WindyMeadow`）**：

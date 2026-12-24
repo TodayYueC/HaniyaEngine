@@ -187,7 +187,17 @@ inline world::Status compileProjectShader(const runtime::ProjectManifest& manife
     return placed(std::move(*error), file);
 }
 
+// A release has them compiled.
+inline world::Status loadBuiltShaders(const runtime::ProjectManifest& manifest, renderer::Materials& materials) {
+    if (!manifest.built || !manifest.built->shaders) return {};
+    const auto& [path, sha256] = *manifest.built->shaders;
+    const auto bytes = runtime::readBuiltFile([&](std::string_view p) { return runtime::readProjectFile(manifest.root, p, {}); }, path, sha256);
+    if (auto* error = std::get_if<base::Error>(&bytes)) return *error;
+    return materials.add(std::get<0>(bytes));
+}
+
 inline world::Status loadProjectShaders(const runtime::ProjectManifest& manifest, renderer::Materials& materials) {
+    if (manifest.built) return loadBuiltShaders(manifest, materials);
     for (const auto& file : projectShaders(manifest))
         if (auto err = compileProjectShader(manifest, file, materials)) return err;
     return {};

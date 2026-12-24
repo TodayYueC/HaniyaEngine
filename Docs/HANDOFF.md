@@ -50,7 +50,6 @@
   - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；复用同一图像的临时纹理也一样；`PassGraph` 与 `Graph` 的 `execute` 已加全局内存屏障规避，成因未确认。
   - 升级 QuickJS-ng 时，`cmake/QuickJs.cmake` 的补丁位置可能变化，配置阶段会报错，须逐处核对。
   - 素材在 CPU 上保留两份（内容图与资源库），登记在 `M3-E`。
-  - 打包后的 `player` 不能编译自定义着色器（`StylizedBay` 因此只能用 `haniya preview` 运行），也不能用 `renderTexture` 与扩展 GPU 算子，属于 `M3-D`。
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
 - **运行测试前先完整构建** `build-vk`，否则旧的测试程序会照样通过（`6d0a68a` 的 CI 因此失败）。
 - **CI**：`45310de` 到 `7e8923d` 的失败来自 `Net` 测试写死 IPv4 地址，以及 Linux 上 Mbed TLS 把构建路径写进玩家程序，均已修复；`7e8923d` 之后的失败也只在 `Net`：Windows 上测试服务器的连接队列太短，Linux 上测试发消息太密、互相超车，测试已改。结果以最新提交为准。

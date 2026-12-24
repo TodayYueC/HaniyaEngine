@@ -1,5 +1,7 @@
 // Validates and loads compiled shader sets, whether baked or produced by the development compiler.
 #include "Materials.hpp"
+#include "DeviceObjects.hpp"
+#include "ShaderLibrary.hpp"
 
 #include <cstring>
 
@@ -7,6 +9,8 @@ namespace haniya::renderer {
 
 Materials::Materials(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Materials::~Materials() = default;
+Materials::Impl::Impl() = default;
+Materials::Impl::~Impl() = default;
 
 namespace {
 // Check the actual OpEntryPoint as well as the label: swapped modules can have valid SPIR-V headers.
@@ -79,5 +83,77 @@ bool Materials::has(std::string_view name) const {
 
 std::size_t Materials::compilations() const {
     return impl_->compilations;
+}
+
+Status Materials::add(std::span<const std::uint8_t> library) {
+    HANIYA_TRY(read, detail::decode(library));
+    impl_->library = std::make_unique<const detail::ShaderLibrary>(std::move(read));
+    for (const auto& [digest, item] : impl_->library->shaders) {
+        if (auto error = validateModule("shader." + item.name, impl_->library->take(item).shader, item.entry.requiredPoints)) return error;
+        if (item.ready) impl_->use(digest);
+    }
+    return {};
+}
+
+void Materials::Impl::use(const std::string& digest) {
+    const auto& item = library->shaders.at(digest);
+    auto entry = library->take(item);
+    entry.digest = digest;
+    entry.generation = ++generation;
+    entries[item.name] = std::move(entry);
+}
+
+Status Materials::compile(const ShaderSource& source) {
+    if (impl_->library) {
+        const auto digest = shaderDigest(source);
+        if (impl_->library->shaders.contains(digest)) {
+            impl_->use(digest);
+            return {};
+        }
+    }
+    if (impl_->compile.source) return impl_->compile.source(source);
+    return Error{ErrorCode::Unsupported, "shader." + source.name,
+                 "the build of this game did not see this shader, and players have no compiler: declare it with defineShader at the top of a module, or set build.shaderCompiler in "
+                 "project.haniya for shaders that are written while the game runs"};
+}
+
+Result<const Materials::Impl::Entry*> Materials::Impl::variant(const Variant& names) {
+    std::array<std::uint64_t, 3> generations{};
+    detail::ShaderLibrary::Digests digests;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (names[i].empty()) continue;
+        const auto it = entries.find(names[i]);
+        if (it == entries.end()) return Error{ErrorCode::MissingInput, "shader." + names[i], "shader not found"};
+        generations[i] = it->second.generation;
+        digests[i] = it->second.digest;
+    }
+    if (const auto it = variants.find(names); it != variants.end() && it->second.first == generations) return &it->second.second;
+    auto made = [&]() -> Result<Entry> {
+        if (library)
+            if (const auto it = library->variants.find(digests); it != library->variants.end()) return library->take(it->second);
+        if (compile.variant) return compile.variant(names);
+        return Error{ErrorCode::Unsupported, "shader." + names[0], "not compiled together with " + (names[1].empty() ? names[2] : names[1]) + "; build the game again"};
+    }();
+    HANIYA_TRY(entry, std::move(made));
+    entry.generation = ++generation;
+    auto& slot = variants[names];
+    slot = {generations, std::move(entry)};
+    return &slot.second;
+}
+
+Result<const gpu::CompiledShader*> Materials::Impl::skyCube(const std::string& sky) {
+    const auto it = entries.find(sky);
+    if (it == entries.end()) return Error{ErrorCode::MissingInput, "shader." + sky, "sky shader not found"};
+    auto& slot = skyCubeVariants[sky];
+    if (slot.first == it->second.generation) return &slot.second;
+    if (library)
+        if (const auto known = library->skyCubes.find(it->second.digest); known != library->skyCubes.end()) {
+            slot = {it->second.generation, library->take(known->second).shader};
+            return &slot.second;
+        }
+    if (!compile.skyCube) return Error{ErrorCode::Unsupported, "shader." + sky, "not compiled as the light of a sky; build the game again"};
+    HANIYA_TRY(shader, compile.skyCube(sky));
+    slot = {it->second.generation, std::move(shader)};
+    return &slot.second;
 }
 }  // namespace haniya::renderer

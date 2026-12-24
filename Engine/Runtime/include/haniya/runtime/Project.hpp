@@ -39,6 +39,7 @@ struct ProjectLimits {
 // The "build" object: where `haniya build` keeps its results and how much of them.
 struct BuildSettings {
     std::string cache;  // A folder, absolute or relative to the project. Empty is the user's shared cache.
+    bool shaderCompiler = false;  // Players come with it, for shaders that are written while the game runs.
     std::optional<std::uint64_t> cacheMiB;
     std::vector<std::string> include;  // Files and folders a release needs besides those the build finds.
 };
@@ -70,6 +71,9 @@ struct BuiltContent {
     // The scripts as machine code for one platform; elsewhere, and without it, they run interpreted.
     struct Scripts { std::string file, sha256, platform; };
     std::optional<Scripts> scripts{};
+    struct File { std::string path, sha256; };
+    std::optional<File> shaders{};  // The compiled ones; whoever draws loads them.
+    bool shaderCompiler = false;    // The game may write further ones while it runs.
 };
 std::string platformName();  // "windows-x64", "linux-arm64"...
 

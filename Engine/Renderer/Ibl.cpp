@@ -58,7 +58,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     if (!isPow2InRange(atm.ibl.prefilterSize, 16, 1024))
         return Error{ErrorCode::OutOfRange, "atmosphere.ibl.prefilterSize", "prefilterSize must be a power of 2 in 16..1024"};
 
-    const bool useCustomSky = !activeSky.empty() && materials.skyCubeCompiler != nullptr;
+    const bool useCustomSky = !activeSky.empty();
     if (!useCustomSky && atm.sky.mode == SkyMode::None)
         return std::vector<GraphTexture>{};
 
@@ -100,7 +100,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
                     ++pit;
                 }
             }
-            HANIYA_TRY(compiled, materials.skyCubeCompiler(activeSky));
+            HANIYA_TRY(compiled, materials.skyCube(activeSky));
             const auto* entry = compiled->find("envCustomSkyMain");
             if (!entry) return Error{ErrorCode::MissingInput, "shader." + activeSky, "missing envCustomSkyMain"};
             HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{entry->spirv, entry->name}, sizeof(SkyCubePush), "ibl sky " + activeSky}));

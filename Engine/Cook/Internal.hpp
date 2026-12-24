@@ -48,6 +48,10 @@ Result<Evaluation> evaluateScripts(Opened&, const Hosting&, Store&, Sources&, co
 bool drawsLevels(const Opened&, const content::Node&);
 Status contentNodes(const Opened&, const script::Program&, std::vector<Node>&);
 Status soundNodes(Opened&, std::vector<Node>&);
+// Nodes "shader:<name>" for the files at the top of the shader folder.
+std::vector<Node> shaderNodes(const Opened&, const std::optional<ShaderTool>&, std::vector<std::string>& unbuilt);
+// These and the shaders that scripts asked for, compiled in every way they are drawn together; nothing when there are none.
+Result<std::optional<Bytes>> shaderLibrary(const Opened&, const Hosting&, const std::vector<script::ShaderCompileRequest>& asked, Builder&, Sources&, const KnownNodes&, std::size_t& programs);
 
 std::string writeReport(const Report&);  // As kept in the cache.
 std::optional<Report> readReport(const std::string&);

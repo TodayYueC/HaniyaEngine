@@ -96,6 +96,8 @@ private:
 
     PlayOptions options_;
     runtime::ProjectManifest manifest_;
+    std::optional<V2Data> data_;      // Of the person playing.
+    std::size_t knownPipelines_ = 0;  // Bytes of the cache the device started with.
     std::unique_ptr<platform::Window> window_;
     std::unique_ptr<gpu::Instance> instance_;
     std::unique_ptr<gpu::Device> device_;

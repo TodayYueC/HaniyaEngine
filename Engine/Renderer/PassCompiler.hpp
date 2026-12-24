@@ -24,6 +24,11 @@ ShaderSource sourceOf(const std::string& name, const Materials::Impl::Entry& ent
 
 Result<Materials::Impl::Entry> compilePassOrCompute(gpu::ShaderCompiler& compiler, std::size_t& compilations,
                                                     std::uint64_t& generation, const ShaderSource& source);
+Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, std::size_t& compilations,
+                                                std::uint64_t& generation, const ShaderSource& source,
+                                                const ShaderSource* fog = nullptr, const ShaderSource* output = nullptr);
+// A sky shader that fills the cube its light is made of.
+Result<gpu::CompiledShader> compileSkyCube(gpu::ShaderCompiler& compiler, std::size_t& compilations, const ShaderSource& source);
 Status compileAtmosphereBuiltins(Materials::Impl& impl);
 
 }  // namespace haniya::renderer::detail

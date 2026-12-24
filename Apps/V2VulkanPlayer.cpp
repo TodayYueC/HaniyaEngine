@@ -1,7 +1,9 @@
 #include "V2VulkanPlayer.hpp"
 #include "V2Play.hpp"
 #include "V2Server.hpp"
+#include "V2Shaders.hpp"
 #include <haniya/renderer/Baked.hpp>
+#include <haniya/renderer/Library.hpp>
 #include <SDL3/SDL.h>
 #include <charconv>
 #include <chrono>
@@ -94,7 +96,18 @@ int runV2VulkanPlayer(int argc, char** argv) try {
         return 0;
     }
 
-    V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, {}, 0, 0, hidden}, get(renderer::bakedMaterials()));
+    auto materials = get(renderer::bakedMaterials());
+    const auto manifest = get(runtime::loadProject(projectPath));
+#if defined(HANIYA_SHADER_COMPILER)
+    const auto compiler = get(gpu::ShaderCompiler::create());
+    compiler->setFiles(v2shaders::includes(manifest.shadersDir, v2shaders::projectFiles(manifest)));
+    renderer::attachCompiler(*materials, compiler.get());
+    if (!manifest.built) check(v2shaders::loadProjectShaders(manifest, *materials));
+#else
+    if (!manifest.built && !v2shaders::projectShaders(manifest).empty())
+        throw std::runtime_error(manifest.shadersDir + ": the player runs what haniya build --out writes, with compiled shaders; haniya preview runs the project itself");
+#endif
+    V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, {}, 0, 0, hidden}, std::move(materials));
     play.input().system.arguments = std::move(arguments);
     play.extend = [](runtime::HostCallbacks& callbacks) {
         callbacks.print = [](std::string_view level, std::string_view line) {

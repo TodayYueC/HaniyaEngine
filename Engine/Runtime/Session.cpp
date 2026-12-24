@@ -302,14 +302,19 @@ Result<std::vector<std::uint8_t>> Session::findFile(std::string_view rel) const 
     return importers::findFile(*importers_, callbacks_.readFile, rel);
 }
 
+Result<std::vector<std::uint8_t>> readBuiltFile(const content::FileReader& read, const std::string& path, const std::string& sha256) {
+    auto bytes = read(path);
+    if (auto* err = std::get_if<Error>(&bytes)) return Error{err->code, path, err->message};
+    if (base::sha256(std::span<const std::uint8_t>(std::get<std::vector<std::uint8_t>>(bytes))) != sha256)
+        return Error{ErrorCode::Corrupt, path, "differs from what the build wrote; build the project again"};
+    return bytes;
+}
+
 Status Session::loadBuilt(script::Services& services) const {
     const auto& built = *manifest_.built;
-    auto bytes = callbacks_.readFile(built.content);
-    if (auto* err = std::get_if<Error>(&bytes)) return Error{err->code, built.content, err->message};
-    const auto& data = std::get<std::vector<std::uint8_t>>(bytes);
-    if (base::sha256(std::span<const std::uint8_t>(data)) != built.sha256)
-        return Error{ErrorCode::Corrupt, built.content, "differs from what the build wrote; build the project again"};
-    auto packed = content::decodePacked(data, built.content);
+    auto bytes = readBuiltFile(callbacks_.readFile, built.content, built.sha256);
+    if (auto* err = std::get_if<Error>(&bytes)) return *err;
+    auto packed = content::decodePacked(std::get<std::vector<std::uint8_t>>(bytes), built.content);
     if (auto* err = std::get_if<Error>(&packed)) return *err;
     services.packed = std::make_shared<const std::vector<content::Packed>>(std::get<0>(std::move(packed)));
     for (const auto& m : built.modules) services.stripped.push_back({m.path, m.original, m.text});
@@ -317,10 +322,8 @@ Status Session::loadBuilt(script::Services& services) const {
         if (callbacks_.warn) callbacks_.warn("the scripts of this release are compiled for " + built.scripts->platform + "; here they run interpreted, which is slower");
     } else if (built.scripts) {
         const auto& s = *built.scripts;
-        auto code = callbacks_.readFile(s.file);
-        if (auto* err = std::get_if<Error>(&code)) return Error{err->code, s.file, err->message};
-        if (base::sha256(std::span<const std::uint8_t>(std::get<std::vector<std::uint8_t>>(code))) != s.sha256)
-            return Error{ErrorCode::Corrupt, s.file, "differs from what the build wrote; build the project again"};
+        auto code = readBuiltFile(callbacks_.readFile, s.file, s.sha256);
+        if (auto* err = std::get_if<Error>(&code)) return *err;
         auto image = extensions::exportOf(manifest_.root, s.file, "haniyaScripts");
         if (auto* err = std::get_if<Error>(&image)) return *err;
         services.compiled = std::get<std::shared_ptr<const void>>(std::move(image));

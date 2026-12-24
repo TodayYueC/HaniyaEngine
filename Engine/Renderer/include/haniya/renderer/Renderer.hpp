@@ -70,13 +70,15 @@ struct EffectSource {
 // keeps the last good version, so a typo never blanks the picture.
 class Materials {
 public:
-    // create and both compile overloads require haniya_material_compiler. The compiler must
-    // outlive the materials. Release players use bakedMaterials() from Baked.hpp instead.
+    // create and effects require haniya_material_compiler. The compiler must outlive the materials.
+    // Release players use bakedMaterials() from Baked.hpp and the library of their game instead.
     static Result<std::unique_ptr<Materials>> create(gpu::ShaderCompiler& compiler);
     ~Materials();
     Materials(const Materials&) = delete;
     Materials& operator=(const Materials&) = delete;
+    // From the library if it is there, else with the compiler, if there is one.
     Status compile(const ShaderSource& source);
+    Status add(std::span<const std::uint8_t> library);  // See Library.hpp.
     Status compile(const EffectSource& source);  // same rules; names are separate from materials
     bool has(std::string_view name) const;
     bool hasEffect(std::string_view name) const;
@@ -85,13 +87,10 @@ public:
     struct Impl;
 private:
     friend class Renderer;
+    friend void attachCompiler(Materials& materials, gpu::ShaderCompiler* compiler);
     explicit Materials(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };
-
-// A material on its own, without a device: the SPIR-V and layout that Materials::compile would keep.
-// Requires haniya_material_compiler. The same source gives the same bytes.
-[[nodiscard]] Result<std::vector<std::uint8_t>> compileToBytes(gpu::ShaderCompiler& compiler, const ShaderSource& source);
 
 // Three independent ways to smooth the edges of the 3D image; everything off costs nothing.
 struct Antialias {

@@ -2,6 +2,7 @@
 #include "Materials.hpp"
 #include "PassCompiler.hpp"
 #include "SceneLibrary.hpp"
+#include "ShaderLibrary.hpp"
 #include "ShaderBindings.hpp"
 #include <haniya/render/Names.hpp>
 #include "ShaderCommon.hpp"
@@ -271,9 +272,11 @@ Status validateSource(const ShaderSource& s, const std::string& path) {
     return {};
 }
 
-Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, std::size_t& compilations,
-                                                std::uint64_t& generation, const ShaderSource& source,
-                                                const ShaderSource* fog = nullptr, const ShaderSource* output = nullptr) {
+}  // namespace
+
+Result<Materials::Impl::Entry> detail::compileDualLayer(gpu::ShaderCompiler& compiler, std::size_t& compilations,
+                                                        std::uint64_t& generation, const ShaderSource& source,
+                                                        const ShaderSource* fog, const ShaderSource* output) {
     const std::string file = (source.name.empty() ? std::string("standard") : source.name) + ".slang";
     const LayoutPlan plan = planLayout(source);
     const bool isSky = source.mode == ShaderMode::Hooks && hasHook(source.hooks, ShaderHook::Sky);
@@ -348,7 +351,7 @@ Result<Materials::Impl::Entry> compileDualLayer(gpu::ShaderCompiler& compiler, s
     detail::describe(e, source);
     return e;
 }
-}  // namespace
+using detail::compileDualLayer;
 
 Status Materials::Impl::build(const std::string& name, std::string_view code, const std::vector<std::string>& params, bool effect) {
     if (!compiler)
@@ -438,39 +441,7 @@ Result<std::unique_ptr<Materials::Impl>> Materials::Impl::compileBuiltins(gpu::S
     if (auto error = detail::compileAtmosphereBuiltins(*impl))
         return *error;
 
-    Materials::Impl* self = impl.get();
-    impl->variantCompiler = [self](const Variant& names) -> Result<const Entry*> {
-        const auto& [material, fog, output] = names;
-        std::array<const Entry*, 3> parts{};
-        std::array<std::uint64_t, 3> generations{};
-        for (std::size_t i = 0; i < names.size(); ++i) {
-            if (i && names[i].empty()) continue;
-            const auto it = self->entries.find(names[i]);
-            if (it == self->entries.end()) return Error{ErrorCode::MissingInput, "shader." + names[i], "shader not found"};
-            parts[i] = &it->second;
-            generations[i] = it->second.generation;
-        }
-        auto& slot = self->variants[names];
-        if (slot.first == generations) return &slot.second;
-        ShaderSource source, fogSource, outputSource;
-        if (!material.empty()) source = detail::sourceOf(material, *parts[0]);
-        source.name = (material.empty() ? "standard" : material) + (fog.empty() ? "" : "+" + fog) + (output.empty() ? "" : "+" + output);
-        source.mode = ShaderMode::Hooks;
-        if (parts[1]) fogSource = detail::sourceOf(fog, *parts[1]);
-        if (parts[2]) outputSource = detail::sourceOf(output, *parts[2]);
-        HANIYA_TRY(compiled, compileDualLayer(*self->compiler, self->compilations, self->generation, source,
-                                              parts[1] ? &fogSource : nullptr, parts[2] ? &outputSource : nullptr));
-        slot = {generations, std::move(compiled)};
-        return &slot.second;
-    };
     return impl;
-}
-
-Result<std::unique_ptr<Materials>> Materials::create(gpu::ShaderCompiler& compiler) {
-    auto result = Impl::compileBuiltins(compiler);
-    if (auto* error = std::get_if<Error>(&result))
-        return *error;
-    return Impl::load(std::get<std::unique_ptr<Impl>>(std::move(result)));
 }
 
 Status Materials::compile(const EffectSource& source) {
@@ -479,59 +450,14 @@ Status Materials::compile(const EffectSource& source) {
     return impl_->build(source.name, source.code, {}, true);
 }
 
-Status Materials::compile(const ShaderSource& source) {
-    if (!printableName(source.name))
-        return Error{ErrorCode::InvalidValue, "shader", "a material needs a printable name without quotes or backslashes"};
-    const std::string path = "shader." + source.name;
-    if (auto err = validateSource(source, path))
-        return err;
-    return impl_->buildSource(source);
-}
-
-Result<std::vector<std::uint8_t>> compileToBytes(gpu::ShaderCompiler& compiler, const ShaderSource& source) {
+Status Materials::Impl::compileSource(const ShaderSource& source) {
     if (!printableName(source.name))
         return Error{ErrorCode::InvalidValue, "shader", "a material needs a printable name without quotes or backslashes"};
     if (auto err = validateSource(source, "shader." + source.name))
-        return *err;
-    Materials::Impl impl;
-    impl.compiler = &compiler;
-    compiler.setLibrary({{detail::sceneLibraryName, detail::sceneLibrary()}});
-    if (auto err = impl.buildSource(source))
-        return *err;
-    const auto& entry = impl.entries.begin()->second;
-    std::vector<std::uint8_t> out;
-    const auto number = [&](std::uint32_t v) { for (int i = 0; i < 4; ++i) out.push_back(std::uint8_t(v >> (8 * i))); };
-    const auto text = [&](std::string_view s) {
-        number(std::uint32_t(s.size()));
-        out.insert(out.end(), s.begin(), s.end());
-    };
-    const auto names = [&](const std::vector<std::string>& all) {
-        number(std::uint32_t(all.size()));
-        for (const auto& name : all) text(name);
-    };
-    text("HNYM");
-    number(4);  // Version of this layout.
-    for (const auto v : {std::uint32_t(entry.mode), std::uint32_t(entry.hooks), entry.texturesOffset, entry.buffersOffset, entry.storageOffset, entry.extraBytes,
-                         std::uint32_t(entry.readsColor), std::uint32_t(entry.readsDepth), std::uint32_t(entry.readsScene), std::uint32_t(entry.levels)})
-        number(v);
-    names(entry.legacyParams);
-    number(std::uint32_t(entry.uniforms.size()));
-    for (const auto& u : entry.uniforms) text(u.name), number(std::uint32_t(u.type)), number(u.offset);
-    const auto textures = [&](const std::vector<render::ShaderTexture>& all) {
-        number(std::uint32_t(all.size()));
-        for (const auto& t : all) text(t.name), number(std::uint32_t(t.kind));
-    };
-    textures(entry.textures), names(entry.buffers), names(entry.attributes), textures(entry.storageTextures);
-    number(std::uint32_t(entry.shader.entries.size()));
-    for (std::size_t i = 0; i < entry.shader.entries.size(); ++i) {
-        const auto& point = entry.shader.entries[i];
-        text(entry.requiredPoints[i].name);
-        text(point.name);
-        number(std::uint32_t(point.stage));
-        number(point.discards);
-        number(std::uint32_t(point.spirv.size()));
-        for (const auto word : point.spirv) number(word);
-    }
-    return out;
+        return err;
+    if (auto err = buildSource(source))
+        return err;
+    entries.at(source.name).digest = shaderDigest(source);
+    return {};
 }
 }

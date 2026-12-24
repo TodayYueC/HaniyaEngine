@@ -16,6 +16,7 @@ namespace fs = std::filesystem;
 namespace {
 using Json = nlohmann::json;
 constexpr const char* contentFile = "built/content.bin";
+constexpr const char* shadersFile = "built/shaders.bin";
 #if defined(_WIN32)
 constexpr const char* scriptsFile = "built/scripts.dll";
 #elif defined(__APPLE__)
@@ -38,8 +39,9 @@ std::string digestOf(std::string_view text) { return base::hex(base::Hasher{}.te
 
 class Release {
 public:
-    Release(Opened& project, const Hosting& hosting, const script::Program& program, const Stripped& stripped, const std::optional<NativeScripts>& scripts, Builder& builder, Sources& sources)
-        : project_(project), hosting_(hosting), program_(program), stripped_(stripped), scripts_(scripts), builder_(builder), sources_(sources) {}
+    Release(Opened& project, const Hosting& hosting, const script::Program& program, const Stripped& stripped, const std::optional<NativeScripts>& scripts, Builder& builder, Sources& sources,
+            const KnownNodes& before)
+        : project_(project), hosting_(hosting), program_(program), stripped_(stripped), scripts_(scripts), builder_(builder), sources_(sources), before_(before) {}
 
     Result<Released> run(const fs::path& folder, const fs::path& map) {
         out_.folder = folder;
@@ -59,6 +61,7 @@ public:
         work_ = place.work();
         if (auto error = make()) return *error;
         if (auto error = verify()) return *error;
+        if (auto error = shaders()) return *error;
         if (auto error = write(place.workMap(), bytesOf(mapJson().dump(1, ' ', false, Json::error_handler_t::replace)))) return *error;
         if (auto error = place.commit()) return *error;
         for (const auto& entry : fs::recursive_directory_iterator(folder, ec))
@@ -112,12 +115,37 @@ private:
             if (!fs::exists(manifest.root / fs::path(std::u8string(path.begin(), path.end())), ec)) return Error{ErrorCode::MissingInput, "build.include", path + " does not exist"};
             if (auto error = copyFolder(path)) return error;
         }
-        if (auto error = copyFolder(manifest.shadersDir)) return error;
+        if (manifest.build.shaderCompiler)  // New shaders may include them.
+            if (auto error = copyFolder(manifest.shadersDir)) return error;
         const auto start = std::find_if(manifest.scenes.begin(), manifest.scenes.end(), [&](const auto& s) { return s.id == manifest.startScene; });
         if (start != manifest.scenes.end())
             if (auto error = copy(start->path)) return error;
-        const auto text = manifestJson(base::sha256(std::span<const std::uint8_t>(content))).dump(2) + "\n";
-        return write(work_ / "project.haniya", bytesOf(text));
+        manifest_ = manifestJson(base::sha256(std::span<const std::uint8_t>(content)));
+        return writeManifest();
+    }
+    Status writeManifest() { return write(work_ / "project.haniya", bytesOf(manifest_.dump(2) + "\n")); }
+
+    // After the first second of the game has shown which ones its scripts make.
+    Status shaders() {
+        auto library = shaderLibrary(project_, hosting_, asked_, builder_, sources_, before_, out_.shaders);
+        if (auto* error = std::get_if<Error>(&library)) return *error;
+        const bool compiler = project_.manifest.build.shaderCompiler;
+        if (const auto& bytes = std::get<0>(library)) {
+            if (auto error = write(work_ / shadersFile, *bytes)) return error;
+            manifest_["built"]["shaders"] = {{"file", shadersFile}, {"sha256", base::sha256(std::span<const std::uint8_t>(*bytes))}};
+        }
+        if (compiler) manifest_["built"]["shaderCompiler"] = true;
+        std::size_t calls = 0;
+        for (const auto& [path, text] : stripped_.modules)
+            for (auto at = text.find(".compileShader("); at != text.npos; at = text.find(".compileShader(", at + 1)) ++calls;
+        if (calls && !compiler) {
+            std::string seen;
+            for (const auto& each : asked_) seen += (seen.empty() ? "" : ", ") + each.name;
+            out_.notes.push_back("scripts call ctx.compileShader in " + std::to_string(calls) + " place(s), and players have no shader compiler. " +
+                                 (seen.empty() ? "None was called" : "Compiled are those of the modules and of") + std::string(" the first second of the game") + (seen.empty() ? "" : ": " + seen) +
+                                 ". Any other fails in the release; declare it with defineShader, or set build.shaderCompiler");
+        }
+        return writeManifest();
     }
 
     Result<std::vector<content::Packed>> pack() {
@@ -194,11 +222,11 @@ private:
     // Loads the release as the game does. Files it asks for that are not there yet belong to it.
     Status verify() {
         auto callbacks = hosting_.session ? hosting_.session(project_.manifest) : runtime::HostCallbacks{};
-        const auto nothing = [](const auto&...) -> Status { return {}; };
-        if (!callbacks.compileShader) callbacks.compileShader = nothing;
-        if (!callbacks.setAtmosphere) callbacks.setAtmosphere = nothing;
-        if (!callbacks.setRenderPipeline) callbacks.setRenderPipeline = nothing;
-        if (!callbacks.setRenderSettings) callbacks.setRenderSettings = nothing;
+        callbacks.compileShader = [this](const script::ShaderCompileRequest& request) -> Status {
+            if (std::find(asked_.begin(), asked_.end(), request) == asked_.end()) asked_.push_back(request);
+            return {};
+        };
+        runtime::seeNothing(callbacks);
         Status failed;
         callbacks.readFile = [&](std::string_view path) -> Result<Bytes> {
             auto bytes = runtime::readProjectFile(work_, path, project_.limit);
@@ -306,6 +334,9 @@ private:
     const std::optional<NativeScripts>& scripts_;
     Builder& builder_;
     Sources& sources_;
+    const KnownNodes& before_;
+    std::vector<script::ShaderCompileRequest> asked_;
+    Json manifest_;
     fs::path work_;
     std::set<std::string> copied_, scene_;
     std::set<base::AssetId> shown_;
@@ -317,8 +348,8 @@ private:
 }  // namespace
 
 Result<Released> writeRelease(Opened& project, const Hosting& hosting, const script::Program& program, const Stripped& stripped, const std::optional<NativeScripts>& scripts, Builder& builder,
-                              Sources& sources, const fs::path& folder, const fs::path& map) {
-    Release release(project, hosting, program, stripped, scripts, builder, sources);
+                              Sources& sources, const KnownNodes& before, const fs::path& folder, const fs::path& map) {
+    Release release(project, hosting, program, stripped, scripts, builder, sources, before);
     if (auto error = release.prepare()) return *error;
     auto out = release.run(folder, map);
     if (auto* made = std::get_if<Released>(&out)) made->removedModules = stripped.removed, made->notes.insert(made->notes.begin(), stripped.notes.begin(), stripped.notes.end());

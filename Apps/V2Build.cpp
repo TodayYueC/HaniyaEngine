@@ -8,6 +8,7 @@
 #include "TextDigest.inc"
 #include <haniya/base/Sha256.hpp>
 #include <haniya/cook/Project.hpp>
+#include <haniya/renderer/Library.hpp>
 #include <csignal>
 
 namespace haniya {
@@ -53,24 +54,74 @@ private:
     std::vector<std::unique_ptr<gpu::ShaderCompiler>> idle_;
 };
 
+cook::Result<cook::Made> compiled(Compilers& compilers, const std::string& folder, const v2shaders::FileText& files, const renderer::ShaderUse& use, bool withSource) {
+    Compilers::Lease compiler(compilers);
+    (*compiler).setFiles(v2shaders::includes(folder, files));
+    auto bytes = renderer::compileToBytes(*compiler, use, withSource);
+    if (auto* error = std::get_if<base::Error>(&bytes)) return std::move(*error);
+    return cook::Made{std::get<cook::Bytes>(std::move(bytes))};
+}
+v2shaders::FileText textOf(cook::Context& context) {
+    return [&context](const std::string& path) -> base::Result<std::string> {
+        const auto& bytes = context.read(path);
+        if (auto* error = std::get_if<base::Error>(&bytes)) return *error;
+        const auto& data = std::get<cook::Bytes>(bytes);
+        return std::string(data.begin(), data.end());
+    };
+}
+
 cook::ShaderTool shaderTool(const runtime::ProjectManifest& manifest) {
     auto compilers = std::make_shared<Compilers>();
-    const auto version = (*Compilers::Lease(*compilers)).version();
-    return {version + ", renderer " + rendererDigest, [compilers, folder = manifest.shadersDir](cook::Context& context, const std::string& file) -> cook::Result<cook::Made> {
-        const v2shaders::FileText files = [&](const std::string& path) -> base::Result<std::string> {
-            const auto& bytes = context.read(path);
-            if (auto* error = std::get_if<base::Error>(&bytes)) return *error;
-            const auto& data = std::get<cook::Bytes>(bytes);
-            return std::string(data.begin(), data.end());
-        };
-        const auto source = v2shaders::projectShader(file, files);
+    // Games with a compiler combine their shaders with new ones, which takes the text.
+    const bool text = manifest.build.shaderCompiler;
+    cook::ShaderTool tool;
+    tool.version = (*Compilers::Lease(*compilers)).version() + ", renderer " + rendererDigest + (text ? ", with text" : "");
+    tool.compile = [=, folder = manifest.shadersDir](cook::Context& context, const std::string& file) -> cook::Result<cook::Made> {
+        const auto source = v2shaders::projectShader(file, textOf(context));
         if (auto* error = std::get_if<base::Error>(&source)) return *error;
-        Compilers::Lease compiler(*compilers);
-        (*compiler).setFiles(v2shaders::includes(folder, files));
-        auto bytes = renderer::compileToBytes(*compiler, std::get<renderer::ShaderSource>(source));
-        if (auto* error = std::get_if<base::Error>(&bytes)) return v2shaders::placed(std::move(*error), file);
-        return cook::Made{std::get<cook::Bytes>(std::move(bytes))};
-    }};
+        auto made = compiled(*compilers, folder, textOf(context), {&std::get<0>(source)}, text);
+        if (auto* error = std::get_if<base::Error>(&made)) return v2shaders::placed(std::move(*error), file);
+        return made;
+    };
+    tool.library = [=, version = tool.version, folder = manifest.shadersDir](const std::vector<std::string>& files, const std::vector<script::ShaderCompileRequest>& asked,
+                                                                          const content::FileReader& read) -> cook::Result<cook::ShaderTool::Library> {
+        const auto sources = std::make_shared<std::vector<renderer::ShaderSource>>();
+        for (const auto& file : files) {
+            auto source = v2shaders::projectShader(file, [&](const std::string& path) -> base::Result<std::string> {
+                auto bytes = read(path);
+                if (auto* error = std::get_if<base::Error>(&bytes)) return *error;
+                return std::string(std::get<0>(bytes).begin(), std::get<0>(bytes).end());
+            });
+            if (auto* error = std::get_if<base::Error>(&source)) return *error;
+            sources->push_back(std::get<0>(std::move(source)));
+        }
+        for (const auto& source : asked)
+            if (std::ranges::find(*sources, source) == sources->end()) sources->push_back(source);
+        // Scripts may give several shaders one name, one after the other.
+        const auto called = [&](const renderer::ShaderSource* s) {
+            return !s ? std::string("standard") : s->name + (std::size_t(s - sources->data()) < files.size() ? "" : "@" + renderer::shaderDigest(*s).substr(0, 8));
+        };
+        const auto digest = [](const renderer::ShaderSource* s) { return s ? renderer::shaderDigest(*s) : std::string("none"); };
+        cook::ShaderTool::Library out;
+        for (const auto& use : renderer::usesOf(*sources)) {
+            auto id = "shader:" + called(use.shader) + (use.fog ? "+" + called(use.fog) : "") + (use.output ? "+" + called(use.output) : "") + (use.skyCube ? " light" : "");
+            out.parts.push_back(id);
+            if (use.shader && !use.fog && !use.output && !use.skyCube && std::size_t(use.shader - sources->data()) < files.size()) continue;  // tool.compile did it.
+            cook::Node node{std::move(id), "shader", "slang", version};
+            node.params = {{"shader", digest(use.shader)}, {"fog", digest(use.fog)}, {"output", digest(use.output)}, {"skyCube", use.skyCube ? "true" : "false"}};
+            // `use` points into the sources.
+            node.run = [=, keep = sources](cook::Context& context) { return compiled(*compilers, folder, textOf(context), use, text && !use.fog && !use.output && !use.skyCube); };
+            node.place = use.shader ? "shader " + use.shader->name : std::string{};
+            out.nodes.push_back(std::move(node));
+        }
+        out.join = [sources, count = files.size()](const std::vector<std::shared_ptr<const cook::Bytes>>& products) {
+            std::vector<std::span<const std::uint8_t>> parts;
+            for (const auto& each : products) parts.emplace_back(*each);
+            return renderer::joinLibraries(parts, std::span(*sources).first(count));
+        };
+        return out;
+    };
+    return tool;
 }
 
 std::string digestOf(const fs::path& file) {
@@ -124,7 +175,7 @@ Json buildCommand(int argc, char** argv) {
     hosting.textOutline = callbacks.textOutline;
     hosting.fonts = textHost();
     hosting.session = [&](const runtime::ProjectManifest& m) { return text.callbacks(m); };
-    if (!v2shaders::projectShaders(manifest).empty()) hosting.shaders = shaderTool(manifest);
+    hosting.shaders = shaderTool(manifest);
 
     const auto before = std::signal(SIGINT, onInterrupt);
     auto report = cook::build(path, hosting, options);

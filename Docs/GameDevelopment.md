@@ -64,7 +64,7 @@ haniya preview MyGame
 | 从发行内容查回源码 | `haniya trace <来源表> <位置或资产>` |
 | 打包成独立游戏 | `python Tools/PackV2.py <工程> --build-dir build-vk --out <目录> --verify` |
 
-`haniya` 位于 `build-vk/Release/`。使用自定义着色器的工程暂时不能打包，由 `M3-D` 解决。
+`haniya` 位于 `build-vk/Release/`。自定义着色器在构建时全部编译好；写在脚本里的着色器用 `defineShader` 声明，规则见 [Cook.md](Contracts/Cook.md) 的“着色器预编译”。
 
 ## 5. 使用 npm 包
 

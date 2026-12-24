@@ -83,7 +83,7 @@ public:
 };
 
 struct Declared {
-    enum class Kind { Node, Component, Event, System, Test };
+    enum class Kind { Node, Component, Event, System, Test, Shader };
     Kind kind{};
     std::string name;
     std::string text;       // Everything about it that a release must have in common with its project.

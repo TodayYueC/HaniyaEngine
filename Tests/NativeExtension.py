@@ -62,7 +62,7 @@ def main():
             kinds[result["device"]] = "traced" if result["results"][-1]["metrics"]["rays"] else "without rays"
         assert kinds, "no graphics card"
 
-        # In a window, with frames in flight, and started again without closing it. (The player needs shaders compiled ahead, M3-D.)
+        # In a window, with frames in flight, and started again without closing it.
         window = subprocess.Popen([str(exe), "preview", "--hidden", "--control", "--record", str(d / "seen"), *flags, str(game)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True, encoding="utf8")
         try:

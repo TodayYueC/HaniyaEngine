@@ -155,6 +155,7 @@ JSValue jsPrint(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
 int initEngineModule(JSContext* ctx, JSModuleDef* mod) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     attachCoreModule(ctx, mod, *inst);
+    attachShaderModule(ctx, mod);
     attachEventModule(ctx, mod);
     attachInputModule(ctx, mod);
     attachContentModule(ctx, mod, *inst);
@@ -246,6 +247,7 @@ Status initRuntime(Instance& inst, const Budget& budget) {
     JSModuleDef* mod = JS_NewCModule(inst.ctx, "@haniya/engine", initEngineModule);
     if (!mod) return Error{ErrorCode::Script, "@haniya/engine", "failed to register @haniya/engine module"};
     registerCoreExports(inst.ctx, mod);
+    registerShaderExports(inst.ctx, mod);
     registerEventExports(inst.ctx, mod);
     registerInputExports(inst.ctx, mod);
     registerContentExports(inst.ctx, mod, inst);

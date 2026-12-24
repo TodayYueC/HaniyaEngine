@@ -56,7 +56,7 @@ target_link_libraries(haniya_shaders PUBLIC haniya_base PRIVATE haniya_slang)
 install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.txt COMPONENT Editor OPTIONAL)
 
 # G03: draws render frames with haniya_gpu; replaces the raylib FrameRenderer.
-add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/Materials.cpp
+add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/Materials.cpp Engine/Renderer/ShaderLibrary.cpp
   Engine/Renderer/FrameRecorder.cpp Engine/Renderer/SceneUpload.cpp Engine/Renderer/ViewPlan.cpp
   Engine/Renderer/FrameUpload.cpp Engine/Renderer/SceneDraw.cpp
   Engine/Renderer/ViewMath.cpp Engine/Renderer/DeviceUpload.cpp
@@ -160,6 +160,10 @@ if(BUILD_TESTING)
   haniya_slang_runtime(OptimizeTests)
   add_test(NAME Optimize COMMAND OptimizeTests ${validation_args})
   set_tests_properties(Optimize PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
+  add_executable(ShaderLibraryTests Tests/Contracts/ShaderLibraryTests.cpp)
+  target_link_libraries(ShaderLibraryTests PRIVATE haniya_material_compiler haniya_baked_materials)
+  haniya_slang_runtime(ShaderLibraryTests)
+  add_test(NAME ShaderLibrary COMMAND ShaderLibraryTests)
   add_executable(InFlightTests Tests/Contracts/InFlightTests.cpp)
   target_link_libraries(InFlightTests PRIVATE haniya_material_compiler)
   haniya_slang_runtime(InFlightTests)

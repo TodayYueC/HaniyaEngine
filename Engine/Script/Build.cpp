@@ -127,6 +127,8 @@ public:
                 d.text += "|";
                 for (const auto& each : *list) d.text += each + ",";
             }
+        } else if (kind == Kind::Shader) {
+            d.text = inst_.shaders.back().source.code;
         } else if (kind == Kind::Node) {
             const auto& n = inst_.contentNodes.back();
             d.text = n.op + "|" + std::string(content::lifetimeName(n.lifetime));

@@ -157,27 +157,18 @@ Status compileAtmosphereBuiltins(Materials::Impl& impl) {
         return Error{ErrorCode::Script, "shader.smoothing", "engine shader failed: " + err->path + ": " + err->message};
     impl.smoothing = std::get<gpu::CompiledShader>(std::move(smoothing));
 
-    Materials::Impl* self = &impl;
-    impl.skyCubeCompiler = [self](const std::string& skyName) -> Result<const gpu::CompiledShader*> {
-        const auto it = self->entries.find(skyName);
-        if (it == self->entries.end())
-            return Error{ErrorCode::MissingInput, "shader." + skyName, "sky shader not found"};
-        if (auto cached = self->skyCubeVariants.find(skyName);
-            cached != self->skyCubeVariants.end() && cached->second.first == it->second.generation)
-            return &cached->second.second;
-        const std::string file = skyName + ".slang";
-        const std::string text = std::string(lightTypes) + customSkyCubePrelude + envContextHelpers + iblCommon +
-                                 sceneShaderCode(sourceOf(skyName, it->second), "_haniyaSky", "buffers[pc.frame].Load(skyInputsAt)", false) + customSkyCubeEntry;
-        ++self->compilations;
-        const std::vector<gpu::EntryPoint> pts{{"envCustomSkyMain", gpu::Stage::Compute}};
-        auto res = self->compiler->compile(text, file, pts);
-        if (auto* err = std::get_if<Error>(&res))
-            return formatCompileError(*err, file, skyName);
-        auto& slot = self->skyCubeVariants[skyName];
-        slot = {it->second.generation, std::get<gpu::CompiledShader>(std::move(res))};
-        return &slot.second;
-    };
     return {};
+}
+
+Result<gpu::CompiledShader> compileSkyCube(gpu::ShaderCompiler& compiler, std::size_t& compilations, const ShaderSource& source) {
+    const std::string file = source.name + ".slang";
+    const std::string text = std::string(lightTypes) + customSkyCubePrelude + envContextHelpers + iblCommon +
+                             sceneShaderCode(source, "_haniyaSky", "buffers[pc.frame].Load(skyInputsAt)", false) + customSkyCubeEntry;
+    ++compilations;
+    auto result = compiler.compile(text, file, {{"envCustomSkyMain", gpu::Stage::Compute}});
+    if (auto* err = std::get_if<Error>(&result))
+        return formatCompileError(*err, file, source.name);
+    return result;
 }
 
 }  // namespace haniya::renderer::detail

@@ -1,5 +1,6 @@
 """Check configured inputs, static link maps and runtime imports, including staged files."""
 from pathlib import Path
+import json
 import re
 import struct
 import subprocess
@@ -114,7 +115,10 @@ def main(build, stage=None):
             continue
         checked += 1
         if stage and path.name in ("player", "player.exe"):
-            if any(re.search(r"slang|imgui|glfw|raylib", name, re.I) for name in imports):
+            # Games that write shaders while they run say so, and come with the compiler; see Cook.md.
+            own = json.loads((path.parent / "project.haniya").read_text(encoding="utf8")) if (path.parent / "project.haniya").is_file() else {}
+            compiler = own.get("built", {}).get("shaderCompiler", False)
+            if any(re.search(r"imgui|glfw|raylib" if compiler else r"slang|imgui|glfw|raylib", name, re.I) for name in imports):
                 raise SystemExit(f"FAIL: player has development/legacy imports: {imports}")
             binary = path.read_bytes().lower()
             for folder in (build, Path(__file__).resolve().parents[1], Path.home()):

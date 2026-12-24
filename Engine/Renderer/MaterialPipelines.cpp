@@ -151,12 +151,11 @@ Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, de
     const bool motion = kind == detail::Kind::Motion;
     const bool useFog = !ids && !shadow && !motion && !canvas && !activeFog.empty() &&
                         (name.empty() || baseEntry.mode == ShaderMode::Hooks) &&
-                        !(baseEntry.mode == ShaderMode::Hooks && hasHook(baseEntry.hooks, ShaderHook::Fog)) &&
-                        materials->variantCompiler != nullptr;
+                        !(baseEntry.mode == ShaderMode::Hooks && hasHook(baseEntry.hooks, ShaderHook::Fog));
     const Materials::Impl::Entry* entry = &baseEntry;
     const std::string fogKeyName = useFog ? activeFog : std::string();
     if (useFog || output) {
-        HANIYA_TRY(variant, materials->variantCompiler({name, fogKeyName, output ? output->shader : std::string()}));
+        HANIYA_TRY(variant, materials->variant({name, fogKeyName, output ? output->shader : std::string()}));
         entry = variant;
     }
 

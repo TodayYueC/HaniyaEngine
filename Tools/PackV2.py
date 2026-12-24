@@ -30,17 +30,6 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def needs_shader_compiler(project_root: Path, manifest: dict, release: Path) -> str | None:
-    """Players have no shader compiler, and builds do not bake shaders of projects yet."""
-    folder = manifest.get("shadersDir", "Shaders")
-    if own := sorted((project_root / folder).glob("*.slang")) if is_safe_rel(folder) else []:
-        return ", ".join(f"{folder}/{p.name}" for p in own)
-    for js in sorted(release.rglob("*.js")):
-        if ".compileShader(" in js.read_text(encoding="utf8"):
-            return f"ctx.compileShader in {js.relative_to(release).as_posix()}"
-    return None
-
-
 @contextlib.contextmanager
 def with_extensions(project_root: Path, manifest: dict, ext_dirs: list[Path]):
     """The project with its native extensions in place: itself, or a copy when they were built elsewhere."""
@@ -100,7 +89,8 @@ def copy_cjk_font(stage: Path, build_dir: Path, config: str, wanted: str) -> Non
 
 def validate_stage(stage: Path, manifest: dict, repo: Path, build_dir: Path) -> None:
     player_name = "player.exe" if sys.platform == "win32" else "player"
-    for req in (player_name, "project.haniya", *([manifest["entry"]] if manifest.get("entry") else []),
+    compiler = manifest["built"].get("shaderCompiler", False)
+    for req in (player_name, "project.haniya", *(["licenses/slang.txt"] if compiler else []), *([manifest["built"]["shaders"]["file"]] if "shaders" in manifest["built"] else []), *([manifest["entry"]] if manifest.get("entry") else []),
                 "licenses/quickjs-ng.txt", "licenses/earcut.txt", "licenses/meshoptimizer.txt", "licenses/curl.txt", "licenses/enet.txt", "licenses/LICENSE"):
         if not (stage / req).is_file():
             raise SystemExit(f"FAIL: packed stage missing required file: {req}")
@@ -122,7 +112,7 @@ def validate_stage(stage: Path, manifest: dict, repo: Path, build_dir: Path) -> 
             raise SystemExit(f"FAIL: forbidden directory in package: {rel.as_posix()}")
         if p.suffix.lower() in FORBIDDEN_EXTS or name_lower in FORBIDDEN_NAMES:
             raise SystemExit(f"FAIL: forbidden file in package: {rel.as_posix()}")
-        if any(name_lower.startswith(pref) for pref in FORBIDDEN_PREFIXES):
+        if not (compiler and "slang" in name_lower) and any(name_lower.startswith(pref) for pref in FORBIDDEN_PREFIXES):
             raise SystemExit(f"FAIL: forbidden tool/compiler binary in package: {rel.as_posix()}")
         if p.suffix.lower() in (".js", ".haniya", ".json"):
             text = p.read_text(encoding="utf8", errors="replace").lower()
@@ -220,11 +210,17 @@ def main() -> int:
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    inst = subprocess.run(
-        ["cmake", "--install", str(build_dir), "--config", args.config, "--component", "Player", "--prefix", str(out_dir)],
-        capture_output=True, text=True, timeout=120)
-    if inst.returncode != 0:
-        raise SystemExit(f"FAIL: cmake --install Player failed:\n{inst.stdout}{inst.stderr}")
+    # Games that write shaders while they run come with the compiler, others without.
+    compiler = manifest.get("build", {}).get("shaderCompiler", False)
+    for component in ("Player", *(("PlayerShaders",) if compiler else ())):
+        inst = subprocess.run(
+            ["cmake", "--install", str(build_dir), "--config", args.config, "--component", component, "--prefix", str(out_dir)],
+            capture_output=True, text=True, timeout=120)
+        if inst.returncode != 0:
+            raise SystemExit(f"FAIL: cmake --install {component} failed:\n{inst.stdout}{inst.stderr}")
+    if compiler:
+        suffix = ".exe" if sys.platform == "win32" else ""
+        (out_dir / f"player-shaders{suffix}").replace(out_dir / f"player{suffix}")
 
     ext_dirs = [Path(d).resolve() for d in args.ext_dir] + [
         build_dir / "extensions" / args.config,
@@ -235,9 +231,6 @@ def main() -> int:
     with with_extensions(project_root, manifest, ext_dirs) as source, tempfile.TemporaryDirectory(prefix="haniya-pack-release-") as td:
         release = Path(td) / "release"
         released = build_release(haniya, source, release, map_path, args.cache)
-        if shaders := needs_shader_compiler(source, manifest, release):
-            raise SystemExit(f"FAIL: {manifest['name']} has shaders of its own ({shaders}), which packed games can't use yet: "
-                             "building them into the package is task M3-D. The game runs with `haniya preview` and `haniya v2` meanwhile")
         shutil.copytree(release, out_dir, dirs_exist_ok=True)
     manifest = json.loads((out_dir / "project.haniya").read_text(encoding="utf8"))
     ext_bytes = sum(p.stat().st_size for p in out_dir.rglob("*") if p.suffix in (".dll", ".so", ".dylib"))

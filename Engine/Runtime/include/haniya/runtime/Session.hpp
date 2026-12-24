@@ -89,6 +89,8 @@ void seeNothing(HostCallbacks& callbacks);
 // Project limits with the engine's choice filled in for everything left open.
 script::Budget scriptBudget(const ProjectLimits& limits);
 // A file below a project root, no larger than the limit.
+// A file that BuiltContent names, checked against its digest.
+Result<std::vector<std::uint8_t>> readBuiltFile(const content::FileReader& read, const std::string& path, const std::string& sha256);
 Result<std::vector<std::uint8_t>> readProjectFile(const std::filesystem::path& root, std::string_view path, content::ByteLimit limit);
 render::Limits resourceLimits(const ProjectLimits& limits, const DeviceLimits& device);
 

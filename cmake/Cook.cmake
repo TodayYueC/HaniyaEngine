@@ -35,6 +35,7 @@ add_library(haniya_cook STATIC
   Engine/Cook/Release.cpp
   Engine/Cook/Standing.cpp
   Engine/Cook/Project.cpp
+  Engine/Cook/Shaders.cpp
   Engine/Cook/Report.cpp
   Engine/Cook/Reuse.cpp)
 target_sources(haniya_cook PRIVATE "${PROJECT_BINARY_DIR}/generated/EngineDigest.inc")

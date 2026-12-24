@@ -17,27 +17,6 @@ std::string reportName(const runtime::ProjectManifest& manifest) {
     return base::Sha256{}.text(manifest.id.text()).text(std::string_view(reinterpret_cast<const char*>(root.data()), root.size())).hex();
 }
 
-// Files below the shader folder are found as Slang includes; only those at its top are materials.
-std::vector<Node> shaderNodes(const Opened& project, const std::optional<ShaderTool>& tool, std::vector<std::string>& unbuilt) {
-    std::error_code ec;
-    std::set<std::string> names;
-    for (const auto& entry : fs::directory_iterator(project.manifest.root / base::pathOf(project.manifest.shadersDir), ec))
-        if (entry.is_regular_file(ec) && entry.path().extension() == ".slang") names.insert(base::pathText(entry.path().filename()));
-    std::vector<Node> out;
-    for (const auto& name : names) {
-        const auto file = project.manifest.shadersDir + "/" + name;
-        if (!tool) {
-            unbuilt.push_back(file + ": this program has no shader compiler; the haniya command of the Vulkan tools has one");
-            continue;
-        }
-        auto& node = out.emplace_back(Node{"shader:" + name.substr(0, name.size() - 6), "shader", "slang", tool->version});
-        node.place = file;
-        node.params = {{"file", file}};
-        node.run = [&tool, file](Context& context) { return tool->compile(context, file); };
-    }
-    return out;
-}
-
 // Content of the start scene joins that of the modules.
 Status addScene(const Opened& project, script::Program& program) {
     auto scene = runtime::startScene(project.manifest);
@@ -78,7 +57,7 @@ Result<Released> release(Opened& project, const Hosting& hosting, Store& store, 
             note = missing + ": the scripts of this release run interpreted, several times slower than compiled";
         }
     }
-    auto out = writeRelease(project, hosting, program, scripted, native, builder, sources, folder, map);
+    auto out = writeRelease(project, hosting, program, scripted, native, builder, sources, before, folder, map);
     if (auto* made = std::get_if<Released>(&out); made && !note.empty()) made->notes.push_back(note);
     return out;
 }

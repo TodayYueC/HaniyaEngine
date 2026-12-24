@@ -4,6 +4,8 @@
 #include "ProcessMemory.hpp"
 #include "V2PipelineJson.hpp"
 #include "TextureBaker.hpp"
+#include <haniya/renderer/Baked.hpp>
+#include <haniya/renderer/Library.hpp>
 #include "V2Shaders.hpp"
 #include "V2Sound.hpp"
 #include <haniya/base/Digest.hpp>
@@ -66,7 +68,7 @@ V2Host::V2Host(const gpu::InstanceOptions& options, const std::string& gpu, bool
     wanted_.timing = wanted_.stageTiming = measure;
     wanted_.adapter = v2pipeline::adapterNamed(*instance, gpu);
     compiler = require(gpu::ShaderCompiler::create());
-    materials = require(renderer::Materials::create(*compiler));
+    materials = require(renderer::bakedMaterials());
     makeDevice({});
 }
 
@@ -88,6 +90,8 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
     const auto manifest = require(runtime::loadProject(projectPath));
     const auto plan = require(native::plan(manifest.root, manifest.extensions, *instance, wanted_.adapter));
     makeDevice(plan.needs);
+    // A release is to run here as it does for players, who get what is compiled and nothing else.
+    renderer::attachCompiler(*materials, manifest.built && !manifest.built->shaderCompiler ? nullptr : compiler.get());
     compiler->setFiles(v2shaders::includes(manifest.shadersDir, v2shaders::projectFiles(manifest)));
     check(v2shaders::loadProjectShaders(manifest, *materials));
     const fs::path exeDir = executableDirectory();

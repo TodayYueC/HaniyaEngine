@@ -1,6 +1,8 @@
 #include "V2Play.hpp"
+#include "TextureBaker.hpp"
 #include "V2Input.hpp"
 #include "V2Pipeline.hpp"
+#include "V2Shaders.hpp"
 #include "V2Sound.hpp"
 #include <algorithm>
 #include <cstring>
@@ -40,6 +42,10 @@ V2Play::V2Play(const PlayOptions& options, std::unique_ptr<renderer::Materials> 
     device.timing = options.timing;
     plan_ = get(native::plan(manifest_.root, manifest_.extensions, *instance_, device.adapter));
     device.needs = plan_.needs;
+    if (!options.data.empty()) data_.emplace(options.data);
+    else data_ = get(V2Data::forProject(manifest_.id.text()));
+    device.pipelineCache = data_->pipelines();
+    knownPipelines_ = device.pipelineCache.size();
     device_ = get(instance_->createDevice(device));
     // Blending and dark tones then match `haniya` screenshots to the last bit.
     swapchain_ = get(device_->createSwapchain(*window_, w.vsync, gpu::SwapchainColour::Shown));
@@ -49,7 +55,11 @@ V2Play::V2Play(const PlayOptions& options, std::unique_ptr<renderer::Materials> 
     syncWindowMetrics(input_, *window_);
 }
 
-V2Play::~V2Play() { stop(); }
+V2Play::~V2Play() {
+    stop();
+    const auto cache = device_->pipelineCache();
+    if (const auto* bytes = std::get_if<std::vector<std::byte>>(&cache); bytes && bytes->size() != knownPipelines_) data_->savePipelines(*bytes);
+}
 
 void V2Play::stop() {
     (void)device_->waitIdle();
@@ -74,6 +84,7 @@ world::Status V2Play::start() {
         if (plan_.needs != device_->needs())
             return base::Error{base::ErrorCode::Unsupported, "project.extensions", "these extensions need another graphics device; close the window and open the game again"};
     }
+    if (auto error = v2shaders::loadBuiltShaders(manifest_, *materials_)) return error;
     atmosphere_.reset();
     pipeline_ = {};
     settings_ = {};
@@ -99,9 +110,7 @@ world::Status V2Play::start() {
         (void)platform::rumble(r.gamepad, {r.low, r.high, r.leftTrigger, r.rightTrigger, r.seconds});
         return {};
     };
-    auto folder = options_.data.empty() ? V2Data::forProject(manifest_.id.text()) : base::Result<V2Data>(V2Data(options_.data));
-    if (auto* error = std::get_if<base::Error>(&folder)) return *error;
-    const auto data = std::get<V2Data>(std::move(folder));
+    const auto& data = *data_;
     callbacks.savedBindings = data.controls();
     callbacks.userFolder = data.files();
     callbacks.saveBindings = [data](const std::string& json) { return data.saveControls(json); };
@@ -122,6 +131,8 @@ world::Status V2Play::start() {
         pipeline_ = desc;
         return {};
     };
+    callbacks.compileShader = [this](const script::ShaderCompileRequest& request) { return materials_->compile(request); };
+    callbacks.renderTexture = [this](const script::TextureJob& job, render::Resources& resources) { return bakeTexture(*device_, *materials_, resources, job.data, job.pass); };
     if (extend) extend(callbacks);
 
     auto opened = runtime::Session::open(manifest_.manifestPath, 1, std::move(callbacks));
