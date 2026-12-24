@@ -3,6 +3,7 @@
 #include "Internal.hpp"
 #include "Native/Describe.h"
 #include <cstring>
+#include <utility>
 
 namespace haniya::script {
 namespace {

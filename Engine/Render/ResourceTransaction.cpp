@@ -1,4 +1,5 @@
 #include "ResourceStore.hpp"
+#include <utility>
 
 namespace haniya::render {
 Resources::Transaction::Transaction(Resources& owner) : owner_(&owner), id_(++owner.impl_->transactions) {}

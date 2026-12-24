@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace haniya {
 using base::Error;

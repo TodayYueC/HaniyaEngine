@@ -18,6 +18,7 @@
 #include <haniya/cook/Reuse.hpp>
 #include <SDL3/SDL.h>
 #include <iostream>
+#include <utility>
 
 namespace haniya {
 namespace {

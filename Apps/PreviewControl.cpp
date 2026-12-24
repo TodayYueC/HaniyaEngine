@@ -6,6 +6,7 @@
 #include <thread>
 #ifndef _WIN32
 #include <cerrno>
+#include <utility>
 #include <unistd.h>
 #endif
 

@@ -4,6 +4,7 @@
 #include "TextureFormats.hpp"
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace haniya::renderer {
 using namespace detail;

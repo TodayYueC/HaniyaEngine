@@ -5,6 +5,7 @@
 #include <haniya/world/Replay.hpp>
 #include <charconv>
 #include <sstream>
+#include <utility>
 
 namespace haniya::script {
 namespace {

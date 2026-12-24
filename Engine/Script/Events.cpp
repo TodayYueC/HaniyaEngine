@@ -2,6 +2,7 @@
 #include "Events.hpp"
 #include <algorithm>
 #include <ostream>
+#include <utility>
 
 namespace haniya::script {
 namespace {

@@ -1,6 +1,7 @@
 // Functions given to defineAsset: what they may read, and finding out when a static one reads what
 // changes from run to run.
 #include "Internal.hpp"
+#include <utility>
 
 namespace haniya::script {
 namespace {

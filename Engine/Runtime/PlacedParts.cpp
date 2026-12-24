@@ -3,6 +3,7 @@
 #include <haniya/script/ModelParts.hpp>
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace haniya::runtime {
 Status Placement::wear(render::MeshInstance& mesh, const std::vector<std::string>& materials) const {

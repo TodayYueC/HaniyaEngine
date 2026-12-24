@@ -3,6 +3,7 @@
 #include "Profile.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace haniya::gpu {
 using namespace detail;
