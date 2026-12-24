@@ -86,7 +86,7 @@ external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Operations": {"nlohmann/json.hpp"},
             "Cook": {"nlohmann/json.hpp", "windows.h", "fcntl.h", "sys/file.h", "unistd.h"},  # file locks between processes
             "Content": {"mapbox/earcut.hpp", "meshoptimizer.h"},
-            "Formats": {"webp/decode.h", "webp/demux.h", "lunasvg.h", "plutovg.h", "openexr.h", "basisu_transcoder.h", "basisu_astc_helpers.h", "basisu_astc_hdr_core.h", "zstd.h", "bcdec.h", "etcdec.h", "bc7enc.h", "rgbcx.h", "woff2/decode.h", "libdeflate.h"},
+            "Formats": {"webp/decode.h", "webp/demux.h", "lunasvg.h", "plutovg.h", "openexr.h", "basisu_transcoder.h", "basisu_astc_helpers.h", "basisu_astc_hdr_core.h", "zstd.h", "bcdec.h", "etcdec.h", "bc7enc.h", "rgbcx.h", "woff2/decode.h", "libdeflate.h", "ufbx.h", "pugixml.hpp"},
             "Import": {"windows.h", "dlfcn.h", "unistd.h", "nlohmann/json.hpp", "stb_image_write.h", "stb_image.h", "stb_vorbis.c", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
             "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftoutln.h", "freetype/ftmodapi.h", "hb.h"},

@@ -5,7 +5,7 @@
 
 ## 当前状态：`M3-A`–`M3-D`、`M3-H`、`M3-K`–`M3-O` 完成，`M3-G` 进行中
 
-- **`M3-G`**：图片、字体与块压缩已完成，契约见 [Import.md](Contracts/Import.md)；格式库在 `Engine/Formats`，与主程序的接口是 `Engine/Import/FormatModule.hpp`。剩余见文末。
+- **`M3-G`**：图片、字体、块压缩、FBX 与 DAE 已完成，契约见 [Import.md](Contracts/Import.md)；格式库在 `Engine/Formats`，与主程序的接口是 `Engine/Import/FormatModule.hpp`。剩余见文末。
 - **`M3-D`**：发行版不编译着色器；贴图、材质、天空与调色可以烘焙，契约见 [Cook.md](Contracts/Cook.md)，样例 `Samples/Basics/BakedLook`。
 - **`M3-C`**：几何与批次优化，契约见 [Renderer.md](Contracts/Renderer.md) 的“几何优化”。
 - **`M3-H`**：开放渲染能力，契约见 [Renderer.md](Contracts/Renderer.md)、[Extensions.md](Contracts/Extensions.md) 第 3a 节；`haniya describe shaders` 列出全部着色器接口。
@@ -77,4 +77,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-G`（[ImplementationPlan.md](ImplementationPlan.md) 该行）：① FBX（`ufbx` 0.25.0）与 DAE（自写，`pugixml` 1.16），各做成 `Engine/Formats` 中的一个库；② glTF 的 Draco、Meshopt、`KHR_texture_basisu`、sheen、anisotropy、iridescence、灯光与相机、第三套以上 UV、不同的放大与缩小过滤；③ Ogg 的缺口、OBJ 高度贴图转法线、超过 2 GiB 的图片；④ C++ 内容算子的输入与扩展字体导入器。缺口清单见 [D-009](Decisions/D-009-CapabilityFirst.md) 第 3 节。
+继续 `M3-G`（[ImplementationPlan.md](ImplementationPlan.md) 该行）：① glTF 的 Draco、Meshopt、`KHR_texture_basisu`、sheen、anisotropy、iridescence（FBX 一并接上）、灯光与相机、第三套以上 UV、不同的放大与缩小过滤；② Ogg 的缺口、超过 2 GiB 的图片；③ C++ 内容算子的输入与扩展字体导入器。缺口清单见 [D-009](Decisions/D-009-CapabilityFirst.md) 第 3 节。

@@ -11,6 +11,7 @@
 | 图片 | PNG、JPEG、BMP、TGA、GIF、HDR | `ImageAsset`。8 位为 `RGBA8`；16 位颜色与 HDR 为 `RGBA16F`；16 位数据为 `RGBA32F`，每个值都精确 |
 | 图片（格式库） | WebP、OpenEXR、SVG、PSD 与 PSB、DDS、KTX、KTX2 | 同上；EXR 按文件的 16 或 32 位浮点保留。DDS、KTX 与 KTX2 中的 BC 块原样使用，其他压缩格式转换成显卡支持的格式 |
 | 模型 | glTF、GLB、OBJ + MTL | `ModelAsset`：层级、按材质拆分的网格、材质、图片与包围盒 |
+| 模型（格式库） | FBX（二进制与文本，6100 到 7700）、COLLADA（`.dae`） | 同上，见第 3a、3b 节 |
 | 声音 | WAV、Ogg Vorbis、MP3、FLAC | `SoundAsset`：浮点样本，保留采样率与声道数 |
 | 字体 | TTF、OTF、TTC、OTC | `FontAsset`，`face` 选择集合中的字体 |
 | 字体（格式库） | WOFF、WOFF2、BMFont（`.fnt` 文本、XML 与二进制） | 同上，见第 1d 节 |
@@ -39,6 +40,8 @@
 | `exr` | OpenEXR | 1.1 MB |
 | `psd` | PSD、PSB 的合成图像 | 0.3 MB |
 | `fonts` | WOFF、WOFF2、BMFont | 0.7 MB |
+| `fbx` | FBX | 0.9 MB |
+| `dae` | COLLADA | 0.7 MB |
 | `textures` | DDS、KTX、KTX2，以及块压缩与解压 | 1.9 MB |
 
 ### 1b. 图片细节
@@ -83,8 +86,29 @@
 - 多边形经 `earcut` 三角化，凹多边形正确；支持负索引、续行、平滑组、顶点色、`l` 与 `p` 图元。每个对象或组按材质与图元类型拆成网格。
 - 错误精确到行，例如 `Models/a.obj#line 4`。
 - 顶点、UV、法线、顶点色、面与平滑法线都计入导入预算，读到超出的那一行就停止。索引为 32 位无符号，单个文件最多 4,294,967,294 个顶点、UV、法线或三角形角。
-- MTL 支持 `Kd`、`Ks`、`Ke`、`Ns`、`Ni`、`d`/`Tr`、`illum` 与 PBR 扩展 `Pr`、`Pm`、`Pc`、`Pcr`、`norm` 及对应贴图；颜色按 sRGB 解释。灰度高度贴图不转换为法线，记为损失。
+- MTL 支持 `Kd`、`Ks`、`Ke`、`Ns`、`Ni`、`d`/`Tr`、`illum` 与 PBR 扩展 `Pr`、`Pm`、`Pc`、`Pcr`、`norm` 及对应贴图；颜色按 sRGB 解释。多张贴图合成一张时大小与位数可以不同。
+- `bump` 与 `map_bump` 为灰度时按高度转成法线贴图（`-bm` 是强度，白色比黑色高出图片宽度的 `强度 / 200`）；彩色的按法线贴图使用。
 - 解析器自写。曾评估 `tinyobjloader`：它会丢掉线与点的材质，对错误索引只给文字警告，无法满足逐行报错。
+
+## 3a. FBX
+
+- 由 `ufbx` 读取。网格、层级、实例、NURBS（按文件要求的细分转成网格）、线、顶点色、两套 UV、分材质的面；几何体与轴心的偏移保留在正确位置。
+- **单位与方向**：一律换算成米、+Y 朝上，根节点不带 0.01 或 100 之类的缩放，也不带 90 度的旋转。
+- **材质**：3ds Max（标准、物理、Arnold）、Maya（Lambert、Phong、Stingray、Arnold）、Blender 与其他常见材质换算到引擎的 PBR 参数。金属度、粗糙度、光泽度与透明度各自的贴图合成引擎需要的一张；文件内嵌的贴图直接使用。
+- **LOD 组**只取最精细的一级；引擎自己生成 LOD。
+- 隐藏的物体、骨骼蒙皮、形变与动画略过并报告（后三者 `M4-C`）。
+
+## 3b. COLLADA
+
+- 自写读取器，XML 用 `pugixml`。1.4 与 1.5；三角形、凹多边形、条带、扇形与线；矩阵、平移、旋转、缩放、`lookat`、`skew`；共享节点；UTF-8 与 UTF-16；一些旧导出器写成 `0,01` 的小数。
+- 材质：四种经典着色、透明度的全部写法、采样方式，以及 3ds Max、Maya、FCollada 扩展中的双面与凹凸贴图。
+- 蒙皮保持静止姿势。多边形的洞会被填上并报告。引用其他 `.dae` 文件时报错。
+- 错误精确到行，例如 `Art/a.dae#line 10`。
+
+## 3c. 贴图、灯光与相机（FBX、COLLADA）
+
+- **贴图的位置**：文件里常写着另一台电脑的路径，因此依次查找原路径、模型旁边的同名文件、`textures/`、`Textures/` 与上一级的 `textures/`。都没有时报错并列出找过的位置；`missing: "skip"` 改为略过并报告，此时用材质自己的数值。MTL 也支持 `missing`。
+- **灯光与相机**默认略过并报告；`lights: true`、`cameras: true` 把它们变成 `spawnModel` 实体上的 `Light` 与 `Lens`。真实光源按距离平方衰减，引擎的公式不同，因此换算成最接近的强度与范围，过近与过远处仍有差别（[D-009](../Decisions/D-009-CapabilityFirst.md)，`M4-H`）。
 
 ## 4. 从 TypeScript 使用
 
@@ -115,6 +139,8 @@ ctx.playSound(song, { loop: true, bus: "music" });
   - 第三个参数指定随机损坏的数量，用于 AddressSanitizer：`FormatTests Tests/Fixtures Samples 6000`。
 - `ModuleFormats`：格式库读取的每种图片，用 Blender、Photoshop、GIMP、Pillow、KTX-Software 等工具导出的真实文件核对像素值；各种截断、损坏、扩展名不符；各压缩格式的误差。来源与许可见 `Tests/Fixtures/Formats/README.md`。
 - `FontFormats`：WOFF、WOFF2 与原字体逐表相同；BMFont 三种写法得到同一个字体，轮廓面积与像素数一致。
+- `ModelFiles`：3ds Max、Blender 与 Lightwave 导出的真实 FBX 与 COLLADA 核对位置、朝向、层级、材质、贴图像素、灯光与相机；与同一场景的 OBJ 比较；各种几何写法、截断、随机损坏与错误的行号。
+- `V2Models`：同一场景分别存成 FBX 与 GLB，画面一致；改一张贴图只重新导入用到它的模型；发行版逐字节相同，不带原文件与格式库。
 - `V2Formats`：同一工程在真实渲染器中显示、改一张图只重新导入它、构建后画面逐字节相同、打包后在干净目录运行，缺少格式库时报错写明办法。
 - `ShaderTexture`：每种块压缩格式在显卡上取到手写数据块中的值。
 - `ModelFormats`：完整材质、稀疏访问器、七种图元、镜像实例、损失与 `strict`、OBJ/MTL、逐行错误与预算；257 MiB、2,250 万顶点、70,000 节点的 GLB。

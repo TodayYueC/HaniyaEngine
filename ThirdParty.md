@@ -48,6 +48,8 @@ archives are pinned by SHA-256 in `cmake/Formats.cmake`.
   Contributors to the OpenEXR Project, and one header of [Imath 3.2.3](https://github.com/AcademySoftwareFoundation/Imath),
   BSD-3-Clause. The archive brings libdeflate (MIT, Eric Biggers and others), OpenJPH (BSD-2-Clause, Aous Naman and
   others) and zstd (BSD-3-Clause, chosen from BSD OR GPL-2.0, Meta Platforms).
+* `fbx`: [ufbx 0.25.0](https://github.com/ufbx/ufbx/tree/v0.25.0), MIT (chosen from MIT OR Unlicense), Samuli Raivio.
+* `dae` (COLLADA): [pugixml 1.16](https://github.com/zeux/pugixml/tree/v1.16), MIT, Arseny Kapoulkine.
 * `fonts` (WOFF, WOFF2, BMFont): [woff2 1.0.3](https://github.com/google/woff2/tree/v1.0.3) and
   [Brotli 1.2.1](https://github.com/google/brotli/tree/v1.2.1), MIT, Google Inc. and the Brotli Authors, for reading only;
   and libdeflate as above.

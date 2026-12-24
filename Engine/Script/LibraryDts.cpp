@@ -47,7 +47,9 @@ void emitAssetDts(std::ostream& out) {
     frames?: "first" | "sheet" | "array";
     /** Pixels along the longer side of an SVG drawing; the size it asks for by default. */ size?: number;
     /** Which picture of an OpenEXR file with several layers or parts; the first by default. */ layer?: string; }
-  export interface ModelFileOptions extends AssetFileOptions { /** For all its images. */ compress?: TextureCompression; scale?: number; /** Puts the middle, or the middle of the underside, at 0, 0, 0. */ origin?: "source" | "center" | "bottom"; }
+  export interface ModelFileOptions extends AssetFileOptions { /** For all its images. */ compress?: TextureCompression; scale?: number; /** Puts the middle, or the middle of the underside, at 0, 0, 0. */ origin?: "source" | "center" | "bottom";
+    /** Brings the lights and cameras of an FBX or COLLADA file along as Light and Lens of the spawned entities; left out by default. */ lights?: boolean; cameras?: boolean;
+    /** "skip" leaves out pictures that an FBX, COLLADA or MTL file names but that are not in the project, and lists them in the losses; by default they are an error. */ missing?: "error" | "skip"; }
   export interface FontFileOptions extends AssetFileOptions { /** Which font of a .ttc or .otc collection. */ face?: number; }
   export type TextureAsset = ContentNode & { readonly op: "asset.texture" };
   export type ModelAsset = ContentNode & { readonly op: "asset.model" };
@@ -61,7 +63,7 @@ void emitAssetDts(std::ostream& out) {
   export const asset: {
     /** PNG, JPEG, WebP, BMP, TGA, GIF, SVG, PSD, Radiance HDR, OpenEXR, DDS, KTX or KTX2. Use it with ctx.texture. 16-bit and HDR files keep their precision. */
     texture(path: string, opts?: TextureFileOptions): TextureAsset;
-    /** glTF, GLB or OBJ. Use it with ctx.spawnModel or ctx.model. */
+    /** glTF, GLB, FBX, COLLADA (.dae) or OBJ. Everything arrives in meters with +Y up, whatever the file says. Use it with ctx.spawnModel or ctx.model. */
     model(path: string, opts?: ModelFileOptions): ModelAsset;
     /** WAV, Ogg Vorbis, MP3 or FLAC. Use it with ctx.playSound. */
     sound(path: string, opts?: AssetFileOptions): SoundAsset;

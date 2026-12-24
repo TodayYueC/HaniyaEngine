@@ -27,10 +27,15 @@ void ok(c::Status status) {
     if (status) throw std::runtime_error(status->path + ": " + status->message);
 }
 bool has(const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; }
+// The fastest of three runs: what the work takes, without the pauses of a busy computer.
 double seconds(auto&& work) {
-    const auto from = std::chrono::steady_clock::now();
-    work();
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+    double best = 1e9;
+    for (int i = 0; i < 3; ++i) {
+        const auto from = std::chrono::steady_clock::now();
+        work();
+        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+    }
+    return best;
 }
 
 c::Contour circle(std::size_t points, float radius, float x = 0, float y = 0, float wobble = 0) {

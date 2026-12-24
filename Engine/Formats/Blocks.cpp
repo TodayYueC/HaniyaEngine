@@ -198,20 +198,6 @@ Value uncompress(const Source& source, const Settings&, std::vector<Loss>&) {
 }
 
 namespace {
-// One texel of anything that can be compressed.
-void texel(const render::TextureData& t, const std::uint8_t* p, float (&out)[4]) {
-    const auto kind = render::traits(t.format);
-    const std::size_t channels = kind.channels, size = kind.bytes / channels;
-    out[0] = out[1] = out[2] = 0, out[3] = 1;
-    for (std::size_t c = 0; c < channels; ++c) {
-        const auto* at = p + c * size;
-        std::uint16_t word = 0;
-        if (size == 1) out[c] = float(*at) / 255;
-        else if (size == 4) std::memcpy(&out[c], at, 4);
-        else std::memcpy(&word, at, 2), out[c] = kind.values == render::PixelValues::Unorm ? float(word) / 65535 : render::fromHalf(word);
-    }
-}
-
 void packed(ImageAsset& image, F as) {
     auto& t = image.texture;
     const bool colour = t.srgb;

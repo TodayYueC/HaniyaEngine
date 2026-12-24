@@ -20,6 +20,8 @@ enum class Frames : std::uint32_t { First, Array, Sheet };
 struct Settings {
     float scale = 1;                 // Models.
     std::string origin = "source";
+    bool lights = false, cameras = false;  // Models: whether those of the file come along.
+    bool skipMissing = false;        // Models: pictures that are not there are left out instead of being an error.
     content::Usage usage = content::Usage::Color;  // Images.
     Frames frames = Frames::First;
     float size = 0;                  // The longer side of a vector drawing in pixels; 0 is what it asks for.

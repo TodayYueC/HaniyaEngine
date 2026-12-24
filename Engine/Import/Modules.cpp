@@ -169,6 +169,15 @@ const std::vector<Known>& known() {
         {"psd", "psd", Kind::Image, {".psd", ".psb"}, [](std::string_view b) { return starts(b, "8BPS"); }},
         {"dds", "textures", Kind::Image, {".dds"}, [](std::string_view b) { return starts(b, "DDS "); }},
         {"ktx", "textures", Kind::Image, {".ktx"}, [](std::string_view b) { return starts(b, "\xABKTX 11\xBB\r\n\x1A\n"); }},
+        {"fbx", "fbx", Kind::Model, {".fbx"}, [](std::string_view b) {
+            return starts(b, "Kaydara FBX Binary") || starts(b, "; FBX ") || b.substr(0, 4096).find("FBXHeaderExtension:") != b.npos;
+        }, true},
+        {"dae", "dae", Kind::Model, {".dae"}, [](std::string_view b) {
+            if (!starts(b, "\xFF\xFE") && !starts(b, "\xFE\xFF")) return root(b, "COLLADA");
+            std::string plain;  // UTF-16; what matters here is ASCII.
+            for (const char c : b.substr(2, 8192)) if (c) plain += c;
+            return root(plain, "COLLADA");
+        }, true},
         {"woff", "fonts", Kind::Font, {".woff"}, [](std::string_view b) { return starts(b, "wOFF"); }},
         {"woff2", "fonts", Kind::Font, {".woff2"}, [](std::string_view b) { return starts(b, "wOF2"); }},
         {"bmfont", "fonts", Kind::Font, {".fnt"}, [](std::string_view b) {
@@ -213,6 +222,9 @@ public:
         call.face = settings.face;
         call.frames = std::uint32_t(settings.frames);
         call.strict = settings.strict;
+        call.lights = settings.lights;
+        call.cameras = settings.cameras;
+        call.skipMissing = settings.skipMissing;
         call.limit = settings.limit.bytes;
         library(known_.module).decode(&call);
         if (host.failed) return *host.failed;

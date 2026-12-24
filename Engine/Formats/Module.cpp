@@ -81,6 +81,9 @@ HANIYA_MODULE void haniya_format_decode(const Call* call) {
         settings.face = call->face;
         settings.frames = Frames(call->frames);
         settings.strict = call->strict != 0;
+        settings.lights = call->lights != 0;
+        settings.cameras = call->cameras != 0;
+        settings.skipMissing = call->skipMissing != 0;
         settings.limit.bytes = std::size_t(call->limit);
         std::vector<Loss> losses;
         const auto value = reader.decode(source, settings, losses);

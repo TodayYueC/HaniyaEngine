@@ -49,6 +49,9 @@ content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind ki
         } else if (kind == Kind::Model) {
             settings.scale = float(r.params.at("scale"));
             settings.origin = r.option("origin");
+            settings.lights = r.params.at("lights") != 0;
+            settings.cameras = r.params.at("cameras") != 0;
+            settings.skipMissing = r.option("missing") == "skip";
         } else if (kind == Kind::Font) {
             settings.face = std::uint32_t(r.params.at("face"));
         }
@@ -116,6 +119,15 @@ Status addOperators(content::Registry& registry, std::shared_ptr<const assets::I
     model.defaults["scale"] = 1;
     model.stringDefaults["origin"] = "source";
     model.paramMeta["origin"].choices = {"source", "center", "bottom"};
+    for (const char* part : {"lights", "cameras"}) {
+        model.defaults[part] = 0;
+        model.paramMeta[part].boolean = true;
+    }
+    model.paramMeta["lights"].description = "Lights in the file become lights of its nodes.";
+    model.paramMeta["cameras"].description = "Cameras in the file become cameras of its nodes, which draw as soon as the model is in the world.";
+    model.stringDefaults["missing"] = "error";
+    model.paramMeta["missing"].choices = {"error", "skip"};
+    model.paramMeta["missing"].description = "Pictures the file names that are not in the project: an error, or left out.";
     if (auto error = registry.add("asset.model", std::move(model))) return error;
 
     auto sound = reader(table, Kind::Sound);

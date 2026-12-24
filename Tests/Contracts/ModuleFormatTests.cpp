@@ -91,7 +91,7 @@ std::string dds(std::uint32_t format, std::uint32_t w, std::uint32_t h, std::uin
 
 void run(const fs::path& folder) {
     std::map<std::string, std::string> files;
-    for (const auto& each : fs::directory_iterator(folder)) files[each.path().filename().string()] = slurp(each.path());
+    for (const auto& each : fs::directory_iterator(folder)) if (each.is_regular_file()) files[each.path().filename().string()] = slurp(each.path());
     const auto open = [&](const std::string& name, const Options& options = {}) { return load(files, name, options); };
 
     // Every tool wrote the same picture, so every format gives the same values.

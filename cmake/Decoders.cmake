@@ -44,7 +44,7 @@ endif()
 
 add_library(haniya_decode STATIC Engine/Glb.cpp Engine/Obj.cpp Engine/AssetInspection.cpp Audio/Mixer.cpp)
 target_link_libraries(haniya_decode PUBLIC haniya_core haniya_assets PRIVATE haniya_codecs)
-add_library(haniya_import STATIC Engine/Import/Import.cpp Engine/Import/Operators.cpp Engine/Import/Image.cpp Engine/Import/ImageParts.cpp Engine/Import/Modules.cpp
+add_library(haniya_import STATIC Engine/Import/Import.cpp Engine/Import/Operators.cpp Engine/Import/Image.cpp Engine/Import/ImageParts.cpp Engine/Import/Surface.cpp Engine/Import/Modules.cpp
   Engine/Import/Sound.cpp Engine/Import/Ogg.cpp Engine/Import/Wave.c Engine/Import/Font.cpp Engine/Import/Obj.cpp Engine/Import/Mtl.cpp
   Engine/Import/Gltf.cpp Engine/Import/GltfMesh.cpp Engine/Import/GltfData.cpp Engine/Import/GltfWrite.cpp Engine/Import/Extras.cpp Engine/Import/Png.c)
 target_include_directories(haniya_import PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Import/include")
@@ -75,6 +75,10 @@ if(BUILD_TESTING)
   target_link_libraries(FontFormatTests PRIVATE haniya_import)
   add_dependencies(FontFormatTests haniya_formats)
   add_test(NAME FontFormats COMMAND FontFormatTests "${PROJECT_SOURCE_DIR}/Tests/Fixtures/Formats")
+  add_executable(ModelFileTests Tests/Contracts/ModelFileTests.cpp)
+  target_link_libraries(ModelFileTests PRIVATE haniya_import)
+  add_dependencies(ModelFileTests haniya_formats)
+  add_test(NAME ModelFiles COMMAND ModelFileTests "${PROJECT_SOURCE_DIR}/Tests/Fixtures/Formats")
   add_executable(ModelFormatTests Tests/Contracts/ModelFormatTests.cpp)
   target_link_libraries(ModelFormatTests PRIVATE haniya_import)
   add_test(NAME ModelFormats COMMAND ModelFormatTests)

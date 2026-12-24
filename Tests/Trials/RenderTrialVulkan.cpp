@@ -1,6 +1,7 @@
 #include "RenderTrial.hpp"
 #include <haniya/renderer/Renderer.hpp>
 #include <haniya/renderer/Baked.hpp>
+#include <haniya/render/Mipmaps.hpp>
 #include <haniya/gpu/Shaders.hpp>
 #include <iostream>
 #include <cstring>

@@ -27,6 +27,11 @@ template<class T> T take(Result<T> result) {
     return std::get<T>(std::move(result));
 }
 
+// A lamp whose light falls off with the square of the distance, as in nature: `intensity` arrives one meter away, and
+// range is 0 where the file gives none. The engine's lights end at their range, so this one is as bright a quarter of
+// the way there and close to it elsewhere.
+void setLamp(render::Light&, base::Vec3 color, float intensity, float range);
+
 // An image a model refers to, by its place in the model file.
 ImageAsset readEmbedded(const Source&, std::string_view path, std::string_view bytes, const std::string& where, const Settings&, std::vector<Loss>&);
 }

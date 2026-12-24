@@ -7,7 +7,7 @@
 #include <string_view>
 
 namespace haniya::importers::module {
-constexpr std::uint32_t version = 1 + 1000 * content::codecVersion;  // Raise the first number with every change below.
+constexpr std::uint32_t version = 2 + 1000 * content::codecVersion;  // Raise the first number with every change below.
 struct Text {
     const char* data;
     std::size_t size;
@@ -22,7 +22,7 @@ struct Call {
     Text format, path, bytes;  // Which reader of the module, and the file.
     Text origin, layer;         // From here on importers::Settings.
     float scale, size;
-    std::uint32_t usage, face, frames, strict;
+    std::uint32_t usage, face, frames, strict, lights, cameras, skipMissing;
     std::uint64_t limit;
     void* host;
     // What comes back lasts as long as the call. False: `problem` says why.

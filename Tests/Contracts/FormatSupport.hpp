@@ -23,7 +23,7 @@ inline const auto table = std::make_shared<const assets::Importers>(importers::s
 
 inline std::string slurp(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
-    check(bool(in), "cannot read " + file.string());
+    if (!in) throw std::runtime_error("cannot read " + file.string());
     std::ostringstream out;
     out << in.rdbuf();
     return out.str();

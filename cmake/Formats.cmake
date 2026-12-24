@@ -22,7 +22,15 @@ FetchContent_Declare(woff2
   URL https://codeload.github.com/google/woff2/tar.gz/refs/tags/v1.0.3
   URL_HASH SHA256=d57762026a77a83f85f6fac7b73fbf431e3258305cdfd8497447bad5b36f36c3
   SOURCE_SUBDIR unused)
-FetchContent_MakeAvailable(libwebp openexr lunasvg brotli woff2)
+FetchContent_Declare(ufbx
+  URL https://codeload.github.com/ufbx/ufbx/tar.gz/refs/tags/v0.25.0
+  URL_HASH SHA256=1520332d3d01cdcaf1b2a6856d619084ac23cc9bde2dfbc9871e1665d9622775
+  SOURCE_SUBDIR unused)
+FetchContent_Declare(pugixml
+  URL https://codeload.github.com/zeux/pugixml/tar.gz/refs/tags/v1.16
+  URL_HASH SHA256=357bcab8877dc9943f355d3a72daba1b053238ba955f50fa81586afb65090219
+  SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(libwebp openexr lunasvg brotli woff2 ufbx pugixml)
 haniya_fetch_files(imath https://raw.githubusercontent.com/AcademySoftwareFoundation/Imath/5f27ba266d3ea1565e912570c30b5eafc89959f1
   src/Imath/half.h 270139a0a36405338104807f3f772bc8eecfe7ceaaec432162be053e7242b789
   src/Imath/ImathExport.h 5c2f253b5639f87e1156c355fb92f860b2f6bccefd25d6d36f432aec20b556f9
@@ -198,6 +206,17 @@ add_library(haniya_deflate STATIC ${deflate_sources})
 target_include_directories(haniya_deflate SYSTEM PUBLIC "${openexr_SOURCE_DIR}/external/deflate")
 haniya_foreign(haniya_deflate)
 
+# FBX.
+add_library(haniya_ufbx STATIC "${ufbx_SOURCE_DIR}/ufbx.c")
+target_include_directories(haniya_ufbx SYSTEM PUBLIC "${ufbx_SOURCE_DIR}")
+target_compile_definitions(haniya_ufbx PUBLIC UFBX_REAL_IS_FLOAT=0)
+haniya_foreign(haniya_ufbx)
+
+# XML, for COLLADA.
+add_library(haniya_pugixml STATIC "${pugixml_SOURCE_DIR}/src/pugixml.cpp")
+target_include_directories(haniya_pugixml SYSTEM PUBLIC "${pugixml_SOURCE_DIR}/src")
+haniya_foreign(haniya_pugixml)
+
 # Every format module is a library of its own in "formats" beside the programs.
 add_custom_target(haniya_formats)
 get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -242,6 +261,10 @@ haniya_format_module(exr SOURCES Engine/Formats/Exr.cpp LIBRARIES haniya_exr
   NOTICES "${openexr_SOURCE_DIR}/LICENSE.md" "${imath_SOURCE_DIR}/LICENSE.md" "${openexr_SOURCE_DIR}/external/deflate/COPYING"
     "${openexr_SOURCE_DIR}/external/OpenJPH/LICENSE" "${openexr_SOURCE_DIR}/external/zstd/LICENSE")
 haniya_format_module(psd SOURCES Engine/Formats/Psd.cpp)
+haniya_format_module(fbx SOURCES Engine/Formats/Fbx.cpp Engine/Formats/FbxMesh.cpp Engine/Formats/FbxMaterial.cpp Engine/Formats/ModelParts.cpp LIBRARIES haniya_ufbx
+  NOTICES "${ufbx_SOURCE_DIR}/LICENSE")
+haniya_format_module(dae SOURCES Engine/Formats/Dae.cpp Engine/Formats/DaeFile.cpp Engine/Formats/DaeMesh.cpp Engine/Formats/DaeMaterial.cpp Engine/Formats/ModelParts.cpp
+  LIBRARIES haniya_pugixml NOTICES "${pugixml_SOURCE_DIR}/LICENSE.md")
 haniya_format_module(fonts SOURCES Engine/Formats/Fonts.cpp Engine/Formats/BitmapFont.cpp Engine/Formats/OutlineFont.cpp LIBRARIES haniya_woff2 haniya_deflate
   NOTICES "${woff2_SOURCE_DIR}/LICENSE" "${brotli_SOURCE_DIR}/LICENSE" "${openexr_SOURCE_DIR}/external/deflate/COPYING")
 haniya_format_module(textures SOURCES Engine/Formats/Dds.cpp Engine/Formats/Ktx.cpp Engine/Formats/Blocks.cpp Engine/Formats/Container.cpp
