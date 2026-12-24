@@ -75,17 +75,21 @@ if(vulkan_editor)
 endif()
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp Apps/V2Host.cpp Apps/V2HostOps.cpp Apps/V2Hear.cpp Apps/V2Profile.cpp
-    Apps/V2Test.cpp Apps/V2Build.cpp Apps/V2Edit.cpp Apps/V2Guide.cpp Apps/DebugLines.cpp Apps/GpuReads.cpp)
+    Apps/V2Test.cpp Apps/V2Build.cpp Apps/V2Scripts.cpp Apps/V2Edit.cpp Apps/V2Guide.cpp Apps/DebugLines.cpp Apps/GpuReads.cpp)
   set(guide "${PROJECT_SOURCE_DIR}/Apps/Guide")
+  set(newFiles)
+  foreach(file project.haniya package.json gitignore tsconfig.json AGENTS.md 3d/src/main.ts 3d/src/main.test.ts 2d/src/main.ts 2d/src/main.test.ts)
+    list(APPEND newFiles "New/${file}" "${guide}/New/${file}")
+  endforeach()
   haniya_embed("${PROJECT_BINARY_DIR}/generated/tool/Guide.inc" guideFiles Guide.json "${guide}/Guide.json" Shaders.json "${guide}/Shaders.json"
-    Starter/project.haniya "${guide}/Starter/project.haniya" Starter/package.json "${guide}/Starter/package.json" Starter/gitignore "${guide}/Starter/gitignore"
-    Starter/src/main.ts "${guide}/Starter/src/main.ts" Starter/src/main.test.ts "${guide}/Starter/src/main.test.ts")
+    ${newFiles})
   haniya_source_digest("${PROJECT_BINARY_DIR}/generated/tool/TextDigest.inc" textDigest "${PROJECT_SOURCE_DIR}/Engine/Text/*"
     "${PROJECT_SOURCE_DIR}/Apps/V2Text.hpp" "${PROJECT_SOURCE_DIR}/cmake/Text.cmake")
   target_sources(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool/TextDigest.inc")
   target_include_directories(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool")
   target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_runtime haniya_native haniya_text haniya_bake haniya_cook haniya_scene_operations)
   haniya_slang_runtime(haniya)
+  add_dependencies(haniya haniya_script_tools)
   add_custom_command(TARGET haniya POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:haniya>/fonts"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${HANIYA_FONT_SANS}" "$<TARGET_FILE_DIR:haniya>/fonts/NotoSans-Regular.ttf"
@@ -197,21 +201,21 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
     $<TARGET_FILE:haniya> $<TARGET_FILE:FormatTests> "${HANIYA_FONT_SANS}" "${HANIYA_FONT_SANS_SC}" "${PROJECT_SOURCE_DIR}" ${v2_validation_args})
   set_tests_properties(V2Assets PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Formats COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Formats.py"
-    $<TARGET_FILE:haniya> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
+    $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2Formats PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Models COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Models.py"
-    $<TARGET_FILE:haniya> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
+    $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2Models PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Starter COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Starter.py"
-    $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:starter_ext> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
+    $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:starter_ext> "${PROJECT_BINARY_DIR}" ${v2_validation_args})
   set_tests_properties(V2Starter PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Shaders COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Shaders.py"
-    $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:player-shaders> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
+    $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:player-shaders> ${v2_validation_args})
   set_tests_properties(V2Shaders PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME Bake COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/Bake.py" $<TARGET_FILE:haniya> $<TARGET_FILE:player> ${v2_validation_args})
   set_tests_properties(Bake PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Release COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Release.py"
-    $<TARGET_FILE:haniya> $<TARGET_FILE:starter_ext> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
+    $<TARGET_FILE:haniya> $<TARGET_FILE:starter_ext> ${v2_validation_args})
   set_tests_properties(V2Release PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
 endif()
 add_custom_command(TARGET player POST_BUILD
@@ -223,6 +227,14 @@ set(player_components Player)
 if(TARGET assetpack)
   haniya_game_package()
   list(APPEND player_components Game)
+endif()
+if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
+  include(cmake/Kit.cmake)
+  list(APPEND player_components Kit)
+  if(BUILD_TESTING AND HANIYA_GRAPHICS_TESTS)
+    add_test(NAME Kit COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/Kit.py" "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
+    set_tests_properties(Kit PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  endif()
 endif()
 foreach(component IN LISTS player_components)
   install(FILES "${HANIYA_FONT_SANS}" DESTINATION fonts COMPONENT ${component})

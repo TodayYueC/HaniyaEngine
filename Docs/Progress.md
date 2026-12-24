@@ -4,6 +4,12 @@
 
 ## 重构起点与本地验证
 
+- **`M3-E` 第四步：免编译开发包与打包（2026-12-24，[Package.md](Contracts/Package.md)）**。`M3-E` 全部完成。
+  - **开发包**：一个文件夹（170 MB），不需要编译器、Python、Node.js 或网络，由 `cmake --install --component Kit` 得到，CI 上传为产物。`haniya new` 有 3D 与 2D 两种模板，附给 AI 的 `AGENTS.md`。
+  - **脚本**：`haniya scripts` 使用 TypeScript 7 的原生程序与 esbuild，新工程首次 0.45 秒，无改动 0.17 秒。其他命令发现 `dist/` 过期时自动转译，不会再悄悄运行旧脚本。
+  - **打包**：`haniya pack` 一次完成转译、构建、许可证收集、ZIP 与解压试运行，失败时旧包不变；`haniya verify` 不依赖工程检查一个包。
+  - **发现并修复**：替换发行目录时若来源表所在位置是文件夹，会被整个换掉；打包后的程序带参数启动时不认识自己旁边的工程。
+  - **测试**：`TypeScript`、`Package`、`Kit`（移除搜索路径中的全部工具、在含空格与中文的目录中完成新建到打包）与 `V2Release` 等 17 项相关测试通过。Linux（WSL 的 Ubuntu 24.04，软件显卡，没有显示器）上 `Kit`、`Package`、`V2Release`、`V2Starter`、`V2Models` 也通过；没有显示器时试运行画到屏幕之外。
 - **`M3-E` 第三步：加载时窗口保持响应（2026-12-24，[Runtime.md](Contracts/Runtime.md) 的“打开游戏与加载画面”）**。
   - **做法**：工程在另一个线程上打开；窗口线程处理事件并显示 `window.loading` 的图片与进度条；开局的贴图与网格并行上传；加载途中可以关闭。`haniya preview` 启动时编译着色器也不再卡住窗口。
   - **实测**（RTX 4070 SUPER）：开局生成约 10 秒的工程，窗口应答最慢 16 毫秒，关闭用时 0.25 秒。创建显卡设备的约 0.4 秒仍会停顿。
@@ -259,9 +265,9 @@
 | --- | :---: | --- |
 | `Engine/{Base,Schema,World,Platform,Gpu,Text,Assets,Import,Content}` | **可用实现** | 零 Lua 依赖底座（含 `binding 3` 存储图像与 `useStorage`），已端到端接进 v2 独立迷你游戏 `Starter` 并通过 `build-c4` 与 `build-vk` 全部测试（数量见本页第一条） |
 | `Engine/{Render,Renderer}` | **可用实现（`M2` 收盘）** | 开放 `VertexLayout` + 局部更新、8 种像素格式/`Cube`/`2DArray`/RT/Storage、通用 `GpuBuffer`、完整 PBR 槽、管线状态、`displacementBounds`、双层 Slang、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/离屏命名 RT 与默认 HDR/AgX/Bloom/IBL/雾/LUT 氛围底座，双 GPU VVL + 同步校验零错误；程序纹理、点线图元、镜像环绕、第二套 UV 与常用 glTF 材质扩展已接入；抗锯齿、阴影设置与渲染缩放，并在 `StylizedBay` 中端到端使用。点光与聚光阴影、环境光遮蔽、多渲染目标与遮挡剔除待 `M3-H` |
-| v2 TypeScript 运行时与 `.d.ts` | **可用实现** | `Engine/Script/` + QuickJS-ng v0.18.0 + 单一来源严格 `.d.ts` + `Tools/BuildTs.py`（`tsc --noEmit` + `esbuild`）+ 热重载零泄漏/回滚；数学与几何库、`CanvasTexture`、素材加载、资源释放、手柄/触摸/窗口/声音控制与可调预算；事件、改键、文字输入、`haniya profile`、`haniya test` 与 `haniya preview` |
+| v2 TypeScript 运行时与 `.d.ts` | **可用实现** | `Engine/Script/` + QuickJS-ng v0.18.0 + 单一来源严格 `.d.ts` + `haniya scripts`（原生 `tsc` + `esbuild`）+ 热重载零泄漏/回滚；数学与几何库、`CanvasTexture`、素材加载、资源释放、手柄/触摸/窗口/声音控制与可调预算；事件、改键、文字输入、`haniya profile`、`haniya test` 与 `haniya preview` |
 | 项目级 C++ 原生扩展与 `Packages/` | **基础实现** | `M1-D` 纯 C11 ABI + C++20 薄包装 + 动态库加载/卸载已在 `ExtensionTests` 与 `Starter/Extensions/starter_ext` 落地；ABI 2 可返回缓冲区并注册 GPU 算子与导入器，ABI 3 可收发事件，ABI 4 的内容算子可以接收其他内容；可选 `Packages/` 生态待 `M4` |
-| v2 `player` 运行、键鼠/音频/2D 原语与独立打包 | **可用实现** | Vulkan `player`、`haniya v2` 无窗口观察、`Tools/PackV2.py` 与 `Samples/Games/Starter` 全流程实测通过（见 [M1Report.md](Contracts/M1Report.md)）；原生 Ubuntu 硬件与人工可见窗口长时手测仍未测；自定义着色器在打包后不可用（`M3-D`） |
+| v2 `player` 运行、键鼠/音频/2D 原语与独立打包 | **可用实现** | Vulkan `player`、`haniya v2` 无窗口观察、`haniya pack` 与 `Samples/Games/Starter` 全流程实测通过（见 [M1Report.md](Contracts/M1Report.md)）；原生 Ubuntu 硬件与人工可见窗口长时手测仍未测；自定义着色器在打包后不可用（`M3-D`） |
 | 构建期双烘焙（几何 + Shader-to-Texture/IBL/LUT）与零开销发行包 | **未开始** | 当前 `static` 生成器仍于加载期求值，构建期剥离与双烘焙待 `M3` |
 | 统一桌面编辑器（含与 `.glb` 同构拖动） | **未开始（`M5` 后置）** | 旧 v1 编辑器已冻结 |
 | 旧 v1 单场景路径（5 样例 + `Export.py`） | **🔒 已冻结参考** | 仅作历史回归对照，**不得计入 v2 可用进度**，待 `M6-D` 清理 |

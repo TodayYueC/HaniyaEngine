@@ -14,6 +14,8 @@
 | **Slang** | 着色器、后处理与 GPU 计算 |
 | **C++20 扩展**（可选） | 接入第三方库，或极重的计算；不需要改 `Engine/` 源码 |
 
+开发包（`cmake --install <构建目录> --component Kit` 得到的文件夹）自带全部工具，不需要安装编译器、Python 或 Node.js。
+
 开发时脚本由轻量运行时直接执行，保存即重载。`haniya build --out` 用本机的 C 编译器把同一份脚本编译成机器码，结果不变，密集计算快约 5–45 倍（实测与边界见 [D-011](Decisions/D-011-CompiledScripts.md)）。所以密集计算的速度要在发行输出上测量：`haniya profile <发行目录>`。
 
 ## 2. 工程结构
@@ -25,7 +27,9 @@ MyGame/
 ├── Shaders/           # Slang 着色器
 ├── Scenes/            # 场景文件，可选
 ├── Extensions/        # C++ 扩展，可选
-└── dist/              # 由 src/ 转译得到
+├── licenses/          # 别人的模型、声音和库的许可证，打包时自动带上，可选
+├── dist/              # 由 src/ 转译得到，不要手改
+└── .haniya/           # engine.d.ts 是全部接口声明，供编辑器与 AI 阅读；不入库
 ```
 
 `src/` 之外还可以有 `package.json` 与 `node_modules/`，见第 5 节。
@@ -36,24 +40,24 @@ MyGame/
 
 ```powershell
 haniya new MyGame
-python Tools/BuildTs.py MyGame
 haniya test MyGame
 haniya preview MyGame
+haniya pack --out Out/MyGame MyGame
 ```
 
-`haniya new` 写出一个能运行的小游戏：代码生成五座塔组成的场景，用左右键移动一个金色的球，并带一个自动测试。源码在 [Apps/Guide/Starter](../Apps/Guide/Starter/src/main.ts)，资产、材质、场景、组件、系统各有一处，照着改即可。
+`haniya new` 写出一个能运行的小游戏：代码生成五座塔组成的场景，用左右键移动一个金色的球，并带一个自动测试。资产、材质、场景、组件、系统各有一处，照着改即可。`--template 2d` 写出 2D 版本：用代码画出图片，左右移动篮子接星星并计分。新工程带有给 AI 的 `AGENTS.md`。
 
 更完整的例子是 [Starter](../Samples/Games/Starter/src/main.ts)（2D 街机小游戏，带 C++ 扩展）和 [StylizedBay](../Samples/Games/StylizedBay/src/main.ts)（风格化 3D 游戏，带自定义着色器、导入模型、界面与自动测试）。
 
 ## 4. 常用命令
 
-先按 [README](../README.zh-CN.md#快速体验) 构建引擎，并执行 `cd Tools/ts && npm install && cd ../..`。每条命令的参数以 `haniya describe <命令>` 为准。
+每条命令的参数以 `haniya describe <命令>` 为准。
 
 | 目的 | 命令 |
 | --- | --- |
 | 新建工程 | `haniya new <目录>` |
 | 查接口 | `haniya dts --find <词>`，`haniya dts --out engine.d.ts <工程>` |
-| 类型检查并转译 | `python Tools/BuildTs.py <工程>` |
+| 类型检查并转译 | `haniya scripts <工程>`；其他命令发现 `dist/` 过期时会自动执行 |
 | 打开窗口，保存后自动重载；按 `F6` 用鼠标修改场景 | `haniya preview <工程>` |
 | 不开窗口运行、截图、拾取、录制与回放 | `haniya v2 <工程> <请求.json>` |
 | 运行游戏自带的测试 | `haniya test <工程>` |
@@ -62,13 +66,14 @@ haniya preview MyGame
 | 固化静态内容，输出玩家运行的工程 | `haniya build <工程> --out <目录>` |
 | 不开窗口修改场景，列出或撤回人工改动，导出 `.glb` | `haniya edit <工程> <请求>`，见 [Editing.md](Contracts/Editing.md) |
 | 从发行内容查回源码 | `haniya trace <来源表> <位置或资产>` |
-| 打包成独立游戏 | `python Tools/PackV2.py <工程> --build-dir build-vk --out <目录> --verify` |
+| 打包成玩家运行的文件夹与 ZIP，并解压到空目录试运行 | `haniya pack --out <目录> <工程>` |
+| 不依赖工程，检查一个打好的包 | `haniya verify <游戏.zip>` |
 
-`haniya` 位于 `build-vk/Release/`。自定义着色器在构建时全部编译好；写在脚本里的着色器用 `defineShader` 声明，规则见 [Cook.md](Contracts/Cook.md) 的“着色器预编译”。
+自己构建引擎时，`haniya` 位于 `build-vk/Release/`。自定义着色器在构建时全部编译好；写在脚本里的着色器用 `defineShader` 声明，规则见 [Cook.md](Contracts/Cook.md) 的“着色器预编译”。
 
 ## 5. 使用 npm 包
 
-噪声、寻路、数学这类只做计算的 npm 包可以直接用：在工程目录执行 `npm install simplex-noise`，然后 `import { createNoise2D } from "simplex-noise"`。`Tools/BuildTs.py` 把用到的部分打包进 `dist/npm/`，新旧两种模块格式都支持；许可证收集在 `dist/npm/licenses.txt`，发行时放进 `licenses/npm.txt`。
+噪声、寻路、数学这类只做计算的 npm 包可以直接用：在工程目录执行 `npm install simplex-noise`，然后 `import { createNoise2D } from "simplex-noise"`。`haniya scripts` 把用到的部分打包进 `dist/npm/`，新旧两种模块格式都支持；许可证收集在 `dist/npm/licenses.txt`，发行时放进 `licenses/npm.txt`。
 
 需要浏览器或 Node.js 的包不能用。构建时会指出哪个包需要哪个 Node.js 模块；运行时才用到 `document`、`setTimeout`、`fetch` 等的，报错中说明原因和替代做法。没有写明许可证的包会得到提示，发布前请先确认。
 

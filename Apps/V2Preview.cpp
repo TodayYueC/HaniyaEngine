@@ -51,8 +51,8 @@ public:
           play_(settings.play, v2host::require(renderer::bakedMaterials())), root_(play_.manifest().root), painter_(&play_.device()),
           lines_(play_.device(), *compiler_), handles_(play_.device(), *compiler_), editing_(play_, settings.play.project), panels_(play_.device(), *compiler_, settings.play.fonts),
           scripts_(root_ / "src", {".ts"}), shaders_(root_ / play_.manifest().shadersDir, {".slang", ".shader.json"}),
-          project_(root_, {"project.haniya"}), scenes_(root_ / "Scenes", {".json"}), folder_(fs::temp_directory_path() / ("haniya-preview-" + std::to_string(SDL_GetTicksNS()))),
-          build_(v2host::executableDirectory(), root_, folder_) {
+          project_(root_, {"project.haniya"}), scenes_(root_ / "Scenes", {".json"}),
+          build_(root_, v2host::executableDirectory() / "typescript") {
         const auto& built = play_.manifest().built;  // Players of a release have what is compiled and nothing else.
         renderer::attachCompiler(play_.materials(), built && !built->shaderCompiler ? nullptr : compiler_.get());
         play_.mayClose = [this] { return !editing_.unsaved(); };
@@ -107,11 +107,7 @@ public:
             play_.holdMouse = true;
         }
     }
-    ~Preview() {
-        play_.stop();
-        std::error_code ec;
-        fs::remove_all(folder_, ec);
-    }
+    ~Preview() { play_.stop(); }
 
     Json run() {
         compiler_->setFiles(v2shaders::includes(play_.manifest().shadersDir, v2shaders::projectFiles(play_.manifest())));
@@ -259,12 +255,11 @@ private:
     }
 
     void declare() {
-        fs::create_directories(folder_);
         base::Result<std::string> text;
         play_.aside([&] { text = runtime::Session::dumpDts(root_); });
         if (auto* error = std::get_if<base::Error>(&text)) return report("project", shown(*error));
         problems_.erase("project");
-        std::ofstream(folder_ / "engine.d.ts", std::ios::binary) << std::get<std::string>(text);
+        build_.declarations = std::get<std::string>(std::move(text));
     }
 
     // Static content whose code did not change comes from the build cache.
@@ -472,7 +467,6 @@ private:
     ControlInput input_;
     TextPanels panels_;
     FileWatch scripts_, shaders_, project_, scenes_;
-    fs::path folder_;
     ScriptBuild build_;
     std::shared_ptr<script::LoadWatch> reusing_;
     Clock::time_point buildStart_, noted_;

@@ -3,10 +3,11 @@
   "start": [
     "haniya new MyGame                      writes a small game that runs; read its files first",
     "haniya dts MyGame --find geometry      declarations of the TypeScript interface that mention something; without --find all of it",
-    "python Tools/BuildTs.py MyGame         checks src/*.ts and writes dist/*.js, which the game runs",
+    "haniya scripts MyGame                  checks src/*.ts and writes dist/*.js, which the game runs",
     "haniya test MyGame                     runs the game's own tests",
     "haniya v2 MyGame request.json          plays without a window: input, pictures, what is at a pixel, what console.log prints",
-    "haniya preview MyGame                  a window that follows every saved file"
+    "haniya preview MyGame                  a window that follows every saved file",
+    "haniya pack --out Out/MyGame MyGame    the folder and the ZIP file that players get"
   ],
   "project": {
     "project.haniya": "JSON: format 2, id (32 hex digits), name, entry, window, actions, fonts, sounds, extensions, limits, build. haniya new writes one.",
@@ -15,14 +16,20 @@
     "Shaders/": "Slang: water.slang is the material shader \"water\"; water.shader.json beside it says what it is, such as {\"mode\": \"hooks\", \"hooks\": [\"vertex\", \"surface\"], \"uniforms\": {\"speed\": \"float\"}}",
     "Scenes/": "objects placed by hand; optional",
     "Extensions/": "C++ libraries; optional",
-    "dist/": "written by Tools/BuildTs.py; never edit it"
+    "licenses/": "texts that have to come with what others made, such as models and libraries; they go into the release",
+    "dist/": "written by haniya scripts; never edit it",
+    ".haniya/engine.d.ts": "the declarations of @haniya/engine, written by haniya scripts, for editors and for reading"
   },
-  "examples": "Samples/Basics in the engine's folder has one small game for each: a save file that later versions still read, an endless map made by background tasks, music that is made up while it plays, and two to eight players on their own computers who pick apples together.",
+  "examples": "Samples/Basics in the folder of the engine (see folders) has one small game for each: a save file that later versions still read, an endless map made by background tasks, music that is made up while it plays, and two to eight players on their own computers who pick apples together.",
   "more": "haniya describe <command> says what a command takes, such as haniya describe v2. haniya describe shaders is all about writing Slang for the engine",
   "old": "haniya describe v1 is about the frozen first version (scenes with .lua scripts). New games do not use it.",
   "commands": {
     "describe": {"usage": "describe [command|shaders]", "does": "This text, or all about one command, or about writing shaders: the kinds, the hooks with an example each, their inputs, and every type and function that Slang code can use."},
-    "new": {"usage": "new <folder> [--name <name>]", "does": "Writes a small game that runs: a scene, a player that moves, a test. The folder must be new or empty."},
+    "new": {"usage": "new <folder> [--name <name>] [--template 3d|2d]", "does": "Writes a small game that runs: a scene, a player that moves, a test. 3d has models and light, 2d has drawn pictures and points to win. The folder must be new or empty."},
+    "scripts": {
+      "usage": "scripts [--check] <project.haniya|dir>",
+      "does": "Checks the types of src/*.ts and writes dist/*.js, with what the game uses of npm packages. Needs nothing installed. Other commands do it by themselves when dist/ is out of date. --check writes nothing and fails when dist/ is not what src/ gives."
+    },
     "dts": {
       "usage": "dts [--out <file.d.ts>] [--find <text>] [<project.haniya|dir>]",
       "does": "The TypeScript declarations of @haniya/engine, with what the native extensions of a project add. --find gives only the declarations that contain the text."
@@ -107,7 +114,16 @@
     },
     "build": {
       "usage": "build [--cache <folder>] [--cache-size <MiB>] [--jobs <threads>] [--quality <name>] [--show all|changed|<kind>|<node>] [--last] [--out <folder> [--map <file>] [--scripts auto|compiled|interpreted]] <project.haniya|dir>",
-      "does": "Makes static content once, so that players load it. --out writes the game as it ships: no code of generators, scripts as machine code. Afterwards python Tools/PackV2.py makes a folder that runs without the engine."
+      "does": "Makes static content once, so that players load it. --out writes the game as it ships: no code of generators, scripts as machine code. haniya pack does that too and adds the player."
+    },
+    "pack": {
+      "usage": "pack --out <folder> [--zip <file.zip>] [--map <file>] [--cjk-font auto|always|never] [--scripts auto|compiled|interpreted] [--no-run] [--cache <folder>] [--cache-size <MiB>] [--jobs <threads>] <project.haniya|dir>",
+      "does": "Makes what players get: a folder with the game and its program, and a ZIP file of it, by default beside the folder. Unpacks the ZIP file into an empty folder, checks it as haniya verify does and starts the game there; only then the earlier package is replaced. The .map.json beside it is for haniya trace and stays with you.",
+      "licenses": "Those of the engine, of the decoders and of npm packages come by themselves; add those of your models, sounds and libraries to licenses/ of the project."
+    },
+    "verify": {
+      "usage": "verify [--no-run] <game.zip>",
+      "does": "Checks a packed game without its project: every file is as it was packed, nothing is missing, every license is there, no source code and no path of this computer is in it, and it starts and plays a second."
     },
     "trace": {
       "usage": "trace <release.map.json> <dist/main.js:line:column | asset[/part] | object id[/member]>",

@@ -1,6 +1,5 @@
 // haniya describe, new and dts: what somebody needs who knows nothing about the engine but the name of this program.
 #include "Guide.inc"
-#include "ToolFolder.hpp"
 #include "V2Arguments.hpp"
 #include "V2Command.hpp"
 #include "V2Host.hpp"
@@ -47,6 +46,15 @@ Json shaders() {
     return out;
 }
 
+// In a development package these are beside the program, in the repository above it.
+fs::path besideOrAbove(const fs::path& name) {
+    for (auto folder = v2host::executableDirectory();; folder = folder.parent_path()) {
+        std::error_code ec;
+        if (fs::exists(folder / name, ec)) return folder / name;
+        if (folder == folder.parent_path()) return {};
+    }
+}
+
 Json describe(int argc, char** argv) {
     if (argc > 3) throw std::invalid_argument(usageOf("describe"));
     const auto& commands = guide().at("commands");
@@ -57,18 +65,17 @@ Json describe(int argc, char** argv) {
     }
     auto out = guide();
     for (auto& [name, about] : out["commands"].items()) about = {{"usage", about["usage"]}, {"does", about["does"]}};
-    if (const auto tools = toolFolder(v2host::executableDirectory()); !tools.empty()) {
-        out["folders"] = {{"Tools", base::pathText(tools)}};
-        std::error_code ec;
-        if (const auto docs = tools.parent_path() / "Docs" / "GameDevelopment.md"; fs::is_regular_file(docs, ec)) out["folders"]["guide"] = base::pathText(docs);
-        if (const auto samples = tools.parent_path() / "Samples" / "Games" / "StylizedBay"; fs::is_directory(samples, ec)) out["folders"]["largerExample"] = base::pathText(samples);
-    }
+    out["folders"] = {{"haniya", base::pathText(v2host::executableDirectory())}};
+    const auto file = [](const char* name) { return fs::path("Docs") / name; };
+    for (const auto& [key, path] : {std::pair{"guide", file("GameDevelopment.md")}, std::pair{"examples", fs::path("Samples") / "Basics"}, std::pair{"largerExample", fs::path("Samples") / "Games" / "StylizedBay"},
+                                    std::pair{"extensionHeaders", fs::path("Engine") / "Extensions" / "include"}})
+        if (const auto found = besideOrAbove(path); !found.empty()) out["folders"][key] = base::pathText(found);
     return out;
 }
 
 Json create(int argc, char** argv) {
     const auto usage = usageOf("new");
-    const auto args = parse(argc, argv, usage, {"--name"});
+    const auto args = parse(argc, argv, usage, {"--name", "--template"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     const auto folder = base::pathOf(args.positional[0]);
     std::error_code ec;
@@ -81,14 +88,19 @@ Json create(int argc, char** argv) {
     std::string id;
     for (int i = 0; i < 32; ++i) id += "0123456789abcdef"[random() % 16];
     const auto quoted = Json(name).dump();
+    const auto chosen = args.options.find("--template");
+    const auto kind = chosen == args.options.end() ? std::string("3d") : chosen->second;
+    if (kind != "3d" && kind != "2d") throw std::invalid_argument("--template is 3d or 2d, not " + kind);
+    const auto own = "New/" + kind + "/";
     Json written = Json::array();
     for (const auto& [path, code, size] : guideFiles) {
         const std::string_view at(path);
-        if (!at.starts_with("Starter/")) continue;
+        if (!at.starts_with("New/") || ((at.starts_with("New/3d/") || at.starts_with("New/2d/")) && !at.starts_with(own))) continue;
         std::string text(reinterpret_cast<const char*>(code), size);
         for (const auto& [mark, value] : {std::pair<std::string_view, std::string>{"%ID%", id}, {"%NAME%", quoted.substr(1, quoted.size() - 2)}})
             for (std::size_t found = 0; (found = text.find(mark, found)) != text.npos; found += value.size()) text.replace(found, mark.size(), value);
-        const auto rest = at.substr(8) == "gitignore" ? std::string(".gitignore") : std::string(at.substr(8));
+        auto rest = std::string(at.substr(at.starts_with(own) ? own.size() : 4));
+        if (rest == "gitignore") rest = ".gitignore";
         const auto file = folder / rest;
         fs::create_directories(file.parent_path());
         std::ofstream out(file, std::ios::binary);
@@ -96,9 +108,7 @@ Json create(int argc, char** argv) {
         if (!out.flush()) throw std::runtime_error("cannot write " + base::pathText(file));
         written.push_back(rest);
     }
-    const auto tools = toolFolder(v2host::executableDirectory());
-    const auto build = "python \"" + (tools.empty() ? std::string("Tools") : base::pathText(tools)) + "/BuildTs.py\" \"" + args.positional[0] + "\"";
-    return {{"files", written}, {"next", {build, "haniya test \"" + args.positional[0] + "\"", "haniya preview \"" + args.positional[0] + "\""}}};
+    return {{"files", written}, {"next", {"haniya scripts \"" + args.positional[0] + "\"", "haniya test \"" + args.positional[0] + "\"", "haniya preview \"" + args.positional[0] + "\""}}};
 }
 
 // Declarations at the top of the module that contain the text. Of long ones only the lines that do, with their comments.

@@ -78,8 +78,9 @@ bool shouldRunV2Player(int argc, char** argv) {
         if (a == "--v2" || a == "--server" || a == "--") return true;
         if (!a.starts_with("--") && runtime::isV2Project(fs::path(a))) return true;
     }
-    if (argc == 1 && runtime::isV2Project(exeDirectory() / "project.haniya")) return true;
-    return false;
+    // A packed game may get options and no project. Scenes of v1 are named.
+    for (int i = 1; i < argc; ++i) if (std::string_view(argv[i]).ends_with(".json")) return false;
+    return runtime::isV2Project(exeDirectory() / "project.haniya");
 }
 
 int runV2VulkanPlayer(int argc, char** argv) try {

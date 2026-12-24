@@ -70,6 +70,12 @@ Json editJson(const runtime::EditState& e) {
     return out;
 }
 
+Json packageJson(const Packed& p) {
+    auto out = Json::parse(checkedJson(p.checked));
+    out["zip"] = utf8(p.zip), out["zipBytes"] = p.zipBytes;
+    return out;
+}
+
 Json summary(const Report& r) {
     std::map<std::string, std::array<std::size_t, 2>> kinds;
     std::uint64_t bytes = 0;
@@ -95,6 +101,7 @@ Json summary(const Report& r) {
     if (r.released) {
         out["released"]["shaders"] = r.released->shaders;
         out["released"]["scripts"] = r.released->compiler.empty() ? Json("interpreted") : Json{{"compiler", r.released->compiler}, {"compiledFunctions", r.released->compiledFunctions}, {"interpreted", r.released->interpreted}, {"bytes", r.released->scriptBytes}};
+        if (r.released->package) out["released"]["package"] = packageJson(*r.released->package);
         // Every change by hand that the code does not agree with, and how many it does.
         Json edits = Json::array();
         std::size_t applied = 0;
@@ -112,6 +119,12 @@ Json summary(const Report& r) {
     return out;
 }
 }  // namespace
+
+std::string checkedJson(const Checked& c) {
+    Json out{{"name", c.name}, {"program", c.program}, {"files", c.files}, {"bytes", c.bytes}, {"notes", c.notes}};
+    if (c.ran) out["start"] = {{"readyMs", rounded(c.readyMs)}, {"firstPictureMs", rounded(c.firstPictureMs)}};
+    return out.dump(-1, ' ', false, Json::error_handler_t::replace);
+}
 
 std::string reportJson(const Report& report, const std::string& which) {
     auto out = summary(report);

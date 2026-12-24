@@ -7,6 +7,7 @@
 #include "V2Text.hpp"
 #include "RendererDigest.inc"
 #include "TextDigest.inc"
+#include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
 #include <haniya/cook/Project.hpp>
 #include <haniya/renderer/Library.hpp>
@@ -136,34 +137,34 @@ std::string textHost() {
     return digestOf(fonts / "NotoSans-Regular.ttf") + digestOf(fonts / "NotoSansSC-Regular.otf") + textDigest;
 }
 
-Json buildCommand(int argc, char** argv) {
-    const auto usage = usageOf("build");
-    const auto args = parse(argc, argv, usage, {"--cache", "--cache-size", "--jobs", "--quality", "--show", "--out", "--map", "--scripts"}, {"--last"});
-    if (args.positional.size() != 1) throw std::invalid_argument(usage);
-    const auto option = [&](const char* name, const std::string& fallback) {
-        const auto it = args.options.find(name);
-        return it == args.options.end() ? fallback : it->second;
-    };
+namespace {
+std::string option(const Arguments& args, const char* name, const std::string& fallback = {}) {
+    const auto it = args.options.find(name);
+    return it == args.options.end() ? fallback : it->second;
+}
+// What build and pack have in common.
+cook::BuildOptions optionsOf(const Arguments& args) {
     cook::BuildOptions options;
-    const auto cache = option("--cache", "");
-    options.cache = fs::path(cache.begin(), cache.end());
+    options.cache = base::pathOf(option(args, "--cache"));
     if (args.options.contains("--cache-size")) options.cacheMiB = number(args, "--cache-size", std::uint64_t{0});
     options.jobs = number(args, "--jobs", 0u);
-    options.quality = option("--quality", options.quality);
     options.cancel = &stopped;
-    options.out = fs::path(option("--out", ""));
-    options.map = fs::path(option("--map", ""));
-    if (!options.map.empty() && options.out.empty()) throw std::invalid_argument("--map belongs to --out");
-    const auto scripts = option("--scripts", "auto");
+    options.out = base::pathOf(option(args, "--out"));
+    options.map = base::pathOf(option(args, "--map"));
+    const auto scripts = option(args, "--scripts", "auto");
     if (scripts == "compiled") options.scripts = cook::BuildOptions::Scripts::Compiled;
     else if (scripts == "interpreted") options.scripts = cook::BuildOptions::Scripts::Interpreted;
     else if (scripts != "auto") throw std::invalid_argument("--scripts is auto, compiled or interpreted, not " + scripts);
-    if (args.options.contains("--scripts") && options.out.empty()) throw std::invalid_argument("--scripts belongs to --out");
-    const auto show = option("--show", "changed");
-    const auto& path = args.positional[0];
-    if (args.options.contains("--last")) return Json::parse(cook::reportJson(v2host::require(cook::lastReport(path, options)), show));
-
-    const auto manifest = v2host::require(runtime::loadProject(path));
+    return options;
+}
+Json build(const std::string& path, const cook::BuildOptions& options, const std::string& show) {
+    const auto before = std::signal(SIGINT, onInterrupt);
+    struct Restored {
+        void (*handler)(int);
+        ~Restored() { std::signal(SIGINT, handler); }
+    } restored{before};
+    const auto scripts = freshScripts(path, true, &stopped);
+    const auto manifest = v2host::require(runtime::loadProject(base::pathOf(path)));
     const auto fonts = v2host::executableDirectory() / "fonts";
     const auto sans = fonts / "NotoSans-Regular.ttf", chinese = fonts / "NotoSansSC-Regular.otf";
     V2TextBridge text(sans, chinese);
@@ -179,11 +180,59 @@ Json buildCommand(int argc, char** argv) {
     hosting.shaders = shaderTool(manifest);
     BakePainter painter;
     hosting.painter = [&](const runtime::ProjectManifest& m) { return painter.painter(m.shadersDir); };
+    auto report = Json::parse(cook::reportJson(v2host::require(cook::build(base::pathOf(path), hosting, options)), show));
+    if (!scripts.is_null()) report["typescript"] = scripts;
+    return report;
+}
+}  // namespace
 
+Json buildCommand(int argc, char** argv) {
+    const auto usage = usageOf("build");
+    const auto args = parse(argc, argv, usage, {"--cache", "--cache-size", "--jobs", "--quality", "--show", "--out", "--map", "--scripts"}, {"--last"});
+    if (args.positional.size() != 1) throw std::invalid_argument(usage);
+    auto options = optionsOf(args);
+    options.quality = option(args, "--quality", options.quality);
+    for (const char* name : {"--map", "--scripts"}) if (args.options.contains(name) && options.out.empty()) throw std::invalid_argument(std::string(name) + " belongs to --out");
+    const auto show = option(args, "--show", "changed");
+    if (args.options.contains("--last")) return Json::parse(cook::reportJson(v2host::require(cook::lastReport(base::pathOf(args.positional[0]), options)), show));
+    return build(args.positional[0], options, show);
+}
+
+Json packCommand(int argc, char** argv) {
+    const auto usage = usageOf("pack");
+    const auto args = parse(argc, argv, usage, {"--cache", "--cache-size", "--jobs", "--out", "--zip", "--map", "--scripts", "--cjk-font"}, {"--no-run"});
+    auto options = optionsOf(args);
+    if (args.positional.size() != 1 || options.out.empty()) throw std::invalid_argument(usage);
+    const auto here = v2host::executableDirectory();
+    cook::Packaging how{here / "players", here / "fonts/NotoSansSC-Regular.otf"};
+    how.zip = base::pathOf(option(args, "--zip"));
+    how.run = !args.options.contains("--no-run");
+    const auto wide = option(args, "--cjk-font", "auto");
+    if (wide == "always") how.wide = cook::Packaging::WideFont::Always;
+    else if (wide == "never") how.wide = cook::Packaging::WideFont::Never;
+    else if (wide != "auto") throw std::invalid_argument("--cjk-font is auto, always or never, not " + wide);
+    options.package = std::move(how);
+    auto report = build(args.positional[0], options, "failed");
+    if (!report.at("ok").get<bool>()) {
+        if (!report.contains("error")) throw std::runtime_error("stopped; the earlier package was kept");
+        const auto& error = report.at("error");
+        throw std::runtime_error(error.value("path", "") + ": " + error.value("message", ""));
+    }
+    report.erase("nodes");
+    return report;
+}
+
+Json verifyCommand(int argc, char** argv) {
+    const auto usage = usageOf("verify");
+    const auto args = parse(argc, argv, usage, {}, {"--no-run"});
+    if (args.positional.size() != 1) throw std::invalid_argument(usage);
     const auto before = std::signal(SIGINT, onInterrupt);
-    auto report = cook::build(path, hosting, options);
+    cook::Checking how;
+    how.run = !args.options.contains("--no-run");
+    how.stop = [] { return stopped.load(); };
+    auto checked = cook::checkPackage(base::pathOf(args.positional[0]), how);
     std::signal(SIGINT, before);
-    return Json::parse(cook::reportJson(v2host::require(std::move(report)), show));
+    return Json::parse(cook::checkedJson(v2host::require(std::move(checked))));
 }
 
 Json traceCommand(int argc, char** argv) {

@@ -7,8 +7,6 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Tools"))
-from V2Common import find_ts_tool
 
 
 def request_of(folder, content):
@@ -28,7 +26,7 @@ def main():
 
     # Without a word, with "describe" and after any error, the way leads to v2.
     start = call()
-    assert start == call("describe") and set(start["commands"]) == {"build", "describe", "dts", "edit", "new", "preview", "profile", "serve", "test", "trace", "v2"}
+    assert start == call("describe") and set(start["commands"]) == {"build", "describe", "dts", "edit", "new", "pack", "preview", "profile", "scripts", "serve", "test", "trace", "v2", "verify"}
     assert ".lua" not in json.dumps({k: v for k, v in start.items() if k != "old"}) and "scene.json" not in json.dumps(start)
     assert "commands" in call("describe", "v1") and "simulate scene replay" in call("describe", "v1")["commands"]
     lost = call("fly", good=False)
@@ -70,13 +68,28 @@ def main():
         text = root / "engine.d.ts"
         call("dts", "--out", text, game)
         assert '"left"' in text.read_text(encoding="utf8") and "defineScene" in text.read_text(encoding="utf8"), "the actions of the project are missing"
-        if not (find_ts_tool(ROOT, "tsc", "HANIYA_TSC", required=False) and find_ts_tool(ROOT, "esbuild", "HANIYA_ESBUILD", required=False)):
-            print("V2Guide: tsc or esbuild is not installed; the new game was not built")
-            return 77
-        built = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "Tools/BuildTs.py"), str(game), "--dts", str(text)], capture_output=True, text=True, encoding="utf8", timeout=300)
-        assert built.returncode == 0, built.stdout + built.stderr
-        tested = call("test", *flags, game)
-        assert tested["passed"] == 1 and tested["failed"] == 0, tested
+        assert "3d or 2d" in call("new", "--template", "4d", root / "other", good=False)["error"]
+        call("new", "--template", "2d", root / "flat")
+        # A test makes dist/ itself, here and whenever a source has changed.
+        for made in (root / "flat", game):
+            tested = call("test", *flags, made)
+            assert tested["passed"] == 1 and tested["failed"] == 0 and tested["typescript"]["changed"] == 4, tested
+            assert "typescript" not in call("test", *flags, made)
+        assert (game / ".haniya/engine.d.ts").read_bytes() == text.read_bytes()
+        code = (game / "src/main.ts").read_text(encoding="utf8")
+        (game / "src/main.ts").write_text(code + "const wrong: number = 'text';\nconsole.log(`new code ${wrong}`);\n", encoding="utf8")
+        place = f"src/main.ts:{code.count(chr(10)) + 1}:7: TS2322"
+        assert place in call("test", *flags, game, good=False)["error"]
+        looked = call("v2", *flags, game, request_of(root, {"ops": [{"op": "step"}]}))  # Looking does not wait for the types.
+        assert looked["typescript"]["changed"] and "new code text" in json.dumps(looked["log"]), looked
+        assert place in call("build", "--cache", root / "cache", game, good=False)["error"]
+        (game / "src/main.ts").write_text(code, encoding="utf8")
+        # Without source maps nobody knows who wrote dist/, so it is not touched, and the answer says that it is old.
+        for each in (game / "dist").glob("*.map"):
+            each.unlink()
+        looked = call("v2", *flags, game, request_of(root, {"ops": [{"op": "step"}]}))
+        assert "dist/main.js is not what its source gives" in looked["typescript"]["outOfDate"] and "new code text" in json.dumps(looked["log"]), looked
+        call("scripts", game)
 
         # Every operation as the guide writes it, in one game.
         (game / "Shaders").mkdir()

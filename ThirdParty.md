@@ -9,6 +9,19 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   `cmake/Cook.cmake`; its `dist/acorn.js` is embedded in the development tools and
   never in a player. Tools installations include `licenses/acorn.txt`.
 
+* [TypeScript 7.1.2](https://github.com/microsoft/TypeScript):
+  Apache-2.0, Microsoft Corporation; its notices are in
+  `licenses/typescript-notice.txt`. The native compiler checks the types of
+  scripts. [esbuild 0.25.0](https://github.com/evanw/esbuild/tree/v0.25.0): MIT,
+  Evan Wallace. Writes the JavaScript of games and bundles npm packages. Both are
+  programs of their own beside `haniya`, in `typescript/`; the npm archives are
+  pinned by SHA-256 in `cmake/ScriptTools.cmake`. Never in a game.
+
+* [miniz 3.1.0](https://github.com/richgel999/miniz/tree/3.1.0):
+  MIT, Rich Geldreich, RAD Game Tools and Valve Software. Writes and reads the ZIP
+  files of finished games in the development tools (`cmake/Zip.cmake`). Never in
+  a player. Tools installations include `licenses/miniz.txt`.
+
 * [earcut.hpp 2.2.4](https://github.com/mapbox/earcut.hpp/tree/v2.2.4):
   ISC, Mapbox. CPU triangulation of validated contours in the content graph.
   Tools, Editor, Player and Game installations include `licenses/earcut.txt`.

@@ -42,7 +42,7 @@ def make(folder, file):
 
 def main():
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
-    exe, build_dir, config = [a for a in sys.argv[1:] if not a.startswith("--")]
+    exe, = [a for a in sys.argv[1:] if not a.startswith("--")]
     exe = Path(exe).resolve()
     with tempfile.TemporaryDirectory(prefix="haniya-models-") as t:
         d = Path(t)
@@ -65,7 +65,7 @@ def main():
         shutil.copy2(MODELS/"textures/checkerboard_ambient.png", project/"Art/textures/checkerboard_diffuse.png")
         again = haniya(exe, "build", *flags, "--cache", d/"cache", project)
         assert {n["id"] for n in again["nodes"] if n["state"] != "reused" and n["id"].startswith("import:")} == {"import:box"}, again["nodes"]
-        run([sys.executable, ROOT/"Tools/PackV2.py", project, "--build-dir", build_dir, "--config", config, "--cache", d/"cache", "--out", d/"pack", "--verify"])
+        haniya(exe, "pack", "--cache", d/"cache", "--out", d/"pack", project)
 
         # The same picture with the first model read by the running game, which needs the library for it.
         late = d/"late"

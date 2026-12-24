@@ -1,5 +1,6 @@
 #pragma once
 #include <nlohmann/json.hpp>
+#include <atomic>
 
 namespace haniya {
 // haniya v2, test and profile: v2 projects without a window.
@@ -8,6 +9,12 @@ nlohmann::json v2Command(int argc, char** argv);
 nlohmann::json previewCommand(int argc, char** argv);
 // Makes everything of a project that can be made before it runs, in Apps/V2Build.cpp.
 nlohmann::json buildCommand(int argc, char** argv);
+nlohmann::json packCommand(int argc, char** argv);    // The same with the player, as a ZIP file.
+nlohmann::json verifyCommand(int argc, char** argv);  // Such a ZIP file.
+// src/ becomes dist/, in Apps/V2Scripts.cpp.
+nlohmann::json scriptsCommand(int argc, char** argv);
+// Does that for another command when dist/ is out of date, and says so; null when there is nothing to say.
+nlohmann::json freshScripts(const std::string& project, bool types, const std::atomic<bool>* stop = nullptr);
 std::string textHost();  // Tells apart what text is measured and drawn with.
 // From a release back to its TypeScript, with the map that build --out wrote.
 nlohmann::json traceCommand(int argc, char** argv);

@@ -42,6 +42,8 @@ Result<Released> release(Opened& project, const Hosting& hosting, Store& store, 
     auto folder = fs::absolute(settings.out).lexically_normal();
     if (!folder.has_filename()) folder = folder.parent_path();  // "game/" is "game".
     auto map = fs::absolute(settings.map.empty() ? fs::path(folder).concat(".map.json") : settings.map).lexically_normal();
+    Destination to{folder, map, settings.package, [&settings] { return settings.cancel && settings.cancel->load(); }};
+    if (to.package) to.package->zip = fs::absolute(to.package->zip.empty() ? fs::path(folder).concat(".zip") : to.package->zip).lexically_normal();
     const auto& scripted = std::get<Stripped>(stripped);
     std::optional<NativeScripts> native;
     std::string note;
@@ -57,7 +59,7 @@ Result<Released> release(Opened& project, const Hosting& hosting, Store& store, 
             note = missing + ": the scripts of this release run interpreted, several times slower than compiled";
         }
     }
-    auto out = writeRelease(project, hosting, program, scripted, native, builder, sources, before, folder, map);
+    auto out = writeRelease(project, hosting, program, scripted, native, builder, sources, before, to);
     if (auto* made = std::get_if<Released>(&out); made && !note.empty()) made->notes.push_back(note);
     return out;
 }

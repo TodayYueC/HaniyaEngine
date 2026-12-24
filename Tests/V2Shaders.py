@@ -55,7 +55,7 @@ def make(folder, late, build):
 
 def main():
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
-    haniya, player, with_compiler, build_dir, config = [a for a in sys.argv[1:] if not a.startswith("--")]
+    haniya, player, with_compiler = [a for a in sys.argv[1:] if not a.startswith("--")]
     with tempfile.TemporaryDirectory(prefix="haniya-shaders-") as folder:
         d = pathlib.Path(folder)
 
@@ -111,9 +111,9 @@ def main():
         release, about = build(own, "own-release")
         assert not about["notes"], about
         run(with_compiler, "--hidden", "--ticks", "110", *data, release)
-        packed = json.loads(run(sys.executable, ROOT/"Tools/PackV2.py", own, "--build-dir", build_dir, "--config", config, "--cache", d/"cache", "--out", d/"pack", "--verify").stdout)
-        assert any("slang" in p.name for p in (d/"pack").iterdir()) and packed["startup"]["content"]["generators"][0] == 0, packed
-        run(sys.executable, ROOT/"Tools/PackV2.py", project, "--build-dir", build_dir, "--config", config, "--cache", d/"cache", "--out", d/"small", "--verify")
+        packed = json.loads(run(haniya, "pack", "--cache", d/"cache", "--out", d/"pack", own).stdout)["result"]["released"]["package"]
+        assert any("slang" in p.name for p in (d/"pack").iterdir()) and packed["start"]["firstPictureMs"] > 0, packed
+        run(haniya, "pack", "--cache", d/"cache", "--out", d/"small", project)
         assert not any("slang" in p.name for p in (d/"small").rglob("*"))
     print("V2Shaders: all passed")
 

@@ -36,7 +36,7 @@ These steps work today, most of them through `haniya v2`, with no window or edit
 | Fix | `reload` and `shader` swap code in the running game, or return a diagnostic and keep the old version |
 | Verify | `recordStart`, `recordFinish` and `replay` re-run a session and report the first tick that differs. `haniya test` plays the tests of a game and names the step, object and values of a failure. |
 | Speed up | `haniya profile` splits the time of a frame into systems, script parts, draw stages and GPU passes, and names the slowest |
-| Ship | `Tools/PackV2.py` builds a standalone package and tests it in a clean folder |
+| Ship | `haniya pack` makes a standalone folder and ZIP file, checks them and plays the game in an empty folder |
 
 For example, an agent asks about one pixel of the sample game and gets this back (trimmed):
 
@@ -57,7 +57,7 @@ For example, an agent asks about one pixel of the sample game and gets this back
 }
 ```
 
-That location is the `ctx.spawn` call that created the player. It names the TypeScript source when the project was built with `Tools/BuildTs.py`, which writes source maps next to the scripts. Packages leave the maps out, so there it names the JavaScript, such as `dist/main.js:117:24`.
+That location is the `ctx.spawn` call that created the player. It names the TypeScript source through the source maps that `haniya scripts` writes next to the scripts. Packages leave the maps out, so there it names the JavaScript, such as `dist/main.js:117:24`.
 
 ## What supports it
 
@@ -99,15 +99,15 @@ Agents and people normally work in layer 4. The core stays small, and larger sys
 | Incremental builds, stripping static generators, scene files | Working (M3) |
 | Maps built in code become real maps, direct editing in the preview window | Working (M3) |
 | Scripts compiled to machine code in release builds | Available (the packaging computer needs a C compiler) |
-| Third-party code packages, file and network access | Planned (M3) |
-| Shader precompilation, baked lighting and materials, prebuilt development kit | Planned (M3) |
+| Third-party code packages, file and network access | Working (M3) |
+| Shader precompilation, baked materials, prebuilt development package | Working (M3) |
 | Physics, skeletal animation, navigation and 2D packages, complete small games led by AI | Planned (M4, first half) |
 | More asset formats: further image types, FBX and DAE models, streamed music, video | Planned (M3 to M4, [format list](Docs/Decisions/D-008-AssetFormats.md)) |
 | Large worlds, more shadow types, occlusion culling, volumetric fog | Planned (M4, second half, [capability list](Docs/Decisions/D-009-CapabilityFirst.md)) |
 | Unified desktop editor for people and AI | Planned (M5) |
 | Finished 2D and 3D reference games, v1.0 | Planned (M6) |
 
-Agents cannot yet query physics state, and packaged games cannot use custom shaders before M3. Development and hardware testing happen mainly on Windows. Linux is built and tested in CI with a software Vulkan driver.
+Agents cannot yet query physics state. Development and hardware testing happen mainly on Windows. Linux is built and tested in CI with a software Vulkan driver.
 
 The older v1 path (Lua scripts, raylib, the current desktop editor and the Harbor, Switchback, Glide, Orchard and Valley samples) is frozen and will be removed in M6. See the [roadmap](Docs/Roadmap.md) for the plan and the [progress log](Docs/Progress.md) for test evidence.
 
@@ -127,8 +127,9 @@ cmake --build build-vk --config Release --parallel
 [Prism Drift](Samples/Games/Starter/src/main.ts) is a small arcade game written in TypeScript with one C++ extension.
 
 ```powershell
-python Tools/PackV2.py Samples/Games/Starter --build-dir build-vk --out build-vk/pkg/Starter --verify
-build-vk/pkg/Starter/player.exe
+Copy-Item build-vk/extensions/Release/starter_ext.dll Samples/Games/Starter/Extensions
+build-vk/Release/haniya.exe pack --out build-vk/pkg/Starter Samples/Games/Starter
+& "build-vk/pkg/Starter/Prism Drift.exe"
 ```
 
 **3. Play it the way an agent does**
@@ -158,7 +159,7 @@ build-vk/Release/haniya.exe v2 build-vk/pkg/Starter build-vk/request.json
 
 **4. Open the 3D sample with live reload**
 
-[Lantern Bay](Samples/Games/StylizedBay/src/main.ts) is a stylized 3D game: buildings made by code, imported models, custom water, sky and light shaders, and 100,000 GPU particles. Save a `.ts` or `.slang` file and the window reloads it. This needs the TypeScript tools from step 5.
+[Lantern Bay](Samples/Games/StylizedBay/src/main.ts) is a stylized 3D game: buildings made by code, imported models, custom water, sky and light shaders, and 100,000 GPU particles. Save a `.ts` or `.slang` file and the window reloads it.
 
 ```powershell
 build-vk/Release/haniya.exe preview Samples/Games/StylizedBay
@@ -168,11 +169,19 @@ build-vk/Release/haniya.exe preview Samples/Games/StylizedBay
 
 **5. Change the game**
 
-Install the TypeScript tools once, edit the files in `Samples/Games/Starter/src`, then rebuild the scripts and repeat step 2.
+Edit the files in `Samples/Games/Starter/src`, then rebuild the scripts and repeat step 2.
 
 ```powershell
-cd Tools/ts && npm install && cd ../..
-python Tools/BuildTs.py Samples/Games/Starter
+build-vk/Release/haniya.exe scripts Samples/Games/Starter
+```
+
+**6. Make your own game without this repository**
+
+The development package is a folder that needs no compiler, Python or Node.js. Its [README](Docs/Kit.md) says how to use it.
+
+```powershell
+cmake --install build-vk --config Release --component Kit --prefix HaniyaKit
+HaniyaKit/haniya.exe new MyGame
 ```
 
 <details>

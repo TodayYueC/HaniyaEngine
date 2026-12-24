@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SIZE = [320, 180]
@@ -130,13 +131,13 @@ def scene_project(folder, module):
     (folder/"project.haniya").write_text(json.dumps(manifest), encoding="utf8")
 
 
-def pack(project, build_dir, config, d, name, code=0):
-    return run([sys.executable, ROOT/"Tools/PackV2.py", project, "--build-dir", build_dir, "--config", config, "--cache", d/"cache", "--out", d/f"{name}-pack", "--verify"], code)
+def pack(exe, project, d, name):
+    return haniya(exe, "pack", "--cache", d/"cache", "--out", d/f"{name}-pack", project)["released"]["package"]
 
 
 def main():
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
-    exe, extension, build_dir, config, *only = [a for a in sys.argv[1:] if not a.startswith("--")]
+    exe, extension, *only = [a for a in sys.argv[1:] if not a.startswith("--")]
     exe = pathlib.Path(exe).resolve()
     with tempfile.TemporaryDirectory(prefix="haniya-release-") as folder:
         d = pathlib.Path(folder)
@@ -164,8 +165,8 @@ def main():
                 hit = play(exe, flags, 0, out, d, [step(3), {"op": "query", "mesh": next(m for m in picked if "crate" in m)}])[1]["hit"]
                 about = haniya(exe, "trace", trace, f"{hit['origin']['object']}/{hit['origin']['member']}")
                 assert about["name"] == "crate" and about["asset"] == "file:Models/crate.glb" and about["memberRef"][1:] == hit["origin"]["member"].split("/"), (hit, about)
-                info = json.loads(pack(project, build_dir, config, d, name).splitlines()[-1])
-                assert info["startup"]["content"]["packed"] >= 2, info
+                info = pack(exe, project, d, name)
+                assert info["start"]["firstPictureMs"] > 0 and zipfile.ZipFile(info["zip"]).testzip() is None, info
             if name == "both":
                 assert "tower" in " ".join(picked) and "stone" in picked, picked
                 assert traced, "nothing that the module placed was picked"
@@ -176,7 +177,7 @@ def main():
                 bay = (out/"dist/buildings.js").read_text("utf8")
                 assert "gen." not in bay and "geometry" not in bay, bay
                 assert not (out/"Shaders").exists() and b"_haniya" not in (out/"built/shaders.bin").read_bytes()
-                pack(project, build_dir, config, d, name)
+                pack(exe, project, d, name)
     print("V2Release: all passed")
 
 

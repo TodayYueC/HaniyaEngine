@@ -136,7 +136,5 @@ if(BUILD_TESTING)
   add_test(NAME ScriptLibrary COMMAND ScriptLibraryTests)
   add_test(NAME ScriptTypecheck COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/Tests/ScriptTypecheck.py"
-    $<TARGET_FILE:ScriptTests> $<TARGET_FILE:RuntimeTests> $<TARGET_FILE:SampleExtension>
-    "${PROJECT_BINARY_DIR}" "$<CONFIG>")
-  set_tests_properties(ScriptTypecheck PROPERTIES SKIP_RETURN_CODE 77)
+    $<TARGET_FILE:ScriptTests> "${PROJECT_BINARY_DIR}/$<$<BOOL:${CMAKE_CONFIGURATION_TYPES}>:$<CONFIG>/>typescript")
 endif()

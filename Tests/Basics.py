@@ -16,9 +16,7 @@ KEYS = {"EndlessMap": ["KeyW", "KeyA"], "SavedGame": ["Space", "KeyD", "KeyK"], 
 def main():
     exe, flags = Path(sys.argv[1]), sys.argv[2:]
     for game in sorted(p for p in (REPO / "Samples/Basics").iterdir() if (p / "project.haniya").exists()):
-        built = subprocess.run([sys.executable, str(REPO / "Tools/BuildTs.py"), str(game), "--check", "--build-dir", str(exe.parent)],
-                               capture_output=True, encoding="utf8", timeout=300)
-        assert built.returncode == 0, built.stdout + built.stderr
+        haniya(exe, "scripts", "--check", game)
         played = haniya(exe, "test", *flags, game)
         assert played["passed"] and not played["failed"], played
         with tempfile.TemporaryDirectory() as d:

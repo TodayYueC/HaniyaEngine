@@ -49,12 +49,11 @@ def main():
 
         # The sample, on every graphics card.
         source = REPO / "Samples/Extensions/HardwareRays"
-        built = subprocess.run([sys.executable, str(REPO / "Tools/BuildTs.py"), str(source), "--check", "--build-dir", str(exe.parent), "--ext-dir", str(sample.parent)],
-                               capture_output=True, encoding="utf8", timeout=300)
-        assert built.returncode == 0, built.stdout + built.stderr
         game = d / "game"
         shutil.copytree(source, game)
         shutil.copy(sample, game / "Extensions" / sample.name)
+        built, _ = haniya("scripts", "--check", game)
+        assert built["ok"], built
         ops = [{"op": "recordStart", "every": 1}, {"op": "step", "count": 30}, {"op": "input", "keysDown": ["Space"]}, {"op": "step", "count": 30}, {"op": "capture", "path": str(d / "wires.png")},
                {"op": "recordFinish", "path": str(d / "run.replay")}, {"op": "replay", "path": str(d / "run.replay")}, {"op": "step", "count": 2}]
         (d / "request.json").write_text(json.dumps({"seed": 1, "viewport": [640, 360], "ops": ops}), encoding="utf8")

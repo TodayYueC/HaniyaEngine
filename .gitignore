@@ -1,5 +1,8 @@
 # Local scene feedback (screenshots, snapshots and Agent replies)
 **/.haniya/feedback/
+# What haniya scripts keeps for editors and for the next time
+Samples/**/.haniya/
+Tests/**/.haniya/
 
 # Local agent instructions and tooling
 AI/
@@ -16,5 +19,9 @@ build/
 build-*/
 node_modules/
 
-# Lead from dist/*.js to the TypeScript; made again by Tools/BuildTs.py
+# Lead from dist/*.js to the TypeScript; made again by haniya scripts
 Samples/Games/*/dist/**/*.js.map
+
+# C++ extensions put beside the project to try it
+Samples/**/Extensions/*.dll
+Samples/**/Extensions/*.so

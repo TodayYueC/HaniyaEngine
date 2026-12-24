@@ -112,7 +112,7 @@ def check(shot, late):
 
 def main():
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
-    exe, build_dir, config = [a for a in sys.argv[1:] if not a.startswith("--")]
+    exe, = [a for a in sys.argv[1:] if not a.startswith("--")]
     exe = Path(exe).resolve()
     with tempfile.TemporaryDirectory(prefix="haniya-formats-") as t:
         d = Path(t)
@@ -139,13 +139,13 @@ def main():
             built = {n["id"] for n in again["nodes"] if n["state"] != "reused" and n["id"].startswith("import:")}
             assert built == ({"import:ramps6", "import:ramps7"} if name == "static" else set()), built  # The second project finds them in the cache.
             # A clean folder with the player and nothing of the engine's tools.
-            run([sys.executable, ROOT/"Tools/PackV2.py", project, "--build-dir", build_dir, "--config", config, "--cache", d/"cache", "--out", d/f"{name}-pack", "--verify"])
+            packed = haniya(exe, "pack", "--cache", d/"cache", "--out", d/f"{name}-pack", project)["released"]["package"]
             assert sorted(p.stem for p in (d/f"{name}-pack/formats").glob("*.txt")) == modules
             print(f"  {name}: the release looks alike, libraries {modules}")
 
         # Without its library, a game says which one it lacks and what to do.
         shutil.rmtree(d/"late-pack/formats")
-        player = d/"late-pack"/("player.exe" if sys.platform == "win32" else "player")
+        player = d/"late-pack"/packed["program"]
         lost = subprocess.run([str(player), "--smoke", str(d/"late-pack/project.haniya")], capture_output=True, text=True, encoding="utf8", timeout=60)
         assert lost.returncode and "formats/webp." in lost.stdout + lost.stderr and "build.formats" in lost.stdout + lost.stderr, lost
     print("formats, compression and releases passed")

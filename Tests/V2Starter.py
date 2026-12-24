@@ -1,4 +1,4 @@
-"""M1-E: End-to-end verification of Samples/Games/Starter (BuildTs, PackV2, gameplay, replay, pick, hot-reload)."""
+"""M1-E: End-to-end verification of Samples/Games/Starter (scripts, pack, gameplay, replay, pick, hot-reload)."""
 import json
 from pathlib import Path
 import shutil
@@ -15,44 +15,33 @@ def main() -> int:
     _player = Path(pos_args[1]).resolve()
     starter_ext = Path(pos_args[2]).resolve()
     build_dir = Path(pos_args[3]).resolve()
-    config = pos_args[4] if len(pos_args) > 4 else "Release"
     repo = Path(__file__).resolve().parents[1]
-    starter = repo / "Samples" / "Games" / "Starter"
     v2smoke = repo / "Tests" / "Fixtures" / "V2Smoke"
-
-    # 1. Verify TypeScript --check when BOTH tsc and esbuild are available.
-    sys.path.insert(0, str(repo / "Tools"))
-    from V2Common import find_ts_tool
-    if find_ts_tool(repo, "tsc", "HANIYA_TSC", required=False) and find_ts_tool(repo, "esbuild", "HANIYA_ESBUILD", required=False):
-        for proj in (v2smoke, starter):
-            cmd = [
-                sys.executable, str(repo / "Tools" / "BuildTs.py"), str(proj),
-                "--build-dir", str(build_dir), "--config", config,
-                "--ext-dir", str(starter_ext.parent), "--check",
-            ]
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-            assert r.returncode == 0, f"BuildTs --check failed for {proj.name}:\n{r.stdout}{r.stderr}"
-    else:
-        print("SKIP: BuildTs --check skipped (requires both tsc and esbuild)")
 
     with tempfile.TemporaryDirectory(prefix="haniya-v2-starter-") as td:
         d = Path(td)
+
+        def call(*args):
+            done = subprocess.run([str(haniya), *map(str, args)], capture_output=True, text=True, encoding="utf8", timeout=300)
+            said = json.loads(done.stdout)
+            assert said["ok"], said
+            return said["result"]
+
+        # 1. dist/ in the repository is what its sources give. The extension belongs into the project.
+        starter = d / "Starter"
+        shutil.copytree(repo / "Samples/Games/Starter", starter, ignore=shutil.ignore_patterns(".haniya"))
+        shutil.copy2(starter_ext, starter / "Extensions")
+        for project in (v2smoke, starter):
+            call("scripts", "--check", project)
+
+        # 2. Pack it; that unpacks the ZIP file into an empty folder and plays it there.
         pkg_dir = d / "StarterPkg"
         zip_path = d / "Starter.zip"
-
-        # 2. Pack standalone Starter and verify in clean extracted dir (NoOpenGL + --smoke + --hidden + --startup).
-        pack_cmd = [
-            sys.executable, str(repo / "Tools" / "PackV2.py"), str(starter),
-            "--build-dir", str(build_dir), "--config", config,
-            "--ext-dir", str(starter_ext.parent),
-            "--out", str(pkg_dir), "--zip", str(zip_path), "--verify",
-        ]
-        pr = subprocess.run(pack_cmd, capture_output=True, text=True, timeout=180)
-        assert pr.returncode == 0, f"PackV2.py failed:\n{pr.stdout}{pr.stderr}"
-        pack_info = json.loads(pr.stdout.strip().splitlines()[-1])
-        assert pack_info["playerBytes"] > 0 and pack_info["zipBytes"] > 0, pack_info
-        assert pack_info["startup"]["firstPresentMs"] >= 0, pack_info
-
+        pack_info = call("pack", "--out", pkg_dir, "--zip", zip_path, starter)["released"]["package"]
+        assert pack_info["program"].startswith("Prism Drift") and pack_info["start"]["firstPictureMs"] > 0 and pack_info["zipBytes"] == zip_path.stat().st_size, pack_info
+        assert call("verify", zip_path)["files"] == pack_info["files"]
+        no_gl = subprocess.run([sys.executable, str(repo / "Tests/NoOpenGL.py"), str(build_dir), str(pkg_dir)], capture_output=True, text=True, encoding="utf8", errors="replace", timeout=120)
+        assert no_gl.returncode == 0, no_gl.stdout + no_gl.stderr
         with zipfile.ZipFile(zip_path, "r") as zf:
             names = set(zf.namelist())
         ext_entry = f"Extensions/{starter_ext.name}"

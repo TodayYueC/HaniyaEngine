@@ -1,12 +1,13 @@
 #pragma once
 // Files that change while the preview runs, and the TypeScript build they start.
+#include <haniya/cook/TypeScript.hpp>
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
-
-struct SDL_Process;
 
 namespace haniya {
 class FileWatch {
@@ -30,13 +31,11 @@ private:
     Files known_, seen_;
 };
 
-// Runs Tools/BuildTs.py beside the game. New scripts are in dist/ before their types are checked, which takes much longer.
+// Makes dist/ beside the game. New scripts are there before their types are checked, which takes longer.
 class ScriptBuild {
 public:
-    // Looks for the tool in `from` and the folders above it.
-    // `folder` holds the declarations, engine.d.ts, and what makes the next build faster.
-    ScriptBuild(const std::filesystem::path& from, std::filesystem::path project, std::filesystem::path folder);
-    ~ScriptBuild();
+    ScriptBuild(std::filesystem::path project, std::filesystem::path tools) : project_(std::move(project)), tools_(std::move(tools)) {}
+    ~ScriptBuild() { stop(); }
     ScriptBuild(const ScriptBuild&) = delete;
     ScriptBuild& operator=(const ScriptBuild&) = delete;
 
@@ -45,16 +44,19 @@ public:
         bool good;
         std::string text;  // What went wrong, with places as "src/main.ts:12:5".
     };
-    void start();  // A running build is stopped: its files are out of date.
-    bool running() const { return process_; }
+    std::string declarations;  // Of the engine and the project's extensions.
+    void start();              // A running build is stopped: its files are out of date.
+    bool running() const { return thread_.joinable(); }
     std::optional<Result> poll();
 
 private:
     void stop();
 
-    std::filesystem::path tool_, project_, folder_;
-    SDL_Process* process_ = nullptr;
-    std::string output_, failure_;
-    bool written_ = false;  // Of this run.
+    std::filesystem::path project_, tools_;
+    std::thread thread_;
+    std::atomic<bool> stop_ = false;
+    std::mutex mutex_;  // Of what follows.
+    std::vector<Result> results_;
+    bool ended_ = false;
 };
 }  // namespace haniya

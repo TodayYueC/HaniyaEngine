@@ -268,7 +268,7 @@ function(haniya_format_module name)
   file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/generated/formats/${name}.txt" CONTENT "@text@" @ONLY)
   add_custom_command(TARGET haniya_format_${name} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_BINARY_DIR}/generated/formats/${name}.txt" "${formats_folder}/${name}.txt" VERBATIM)
-  foreach(component Tools Editor)
+  foreach(component Tools Editor Kit)
     install(TARGETS haniya_format_${name} LIBRARY DESTINATION formats COMPONENT ${component})
     install(FILES "${PROJECT_BINARY_DIR}/generated/formats/${name}.txt" DESTINATION formats COMPONENT ${component})
   endforeach()

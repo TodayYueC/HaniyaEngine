@@ -1,36 +1,15 @@
 """M1-B / Stage 1: Verify single-source @haniya/engine .d.ts with strict `tsc --noEmit` (skipLibCheck=false)."""
 import json
-import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 
 
-def find_tsc(root: Path):
-    env = os.environ.get("HANIYA_TSC")
-    if env and Path(env).is_file():
-        return [env]
-    local_bin = root / "Tools" / "ts" / "node_modules" / ".bin"
-    for name in ("tsc.cmd", "tsc"):
-        p = local_bin / name
-        if p.is_file():
-            return [str(p)]
-    found = shutil.which("tsc")
-    if found:
-        return [found]
-    return None
-
-
 def main():
-    root = Path(__file__).resolve().parents[1]
-    script_tests = Path(sys.argv[1]).resolve()
-    tsc = find_tsc(root)
-    if not tsc:
-        print("SKIP: tsc not installed (install Tools/ts devDependencies to run typecheck)")
-        return 77
+    script_tests, tools = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    tsc = [str(tools / ("tsc.exe" if sys.platform == "win32" else "tsc"))]
 
     with tempfile.TemporaryDirectory(prefix="haniya-tsc-") as td:
         d = Path(td)
@@ -263,56 +242,6 @@ def main():
             assert res.returncode != 0, f"tsc failed to reject: {label}\n{out}"
             assert err_code in out and line_tok in out, f"expected {err_code} at {line_tok} for {label}, got:\n{out}"
 
-        # 3. Headless BuildTs.py test with SampleExtension (ECS system reading/writing TS component demo.Val) + stale cleanup.
-        if len(sys.argv) >= 6:
-            sys.path.insert(0, str(root / "Tools"))
-            from V2Common import find_ts_tool
-            if find_ts_tool(root, "esbuild", "HANIYA_ESBUILD", required=False):
-                sample_ext = Path(sys.argv[3]).resolve()
-                build_dir = Path(sys.argv[4]).resolve()
-                config = sys.argv[5]
-                ext_proj = d / "ext_proj"
-                (ext_proj / "src").mkdir(parents=True)
-                (ext_proj / "project.haniya").write_text(json.dumps({
-                    "format": 2,
-                    "id": "55555555555555555555555555555555",
-                    "name": "ExtBuildTs",
-                    "version": "0.1.0",
-                    "entry": "dist/main.js",
-                    "modulesDir": "dist",
-                    "extensions": [f"Extensions/{sample_ext.stem}"],
-                }), encoding="utf8")
-                (ext_proj / "src" / "main.ts").write_text(
-                    'import { defineComponent, defineSystem, defineAsset, f32, gen, ext } from "@haniya/engine";\n'
-                    'const Val = defineComponent("demo.Val", { x: f32(0) });\n'
-                    'defineAsset("quad", gen.ext_quad({ width: 2, height: 2 }));\n'
-                    'defineSystem({ name: "demo.run", reads: [Val], writes: [Val], run(ctx) {\n'
-                    '  const a = new Float32Array([1, 2]);\n'
-                    '  ctx.metric("s", ext.scaleAdd(a, 2, 1));\n'
-                    '} });\n',
-                    encoding="utf8",
-                )
-                base_cmd = [
-                    sys.executable, str(root / "Tools" / "BuildTs.py"), str(ext_proj),
-                    "--build-dir", str(build_dir), "--config", config,
-                    "--ext-dir", str(sample_ext.parent),
-                ]
-                r1 = subprocess.run(base_cmd, capture_output=True, text=True, timeout=60)
-                assert r1.returncode == 0, f"BuildTs with SampleExtension failed:\n{r1.stdout}{r1.stderr}"
-                assert (ext_proj / "dist" / "main.js").is_file()
-                r2 = subprocess.run([*base_cmd, "--check"], capture_output=True, text=True, timeout=60)
-                assert r2.returncode == 0, f"BuildTs --check with SampleExtension failed:\n{r2.stdout}{r2.stderr}"
-                stale = ext_proj / "dist" / "stale.js"
-                stale.write_text("export const stale = 1;\n", encoding="utf8")
-                r3 = subprocess.run(base_cmd, capture_output=True, text=True, timeout=60)
-                assert r3.returncode == 0 and not stale.exists(), f"BuildTs did not clean stale.js:\n{r3.stdout}{r3.stderr}"
-                # The scripts kept in the repository are the ones its sources give.
-                bay = [sys.executable, str(root / "Tools" / "BuildTs.py"), str(root / "Samples" / "Games" / "StylizedBay"),
-                       "--build-dir", str(build_dir), "--config", config, "--check"]
-                r4 = subprocess.run(bay, capture_output=True, text=True, timeout=60)
-                assert r4.returncode == 0, f"StylizedBay: {r4.stdout}{r4.stderr}"
-            else:
-                print("SKIP: BuildTs extension check skipped (esbuild not installed)")
         print(f"ScriptTypecheck: valid TS + {len(negatives)} negative cases passed (skipLibCheck=False)")
     return 0
 

@@ -108,7 +108,7 @@ Result<std::vector<script::Source>> Session::loadSources(const ProjectManifest& 
         if (!insideRoot(manifest.root, entryPath))
             return Error{ErrorCode::OutsideRoot, manifest.entry, "entry escapes project root"};
         if (!fs::is_regular_file(entryPath, ec))
-            return Error{ErrorCode::MissingInput, manifest.entry, "entry JS module does not exist; build it with Tools/BuildTs.py"};
+            return Error{ErrorCode::MissingInput, manifest.entry, "entry JS module does not exist; haniya scripts writes it"};
         auto text = readText(entryPath);
         if (auto* err = std::get_if<Error>(&text)) return *err;
         out.push_back({manifest.entry, std::get<std::string>(std::move(text))});

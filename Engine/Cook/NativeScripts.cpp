@@ -6,7 +6,6 @@
 #include <cstdlib>
 #include <fstream>
 #include <mutex>
-#include <random>
 #include <sstream>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -26,22 +25,6 @@ void writeText(const fs::path& file, std::string_view text) {
     out.write(text.data(), std::streamsize(text.size()));
     if (!out.flush()) throw std::runtime_error(base::pathText(file) + " cannot be written");
 }
-
-// A folder of its own for one compilation.
-class WorkFolder {
-public:
-    WorkFolder() : path_(fs::temp_directory_path() / ("haniya-scripts-" + std::to_string(std::random_device{}()) + std::to_string(std::random_device{}()))) { fs::create_directories(path_); }
-    ~WorkFolder() {
-        std::error_code ec;
-        fs::remove_all(path_, ec);
-    }
-    WorkFolder(const WorkFolder&) = delete;
-    WorkFolder& operator=(const WorkFolder&) = delete;
-    const fs::path& path() const { return path_; }
-
-private:
-    fs::path path_;
-};
 
 #ifdef _WIN32
 using Variables = std::vector<std::wstring>;  // "NAME=value"
@@ -73,13 +56,13 @@ int runLines(const fs::path& folder, const std::string& lines, const Variables& 
 #else
     (void)variables;
     writeText(folder / "run.sh", "cd \"$(dirname \"$0\")\" || exit 1\n(\n" + lines + "\n) > log.txt 2>&1\n");
-    return std::system(("sh '" + base::pathText(folder / "run.sh") + "'").c_str());
+    return std::system(("/bin/sh '" + base::pathText(folder / "run.sh") + "'").c_str());
 #endif
 }
 std::string firstLine(std::string text) { return text.substr(0, text.find_first_of("\r\n")); }
 
 std::optional<CCompiler> commandCompiler(const std::string& command) {
-    WorkFolder work;
+    WorkFolder work("scripts");
     if (runLines(work.path(), command + " --version") != 0) return std::nullopt;
     return CCompiler{firstLine(readText(work.path() / "log.txt")), {}, command};
 }
@@ -94,7 +77,7 @@ std::optional<CCompiler> visualStudio() {
 #else
     const std::string part = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", setup = "vcvars64.bat";
 #endif
-    WorkFolder work;
+    WorkFolder work("scripts");
     if (runLines(work.path(), "\"%ProgramFiles(x86)%\\Microsoft Visual Studio\\Installer\\vswhere.exe\" -utf8 -latest -products * -requires " + part + " -property installationPath") != 0) return std::nullopt;
     const auto found = firstLine(readText(work.path() / "log.txt"));
     if (found.empty()) return std::nullopt;
@@ -139,7 +122,7 @@ public:
 #ifdef _WIN32
         std::call_once(once_, [&] {
             if (compiler_.setup.empty()) return;
-            WorkFolder work;
+            WorkFolder work("scripts");
             if (runLines(work.path(), "chcp 65001 >nul\r\ncall \"" + base::pathText(compiler_.setup) + "\" >nul\r\nset") != 0) return;
             std::istringstream lines(readText(work.path() / "log.txt"));
             for (std::string line; std::getline(lines, line);) {
@@ -201,7 +184,7 @@ Result<NativeScripts> compileScripts(const CCompiler& compiler, const std::map<s
         for (const auto& [name, text] : code.headers) node.params.emplace_back(name, base::sha256(text));
         node.run = [&, i](Context&) {
             return guarded([&] {
-                WorkFolder work;
+                WorkFolder work("scripts");
                 for (const auto& [name, text] : code.headers) writeText(work.path() / name, text);
                 writeText(work.path() / "scripts.c", code.sources[i]);
                 return run(compiler, setup, work.path(), compileLine(compiler), object);
@@ -211,7 +194,7 @@ Result<NativeScripts> compileScripts(const CCompiler& compiler, const std::map<s
     }
     all.run = [&](Context& context) {
         return guarded([&] {
-            WorkFolder work;
+            WorkFolder work("scripts");
             for (std::size_t i = 0; i < context.inputs.size(); ++i) writeText(work.path() / (std::to_string(i) + ".obj"), {reinterpret_cast<const char*>(context.inputs[i]->data()), context.inputs[i]->size()});
             return run(compiler, setup, work.path(), linkLine(compiler, context.inputs.size()), "scripts.bin");
         });

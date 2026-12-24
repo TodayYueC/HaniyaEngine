@@ -39,10 +39,6 @@ jobs:
           -DHANIYA_BUILD_EDITOR=${{ (matrix.backend != 'offline' && matrix.backend != 'sdlgl') && 'ON' || 'OFF' }}
           -DHANIYA_BUILD_RENDER_TRIAL=${{ (matrix.backend != 'offline' && matrix.backend != 'sdlgl') && 'ON' || 'OFF' }}
           -DHANIYA_BUILD_GL_COMPAT=${{ matrix.backend == 'sdlgl' && 'ON' || 'OFF' }}
-      - name: Install the TypeScript tools
-        if: matrix.backend == 'vulkan'
-        working-directory: Tools/ts
-        run: npm install --no-audit --no-fund
       - run: ${{ runner.os == 'Linux' && 'python3' || 'python' }} Tests/Contracts/BuildInventory.py build Release
       - run: cmake --build build --config Release --parallel 4
       - if: matrix.backend != 'offline' && matrix.backend != 'sdlgl'
@@ -83,6 +79,14 @@ jobs:
         run: cmake --install build --config Release --component Game --prefix out/Harbor
       - if: matrix.backend == 'vulkan'
         run: ${{ runner.os == 'Linux' && 'python3' || 'python' }} Tests/NoOpenGL.py build out/Harbor
+      - name: Development package
+        if: matrix.backend == 'vulkan'
+        run: cmake --install build --config Release --component Kit --prefix out/HaniyaEngine
+      - if: matrix.backend == 'vulkan'
+        uses: actions/upload-artifact@v4
+        with:
+          name: HaniyaEngine-${{ matrix.os }}
+          path: out/HaniyaEngine
       - if: runner.os == 'Linux' && matrix.backend == 'dual'
         run: |
           xvfb-run -a python3 Tests/Footprint.py build --graphics

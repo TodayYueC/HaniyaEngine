@@ -11,8 +11,6 @@ import threading
 
 from Pictures import Picture
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from V2Common import find_ts_tool
 
 PROJECT = {"format": 2, "id": "99999999999999999999999999999999", "name": "Preview", "entry": "dist/main.js",
            "window": {"width": 1280, "height": 720}, "shadersDir": "Shaders"}
@@ -91,9 +89,6 @@ def lines_of_text(picture, x0, y0, x1, y1):
 
 
 def main():
-    if not all(find_ts_tool(Path(__file__).resolve().parents[1], *tool, required=False) for tool in (("tsc", "HANIYA_TSC"), ("esbuild", "HANIYA_ESBUILD"))):
-        print("SKIP: tsc and esbuild are not installed")
-        return 77
     exe, extra = Path(sys.argv[1]).resolve(), sys.argv[2:]
     with tempfile.TemporaryDirectory(prefix="haniya-preview-test-") as folder:
         root = Path(folder)

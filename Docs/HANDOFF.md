@@ -3,9 +3,9 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-E` 进行中，`M3-F` 之外的其余 `M3` 任务全部完成
+## 当前状态：`M3-F` 之外的 `M3` 任务全部完成，下一步 `M3-F`
 
-- **`M3-E`**（分四步提交）：① 内容文件分块、并行读取、`ctx.assets` 按需加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Outside.md](Contracts/Outside.md)，已完成；② 渲染管线后台创建、上传显卡不停顿，契约见 [Renderer.md](Contracts/Renderer.md) 的“不停顿的管线与上传”，已完成；③ 加载时窗口保持响应，契约见 [Runtime.md](Contracts/Runtime.md)，已完成；④ 开发包、许可证收集、ZIP 校验与模板。
+- **`M3-E`** ✅（分四步提交）：① 内容文件分块、并行读取、`ctx.assets` 按需加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Outside.md](Contracts/Outside.md)，已完成；② 渲染管线后台创建、上传显卡不停顿，契约见 [Renderer.md](Contracts/Renderer.md) 的“不停顿的管线与上传”，已完成；③ 加载时窗口保持响应，契约见 [Runtime.md](Contracts/Runtime.md)，已完成；④ 免编译开发包、`haniya scripts`、`pack`、`verify`、许可证收集与两种模板，契约见 [Package.md](Contracts/Package.md)；`Tools/` 里的 `BuildTs`、`PackV2`、`TsPackages`、`V2Common` 与 npm 安装步骤已删除。
 - **`M3-G`**：主流格式的图片、字体、模型与声音，块压缩，C++ 扩展的内容输入与字体，契约见 [Import.md](Contracts/Import.md) 与 [Extensions.md](Contracts/Extensions.md)；格式库在 `Engine/Formats`，与主程序的接口是 `Engine/Import/FormatModule.hpp`。
 - **`M3-D`**：发行版不编译着色器；贴图、材质、天空与调色可以烘焙，契约见 [Cook.md](Contracts/Cook.md)，样例 `Samples/Basics/BakedLook`。
 - **`M3-C`**：几何与批次优化，契约见 [Renderer.md](Contracts/Renderer.md) 的“几何优化”。
@@ -79,4 +79,6 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-E` 第 ④ 步：免编译开发包（`haniya`、`player`、类型声明、模板、说明与样例），`haniya pack` 或等价命令在没有编译器、Python 与 Node 的机器上完成新建、运行与打包；许可证自动收集；独立的 ZIP 校验；离线调试映射。
+开始 `M3-F`（[ImplementationPlan.md](ImplementationPlan.md) 对应行）：先用开发包把 `StylizedBay` 打包并从标题玩到终幕，再让没有接触过引擎的 AI 只凭开发包做一个游戏；随后做 E01、E02 对比、逐条核对 D-010 第 7 节，以及全量验证（`build-vk` 串行全部测试、`build-c4`、双显卡、WSL、长时间运行、打包、CI），写成 `Docs/Contracts/M3Report.md`。
+
+各任务留给 `M3-F` 的项目：Linux 上的窗口应答、管线后台创建与 `pack`；UHD 770 在 1080p、渲染分辨率不低于 75% 时 P95 不低于 30 帧；导出的 `.glb` 在其他软件中打开；关闭 `M3-H` 各能力时的帧时间对比；其他显示缩放下的预览窗口；Linux 上编译后脚本的速度。

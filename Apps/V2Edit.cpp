@@ -24,6 +24,7 @@ Json editCommand(int argc, char** argv) {
     auto requests = Json::parse(text);
     if (!requests.is_array()) requests = Json::array({requests});
 
+    (void)freshScripts(args.positional[0], false);  // Objects and their members come from the code.
     const auto editor = v2host::require(operations::SceneEditor::open(args.positional[0]));
     const auto manifest = v2host::require(runtime::loadProject(args.positional[0]));
     const auto fonts = v2host::executableDirectory() / "fonts";

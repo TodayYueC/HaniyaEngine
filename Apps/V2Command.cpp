@@ -59,12 +59,14 @@ Json operations(int argc, char** argv) {
     const auto request = Json::parse(v2host::readText(args.positional[1]));
     const auto& ops = request.at("ops");
     if (!ops.is_array()) throw std::invalid_argument("expected ops array");
+    const auto scripts = freshScripts(args.positional[0], false);
     const bool measure = std::any_of(ops.begin(), ops.end(), [](const Json& op) { return op.value("op", "") == "profile"; });
     return withHost(args, measure, [&](V2Host& host) {
         prepare(host, request);
         host.open(args.positional[0], request.value("seed", std::uint64_t{1}));
         Json result{{"backend", "vulkan"}, {"device", host.device->adapter().name},
                     {"viewport", {host.width, host.height}}, {"results", Json::array()}};
+        if (!scripts.is_null()) result["typescript"] = scripts;
         if (auto log = host.takeLog(); !log.is_null()) result["log"] = std::move(log);  // While it loaded.
         for (const auto& op : ops) {
             auto item = host.run(op);
@@ -86,6 +88,7 @@ Json profile(int argc, char** argv) {
     Json request = {{"viewport", {1280, 720}}, {"ops", Json::array()}};
     if (const auto it = args.options.find("--request"); it != args.options.end()) request.update(Json::parse(v2host::readText(it->second)));
     if (const auto it = args.options.find("--size"); it != args.options.end()) request["viewport"] = asJson(sizeOf(it->second));
+    (void)freshScripts(args.positional[0], false);
     return withHost(args, true, [&](V2Host& host) {
         prepare(host, request);
         host.open(args.positional[0], request.value("seed", std::uint64_t{1}));
@@ -98,10 +101,13 @@ Json test(int argc, char** argv) {
     const auto usage = usageOf("test");
     const auto args = parse(argc, argv, usage, {"--size", "--max-steps"});
     if (args.positional.empty() || args.positional.size() > 2) throw std::invalid_argument(usage);
+    const auto scripts = freshScripts(args.positional[0], true);
     return withHost(args, false, [&](V2Host& host) {
         const auto it = args.options.find("--size");
         prepare(host, {{"viewport", it == args.options.end() ? Json{640, 360} : asJson(sizeOf(it->second))}});
-        return runTests(host, args.positional[0], args.positional.size() > 1 ? args.positional[1] : "", number(args, "--max-steps", std::uint64_t{36000}));
+        auto result = runTests(host, args.positional[0], args.positional.size() > 1 ? args.positional[1] : "", number(args, "--max-steps", std::uint64_t{36000}));
+        if (!scripts.is_null()) result["typescript"] = scripts;
+        return result;
     });
 }
 #ifdef HANIYA_PREVIEW
@@ -110,6 +116,7 @@ Json serve(int argc, char** argv) {
     const auto args = parse(argc, argv, usage, {"--data", "--ticks"}, {"--"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     const auto data = args.options.find("--data");
+    (void)freshScripts(args.positional[0], false);
     runServer({args.positional[0], data == args.options.end() ? std::filesystem::path{} : base::pathOf(data->second), v2host::executableDirectory() / "fonts",
                args.game, number(args, "--ticks", std::uint64_t{0}), true});
     return {{"event", "ended"}};
@@ -147,7 +154,10 @@ Json v2Command(int argc, char** argv) {
         throw std::invalid_argument("serve: this build has no player");
 #endif
     }
+    if (command == "scripts") return scriptsCommand(argc, argv);
     if (command == "build") return buildCommand(argc, argv);
+    if (command == "pack") return packCommand(argc, argv);
+    if (command == "verify") return verifyCommand(argc, argv);
     if (command == "trace") return traceCommand(argc, argv);
     if (command == "edit") return editCommand(argc, argv);
     if (command == "test") return test(argc, argv);

@@ -36,7 +36,7 @@ HaniyaEngine 为 AI Agent 完成整个游戏而设计：理解工程、编写代
 | 修复 | `reload` 与 `shader` 替换运行中的代码，失败时返回诊断并保留旧版本 |
 | 验证 | `recordStart`、`recordFinish` 与 `replay` 重跑一段过程，报告最早出现差异的那一步；`haniya test` 运行游戏自带的测试，失败时给出所在步、对象与数值 |
 | 提速 | `haniya profile` 把一帧的耗时分到系统、脚本片段、绘制阶段与 GPU Pass，并指出最慢的部分 |
-| 发行 | `Tools/PackV2.py` 生成独立包，并在干净目录中测试 |
+| 发行 | `haniya pack` 生成独立的文件夹与 ZIP，检查后在空目录中试运行 |
 
 例如，AI 查询示例游戏中的一个像素，会得到如下结果（有删减）：
 
@@ -57,7 +57,7 @@ HaniyaEngine 为 AI Agent 完成整个游戏而设计：理解工程、编写代
 }
 ```
 
-这个位置就是创建玩家的那次 `ctx.spawn` 调用。用 `Tools/BuildTs.py` 构建过的工程带有源码映射，位置直接指向 TypeScript 源码。发行包不含映射，此时给出 JavaScript 的位置，例如 `dist/main.js:117:24`。
+这个位置就是创建玩家的那次 `ctx.spawn` 调用。用 `haniya scripts` 转译过的工程带有源码映射，位置直接指向 TypeScript 源码。发行包不含映射，此时给出 JavaScript 的位置，例如 `dist/main.js:117:24`。
 
 ## 支撑 AI 主导的能力
 
@@ -98,15 +98,15 @@ AI 和人通常只在第 4 层工作。内核保持精简，大型系统以可�
 | 增量构建、剥离静态生成器、场景文件 | 可用（M3） |
 | 代码搭的地图成为真实地图、在预览窗口中直接编辑 | 可用（M3） |
 | 发行构建把脚本编译成机器码 | 可用（打包的电脑需有 C 编译器） |
-| 第三方代码包、文件与网络等基础接口 | 计划中（M3） |
-| 着色器预编译与光影烘焙、免编译开发包 | 计划中（M3） |
+| 第三方代码包、文件与网络等基础接口 | 可用（M3） |
+| 着色器预编译与材质烘焙、免编译开发包 | 可用（M3） |
 | 物理、骨骼动画、导航与 2D 扩展包，由 AI 主导制作的完整小游戏 | 计划中（M4 前半） |
 | 更多素材格式：其他图片格式、FBX 与 DAE 模型、流式音乐、视频 | 计划中（M3 至 M4，见[格式清单](Docs/Decisions/D-008-AssetFormats.md)） |
 | 大世界、更多阴影类型、遮挡剔除、体积雾 | 计划中（M4 后半，见[能力清单](Docs/Decisions/D-009-CapabilityFirst.md)） |
 | 人与 AI 共用的统一桌面编辑器 | 计划中（M5） |
 | 完整的 2D 与 3D 代表游戏、v1.0 | 计划中（M6） |
 
-AI 目前还不能查询物理状态；打包后的游戏在 M3 之前不能使用自定义着色器。开发与硬件测试主要在 Windows 上进行，Linux 由 CI 使用软件 Vulkan 驱动构建和测试。
+AI 目前还不能查询物理状态。开发与硬件测试主要在 Windows 上进行，Linux 由 CI 使用软件 Vulkan 驱动构建和测试。
 
 旧 v1 路径（Lua 脚本、raylib、现有桌面编辑器，以及 Harbor、Switchback、Glide、Orchard、Valley 样例）已经冻结，将在 M6 移除。计划见[路线图](Docs/Roadmap.md)，测试证据见[进度台账](Docs/Progress.md)。
 
@@ -126,8 +126,9 @@ cmake --build build-vk --config Release --parallel
 [Prism Drift](Samples/Games/Starter/src/main.ts) 是一个用 TypeScript 编写、带一个 C++ 扩展的街机小游戏。
 
 ```powershell
-python Tools/PackV2.py Samples/Games/Starter --build-dir build-vk --out build-vk/pkg/Starter --verify
-build-vk/pkg/Starter/player.exe
+Copy-Item build-vk/extensions/Release/starter_ext.dll Samples/Games/Starter/Extensions
+build-vk/Release/haniya.exe pack --out build-vk/pkg/Starter Samples/Games/Starter
+& "build-vk/pkg/Starter/Prism Drift.exe"
 ```
 
 **3. 像 AI 一样玩**
@@ -157,7 +158,7 @@ build-vk/Release/haniya.exe v2 build-vk/pkg/Starter build-vk/request.json
 
 **4. 打开 3D 示例，边改边看**
 
-[海湾灯节](Samples/Games/StylizedBay/src/main.ts) 是一个风格化 3D 游戏：代码生成的建筑、导入的模型、自定义的水面、天空与光照着色器，以及 10 万个 GPU 粒子。保存 `.ts` 或 `.slang` 文件后，窗口会自动重载。需要先按第 5 步安装 TypeScript 工具。
+[海湾灯节](Samples/Games/StylizedBay/src/main.ts) 是一个风格化 3D 游戏：代码生成的建筑、导入的模型、自定义的水面、天空与光照着色器，以及 10 万个 GPU 粒子。保存 `.ts` 或 `.slang` 文件后，窗口会自动重载。
 
 ```powershell
 build-vk/Release/haniya.exe preview Samples/Games/StylizedBay
@@ -167,11 +168,19 @@ build-vk/Release/haniya.exe preview Samples/Games/StylizedBay
 
 **5. 修改游戏**
 
-首次使用先安装 TypeScript 工具。修改 `Samples/Games/Starter/src` 中的文件后，重新构建脚本，再重复第 2 步。
+修改 `Samples/Games/Starter/src` 中的文件后，重新转译脚本，再重复第 2 步。
 
 ```powershell
-cd Tools/ts && npm install && cd ../..
-python Tools/BuildTs.py Samples/Games/Starter
+build-vk/Release/haniya.exe scripts Samples/Games/Starter
+```
+
+**6. 不用本仓库，制作自己的游戏**
+
+免编译开发包是一个文件夹，不需要编译器、Python 或 Node.js，用法见其[说明](Docs/Kit.md)。
+
+```powershell
+cmake --install build-vk --config Release --component Kit --prefix HaniyaKit
+HaniyaKit/haniya.exe new MyGame
 ```
 
 <details>

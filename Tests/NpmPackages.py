@@ -6,9 +6,6 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Tools"))
-from V2Common import find_ts_tool
 
 MAIN = """import { defineAsset, defineSystem, gen } from "@haniya/engine";
 import noise, { scale } from "@tiny/noise";
@@ -36,9 +33,6 @@ def package(modules, name, files, **about):
 
 
 def main():
-    if not (find_ts_tool(ROOT, "tsc", "HANIYA_TSC", required=False) and find_ts_tool(ROOT, "esbuild", "HANIYA_ESBUILD", required=False)):
-        print("NpmPackages: tsc or esbuild is not installed")
-        return 77
     exe, flags = Path(sys.argv[1]).resolve(), sys.argv[2:]
     with tempfile.TemporaryDirectory(prefix="haniya-npm-") as d:
         root = Path(d)
@@ -49,10 +43,9 @@ def main():
             return json.loads(done.stdout)
 
         def build(good=True, *args):
-            done = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "Tools/BuildTs.py"), str(game), "--dts", str(root / "engine.d.ts"), *args],
-                                  capture_output=True, text=True, encoding="utf8", timeout=300)
-            assert (done.returncode == 0) is good, done.stdout + done.stderr
-            return done.stdout + done.stderr
+            said = haniya("scripts", *args, game)
+            assert said["ok"] is good, said
+            return json.dumps(said["result"], ensure_ascii=False) if good else said["error"]
 
         def metrics(project):
             (root / "request.json").write_text('{"ops": [{"op": "step"}]}', encoding="utf8")
@@ -60,7 +53,7 @@ def main():
             assert said["ok"], said
             return said["result"]["results"][0]["metrics"]
 
-        assert haniya("new", game)["ok"] and haniya("dts", "--out", root / "engine.d.ts")["ok"]
+        assert haniya("new", game)["ok"]
         (game / "src/main.test.ts").unlink()
         main_ts = game / "src/main.ts"
         main_ts.write_text(MAIN, encoding="utf8")
@@ -83,7 +76,7 @@ def main():
         assert "counter" not in said, "the license of counter is in COPYING"
         expected = {"noise": 1, "path": 5, "twice": 42, "step": 5, "same": 1}
         assert metrics(game) == expected, metrics(game)
-        assert not (game / ".haniya").exists()
+        assert sorted(p.name for p in (game / ".haniya").iterdir()) == ["engine.d.ts", "tsconfig.json", "types.json"]
         build(True, "--check")
         # The places of the game's own code are where they were.
         assert (game / "dist/main.js").read_text(encoding="utf8").splitlines()[1].startswith("import noise, { scale } from \"./npm/@tiny/noise.js\"")

@@ -72,7 +72,7 @@ modules = {
                           [operations/"include", runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include",
                            root/"Engine/Schema/include", root/"Authoring/include"]),
     # M3-A: the build graph. A development tool above the runtime; nothing links it but tools and tests.
-    "haniya_cook": ("Cook", cook, cook/"include", {"haniya_runtime", "haniya_script_native", "nlohmann_json::nlohmann_json", "Threads::Threads"},
+    "haniya_cook": ("Cook", cook, cook/"include", {"haniya_runtime", "haniya_script_native", "haniya_zip", "nlohmann_json::nlohmann_json", "Threads::Threads"},
                     [cook/"include", script/"Native", runtime/"include", extensions/"include", script/"include", systems/"include", importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
 }
 # Fetched third-party sources and include directories a module may compile in, by label.
@@ -85,7 +85,7 @@ external = {"Base": {"immintrin.h", "cpuid.h", "intrin.h"},  # SHA-256 in hardwa
             "Runtime": {"nlohmann/json.hpp", "windows.h", "unistd.h", "io.h"},  # installed memory, and files that are on the disk
             "Net": {"curl/curl.h", "enet.h", "nlohmann/json.hpp", "iphlpapi.h", "ifaddrs.h", "net/if.h"},  # the addresses of this computer
             "Operations": {"nlohmann/json.hpp"},
-            "Cook": {"nlohmann/json.hpp", "windows.h", "fcntl.h", "sys/file.h", "unistd.h"},  # file locks between processes
+            "Cook": {"nlohmann/json.hpp", "windows.h", "fcntl.h", "sys/file.h", "unistd.h", "sys/wait.h", "miniz.h"},  # file locks between processes, and other programs
             "Content": {"mapbox/earcut.hpp", "meshoptimizer.h"},
             "Formats": {"webp/decode.h", "webp/demux.h", "lunasvg.h", "plutovg.h", "openexr.h", "basisu_transcoder.h", "basisu_astc_helpers.h", "basisu_astc_hdr_core.h", "zstd.h", "bcdec.h", "etcdec.h", "bc7enc.h", "rgbcx.h", "woff2/decode.h", "libdeflate.h", "ufbx.h", "pugixml.hpp", "draco/compression/decode.h"},
             "Import": {"windows.h", "dlfcn.h", "unistd.h", "nlohmann/json.hpp", "stb_image_write.h", "stb_image.h", "wuffs-v0.4.c", "vorbis/codec.h", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h", "meshoptimizer.h"},

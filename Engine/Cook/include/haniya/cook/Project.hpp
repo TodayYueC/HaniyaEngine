@@ -2,6 +2,7 @@
 // Builds a v2 project: its scripts, static content, imported files and shaders become nodes of one
 // build graph, and only what changed is made again.
 #include <haniya/cook/Builder.hpp>
+#include <haniya/cook/Package.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <haniya/script/Build.hpp>
 
@@ -47,6 +48,7 @@ struct BuildOptions {
     // Machine code of the scripts for this computer's platform, which takes a C compiler. Without code they run
     // interpreted: the same results, several times slower.
     enum class Scripts { CompiledIfPossible, Compiled, Interpreted } scripts = Scripts::CompiledIfPossible;
+    std::optional<Packaging> package{};       // Adds the player, and makes a ZIP file of `out`.
     std::filesystem::path map{};              // For developers, from the release back to its sources. Beside `out` unless given.
 };
 
@@ -69,6 +71,7 @@ struct Released {
     std::size_t shaders{};                    // Programs in its shader library.
     std::vector<runtime::EditState> edits{};  // Changes by hand, and what the code has there.
     std::vector<Standing> standing{};
+    std::optional<Packed> package{};
 };
 
 struct NodeReport {
@@ -91,6 +94,8 @@ struct Report {
 };
 // For programs: a summary, then `which` nodes: "all", "changed" (all that were not reused), a kind or an id.
 std::string reportJson(const Report&, const std::string& which = "changed");
+
+std::string checkedJson(const Checked&);
 
 [[nodiscard]] Result<Report> build(const std::filesystem::path& project, const Hosting&, const BuildOptions& = {});
 // What the last build of the project found out, without building.

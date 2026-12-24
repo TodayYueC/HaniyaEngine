@@ -2,7 +2,10 @@
 // file that leads from there back to the TypeScript.
 #include "Release.hpp"
 #include "Files.hpp"
+#include "Package.hpp"
+#include "Zip.hpp"
 #include <haniya/base/Digest.hpp>
+#include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
 #include <haniya/content/Archive.hpp>
 #include <haniya/content/Codec.hpp>
@@ -45,14 +48,19 @@ public:
             const KnownNodes& before)
         : project_(project), hosting_(hosting), program_(program), stripped_(stripped), scripts_(scripts), builder_(builder), sources_(sources), before_(before) {}
 
-    Result<Released> run(const fs::path& folder, const fs::path& map) {
+    Result<Released> run(const Destination& to) {
+        const auto& [folder, map, package, stop] = to;
+        const auto zip = package ? package->zip : fs::path{};
         out_.folder = folder;
         out_.map = map;
         std::error_code ec;
-        const auto inside = map.lexically_relative(folder);
-        if (!inside.empty() && *inside.begin() != "..")
-            return Error{ErrorCode::InvalidValue, shown(map), "the map shows the source and must not be in the release; choose a place outside of " + shown(folder)};
-        Replacement place(folder, map);
+        const auto within = [&](const fs::path& file) {
+            const auto inside = file.lexically_relative(folder);
+            return !inside.empty() && *inside.begin() != "..";
+        };
+        if (within(map)) return Error{ErrorCode::InvalidValue, shown(map), "the map shows the source and must not be in the release; choose a place outside of " + shown(folder)};
+        if (!zip.empty() && (within(zip) || zip == map)) return Error{ErrorCode::InvalidValue, shown(zip), "the ZIP file needs a place of its own outside of " + shown(folder)};
+        Replacement place(folder, {map, zip});
         if (auto error = place.recover()) return *error;
         if (fs::exists(folder, ec) && !fs::is_empty(folder, ec)) {
             // Only what an earlier build wrote may go.
@@ -60,6 +68,8 @@ public:
             const auto* manifest = std::get_if<runtime::ProjectManifest>(&before);
             if (!manifest || !manifest->built) return Error{ErrorCode::Conflict, shown(folder), "is not empty and holds no earlier release; choose another folder"};
         }
+        if (!zip.empty() && fs::exists(zip, ec) && !zipHas(zip, {"project.haniya", packageList}))
+            return Error{ErrorCode::Conflict, shown(zip), "exists and holds no earlier package; choose another name"};
         work_ = place.work();
         if (auto error = make()) return *error;
         (void)importers::takeUsedModules();  // By the build itself.
@@ -70,7 +80,18 @@ public:
         auto decoders = packDecoders(work_, project_.manifest.build.formats, importers::takeUsedModules());
         if (auto* error = std::get_if<Error>(&decoders)) return *error;
         out_.decoders = std::get<0>(std::move(decoders));
-        if (auto error = write(place.workMap(), bytesOf(mapJson().dump(1, ' ', false, Json::error_handler_t::replace)))) return *error;
+        if (auto error = write(place.work(map), bytesOf(mapJson().dump(1, ' ', false, Json::error_handler_t::replace)))) return *error;
+        if (package) {
+            const bool wide = std::ranges::any_of(originals_, [](const auto& module) { return hasWideText(module.second); }) || std::ranges::any_of(copied_, [&](const auto& name) {
+                const auto* bytes = name.ends_with(".json") ? std::get_if<Bytes>(&sources_.read(name).bytes) : nullptr;
+                return bytes && hasWideText({reinterpret_cast<const char*>(bytes->data()), bytes->size()});
+            });
+            auto packed = cook::package(work_, project_.manifest, place.work(zip), *package, {package->run, {project_.manifest.root, package->players}, stop}, wide);
+            if (auto* error = std::get_if<Error>(&packed)) return *error;
+            out_.package = std::get<0>(std::move(packed));
+            out_.package->zip = zip;
+        }
+        if (stop && stop()) return Error{ErrorCode::Conflict, shown(folder), "was stopped"};
         if (auto error = place.commit()) return *error;
         for (const auto& entry : fs::recursive_directory_iterator(folder, ec))
             if (entry.is_regular_file(ec)) ++out_.files, out_.bytes += entry.file_size(ec);
@@ -105,11 +126,11 @@ private:
             if (auto error = write(work_ / scriptsFile, *scripts_->library)) return error;
             out_.compiler = scripts_->compiler, out_.compiledFunctions = scripts_->functions, out_.interpreted = scripts_->interpreted, out_.scriptBytes = scripts_->library->size();
         }
-        // The licenses of the npm packages that Tools/BuildTs.py put there.
+        // The licenses of the npm packages that `haniya scripts` put there.
         const auto packages = manifest.modulesDir + "/npm/";
         if (std::any_of(stripped_.modules.begin(), stripped_.modules.end(), [&](const auto& m) { return m.first.starts_with(packages); })) {
             auto text = readerOf(project_)(packages + "licenses.txt");
-            if (auto* error = std::get_if<Error>(&text)) return Error{error->code, packages + "licenses.txt", "the licenses of npm packages have to come with the game; run Tools/BuildTs.py again"};
+            if (auto* error = std::get_if<Error>(&text)) return Error{error->code, packages + "licenses.txt", "the licenses of npm packages have to come with the game; run haniya scripts again"};
             if (auto error = write(work_ / "licenses/npm.txt", std::get<Bytes>(text))) return error;
         }
         for (const auto* files : {&manifest.sounds, &manifest.fonts})
@@ -122,6 +143,8 @@ private:
             if (!fs::exists(manifest.root / fs::path(std::u8string(path.begin(), path.end())), ec)) return Error{ErrorCode::MissingInput, "build.include", path + " does not exist"};
             if (auto error = copyFolder(path)) return error;
         }
+        if (std::error_code ec; fs::is_directory(manifest.root / "licenses", ec))  // Of what the author did not make.
+            if (auto error = copyFolder("licenses")) return error;
         if (manifest.build.shaderCompiler)  // New shaders may include them.
             if (auto error = copyFolder(manifest.shadersDir)) return error;
         const auto start = std::find_if(manifest.scenes.begin(), manifest.scenes.end(), [&](const auto& s) { return s.id == manifest.startScene; });
@@ -370,10 +393,10 @@ private:
 }  // namespace
 
 Result<Released> writeRelease(Opened& project, const Hosting& hosting, const script::Program& program, const Stripped& stripped, const std::optional<NativeScripts>& scripts, Builder& builder,
-                              Sources& sources, const KnownNodes& before, const fs::path& folder, const fs::path& map) {
+                              Sources& sources, const KnownNodes& before, const Destination& to) {
     Release release(project, hosting, program, stripped, scripts, builder, sources, before);
     if (auto error = release.prepare()) return *error;
-    auto out = release.run(folder, map);
+    auto out = release.run(to);
     if (auto* made = std::get_if<Released>(&out)) made->removedModules = stripped.removed, made->notes.insert(made->notes.begin(), stripped.notes.begin(), stripped.notes.end());
     return out;
 }
