@@ -1,39 +1,15 @@
 #include <haniya/content/Evaluate.hpp>
 #include <haniya/content/Levels.hpp>
+#include <haniya/content/Parallel.hpp>
 #include <haniya/base/Digest.hpp>
 #include <algorithm>
 #include <cmath>
-#include <atomic>
 #include <set>
-#include <thread>
+#include <unordered_map>
+#include <utility>
 
 namespace haniya::content {
-namespace {
-std::size_t bytesUsed(const ImageAsset& image) { return image.texture.bytes(); }
-std::size_t bytesUsed(const ModelAsset& model) {
-    std::size_t size = model.nodes.size() * sizeof(NodeAsset) + model.materials.size() * sizeof(MaterialAsset);
-    for (const auto& image : model.images) size += bytesUsed(image);
-    for (const auto& mesh : model.meshes) size += render::bytes(mesh.data);
-    return size;
-}
-std::size_t bytesUsed(const ContourSet& profile) {
-    std::size_t size = profile.rings.size() * sizeof(Contour);
-    for (const auto& ring : profile.rings) size += ring.size() * sizeof(render::Vec2);
-    return size;
-}
-
-std::size_t bytesUsed(const SoundAsset& sound) { return sound.samples.size() * sizeof(float); }
-std::size_t bytesUsed(const FontAsset& font) { return font.bytes.size(); }
-std::size_t bytesUsed(const SurfaceAsset&) { return sizeof(SurfaceAsset); }
-std::size_t bytesUsed(const SceneAsset& scene) { return scene.objects.size() * sizeof(PlacedObject); }
-
-base::AssetId identity(std::string_view scope, std::string_view key) {
-    const auto hi = base::Hasher{}.text("generator").text(scope).text(key).value();
-    const auto lo = base::Hasher{}.text("member").text(scope).text(key).value();
-    return *base::AssetId::decode(base::hex(hi) + base::hex(lo | 1));
-}
-}
-
+std::string whereIs(const std::string& scope, const Node&);
 std::string_view valueKind(const Value& value) noexcept {
     if (std::holds_alternative<ImageAsset>(value)) return "image";
     if (std::holds_alternative<ModelAsset>(value)) return "model";
@@ -100,29 +76,36 @@ Status Product::publish(std::string key, Output& output) const {
     return Error{ErrorCode::Unsupported, std::move(key), "only image, model, sound and font products can be published to Output"};
 }
 
-void Graph::provide(std::span<const Packed> packed) {
-    for (const auto& each : packed)
-        if (each.value) provided_.emplace(each.node.key, &each);
+void addLevels(Product& product) {
+    if (product.lifetime != Lifetime::Static || product.internal || product.drawn) return;
+    const auto* model = std::get_if<ModelAsset>(product.value.get());
+    if (!model || std::none_of(model->meshes.begin(), model->meshes.end(), [](const auto& m) { return wantsLevels(m.data); })) return;
+    if (auto made = withLevels(*model)) product.drawn = std::make_shared<const Value>(std::move(*made));
 }
 
 void Graph::addLevels() {
-    std::vector<Product*> todo;
-    for (auto& [key, product] : products_)
-        if (product.lifetime == Lifetime::Static && !product.internal && !product.drawn)
-            if (const auto* model = std::get_if<ModelAsset>(product.value.get()); model && std::any_of(model->meshes.begin(), model->meshes.end(), [](const auto& m) { return wantsLevels(m.data); }))
-                todo.push_back(&product);
-    std::atomic<std::size_t> next{0};
-    const auto work = [&] {
-        for (std::size_t i; (i = next++) < todo.size();)
-            if (auto made = withLevels(std::get<ModelAsset>(*todo[i]->value))) todo[i]->drawn = std::make_shared<const Value>(std::move(*made));
+    std::vector<Product*> all;
+    for (auto& [key, product] : products_) all.push_back(&product);
+    inParallel(all.size(), [&](std::size_t i) { content::addLevels(*all[i]); });
+}
+
+Status Graph::add(std::vector<Product> products, std::vector<std::string> keys) {
+    std::set<const Value*> accounted;
+    std::size_t cost = 0;
+    const auto count = [&](const Product& product) {
+        if (accounted.insert(product.value.get()).second) cost += bytesUsed(*product.value);
     };
-    std::vector<std::jthread> helpers;
-    for (std::size_t i = 1; i < std::min<std::size_t>(std::thread::hardware_concurrency(), todo.size()); ++i) helpers.emplace_back(work);
-    work();
+    for (const auto& [key, product] : products_) count(product);
+    for (std::size_t i = 0; i < products.size(); ++i) {
+        count(products[i]);
+        if (auto error = limit_.check(keys[i], double(cost))) return error;
+    }
+    for (std::size_t i = 0; i < products.size(); ++i) products_.insert_or_assign(std::move(keys[i]), std::move(products[i]));
+    return {};
 }
 
 Status Graph::update(const Registry& registry, std::span<const Node> nodes, std::uint64_t sessionSeed,
-                     base::Tick tick, FileReader reader) {
+                     base::Tick tick, FileReader reader, const std::function<bool(const Node&)>& wanted) {
     if (scope_.empty()) return Error{ErrorCode::InvalidValue, scope_, "expected scope"};
     std::map<std::string, const Node*> declarations;
     for (const auto& n : nodes) {
@@ -133,110 +116,43 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
     }
 
     // Index previous products by recipe so renamed/reordered/duplicated nodes reuse immutable values.
-    struct Made {
-        std::shared_ptr<const Value> value;
-        std::uint64_t fingerprint{};
-        std::shared_ptr<const std::vector<Loss>> losses;
-        std::shared_ptr<const Value> drawn;
-    };
-    std::map<std::uint64_t, Made> byRecipe;
-    for (const auto& [k, product] : products_)
-        byRecipe.try_emplace(product.recipe, Made{product.value, product.fingerprint, product.losses, product.drawn});
-    std::map<std::string, Result<std::vector<std::uint8_t>>, std::less<>> files;  // Read once per update.
+    std::unordered_map<std::uint64_t, const Product*> byRecipe;
+    for (const auto& [k, product] : products_) byRecipe.try_emplace(product.recipe, &product);
+    Files files;  // Read once per update.
+    const Making making{registry, scope_, sessionSeed, tick, std::move(reader)};
 
-    const auto whereIs = [&](const Node& node) {
-        return node.location.empty() ? scope_ + "/" + node.key : node.location + " " + node.key;
-    };
     std::map<std::string, Product> next;
     std::set<const Value*> accounted;
     std::size_t cost = 0, evaluated = 0, cached = 0, used = 0;
-    const auto count = [&](const std::shared_ptr<const Value>& value, const std::string& where) -> Status {
-        if (!accounted.insert(value.get()).second) return {};
-        const auto bytes = std::visit([](const auto& a) { return bytesUsed(a); }, *value);
-        if (auto error = limit_.check(where, double(cost) + double(bytes))) return error;
-        cost += bytes;
-        return {};
-    };
     std::array<std::size_t, 3> byLifetime{};
     const auto evaluate = [&](const Node& node) -> Status {
-        const auto where = whereIs(node);
+        std::optional<Product> made;
         if (const auto ready = provided_.find(node.key); ready != provided_.end()) {
-            const auto& [about, fingerprint, value] = *ready->second;
-            if (auto error = count(value, where)) return error;
-            next.emplace(node.key, Product{identity(scope_, node.key), base::Hasher{}.text("packed").u64(fingerprint).value(), fingerprint, node.lifetime,
-                                           node.location, value, node.memberPath, node.internal, nullptr});
+            made = ready->second;
             ++used;
-            return {};
-        }
-        auto checked = prepare(registry, node, where, sessionSeed);
-        if (auto* error = std::get_if<Error>(&checked)) return *error;
-        auto& prepared = std::get<Prepared>(checked);
-        if (auto error = readFiles(prepared, reader, files)) return error;
-
-        const bool dynamic = node.lifetime == Lifetime::Dynamic;
-        base::Hasher hash;
-        hash.text(node.op).u64(prepared.op->version).u64(unsigned(node.lifetime)).u64(prepared.seed);
-        if (dynamic) hash.u64(tick.value);
-        for (const auto& [name, value] : prepared.params) hash.text(name).f64(value);
-        for (const auto& [name, value] : prepared.options) hash.text("opt:" + name).text(value);
-        for (const auto& [name, values] : prepared.arrays) {
-            hash.text("arr:" + name).u64(values.size());
-            for (double v : values) hash.f64(v);
-        }
-        for (const auto& [name, bytes] : node.blobs) {
-            hash.text("blob:" + name).u64(bytes.size());
-            if (!bytes.empty()) hash.text({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
-        }
-        for (const auto& [path, content] : prepared.files) {
-            const auto* bytes = std::get_if<0>(content);
-            hash.text("file:" + path).u64(bytes ? bytes->size() : UINT64_MAX);
-            if (bytes && !bytes->empty()) hash.text({reinterpret_cast<const char*>(bytes->data()), bytes->size()});
-        }
-        for (const auto& ring : node.rings) {
-            hash.u64(ring.size());
-            for (auto point : ring) hash.f32(point.x).f32(point.y);
-        }
-        std::vector<const Value*> inputs;
-        inputs.reserve(node.inputs.size());
-        for (std::size_t idx = 0; idx < node.inputs.size(); ++idx) {
-            const auto& product = next.at(node.inputs[idx]);
-            // Hash slot index + upstream fingerprint (not upstream node's key name) so renaming
-            // or rewriting an upstream rule with identical output preserves downstream cache hits.
-            hash.u64(idx).u64(product.fingerprint);
-            inputs.push_back(product.value.get());
-        }
-        const auto recipe = hash.value();
-        std::shared_ptr<const Value> value;
-        std::uint64_t fingerprint = 0;
-        std::shared_ptr<const std::vector<Loss>> losses;
-        std::shared_ptr<const Value> drawn;
-        const auto old = products_.find(node.key);
-        if (old != products_.end() && old->second.recipe == recipe) {
-            value = old->second.value;
-            fingerprint = old->second.fingerprint;
-            losses = old->second.losses;
-            drawn = old->second.drawn;
-            ++cached;
-        } else if (auto hit = byRecipe.find(recipe); hit != byRecipe.end()) {
-            value = hit->second.value;
-            fingerprint = hit->second.fingerprint;
-            losses = hit->second.losses;
-            drawn = hit->second.drawn;
-            ++cached;
         } else {
-            auto made = content::evaluate(prepared, inputs, dynamic ? std::optional{tick} : std::nullopt, {limit_.bytes - cost, limit_.setting});
-            if (auto* error = std::get_if<Error>(&made)) return *error;
-            auto& [asset, reported] = std::get<Evaluated>(made);
-            fingerprint = std::visit([](const auto& a) { return digest(a); }, asset);
-            value = std::make_shared<const Value>(std::move(asset));
-            if (!reported.empty()) losses = std::make_shared<const std::vector<Loss>>(std::move(reported));
-            byRecipe.emplace(recipe, Made{value, fingerprint, losses, nullptr});
-            ++evaluated;
-            ++byLifetime[std::size_t(node.lifetime)];
+            std::vector<const Product*> inputs;
+            inputs.reserve(node.inputs.size());
+            for (const auto& input : node.inputs) inputs.push_back(&next.at(input));
+            const auto known = [&](std::uint64_t recipe) -> const Product* {
+                const auto old = products_.find(node.key);
+                if (old != products_.end() && old->second.recipe == recipe) return &old->second;
+                const auto hit = byRecipe.find(recipe);
+                return hit == byRecipe.end() ? nullptr : hit->second;
+            };
+            auto result = makeProduct(making, node, inputs, known, files, {limit_.bytes - cost, limit_.setting});
+            if (auto* error = std::get_if<Error>(&result)) return *error;
+            made = std::get<Product>(std::move(result));
+            if (std::exchange(made->fresh, false)) ++evaluated, ++byLifetime[std::size_t(node.lifetime)];
+            else ++cached;
         }
-        if (auto error = count(value, where)) return error;
-        next.emplace(node.key, Product{identity(scope_, node.key), recipe, fingerprint, node.lifetime,
-                                       node.location, std::move(value), node.memberPath, node.internal, std::move(losses), std::move(drawn)});
+        if (accounted.insert(made->value.get()).second) {
+            const auto bytes = bytesUsed(*made->value);
+            if (auto error = limit_.check(whereIs(scope_, node), double(cost) + double(bytes))) return error;
+            cost += bytes;
+        }
+        const auto recipe = made->recipe;
+        byRecipe.try_emplace(recipe, &next.emplace(node.key, std::move(*made)).first->second);
         return {};
     };
 
@@ -248,7 +164,7 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
     std::set<std::string_view> open;
     std::vector<Visit> stack;
     for (const auto& [key, root] : declarations) {
-        if (next.contains(key)) continue;
+        if (next.contains(key) || (wanted && !wanted(*root))) continue;
         stack.push_back({root});
         open.insert(root->key);
         while (!stack.empty()) {
@@ -262,20 +178,21 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             const auto& name = node.inputs[stack.back().input++];
             const auto input = declarations.find(name);
             if (input == declarations.end())
-                return Error{ErrorCode::Undeclared, whereIs(node), "missing input " + name};
+                return Error{ErrorCode::Undeclared, whereIs(scope_, node), "missing input " + name};
             if (input->second->lifetime > node.lifetime)
-                return Error{ErrorCode::Undeclared, whereIs(node), "input " + name + " requires a later lifetime"};
+                return Error{ErrorCode::Undeclared, whereIs(scope_, node), "input " + name + " requires a later lifetime"};
             if (next.contains(name)) continue;
             if (!open.insert(input->second->key).second) {
                 std::string cycle;
                 auto from = std::find_if(stack.begin(), stack.end(), [&](const Visit& v) { return v.node->key == name; });
                 for (; from != stack.end(); ++from) cycle += from->node->key + " -> ";
-                return Error{ErrorCode::Cycle, whereIs(node), cycle + name};
+                return Error{ErrorCode::Cycle, whereIs(scope_, node), cycle + name};
             }
             stack.push_back({input->second});
         }
     }
     products_.swap(next);
+    provided_.clear();
     used_ = used;
     evaluated_ = evaluated;
     cached_ = cached;

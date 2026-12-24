@@ -11,12 +11,24 @@ struct Loaded {
     std::string key;
 };
 
+}  // namespace
+
 Error noAsset(const Instance& inst, const std::string& key) {
     const auto made = inst.contentKeys.find(key);  // What gen.* and bake.* return belongs to what uses it, until it has a name.
     if (made != inst.contentKeys.end() && inst.contentNodes[made->second].internal)
         return {ErrorCode::MissingInput, key, "is content without a name; what defineAsset(\"name\", ...) returns can be used while the game runs"};
+    if (made != inst.contentKeys.end() && inst.contentNodes[made->second].onDemand)
+        return {ErrorCode::MissingInput, key, "is not loaded; it is declared with onDemand, so call ctx.assets.load(\"" + key + "\") first and use it once that is done"};
     return {ErrorCode::MissingInput, key, "content asset not found"};
 }
+
+Status notWaiting(const Instance& inst, const std::string& key) {
+    const auto* node = findNodeByKey(inst, key);
+    if (!node || !node->onDemand || inst.contentGraph->products().contains(key)) return {};
+    return noAsset(inst, key);
+}
+
+namespace {
 
 Result<Loaded> modelNamed(JSContext* ctx, Instance& inst, JSValueConst v, const char* op) {
     Loaded out;

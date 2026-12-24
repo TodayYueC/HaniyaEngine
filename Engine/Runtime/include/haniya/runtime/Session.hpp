@@ -32,7 +32,7 @@ struct DeviceLimits {
 
 struct HostCallbacks {
     DeviceLimits device;
-    // Supplies the project's files; by default they are read below the project's folder.
+    // Supplies the project's files; by default they are read below the project's folder. Assets with onDemand ask from several threads at once.
     content::FileReader readFile;
     std::function<Status(world::World&, render::Resources&)> installExtra;
     std::function<Result<script::TextMetrics>(std::string_view, const script::TextStyle&)> measureText;
@@ -40,7 +40,7 @@ struct HostCallbacks {
     std::function<Status(world::StepContext&, world::Target, const script::LabelDesc&)> setLabel;
     std::function<Status(world::World&)> updateLabels;
     // Sounds of the manifest and of asset.sound, by name, before the first cue that names them.
-    std::function<void(const std::string& name, std::shared_ptr<const content::SoundAsset>)> addSound;
+    std::function<void(const std::string& name, std::shared_ptr<const content::SoundAsset>)> addSound;  // Null when it is unloaded.
     // Fonts of asset.font; see script::Services::prepareFont.
     std::function<Result<std::function<void()>>(const std::string& name, const content::FontAsset&)> prepareFont;
     std::function<void(const systems::AudioCue&)> onAudioCue;
@@ -179,12 +179,13 @@ private:
     render::Resources resources_;
     world::World world_;
     std::unique_ptr<world::Simulation> simulation_;
+    // After resources_, which labels give back to, and before host_, whose threads read files to the end.
+    HostCallbacks callbacks_;
     std::unique_ptr<script::Host> host_;
     render::FrameExtractor extractor_;
     render::Motion motion_;
     std::vector<world::EntityHandle> jumped_;
     systems::AudioQueue audioQueue_;
-    HostCallbacks callbacks_;
     std::unique_ptr<ActionMap> actionMap_;
     std::map<std::uint64_t, std::size_t> levels_;  // What the scripts know of soundLevels.
     std::unique_ptr<net::Network> net_;

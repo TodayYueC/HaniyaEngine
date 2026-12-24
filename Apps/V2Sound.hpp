@@ -16,7 +16,7 @@ inline systems::SoundClip clipOf(const std::shared_ptr<const content::SoundAsset
 
 // Everything a session says about sound goes to the mixer, which has to outlive it.
 inline void connect(runtime::HostCallbacks& callbacks, systems::Mixer& mixer) {
-    callbacks.addSound = [&mixer](const std::string& name, const auto& sound) { mixer.add(name, clipOf(sound)); };
+    callbacks.addSound = [&mixer](const std::string& name, const auto& sound) { sound ? mixer.add(name, clipOf(sound)) : mixer.remove(name); };
     callbacks.onAudioCue = [&mixer](const systems::AudioCue& cue) { mixer.play(cue); };
     callbacks.onSoundControl = [&mixer](const systems::SoundControl& control) { mixer.control(control); };
     callbacks.feedSound = [&mixer](script::SoundFeed feed) {

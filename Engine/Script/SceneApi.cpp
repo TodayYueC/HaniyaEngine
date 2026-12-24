@@ -287,10 +287,12 @@ Status Host::setComponent(EntityHandle entity, const content::SceneComponent& co
     return {};
 }
 
-bool Host::setSceneContent(std::vector<content::Node> nodes, std::vector<world::Binding> bindings) {
+bool Host::setSceneContent(std::vector<content::Node> nodes, std::vector<std::string> shown, std::vector<world::Binding> bindings) {
     auto& services = impl_->services;
     services.extraBindings = std::move(bindings);
-    if (content::encode(nodes) == content::encode(services.content)) return false;
+    services.startContent = std::move(shown);
+    const bool there = std::all_of(services.startContent.begin(), services.startContent.end(), [&](const auto& key) { return content(key) != nullptr; });
+    if (there && content::encode(nodes) == content::encode(services.content)) return false;
     services.content = std::move(nodes);
     return true;
 }

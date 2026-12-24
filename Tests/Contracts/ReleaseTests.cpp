@@ -397,7 +397,8 @@ defineSystem({ name: "s", reads: [Health], writes: [MeshInstance], run(ctx) {
          "the report has " + json.dump());
     const auto found = Json::parse(take(trace(readFile(report.released->map), town + "/row/house2")));
     need(found.at("asset") == "town" && has(found.at("source").get<std::string>(), "main.js:9"), "an object of a scene leads to " + found.dump());
-    // A changed line moves what is below it, and the places with it.
+    // A changed line moves what is below it, and the places with it. The game that runs reads from its release, which has to end first.
+    game.session.reset();
     f.write("dist/main.js", "// moved\n" + readFile(f.path / "dist/main.js"));
     need(has(release(f, cache).released->edits[1].location, "main.js:10"), "places in the source are out of date");
 }

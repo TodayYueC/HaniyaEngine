@@ -1,5 +1,6 @@
 #pragma once
 #include "Document.hpp"
+#include <mutex>
 #include <set>
 
 namespace haniya::operations {
@@ -16,10 +17,26 @@ struct SceneEditor::Impl {
         bool fresh = false;
     };
 
+    // The state whose files sessions read, from several threads: `now`, and the next one while a session changes over to it.
+    class Files {
+        mutable std::mutex lock_;
+        std::shared_ptr<const State> state_;
+
+    public:
+        void from(std::shared_ptr<const State> state) {
+            const std::lock_guard held(lock_);
+            state_ = std::move(state);
+        }
+        std::shared_ptr<const State> state() const {
+            const std::lock_guard held(lock_);
+            return state_;
+        }
+    };
+
     std::filesystem::path root;
     std::string assetsDir;
     std::shared_ptr<const State> now, saved;
-    std::shared_ptr<const State> shown;          // While the session is changing over to it.
+    std::shared_ptr<Files> files = std::make_shared<Files>();
     std::map<std::string, std::string> disk;     // The files as they were read or written last.
     bool partly = false;                         // The session shows an operation that is not done.
     bool fresh = false;                          // The scene has no file yet.

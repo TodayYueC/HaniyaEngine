@@ -246,6 +246,7 @@ void emitStepContextDts(std::ostream& out) {
     metric(name: string, value: number): void;
     readonly files: PlayerFiles;
     readonly tasks: BackgroundTasks;
+    readonly assets: AssetLoading;
     readonly net: Network;
     /**
      * The chosen components of entities as plain values: of all that have every component of the first list, or of the entities in it.

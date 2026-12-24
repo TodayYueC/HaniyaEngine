@@ -43,6 +43,8 @@
 
 **限额**。`Limits::bytes` 是总字节预算，来自 `limits.resourceMemoryMiB`；纹理尺寸与层数是显卡上限。超出返回 `counter.exhausted` 或 `range.invalid`，并写明设置项。
 
+**不复制**。`mesh`、`texture` 与 `replace` 可以接收 `checked(shared_ptr<const MeshData>)` 的结果：资源库与内容图共用同一份数据，检查可以在任何线程提前做完。只有局部更新会先复制出自己的一份。
+
 **共享**。`Limits::shareEqual`（默认开）时，新建的网格与贴图内容若与现有的相同，就共用一份数据；句柄、版本与预算仍各算各的，改动其中一个不影响其他。
 
 **释放**。`release` 在提交时放弃一个资源：之后不能建立新引用，但仍在使用它的实体、材质与 Pass 照常绘制，`sweep()` 发现没有引用后才回收内存，GPU 副本等到在途帧完成后销毁。`stats().releasing` 是等待回收的数量。网格/缓冲的 `version` 与脏区间队列供设备缓存按需做增量上传，渲染快照见 [Frame](Frame.md)。

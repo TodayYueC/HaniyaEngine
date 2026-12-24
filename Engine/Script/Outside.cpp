@@ -1,5 +1,6 @@
 // ctx.files and the way what scripts asked for comes back to them; see Lib/Outside.js.
-#include "Tasks.hpp"
+#include "Demand.hpp"
+#include <haniya/base/Digest.hpp>
 #include <array>
 #include <cstring>
 #include <ostream>
@@ -61,6 +62,7 @@ JSValue jsCancel(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
     std::int64_t id = 0;
     JS_ToInt64(ctx, &id, argv[0]);
     auto& host = *instance(ctx).host;
+    if (host.demand && host.demand->knows(std::uint64_t(id))) return host.demand->cancel(std::uint64_t(id)), JS_UNDEFINED;
     if (host.tasks) host.tasks->cancel(std::uint64_t(id));
     if (host.services.cancel) host.services.cancel(std::uint64_t(id));
     return JS_UNDEFINED;
@@ -93,7 +95,15 @@ Status Host::deliver(std::span<Arrival> arrivals) {
     for (auto& a : arrivals) {
         inst.resetInterrupt();
         JSValue data = JS_UNDEFINED;
-        if (a.task) {
+        if (a.task && impl_->demand && impl_->demand->knows(a.id)) {
+            auto outcome = impl_->demand->result(a.id);
+            inst.appendLog(outcome->log, impl_->budget.log);
+            if (!outcome->failed) outcome->failed = adopt(inst, *outcome);
+            const auto& failed = outcome->failed;
+            a.kind = failed ? Arrival::Kind::Failed : Arrival::Kind::Done;
+            a.code = failed ? "failed" : "";
+            a.text = failed ? toSource(inst.maps, (failed->path.empty() ? "" : failed->path + ": ") + failed->message) : base::hex(inst.contentGraph->products().at(outcome->asset).fingerprint);
+        } else if (a.task) {
             auto outcome = impl_->tasks ? impl_->tasks->result(a.id) : std::nullopt;
             if (!outcome) continue;
             inst.appendLog(outcome->log, impl_->budget.log);

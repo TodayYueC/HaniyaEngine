@@ -273,6 +273,14 @@ Result<ShownAsset> shownAsset(const ProjectManifest& manifest, AssetId id) {
     return ShownAsset{"file:" + it->path, it->member};
 }
 
+std::vector<std::string> shownBy(const ProjectManifest& manifest, const Scene& scene) {
+    std::set<std::string> out;
+    for (const auto& object : scene.objects)
+        if (object.asset)
+            if (auto shown = shownAsset(manifest, *object.asset); auto* asset = std::get_if<ShownAsset>(&shown)) out.insert(asset->content);
+    return {out.begin(), out.end()};
+}
+
 Result<std::vector<content::Node>> sceneContent(const ProjectManifest& manifest, const Scene& scene, const assets::Importers& importers) {
     std::vector<content::Node> out;
     std::set<std::string> known;

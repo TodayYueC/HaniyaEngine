@@ -1,5 +1,5 @@
+// Declaring content while modules load: gen.*, group and defineAsset.
 #include "Internal.hpp"
-#include <set>
 
 namespace haniya::script {
 void knowPacked(Instance& inst, std::span<const content::Packed> packed) {
@@ -64,6 +64,30 @@ Status parseMemberPath(JSContext* ctx, JSValueConst val, std::vector<std::string
     return {};
 }
 
+// What gen.*, asset.* and defineAsset take besides parameters, without the key.
+Status readNodeOptions(JSContext* ctx, JSValueConst obj, const std::string& where, content::Node& node) {
+    auto lt = parseLifetimeOpt(ctx, obj);
+    if (auto* err = std::get_if<Error>(&lt)) return *err;
+    if (auto v = std::get<std::optional<content::Lifetime>>(lt)) node.lifetime = *v;
+    JSValue seed = JS_GetPropertyStr(ctx, obj, "seed");
+    if (!JS_IsUndefined(seed)) {
+        auto value = unpackSeed64(ctx, seed, where + ".seed");
+        JS_FreeValue(ctx, seed);
+        if (auto* err = std::get_if<Error>(&value)) return *err;
+        node.seed = std::get<std::uint64_t>(value);
+    }
+    JSValue member = JS_GetPropertyStr(ctx, obj, "member");
+    if (!JS_IsUndefined(member)) {
+        auto err = parseMemberPath(ctx, member, node.memberPath, where + ".member");
+        JS_FreeValue(ctx, member);
+        if (err) return err;
+    }
+    if (auto err = jsOptBool(ctx, obj, "onDemand", node.onDemand, where + ".onDemand")) return err;
+    if (node.onDemand && node.lifetime == content::Lifetime::Dynamic)
+        return Error{ErrorCode::InvalidValue, where + ".onDemand", "goes with the lifetimes static and load; dynamic content is made again with every step"};
+    return {};
+}
+
 bool hasNodeKey(const Instance& inst, const std::string& key) { return inst.contentKeys.contains(key); }
 
 }  // namespace
@@ -124,22 +148,7 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
             node.internal = false;
         }
         JS_FreeValue(ctx, kProp);
-        auto lt = parseLifetimeOpt(ctx, obj);
-        if (auto* err = std::get_if<Error>(&lt)) return *err;
-        if (auto v = std::get<std::optional<content::Lifetime>>(lt)) node.lifetime = *v;
-        JSValue sProp = JS_GetPropertyStr(ctx, obj, "seed");
-        if (!JS_IsUndefined(sProp)) {
-            auto seed = unpackSeed64(ctx, sProp, opName + ".seed");
-            JS_FreeValue(ctx, sProp);
-            if (auto* err = std::get_if<Error>(&seed)) return *err;
-            node.seed = std::get<std::uint64_t>(seed);
-        } else JS_FreeValue(ctx, sProp);
-        JSValue mProp = JS_GetPropertyStr(ctx, obj, "member");
-        if (!JS_IsUndefined(mProp)) {
-            auto err = parseMemberPath(ctx, mProp, node.memberPath, opName + ".member");
-            JS_FreeValue(ctx, mProp);
-            if (err) return err;
-        } else JS_FreeValue(ctx, mProp);
+        if (auto err = readNodeOptions(ctx, obj, opName, node)) return err;
         return {};
     };
 
@@ -172,6 +181,35 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
 
 }  // namespace
 
+namespace {
+// What names a generator that waits has one of its own that waits.
+void waitToo(Instance& inst, const std::string& key, const std::string& source) {
+    const auto it = inst.waiting.find(source);
+    if (it == inst.waiting.end()) return;
+    auto also = it->second;
+    also.about.key = key;
+    also.about.through = JS_DupValue(inst.ctx, also.about.through);
+    also.fn = JS_DupValue(inst.ctx, also.fn);
+    also.options = JS_DupValue(inst.ctx, also.options);
+    inst.waiting.emplace(key, std::move(also));
+}
+
+// The content node `source` with a name of its own and what the options of defineAsset say.
+Result<content::Node> nameNode(JSContext* ctx, const Instance& inst, const std::string& key, const std::string& source, JSValueConst options) {
+    if (source.empty()) return Error{ErrorCode::InvalidValue, key, "defineAsset requires a content node"};
+    const content::Node* found = findNodeByKey(inst, source);
+    if (!found) return Error{ErrorCode::MissingInput, key, "referenced content node not found"};
+    content::Node copy = *found;
+    copy.key = key;
+    copy.internal = copy.onDemand = false;
+    if (copy.memberPath.empty()) copy.memberPath = {key};
+    if (JS_IsUndefined(options)) return copy;
+    if (!JS_IsObject(options)) return Error{ErrorCode::InvalidValue, key, "defineAsset options must be an object"};
+    if (auto err = readNodeOptions(ctx, options, key, copy)) return *err;
+    return copy;
+}
+}  // namespace
+
 JSValue defineAsset(JSContext* ctx, int argc, JSValueConst* argv, JSValueConst through, bool places) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->registering)
@@ -189,6 +227,21 @@ JSValue defineAsset(JSContext* ctx, int argc, JSValueConst* argv, JSValueConst t
         about.through = through;
         about.places = places;
         if (!JS_IsUndefined(through)) about.audited = about.lifetime == content::Lifetime::Static;
+        if (about.onDemand && about.lifetime == content::Lifetime::Load && inst->defers) {
+            // Runs when the game asks for the asset, in the heap of another thread, where this is found again by the module.
+            const auto place = callerLocation(ctx);
+            const auto options = argc >= 3 ? argv[2] : JS_UNDEFINED;
+            about.through = JS_DupValue(ctx, through);
+            content::Node node;
+            node.key = key;
+            node.location = callerSource(ctx);
+            node.lifetime = content::Lifetime::Load;
+            node.onDemand = true;
+            node.memberPath = {key};
+            inst->waiting.emplace(key, Instance::Waiting{about, place.substr(0, place.rfind(':', place.rfind(':') - 1)), JS_DupValue(ctx, argv[1]), JS_DupValue(ctx, options)});
+            addNode(ctx, *inst, std::move(node));
+            return makeNodeRef(ctx, key, {});
+        }
         target = inst->build ? inst->build->generate(ctx, about, argv[1]) : runGenerator(ctx, *inst, about, argv[1]);
         if (JS_IsException(target)) return JS_EXCEPTION;
     } else {
@@ -196,40 +249,43 @@ JSValue defineAsset(JSContext* ctx, int argc, JSValueConst* argv, JSValueConst t
     }
     const std::string srcKey = assetKeyOf(ctx, target);
     JS_FreeValue(ctx, target);
-    if (srcKey.empty())
-        return throwError(ctx, Error{ErrorCode::InvalidValue, key, "defineAsset requires a content node"});
-
-    const content::Node* found = findNodeByKey(*inst, srcKey);
-    if (!found)
-        return throwError(ctx, Error{ErrorCode::MissingInput, key, "referenced content node not found"});
-    content::Node copy = *found;
-    copy.key = key;
-    copy.internal = false;
-    if (copy.memberPath.empty()) copy.memberPath = {key};
-    if (argc >= 3 && !JS_IsUndefined(argv[2])) {
-        if (!JS_IsObject(argv[2]))
-            return throwError(ctx, Error{ErrorCode::InvalidValue, key, "defineAsset options must be an object"});
-        auto lt = parseLifetimeOpt(ctx, argv[2]);
-        if (auto* err = std::get_if<Error>(&lt)) return throwError(ctx, *err);
-        if (auto v = std::get<std::optional<content::Lifetime>>(lt)) copy.lifetime = *v;
-        JSValue sProp = JS_GetPropertyStr(ctx, argv[2], "seed");
-        if (!JS_IsUndefined(sProp)) {
-            auto seed = unpackSeed64(ctx, sProp, key + ".seed");
-            JS_FreeValue(ctx, sProp);
-            if (auto* err = std::get_if<Error>(&seed)) return throwError(ctx, *err);
-            copy.seed = std::get<std::uint64_t>(seed);
-        } else JS_FreeValue(ctx, sProp);
-        JSValue mProp = JS_GetPropertyStr(ctx, argv[2], "member");
-        if (!JS_IsUndefined(mProp)) {
-            auto err = parseMemberPath(ctx, mProp, copy.memberPath, key + ".member");
-            JS_FreeValue(ctx, mProp);
-            if (err) return throwError(ctx, *err);
-        } else JS_FreeValue(ctx, mProp);
-    }
-    const std::string op = copy.op;
+    auto named = nameNode(ctx, *inst, key, srcKey, argc >= 3 ? argv[2] : JS_UNDEFINED);
+    if (auto* err = std::get_if<Error>(&named)) return throwError(ctx, *err);
+    auto& node = std::get<content::Node>(named);
+    const std::string op = node.op;
     inst->copiedFrom = srcKey;
-    addNode(ctx, *inst, std::move(copy));
+    inst->copies.emplace(key, srcKey);
+    if (node.op.empty()) waitToo(*inst, key, srcKey);
+    addNode(ctx, *inst, std::move(node));
     return makeNodeRef(ctx, key, op);
+}
+
+// Runs the generators that wait among what `roots` are made of, and puts what they return in their place.
+Status runWaiting(Instance& inst, const std::vector<std::string>& roots) {
+    auto* ctx = inst.ctx;
+    for (;;) {
+        Instance::Waiting* next = nullptr;
+        std::size_t place = 0;
+        for (const auto i : madeOf(inst, roots))
+            if (const auto it = inst.waiting.find(inst.contentNodes[i].key); it != inst.waiting.end() && inst.contentNodes[i].op.empty()) {
+                next = &it->second, place = i;
+                break;
+            }
+        if (!next) return {};
+        const auto key = inst.contentNodes[place].key;
+        const bool loading = std::exchange(inst.registering, true);
+        inst.recipes.clear(), inst.sharedContent.clear();  // Each names what it makes for itself.
+        JSValue made = runGenerator(ctx, inst, next->about, next->fn);
+        inst.registering = loading;
+        if (JS_IsException(made)) return formatException(ctx, inst, next->module);
+        const auto source = assetKeyOf(ctx, made);
+        JS_FreeValue(ctx, made);
+        if (const auto* other = findNodeByKey(inst, source); other && other->op.empty())
+            if (auto err = runWaiting(inst, {source})) return err;
+        auto named = nameNode(ctx, inst, key, source, next->options);
+        if (auto* err = std::get_if<Error>(&named)) return *err;
+        inst.contentNodes[place] = std::get<content::Node>(std::move(named));
+    }
 }
 
 namespace {
@@ -275,6 +331,8 @@ JSValue jsGroupAdd(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
     content::Node copy = *found;
     copy.key = joined;
     copy.internal = false;
+    inst->copies.emplace(joined, srcKey);
+    if (copy.op.empty()) waitToo(*inst, joined, srcKey);
     copy.memberPath = std::move(fullPath);
     const std::string op = copy.op;
     inst->copiedFrom = srcKey;
@@ -299,18 +357,59 @@ JSValue jsCreateGroup(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     return g;
 }
 
-// Generated content ends up as render resources, so it shares their limit.
-content::ByteLimit contentLimit(const Instance& inst) {
-    const auto* resources = inst.host->services.resources;
-    return {resources ? std::size_t(resources->limits().bytes) : std::size_t(1) << 30, "limits.resourceMemoryMiB"};
-}
-
-template<class Tag>
-std::uint64_t packKey(render::Handle<Tag> h) noexcept {
-    return (std::uint64_t(h.generation) << 32) | h.slot;
-}
-
 }  // namespace
+
+std::vector<std::size_t> madeOf(const Instance& inst, const std::vector<std::string>& roots) {
+    std::vector<std::size_t> out;
+    std::vector<bool> seen(inst.contentNodes.size());
+    struct Visit { std::size_t node, input = 0; };
+    std::vector<Visit> open;
+    const auto visit = [&](const std::string& key) {
+        const auto it = inst.contentKeys.find(key);
+        if (it == inst.contentKeys.end() || seen[it->second]) return;  // Graph says what is missing or goes in circles.
+        seen[it->second] = true;
+        open.push_back({it->second});
+    };
+    for (const auto& root : roots) {
+        visit(root);
+        while (!open.empty()) {
+            auto& top = open.back();
+            const auto& inputs = inst.contentNodes[top.node].inputs;
+            if (top.input < inputs.size()) {
+                visit(inputs[top.input++]);
+            } else {
+                out.push_back(top.node);
+                open.pop_back();
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> startRoots(const Instance& inst) {
+    std::vector<std::string> out = inst.host->services.startContent;
+    for (const auto& node : inst.contentNodes) if (!node.internal && !node.onDemand) out.push_back(node.key);
+    return out;
+}
+
+void settleOnDemand(Instance& inst) {
+    if (std::none_of(inst.contentNodes.begin(), inst.contentNodes.end(), [](const auto& n) { return n.onDemand; })) return;
+    const auto file = [](const content::Node& n) { return n.op.starts_with("asset.") && !n.internal && !n.onDemand; };
+    // What a name was given to counts like an input.
+    const auto usedBy = [&](const auto& picks) {
+        std::vector<std::string> roots;
+        for (const auto& n : inst.contentNodes) if (picks(n)) roots.push_back(n.key);
+        for (std::size_t i = 0; i < roots.size(); ++i)
+            if (const auto from = inst.copies.find(roots[i]); from != inst.copies.end()) roots.push_back(from->second);
+        std::set<std::size_t> out;
+        for (const auto i : madeOf(inst, roots)) out.insert(i);
+        return out;
+    };
+    const auto later = usedBy([](const auto& n) { return n.onDemand; });
+    const auto first = usedBy([&](const auto& n) { return !n.internal && !n.onDemand && !file(n); });
+    for (const auto i : later)
+        if (file(inst.contentNodes[i]) && !first.contains(i)) inst.contentNodes[i].onDemand = true;
+}
 
 JSValue declareNode(JSContext* ctx, Instance& inst, content::Node node) {
     node.key = freeKey(inst);
@@ -349,181 +448,4 @@ JSValue operatorFunction(JSContext* ctx, std::string_view name) {
     JS_FreeValue(ctx, text);
     return fn;
 }
-
-namespace {
-// Calls each(key, asset) for the products of one type that `previous` does not have.
-template<class T, class Each>
-void changed(const Instance& inst, const Instance* previous, Each&& each) {
-    if (!inst.contentGraph) return;
-    const auto* before = previous && previous->contentGraph ? &previous->contentGraph->products() : nullptr;
-    for (const auto& [key, product] : inst.contentGraph->products()) {
-        const auto* asset = product.internal ? nullptr : std::get_if<T>(product.value.get());
-        if (!asset) continue;
-        if (before)
-            if (const auto it = before->find(key); it != before->end() && it->second.value == product.value) continue;
-        each(key, std::shared_ptr<const T>(product.value, asset));
-    }
-}
-}  // namespace
-
-Result<std::vector<std::function<void()>>> prepareFonts(const Instance& inst, const Instance* previous) {
-    std::vector<std::function<void()>> publish;
-    Status failed;
-    changed<content::FontAsset>(inst, previous, [&](const std::string& key, const auto& font) {
-        if (failed || !inst.host->services.prepareFont) return;
-        auto ready = inst.host->services.prepareFont(key, *font);
-        if (auto* err = std::get_if<Error>(&ready)) failed = *err;
-        else publish.push_back(std::get<std::function<void()>>(std::move(ready)));
-    });
-    if (failed) return *failed;
-    return publish;
-}
-
-void publishSounds(const Instance& inst, const Instance* previous) {
-    if (inst.host->services.addSound)
-        changed<content::SoundAsset>(inst, previous, inst.host->services.addSound);
-}
-
-namespace {
-// After images, which they name. What scripts changed on a material stays until its description changes.
-Status uploadSurfaces(Instance& inst, render::Resources::Transaction& tx, const Instance* replaced) {
-    for (const auto& [key, product] : inst.contentGraph->products()) {
-        const auto* surface = product.internal ? nullptr : std::get_if<content::SurfaceAsset>(product.value.get());
-        if (!surface) continue;
-        auto data = surface->data;
-        for (const auto& t : surface->textures) {
-            const auto image = inst.uploadedAssets.find(t.image);
-            if (image == inst.uploadedAssets.end() || image->second.textures.empty()) return Error{ErrorCode::MissingInput, key + "." + t.name, "no image named " + t.image + " is defined"};
-            (t.ofShader ? data.textures[t.name].texture : data.texture(*content::materialTexture(t.name))) = image->second.textures.front();
-        }
-        auto& asset = inst.uploadedAssets[key];
-        asset.key = key;
-        if (replaced) {
-            const auto before = replaced->uploadedAssets.find(key);
-            if (before != replaced->uploadedAssets.end() && before->second.materials.size() == 1 && inst.host->services.resources->material(before->second.materials[0])) {
-                asset.materials = before->second.materials;
-                if (replaced->contentGraph->products().at(key).value != product.value)
-                    if (auto err = tx.replace(asset.materials[0], std::move(data))) return err;
-                continue;
-            }
-        }
-        auto made = tx.material(std::move(data), key);
-        if (auto* err = std::get_if<Error>(&made)) return *err;
-        asset.materials.push_back(std::get<render::MaterialHandle>(made));
-    }
-    return {};
-}
-}  // namespace
-
-Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx, const Instance* replaced) {
-    if (inst.contentNodes.empty()) return {};
-    const auto* previous = replaced ? &replaced->uploadedAssets : nullptr;
-    inst.contentGraph = std::make_unique<content::Graph>(inst.entry, contentLimit(inst));
-    if (replaced && replaced->contentGraph) inst.contentGraph->reuse(*replaced->contentGraph);
-    if (inst.host->services.packed) inst.contentGraph->provide(*inst.host->services.packed);
-    if (auto err = inst.contentGraph->update(inst.host->registry, inst.contentNodes,
-                                             inst.host->simulation->seed(), inst.host->simulation->tick(),
-                                             inst.host->services.readFile))
-        return err;
-    if (!tx) return {};
-    if (inst.host->services.levels) inst.contentGraph->addLevels();
-    const auto* res = inst.host->services.resources;
-    for (const auto& [key, product] : inst.contentGraph->products()) {
-        if (product.internal || !product.value) continue;
-        const UploadedAsset* prev = nullptr;
-        if (previous) {
-            if (auto pit = previous->find(key); pit != previous->end()) prev = &pit->second;
-        }
-        UploadedAsset asset;
-        asset.key = key;
-        if (const auto* model = std::get_if<content::ModelAsset>(product.shown().get())) {
-            if (auto err = content::validate(*model)) return err;
-            const std::string prefix = key.empty() ? key : key + "/";
-            for (std::size_t i = 0; i < model->images.size(); ++i) {
-                if (prev && i < prev->textures.size() && res) {
-                    const auto* existing = res->texture(prev->textures[i]);
-                    if (existing) {
-                        if (*existing != model->images[i].texture) {
-                            if (auto err = tx->replace(prev->textures[i], model->images[i].texture)) return err;
-                        }
-                        asset.textures.push_back(prev->textures[i]);
-                        continue;
-                    }
-                }
-                auto th = tx->texture(model->images[i].texture, prefix + "image/" + std::to_string(i));
-                if (auto* err = std::get_if<Error>(&th)) return *err;
-                asset.textures.push_back(std::get<render::TextureHandle>(th));
-            }
-            for (std::size_t i = 0; i < model->materials.size(); ++i) {
-                auto data = content::bound(model->materials[i], asset.textures);
-                if (prev && i < prev->materials.size() && res) {
-                    const auto* existing = res->material(prev->materials[i]);
-                    if (existing) {
-                        if (*existing != data) {
-                            if (auto err = tx->replace(prev->materials[i], std::move(data))) return err;
-                        }
-                        asset.materials.push_back(prev->materials[i]);
-                        continue;
-                    }
-                }
-                auto mh = tx->material(std::move(data), prefix + model->materials[i].key);
-                if (auto* err = std::get_if<Error>(&mh)) return *err;
-                asset.materials.push_back(std::get<render::MaterialHandle>(mh));
-            }
-            for (std::size_t i = 0; i < model->meshes.size(); ++i) {
-                if (prev && i < prev->meshes.size() && res) {
-                    const auto* existing = res->mesh(prev->meshes[i]);
-                    if (existing) {
-                        if (*existing != model->meshes[i].data) {
-                            if (auto err = tx->replace(prev->meshes[i], model->meshes[i].data)) return err;
-                        }
-                        asset.meshes.push_back(prev->meshes[i]);
-                        continue;
-                    }
-                }
-                const std::string mname = !key.empty() && model->meshes.size() == 1 ? key : prefix + model->meshes[i].key;
-                auto mh = tx->mesh(model->meshes[i].data, mname);
-                if (auto* err = std::get_if<Error>(&mh)) return *err;
-                asset.meshes.push_back(std::get<render::MeshHandle>(mh));
-            }
-        } else if (const auto* img = std::get_if<content::ImageAsset>(product.value.get())) {
-            if (prev && !prev->textures.empty() && res) {
-                const auto* existing = res->texture(prev->textures[0]);
-                if (existing) {
-                    if (*existing != img->texture) {
-                        if (auto err = tx->replace(prev->textures[0], img->texture)) return err;
-                    }
-                    asset.textures.push_back(prev->textures[0]);
-                    inst.uploadedAssets[key] = std::move(asset);
-                    continue;
-                }
-            }
-            auto th = tx->texture(img->texture, key);
-            if (auto* err = std::get_if<Error>(&th)) return *err;
-            asset.textures.push_back(std::get<render::TextureHandle>(th));
-        }
-        inst.uploadedAssets[key] = std::move(asset);
-    }
-    return uploadSurfaces(inst, *tx, replaced);
-}
-
-void releaseUnusedAssets(render::Resources& res, const std::map<std::string, UploadedAsset>& oldAssets,
-                         const std::map<std::string, UploadedAsset>& newAssets) {
-    std::set<std::uint64_t> keptMeshes, keptMaterials, keptTextures;
-    for (const auto& [k, a] : newAssets) {
-        (void)k;
-        for (auto h : a.meshes) keptMeshes.insert(packKey(h));
-        for (auto h : a.materials) keptMaterials.insert(packKey(h));
-        for (auto h : a.textures) keptTextures.insert(packKey(h));
-    }
-    // Entities and script materials may still use them; the sweep frees each one after its last use.
-    auto tx = res.begin();
-    for (const auto& [k, a] : oldAssets) {
-        for (auto h : a.meshes) if (!keptMeshes.contains(packKey(h))) (void)tx.release(h);
-        for (auto h : a.materials) if (!keptMaterials.contains(packKey(h))) (void)tx.release(h);
-        for (auto h : a.textures) if (!keptTextures.contains(packKey(h))) (void)tx.release(h);
-    }
-    (void)tx.commit();
-}
-
 }  // namespace haniya::script

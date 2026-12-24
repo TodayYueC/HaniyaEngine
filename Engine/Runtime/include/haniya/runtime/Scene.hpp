@@ -98,6 +98,7 @@ struct ShownAsset {
     std::string content, member;
 };
 [[nodiscard]] Result<ShownAsset> shownAsset(const ProjectManifest&, AssetId);
+[[nodiscard]] std::vector<std::string> shownBy(const ProjectManifest&, const Scene&);  // The content its objects show, by key.
 // Content for the files that objects of the scene show. Those of modules are declared by the modules.
 [[nodiscard]] Result<std::vector<content::Node>> sceneContent(const ProjectManifest&, const Scene&, const assets::Importers&);
 // "scene.sprite": an image as a model with one upright rectangle, a unit for each pixel. 3D objects show

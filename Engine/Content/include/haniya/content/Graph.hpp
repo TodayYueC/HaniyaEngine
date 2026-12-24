@@ -51,6 +51,7 @@ struct Node {
     std::vector<std::string> memberPath;
     bool internal = false;
     Blobs blobs;
+    bool onDemand = false;  // Not made with the rest, but when the game asks for it or for what is made of it.
 };
 
 struct Request {
@@ -96,6 +97,7 @@ struct Operator {
     std::string category{}, summary{}, example{}, owner{};
     bool optionalContours = false;
     std::map<std::string, Element> blobs{};  // Parameters that also take TypedArrays.
+    bool anyThread = true;                   // False when `evaluate` may only run on the thread of the game.
     std::string file{};  // The option that names a file to read, if any. It is declared by itself.
     // Files a declared file names in turn (the buffers of a glTF), relative to the project root. They
     // are read and hashed with it. A file that cannot be read is reported when the operator asks for it.
@@ -106,6 +108,10 @@ class Registry {
 public:
     [[nodiscard]] Status add(std::string name, Operator op);
     const auto& operators() const { return ops_; }
+    // Operators that `which` says yes to are for the thread of the game only.
+    void keepHere(const std::function<bool(const std::string& name, const Operator&)>& which) {
+        for (auto& [name, op] : ops_) if (which(name, op)) op.anyThread = false;
+    }
     static Registry standard();
     // True for built-in and extension operators that make one mesh from parameters alone; those
     // are also available to scripts as geometry.*.
@@ -124,18 +130,25 @@ struct Product {
     bool internal = false;
     std::shared_ptr<const std::vector<Loss>> losses;  // Null when nothing was lost.
     std::shared_ptr<const Value> drawn{};  // The value with levels of detail, when addLevels() gave it some.
+    bool fresh = false;                    // Evaluated, not taken from before.
     const std::shared_ptr<const Value>& shown() const noexcept { return drawn ? drawn : value; }
     [[nodiscard]] Status publish(std::string key, Output& output) const;
     std::string_view kind() const noexcept { return value ? valueKind(*value) : "unknown"; }
 };
 
-// Static content as a released project keeps it. Without a value the node is evaluated when the game
-// loads, which a compressed sound is better off with; otherwise the node only says what it is.
+// Static content as a released project keeps it, see Archive.hpp. One that was not made is evaluated when it is
+// needed, which a compressed sound is better off with; otherwise the node only says what it is, and its inputs are
+// the assets that its value names.
 struct Packed {
     Node node;
     std::uint64_t fingerprint{};
-    std::shared_ptr<const Value> value;
+    bool made = false;
+    std::uint32_t chunk{};
 };
+
+std::size_t bytesUsed(const Value&) noexcept;
+// Gives a static model that is drawn levels of detail; what is made from it still starts from the model as it is.
+void addLevels(Product&);
 
 // One namespace per module or author object. Failed updates retain the last
 // complete set. Shared results are immutable and can outlive the graph. The limit
@@ -144,15 +157,18 @@ class Graph {
 public:
     explicit Graph(std::string scope, ByteLimit limit = {std::size_t(1) << 30})
         : scope_(std::move(scope)), limit_(limit) {}
+    // With `wanted` only the nodes it says yes to are made, and what they need.
     [[nodiscard]] Status update(const Registry&, std::span<const Node>, std::uint64_t sessionSeed = 0,
-                                base::Tick tick = {}, FileReader reader = {});
+                                base::Tick tick = {}, FileReader reader = {}, const std::function<bool(const Node&)>& wanted = {});
     // Starts from what another graph made, so the next update repeats none of its work.
     void reuse(const Graph& other) { products_ = other.products_; }
-    // Nodes with these keys are not evaluated: this is their product. The caller keeps the list alive.
-    void provide(std::span<const Packed> packed);
+    // The next update does not evaluate the nodes with these keys: this is their product.
+    void provide(std::map<std::string, Product> products) { provided_ = std::move(products); }
+    // Between updates; either all of them are added or none.
+    [[nodiscard]] Status add(std::vector<Product> products, std::vector<std::string> keys);
+    void remove(const std::string& key) { products_.erase(key); }
     const auto& products() const { return products_; }
-    // Gives static models that are drawn levels of detail; what is made from them still starts from the models as they are.
-    void addLevels();
+    void addLevels();  // To every product.
     std::size_t provided() const noexcept { return used_; }  // By the last update.
     std::size_t evaluated() const noexcept { return evaluated_; }
     std::size_t cached() const noexcept { return cached_; }
@@ -161,7 +177,7 @@ private:
     std::string scope_;
     ByteLimit limit_;
     std::map<std::string, Product> products_;
-    std::map<std::string_view, const Packed*> provided_;
+    std::map<std::string, Product> provided_;
     std::size_t used_{};
     std::size_t evaluated_{};
     std::size_t cached_{};

@@ -35,6 +35,7 @@ JSValue jsPlaySound(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
     if (argc) play.cue = assetKeyOf(ctx, argv[0]);
     if (play.cue.empty())
         return throwError(ctx, Error{ErrorCode::InvalidValue, "playSound", "expected a sound name or what asset.sound returned"});
+    if (auto err = notWaiting(*inst, play.cue)) return throwError(ctx, *err);
     if (argc > 1 && !JS_IsUndefined(argv[1])) {
         const auto o = argv[1];
         if (!JS_IsObject(o)) return throwError(ctx, Error{ErrorCode::InvalidValue, "playSound.opts", "expected options object"});

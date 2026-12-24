@@ -1,5 +1,5 @@
 #include "Events.hpp"
-#include "Tasks.hpp"
+#include "Demand.hpp"
 #include <haniya/content/Bake.hpp>
 #include <algorithm>
 #include <set>
@@ -74,6 +74,7 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
     auto prepared = prepareInstance(impl, std::move(sources), std::move(entry));
     if (auto* err = std::get_if<Error>(&prepared)) return *err;
     auto inst = std::get<0>(std::move(prepared));
+    inst->defers = true;
     std::unique_ptr<BuildRun> watch;
     if (impl.services.loading) {
         auto begun = impl.services.loading->begin(*inst);
@@ -86,6 +87,13 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
         for (const auto& s : inst->sources)
             if (s.path.ends_with(".test.js"))
                 if (auto err = evalModule(*inst, s.path)) return *err;
+    settleOnDemand(*inst);
+    if (impl.active)  // What the game has asked for stays.
+        for (const auto& asset : impl.active->asked)
+            if (const auto* node = findNodeByKey(*inst, asset); node && node->onDemand) inst->asked.insert(asset);
+    auto roots = startRoots(*inst);
+    roots.insert(roots.end(), inst->asked.begin(), inst->asked.end());
+    if (auto err = runWaiting(*inst, roots)) return *err;
     inst->registering = false;
     if (auto err = findBakedShaders(*inst)) return *err;
     if (watch) watch->loaded();
@@ -139,10 +147,12 @@ void Host::Impl::finishStepTx(bool committed) {
         stepTx.reset();
     }
     if (committed) {
+        if (!leaving.empty()) letGo(*active, std::exchange(leaving, {}));
         textureJobs.insert(textureJobs.end(), std::make_move_iterator(stepTextureJobs.begin()), std::make_move_iterator(stepTextureJobs.end()));
         sweepResources();
     }
     stepTextureJobs.clear();
+    leaving.clear();
 }
 
 std::vector<TextureJob> Host::drainTextureJobs() { return std::exchange(impl_->textureJobs, {}); }
@@ -153,6 +163,8 @@ Host::Host() : impl_(std::make_unique<Impl>()) {}
 Host::~Host() {
     if (impl_) {
         *impl_->alive = false;
+        impl_->demand.reset();
+        impl_->tasks.reset();
         impl_->finishStepTx(false);
     }
 }
@@ -162,8 +174,11 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
     auto host = std::unique_ptr<Host>(new Host());
     auto& impl = *host->impl_;
     impl.simulation = &simulation;
+    impl.sessionSeed = simulation.seed();
     impl.budget = budget;
     impl.services = std::move(services);
+    if (impl.services.packed)
+        for (const auto& each : *impl.services.packed) impl.packedByKey.emplace(each.node.key, &each);
     impl.registry = content::Registry::standard();
     if (impl.services.registerOperators) {
         if (auto err = impl.services.registerOperators(impl.registry)) return *err;
@@ -313,6 +328,7 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
     for (const auto& publish : std::get<0>(fonts)) publish();
     publishSounds(*candidate, impl.active.get());
 
+    impl.demand.reset();
     impl.tasks.reset();  // They run the modules as they were, for those that are gone.
     auto oldActive = std::move(impl.active);
     if (oldActive && impl.services.cancel)

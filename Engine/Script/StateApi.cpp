@@ -71,6 +71,7 @@ JSValue jsResourceOf(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
         if (index >= 0 && std::size_t(index) < list.size()) return packHandle(ctx, list[std::size_t(index)]);
         return throwError(ctx, Error{ErrorCode::MissingInput, key, "has no " + std::string(kind ? "material" : "mesh") + " number " + std::to_string(index) + " any more; change the state to fit before restoring it"});
     };
+    if (auto err = notWaiting(inst, key)) return throwError(ctx, *err);
     if (it == inst.uploadedAssets.end()) return throwError(ctx, Error{ErrorCode::MissingInput, key, "there is no such asset any more; change the state to fit before restoring it"});
     return kind ? pick(it->second.materials) : pick(it->second.meshes);
 }

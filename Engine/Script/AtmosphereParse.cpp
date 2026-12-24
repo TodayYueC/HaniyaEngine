@@ -29,7 +29,9 @@ Status readBakedSky(JSContext* ctx, JSValueConst sky, AtmosphereDesc& a) {
     if (JS_IsUndefined(v) || JS_IsNull(v)) return JS_FreeValue(ctx, v), Status{};
     const auto key = JS_IsString(v) ? jsReadString(ctx, v) : JS_IsObject(v) ? jsReadStringProp(ctx, v, "__sky") : std::string{};
     JS_FreeValue(ctx, v);
-    const auto& assets = static_cast<Instance*>(JS_GetContextOpaque(ctx))->uploadedAssets;
+    const auto& inst = *static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    const auto& assets = inst.uploadedAssets;
+    if (auto err = notWaiting(inst, key + "/sky")) return Error{err->code, "atmosphere.sky.baked", "the sky " + key + " is not loaded; it is declared with onDemand, so give what defineSky returned to ctx.assets.load first"};
     for (const auto& [part, to] : {std::pair{"/sky", &a.sky.texture}, {"/irradiance", &a.ibl.irradiance}, {"/reflections", &a.ibl.reflections}}) {
         const auto found = assets.find(key + part);
         if (key.empty() || found == assets.end() || found->second.textures.empty())

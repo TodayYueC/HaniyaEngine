@@ -207,6 +207,8 @@ void emitBakeDts(std::ostream& out) {
     size?: number; irradianceSize?: number; reflectionsSize?: number;
     /** "auto" takes bc6h for the sky and its reflections, an eighth of the memory. */
     compress?: TextureCompression;
+    /** As for defineAsset; ctx.assets.load takes what defineSky returned. */
+    onDemand?: boolean;
   }
   export interface BakedSky { readonly key: string; }
   /** A sky that does not change, with the light it gives, drawn once by the build: ctx.setAtmosphere({ sky: { baked: dusk } }).

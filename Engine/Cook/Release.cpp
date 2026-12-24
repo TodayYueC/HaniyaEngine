@@ -4,12 +4,14 @@
 #include "Files.hpp"
 #include <haniya/base/Digest.hpp>
 #include <haniya/base/Sha256.hpp>
+#include <haniya/content/Archive.hpp>
 #include <haniya/content/Codec.hpp>
 #include <haniya/runtime/Scene.hpp>
 #include <haniya/script/Build.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <fstream>
+#include <mutex>
 
 namespace haniya::cook {
 namespace fs = std::filesystem;
@@ -95,11 +97,8 @@ private:
         const auto& manifest = project_.manifest;
         for (const auto& [path, text] : stripped_.modules)
             if (auto error = write(work_ / path, bytesOf(text))) return error;
-        auto packed = pack();
-        if (auto* error = std::get_if<Error>(&packed)) return *error;
-        const auto content = content::encode(std::get<0>(packed));
-        if (auto error = write(work_ / contentFile, content)) return error;
-        out_.contentBytes = content.size();
+        auto content = pack();
+        if (auto* error = std::get_if<Error>(&content)) return *error;
         if (scripts_) {
             if (auto error = write(work_ / scriptsFile, *scripts_->library)) return error;
             out_.compiler = scripts_->compiler, out_.compiledFunctions = scripts_->functions, out_.interpreted = scripts_->interpreted, out_.scriptBytes = scripts_->library->size();
@@ -124,7 +123,7 @@ private:
         const auto start = std::find_if(manifest.scenes.begin(), manifest.scenes.end(), [&](const auto& s) { return s.id == manifest.startScene; });
         if (start != manifest.scenes.end())
             if (auto error = copy(start->path)) return error;
-        manifest_ = manifestJson(base::sha256(std::span<const std::uint8_t>(content)));
+        manifest_ = manifestJson(std::get<0>(content));
         return writeManifest();
     }
     Status writeManifest() { return write(work_ / "project.haniya", bytesOf(manifest_.dump(2) + "\n")); }
@@ -152,12 +151,16 @@ private:
         return writeManifest();
     }
 
-    Result<std::vector<content::Packed>> pack() {
-        std::vector<content::Packed> out;
+    // Writes the static content, one product after the other, and returns what Archive::open checks.
+    Result<std::string> pack() {
+        std::error_code ec;
+        fs::create_directories(work_ / "built", ec);
+        content::ArchiveWriter out(work_ / contentFile);
         for (const auto& node : program_.nodes) {
             if (!stripped_.kept.contains(node.key) && !scene_.contains(node.key)) continue;
-            content::Packed each{node, 0, nullptr};
-            each.node.location.clear();  // The map has it.
+            auto n = node;
+            n.location.clear();  // The map has it.
+            std::optional<content::Value> made;
             const bool asset = node.op.starts_with("asset.");
             // Sounds are small as they are in their files, and long once decoded.
             if (node.op != "asset.sound") {
@@ -172,18 +175,24 @@ private:
                 if (auto* error = std::get_if<Error>(&value)) return *error;
                 if (auto* scene = std::get_if<content::SceneAsset>(&std::get<0>(value)))
                     for (auto& object : scene->objects) object.location.clear();
-                each.fingerprint = std::visit([](const auto& v) { return content::digest(v); }, std::get<0>(value));
-                each.value = std::make_shared<const content::Value>(std::get<0>(std::move(value)));
+                made = std::get<0>(std::move(value));
                 if (!stripped_.copied.contains(node.key)) {  // Nobody asks how it was made.
-                    auto& n = each.node;
                     n.inputs.clear(), n.rings.clear(), n.arrays.clear(), n.blobs.clear(), n.declaredFiles.clear();
                     if (!asset) n.params.clear(), n.options.clear();
+                    // What is there only by its name has to be there.
+                    if (const auto* scene = std::get_if<content::SceneAsset>(&*made)) n.inputs = scene->assets;
+                    else if (const auto* surface = std::get_if<content::SurfaceAsset>(&*made))
+                        for (const auto& t : surface->textures) n.inputs.push_back(t.image);
                 }
             }
             ++out_.packed;
-            out.push_back(std::move(each));
+            const auto fingerprint = made ? std::visit([](const auto& v) { return content::digest(v); }, *made) : 0;
+            out.add(std::move(n), fingerprint, made ? &*made : nullptr);
         }
-        return out;
+        auto sha256 = out.finish();
+        if (!sha256) return Error{ErrorCode::MissingInput, shown(work_ / contentFile), "cannot be written; the disk may be full"};
+        out_.contentBytes = out.bytes();
+        return *sha256;
     }
 
     Json manifestJson(const std::string& sha256) {
@@ -232,7 +241,9 @@ private:
         };
         runtime::seeNothing(callbacks);
         Status failed;
+        std::mutex one;
         callbacks.readFile = [&](std::string_view path) -> Result<Bytes> {
+            const std::lock_guard held(one);  // Assets that load on demand ask from other threads.
             auto bytes = runtime::readProjectFile(work_, path, project_.limit);
             if (!std::holds_alternative<Error>(bytes)) return bytes;
             const auto& file = sources_.read(std::string(path)).bytes;
@@ -247,6 +258,9 @@ private:
         out_.work = session.host().contentWork();
         out_.edits = session.edits();
         for (auto& edit : out_.edits) edit.location = placeOf(edit);
+        const auto broken = session.host().tryOnDemand();
+        if (failed) return failed;
+        if (broken) return Error{broken->code, broken->path, "the release cannot load it: " + broken->message};
         auto standing = standingObjects(session);
         if (failed) return failed;
         // The build has no window or device, so a game may run where this does not.

@@ -31,17 +31,17 @@ std::shared_ptr<const BufferData> Resources::share(BufferHandle h) const {
 std::span<const Bounds> Resources::rangeBounds(MeshHandle h) const {
     const auto* s = impl_->meshes.find(h);
     if (!s || s->state != State::Live) return {};
-    return s->data->ranges;
+    return *s->beside.ranges;
 }
 std::vector<MeshDelta> Resources::meshDeltas(MeshHandle h) const {
     const auto* s = impl_->meshes.find(h);
     if (!s || s->state != State::Live) return {};
-    return s->data->deltas;
+    return s->beside.deltas;
 }
 std::vector<BufferDelta> Resources::bufferDeltas(BufferHandle h) const {
     const auto* s = impl_->buffers.find(h);
     if (!s || s->state != State::Live) return {};
-    return s->data->deltas;
+    return s->beside.deltas;
 }
 
 const MeshData* Resources::mesh(MeshHandle h) const { return live(impl_->meshes, h); }

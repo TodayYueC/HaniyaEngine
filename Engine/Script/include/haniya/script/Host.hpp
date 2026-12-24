@@ -46,6 +46,8 @@ public:
         std::uint64_t packed{};                     // Products of the build in use now.
     };
     const ContentWork& contentWork() const noexcept;
+    // Makes or reads every asset with onDemand, says what is wrong with one, and keeps none.
+    [[nodiscard]] Status tryOnDemand();
 
     // Machine code of the scripts, see Services::compiled.
     struct Compiled {
@@ -83,8 +85,8 @@ public:
     // Gives an entity a component of the modules, or other values for it. `member` finds objects of the same scene.
     [[nodiscard]] Status setComponent(EntityHandle, const content::SceneComponent&, const std::function<std::optional<EntityHandle>(const std::string&)>& member);
     void removeComponent(EntityHandle, const std::string& name);
-    // Services::content and extraBindings for another state of the scene. True when modules have to be loaded anew for it.
-    [[nodiscard]] bool setSceneContent(std::vector<content::Node>, std::vector<world::Binding>);
+    // Services::content, startContent and extraBindings for another state of the scene. True when modules have to be loaded anew for it.
+    [[nodiscard]] bool setSceneContent(std::vector<content::Node>, std::vector<std::string> shown, std::vector<world::Binding>);
 
     const ComponentDesc* component(std::string_view name) const;
     // Services::tests. resumeTest runs a test up to its next yield and returns what it wants, as JSON: "ops" to apply

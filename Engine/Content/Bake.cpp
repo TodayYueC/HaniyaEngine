@@ -58,6 +58,7 @@ Status addBakeContent(Registry& registry, Painter painter) {
         if (auto* error = std::get_if<Error>(&made)) return *error;
         return Value{std::get<ImageAsset>(std::move(made))};
     };
+    op.anyThread = false;  // It draws.
     return registry.add("bake.image", std::move(op));
 }
 }

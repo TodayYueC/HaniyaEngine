@@ -49,7 +49,7 @@ else()
 endif()
 
 if(BUILD_TESTING)
-  foreach(test Cook CookProject Release Compiled Reuse)
+  foreach(test Cook CookProject Release Compiled Reuse OnDemand)
     add_executable(${test}Tests Tests/Contracts/${test}Tests.cpp)
     target_link_libraries(${test}Tests PRIVATE haniya_cook nlohmann_json::nlohmann_json)
     if(MSVC)

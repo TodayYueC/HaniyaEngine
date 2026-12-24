@@ -41,20 +41,19 @@ inline std::uint64_t sampleOf(const TextureData& t) {
 inline bool shareable(const MeshData&) { return true; }
 inline bool shareable(const TextureData& t) { return !t.pixels.empty() && !writtenByGpu(t) && !t.append.previous; }
 
-template<class T, class Stored>
+template<class T>
 class Twins {
 public:
-    // The one that was there first, or `made` itself.
-    std::shared_ptr<const Stored> of(std::shared_ptr<const Stored> made) {
+    // The one that was there first, or `made` itself. `key` is sampleOf(*made).
+    std::shared_ptr<const T> of(std::shared_ptr<const T> made, std::uint64_t key) {
         if (!shareable(*made)) return made;
-        const auto key = sampleOf(*made);
         for (auto [it, end] = known_.equal_range(key); it != end;) {
             const auto other = it->second.lock();
             if (!other) {
                 it = known_.erase(it);
                 continue;
             }
-            if (static_cast<const T&>(*other) == static_cast<const T&>(*made)) return other;
+            if (other == made || *other == *made) return other;
             ++it;
         }
         if (known_.size() >= limit_) {
@@ -65,7 +64,7 @@ public:
         return made;
     }
 private:
-    std::unordered_multimap<std::uint64_t, std::weak_ptr<const Stored>> known_;
+    std::unordered_multimap<std::uint64_t, std::weak_ptr<const T>> known_;
     std::size_t limit_ = 256;  // Clears out what is gone when it has doubled.
 };
 }

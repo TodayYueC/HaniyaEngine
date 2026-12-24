@@ -109,6 +109,7 @@ Result<std::unique_ptr<SceneEditor>> SceneEditor::open(const fs::path& project) 
     auto loaded = impl.load();
     impl.now = std::make_shared<const State>(std::move(loaded.state));
     impl.saved = impl.now;
+    impl.files->from(impl.now);
     impl.disk = std::move(loaded.disk);
     impl.fresh = loaded.fresh;
     return out;
@@ -120,10 +121,10 @@ Result<std::unique_ptr<SceneEditor>> SceneEditor::open(const fs::path& project) 
 
 runtime::HostCallbacks SceneEditor::withFiles(runtime::HostCallbacks callbacks) const {
     auto next = callbacks.readFile ? callbacks.readFile : content::FileReader([root = impl_->root](std::string_view path) { return runtime::readProjectFile(root, path, {}); });
-    callbacks.readFile = [impl = impl_.get(), next = std::move(next)](std::string_view path) -> Result<Bytes> {
-        const auto& files = impl->shown ? impl->shown->files : impl->now->files;
-        const auto it = files.find(std::string(path));
-        return it == files.end() ? next(path) : Result<Bytes>{*it->second};
+    callbacks.readFile = [files = impl_->files, next = std::move(next)](std::string_view path) -> Result<Bytes> {
+        const auto state = files->state();
+        const auto it = state->files.find(std::string(path));
+        return it == state->files.end() ? next(path) : Result<Bytes>{*it->second};
     };
     return callbacks;
 }
@@ -144,12 +145,13 @@ void SceneEditor::Impl::refresh(runtime::Session& session, const State& state) {
 }
 
 void SceneEditor::Impl::present(runtime::Session& session, const std::shared_ptr<const State>& next) {
-    shown = next;
+    files->from(next);
     // A scene that holds nothing yet is no scene for the session, as it is none for the game.
     const bool empty = fresh && next->scene.at("objects").empty();
     const auto error = session.changeScene(empty ? std::nullopt : std::optional{sceneOf(*next)}, assetsOf(*next));
-    shown.reset();
-    if (error) throw *error;
+    if (!error) return;
+    files->from(now);
+    throw *error;
 }
 
 void SceneEditor::Impl::apply(runtime::Session& session, Operation operation) {
@@ -251,6 +253,7 @@ Status SceneEditor::save() {
         impl.disk = std::move(replacement);
         impl.fresh = false;
         impl.now = impl.saved = std::move(next);
+        impl.files->from(impl.now);
         impl.savedAt = impl.undo.size();
     });
 }

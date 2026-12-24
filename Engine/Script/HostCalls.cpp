@@ -8,6 +8,8 @@ Status parseTextStyle(JSContext* ctx, JSValueConst obj, TextStyle& style, std::s
     if (auto e = jsOptFloat(ctx, obj, "lineHeight", style.lineHeight, at + ".lineHeight")) return e;
     if (auto e = jsOptFloat(ctx, obj, "maxWidth", style.maxWidth, at + ".maxWidth")) return e;
     if (auto e = jsOptString(ctx, obj, "font", style.font, at + ".font")) return e;
+    if (const auto& inst = *static_cast<Instance*>(JS_GetContextOpaque(ctx)); inst.contentGraph)
+        if (auto e = notWaiting(inst, style.font)) return e;
     JSValue a = JS_GetPropertyStr(ctx, obj, "align");
     if (!JS_IsUndefined(a)) {
         if (!JS_IsString(a)) {

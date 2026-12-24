@@ -5,6 +5,7 @@
 #include "Placement.hpp"
 #include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
+#include <haniya/content/Archive.hpp>
 #include <haniya/content/Codec.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <algorithm>
@@ -219,6 +220,9 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     session->importers_ = std::move(importers);
     if (auto err = importers::addOperators(operators, session->importers_)) return *err;
     if (auto err = addSceneOperators(operators)) return *err;
+    // Extensions are written for one thread, and they may read files too.
+    if (!session->manifest_.extensions.empty())
+        operators.keepHere([](const std::string& name, const content::Operator& op) { return !op.owner.empty() || name.starts_with("asset."); });
     if (auto err = content::addBakeContent(operators, session->callbacks_.painter)) return *err;
     services.shaderFolder = session->manifest_.shadersDir;
     if (session->manifest_.built)
@@ -233,6 +237,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
             services.content = std::get<std::vector<content::Node>>(std::move(content));
         }
         services.extraBindings.push_back({"scene", session->scene_->path, session->scene_->digest});
+        services.startContent = shownBy(session->manifest_, *session->scene_);
     }
     services.sceneObject = [raw](std::string_view object, std::string_view member) { return raw->sceneEntity(object, member); };
     services.uncompress = importers::uncompress;
@@ -316,11 +321,11 @@ Result<std::vector<std::uint8_t>> readBuiltFile(const content::FileReader& read,
 
 Status Session::loadBuilt(script::Services& services) const {
     const auto& built = *manifest_.built;
-    auto bytes = readBuiltFile(callbacks_.readFile, built.content, built.sha256);
-    if (auto* err = std::get_if<Error>(&bytes)) return *err;
-    auto packed = content::decodePacked(std::get<std::vector<std::uint8_t>>(bytes), built.content);
-    if (auto* err = std::get_if<Error>(&packed)) return *err;
-    services.packed = std::make_shared<const std::vector<content::Packed>>(std::get<0>(std::move(packed)));
+    auto opened = content::Archive::open(manifest_.root / base::pathOf(built.content), built.content, built.sha256);
+    if (auto* err = std::get_if<Error>(&opened)) return *err;
+    const auto archive = std::get<0>(std::move(opened));
+    services.packed = {archive, &archive->products()};
+    services.readPacked = [archive](const content::Packed& packed) { return archive->load(packed); };
     for (const auto& m : built.modules) services.stripped.push_back({m.path, m.original, m.text});
     if (built.scripts && built.scripts->platform != platformName()) {
         if (callbacks_.warn) callbacks_.warn("the scripts of this release are compiled for " + built.scripts->platform + "; here they run interpreted, which is slower");
@@ -507,7 +512,7 @@ Status Session::changeScene(std::optional<Scene> scene, std::vector<AssetEntry> 
             nodes = std::get<std::vector<content::Node>>(std::move(content));
             bindings.push_back({"scene", scene_->path, scene_->digest});
         }
-        if (host_->setSceneContent(std::move(nodes), std::move(bindings))) return reload();
+        if (host_->setSceneContent(std::move(nodes), scene_ ? shownBy(manifest_, *scene_) : std::vector<std::string>{}, std::move(bindings))) return reload();
         return placement_->follow();
     };
     std::swap(scene_, scene);

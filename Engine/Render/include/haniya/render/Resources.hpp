@@ -518,6 +518,18 @@ Status validate(const TextureData& texture);
 Status validate(const MaterialData& material);  // Values only; handles are checked by Resources.
 Status validate(const BufferData& buffer);
 Bounds bounds(const MeshData& mesh);
+// Data found valid and measured, which any thread can do beforehand; taking it into Resources is quick then. It is shared, not copied.
+struct CheckedMesh {
+    std::shared_ptr<const MeshData> data;
+    std::shared_ptr<const std::vector<Bounds>> ranges;  // As Resources::rangeBounds.
+    std::uint64_t sample{};
+};
+struct CheckedTexture {
+    std::shared_ptr<const TextureData> data;
+    std::uint64_t sample{};
+};
+Result<CheckedMesh> checked(std::shared_ptr<const MeshData> mesh);
+Result<CheckedTexture> checked(std::shared_ptr<const TextureData> texture);
 // Area-weighted smooth normals. Vertices that touch only degenerate triangles get +Y.
 Status computeNormals(MeshData& mesh);
 
@@ -558,12 +570,16 @@ public:
         ~Transaction();
         Result<MeshHandle> mesh(MeshData data, std::string name = {});
         Result<TextureHandle> texture(TextureData data, std::string name = {});
+        Result<MeshHandle> mesh(CheckedMesh data, std::string name = {});
+        Result<TextureHandle> texture(CheckedTexture data, std::string name = {});
         Result<MaterialHandle> material(MaterialData data, std::string name = {});
         Result<BufferHandle> buffer(BufferData data, std::string name = {});
         // Swaps the data of a resource at commit and bumps its version; the last call of a transaction counts.
         // Frames that still hold the old data keep it until they are dropped.
         Status replace(MeshHandle handle, MeshData data);
         Status replace(TextureHandle handle, TextureData data);
+        Status replace(MeshHandle handle, CheckedMesh data);
+        Status replace(TextureHandle handle, CheckedTexture data);
         Status replace(MaterialHandle handle, MaterialData data);
         // Partial dynamic updates: patch a byte range in place on commit and record dirty ranges
         // so backends upload only touched bytes.

@@ -86,7 +86,8 @@ public:
 
 private:
     const ModuleGraph& graph() const { return linked_.graph; }
-    bool taken(std::size_t node) const { return program_.nodes[node].lifetime == Lifetime::Static && !isAsset(program_.nodes[node]); }
+    // Files stay: asset.* gives what the build made of them. Not so another name for one, which defineAsset would declare twice.
+    bool taken(std::size_t node) const { return program_.nodes[node].lifetime == Lifetime::Static && (!isAsset(program_.nodes[node]) || !program_.declared[node].from.empty()); }
 
     // Calls that may stand for the static content they make.
     Status candidates() {
@@ -304,7 +305,7 @@ private:
 
     std::vector<content::Packed> packed() const {
         std::vector<content::Packed> out;
-        for (const auto& n : program_.nodes) if (n.lifetime == Lifetime::Static && out_.kept.contains(n.key)) out.push_back({n, 0, nullptr});
+        for (const auto& n : program_.nodes) if (n.lifetime == Lifetime::Static && out_.kept.contains(n.key)) out.push_back({n});
         return out;
     }
 

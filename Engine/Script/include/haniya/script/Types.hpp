@@ -259,6 +259,8 @@ struct Services {
     // Of a released project: the static content its build made, and which text of a module stands for
     // which text of the project, so that recordings fit both.
     std::shared_ptr<const std::vector<content::Packed>> packed;
+    std::function<Result<std::shared_ptr<const content::Value>>(const content::Packed&)> readPacked;  // Of those that were made. Any thread.
+    std::vector<std::string> startContent;  // Assets that are there from the start although they are declared with onDemand.
     bool levels = true;  // Static models get levels of detail where they have none.
     struct Stripped { std::string path, original, text; };  // Digests as in Host::bindings.
     std::vector<Stripped> stripped;

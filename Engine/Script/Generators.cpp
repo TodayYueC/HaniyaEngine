@@ -78,8 +78,7 @@ JSValue jsRunState(JSContext* ctx, JSValueConst, int which) {
     if (g->lifetime == content::Lifetime::Static || (which == 0 && g->lifetime == content::Lifetime::Load))
         return throwError(ctx, refused(*g, "reads generator." + std::string(names[which]) + ", which belongs to a running game",
                                        which == 0 ? "declare the asset with lifetime \"dynamic\"" : "declare the asset with lifetime \"load\""));
-    const auto& sim = *inst->host->simulation;
-    return which == 0 ? JS_NewFloat64(ctx, double(sim.tick().value)) : JS_NewBigUint64(ctx, sim.seed());
+    return which == 0 ? JS_NewFloat64(ctx, double(inst->host->simulation->tick().value)) : JS_NewBigUint64(ctx, inst->host->sessionSeed);
 }
 
 const JSCFunctionListEntry members[] = {
@@ -108,6 +107,7 @@ Result<Generating> readGenerator(JSContext* ctx, const std::string& key, JSValue
         if (auto* err = std::get_if<Error>(&value)) return *err;
         out.seed = std::get<0>(value);
     }
+    if (auto err = jsOptBool(ctx, options, "onDemand", out.onDemand, key + ".onDemand")) return *err;
     if (auto err = parseStringArray(ctx, options, "files", out.files, key + ".files")) return *err;
     return out;
 }

@@ -252,6 +252,7 @@ public:
     void loaded() override { observer_.finished(*this); }
     void finish() {
         loaded();
+        settleOnDemand(inst_);
         program_.nodes = inst_.contentNodes;
         program_.varies = inst_.clockInGenerator || !program_.reads.empty();
         program_.declared = std::move(nodes_);

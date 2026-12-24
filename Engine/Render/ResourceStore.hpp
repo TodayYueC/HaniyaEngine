@@ -56,31 +56,24 @@ inline void mergeVertexPatch(std::vector<VertexPatch>& patches, std::uint32_t st
     for (const auto& r : perStream) patches.push_back({stream, r});
 }
 
-struct MeshVersion final : MeshData {
-    std::vector<Bounds> ranges;
-    std::vector<MeshDelta> deltas;
-    explicit MeshVersion(MeshData mesh) : MeshData(std::move(mesh)) { recomputeBounds(); }
-    void dropLevels() {  // They no longer look like the mesh.
-        levels.clear();
-        clusters.clear();
-        levelIndices.clear();
-    }
-    void recomputeBounds() {
-        ranges.clear();
-        ranges.reserve(std::max<std::size_t>(1, submeshes.size()));
-        if (submeshes.empty())
-            ranges.push_back(rangeBounds(*this, 0, std::uint32_t(indices.size())));
-        for (const auto& part : submeshes)
-            ranges.push_back(rangeBounds(*this, part.first, part.count));
-    }
-};
-
-struct BufferVersion final : BufferData {
-    std::vector<BufferDelta> deltas;
-    explicit BufferVersion(BufferData buffer) : BufferData(std::move(buffer)) {}
-};
+inline std::shared_ptr<const std::vector<Bounds>> rangesOf(const MeshData& mesh) {
+    std::vector<Bounds> out;
+    out.reserve(std::max<std::size_t>(1, mesh.submeshes.size()));
+    if (mesh.submeshes.empty()) out.push_back(rangeBounds(mesh, 0, std::uint32_t(mesh.indices.size())));
+    for (const auto& part : mesh.submeshes) out.push_back(rangeBounds(mesh, part.first, part.count));
+    return std::make_shared<const std::vector<Bounds>>(std::move(out));
+}
+inline void dropLevels(MeshData& mesh) {  // They no longer look like the mesh.
+    mesh.levels.clear();
+    mesh.clusters.clear();
+    mesh.levelIndices.clear();
+}
 
 constexpr std::size_t maxDeltaHistory = 8;
+template<class Delta> void remember(std::vector<Delta>& deltas, Delta added) {
+    deltas.push_back(std::move(added));
+    if (deltas.size() > maxDeltaHistory) deltas.erase(deltas.begin());
+}
 
 enum Kind {
     MeshKind, TextureKind, MaterialKind, BufferKind,
@@ -89,15 +82,17 @@ enum Kind {
 };
 enum class State { Free, Pending, Live };
 
-template<class T>
-struct StoredOf { using type = T; };
-template<> struct StoredOf<MeshData> { using type = MeshVersion; };
-template<> struct StoredOf<BufferData> { using type = BufferVersion; };
+// What belongs to the data of a slot besides it, for the data itself may be shared.
+template<class T> struct Beside {};
+template<> struct Beside<MeshData> {
+    std::shared_ptr<const std::vector<Bounds>> ranges;
+    std::vector<MeshDelta> deltas;
+};
+template<> struct Beside<BufferData> { std::vector<BufferDelta> deltas; };
 
 template<class T>
 struct Store {
     struct Slot {
-        using Stored = typename StoredOf<T>::type;
         std::uint32_t generation = 1;
         State state = State::Free;
         bool releasing{};  // The owner let go; freed once nothing refers to it.
@@ -105,8 +100,11 @@ struct Store {
         std::uint64_t transaction{}, version{};
         std::size_t bytes{}, nextBytes{};
         std::string name;
-        std::shared_ptr<const Stored> data;
-        std::shared_ptr<Stored> next;  // Mutable while staged inside one transaction, frozen at commit.
+        std::shared_ptr<const T> data;
+        Beside<T> beside;
+        std::shared_ptr<const T> next;  // Staged inside one transaction.
+        std::shared_ptr<T> own;         // `next` while patches change it: a copy that nothing else holds.
+        std::shared_ptr<const std::vector<Bounds>> nextRanges;  // Of meshes, when they are known already.
         std::uint64_t nextTransaction{};
         std::uint64_t patchFromVersion{};
         std::vector<VertexPatch> stagedVertexPatches;
@@ -114,7 +112,7 @@ struct Store {
         std::vector<ByteRange> stagedBufferPatches;
     };
     std::vector<Slot> slots;
-    Twins<T, typename Slot::Stored> twins;  // Only of meshes and textures.
+    Twins<T> twins;  // Only of meshes and textures.
     std::vector<std::uint32_t> free;
     std::size_t live{};
     std::vector<std::uint32_t> releasing;
@@ -134,8 +132,19 @@ struct Store {
         slots.emplace_back();
         return std::uint32_t(slots.size() - 1);
     }
+    // Of a slot with `next`.
+    static T& editable(Slot& s) {
+        if (!s.own) {
+            s.own = std::make_shared<T>(*s.next);
+            s.next = s.own;
+            s.nextRanges.reset();
+        }
+        return *s.own;
+    }
     void clearStaged(Slot& s) {
         s.next.reset();
+        s.own.reset();
+        s.nextRanges.reset();
         s.nextBytes = 0;
         s.nextTransaction = 0;
         s.patchFromVersion = 0;
@@ -149,6 +158,7 @@ struct Store {
         s.state = State::Free;
         s.releasing = s.marked = false;
         s.data.reset();
+        s.beside = {};
         clearStaged(s);
         s.name.clear();
         s.bytes = 0;
@@ -241,6 +251,10 @@ struct Resources::Impl {
                          ", this " + kind + " needs " + sizeText(size) +
                          "; release unused resources or raise limits.resourceMemoryMiB in project.haniya"};
     }
+    Status vertices(const MeshData& mesh) const {
+        if (vertexCount(mesh) <= limits.vertices) return {};
+        return Error{ErrorCode::Exhausted, "mesh.positions", "more than " + std::to_string(limits.vertices) + " vertices"};
+    }
     Status fits(const TextureData& t) const {
         const auto side = t.dimension == TextureDimension::Cube ? limits.cubeSize : t.dimension == TextureDimension::Tex3D ? limits.volumeSize : limits.textureSize;
         if (t.width > side || t.height > side)
@@ -263,17 +277,17 @@ struct Resources::Impl {
         return {};
     }
     template<class T>
-    std::uint32_t add(Store<T>& store, T data, std::string name, std::size_t size, std::uint64_t transaction,
-                      bool globalVersion) {
+    std::uint32_t add(Store<T>& store, std::shared_ptr<const T> data, std::string name, std::size_t size, std::uint64_t transaction,
+                      bool globalVersion, std::uint64_t sample = 0) {
         const auto slot = store.reserve();
         auto& s = store.slots[slot];
         s.state = State::Pending;
         s.transaction = transaction;
         s.bytes = size;
         s.name = std::move(name);
-        s.data = std::make_shared<const typename Store<T>::Slot::Stored>(std::move(data));
+        s.data = std::move(data);
         if constexpr (std::is_same_v<T, MeshData> || std::is_same_v<T, TextureData>)
-            if (limits.shareEqual) s.data = store.twins.of(std::move(s.data));
+            if (limits.shareEqual) s.data = store.twins.of(std::move(s.data), sample);
         s.version = globalVersion ? ++versions : 1;
         bytes += size;
         ++pending;
@@ -300,23 +314,15 @@ struct Resources::Impl {
             s.bytes = s.nextBytes;
             const auto nextVer = globalVersion ? ++versions : (s.version + 1);
             if constexpr (std::is_same_v<T, MeshData>) {
-                s.next->recomputeBounds();
-                if (s.patchFromVersion != 0 && s.data) {
-                    s.next->deltas = s.data->deltas;
-                    s.next->deltas.push_back({s.patchFromVersion, nextVer,
-                                              std::move(s.stagedVertexPatches), std::move(s.stagedIndexPatches)});
-                    if (s.next->deltas.size() > maxDeltaHistory)
-                        s.next->deltas.erase(s.next->deltas.begin());
-                }
+                s.beside.ranges = s.nextRanges ? std::move(s.nextRanges) : rangesOf(*s.next);
+                if (s.patchFromVersion != 0) remember(s.beside.deltas, {s.patchFromVersion, nextVer, std::move(s.stagedVertexPatches), std::move(s.stagedIndexPatches)});
+                else s.beside.deltas.clear();
             } else if constexpr (std::is_same_v<T, BufferData>) {
-                if (s.patchFromVersion != 0 && s.data) {
-                    s.next->deltas = s.data->deltas;
-                    s.next->deltas.push_back({s.patchFromVersion, nextVer, std::move(s.stagedBufferPatches)});
-                    if (s.next->deltas.size() > maxDeltaHistory)
-                        s.next->deltas.erase(s.next->deltas.begin());
-                }
+                if (s.patchFromVersion != 0) remember(s.beside.deltas, {s.patchFromVersion, nextVer, std::move(s.stagedBufferPatches)});
+                else s.beside.deltas.clear();
             }
             s.data = std::move(s.next);
+            s.own.reset();
             s.version = nextVer;
         } else {
             bytes -= s.nextBytes;

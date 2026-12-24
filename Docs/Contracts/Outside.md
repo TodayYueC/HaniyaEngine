@@ -1,6 +1,6 @@
-# 文件、网络、世界状态、后台任务与代码生成的声音（M3-O）
+# 文件、网络、世界状态、后台任务、按需加载与代码生成的声音（M3-O、M3-E）
 
-游戏向外界提出的请求都用同一种写法：脚本在某一步提出，拿到一个 `Pending`，以后每步看它的 `state`。实现在 `Engine/Script/{Outside,NetApi,Tasks,Parcel,StateApi}.cpp`、`Engine/Net/`、`Engine/Runtime/{UserFiles,ArrivalCodec}.cpp`；公开头为 `haniya/script/Outside.hpp` 与 `haniya/runtime/UserFiles.hpp`。小样例在 `Samples/Basics`。
+游戏向外界提出的请求都用同一种写法：脚本在某一步提出，拿到一个 `Pending`，以后每步看它的 `state`。实现在 `Engine/Script/{Outside,NetApi,Tasks,Demand,AssetsApi,Parcel,StateApi}.cpp`、`Engine/Net/`、`Engine/Runtime/{UserFiles,ArrivalCodec}.cpp`；公开头为 `haniya/script/Outside.hpp` 与 `haniya/runtime/UserFiles.hpp`。小样例在 `Samples/Basics`。
 
 ```ts
 if (!save) save = ctx.files.readText("save.json");
@@ -96,6 +96,28 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 - 窗口最小化时没有画面，问题等到下一幅画面再回答。
 - `haniya v2` 与 `haniya test` 没有时钟，下一步开始前必定回答；这一步没有截图时会为此画一幅。
 
+## 按需加载的资源 `ctx.assets`
+
+默认情况下，资源在开局时全部载入。关卡、后面才出现的角色、音乐这类内容可以声明为 `onDemand`，用到之前再载入，用完归还内存。
+
+```ts
+const boss = defineAsset("boss", asset.model("Art/boss.glb"), { onDemand: true });
+const cave = defineAsset("cave", (g) => makeCave(g.sessionSeed), { onDemand: true, lifetime: "load" });
+// 在某一步中：
+if (!loading) loading = ctx.assets.load([boss, cave]);
+else if (loading.state === "done") ctx.spawnModel(boss);
+```
+
+- **在后台进行**：读文件、解码、检查，以及 `load` 生成器，都在其他 CPU 核心上执行，游戏照常运行。`static` 的内容由构建做好，发行版中只读取。
+- `load` 接受一个或多个资源：名字、`defineAsset` / `defineMaterial` / `asset.*` 的返回值，或 `defineSky` 的天空。返回值有 `state`、`progress`（0 到 1）、`error` 与 `cancel()`。已经载入的当场为 `done`。
+- **组成部分自动处理**：材质用到的贴图、按需资源之间共用的贴图只载入一次，最后一个使用者卸载后才释放。
+- `unload` 在这一步结束时归还内存；仍在场景中的物体继续正常显示，销毁后才释放。正在进行的载入变为 `failed`、`cancelled`。没有声明 `onDemand` 的资源不能卸载，会当场报错。字体会一直留在内存中。
+- `loaded(资源)` 说明现在能不能用。没有载入就使用时，报错写明要先调用 `ctx.assets.load`。
+- 起始场景文件中的物体用到的资源总是在开局载入。`defineScene` 本身不能按需载入，它显示的内容可以。
+- **脚本重载**后，已经载入的仍在。**回放**重新载入，内容与录制时不同就报告 `arrived@<步>`。
+- C++ 扩展的算子、有扩展的工程中的 `asset.*`，以及 `bake.*`，只能在游戏的线程上执行：结果相同，但开发时会占用一步的时间；发行版读取做好的结果，不受影响。
+- `haniya v2` 的 `describe` 在 `onDemand` 中列出每个按需资源以及是否已载入。
+
 ## 代码生成的声音
 
 | 写法 | 用途 |
@@ -114,6 +136,7 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 ## 验证
 
 - `Outside`（`OutsideTests.cpp`、`TaskTests.cpp`）：读写、越界路径、写入失败保留旧文件、磁盘满（只在有 `/dev/full` 的 Linux 上，即 CI；Windows 上未测）、状态的读出与升级、任务的数据往返、各种错误、取消、退出、重载与回放，以及声音的次序、错误与录制。
+- `OnDemand`（`OnDemandTests.cpp`）：载入、共用的贴图、卸载后内存回到原值、取消、失败、重载、回放、中途退出、200 个请求同时进行，开发版与发行版逐行相同；内容文件的 200 处损坏与四种长度错误。
 - `Net`（`Tests/Net.py`、`NetTests.cpp`）：对本机的 HTTP、HTTPS 与 WebSocket 服务器，以及一条单程延迟 50 毫秒、抖动 20 毫秒、丢包 5% 的 UDP 线路：300 条可靠消息双向按序到齐，40 万字节完整，人满、端口占用、无人应答、证书不可信、连接中断各有结果，回放一致。
 - `Together`（`Tests/Together.py`）：服务端与两名玩家共三个进程，线路同上；中途一人断线后回来，三方得分相同。
 - `Tests/BadNetwork.py` 可以单独运行，让自己的游戏经过差的线路。

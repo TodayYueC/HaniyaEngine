@@ -175,6 +175,7 @@ Instance::~Instance() {
         }
         for (auto& t : tests) JS_FreeValue(ctx, t.fn);
         for (auto& [name, task] : tasks) JS_FreeValue(ctx, task.run);
+        for (auto& [key, w] : waiting) for (const JSValue v : {w.fn, w.options, w.about.through}) JS_FreeValue(ctx, v);
         for (JSValue buffer : moving) JS_FreeValue(ctx, buffer);
         for (auto& [atom, component] : known) {
             for (const JSAtom field : component.fields) JS_FreeAtom(ctx, field);
@@ -297,6 +298,11 @@ Error formatException(JSContext* ctx, Instance& inst, std::string_view fallbackP
     const char* msg = JS_ToCString(ctx, ex);
     std::string text = msg ? msg : "script exception";
     if (msg) JS_FreeCString(ctx, msg);
+    if (JS_IsObject(ex) && !JS_IsError(ex)) {  // Such as the error of a Pending.
+        if (auto own = jsReadStringProp(ctx, ex, "message"); !own.empty()) text = std::move(own);
+        else if (JSValue json = JS_JSONStringify(ctx, ex, JS_UNDEFINED, JS_UNDEFINED); JS_IsString(json)) text = jsReadString(ctx, json), JS_FreeValue(ctx, json);
+        else JS_FreeValue(ctx, JS_IsException(json) ? JS_GetException(ctx) : json);
+    }
 
     if (constexpr std::string_view end = " is not defined"; text.ends_with(end)) {
         const auto name = std::string_view(text).substr(0, text.size() - end.size());

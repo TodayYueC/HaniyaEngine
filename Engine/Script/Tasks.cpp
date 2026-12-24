@@ -1,4 +1,4 @@
-#include "Tasks.hpp"
+#include "Demand.hpp"
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -63,6 +63,7 @@ struct Job {
     std::uint64_t id;
     std::string module, name;
     Parcel input;
+    bool generates = false;  // `name` is an asset and not a task.
     std::atomic<bool> stop{};
 };
 }  // namespace
@@ -73,6 +74,7 @@ struct Tasks::State {
     std::vector<Source> sources;
     content::Registry registry;
     Services services;
+    std::uint64_t sessionSeed{};
     std::size_t most{};
 
     std::mutex lock;
@@ -95,6 +97,7 @@ struct Tasks::State {
         host.budget = budget;
         host.registry = registry;
         host.services = services;
+        host.sessionSeed = sessionSeed;
         std::unique_ptr<Instance> inst;
         std::unique_lock held(lock);
         for (;;) {
@@ -111,7 +114,7 @@ struct Tasks::State {
             std::erase(running, job);
             if (!job->stop) {
                 results.emplace(job->id, std::move(outcome));
-                fresh.push_back(job->id);
+                if (!job->generates) fresh.push_back(job->id);
             }
             done.notify_all();
         }
@@ -131,9 +134,11 @@ struct Tasks::State {
             auto made = prepareInstance(host, sources, job.module);
             if (auto* err = std::get_if<Error>(&made)) return failed(*err);
             inst = std::get<0>(std::move(made));
+            inst->defers = true;
         }
         inst->stop = &job.stop;
-        if (!inst->tasks.contains(job.name)) {
+        const auto defined = [&] { return job.generates ? inst->contentKeys.contains(job.name) : inst->tasks.contains(job.name); };
+        if (!defined()) {
             inst->registering = true;
             const auto err = evalModule(*inst, job.module);
             inst->registering = false;
@@ -144,6 +149,7 @@ struct Tasks::State {
             }
             releaseClocks(*inst);
         }
+        if (job.generates) return generated(*inst, job);
         const auto task = inst->tasks.find(job.name);
         if (task == inst->tasks.end()) return failed(Error{ErrorCode::MissingInput, job.module, "defines the task \"" + job.name + "\" only sometimes; call defineTask at the top of the module"});
         auto* ctx = inst->ctx;
@@ -165,6 +171,22 @@ struct Tasks::State {
         out.log = std::exchange(inst->log, {});
         return out;
     }
+
+    // The heap is as it was afterwards, for the next asset.
+    static Outcome generated(Instance& inst, const Job& job) {
+        const auto before = inst.contentNodes;
+        inst.resetInterrupt();
+        auto failed = runWaiting(inst, {job.name});
+        if (!failed) failed = findBakedShaders(inst);
+        Outcome out;
+        out.ok = !failed;
+        if (failed) out.message = toSource(inst.maps, (failed->path.empty() ? "" : failed->path + ": ") + failed->message);
+        else for (const auto i : madeOf(inst, {job.name})) out.nodes.push_back(std::move(inst.contentNodes[i]));
+        std::erase_if(inst.contentKeys, [&](const auto& key) { return key.second >= before.size(); });
+        inst.contentNodes = before;
+        out.log = std::exchange(inst.log, {});
+        return out;
+    }
 };
 
 Tasks::Tasks(const Host::Impl& impl) : state_(std::make_unique<State>()) {
@@ -174,6 +196,9 @@ Tasks::Tasks(const Host::Impl& impl) : state_(std::make_unique<State>()) {
     s.sources = impl.active->sources;
     s.registry = impl.registry;
     s.services.packed = impl.services.packed;
+    s.services.readFile = impl.services.readFile;
+    s.services.shaderFolder = impl.services.shaderFolder;
+    s.sessionSeed = impl.sessionSeed;
     s.services.compiled = impl.services.compiled;
     s.services.gpuOperators = impl.services.gpuOperators;
     s.services.actions = impl.services.actions;
@@ -198,13 +223,21 @@ Tasks::~Tasks() {
     state_->threads.clear();
 }
 
-void Tasks::run(std::uint64_t id, std::string module, std::string name, Parcel input) {
+void Tasks::run(std::uint64_t id, std::string module, std::string name, Parcel input) { start(id, std::move(module), std::move(name), std::move(input), false); }
+
+std::optional<Tasks::Outcome> Tasks::generate(std::uint64_t id, std::string module, std::string asset) {
+    start(id, std::move(module), std::move(asset), {}, true);
+    return result(id);
+}
+
+void Tasks::start(std::uint64_t id, std::string module, std::string name, Parcel input, bool generates) {
     auto& s = *state_;
     auto job = std::make_shared<Job>();
     job->id = id;
     job->module = std::move(module);
     job->name = std::move(name);
     job->input = std::move(input);
+    job->generates = generates;
     const std::lock_guard held(s.lock);
     s.waiting.push_back(std::move(job));
     if (s.waiting.size() > s.idle && s.threads.size() < s.most) {
@@ -213,7 +246,7 @@ void Tasks::run(std::uint64_t id, std::string module, std::string name, Parcel i
         else if (s.threads.empty()) {
             s.waiting.pop_back();
             s.results.emplace(id, Outcome{false, {}, "the system has no thread left for it", {}});
-            s.fresh.push_back(id);
+            if (!generates) s.fresh.push_back(id);
         }
     }
     s.work.notify_one();
@@ -227,6 +260,7 @@ void Tasks::cancel(std::uint64_t id) {
         if (job->id == id) job->stop = true;
     s.results.erase(id);
     std::erase(s.fresh, id);
+    s.done.notify_all();  // Whoever waits for it.
 }
 
 std::vector<std::uint64_t> Tasks::finished(bool wait) {
@@ -295,6 +329,8 @@ std::vector<Arrival> Host::finishedTasks(bool wait) {
     std::vector<Arrival> out;
     if (impl_->tasks)
         for (const auto id : impl_->tasks->finished(wait)) out.push_back({id, {}, {}, {}, {}, true});
+    if (impl_->demand)
+        for (const auto id : impl_->demand->finished(wait)) out.push_back({id, {}, {}, {}, {}, true});
     return out;
 }
 }  // namespace haniya::script

@@ -106,6 +106,7 @@ struct Generating {
     bool audited = false;            // The clock and random numbers are errors.
     JSValueConst through = JS_UNDEFINED;  // Called with the function and its argument instead of the function.
     bool places = false;             // The result says where in the source its parts were made.
+    bool onDemand = false;
 };
 
 // Build.cpp implements it, for builds and for tools that run a game while it is written.
@@ -190,6 +191,12 @@ struct Instance {
     BuildRun* build{};
     bool clockInGenerator = false;  // Of load or dynamic content, which may differ from run to run.
     std::map<std::string, std::string> recipes, sharedContent;  // Of the scene being made: by node, and names by recipe.
+    // Generators of content that is made while the game runs, by asset. The node in contentNodes has no operator until then.
+    struct Waiting { Generating about; std::string module; JSValue fn = JS_UNDEFINED, options = JS_UNDEFINED; };
+    std::map<std::string, Waiting> waiting;
+    bool defers = false;                        // Whether they wait at all.
+    std::map<std::string, std::string> copies;  // Assets that are another node under a name of their own, by that name.
+    std::set<std::string> asked;                // Assets with onDemand that ctx.assets.load was called for.
     std::string copiedFrom;  // The node that the one being added gives another name.
     std::map<std::string, UploadedAsset> uploadedAssets;
 
@@ -217,13 +224,16 @@ struct Instance {
 };
 
 class Tasks;
+class Demand;
 struct Host::Impl {
     Impl();
     ~Impl();
     Simulation* simulation{};
+    std::uint64_t sessionSeed{};
     Budget budget;
     Services services;
     content::Registry registry;
+    std::map<std::string, const content::Packed*, std::less<>> packedByKey;  // Those of services.packed.
     InputState input;
     std::unique_ptr<Instance> active;
     std::map<std::string, std::uint32_t> componentTypes;  // component name -> World type index
@@ -235,6 +245,9 @@ struct Host::Impl {
     std::uint64_t nextSound{1};  // Survives reloads, so old handles never name a new sound.
     std::uint64_t nextRequest{1};  // Likewise, for Services::file and the like.
     std::unique_ptr<Tasks> tasks;  // Of the active modules, from the first one that runs.
+    std::unique_ptr<Demand> demand;  // Likewise. After `tasks`, which it uses to the end.
+    std::map<std::string, std::uint64_t> fonts;  // Those the text library has, which keeps them when assets are unloaded.
+    std::vector<std::string> leaving;  // Assets that ctx.assets.unload was called for in this step.
     bool observerInstalled{};
     // What the renderer was last told to use; keeps released resources alive while it does.
     std::optional<AtmosphereDesc> atmosphere;
@@ -332,6 +345,23 @@ void registerContentExports(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 void attachContentModule(JSContext* ctx, JSModuleDef* mod, Instance& inst);
 // `previous` is the instance being replaced; what it made is reused.
 Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* tx, const Instance* previous);
+// Indices in contentNodes of what `roots` are made of and of themselves, needs first.
+std::vector<std::size_t> madeOf(const Instance& inst, const std::vector<std::string>& roots);
+std::vector<std::string> startRoots(const Instance& inst);  // Loaded with the game.
+void settleOnDemand(Instance& inst);  // Files that only content on demand uses come with it. Once all modules have run.
+Status runWaiting(Instance& inst, const std::vector<std::string>& roots);
+Error noAsset(const Instance& inst, const std::string& key);  // Why there is none now.
+Status notWaiting(const Instance& inst, const std::string& key);  // The error for an asset with onDemand that is not loaded.
+content::ByteLimit contentLimit(const Instance& inst);
+
+// A product as resources take it, which any thread can prepare.
+struct ReadyAsset {
+    std::vector<render::CheckedMesh> meshes;
+    std::vector<render::CheckedTexture> textures;
+};
+Result<ReadyAsset> readyAsset(const content::Product& product);
+// Materials come after the images they name. `replaced` as above.
+Status uploadAsset(Instance& inst, render::Resources::Transaction& tx, const std::string& key, const content::Product& product, ReadyAsset ready, const Instance* replaced);
 Result<std::optional<content::Lifetime>> parseLifetimeOpt(JSContext* ctx, JSValueConst obj);
 std::string assetKeyOf(JSContext* ctx, JSValueConst v);  // Of a key or a content node; empty for anything else.
 JSValue operatorFunction(JSContext* ctx, std::string_view name);
@@ -352,6 +382,7 @@ Result<std::vector<FieldValue>> componentRow(const ComponentDesc&, const content
 Status eachElement(JSContext* ctx, JSValueConst list, const std::function<Status(std::uint32_t, JSValueConst)>& fn);
 void emitSceneDts(std::ostream& out);
 // Hands fonts and sounds to the host. Fonts can fail; what publishSounds does cannot.
+Result<std::function<void()>> prepareFont(Host::Impl& host, const std::string& key, const content::FontAsset& font, std::uint64_t fingerprint);
 Result<std::vector<std::function<void()>>> prepareFonts(const Instance& inst, const Instance* previous);
 void publishSounds(const Instance& inst, const Instance* previous);
 void releaseUnusedAssets(render::Resources& res, const std::map<std::string, UploadedAsset>& oldAssets,
@@ -379,6 +410,9 @@ void emitNetDts(std::ostream& out);
 void attachSoundNatives(JSContext* ctx, JSValue native);
 // Tasks.cpp
 void attachTaskNatives(JSContext* ctx, JSValue native);
+// AssetsApi.cpp
+void attachAssetNatives(JSContext* ctx, JSValue native);
+void emitAssetLoadingDts(std::ostream& out);
 
 // StateApi.cpp
 void attachStateNatives(JSContext* ctx, JSValue native);

@@ -4,6 +4,12 @@
 
 ## 重构起点与本地验证
 
+- **`M3-E` 第一步：内容文件与按需加载（2026-12-24，[Cook.md](Contracts/Cook.md)、[Outside.md](Contracts/Outside.md)）**。
+  - **内容文件**：分块、对齐、逐块核对，全部 CPU 核心并行读取；写出时不在内存中拼成整份。SHA-256 使用处理器的专用指令，约 2 GB/s。
+  - **按需加载**：`onDemand` 与 `ctx.assets`；读取、解码与 `load` 生成器在其他核心上执行。真实试用：12 张 2048² 的生成贴图加两个模型，反复载入卸载三轮，画面正确，资源内存每次回到原值。
+  - **内存**：资源库与内容图共用数据；开局用的像素与顶点在算完后释放。12 张 2048² 贴图的工程，提交内存峰值 1233 → 1070 MB；`StylizedBay` 平时 490 → 463 MB。
+  - **发现并修复**：用 `defineAsset` 给导入的模型另取名字的工程无法打包；把普通对象当作异常抛出时只显示 `[object Object]`；重复载入同一个字体会越占越多。
+  - **测试**：Windows 上全部非图形测试与 `V2Release`、`V2Preview` 等图形测试通过，另在 WSL 的 Ubuntu 24.04 上编译并运行相关测试。
 - **`M3-G` 第二批素材格式（2026-12-24，[Import.md](Contracts/Import.md)）**。
   - **图片**：WebP、OpenEXR、SVG、PSD、DDS、KTX、KTX2 与 GIF、WebP 动画；JPEG 按 EXIF 方向转正。用 Blender、Photoshop、GIMP、Pillow 与 Khronos 工具导出的真实文件核对。
   - **字体**：WOFF、WOFF2 与 BMFont；位图字体描成轮廓，标签与画布都能用。

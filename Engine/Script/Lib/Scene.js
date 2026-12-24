@@ -102,6 +102,7 @@
   };
   lib.defineScene = (key, build, options) => {
     if (typeof build !== "function") fail("defineScene: expected (name, scene => { scene.add(...) })");
+    if (options?.onDemand) fail(`defineScene "${key}": onDemand is for what a scene shows; scenes themselves are loaded with the game`);
     return native.defineThrough(run(options, key), key, build, options, true);
   };
 }

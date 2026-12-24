@@ -28,4 +28,18 @@ struct Evaluated {
 [[nodiscard]] Status readFiles(Prepared&, const FileReader&, Files& files);
 // `inputs` are the values of Node::inputs, in order. Only dynamic nodes are given a tick.
 [[nodiscard]] Result<Evaluated> evaluate(const Prepared&, std::span<const Value* const> inputs, std::optional<base::Tick> tick, ByteLimit);
+
+// All of it together.
+struct Making {
+    const Registry& registry;
+    std::string scope;
+    std::uint64_t sessionSeed = 0;
+    base::Tick tick{};
+    FileReader reader{};
+};
+// Finds what was made before from the same recipe, or nothing.
+using Known = std::function<const Product*(std::uint64_t recipe)>;
+// `inputs` in the order of the node; `files` are those read before. Any thread can do this if the operator allows it.
+Result<Product> makeProduct(const Making&, const Node&, std::span<const Product* const> inputs, const Known&, Files& files, ByteLimit limit);
+Product packedProduct(const std::string& scope, const Node&, std::uint64_t fingerprint, std::shared_ptr<const Value> value);
 }

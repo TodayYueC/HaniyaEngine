@@ -154,6 +154,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export type AnyEventRef = EventRef<string, ComponentSchema>;\n";
     emitEventsDts(out);
     emitOutsideDts(out);
+    emitAssetLoadingDts(out);
     emitNetDts(out);
     emitStateDts(out);
 
@@ -296,6 +297,8 @@ std::string buildModuleDts(const content::Registry& registry,
            "    member?: string[];\n"
            "    /** Project files the generator reads, such as \"Data/map.txt\". */\n"
            "    files?: string[];\n"
+           "    /** Keeps it out of memory until ctx.assets.load asks for it. A generator with lifetime \"load\" runs then, on another processor core. */\n"
+           "    onDemand?: boolean;\n"
            "  }\n"
            "  /** What a generator function may read besides its own code. With lifetime \"static\" the clock, Math.random and files that are not declared are errors. */\n"
            "  export interface GeneratorContext {\n"
@@ -379,6 +382,7 @@ std::string buildDescribeJson(const Host::Impl& impl, const Host::Compiled& comp
     doc["events"] = Json::array();
     doc["systems"] = Json::array();
     doc["generators"] = Json::array();
+    doc["onDemand"] = Json::array();  // Assets that ctx.assets.load brings in.
     if (impl.active) {
         for (const auto& s : impl.active->sources) doc["modules"].push_back(s.path);
         for (const auto& c : impl.active->components) {
@@ -403,6 +407,8 @@ std::string buildDescribeJson(const Host::Impl& impl, const Host::Compiled& comp
             });
         }
         if (impl.active->contentGraph) {
+            for (const auto& node : impl.active->contentNodes)
+                if (node.onDemand && !node.internal) doc["onDemand"].push_back({{"key", node.key}, {"loaded", impl.active->contentGraph->products().contains(node.key)}});
             for (const auto& [key, p] : impl.active->contentGraph->products()) {
                 if (p.internal) continue;
                 Json losses = Json::array();

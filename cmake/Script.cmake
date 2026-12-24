@@ -38,7 +38,7 @@ endif()
 
 # The JavaScript half of @haniya/engine becomes byte arrays, so players need no extra files.
 set(script_library)
-foreach(name Console Vector Spatial Random Canvas Geometry Asset Scene Bake Outside Net Gpu Sound State Testing)
+foreach(name Console Vector Spatial Random Canvas Geometry Asset Scene Bake Outside Assets Net Gpu Sound State Testing)
   list(APPEND script_library "@haniya/engine/${name}.js" "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/Lib/${name}.js")
 endforeach()
 haniya_embed("${PROJECT_BINARY_DIR}/generated/ScriptLibrary.inc" librarySources ${script_library})
@@ -85,6 +85,9 @@ add_library(haniya_script STATIC
   Engine/Script/RayApi.cpp
   Engine/Script/GpuApi.cpp
   Engine/Script/Content.cpp
+  Engine/Script/ContentUpload.cpp
+  Engine/Script/Demand.cpp
+  Engine/Script/AssetsApi.cpp
   Engine/Script/Generators.cpp
   Engine/Script/Build.cpp
   Engine/Script/BuildShared.cpp

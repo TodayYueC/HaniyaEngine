@@ -18,15 +18,31 @@ Resources::Transaction::~Transaction() { rollback(); }
 std::size_t Resources::Transaction::size() const noexcept { return created_.size(); }
 Resources::Transaction Resources::begin() { return Transaction(*this); }
 
+Result<CheckedMesh> checked(std::shared_ptr<const MeshData> mesh) {
+    if (auto error = validate(*mesh)) return *error;
+    auto ranges = rangesOf(*mesh);
+    const auto sample = sampleOf(*mesh);
+    return CheckedMesh{std::move(mesh), std::move(ranges), sample};
+}
+Result<CheckedTexture> checked(std::shared_ptr<const TextureData> texture) {
+    if (auto error = validate(*texture)) return *error;
+    const auto sample = sampleOf(*texture);
+    return CheckedTexture{std::move(texture), sample};
+}
+
 Result<MeshHandle> Resources::Transaction::mesh(MeshData data, std::string name) {
+    auto ready = checked(std::make_shared<const MeshData>(std::move(data)));
+    if (auto* error = std::get_if<Error>(&ready)) return *error;
+    return mesh(std::get<CheckedMesh>(std::move(ready)), std::move(name));
+}
+Result<MeshHandle> Resources::Transaction::mesh(CheckedMesh ready, std::string name) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
-    if (auto error = validate(data)) return *error;
-    if (vertexCount(data) > impl.limits.vertices)
-        return Error{ErrorCode::Exhausted, "mesh.positions", "more than " + std::to_string(impl.limits.vertices) + " vertices"};
-    const auto size = bytes(data);
+    if (auto error = impl.vertices(*ready.data)) return *error;
+    const auto size = bytes(*ready.data);
     if (auto error = impl.room(impl.meshes, size, "mesh")) return *error;
-    const auto slot = impl.add(impl.meshes, std::move(data), std::move(name), size, id_, true);
+    const auto slot = impl.add(impl.meshes, std::move(ready.data), std::move(name), size, id_, true, ready.sample);
+    impl.meshes.slots[slot].beside.ranges = std::move(ready.ranges);
     created_.emplace_back(MeshKind, slot);
     return MeshHandle{slot, impl.meshes.slots[slot].generation};
 }
@@ -55,14 +71,19 @@ static bool atlasAppend(const TextureData* old, const TextureData& data) {
 
 Result<TextureHandle> Resources::Transaction::texture(TextureData data, std::string name) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
-    auto& impl = *owner_->impl_;
     if (auto error = validate(data)) return *error;
-    if (auto error = impl.fits(data)) return *error;
-    const auto size = data.bytes();
-    if (auto error = impl.room(impl.textures, size, "texture")) return *error;
     if (data.append.previous && !atlasAppend(owner_->texture(data.append.previous), data))
         data.append = {};
-    const auto slot = impl.add(impl.textures, std::move(data), std::move(name), size, id_, false);
+    const auto sample = sampleOf(data);
+    return texture(CheckedTexture{std::make_shared<const TextureData>(std::move(data)), sample}, std::move(name));
+}
+Result<TextureHandle> Resources::Transaction::texture(CheckedTexture ready, std::string name) {
+    if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
+    auto& impl = *owner_->impl_;
+    if (auto error = impl.fits(*ready.data)) return *error;
+    const auto size = ready.data->bytes();
+    if (auto error = impl.room(impl.textures, size, "texture")) return *error;
+    const auto slot = impl.add(impl.textures, std::move(ready.data), std::move(name), size, id_, false, ready.sample);
     created_.emplace_back(TextureKind, slot);
     return TextureHandle{slot, impl.textures.slots[slot].generation};
 }
@@ -74,7 +95,7 @@ Result<MaterialHandle> Resources::Transaction::material(MaterialData data, std::
     if (auto error = impl.checkMaterialRefs(data, id_)) return *error;
     const auto size = bytes(data);
     if (auto error = impl.room(impl.materials, size, "material")) return *error;
-    const auto slot = impl.add(impl.materials, std::move(data), std::move(name), size, id_, false);
+    const auto slot = impl.add(impl.materials, std::make_shared<const MaterialData>(std::move(data)), std::move(name), size, id_, false);
     created_.emplace_back(MaterialKind, slot);
     return MaterialHandle{slot, impl.materials.slots[slot].generation};
 }
@@ -85,27 +106,32 @@ Result<BufferHandle> Resources::Transaction::buffer(BufferData data, std::string
     if (auto error = validate(data)) return *error;
     const auto size = data.bytes();
     if (auto error = impl.room(impl.buffers, size, "buffer")) return *error;
-    const auto slot = impl.add(impl.buffers, std::move(data), std::move(name), size, id_, false);
+    const auto slot = impl.add(impl.buffers, std::make_shared<const BufferData>(std::move(data)), std::move(name), size, id_, false);
     created_.emplace_back(BufferKind, slot);
     return BufferHandle{slot, impl.buffers.slots[slot].generation};
 }
 
 Status Resources::Transaction::replace(MeshHandle handle, MeshData data) {
+    auto ready = checked(std::make_shared<const MeshData>(std::move(data)));
+    if (auto* error = std::get_if<Error>(&ready)) return *error;
+    return replace(handle, std::get<CheckedMesh>(std::move(ready)));
+}
+Status Resources::Transaction::replace(MeshHandle handle, CheckedMesh ready) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
     if (auto error = checkHandle(impl.meshes, handle, "mesh", id_)) return error;
     auto& s = impl.meshes.slots[handle.slot];
     if (s.next && s.nextTransaction != id_)
         return Error{ErrorCode::Conflict, "mesh", "mesh " + s.name + " already has a staged replacement in another transaction"};
-    if (auto error = validate(data)) return error;
-    if (vertexCount(data) > impl.limits.vertices)
-        return Error{ErrorCode::Exhausted, "mesh.positions", "more than " + std::to_string(impl.limits.vertices) + " vertices"};
-    const auto size = bytes(data);
+    if (auto error = impl.vertices(*ready.data)) return error;
+    const auto size = bytes(*ready.data);
     if (auto error = impl.memory(size, "mesh")) return error;
     // The last replacement in a transaction counts.
     if (s.next) impl.bytes -= s.nextBytes;
     else created_.emplace_back(ReplaceMeshKind, handle.slot);
-    s.next = std::make_shared<MeshVersion>(std::move(data));
+    s.own.reset();
+    s.next = std::move(ready.data);
+    s.nextRanges = std::move(ready.ranges);
     s.nextBytes = size;
     s.nextTransaction = id_;
     s.patchFromVersion = 0;
@@ -116,21 +142,25 @@ Status Resources::Transaction::replace(MeshHandle handle, MeshData data) {
 }
 
 Status Resources::Transaction::replace(TextureHandle handle, TextureData data) {
+    data.append = {};
+    auto ready = checked(std::make_shared<const TextureData>(std::move(data)));
+    if (auto* error = std::get_if<Error>(&ready)) return *error;
+    return replace(handle, std::get<CheckedTexture>(std::move(ready)));
+}
+Status Resources::Transaction::replace(TextureHandle handle, CheckedTexture ready) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     auto& impl = *owner_->impl_;
     if (auto error = checkHandle(impl.textures, handle, "texture", id_)) return error;
     auto& s = impl.textures.slots[handle.slot];
     if (s.next && s.nextTransaction != id_)
         return Error{ErrorCode::Conflict, "texture", "texture " + s.name + " already has a staged replacement in another transaction"};
-    if (auto error = validate(data)) return error;
-    if (auto error = impl.fits(data)) return error;
-    data.append = {};
-    const auto size = data.bytes();
+    if (auto error = impl.fits(*ready.data)) return error;
+    const auto size = ready.data->bytes();
     if (auto error = impl.memory(size, "texture")) return error;
     // The last replacement in a transaction counts.
     if (s.next) impl.bytes -= s.nextBytes;
     else created_.emplace_back(ReplaceTextureKind, handle.slot);
-    s.next = std::make_shared<TextureData>(std::move(data));
+    s.next = std::move(ready.data);
     s.nextBytes = size;
     s.nextTransaction = id_;
     impl.bytes += size;
@@ -151,7 +181,7 @@ Status Resources::Transaction::replace(MaterialHandle handle, MaterialData data)
     // The last replacement in a transaction counts.
     if (s.next) impl.bytes -= s.nextBytes;
     else created_.emplace_back(ReplaceMaterialKind, handle.slot);
-    s.next = std::make_shared<MaterialData>(std::move(data));
+    s.next = std::make_shared<const MaterialData>(std::move(data));
     s.nextBytes = size;
     s.nextTransaction = id_;
     impl.bytes += size;
@@ -166,7 +196,7 @@ Status Resources::Transaction::updateVertices(MeshHandle handle, std::uint64_t b
     auto& s = impl.meshes.slots[handle.slot];
     if (s.next && s.nextTransaction != id_)
         return Error{ErrorCode::Conflict, "mesh", "mesh " + s.name + " already has a staged update in another transaction"};
-    const MeshData& cur = s.next ? static_cast<const MeshData&>(*s.next) : static_cast<const MeshData&>(*s.data);
+    const MeshData& cur = s.next ? *s.next : *s.data;
     std::uint64_t totalBytes = 0;
     if (cur.layout.empty()) {
         if (stream != 0) return Error{ErrorCode::OutOfRange, "mesh.stream", "default mesh only has stream 0"};
@@ -183,49 +213,40 @@ Status Resources::Transaction::updateVertices(MeshHandle handle, std::uint64_t b
     if (firstStage) {
         const auto size = bytes(*s.data);
         if (auto error = impl.memory(size, "mesh")) return error;
-        s.next = std::make_shared<MeshVersion>(static_cast<const MeshData&>(*s.data));
+        s.next = s.data;
         s.nextBytes = size;
         s.nextTransaction = id_;
         s.patchFromVersion = s.version;
         impl.bytes += size;
     }
-    auto undoFirst = [&] {
+    const auto undo = [&](std::uint64_t vertex) {
         if (firstStage) {
             impl.bytes -= s.nextBytes;
             impl.meshes.clearStaged(s);
         }
+        return Error{ErrorCode::InvalidValue, "mesh.positions[" + std::to_string(vertex) + "]", "position is not finite"};
     };
-    if (s.next->layout.empty()) {
-        std::vector<Vec3> updated = s.next->positions;
-        std::memcpy(reinterpret_cast<std::byte*>(updated.data()) + byteOffset, patch.data(), patch.size());
-        const std::size_t v0 = static_cast<std::size_t>(byteOffset / sizeof(Vec3));
-        const std::size_t v1 = static_cast<std::size_t>((byteOffset + patch.size() + sizeof(Vec3) - 1) / sizeof(Vec3));
-        for (std::size_t i = v0; i < v1; ++i)
-            if (!std::isfinite(updated[i].x) || !std::isfinite(updated[i].y) || !std::isfinite(updated[i].z)) {
-                undoFirst();
-                return Error{ErrorCode::InvalidValue, "mesh.positions[" + std::to_string(i) + "]", "position is not finite"};
-            }
-        s.next->positions = std::move(updated);
-    } else {
-        std::vector<std::uint8_t> updated = s.next->vertexStreams[stream];
-        std::memcpy(updated.data() + byteOffset, patch.data(), patch.size());
-        const auto* pos = positionAttribute(s.next->layout);
-        if (pos && pos->stream == stream) {
-            const auto stride = s.next->layout.streams[stream].stride;
-            const std::uint32_t v0 = static_cast<std::uint32_t>(byteOffset / stride);
-            const std::uint32_t v1 = static_cast<std::uint32_t>((byteOffset + patch.size() + stride - 1) / stride);
-            for (std::uint32_t i = v0; i < v1; ++i) {
-                Vec3 p{};
-                std::memcpy(&p, updated.data() + std::size_t(i) * stride + pos->offset, sizeof(Vec3));
-                if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
-                    undoFirst();
-                    return Error{ErrorCode::InvalidValue, "mesh.positions[" + std::to_string(i) + "]", "position is not finite"};
-                }
-            }
+    // What is checked first is the patch, so that the mesh never holds a wrong one.
+    const auto* position = cur.layout.empty() ? nullptr : positionAttribute(cur.layout);
+    const std::uint64_t stride = cur.layout.empty() ? sizeof(Vec3) : cur.layout.streams[stream].stride;
+    if (cur.layout.empty() || (position && position->stream == stream)) {
+        const auto* before = cur.layout.empty() ? reinterpret_cast<const std::byte*>(cur.positions.data()) : reinterpret_cast<const std::byte*>(cur.vertexStreams[stream].data());
+        const auto end = byteOffset + patch.size();
+        for (auto vertex = byteOffset / stride; vertex * stride < end; ++vertex) {
+            const auto at = vertex * stride + (position ? position->offset : 0);
+            std::byte bytes[sizeof(Vec3)];
+            std::memcpy(bytes, before + at, sizeof bytes);
+            const auto from = std::max(at, byteOffset), to = std::min(at + sizeof(Vec3), end);
+            if (from < to) std::memcpy(bytes + (from - at), patch.data() + (from - byteOffset), std::size_t(to - from));
+            Vec3 p;
+            std::memcpy(&p, bytes, sizeof p);
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return undo(vertex);
         }
-        s.next->vertexStreams[stream] = std::move(updated);
     }
-    s.next->dropLevels();
+    auto& mesh = impl.meshes.editable(s);
+    auto* to = mesh.layout.empty() ? reinterpret_cast<std::byte*>(mesh.positions.data()) : reinterpret_cast<std::byte*>(mesh.vertexStreams[stream].data());
+    std::memcpy(to + byteOffset, patch.data(), patch.size());
+    dropLevels(mesh);
     mergeVertexPatch(s.stagedVertexPatches, stream, {byteOffset, patch.size()});
     if (firstStage) created_.emplace_back(ReplaceMeshKind, handle.slot);
     return {};
@@ -239,7 +260,7 @@ Status Resources::Transaction::updateIndices(MeshHandle handle, std::uint64_t by
     auto& s = impl.meshes.slots[handle.slot];
     if (s.next && s.nextTransaction != id_)
         return Error{ErrorCode::Conflict, "mesh", "mesh " + s.name + " already has a staged update in another transaction"};
-    const MeshData& cur = s.next ? static_cast<const MeshData&>(*s.next) : static_cast<const MeshData&>(*s.data);
+    const MeshData& cur = s.next ? *s.next : *s.data;
     if (byteOffset % sizeof(std::uint32_t) != 0 || patch.size() % sizeof(std::uint32_t) != 0)
         return Error{ErrorCode::InvalidValue, "mesh.indices", "index update offset and size must be multiples of 4"};
     const std::uint64_t totalBytes = cur.indices.size() * sizeof(std::uint32_t);
@@ -259,15 +280,16 @@ Status Resources::Transaction::updateIndices(MeshHandle handle, std::uint64_t by
     if (firstStage) {
         const auto size = bytes(*s.data);
         if (auto error = impl.memory(size, "mesh")) return error;
-        s.next = std::make_shared<MeshVersion>(static_cast<const MeshData&>(*s.data));
+        s.next = s.data;
         s.nextBytes = size;
         s.nextTransaction = id_;
         s.patchFromVersion = s.version;
         impl.bytes += size;
         created_.emplace_back(ReplaceMeshKind, handle.slot);
     }
-    std::memcpy(reinterpret_cast<std::byte*>(s.next->indices.data()) + byteOffset, patch.data(), patch.size());
-    s.next->dropLevels();
+    auto& mesh = impl.meshes.editable(s);
+    std::memcpy(reinterpret_cast<std::byte*>(mesh.indices.data()) + byteOffset, patch.data(), patch.size());
+    dropLevels(mesh);
     mergeRange(s.stagedIndexPatches, {byteOffset, patch.size()});
     return {};
 }
@@ -280,7 +302,7 @@ Status Resources::Transaction::updateBuffer(BufferHandle handle, std::uint64_t b
     auto& s = impl.buffers.slots[handle.slot];
     if (s.next && s.nextTransaction != id_)
         return Error{ErrorCode::Conflict, "buffer", "buffer " + s.name + " already has a staged update in another transaction"};
-    const BufferData& cur = s.next ? static_cast<const BufferData&>(*s.next) : static_cast<const BufferData&>(*s.data);
+    const BufferData& cur = s.next ? *s.next : *s.data;
     if (byteOffset > cur.size || patch.size() > cur.size - byteOffset)
         return Error{ErrorCode::OutOfRange, "buffer.range", "buffer update range exceeds buffer size"};
     if (patch.empty()) return {};
@@ -288,15 +310,16 @@ Status Resources::Transaction::updateBuffer(BufferHandle handle, std::uint64_t b
     if (firstStage) {
         const auto size = s.data->bytes();
         if (auto error = impl.memory(size, "buffer")) return error;
-        s.next = std::make_shared<BufferVersion>(static_cast<const BufferData&>(*s.data));
-        if (s.next->data.empty()) s.next->data.assign(static_cast<std::size_t>(s.next->size), 0);
+        s.next = s.data;
         s.nextBytes = size;
         s.nextTransaction = id_;
         s.patchFromVersion = s.version;
         impl.bytes += size;
         created_.emplace_back(ReplaceBufferKind, handle.slot);
     }
-    std::memcpy(s.next->data.data() + byteOffset, patch.data(), patch.size());
+    auto& buffer = impl.buffers.editable(s);
+    if (buffer.data.empty()) buffer.data.assign(std::size_t(buffer.size), 0);
+    std::memcpy(buffer.data.data() + byteOffset, patch.data(), patch.size());
     mergeRange(s.stagedBufferPatches, {byteOffset, patch.size()});
     return {};
 }

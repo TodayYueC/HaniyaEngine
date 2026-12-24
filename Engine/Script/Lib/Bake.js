@@ -63,19 +63,19 @@
   };
   lib.bake = Object.freeze({ texture, material, grade });
 
-  const sky = ["shader", "uniforms", "textures", "panorama", "mode", "zenith", "horizon", "ground", "sunDirection", "sunColor", "sunIntensity", "ambient", "size", "irradianceSize", "reflectionsSize", "compress"];
+  const sky = ["shader", "uniforms", "textures", "panorama", "mode", "zenith", "horizon", "ground", "sunDirection", "sunColor", "sunIntensity", "ambient", "size", "irradianceSize", "reflectionsSize", "compress", "onDemand"];
   lib.defineSky = (key, desc) => {
     if (typeof key !== "string" || !key) fail("defineSky: expected (name, description)");
-    const { size = 512, irradianceSize = 32, reflectionsSize = 128, panorama, compress, ...rest } = checked("defineSky", desc, sky);
+    const { size = 512, irradianceSize = 32, reflectionsSize = 128, panorama, compress, onDemand = false, ...rest } = checked("defineSky", desc, sky);
     if (rest.shader !== undefined && panorama !== undefined) fail("defineSky: a sky is a shader or a panorama, not both");
     const given = panorama !== undefined ? [["panorama", image("defineSky: panorama", panorama)]] : images("defineSky", rest.textures);
     const cube = (kind, edge, fields, inputs) => native.bake(kind, { ...fields, width: edge, height: edge }, inputs);
     const seen = cube("sky", size, rest, given);
-    native.defineAsset(`${key}/sky`, packed(seen, compress));
+    native.defineAsset(`${key}/sky`, packed(seen, compress), { onDemand });
     // The light of the sun's disc comes from the directional light that stands for it.
     const lit = rest.shader === undefined && panorama === undefined ? cube("sky", 256, { ...rest, sunIntensity: 0 }, given) : seen;
-    native.defineAsset(`${key}/irradiance`, cube("irradiance", irradianceSize, {}, [["haniyaSky", lit.__nodeKey]]));
-    native.defineAsset(`${key}/reflections`, packed(cube("reflections", reflectionsSize, {}, [["haniyaSky", lit.__nodeKey]]), compress));
+    native.defineAsset(`${key}/irradiance`, cube("irradiance", irradianceSize, {}, [["haniyaSky", lit.__nodeKey]]), { onDemand });
+    native.defineAsset(`${key}/reflections`, packed(cube("reflections", reflectionsSize, {}, [["haniyaSky", lit.__nodeKey]]), compress), { onDemand });
     return Object.freeze({ key, __sky: key });
   };
 }

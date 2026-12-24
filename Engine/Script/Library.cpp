@@ -38,6 +38,7 @@ int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
     JS_SetPropertyStr(ctx, args[0], "context", JS_NewCFunction(ctx, jsContext, "context", 1));
     attachOutsideNatives(ctx, args[0]);
     attachTaskNatives(ctx, args[0]);
+    attachAssetNatives(ctx, args[0]);
     attachSoundNatives(ctx, args[0]);
     attachNetNatives(ctx, args[0]);
     attachStateNatives(ctx, args[0]);

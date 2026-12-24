@@ -48,7 +48,7 @@ void emitSceneDts(std::ostream& out) {
     with(component: LensRef, data?: LensData): this;
     with(component: CanvasRef, data?: CanvasData): this;
   }
-  export interface SceneOptions extends AssetOptions { /** False keeps it out of the world until a scene file shows it. */ place?: boolean; }
+  export interface SceneOptions extends Omit<AssetOptions, "onDemand"> { /** False keeps it out of the world until a scene file shows it. */ place?: boolean; }
   /**
    * A place built with code, as with Three.js: loops, functions and groups. The build runs the function once and keeps the objects; the game loads
    * them without running it. Every object can be moved, replaced, copied and deleted by hand, and stays so when the code changes.
