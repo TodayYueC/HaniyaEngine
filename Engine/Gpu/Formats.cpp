@@ -48,6 +48,20 @@ constexpr Known known[]{
     {Format::RG32Sint, VK_FORMAT_R32G32_SINT, "rg32i", 8},
     {Format::RGBA32Sint, VK_FORMAT_R32G32B32A32_SINT, "rgba32i", 16},
     {Format::D32FloatS8, VK_FORMAT_D32_SFLOAT_S8_UINT, "d32fs8", 4},  // Of the depth alone, which is what can be read.
+    {Format::BC1Unorm, VK_FORMAT_BC1_RGBA_UNORM_BLOCK, "bc1", 8},
+    {Format::BC1Srgb, VK_FORMAT_BC1_RGBA_SRGB_BLOCK, "bc1-srgb", 8},
+    {Format::BC2Unorm, VK_FORMAT_BC2_UNORM_BLOCK, "bc2", 16},
+    {Format::BC2Srgb, VK_FORMAT_BC2_SRGB_BLOCK, "bc2-srgb", 16},
+    {Format::BC3Unorm, VK_FORMAT_BC3_UNORM_BLOCK, "bc3", 16},
+    {Format::BC3Srgb, VK_FORMAT_BC3_SRGB_BLOCK, "bc3-srgb", 16},
+    {Format::BC4Unorm, VK_FORMAT_BC4_UNORM_BLOCK, "bc4", 8},
+    {Format::BC4Snorm, VK_FORMAT_BC4_SNORM_BLOCK, "bc4s", 8},
+    {Format::BC5Unorm, VK_FORMAT_BC5_UNORM_BLOCK, "bc5", 16},
+    {Format::BC5Snorm, VK_FORMAT_BC5_SNORM_BLOCK, "bc5s", 16},
+    {Format::BC6HUfloat, VK_FORMAT_BC6H_UFLOAT_BLOCK, "bc6h", 16},
+    {Format::BC6HSfloat, VK_FORMAT_BC6H_SFLOAT_BLOCK, "bc6hs", 16},
+    {Format::BC7Unorm, VK_FORMAT_BC7_UNORM_BLOCK, "bc7", 16},
+    {Format::BC7Srgb, VK_FORMAT_BC7_SRGB_BLOCK, "bc7-srgb", 16},
 };
 const Known* find(Format f) noexcept {
     for (const auto& k : known)
@@ -76,6 +90,8 @@ std::uint32_t bytesPerPixel(Format f) noexcept {
     const auto* k = find(f);
     return k ? k->bytes : 0;
 }
+
+std::uint32_t blockSize(Format f) noexcept { return f >= Format::BC1Unorm ? 4 : 1; }
 
 bool isDepth(Format f) noexcept { return f == Format::D32Float || f == Format::D32FloatS8; }
 bool hasStencil(Format f) noexcept { return f == Format::D32FloatS8; }

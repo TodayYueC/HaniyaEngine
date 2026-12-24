@@ -163,7 +163,7 @@ void emitBakeDts(std::ostream& out) {
     shader: string; width: number; height: number;
     /** "color" is sRGB, "data" and "normal" keep the numbers. */
     usage?: "color" | "data" | "normal"; format?: "rgba8" | "r8" | "rg8" | "rgba16f" | "rg16f" | "r16f" | "rgba32f" | "r32f";
-    filter?: FilterMode; wrap?: WrapInput; mipmaps?: boolean;
+    filter?: FilterMode; wrap?: WrapInput; mipmaps?: boolean; compress?: TextureCompression;
   }
   export type BakedMap = "baseColor" | "normal" | "orm" | "emissive" | "clearcoat" | "clearcoatNormal";
   export interface BakedMaterialDesc extends Omit<StaticMaterialDesc, "shader" | "uniforms" | "textures" | "params">, BakedInputs {
@@ -179,7 +179,7 @@ void emitBakeDts(std::ostream& out) {
     allowSharedUv?: boolean;
     /** By default the first four. What is the same everywhere takes one texel. orm: occlusion, roughness and metallic. */
     maps?: readonly BakedMap[];
-    filter?: FilterMode; wrap?: WrapInput; mipmaps?: boolean;
+    filter?: FilterMode; wrap?: WrapInput; mipmaps?: boolean; compress?: TextureCompression;
   }
   /**
    * Shaders whose results do not change while the game runs, drawn once by the build. What comes back is content like every other image: for
@@ -203,6 +203,8 @@ void emitBakeDts(std::ostream& out) {
     sunDirection?: [number, number, number]; sunColor?: [number, number, number]; ambient?: [number, number, number];
     /** Texels along an edge of the cubes: 512, 32 and 128 by default. */
     size?: number; irradianceSize?: number; reflectionsSize?: number;
+    /** "auto" takes bc6h for the sky and its reflections, an eighth of the memory. */
+    compress?: TextureCompression;
   }
   export interface BakedSky { readonly key: string; }
   /** A sky that does not change, with the light it gives, drawn once by the build: ctx.setAtmosphere({ sky: { baked: dusk } }).

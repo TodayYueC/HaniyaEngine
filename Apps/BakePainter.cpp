@@ -5,6 +5,7 @@
 #include "V2Shaders.hpp"
 #include "RendererDigest.inc"
 #include <haniya/render/Half.hpp>
+#include <haniya/render/Mipmaps.hpp>
 #include <haniya/renderer/Bake.hpp>
 #include <haniya/renderer/Baked.hpp>
 #include <haniya/renderer/Library.hpp>
@@ -226,7 +227,7 @@ Result<ImageAsset> BakePainter::Impl::cube(const BakeJob& job, Drawing& d) {
     HANIYA_TRY(pixels, level(size, 0));
     texture.pixels = std::move(pixels);
     if (job.kind == BakeKind::Sky) {
-        if (auto error = renderer::prepareMipmaps(texture)) return *error;
+        if (auto error = render::prepareMipmaps(texture)) return *error;
     } else if (job.kind == BakeKind::Reflections) {
         // Rougher by the level, and from the last that the renderer looks at on all the same.
         const auto last = std::min(5u, std::uint32_t(std::bit_width(size))) - 1;

@@ -167,12 +167,16 @@ enum class PixelFormat : std::uint8_t {
     RG16F, RG32F, RG11B10F, RGB10A2, R16, RG16, RGBA16,
     R8UI, RG8UI, RGBA8UI, R16UI, RG16UI, RGBA16UI, R32UI, RG32UI, RGBA32UI,
     R8I, RG8I, RGBA8I, R16I, RG16I, RGBA16I, R32I, RG32I, RGBA32I,
+    // Compressed in blocks of 4 x 4 texels, for sampling alone. An S has values from -1 to 1.
+    BC1, BC2, BC3, BC4, BC4S, BC5, BC5S, BC6H, BC6HS, BC7,
 };
 enum class PixelValues : std::uint8_t { Unorm, Float, Uint, Int, Depth };
 struct PixelTraits {
-    std::uint8_t channels = 0, bytes = 0;  // Of one texel; no bytes for an unknown format.
+    std::uint8_t channels = 0, bytes = 0;  // Of one texel, or of one block; no bytes for an unknown format.
     PixelValues values = PixelValues::Unorm;
     bool packed = false;  // Channels share a 32-bit word instead of having bytes of their own.
+    std::uint8_t block = 1;  // Texels along an edge of what `bytes` hold.
+    bool compressed() const noexcept { return block > 1; }
     bool integer() const noexcept { return values == PixelValues::Uint || values == PixelValues::Int; }
 };
 PixelTraits traits(PixelFormat format) noexcept;
@@ -198,7 +202,8 @@ constexpr TextureUsage& operator|=(TextureUsage& a, TextureUsage b) noexcept { r
 constexpr bool hasUsage(TextureUsage flags, TextureUsage bit) noexcept {
     return (static_cast<std::uint32_t>(flags) & static_cast<std::uint32_t>(bit)) != 0;
 }
-std::size_t bytesPerTexel(PixelFormat format) noexcept;
+std::size_t bytesPerTexel(PixelFormat format) noexcept;  // Not for compressed formats.
+std::uint64_t imageBytes(PixelFormat format, std::uint32_t width, std::uint32_t height) noexcept;
 
 struct TextureData {
     bool operator==(const TextureData&) const = default;
@@ -217,20 +222,21 @@ struct TextureData {
         std::uint32_t x0{}, y0{}, x1{}, y1{};  // half-open, top-left origin
     } append{};
     // Optional levels 1..N in the same format, tightly packed from large to small: of a 2D texture or a volume,
-    // or of layer after layer. Level zero remains independently usable for picking and compatibility backends.
+    // or of layer after layer. There may be fewer than down to one texel. Level zero remains independently usable for picking and compatibility backends.
     std::vector<std::uint8_t> mipPixels;
     TextureDimension dimension = TextureDimension::Tex2D;
     std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, any number the device supports for Tex2DArray, the depth of Tex3D.
     TextureUsage usage = TextureUsage::Sampled;
     std::size_t bytes() const noexcept {
         const std::size_t base = pixels.empty()
-            ? static_cast<std::size_t>(std::uint64_t(width) * height * layers * bytesPerTexel(format))
+            ? static_cast<std::size_t>(imageBytes(format, width, height) * layers)
             : pixels.size();
         return base + mipPixels.size();
     }
 };
 std::size_t mipBytes(std::uint32_t width, std::uint32_t height);  // Of an RGBA8 image.
 std::size_t levelBytes(const TextureData&) noexcept;               // Of all the levels 1..N that this texture would have.
+std::uint32_t preparedLevels(const TextureData&) noexcept;         // How many of them mipPixels holds; 0 as well when it holds something else.
 // Whether uploading makes mipmaps: for linear filtering, where asked for or for images that are only sampled.
 bool makesMipmaps(const TextureData&) noexcept;
 inline bool writtenByGpu(const TextureData& t) noexcept { return hasUsage(t.usage, TextureUsage::Storage) || hasUsage(t.usage, TextureUsage::RenderTarget); }
@@ -246,6 +252,7 @@ inline bool expandsR8(const TextureData& t) noexcept {
 inline bool supportsSrgb(const TextureData& t) noexcept {
     if (t.format == PixelFormat::RGBA8)
         return !hasUsage(t.usage, TextureUsage::Storage);
+    if (t.format == PixelFormat::BC1 || t.format == PixelFormat::BC2 || t.format == PixelFormat::BC3 || t.format == PixelFormat::BC7) return true;
     return expandsR8(t);
 }
 

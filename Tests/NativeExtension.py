@@ -28,6 +28,15 @@ defineSystem({ name: "check", after: ["native"], run(ctx) {
 """
 
 
+def where(command, environment):
+    """Where a program was killed, on systems with gdb."""
+    if not shutil.which("gdb"):
+        return ""
+    seen = subprocess.run(["gdb", "-batch", "-ex", "run", "-ex", "thread apply all backtrace 24", "--args", *map(str, command)], capture_output=True, encoding="utf8", errors="replace",
+                          timeout=600, env={**os.environ, **environment})
+    return seen.stdout[-9000:]
+
+
 def main():
     exe, player, sample, wrong, flags = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), sys.argv[5:]
     with tempfile.TemporaryDirectory() as d:
@@ -35,7 +44,7 @@ def main():
 
         def haniya(*args, **environment):
             done = subprocess.run([str(a) for a in (exe, *args)], capture_output=True, encoding="utf8", timeout=300, env={**os.environ, **environment})
-            assert done.stdout, f"{args}: exit {done.returncode} without an answer\n{done.stderr[-3000:]}"
+            assert done.stdout, f"{args}: exit {done.returncode} without an answer\n{done.stderr[-3000:]}{where((exe, *args), environment) if done.returncode < 0 else ''}"
             return json.loads(done.stdout), done.stderr
 
         # The sample, on every graphics card.

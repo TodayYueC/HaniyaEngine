@@ -13,6 +13,8 @@ FontAsset readFont(std::string_view bytes, const Settings&);
 ModelAsset readGltf(const Source&, bool binary, const assets::Scan&, const Settings&, std::vector<Loss>&);
 ModelAsset readObj(const Source&, const Settings&, std::vector<Loss>&);
 
+void addModules(assets::Importers&);  // The formats of modules().
+
 [[noreturn]] inline void fail(ErrorCode code, std::string where, std::string why) { throw Error{code, std::move(where), std::move(why)}; }
 inline void require(bool ok, const std::string& where, const char* why, ErrorCode code = ErrorCode::Corrupt) {
     if (!ok) throw Error{code, where, why};

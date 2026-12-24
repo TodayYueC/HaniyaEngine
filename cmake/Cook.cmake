@@ -16,7 +16,7 @@ haniya_embed("${PROJECT_BINARY_DIR}/generated/CookScripts.inc" cookScripts
   Look.js "${cook_js}/Look.js" Calls.js "${cook_js}/Calls.js" Function.js "${cook_js}/Function.js")
 set(cook_digest "${PROJECT_BINARY_DIR}/generated/EngineDigest.inc")
 set(digested)
-foreach(module Base World Render Assets Content Import Script Extensions Cook)
+foreach(module Base World Render Assets Content Import Formats Script Extensions Cook)
   list(APPEND digested "${CMAKE_CURRENT_SOURCE_DIR}/Engine/${module}/*")
 endforeach()
 haniya_source_digest("${cook_digest}" engineDigest ${digested} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/*.cmake")
@@ -33,6 +33,7 @@ add_library(haniya_cook STATIC
   Engine/Cook/Rewriter.cpp
   Engine/Cook/NativeScripts.cpp
   Engine/Cook/Release.cpp
+  Engine/Cook/Decoders.cpp
   Engine/Cook/Standing.cpp
   Engine/Cook/Project.cpp
   Engine/Cook/Shaders.cpp

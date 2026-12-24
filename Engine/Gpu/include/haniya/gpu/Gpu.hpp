@@ -93,6 +93,8 @@ enum class Format : std::uint8_t {
     R8Uint, RG8Uint, RGBA8Uint, R16Uint, RG16Uint, RGBA16Uint, RG32Uint, RGBA32Uint,
     R8Sint, RG8Sint, RGBA8Sint, R16Sint, RG16Sint, RGBA16Sint, R32Sint, RG32Sint, RGBA32Sint,
     D32FloatS8,
+    // Blocks of 4 x 4 texels, for sampling.
+    BC1Unorm, BC1Srgb, BC2Unorm, BC2Srgb, BC3Unorm, BC3Srgb, BC4Unorm, BC4Snorm, BC5Unorm, BC5Snorm, BC6HUfloat, BC6HSfloat, BC7Unorm, BC7Srgb,
 };
 enum class VertexFormat : std::uint8_t {
     Float, Float2, Float3, Float4, UByte4Norm,
@@ -520,7 +522,8 @@ const char* formatName(Format format) noexcept;
 std::string sampleCountText(std::uint32_t mask);  // Adapter::sampleCounts as "1, 2, 4 or 8"
 const char* kindName(AdapterKind kind) noexcept;
 const char* queueName(Queue queue) noexcept;
-std::uint32_t bytesPerPixel(Format format) noexcept;
+std::uint32_t bytesPerPixel(Format format) noexcept;  // Or per block.
+std::uint32_t blockSize(Format format) noexcept;      // Texels along its edge: 4 for compressed formats, otherwise 1.
 bool isDepth(Format format) noexcept;
 bool hasStencil(Format format) noexcept;
 // What a shader reads from a format or writes into it.

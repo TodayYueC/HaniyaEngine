@@ -4,11 +4,11 @@
 #include <haniya/render/Names.hpp>
 
 namespace haniya::renderer::detail {
-gpu::Format mapPixelFormat(render::PixelFormat format) noexcept {
+gpu::Format mapPixelFormat(render::PixelFormat format, bool srgb) noexcept {
     using F = render::PixelFormat;
     using G = gpu::Format;
     switch (format) {
-    case F::RGBA8: return G::RGBA8Unorm;
+    case F::RGBA8: return srgb ? G::RGBA8Srgb : G::RGBA8Unorm;
     case F::R8: return G::R8Unorm;
     case F::RG8: return G::RG8Unorm;
     case F::RGBA16F: return G::RGBA16Float;
@@ -41,15 +41,26 @@ gpu::Format mapPixelFormat(render::PixelFormat format) noexcept {
     case F::R32I: return G::R32Sint;
     case F::RG32I: return G::RG32Sint;
     case F::RGBA32I: return G::RGBA32Sint;
+    case F::BC1: return srgb ? G::BC1Srgb : G::BC1Unorm;
+    case F::BC2: return srgb ? G::BC2Srgb : G::BC2Unorm;
+    case F::BC3: return srgb ? G::BC3Srgb : G::BC3Unorm;
+    case F::BC4: return G::BC4Unorm;
+    case F::BC4S: return G::BC4Snorm;
+    case F::BC5: return G::BC5Unorm;
+    case F::BC5S: return G::BC5Snorm;
+    case F::BC6H: return G::BC6HUfloat;
+    case F::BC6HS: return G::BC6HSfloat;
+    case F::BC7: return srgb ? G::BC7Srgb : G::BC7Unorm;
     }
     return G::RGBA8Unorm;
 }
 
 render::PixelFormat pixelFormatOf(gpu::Format format) noexcept {
     if (gpu::isDepth(format)) return render::PixelFormat::D32F;
-    for (int i = 0; i <= int(render::PixelFormat::RGBA32I); ++i)
-        if (mapPixelFormat(render::PixelFormat(i)) == format) return render::PixelFormat(i);
-    return render::PixelFormat::RGBA8;  // Its sRGB and BGRA kin.
+    for (int i = 0; i <= int(render::PixelFormat::BC7); ++i)
+        for (const bool srgb : {false, true})
+            if (mapPixelFormat(render::PixelFormat(i), srgb) == format) return render::PixelFormat(i);
+    return render::PixelFormat::RGBA8;  // Its BGRA kin.
 }
 
 std::string kindMismatch(render::TextureKind kind, render::PixelFormat format, render::TextureDimension dimension) {

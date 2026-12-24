@@ -1,7 +1,6 @@
 // PNG, JPEG, BMP, TGA, GIF (first frame) and Radiance HDR through stb_image. 8-bit files stay
 // RGBA8; 16-bit and HDR files become linear float textures and keep their precision.
-#include "Readers.hpp"
-#include <haniya/render/Half.hpp>
+#include "ImageParts.hpp"
 #include <stb_image.h>
 #include <algorithm>
 #include <cmath>
@@ -39,7 +38,7 @@ template<class T> Pixels<T> decoded(T* pixels, const Reader& reader) {
     return out;
 }
 
-// Counts image descriptors without decoding them.
+// Counts image descriptors without decoding them. The data of each must be all there.
 std::size_t gifFrames(std::string_view b) {
     const auto at = [&](std::size_t i) { return i < b.size() ? static_cast<unsigned char>(b[i]) : 0u; };
     const auto palette = [](unsigned flags) { return flags & 0x80 ? std::size_t(3) << ((flags & 7) + 1) : 0; };
@@ -56,22 +55,41 @@ std::size_t gifFrames(std::string_view b) {
         }
         while (pos < b.size() && at(pos)) pos += at(pos) + 1;  // Data sub-blocks up to an empty one.
         ++pos;
+        require(pos <= b.size(), "frames/" + std::to_string(frames), "the file ends before its frames do");
     }
     return frames;
 }
 
-float toLinear(float v) { return v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f); }
-
-void storeFloat(render::TextureData& t, const float* values, std::size_t count, bool full) {
-    t.format = full ? render::PixelFormat::RGBA32F : render::PixelFormat::RGBA16F;
-    t.srgb = false;
-    t.mipmaps = true;
-    t.pixels.resize(count * (full ? 4 : 2));
-    if (full) std::memcpy(t.pixels.data(), values, count * 4);
-    else for (std::size_t i = 0; i < count; ++i) {
-        const auto half = render::toHalf(values[i]);
-        std::memcpy(&t.pixels[i * 2], &half, 2);
+// The Exif orientation of a JPEG, or 1.
+int orientation(std::string_view b) {
+    const auto u8 = [&](std::size_t i) { return i < b.size() ? std::uint32_t(static_cast<unsigned char>(b[i])) : 0u; };
+    const auto big = [&](std::size_t i) { return u8(i) << 8 | u8(i + 1); };
+    for (std::size_t at = 2; u8(at) == 0xFF && u8(at + 1) != 0xDA && at < b.size(); at += 2 + big(at + 2)) {
+        if (u8(at + 1) != 0xE1 || b.substr(at + 4, 6) != std::string_view("Exif\0\0", 6)) continue;
+        const auto tiff = at + 10;
+        const bool little = u8(tiff) == 'I';
+        const auto u16 = [&](std::size_t i) { return little ? u8(i) | u8(i + 1) << 8 : big(i); };
+        const auto u32 = [&](std::size_t i) { return little ? u16(i) | u16(i + 2) << 16 : u16(i) << 16 | u16(i + 2); };
+        const auto table = tiff + u32(tiff + 4);
+        for (std::uint32_t i = 0, n = u16(table); i < n; ++i)
+            if (const auto entry = table + 2 + std::size_t(i) * 12; u16(entry) == 0x0112) return int(u16(entry + 8));
     }
+    return 1;
+}
+
+struct FreeInts { void operator()(int* p) const { stbi_image_free(p); } };
+void readGif(ImageAsset& image, std::string_view bytes, std::size_t frames, const Settings& settings, std::vector<Loss>& losses) {
+    auto& t = image.texture;
+    if (double(t.width) * t.height * 4 * double(frames) > INT32_MAX) fail(ErrorCode::OutOfRange, "frames", "the frames need more than the 2 GiB the decoder can address");
+    afford(settings, "frames", double(t.width) * t.height * 4 * double(frames));
+    int w = 0, h = 0, layers = 0, channels = 0;
+    int* raw = nullptr;
+    const Pixels<stbi_uc> pixels(stbi_load_gif_from_memory(reinterpret_cast<const stbi_uc*>(bytes.data()), int(bytes.size()), &raw, &w, &h, &layers, &channels, 4), stbi_image_free);
+    const std::unique_ptr<int, FreeInts> delays(raw);
+    if (!pixels || std::size_t(layers) != frames) fail(ErrorCode::Corrupt, "pixels", "the file ends before its frames do");
+    std::vector<float> seconds;
+    for (int i = 0; i < layers; ++i) seconds.push_back(raw[i] > 10 ? float(raw[i]) / 1000 : .1f);  // As browsers show frames with no usable time.
+    storeFrames(image, pixels.get(), seconds, settings, losses);
 }
 }
 
@@ -116,28 +134,16 @@ ImageAsset readImage(std::string_view bytes, std::string_view format, const Sett
     Reader reader{bytes};
     if (hdr) {
         const auto pixels = decoded(stbi_loadf_from_callbacks(&callbacks, &reader, &w, &h, &channels, 4), reader);
-        const auto* first = pixels.get();
-        storeFloat(t, first, count, std::any_of(first, first + count, [](float v) { return v > 65504.f; }));
+        storeFloat(image, {pixels.get(), pixels.get() + count}, false);
     } else if (deep) {
         const auto pixels = decoded(stbi_load_16_from_callbacks(&callbacks, &reader, &w, &h, &channels, 4), reader);
-        std::vector<float> values(count);
-        for (std::size_t i = 0; i < count; ++i) {
-            const float v = float(pixels.get()[i]) / 65535.f;
-            const bool alpha = i % 4 == 3;
-            values[i] = settings.usage == Usage::Color && !alpha ? toLinear(v) : v;
-            image.alpha |= alpha && pixels.get()[i] != 65535;
-        }
-        // Heights and other measurements need all 16 bits, which half floats do not have.
-        storeFloat(t, values.data(), count, settings.usage == Usage::Data);
+        store16(image, pixels.get());
+    } else if (const auto frames = format == "gif" ? gifFrames(bytes) : 1; frames > 1) {
+        readGif(image, bytes, frames, settings, losses);
     } else {
         const auto pixels = decoded(stbi_load_from_callbacks(&callbacks, &reader, &w, &h, &channels, 4), reader);
-        t.srgb = settings.usage == Usage::Color;
-        t.pixels.assign(pixels.get(), pixels.get() + count);
-        for (std::size_t i = 3; i < count && !image.alpha; i += 4) image.alpha = t.pixels[i] != 255;
-    }
-    if (format == "gif") {
-        if (const auto frames = gifFrames(bytes); frames > 1)
-            losses.push_back({"frames", "only the first of " + std::to_string(frames) + " frames is used"});
+        store8(image, {pixels.get(), pixels.get() + count});
+        if (format == "jpeg") turn(t, orientation(bytes));
     }
     return image;
 }

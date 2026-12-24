@@ -10,10 +10,12 @@
   };
   const image = (what, value) => (isNode(value) ? value.__nodeKey : fail(`${what} takes an image as content, as asset.texture, gen.image or bake.texture return it`));
   const images = (what, textures = {}) => Object.entries(textures).map(([name, value]) => [name, image(`${what}: textures.${name}`, value)]);
+  const packed = (node, compress = "none") => (compress === "none" ? node : native.compress(node, { compress }));
 
   const texture = (desc) => {
-    checked("bake.texture", desc, ["shader", "width", "height", "uniforms", "textures", "usage", "format", "filter", "wrap", "mipmaps"]);
-    return native.bake("texture", desc, images("bake.texture", desc.textures));
+    checked("bake.texture", desc, ["shader", "width", "height", "uniforms", "textures", "usage", "format", "filter", "wrap", "mipmaps", "compress"]);
+    const { compress, ...rest } = desc;
+    return packed(native.bake("texture", rest, images("bake.texture", desc.textures)), compress);
   };
 
   const from = { baseTexture: "haniyaBaseColor", normalTexture: "haniyaNormal", metallicRoughnessTexture: "haniyaMetallicRoughness", occlusionTexture: "haniyaOcclusion", emissiveTexture: "haniyaEmissive" };
@@ -27,7 +29,7 @@
   };
   const material = (desc) => {
     if (typeof desc !== "object" || desc === null) fail("bake.material: expected a description");
-    const { shader, width, height, uniforms, textures, mesh, uv, slot, allowSharedUv, maps: wanted = ["baseColor", "normal", "orm", "emissive"], filter, wrap, mipmaps, ...rest } = desc;
+    const { shader, width, height, uniforms, textures, mesh, uv, slot, allowSharedUv, maps: wanted = ["baseColor", "normal", "orm", "emissive"], filter, wrap, mipmaps, compress, ...rest } = desc;
     const given = images("bake.material", textures);
     for (const [field, name] of Object.entries(from)) {
       if (rest[field] === undefined || rest[field] === null) continue;
@@ -40,7 +42,7 @@
     if (coat) delete rest.clearcoat, delete rest.clearcoatRoughness;
     for (const name of wanted) {
       const one = maps[name] ?? fail(`bake.material: maps has no ${name}; there are ${Object.keys(maps).join(", ")}`);
-      const node = native.bake("surface", { shader, width, height, uniforms, filter, wrap, mipmaps, map: one.map, material: start, coat, uv, slot, allowSharedUv }, given, mesh?.__nodeKey);
+      const node = packed(native.bake("surface", { shader, width, height, uniforms, filter, wrap, mipmaps, map: one.map, material: start, coat, uv, slot, allowSharedUv }, given, mesh?.__nodeKey), compress);
       for (const field of one.slots) rest[field] = uv ? { texture: node, uv } : node;
       Object.assign(rest, one.factors);
     }
@@ -54,18 +56,19 @@
   };
   lib.bake = Object.freeze({ texture, material, grade });
 
-  const sky = ["shader", "uniforms", "textures", "panorama", "mode", "zenith", "horizon", "ground", "sunDirection", "sunColor", "sunIntensity", "ambient", "size", "irradianceSize", "reflectionsSize"];
+  const sky = ["shader", "uniforms", "textures", "panorama", "mode", "zenith", "horizon", "ground", "sunDirection", "sunColor", "sunIntensity", "ambient", "size", "irradianceSize", "reflectionsSize", "compress"];
   lib.defineSky = (key, desc) => {
     if (typeof key !== "string" || !key) fail("defineSky: expected (name, description)");
-    const { size = 512, irradianceSize = 32, reflectionsSize = 128, panorama, ...rest } = checked("defineSky", desc, sky);
+    const { size = 512, irradianceSize = 32, reflectionsSize = 128, panorama, compress, ...rest } = checked("defineSky", desc, sky);
     if (rest.shader !== undefined && panorama !== undefined) fail("defineSky: a sky is a shader or a panorama, not both");
     const given = panorama !== undefined ? [["panorama", image("defineSky: panorama", panorama)]] : images("defineSky", rest.textures);
     const cube = (kind, edge, fields, inputs) => native.bake(kind, { ...fields, width: edge, height: edge }, inputs);
-    const seen = native.defineAsset(`${key}/sky`, cube("sky", size, rest, given));
+    const seen = cube("sky", size, rest, given);
+    native.defineAsset(`${key}/sky`, packed(seen, compress));
     // The light of the sun's disc comes from the directional light that stands for it.
     const lit = rest.shader === undefined && panorama === undefined ? cube("sky", 256, { ...rest, sunIntensity: 0 }, given) : seen;
     native.defineAsset(`${key}/irradiance`, cube("irradiance", irradianceSize, {}, [["haniyaSky", lit.__nodeKey]]));
-    native.defineAsset(`${key}/reflections`, cube("reflections", reflectionsSize, {}, [["haniyaSky", lit.__nodeKey]]));
+    native.defineAsset(`${key}/reflections`, packed(cube("reflections", reflectionsSize, {}, [["haniyaSky", lit.__nodeKey]]), compress));
     return Object.freeze({ key, __sky: key });
   };
 }

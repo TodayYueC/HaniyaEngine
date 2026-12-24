@@ -144,6 +144,11 @@ void emitContextDts(std::ostream& out) {
   export interface TextStyle { size?: number; /** A name from "fonts" in project.haniya or the key of an asset.font; the default font otherwise. */ font?: string; align?: "left" | "center" | "right"; lineHeight?: number; maxWidth?: number; }
   export interface TextMetrics { width: number; height: number; lines: number; missing: number; }
   export interface LabelDesc extends TextStyle { text: string; color?: Vec4Tuple; layers?: number; pickable?: boolean; }
+  /** Pixels of the texture, and of an animated file its frames. With columns they are in rows from the top left of one picture, without they are its layers. */
+  export interface ImageInfo {
+    readonly width: number; readonly height: number; readonly layers: number; /** As in createTexture, or a compressed one such as "bc7". */ readonly format: string; readonly alpha: boolean;
+    readonly frames?: { /** How long each shows. */ readonly seconds: readonly number[]; readonly columns?: number; readonly width: number; readonly height: number };
+  }
   export interface ModelInfo {
     /** Parents come first; parent is an index into nodes or -1. matrix is column-major and relative to the parent; meshes are indices into meshes. */
     readonly nodes: readonly { readonly key: string; readonly name: string; readonly parent: number; readonly matrix: number[]; readonly meshes: number[] }[];
@@ -312,6 +317,8 @@ void emitStepContextDts(std::ostream& out) {
     measure<T>(name: string, run: () => T): T;
     /** The first mesh, material or texture of an asset, by key or by what gen.*, asset.* or defineAsset returned; 0n when it has none. */
     mesh(asset: string | ContentNode): MeshHandle; material(asset: string | ContentNode): MaterialHandle; texture(asset: string | ContentNode): TextureHandle;
+    /** What an image asset is, such as the frames of an animation. */
+    image(asset: string | ContentNode): ImageInfo;
     /** Everything a model asset holds. */
     model(asset: string | ContentNode): ModelInfo;
     /** Makes a model's hierarchy: a root placed by the options, and below it one entity per node. */

@@ -211,6 +211,7 @@ Result<std::unique_ptr<Device>> makeDevice(Instance::Impl& inst, const Adapter& 
     v11.shaderDrawParameters = have11.shaderDrawParameters;  // SV_VertexID and SV_InstanceID in Slang
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
     features.features.samplerAnisotropy = have.features.samplerAnisotropy;
+    features.features.textureCompressionBC = have.features.textureCompressionBC;
     features.features.largePoints = have.features.largePoints;
     features.features.wideLines = have.features.wideLines;
     features.features.alphaToOne = have.features.alphaToOne;

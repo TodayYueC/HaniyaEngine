@@ -1,5 +1,6 @@
 // ctx.model and ctx.spawnModel: content models, imported or generated, as entities.
 #include "Internal.hpp"
+#include <haniya/render/Names.hpp>
 #include <haniya/script/ModelParts.hpp>
 
 namespace haniya::script {
@@ -10,12 +11,19 @@ struct Loaded {
     std::string key;
 };
 
+Error noAsset(const Instance& inst, const std::string& key) {
+    const auto made = inst.contentKeys.find(key);  // What gen.* and bake.* return belongs to what uses it, until it has a name.
+    if (made != inst.contentKeys.end() && inst.contentNodes[made->second].internal)
+        return {ErrorCode::MissingInput, key, "is content without a name; what defineAsset(\"name\", ...) returns can be used while the game runs"};
+    return {ErrorCode::MissingInput, key, "content asset not found"};
+}
+
 Result<Loaded> modelNamed(JSContext* ctx, Instance& inst, JSValueConst v, const char* op) {
     Loaded out;
     out.key = assetKeyOf(ctx, v);
     if (out.key.empty()) return Error{ErrorCode::InvalidValue, op, "expected an asset key or what asset.model returned"};
     const auto uploaded = inst.uploadedAssets.find(out.key);
-    if (uploaded == inst.uploadedAssets.end()) return Error{ErrorCode::MissingInput, out.key, "content asset not found"};
+    if (uploaded == inst.uploadedAssets.end()) return noAsset(inst, out.key);
     const auto& product = inst.contentGraph->products().at(out.key);
     out.asset = &uploaded->second;
     out.model = std::get_if<content::ModelAsset>(product.value.get());
@@ -37,6 +45,32 @@ template<class List, class Make>
 JSValue array(JSContext* ctx, const List& list, Make&& make) {
     JSValue out = JS_NewArray(ctx);
     for (std::size_t i = 0; i < list.size(); ++i) JS_SetPropertyUint32(ctx, out, std::uint32_t(i), make(i));
+    return out;
+}
+
+JSValue jsImage(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    const auto key = argc ? assetKeyOf(ctx, argv[0]) : std::string{};
+    if (key.empty()) return throwError(ctx, Error{ErrorCode::InvalidValue, "image", "expected an asset key or what asset.texture returned"});
+    if (!inst->uploadedAssets.contains(key)) return throwError(ctx, noAsset(*inst, key));
+    const auto& value = *inst->contentGraph->products().at(key).value;
+    const auto* image = std::get_if<content::ImageAsset>(&value);
+    if (!image) return throwError(ctx, Error{ErrorCode::InvalidValue, key, "is " + std::string(content::valueKind(value)) + " content, not an image"});
+    const auto& t = image->texture;
+    JSValue out = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, out, "width", JS_NewUint32(ctx, t.width));
+    JS_SetPropertyStr(ctx, out, "height", JS_NewUint32(ctx, t.height));
+    JS_SetPropertyStr(ctx, out, "layers", JS_NewUint32(ctx, t.layers));
+    put(ctx, out, "format", std::string(render::nameOf(t.format)));
+    JS_SetPropertyStr(ctx, out, "alpha", JS_NewBool(ctx, image->alpha));
+    if (image->frameSeconds.empty()) return out;
+    JSValue frames = JS_NewObject(ctx);
+    const auto count = std::uint32_t(image->frameSeconds.size()), columns = image->frameColumns;
+    JS_SetPropertyStr(ctx, frames, "seconds", array(ctx, image->frameSeconds, [&](std::size_t i) { return JS_NewFloat64(ctx, double(image->frameSeconds[i])); }));
+    if (columns) JS_SetPropertyStr(ctx, frames, "columns", JS_NewUint32(ctx, columns));
+    JS_SetPropertyStr(ctx, frames, "width", JS_NewUint32(ctx, columns ? t.width / columns : t.width));
+    JS_SetPropertyStr(ctx, frames, "height", JS_NewUint32(ctx, columns ? t.height / ((count + columns - 1) / columns) : t.height));
+    JS_SetPropertyStr(ctx, out, "frames", frames);
     return out;
 }
 
@@ -189,7 +223,7 @@ JSValue jsAssetHandle(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         return throwError(ctx, Error{ErrorCode::InvalidValue, "asset", "expected an asset key or content node"});
     auto it = inst->uploadedAssets.find(key);
     if (it == inst->uploadedAssets.end())
-        return throwError(ctx, Error{ErrorCode::MissingInput, key, "content asset not found"});
+        return throwError(ctx, noAsset(*inst, key));
     const auto& a = it->second;
     if (magic == 0) return a.meshes.empty() ? JS_NewBigUint64(ctx, 0) : packHandle(ctx, a.meshes.front());
     if (magic == 1) return a.materials.empty() ? JS_NewBigUint64(ctx, 0) : packHandle(ctx, a.materials.front());
@@ -214,6 +248,7 @@ void attachModelMethods(JSContext* ctx, JSValue obj) {
     JS_SetPropertyStr(ctx, obj, "mesh", JS_NewCFunctionMagic(ctx, jsAssetHandle, "mesh", 1, JS_CFUNC_generic_magic, 0));
     JS_SetPropertyStr(ctx, obj, "material", JS_NewCFunctionMagic(ctx, jsAssetHandle, "material", 1, JS_CFUNC_generic_magic, 1));
     JS_SetPropertyStr(ctx, obj, "texture", JS_NewCFunctionMagic(ctx, jsAssetHandle, "texture", 1, JS_CFUNC_generic_magic, 2));
+    JS_SetPropertyStr(ctx, obj, "image", JS_NewCFunction(ctx, jsImage, "image", 1));
     JS_SetPropertyStr(ctx, obj, "model", JS_NewCFunction(ctx, jsModel, "model", 1));
     JS_SetPropertyStr(ctx, obj, "spawnModel", JS_NewCFunction(ctx, jsSpawnModel, "spawnModel", 2));
     JS_SetPropertyStr(ctx, obj, "sceneObject", JS_NewCFunction(ctx, jsSceneObject, "sceneObject", 2));

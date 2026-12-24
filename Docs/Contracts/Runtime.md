@@ -17,7 +17,7 @@
     { "id": "资产 id", "content": "tower" },
     { "id": "资产 id", "content": "house", "member": "parts/window" }
   ],
-  "build": { "cache": "目录", "cacheMiB": 32768, "include": ["Data"] },
+  "build": { "cache": "目录", "cacheMiB": 32768, "include": ["Data"], "formats": ["webp"] },
   "optimize": { "levels": true, "shareEqual": true, "mergeDraws": true }
 }
 ```

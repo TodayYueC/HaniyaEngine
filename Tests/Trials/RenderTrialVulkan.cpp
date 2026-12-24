@@ -51,7 +51,7 @@ struct Vulkan final : Backend {
         (void)device->destroy(target);
     }
     r::DeviceCache &cache() override { return resources; }
-    Filter mipFilter() const override { return rr::prepareMipmaps; }
+    Filter mipFilter() const override { return haniya::render::prepareMipmaps; }
     void sealUploads() override { uploads = take(device->flush()); }
     bool uploadsReady() override { return device->done(uploads); }
     void waitUploads() override { check(device->wait(uploads)); }

@@ -235,6 +235,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
         services.extraBindings.push_back({"scene", session->scene_->path, session->scene_->digest});
     }
     services.sceneObject = [raw](std::string_view object, std::string_view member) { return raw->sceneEntity(object, member); };
+    services.uncompress = importers::uncompress;
     services.assetFormats = formatsOf(*session->importers_);
     services.registerOperators = [operators = std::move(operators)](content::Registry& reg) -> Status {
         reg = operators;

@@ -324,6 +324,7 @@ JSValue declareNode(JSContext* ctx, Instance& inst, content::Node node) {
 
 void attachContentNatives(JSContext* ctx, JSValue native) {
     JS_SetPropertyStr(ctx, native, "defineAsset", JS_NewCFunction(ctx, jsDefineAsset, "defineAsset", 3));
+    JS_SetPropertyStr(ctx, native, "compress", operatorFunction(ctx, "compress"));
     JS_SetPropertyStr(ctx, native, "defineThrough", JS_NewCFunction(ctx, jsDefineThrough, "defineThrough", 5));
 }
 

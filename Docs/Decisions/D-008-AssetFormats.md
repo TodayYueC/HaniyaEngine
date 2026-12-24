@@ -13,11 +13,11 @@
 
 | 类型 | v2 已实现 | 仍缺 |
 | --- | --- | --- |
-| 图片 | PNG、JPEG、BMP、TGA、GIF 首帧、HDR；16 位与 HDR 保持浮点精度 | 第 3 节其余图片格式 |
+| 图片 | PNG、JPEG、BMP、TGA、GIF、HDR、WebP、EXR、DDS、KTX、KTX2、SVG、PSD；GIF 与 WebP 动画；16 位与 HDR 保持浮点精度（`M3-G`） | 无 |
 | 模型 | glTF、GLB、OBJ + MTL，静态网格、层级与材质 | FBX、DAE；骨骼与动画按静态导入并报告损失 |
 | 音频 | WAV、Ogg Vorbis、MP3、FLAC，整段解码 | 流式播放、Opus |
 | 视频 | 无 | `M4-G` |
-| 字体 | TTF、TTC、OTF、OTC，可选集合中的某一个字体 | WOFF、WOFF2、BMFont |
+| 字体 | TTF、TTC、OTF、OTC、WOFF、WOFF2、BMFont，可选集合中的某一个字体（`M3-G`） | 无 |
 
 - 依赖扫描与解码共用 `assets::Importers` 一张表，C++ 扩展可以登记自己的格式，`describe` 的 `assetFormats` 列出实际支持的格式。
 - 每种格式都有正常、截断与扩展名不符三类用例（`Formats`、`ModelFormats`、`V2Assets`）。扩展名与内容不符时报错并指出实际格式。
@@ -31,9 +31,9 @@
 | 类型 | 格式 | Godot | 要求 | 任务 |
 | --- | --- | :---: | :---: | :---: |
 | 图片 | PNG、JPEG、BMP、TGA、HDR | 有 | 必须 | `M2-E` 已实现 |
-| 图片 | WebP、EXR、DDS、KTX / KTX2、SVG（导入时栅格化） | 有 | 必须 | `M3-G` |
+| 图片 | WebP、EXR、DDS、KTX / KTX2、SVG（导入时栅格化） | 有 | 必须 | `M3-G` 已实现 |
 | 图片 | GIF 首帧 | 无 | 必须（v1 已有，不倒退） | `M2-E` 已实现 |
-| 图片 | GIF、WebP 动画帧，PSD（合成后的图像） | 无 | 必须 | `M3-G` |
+| 图片 | GIF、WebP 动画帧，PSD（合成后的图像） | 无 | 必须 | `M3-G` 已实现 |
 | 模型 | glTF、GLB、OBJ + MTL | 有 | 必须 | `M2-E` 已实现 |
 | 模型 | FBX、DAE：静态网格、层级、材质 | 有 | 必须 | `M3-G` |
 | 模型 | glTF / GLB、FBX、DAE：骨骼、蒙皮与动画 | 有 | 必须 | `M4-C` |
@@ -45,7 +45,7 @@
 | 视频 | WebM（VP9、AV1，可带 Opus / Vorbis 音轨）：包内解码 | 无 | 必须 | `M4-G` |
 | 视频 | MP4、MOV（H.264、H.265、AAC）：调用系统解码器直接播放 | 无 | 必须 | `M4-G` |
 | 字体 | TTF、TTC、OTF、OTC | 有 | 必须 | `M2-E` 已实现 |
-| 字体 | WOFF、WOFF2、BMFont（`.fnt`） | 有 | 必须 | `M3-G` |
+| 字体 | WOFF、WOFF2、BMFont（`.fnt`） | 有 | 必须 | `M3-G` 已实现 |
 | 模型 | `.blend` | 有 | 不做 | — |
 | 其他 | USD、Alembic | 无 | `v1.0` 之后按需评估 | — |
 

@@ -37,8 +37,17 @@ std::string operatorParamsDts(const content::Operator& op) {
 
 void emitAssetDts(std::ostream& out) {
     out << R"(  export interface AssetFileOptions { /** Name for ctx.texture, ctx.playSound and the like; the path by default. */ key?: string; /** Fail instead of leaving out what the engine cannot represent. Losses are listed by describe otherwise. */ strict?: boolean; }
-  export interface TextureFileOptions extends AssetFileOptions { /** "normal" and "data" keep the values as they are; "color" is sRGB. */ usage?: "color" | "data" | "normal"; wrap?: WrapMode; filter?: FilterMode; mipmaps?: boolean; }
-  export interface ModelFileOptions extends AssetFileOptions { scale?: number; /** Puts the middle, or the middle of the underside, at 0, 0, 0. */ origin?: "source" | "center" | "bottom"; }
+  /**
+   * Block compression: a quarter of the memory or less, and faster to draw, for a small loss. "auto" takes bc7 for colours, bc5 for normal
+   * maps, bc4 for one channel and bc6h for HDR without transparency; bc1 is half the size of bc7 and rougher. Pixel art and masks that must be exact stay "none".
+   */
+  export type TextureCompression = "none" | "auto" | "bc7" | "bc1" | "bc3" | "bc4" | "bc5" | "bc6h";
+  export interface TextureFileOptions extends AssetFileOptions { /** "normal" and "data" keep the values as they are; "color" is sRGB. */ usage?: "color" | "data" | "normal"; wrap?: WrapMode; filter?: FilterMode; mipmaps?: boolean; compress?: TextureCompression;
+    /** An animated GIF or WebP: its first frame, all frames in rows from the top left, or a texture array. ctx.image tells where they are and how long each shows. */
+    frames?: "first" | "sheet" | "array";
+    /** Pixels along the longer side of an SVG drawing; the size it asks for by default. */ size?: number;
+    /** Which picture of an OpenEXR file with several layers or parts; the first by default. */ layer?: string; }
+  export interface ModelFileOptions extends AssetFileOptions { /** For all its images. */ compress?: TextureCompression; scale?: number; /** Puts the middle, or the middle of the underside, at 0, 0, 0. */ origin?: "source" | "center" | "bottom"; }
   export interface FontFileOptions extends AssetFileOptions { /** Which font of a .ttc or .otc collection. */ face?: number; }
   export type TextureAsset = ContentNode & { readonly op: "asset.texture" };
   export type ModelAsset = ContentNode & { readonly op: "asset.model" };
@@ -50,13 +59,13 @@ void emitAssetDts(std::ostream& out) {
    * what its extension says is an error that names the real format.
    */
   export const asset: {
-    /** PNG, JPEG, BMP, TGA, GIF (first frame) or Radiance HDR. Use it with ctx.texture. 16-bit and HDR files keep their precision. */
+    /** PNG, JPEG, WebP, BMP, TGA, GIF, SVG, PSD, Radiance HDR, OpenEXR, DDS, KTX or KTX2. Use it with ctx.texture. 16-bit and HDR files keep their precision. */
     texture(path: string, opts?: TextureFileOptions): TextureAsset;
     /** glTF, GLB or OBJ. Use it with ctx.spawnModel or ctx.model. */
     model(path: string, opts?: ModelFileOptions): ModelAsset;
     /** WAV, Ogg Vorbis, MP3 or FLAC. Use it with ctx.playSound. */
     sound(path: string, opts?: AssetFileOptions): SoundAsset;
-    /** TTF, OTF, TTC or OTC. Its key is a font name for labels and canvas text once the modules have loaded. */
+    /** TTF, OTF, TTC, OTC, WOFF, WOFF2 or BMFont (.fnt with its pictures, which become outlines). Its key is a font name for labels and canvas text once the modules have loaded. */
     font(path: string, opts?: FontFileOptions): FontAsset;
   };
 )";

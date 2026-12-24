@@ -156,7 +156,7 @@ void images() {
         check(good<content::ImageAsset>("Art/wall", bytes, Kind::Image) == image, ext + " without an extension");
     }
     bad("Art/wall.png", "this is text", Kind::Image, ErrorCode::Corrupt);
-    bad("Art/wall.webp", "RIFF....WEBPVP8 ", Kind::Image, ErrorCode::Unsupported, ".png");
+    bad("Art/wall.webp", "RIFF....WEBPVP8 ", Kind::Image, ErrorCode::Corrupt, "webp");
     check(load("a.gif", gif(true), Kind::Image).losses.at(0).what.find("first of 2") != std::string::npos, "later GIF frames are reported");
 
     const std::vector<std::uint16_t> steps{0, 1, 2, 30000, 30001, 65535};

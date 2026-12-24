@@ -94,6 +94,7 @@ float4 effect(float2 uv) {
 #endif
 #ifdef _HANIYA_FROM_1
     float3 mapped = sample_haniyaNormal(uv).xyz * 2.0 - 1.0;
+    if (mapped.z <= -1.0) mapped.z = sqrt(saturate(1.0 - dot(mapped.xy, mapped.xy)));
     s.normal = normalize(t * (mapped.x * first[1].w) + b * (mapped.y * first[1].w) + n * mapped.z);
 #endif
 #ifdef _HANIYA_FROM_2

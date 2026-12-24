@@ -262,7 +262,7 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
     rgb = max(rgb, float3(0.0, 0.0, 0.0));
     if ((pc.encode & 1u) != 0u)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
-    return float4(rgb, (pc.encode & 4u) != 0u ? s.albedo.a : c.a);
+    return float4(rgb, _haniyaCovered(buffers[pc.materials].Load<MaterialData>(i.ids.x * 128), (pc.encode & 4u) != 0u ? s.albedo.a : c.a));
 }
 
 // Unlit surfaces share the shadow vertex interface: no world-space
@@ -274,7 +274,7 @@ float4 unlitMain(ShadowVertexOut i) : SV_Target {
     float3 rgb = max(c.rgb + _haniyaEmissive(m, i.uvs), float3(0.0, 0.0, 0.0));
     if ((pc.encode & 1u) != 0u)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
-    return float4(rgb, c.a);
+    return float4(rgb, _haniyaCovered(m, c.a));
 }
 
 // Shadow casters write depth only; alpha-masked texels below the cutoff cast no shadow.

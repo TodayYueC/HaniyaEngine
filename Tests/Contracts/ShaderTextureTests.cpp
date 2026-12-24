@@ -26,6 +26,50 @@ template<class T> void put(std::vector<std::uint8_t>& out, T value) {
     std::memcpy(out.data() + at, &value, sizeof value);
 }
 
+// A block of one colour, written down bit by bit as the format describes it, and that colour.
+std::pair<std::vector<std::uint8_t>, std::array<float, 4>> block(PixelFormat format) {
+    std::vector<std::uint8_t> out;
+    std::uint64_t word = 0;
+    int used = 0;
+    const auto bits = [&](std::uint64_t v, int count) {
+        for (int i = 0; i < count; ++i) {
+            word |= (v >> i & 1) << used;
+            if (++used == 64) put(out, word), word = 0, used = 0;
+        }
+    };
+    const auto colour = [&] { bits(31 << 11 | 21 << 5, 16), bits(31 << 11 | 21 << 5, 16), bits(0, 32); };  // 1, 1/3, 0
+    const auto channel = [&](int v) { bits(std::uint8_t(v), 8), bits(std::uint8_t(v), 8), bits(0, 48); };
+    const bool negative = format == PixelFormat::BC6HS;
+    switch (format) {
+    case PixelFormat::BC1: colour(); return {out, {1, 1 / 3.f, 0, 1}};
+    case PixelFormat::BC2: bits(0x6666666666666666, 64), colour(); return {out, {1, 1 / 3.f, 0, .4f}};
+    case PixelFormat::BC3: channel(51), colour(); return {out, {1, 1 / 3.f, 0, .2f}};
+    case PixelFormat::BC4: channel(51); return {out, {.2f, 0, 0, 1}};
+    case PixelFormat::BC4S: channel(-127); return {out, {-1, 0, 0, 1}};
+    case PixelFormat::BC5: channel(51), channel(204); return {out, {.2f, .8f, 0, 1}};
+    case PixelFormat::BC5S: channel(-127), channel(127); return {out, {-1, 1, 0, 1}};
+    case PixelFormat::BC6H: case PixelFormat::BC6HS: {  // Mode 11: two colours with 10 bits for each channel.
+        bits(3, 5);
+        std::array<float, 4> want{0, 0, 0, 1};
+        const int ends[]{negative ? -256 : 512, 0, negative ? 300 : 700};
+        for (int twice = 0; twice < 2; ++twice) for (const int v : ends) bits(std::uint64_t(v) & 1023, 10);
+        bits(0, 63);
+        for (int c = 0; c < 3; ++c) {
+            if (!ends[c]) continue;
+            const int size = std::abs(ends[c]), whole = negative ? ((size << 15) + 0x4000) >> 9 : ((size << 16) + 0x8000) >> 10;
+            want[c] = r::fromHalf(std::uint16_t(negative ? whole * 31 >> 5 : whole * 31 >> 6)) * (ends[c] < 0 ? -1.f : 1.f);
+        }
+        return {out, want};
+    }
+    default: {  // Mode 6 of BC7: two colours with 7 bits for each channel and one more for all.
+        bits(1 << 6, 7);
+        for (const int v : {100, 40, 20, 60}) bits(std::uint64_t(v), 7), bits(std::uint64_t(v), 7);
+        bits(0, 2 + 63);
+        return {out, {200 / 255.f, 80 / 255.f, 40 / 255.f, 120 / 255.f}};
+    }
+    }
+}
+
 // One texel whose channels are 1/2, 1/4, 1 and 0, or 3, 5, 7 and 9 as whole numbers, negative where possible.
 std::pair<r::TextureData, std::array<float, 4>> texel(PixelFormat format) {
     const auto traits = r::traits(format);
@@ -34,6 +78,11 @@ std::pair<r::TextureData, std::array<float, 4>> texel(PixelFormat format) {
     t.format = format;
     t.srgb = false;
     t.filter = r::Filter::Nearest;
+    if (traits.compressed()) {
+        auto [bytes, colour] = block(format);
+        t.pixels = std::move(bytes);
+        return {t, colour};
+    }
     constexpr double parts[]{0.5, 0.25, 1, 0};
     std::array<float, 4> want{0, 0, 0, 1};
     if (traits.integer()) {

@@ -1,4 +1,5 @@
 #include <haniya/base/Paths.hpp>
+#include <haniya/import/Import.hpp>
 #include <haniya/runtime/Project.hpp>
 #include "ActionMap.hpp"
 #include <nlohmann/json.hpp>
@@ -74,6 +75,16 @@ std::optional<Error> readBuild(const Json& doc, BuildSettings& out) {
         } else if (key == "shaderCompiler") {
             if (!value.is_boolean()) return Error{ErrorCode::InvalidValue, "build.shaderCompiler", "expected true or false"};
             out.shaderCompiler = value.get<bool>();
+        } else if (key == "formats") {
+            if (!value.is_array()) return Error{ErrorCode::InvalidValue, "build.formats", "expected an array of names"};
+            for (const auto& name : value) {
+                std::string known;
+                for (const auto& module : importers::modules()) known += (known.empty() ? "" : ", ") + std::string(module.name);
+                const auto all = importers::modules();
+                if (!name.is_string() || std::none_of(all.begin(), all.end(), [&](const auto& m) { return m.name == name.get<std::string>(); }))
+                    return Error{ErrorCode::InvalidValue, "build.formats", "unknown library " + name.dump() + "; use " + known};
+                out.formats.push_back(name.get<std::string>());
+            }
         } else if (key == "include") {
             if (!value.is_array()) return Error{ErrorCode::InvalidValue, "build.include", "expected an array of paths"};
             for (const auto& path : value) {
@@ -82,7 +93,7 @@ std::optional<Error> readBuild(const Json& doc, BuildSettings& out) {
                 out.include.push_back(path.get<std::string>());
             }
         } else {
-            return Error{ErrorCode::InvalidValue, "build." + key, "unknown setting; use cache, cacheMiB, include, shaderCompiler"};
+            return Error{ErrorCode::InvalidValue, "build." + key, "unknown setting; use cache, cacheMiB, formats, include, shaderCompiler"};
         }
     }
     return std::nullopt;

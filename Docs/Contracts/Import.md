@@ -1,6 +1,6 @@
 # 素材导入契约（`Engine/Import`）
 
-**状态**：已实现（`M2-E` · 2026-12-22）· 依据 [D-008](../Decisions/D-008-AssetFormats.md) 与 [D-009](../Decisions/D-009-CapabilityFirst.md)。依赖扫描的基础见 [Assets.md](Assets.md)。
+**状态**：已实现（`M2-E`、`M3-G` · 2026-12-24）· 依据 [D-008](../Decisions/D-008-AssetFormats.md) 与 [D-009](../Decisions/D-009-CapabilityFirst.md)。依赖扫描的基础见 [Assets.md](Assets.md)。
 
 ## 1. 一张导入器表
 
@@ -8,10 +8,12 @@
 
 | 种类 | 格式 | 结果 |
 | --- | --- | --- |
-| 图片 | PNG、JPEG、BMP、TGA、GIF 首帧、HDR | `ImageAsset`。8 位为 `RGBA8`；16 位颜色与 HDR 为 `RGBA16F`；16 位数据为 `RGBA32F`，每个值都精确 |
+| 图片 | PNG、JPEG、BMP、TGA、GIF、HDR | `ImageAsset`。8 位为 `RGBA8`；16 位颜色与 HDR 为 `RGBA16F`；16 位数据为 `RGBA32F`，每个值都精确 |
+| 图片（格式库） | WebP、OpenEXR、SVG、PSD 与 PSB、DDS、KTX、KTX2 | 同上；EXR 按文件的 16 或 32 位浮点保留。DDS、KTX 与 KTX2 中的 BC 块原样使用，其他压缩格式转换成显卡支持的格式 |
 | 模型 | glTF、GLB、OBJ + MTL | `ModelAsset`：层级、按材质拆分的网格、材质、图片与包围盒 |
 | 声音 | WAV、Ogg Vorbis、MP3、FLAC | `SoundAsset`：浮点样本，保留采样率与声道数 |
 | 字体 | TTF、OTF、TTC、OTC | `FontAsset`，`face` 选择集合中的字体 |
+| 字体（格式库） | WOFF、WOFF2、BMFont（`.fnt` 文本、XML 与二进制） | 同上，见第 1d 节 |
 
 - **内容决定格式**。扩展名属于另一种已知格式时返回 `value.invalid`，写明真实格式与应改的扩展名；没有已知扩展名的文件按内容识别。模型引用的贴图遵守同一规则。glTF 内嵌图片没有文件名，只看内容。
 - **不静默丢失**。无法表示的内容记入 `Loss`（`<文件>#<位置>` 与说明），`strict` 时改为报错。损坏与截断返回 `input.corrupt`，同样带位置。
@@ -21,10 +23,57 @@
 - **声道顺序**。3 到 8 声道一律按 WAV 的顺序：左、右、中置、低音、后左右（或后中）、侧左右。混成立体声时低音不参与，中置与后中两边都有。
 - **预算**。单个文件解码后的总字节数不超过 `limits.resourceMemoryMiB`，报错写明当前值、需要的值与设置项。没有像素数、顶点数或节点数上限。
 
+### 1a. 格式库
+
+不太常用的格式由程序旁边 `formats/<名称>.dll`（Linux 为 `.so`）中的库读取，第一次用到时才加载。工具与 `player` 是同一套代码：
+
+- 工具安装包带全部格式库。发行包只带游戏**运行时**还要读取的：构建试运行游戏时实际用到的、随包原文件需要的，以及工程用 `build.formats: ["webp"]` 点名的。静态素材已经转换好，不需要任何格式库。
+- 每个库旁边的 `<名称>.txt` 是其中全部第三方代码的许可证，两者总是一起复制。
+- 缺少格式库时报错，写明文件名与 `build.formats` 的写法。
+- 库与主程序各有自己的运行时堆，只通过 `Engine/Import/FormatModule.hpp` 的 C 接口交换字节。
+
+| 库 | 格式 | 大小（Windows） |
+| --- | --- | --- |
+| `webp` | WebP，含动画 | 0.5 MB |
+| `svg` | SVG，按 `size` 栅格化 | 0.7 MB |
+| `exr` | OpenEXR | 1.1 MB |
+| `psd` | PSD、PSB 的合成图像 | 0.3 MB |
+| `fonts` | WOFF、WOFF2、BMFont | 0.7 MB |
+| `textures` | DDS、KTX、KTX2，以及块压缩与解压 | 1.9 MB |
+
+### 1b. 图片细节
+
+- **方向**：JPEG 的 EXIF 方向在读取时转正。
+- **动画**（GIF、WebP）：默认只取首帧并记一条损失；`frames: "sheet"` 把各帧从左上角起排成多行，`"array"` 放进贴图数组。`ctx.image(node).frames` 给出每帧秒数、列数与一帧的大小。
+- **SVG**：`size` 是长边像素数，默认用图中写的大小。引用的图片经引擎读取，不能离开工程目录；文字不画，记为损失。
+- **OpenEXR**：全部压缩方式、分块与多部分文件；`layer` 选择某一层或某一部分；有颜色空间信息时换算到引擎的线性颜色；预乘的透明度还原。
+- **PSD、PSB**：1、8、16、32 位，灰度、索引、RGB、CMYK、Lab、双色调。CMYK 没有套用颜色配置文件，记为损失。
+- **DDS、KTX、KTX2**：普通贴图、数组、立方体与体积，连同各级缩小图；Basis Universal（ETC1S、UASTC）转为 BC7、BC5 或 BC6H；ASTC、ETC 与 EAC 解压。桌面显卡（Windows 与 Linux 上的 NVIDIA、AMD、Intel）不支持 ASTC，因此不提供 ASTC 输出，需要压缩时写 `compress`。
+
+### 1c. 块压缩
+
+`asset.texture` 与 `asset.model` 的 `compress`、`gen.compress(图片)`，以及 `bake.texture`、`bake.material`、`defineSky` 的 `compress` 把图片转成显卡直接读取的块：显存降到四分之一或更低，绘制也更快。
+
+| 值 | 用途 | 每个像素 |
+| --- | --- | --- |
+| `"auto"` | 颜色用 `bc7`，法线用 `bc5`，单通道用 `bc4`，不透明的 HDR 用 `bc6h`；没有合适格式时保持原样 | |
+| `bc7` | 颜色与透明度，质量最好（实拍照片约 49 dB） | 1 字节 |
+| `bc1` | 颜色与“有或没有”的透明度，较粗糙（约 40 dB） | 0.5 字节 |
+| `bc3`、`bc4`、`bc5`、`bc6h` | 颜色加透明度、单通道、双通道、HDR | 1、0.5、1、1 字节 |
+
+默认不压缩，因为结果有细微差别。缩小图先从原图计算，再逐级压缩。4096×4096 的颜色贴图连同缩小图压缩一次约 1.1 秒，结果进入构建缓存。`ctx.readTexture` 与 `.glb` 导出会先解压。
+
+### 1d. 字体
+
+- **WOFF 与 WOFF2** 解压为原来的 TrueType 或 OpenType 字体，集合字体同样用 `face` 选择。
+- **BMFont** 的字符图片描成轮廓，成为一个普通字体，因此标签、画布、描边、字距与任意字号都能用：只有黑白的像素字体沿像素边缘描，边角准确；有灰度或距离场（单通道与 MSDF）的在半值处描出平滑曲线。支持多页、四通道打包与字距表。
+- BMFont 图片自带的颜色与外框不保留（文字用标签的颜色，外框可以用画布的 `strokeText`），记为损失；彩色字体的缺口登记在 [D-009](../Decisions/D-009-CapabilityFirst.md)。
+
 ## 2. glTF 与 GLB
 
 - 支持外部文件、data URI 与 GLB 内嵌缓冲区；全部分量类型、归一化与稀疏访问器；七种图元模式（条带、扇形和环展开为列表）；两套 UV；`KHR_texture_transform`；镜像环绕，横纵可以不同；`EXT_mesh_gpu_instancing`（展开为节点）。
 - 材质：全部 PBR 贴图槽、`KHR_materials_unlit`、`emissive_strength`、`ior`、`specular`、`clearcoat`，以及 `KHR_mesh_quantization`。
+- 材质中每张图片可以各自是任一图片格式。
 - 蒙皮、动画与形变按静态导入并报告（`M4-C`）；相机、灯光与其他可选扩展报告后略过（引擎自己写出的 `.glb` 除外）；必需但不支持的扩展直接报错。
 
 - **写出**：`importers::writeGlb` 把任一 `ModelAsset` 写成标准 `.glb`，引擎独有的数据放在 `extras.haniya`，再次导入时恢复；其他软件看不到的部分逐条列出。用法见 [Editing.md](Editing.md)。
@@ -64,6 +113,10 @@ ctx.playSound(song, { loop: true, bus: "music" });
 
 - `Formats`：图片、声音与字体的每种格式各有正常、截断与扩展名不符用例；16 位逐值精确；8192×8192 JPEG 与预算报错；3 到 8 声道的 Ogg 逐个声道核对位置与混音方向；Ogg 逐页缺失、重复、对调，两段相接与两流交错，带 200 KB 封面注释；Ogg 注释区的长度与数量改坏 8 种，另有 500 个随机损坏的文件，各测原样与校验和改对两种。
   - 第三个参数指定随机损坏的数量，用于 AddressSanitizer：`FormatTests Tests/Fixtures Samples 6000`。
+- `ModuleFormats`：格式库读取的每种图片，用 Blender、Photoshop、GIMP、Pillow、KTX-Software 等工具导出的真实文件核对像素值；各种截断、损坏、扩展名不符；各压缩格式的误差。来源与许可见 `Tests/Fixtures/Formats/README.md`。
+- `FontFormats`：WOFF、WOFF2 与原字体逐表相同；BMFont 三种写法得到同一个字体，轮廓面积与像素数一致。
+- `V2Formats`：同一工程在真实渲染器中显示、改一张图只重新导入它、构建后画面逐字节相同、打包后在干净目录运行，缺少格式库时报错写明办法。
+- `ShaderTexture`：每种块压缩格式在显卡上取到手写数据块中的值。
 - `ModelFormats`：完整材质、稀疏访问器、七种图元、镜像实例、损失与 `strict`、OBJ/MTL、逐行错误与预算；257 MiB、2,250 万顶点、70,000 节点的 GLB。
 - `V2Assets`：在真实渲染器中显示全部图片格式、8K 贴图、OBJ 与集合字体；同一模型由脚本生成与由 `.glb` 导入，包围盒一致，画面逐像素相差不超过 1/255；省略扩展名换格式；错误指向脚本。
 

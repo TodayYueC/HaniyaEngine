@@ -29,6 +29,10 @@ void image(base::Hasher& h, const ImageAsset& a) {
     if (t.dimension != render::TextureDimension::Tex2D) h.text("layers/1").u64(unsigned(t.dimension)).u64(t.layers);
     bytes(h,t.pixels);
     bytes(h,t.mipPixels);
+    if (!a.frameSeconds.empty()) {
+        h.text("frames/1").u64(a.frameColumns);
+        for (const float seconds : a.frameSeconds) h.f64(seconds);
+    }
 }
 }
 

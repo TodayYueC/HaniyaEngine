@@ -107,6 +107,7 @@ private:
             raw = view(t.pixels.data(), t.pixels.size());
             if (!t.mipPixels.empty()) mips = view(t.mipPixels.data(), t.mipPixels.size());
             if (t.dimension != render::TextureDimension::Tex2D) lose(where, "other programs see only the first of its " + std::to_string(t.layers) + " layers");
+            else if (render::traits(t.format).compressed()) lose(where, "other programs see it without its compression, as a PNG");
             else if (t.format != render::PixelFormat::RGBA8) lose(where, "other programs see it with 8 bits for each channel");
         }
         std::vector<std::uint8_t> png;
@@ -126,6 +127,11 @@ private:
 
     // The first layer as RGBA8.
     static std::vector<std::uint8_t> eightBit(const ImageAsset& image) {
+        if (render::traits(image.texture.format).compressed()) {
+            auto plain = uncompress(image);
+            if (auto* error = std::get_if<Error>(&plain)) throw *error;
+            return eightBit(std::get<ImageAsset>(plain));
+        }
         const auto& t = image.texture;
         const std::size_t count = std::size_t(t.width) * t.height, texel = render::bytesPerTexel(t.format), channels = render::channels(t.format);
         std::vector<std::uint8_t> out(count * 4, 255);

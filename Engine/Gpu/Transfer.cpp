@@ -234,20 +234,24 @@ Result<QueueValue> Device::Impl::uploadTexture(TextureObject& t, std::span<const
         width = w;
         height = h;
     }
-    std::uint64_t row = std::uint64_t{width} * bytesPerPixel(t.format);
-    if (pixels.size() != row * height)
+    // Rows are those of blocks, which reach over the edge of the image where its size is no multiple of theirs.
+    const auto block = blockSize(t.format), lines = (height + block - 1) / block;
+    if (w && block > 1)
+        return Error{ErrorCode::Unsupported, where, "compressed textures are uploaded whole"};
+    std::uint64_t row = std::uint64_t{(width + block - 1) / block} * bytesPerPixel(t.format);
+    if (pixels.size() != row * lines)
         return Error{ErrorCode::OutOfRange, where,
-                     "mip " + std::to_string(mip) + " is " + std::to_string(width) + "x" + std::to_string(height) + " (" + std::to_string(row * height) +
+                     "mip " + std::to_string(mip) + " is " + std::to_string(width) + "x" + std::to_string(height) + " (" + std::to_string(row * lines) +
                          " bytes), got " + std::to_string(pixels.size())};
     if (row > ring.size)
         return Error{ErrorCode::OutOfRange, where, "a row is larger than the upload ring"};
     std::uint8_t slot = slotOf[static_cast<int>(Queue::Transfer)];
     // A patch is atomic. Reserve up to half the ring for it, keeping the default
     // 8 MiB patch capacity even on the smaller ring. Full mips still stream in quarters.
-    const auto rowsPerPiece = w ? height : static_cast<std::uint32_t>(std::max<std::uint64_t>(1, (ring.size / 4) / row));
+    const auto rowsPerPiece = w ? lines : static_cast<std::uint32_t>(std::max<std::uint64_t>(1, (ring.size / 4) / row));
     VkCommandBuffer transitioned = VK_NULL_HANDLE;
-    for (std::uint32_t y = 0; y < height;) {
-        std::uint32_t rows = std::min(rowsPerPiece, height - y);
+    for (std::uint32_t y = 0; y < lines;) {
+        std::uint32_t rows = std::min(rowsPerPiece, lines - y);
         auto at = ringAllocate(row * rows, 16);
         if (auto* e = std::get_if<Error>(&at))
             return *e;
@@ -267,8 +271,8 @@ Result<QueueValue> Device::Impl::uploadTexture(TextureObject& t, std::span<const
         VkBufferImageCopy region{};
         region.bufferOffset = to;
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, volume ? 0u : layer, 1};
-        region.imageOffset = {static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0 + y), volume ? static_cast<std::int32_t>(layer) : 0};
-        region.imageExtent = {width, rows, 1};
+        region.imageOffset = {static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0 + y * block), volume ? static_cast<std::int32_t>(layer) : 0};
+        region.imageExtent = {width, std::min(rows * block, height - y * block), 1};
         vk.vkCmdCopyBufferToImage(batch.cmd, ring.buffer, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         y += rows;
     }
@@ -344,7 +348,7 @@ Result<std::vector<std::uint8_t>> Device::read(TextureHandle h) {
             return Error{ErrorCode::StaleHandle, "texture", "texture handle is stale, foreign or already destroyed"};
         if (!(t->usage & CopySource))
             return Error{ErrorCode::InvalidValue, "texture", "texture was not created with CopySource usage"};
-        if (isDepth(t->format) || t->layers != 1)
+        if (isDepth(t->format) || blockSize(t->format) > 1 || t->layers != 1)
             return Error{ErrorCode::Unsupported, "texture", std::string("read does not support ") + formatName(t->format)};
         width = t->width;
         height = t->height;

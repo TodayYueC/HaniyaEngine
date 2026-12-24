@@ -103,12 +103,21 @@ PixelTraits traits(PixelFormat format) noexcept {
     case F::R32I: return {1, 4, V::Int};
     case F::RG32I: return {2, 8, V::Int};
     case F::RGBA32I: return {4, 16, V::Int};
+    case F::BC1: return {4, 8, V::Unorm, false, 4};
+    case F::BC2: case F::BC3: case F::BC7: return {4, 16, V::Unorm, false, 4};
+    case F::BC4: case F::BC4S: return {1, 8, V::Unorm, false, 4};
+    case F::BC5: case F::BC5S: return {2, 16, V::Unorm, false, 4};
+    case F::BC6H: case F::BC6HS: return {3, 16, V::Float, false, 4};
     }
     return {};
 }
 
 std::size_t channels(PixelFormat format) noexcept { return traits(format).channels; }
 std::size_t bytesPerTexel(PixelFormat format) noexcept { return traits(format).bytes; }
+std::uint64_t imageBytes(PixelFormat format, std::uint32_t width, std::uint32_t height) noexcept {
+    const auto t = traits(format);
+    return ((std::uint64_t(width) + t.block - 1) / t.block) * ((std::uint64_t(height) + t.block - 1) / t.block) * t.bytes;
+}
 bool samePipeline(const MaterialData& a, const MaterialData& b) noexcept {
     return a.effectiveCull() == b.effectiveCull() && a.effectiveBlend() == b.effectiveBlend() && a.pixels == b.pixels &&
            a.depthTest == b.depthTest && a.effectiveDepthWrite() == b.effectiveDepthWrite() && a.polygonOffset == b.polygonOffset &&
@@ -297,7 +306,7 @@ Status validate(const MeshData& m) {
 
 static bool canHaveMipmaps(PixelFormat format) noexcept {
     const auto f = traits(format);
-    return !f.integer() && !f.packed && f.values != PixelValues::Depth;
+    return !f.integer() && !f.packed && !f.compressed() && f.values != PixelValues::Depth;
 }
 
 bool makesMipmaps(const TextureData& t) noexcept {
@@ -305,7 +314,7 @@ bool makesMipmaps(const TextureData& t) noexcept {
     return t.mipmaps.value_or(usual) && canHaveMipmaps(t.format) && t.filter == Filter::Linear && !t.append.previous && !t.pixels.empty();
 }
 
-bool hasLevels(const TextureData& t) noexcept { return makesMipmaps(t) || (t.mipmaps.value_or(false) && t.pixels.empty() && writtenByGpu(t)); }
+bool hasLevels(const TextureData& t) noexcept { return makesMipmaps(t) || !t.mipPixels.empty() || (t.mipmaps.value_or(false) && t.pixels.empty() && writtenByGpu(t)); }
 
 std::size_t mipBytes(std::uint32_t width, std::uint32_t height) {
     std::size_t total = 0;
@@ -317,14 +326,23 @@ std::size_t mipBytes(std::uint32_t width, std::uint32_t height) {
     return total;
 }
 
-std::size_t levelBytes(const TextureData& t) noexcept {
+namespace {
+// Smaller levels until they have at least so many bytes, and how many bytes those have.
+std::pair<std::uint32_t, std::uint64_t> countLevels(const TextureData& t, std::uint64_t bytes) noexcept {
     const bool volume = t.dimension == TextureDimension::Tex3D;
-    std::size_t texels = 0;
-    for (std::uint32_t w = t.width, h = t.height, d = volume ? t.layers : 1; w > 1 || h > 1 || d > 1;) {
+    std::uint64_t total = 0;
+    std::uint32_t levels = 0;
+    for (std::uint32_t w = t.width, h = t.height, d = volume ? t.layers : 1; (w > 1 || h > 1 || d > 1) && total < bytes; ++levels) {
         w = std::max(w / 2, 1u), h = std::max(h / 2, 1u), d = std::max(d / 2, 1u);
-        texels += std::size_t(w) * h * d;
+        total += imageBytes(t.format, w, h) * (volume ? d : t.layers);
     }
-    return texels * bytesPerTexel(t.format) * (volume ? 1 : t.layers);
+    return {levels, total};
+}
+}
+std::size_t levelBytes(const TextureData& t) noexcept { return std::size_t(countLevels(t, UINT64_MAX).second); }
+std::uint32_t preparedLevels(const TextureData& t) noexcept {
+    const auto [levels, bytes] = countLevels(t, t.mipPixels.size());
+    return bytes == t.mipPixels.size() ? levels : 0;
 }
 
 Status validate(const TextureData& t) {
@@ -363,17 +381,19 @@ Status validate(const TextureData& t) {
     if (t.format == PixelFormat::D32F && !t.pixels.empty())
         return invalid("texture.pixels", "depth texture cannot supply initial CPU pixels");
     if (!t.pixels.empty() || !allowEmpty) {
-        const auto expected = std::uint64_t(t.width) * t.height * t.layers * bpp;
+        const auto expected = imageBytes(t.format, t.width, t.height) * t.layers;
         if (t.pixels.size() != expected)
             return invalid("texture.pixels", "has " + std::to_string(t.pixels.size()) + " bytes, expected " + std::to_string(expected));
     }
     if (t.wrap > Wrap::Mirror || (t.wrapV && *t.wrapV > Wrap::Mirror)) return invalid("texture.wrap", "unknown texture wrap");
+    if (traits(t.format).compressed() && (writtenByGpu(t) || t.append.previous))
+        return invalid("texture.usage", "compressed formats are for sampling alone");
     if (t.srgb && !supportsSrgb(t))
-        return invalid("texture.srgb", "sRGB is only supported for RGBA8 (without Storage) and 2D sampled R8 textures with pixel data");
+        return invalid("texture.srgb", "sRGB is only supported for RGBA8 (without Storage), BC1, BC2, BC3 and BC7, and 2D sampled R8 textures with pixel data");
     if (t.mipmaps.value_or(false) && !canHaveMipmaps(t.format) && !hasLevels(t))
-        return invalid("texture.mipmaps", "are not made for integer, packed and depth formats");
-    if (!t.mipPixels.empty() && (!makesMipmaps(t) || t.format == PixelFormat::R8 || t.mipPixels.size() != levelBytes(t)))
-        return invalid("texture.mips", "expected all smaller levels of a texture with pixels, linear filter and mipmaps");
+        return invalid("texture.mipmaps", "are not made for integer, packed, compressed and depth formats");
+    if (!t.mipPixels.empty() && (t.pixels.empty() || t.append.previous || expandsR8(t) || !preparedLevels(t)))
+        return invalid("texture.mips", "expected whole smaller levels of a texture that has pixels");
     return {};
 }
 

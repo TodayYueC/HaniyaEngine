@@ -100,7 +100,8 @@ def main(build, stage=None):
     root = stage or build
     checked = 0
     for path in root.rglob("*"):
-        if not path.is_file() or (not stage and (deps in path.parents or "CMakeFiles" in path.parts)):
+        # Sources of others come first: one of them has a link that Windows does not open.
+        if (not stage and (deps in path.parents or "CMakeFiles" in path.parts)) or not path.is_file():
             continue
         if stage:
             check_input(path.relative_to(stage).as_posix(), tools)

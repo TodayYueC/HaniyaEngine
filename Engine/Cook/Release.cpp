@@ -60,8 +60,12 @@ public:
         }
         work_ = place.work();
         if (auto error = make()) return *error;
+        (void)importers::takeUsedModules();  // By the build itself.
         if (auto error = verify()) return *error;
         if (auto error = shaders()) return *error;
+        auto decoders = packDecoders(work_, project_.manifest.build.formats, importers::takeUsedModules());
+        if (auto* error = std::get_if<Error>(&decoders)) return *error;
+        out_.decoders = std::get<0>(std::move(decoders));
         if (auto error = write(place.workMap(), bytesOf(mapJson().dump(1, ' ', false, Json::error_handler_t::replace)))) return *error;
         if (auto error = place.commit()) return *error;
         for (const auto& entry : fs::recursive_directory_iterator(folder, ec))

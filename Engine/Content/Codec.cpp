@@ -112,7 +112,7 @@ template<class S> void item(S& s, render::TextureData& t) {
     // `append` is a hint about a live texture and has no meaning in a file.
     all(s, t.width, t.height, t.format, t.srgb, t.filter, t.wrap, t.wrapV, t.mipmaps, t.pixels, t.mipPixels, t.dimension, t.layers, t.usage);
 }
-template<class S> void item(S& s, ImageAsset& a) { all(s, a.texture, a.usage, a.sourceFormat, a.sourceChannels, a.bitDepth, a.alpha); }
+template<class S> void item(S& s, ImageAsset& a) { all(s, a.texture, a.usage, a.sourceFormat, a.sourceChannels, a.bitDepth, a.alpha, a.frameSeconds, a.frameColumns); }
 template<class S> void item(S& s, TextureSlot& t) { all(s, t.role, t.image, t.usage, t.channels, t.ofShader); }
 template<class S> void item(S& s, render::TextureUv& t) { all(s, t.set, t.offset, t.scale, t.rotation); }
 template<class S> void item(S& s, render::UniformValue& u) {

@@ -65,6 +65,7 @@ struct Released {
     std::vector<std::string> interpreted{};   // Functions that cannot be compiled, and why.
     std::uint64_t scriptBytes{};
     script::Host::ContentWork work{};         // What loading it cost: no static generators.
+    std::vector<std::string> decoders{};      // Libraries of "formats" that came along, for files read while the game runs.
     std::size_t shaders{};                    // Programs in its shader library.
     std::vector<runtime::EditState> edits{};  // Changes by hand, and what the code has there.
     std::vector<Standing> standing{};

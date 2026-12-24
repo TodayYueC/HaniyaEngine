@@ -105,7 +105,7 @@ Result<Value> rawImage(const Request& r) {
     const auto traits = render::traits(format);
     image.sourceFormat = r.option("format");
     image.sourceChannels = traits.channels;
-    image.bitDepth = traits.packed ? 10 : traits.bytes * 8u / traits.channels;
+    image.bitDepth = traits.compressed() ? 0 : traits.packed ? 10 : traits.bytes * 8u / traits.channels;
     auto& t = image.texture;
     t.width = std::uint32_t(w);
     t.height = std::uint32_t(h);
@@ -119,7 +119,7 @@ Result<Value> rawImage(const Request& r) {
     t.wrap = wrap(r.option("wrap"));
     if (!r.option("wrapV").empty() && r.option("wrapV") != r.option("wrap")) t.wrapV = wrap(r.option("wrapV"));
     t.srgb = image.usage == Usage::Color && render::supportsSrgb(t);
-    const double expected = w * h * layers * traits.bytes;
+    const double expected = double(render::imageBytes(format, t.width, t.height)) * layers;
     if (const auto* bytes = r.blob("pixels")) {
         t.pixels = *bytes;
     } else {

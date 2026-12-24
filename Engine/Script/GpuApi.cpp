@@ -53,7 +53,18 @@ Status readTexture(JSContext* ctx, Instance& inst, JSValueConst handle, JSValueC
     if (r.left >= t->width || r.top >= t->height || r.layer >= t->layers || r.width > t->width - r.left || r.height > t->height - r.top)
         return outside("readTexture", t->width, t->height, t->layers);
     using U = render::TextureUsage;
-    if (!t->pixels.empty() && !render::hasUsage(t->usage, U::Storage) && !render::hasUsage(t->usage, U::RenderTarget)) at_once = known(ctx, *t, r);
+    if (!t->pixels.empty() && !render::hasUsage(t->usage, U::Storage) && !render::hasUsage(t->usage, U::RenderTarget)) {
+        if (!render::traits(t->format).compressed()) {
+            at_once = known(ctx, *t, r);
+            return {};
+        }
+        if (!inst.host->services.uncompress) return Error{ErrorCode::Unsupported, "readTexture", "this program does not read compressed textures"};
+        content::ImageAsset packed;
+        packed.texture = *t;
+        auto plain = inst.host->services.uncompress(packed);
+        if (auto* e = std::get_if<Error>(&plain)) return Error{e->code, "readTexture", e->message};
+        at_once = known(ctx, std::get<content::ImageAsset>(plain).texture, r);
+    }
     return {};
 }
 

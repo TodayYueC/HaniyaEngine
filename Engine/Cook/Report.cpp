@@ -89,7 +89,7 @@ Json summary(const Report& r) {
     if (r.released) {
         const auto& d = *r.released;
         const auto counts = [](const auto& list) { return Json{{"static", list[0]}, {"load", list[1]}, {"dynamic", list[2]}}; };
-        out["released"] = {{"folder", utf8(d.folder)}, {"map", utf8(d.map)}, {"files", d.files}, {"bytes", d.bytes}, {"staticAssets", d.packed}, {"contentBytes", d.contentBytes},
+        out["released"] = {{"folder", utf8(d.folder)}, {"map", utf8(d.map)}, {"files", d.files}, {"bytes", d.bytes}, {"decoders", d.decoders}, {"staticAssets", d.packed}, {"contentBytes", d.contentBytes},
                            {"removedModules", d.removedModules}, {"notes", d.notes}, {"onLoad", {{"generators", counts(d.work.generators)}, {"evaluated", counts(d.work.evaluated)}}}};
     }
     if (r.released) {

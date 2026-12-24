@@ -207,7 +207,7 @@ float4 fragmentMain(VertexOut i, bool front : SV_IsFrontFace) : SV_Target {
     float3 rgb = _haniyaShaded(s, env);
     if ((pc.encode & 1u) != 0u)
         rgb = pow(rgb, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
-    return float4(rgb, s.albedo.a);
+    return float4(rgb, _haniyaCovered(m, s.albedo.a));
 }
 #endif
 )";

@@ -190,6 +190,9 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2Assets COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Assets.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:FormatTests> "${HANIYA_FONT_SANS}" "${HANIYA_FONT_SANS_SC}" "${PROJECT_SOURCE_DIR}" ${v2_validation_args})
   set_tests_properties(V2Assets PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  add_test(NAME V2Formats COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Formats.py"
+    $<TARGET_FILE:haniya> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
+  set_tests_properties(V2Formats PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Starter COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Starter.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:starter_ext> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
   set_tests_properties(V2Starter PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")

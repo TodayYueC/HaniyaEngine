@@ -14,7 +14,8 @@ HANIYA_NAMES(PixelFormat, {"rgba8", RGBA8}, {"r8", R8}, {"rg8", RG8}, {"rgba16f"
              {"d32f", D32F}, {"rg16f", RG16F}, {"rg32f", RG32F}, {"rg11b10f", RG11B10F}, {"rgb10a2", RGB10A2}, {"r16", R16}, {"rg16", RG16},
              {"rgba16", RGBA16}, {"r8ui", R8UI}, {"rg8ui", RG8UI}, {"rgba8ui", RGBA8UI}, {"r16ui", R16UI}, {"rg16ui", RG16UI}, {"rgba16ui", RGBA16UI},
              {"r32ui", R32UI}, {"rg32ui", RG32UI}, {"rgba32ui", RGBA32UI}, {"r8i", R8I}, {"rg8i", RG8I}, {"rgba8i", RGBA8I}, {"r16i", R16I},
-             {"rg16i", RG16I}, {"rgba16i", RGBA16I}, {"r32i", R32I}, {"rg32i", RG32I}, {"rgba32i", RGBA32I})
+             {"rg16i", RG16I}, {"rgba16i", RGBA16I}, {"r32i", R32I}, {"rg32i", RG32I}, {"rgba32i", RGBA32I},
+             {"bc1", BC1}, {"bc2", BC2}, {"bc3", BC3}, {"bc4", BC4}, {"bc4s", BC4S}, {"bc5", BC5}, {"bc5s", BC5S}, {"bc6h", BC6H}, {"bc6hs", BC6HS}, {"bc7", BC7})
 HANIYA_NAMES(TextureDimension, {"2d", Tex2D}, {"cube", Cube}, {"2dArray", Tex2DArray}, {"3d", Tex3D})
 HANIYA_NAMES(TextureUsage, {"sampled", Sampled}, {"renderTarget", RenderTarget}, {"storage", Storage}, {"transferSrc", TransferSrc}, {"transferDst", TransferDst})
 HANIYA_NAMES(TextureKind, {"2d", Flat}, {"2dArray", Array}, {"cube", Cube}, {"3d", Volume}, {"uint2d", UintFlat}, {"int2d", IntFlat},

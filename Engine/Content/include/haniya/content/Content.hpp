@@ -31,6 +31,8 @@ struct ImageAsset {
     std::uint32_t sourceChannels{};
     std::uint32_t bitDepth{};
     bool alpha{};                  // Some pixel is not fully opaque.
+    std::vector<float> frameSeconds;  // How long each frame of an animated image shows; empty for one picture.
+    std::uint32_t frameColumns = 0;   // Frames beside each other in a sheet; 0 when they are layers.
 };
 
 // One texture a material uses, with the channels it reads. Roles: baseColor, normal,

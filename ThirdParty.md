@@ -32,6 +32,34 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   MIT, Copyright (c) 2016-2026 Arseny Kapoulkine. Levels of detail of static models and the order of their
   triangles; only its simplifier and vertex cache optimizer are compiled, into `haniya_content`. Pinned by SHA-256 in
   `cmake/Meshes.cmake`. Tools, Editor, Player and Game installations include `licenses/meshoptimizer.txt`.
+## Format libraries
+
+Each library in `formats` beside the programs reads some of the less common files. It is loaded when such a file is
+used, is part of the Tools and Editor installations, and comes with a release only when the game reads such files while
+it runs (or asks for it with `build.formats`). `formats/<name>.txt` holds the licenses of all that is in it. All
+archives are pinned by SHA-256 in `cmake/Formats.cmake`.
+
+* `webp`: [libwebp 1.6.0](https://github.com/webmproject/libwebp/tree/v1.6.0), BSD-3-Clause, Google Inc. The decoder
+  and the reader of animations only.
+* `svg`: [lunasvg 3.5.0](https://github.com/sammycage/lunasvg/tree/v3.5.0) with plutovg, MIT, Samuel Ugochukwu. Its
+  rasterizer comes from FreeType (FreeType License). One line is changed in the build tree: pictures that a drawing names
+  are read through the engine, which stays in the project's folder.
+* `exr`: [OpenEXR 3.5.5](https://github.com/AcademySoftwareFoundation/openexr/tree/v3.5.5) (its C core), BSD-3-Clause,
+  Contributors to the OpenEXR Project, and one header of [Imath 3.2.3](https://github.com/AcademySoftwareFoundation/Imath),
+  BSD-3-Clause. The archive brings libdeflate (MIT, Eric Biggers and others), OpenJPH (BSD-2-Clause, Aous Naman and
+  others) and zstd (BSD-3-Clause, chosen from BSD OR GPL-2.0, Meta Platforms).
+* `fonts` (WOFF, WOFF2, BMFont): [woff2 1.0.3](https://github.com/google/woff2/tree/v1.0.3) and
+  [Brotli 1.2.1](https://github.com/google/brotli/tree/v1.2.1), MIT, Google Inc. and the Brotli Authors, for reading only;
+  and libdeflate as above.
+* `psd`: no code of others.
+* `textures` (DDS, KTX, KTX2 and block compression): the transcoder of
+  [Basis Universal 2.5](https://github.com/BinomialLLC/basis_universal), Apache-2.0, Binomial LLC;
+  [bcdec](https://github.com/iOrange/bcdec) and [etcdec](https://github.com/iOrange/etcdec), MIT, Sergii Kudlai;
+  [bc7enc_rdo](https://github.com/richgel999/bc7enc_rdo), MIT, Richard Geldreich Jr., of which only the encoders without
+  rate distortion optimization are used; and zstd as above.
+
+## Everything else
+
 * [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0):
   MIT, Niels Lohmann and contributors. Scene and command serialization.
 * [Dear ImGui 1.91.9b docking](https://github.com/ocornut/imgui/tree/v1.91.9b-docking):

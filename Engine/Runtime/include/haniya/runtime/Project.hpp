@@ -41,6 +41,7 @@ struct BuildSettings {
     std::string cache;  // A folder, absolute or relative to the project. Empty is the user's shared cache.
     bool shaderCompiler = false;  // Players come with it, for shaders that are written while the game runs.
     std::optional<std::uint64_t> cacheMiB;
+    std::vector<std::string> formats;  // Libraries that read files while the game runs, besides those the build sees in use.
     std::vector<std::string> include;  // Files and folders a release needs besides those the build finds.
 };
 

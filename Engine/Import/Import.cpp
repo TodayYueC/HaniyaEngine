@@ -108,6 +108,7 @@ assets::Importers standard() {
             importer = std::make_unique<Format>(std::move(importer), std::move(found->second));
         (void)out.add(std::move(importer));
     }
+    addModules(out);
     return out;
 }
 
@@ -126,6 +127,8 @@ Result<Value> load(const assets::Importers& table, const Source& source, Kind ki
     };
     auto decoded = decoder->decode(source, settings, lost);
     if (auto* error = std::get_if<Error>(&decoded)) return failed(*error);
+    if (!settings.layer.empty() && decoder->name() != "exr") return failed({ErrorCode::InvalidValue, {}, "has no layers to choose from"});
+    if (settings.size != 0 && decoder->name() != "svg") return failed({ErrorCode::InvalidValue, {}, "has a size of its own; { size } is for drawings"});
     if (settings.strict && !lost.empty()) return failed({ErrorCode::Unsupported, lost.front().where, lost.front().what + " (strict)"});
     auto& value = std::get<Value>(decoded);
     if (kindOf(value) != kind) return failed({ErrorCode::InvalidValue, {}, "the importer did not return " + named(kind)});

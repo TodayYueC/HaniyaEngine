@@ -267,6 +267,8 @@ struct Services {
     std::shared_ptr<const void> compiled;
     // An object of a scene file by name or id, or a member of its model.
     std::function<std::optional<EntityHandle>(std::string_view object, std::string_view member)> sceneObject;
+    // The texels of a compressed image, for ctx.gpu.readTexture.
+    std::function<Result<content::ImageAsset>(const content::ImageAsset&)> uncompress;
     std::vector<AssetFormat> assetFormats;  // What asset.* can read, for describe().
     std::vector<world::Binding> extraBindings;
 };

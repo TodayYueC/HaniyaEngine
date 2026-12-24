@@ -6,6 +6,22 @@ namespace haniya::importers {
 namespace {
 using assets::Kind;
 
+Status pack(ImageAsset& image, const content::Request& r) {
+    const auto as = r.option("compress");
+    if (as == "none") return {};
+    auto packed = compress(image, as, *r.losses);
+    if (const auto* error = std::get_if<Error>(&packed))
+        return Error{error->code, std::string(r.option("path")) + (error->path.empty() ? "" : "#" + error->path), error->message};
+    image = std::get<ImageAsset>(std::move(packed));
+    return {};
+}
+
+void addCompression(content::Operator& op, const char* standard) {
+    op.stringDefaults["compress"] = standard;
+    op.paramMeta["compress"].choices = {"none", "auto", "bc7", "bc1", "bc3", "bc4", "bc5", "bc6h"};
+    op.paramMeta["compress"].description = "Block compression: a quarter of the memory or less, and faster to draw. \"auto\" takes bc7 for colours, bc5 for normal maps, bc4 for one channel and bc6h for HDR.";
+}
+
 content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind kind) {
     content::Operator op;
     op.version = 1;
@@ -17,6 +33,7 @@ content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind ki
     op.defaults["strict"] = 0;
     op.paramMeta["strict"].boolean = true;
     op.paramMeta["strict"].description = "Fail instead of leaving out what the engine cannot represent.";
+    if (kind == Kind::Image || kind == Kind::Model) addCompression(op, "none");
     op.references = [table](std::string_view path, std::string_view bytes) { return references(*table, path, bytes); };
     op.evaluate = [table = std::move(table), kind](const content::Request& r) -> Result<Value> {
         Settings settings;
@@ -24,6 +41,10 @@ content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind ki
         settings.limit = r.limit;
         if (kind == Kind::Image) {
             const auto usage = r.option("usage");
+            settings.size = float(r.params.at("size"));
+            settings.layer = r.option("layer");
+            const auto frames = r.option("frames");
+            settings.frames = frames == "sheet" ? Frames::Sheet : frames == "array" ? Frames::Array : Frames::First;
             settings.usage = usage == "data" ? Usage::Data : usage == "normal" ? Usage::Normal : Usage::Color;
         } else if (kind == Kind::Model) {
             settings.scale = float(r.params.at("scale"));
@@ -36,12 +57,19 @@ content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind ki
         if (auto* error = std::get_if<Error>(&bytes)) return *error;
         auto loaded = load(*table, {path, std::get<std::string_view>(bytes), *r.viewFileFn, table.get()}, kind, settings, *r.losses);
         auto* value = std::get_if<Value>(&loaded);
+        if (auto* model = value ? std::get_if<ModelAsset>(value) : nullptr)
+            for (auto& each : model->images)
+                if (auto error = pack(each, r)) return *error;
         auto* image = value ? std::get_if<ImageAsset>(value) : nullptr;
         if (!image) return loaded;
         const auto wrap = r.option("wrap");
         image->texture.wrap = wrap == "clamp" ? render::Wrap::Clamp : wrap == "mirror" ? render::Wrap::Mirror : render::Wrap::Repeat;
-        image->texture.filter = r.option("filter") == "nearest" ? render::Filter::Nearest : render::Filter::Linear;
-        if (r.params.at("mipmaps") == 0) image->texture.mipmaps = false;
+        image->texture.filter = r.option("filter") == "nearest" || render::traits(image->texture.format).integer() ? render::Filter::Nearest : render::Filter::Linear;
+        if (r.params.at("mipmaps") == 0) {
+            image->texture.mipmaps = false;
+            image->texture.mipPixels.clear();
+        }
+        if (auto error = pack(*image, r)) return *error;
         return loaded;
     };
     return op;
@@ -49,13 +77,35 @@ content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind ki
 }
 
 Status addOperators(content::Registry& registry, std::shared_ptr<const assets::Importers> table) {
+    content::Operator packed;
+    packed.version = 1;
+    packed.inputs = 1;
+    packed.inputKinds = {"image"};
+    packed.outputKind = "image";
+    packed.category = "texture";
+    addCompression(packed, "auto");
+    packed.summary = "Block compression for images that code makes, with all smaller levels. Files have the option \"compress\".";
+    packed.example = "gen.compress(gen.checker({ width: 256, height: 256 }), { compress: \"bc1\" })";
+    packed.evaluate = [](const content::Request& r) -> Result<Value> {
+        auto image = std::get<ImageAsset>(*r.inputs[0]);
+        if (auto error = pack(image, r)) return Error{error->code, "compress", error->message};
+        return Value{std::move(image)};
+    };
+    if (auto error = registry.add("compress", std::move(packed))) return error;
+
     auto texture = reader(table, Kind::Image);
     texture.summary = "An image file as a texture. 16-bit and HDR files keep their precision.";
     texture.example = "asset.texture(\"Art/brick.jpg\")";
-    texture.stringDefaults.insert({{"usage", "color"}, {"wrap", "repeat"}, {"filter", "linear"}});
+    texture.stringDefaults.insert({{"usage", "color"}, {"wrap", "repeat"}, {"filter", "linear"}, {"frames", "first"}, {"layer", ""}});
     texture.paramMeta["usage"].choices = {"color", "data", "normal"};
     texture.paramMeta["wrap"].choices = {"repeat", "clamp", "mirror"};
     texture.paramMeta["filter"].choices = {"linear", "nearest"};
+    texture.paramMeta["frames"].choices = {"first", "sheet", "array"};
+    texture.paramMeta["frames"].description = "What becomes of an animated image: its first frame, all frames in rows from the top left, or a texture array.";
+    texture.paramMeta["layer"].description = "Which picture of an OpenEXR file with several layers or parts; without it the first.";
+    texture.defaults["size"] = 0;
+    texture.paramMeta["size"].min = 0;
+    texture.paramMeta["size"].description = "Pixels along the longer side of a drawing (SVG); 0 is the size it asks for.";
     texture.defaults["mipmaps"] = 1;
     texture.paramMeta["mipmaps"].boolean = true;
     if (auto error = registry.add("asset.texture", std::move(texture))) return error;

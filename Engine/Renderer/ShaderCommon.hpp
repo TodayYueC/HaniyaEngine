@@ -201,6 +201,9 @@ void _haniyaMask(MaterialData m, inout float alpha) {
         discard;
 }
 
+// The alpha of the picture. What does not blend covers its pixel, whatever its texture has there.
+float _haniyaCovered(MaterialData m, float alpha) { return m.alphaMode == 2 || (pc.encode & 4u) != 0u ? alpha : 1.0; }
+
 float3 _haniyaEmissive(MaterialData m, float4 uvs) {
     float3 emissive = m.emissive.xyz;
     if (m.emissiveTexture != 0xffffffffu)
@@ -236,6 +239,8 @@ float3 bentNormal(Surface s, float3 tangentNormal) { return _haniyaBend(tangentN
 
 float3 mappedNormal(uint texture, uint sampler, float scale, float2 uv, float3 world, float3 n) {
     float3 v = textures[NonUniformResourceIndex(texture)].Sample(samplers[NonUniformResourceIndex(sampler)], uv).xyz * 2.0 - 1.0;
+    if (v.z <= -1.0)  // The map has two channels, such as BC5.
+        v.z = sqrt(saturate(1.0 - dot(v.xy, v.xy)));
     v.xy *= scale;
     return _haniyaBend(v, uv, world, n);
 }
