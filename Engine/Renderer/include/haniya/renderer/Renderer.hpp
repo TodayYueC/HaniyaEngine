@@ -72,6 +72,14 @@ struct EffectSource {
 
 // Compiled materials and effects by name. A failed compile reports `shader.<name>` with the user's line and
 // keeps the last good version, so a typo never blanks the picture.
+using SharedUniforms = std::map<std::string, render::UniformValue>;  // As in render::Frame.
+// The value of an input: what the material or pass sets, or else the one all share. Null for neither.
+template<class Own> const render::UniformValue* uniformOf(const Own& own, const SharedUniforms& shared, const std::string& name) {
+    if (const auto it = own.find(name); it != own.end()) return &it->second;
+    const auto it = shared.find(name);
+    return it == shared.end() ? nullptr : &it->second;
+}
+
 class Materials {
 public:
     // create and effects require haniya_material_compiler. The compiler must outlive the materials.
@@ -86,7 +94,7 @@ public:
     Status compile(const EffectSource& source);  // same rules; names are separate from materials
     bool has(std::string_view name) const;
     // What a material lacks of the inputs its shader has, without drawing it. The error is at "material.<name>...".
-    Status inputsOf(const render::MaterialData& material, std::string_view name) const;
+    Status inputsOf(const render::MaterialData& material, std::string_view name, const SharedUniforms& shared) const;
     bool hasEffect(std::string_view name) const;
     std::size_t compilations() const;
 

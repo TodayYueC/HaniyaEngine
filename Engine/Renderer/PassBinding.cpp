@@ -166,10 +166,10 @@ Result<PackedPass> packInputs(
     // Validates every binding and registers its graph access; uploadRuntimeBindings writes the values
     // inside the pass, once transient targets have textures.
     for (const auto& u : entry->uniforms) {
-        const auto it = pass.uniforms.find(u.name);
-        if (it == pass.uniforms.end())
+        const auto* value = uniformOf(pass.uniforms, frame.uniforms, u.name);
+        if (!value)
             return Error{ErrorCode::MissingInput, ppath + ".uniforms." + u.name, "missing required uniform '" + u.name + "'"};
-        if (it->second.type != u.type)
+        if (value->type != u.type)
             return Error{ErrorCode::InvalidValue, ppath + ".uniforms." + u.name, "uniform type mismatch for '" + u.name + "'"};
     }
     const auto suits = [&](render::TextureKind kind, render::PixelFormat format, render::TextureDimension dimension, const std::string& path) -> Status {
@@ -284,7 +284,7 @@ Result<std::vector<std::byte>> inputBytes(
     const std::map<std::string, GraphTexture>& namedTargets, GraphTexture curSceneColor, GraphTexture depthImage) {
     std::vector<std::byte> extra(std::max<std::uint32_t>(entry.extraBytes, 4), std::byte{0});
     for (const auto& u : entry.uniforms)
-        writeUniform(extra.data() + u.offset, pass.uniforms.at(u.name));
+        writeUniform(extra.data() + u.offset, *uniformOf(pass.uniforms, frame.uniforms, u.name));
     for (std::size_t i = 0; i < entry.textures.size(); ++i) {
         const auto& ref = pass.textures.at(entry.textures[i].name);
         gpu::TextureHandle th{};

@@ -81,6 +81,10 @@ defineTest("one", function* () { yield 1; });
     assert products() > kept
     (project/"dist/ore.test.js").write_text(material.replace("UNIFORMS", ""), encoding="utf8")
     assert "missing required uniform 'heat'" in test(2)
+    # One value for whatever has an input of that name.
+    main = project/"dist/main.js"
+    main.write_text(main.read_text(encoding="utf8").replace("ctx.setRenderSettings(", "ctx.setUniforms({ heat: 2 }); ctx.setRenderSettings("), encoding="utf8")
+    test()
     (project/"dist/ore.test.js").unlink()
 
     def ask(ops):

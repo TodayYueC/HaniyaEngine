@@ -135,14 +135,15 @@ def pack(exe, project, d, name):
     return haniya(exe, "pack", "--cache", d/"cache", "--out", d/f"{name}-pack", project)["released"]["package"]
 
 
-def play_packed(exe, flags, project, d, info):
-    """A whole game that a test played, in the program that players get; and what a player does, looked at with haniya."""
+def play_packed(exe, flags, project, d, info, software):
+    """A game that a test played, in the program that players get; and what a player does, looked at with haniya. It is a whole game,
+    unless the processor draws, which takes a quarter of a second for each of its 3207 pictures."""
     program = pathlib.Path(info["zip"]).with_suffix("")/info["program"]
     folder = d/"recordings"
-    test = haniya(exe, "test", *flags, "--record", folder, project, "a whole evening")["tests"][0]
+    test = haniya(exe, "test", *flags, "--record", folder, project, "the menu stops time" if software else "a whole evening")["tests"][0]
     quiet = ["--hidden", "--ticks", "100000", "--data", d/"player"]
     said = json.loads(run([program, *quiet, "--replay", test["replay"], "--times", d/"times.json"]).splitlines()[-1])["replay"]
-    assert said["matches"] and not said["rebound"] and said["step"] == said["steps"] == test["steps"] and said["compared"] > 20, said
+    assert said["matches"] and not said["rebound"] and said["step"] == said["steps"] == test["steps"] and said["compared"] >= test["steps"] // 60 > 0, said
     assert len(json.loads((d/"times.json").read_text())["rows"]) == test["steps"]
 
     run([program, "--hidden", "--ticks", "90", "--data", d/"player", "--record", d/"player.replay"])
@@ -204,7 +205,7 @@ def main():
                 bay = (out/"dist/buildings.js").read_text("utf8")
                 assert "gen." not in bay and "geometry" not in bay, bay
                 assert not (out/"Shaders").exists() and b"_haniya" not in (out/"built/shaders.bin").read_bytes()
-                play_packed(exe, flags, project, d, pack(exe, project, d, name))
+                play_packed(exe, flags, project, d, pack(exe, project, d, name), "llvmpipe" in gpus[0])
     print("V2Release: all passed")
 
 

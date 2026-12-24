@@ -252,7 +252,7 @@ void V2Host::step() {
 
 void V2Host::checkDrawn() {
     const auto frame = require(session->extract(++sequence));
-    for (std::size_t i = 0; i < frame->materials.size(); ++i) check(materials->inputsOf(frame->materials[i].second, frame->materialNames[i]));
+    for (std::size_t i = 0; i < frame->materials.size(); ++i) check(materials->inputsOf(frame->materials[i].second, frame->materialNames[i], frame->uniforms));
 }
 
 Json V2Host::takeLog() {

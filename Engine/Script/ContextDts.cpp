@@ -300,6 +300,9 @@ void emitStepContextDts(std::ostream& out) {
     updateBuffer(handle: BufferHandle, byteOffset: number, data: ArrayBufferView): void;
     createMaterial(desc: MaterialDesc): MaterialHandle;
     replaceMaterial(handle: MaterialHandle, desc: MaterialDesc): void;
+    /** Values for all shaders at once, such as { snow: 0.5, player: [x, y, z] }: whatever has a uniform of that name and is not given one by its material, pass,
+        sky or fog uses it from the end of this step on. They stay until they are set again; null takes one away. */
+    setUniforms(values: Record<string, UniformValueInput | null>): void;
     /** Gives a resource up. Entities, materials and passes that still use it keep drawing; memory is freed after the last use. */
     releaseMesh(handle: MeshHandle): void;
     releaseTexture(handle: TextureHandle): void;

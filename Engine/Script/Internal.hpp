@@ -600,6 +600,7 @@ Status parseChannels(JSContext* ctx, JSValueConst obj, std::uint8_t& to, const s
 Status parsePixelState(JSContext* ctx, JSValueConst obj, std::optional<render::BlendMode>& mode, render::PixelState& state, const std::string& path);
 Status parseMaterialDesc(JSContext* ctx, JSValueConst obj, render::MaterialData& mat, std::string* name);
 JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsSetUniforms(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReplaceMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 void registerShaderExports(JSContext* ctx, JSModuleDef* mod);

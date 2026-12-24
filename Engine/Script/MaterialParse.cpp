@@ -221,6 +221,20 @@ JSValue jsCreateMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
     return packHandle(ctx, std::get<render::MaterialHandle>(res));
 }
 
+JSValue jsSetUniforms(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    auto* tx = requireResourceTx(ctx, inst, "setUniforms");
+    if (!tx) return JS_EXCEPTION;
+    if (argc < 1 || !JS_IsObject(argv[0])) return throwError(ctx, Error{ErrorCode::InvalidValue, "setUniforms", "expected an object of values, such as { snow: 0.5 }"});
+    const auto error = forEachJsOwnProp(ctx, argv[0], "setUniforms", [&](const std::string& name, JSValueConst value) -> Status {
+        if (JS_IsNull(value)) return tx->share(name, {}), Status{};
+        auto parsed = parseUniformInput(ctx, value, "setUniforms." + name);
+        if (auto* wrong = std::get_if<Error>(&parsed)) return *wrong;
+        return tx->share(name, std::get<render::UniformValue>(std::move(parsed))), Status{};
+    });
+    return error ? throwError(ctx, *error) : JS_UNDEFINED;
+}
+
 JSValue jsReplaceMaterial(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     auto* tx = requireResourceTx(ctx, inst, "replaceMaterial");

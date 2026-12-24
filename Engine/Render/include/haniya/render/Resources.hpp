@@ -594,6 +594,8 @@ public:
         Status release(TextureHandle handle);
         Status release(MaterialHandle handle);
         Status release(BufferHandle handle);
+        // For every shader input of this name that a material or pass does not set itself; nothing takes it away.
+        void share(std::string name, std::optional<UniformValue> value);
         Status commit();
         void rollback() noexcept;
         std::size_t size() const noexcept;
@@ -604,9 +606,11 @@ public:
         Resources* owner_{};
         std::uint64_t id_{};
         std::vector<std::pair<int, std::uint32_t>> created_;  // Kind and slot.
+        std::map<std::string, std::optional<UniformValue>> shared_;
     };
     Transaction begin();
 
+    const std::map<std::string, UniformValue>& sharedUniforms() const;
     const MeshData* mesh(MeshHandle handle) const;
     // Shared, immutable data for snapshots; empty for stale or uncommitted handles.
     std::shared_ptr<const MeshData> share(MeshHandle handle) const;

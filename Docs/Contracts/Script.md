@@ -53,6 +53,7 @@
 - **2D 裁剪矩形**：`core.Canvas` 新增可选 `scissor?: [x, y, width, height]`（归一化视口坐标，左上原点）；Vulkan 渲染器在颜色与 GPU ID 拾取通道同步应用动态 `setScissor` 并打断不同裁剪矩形的合批，CPU `Frame::pickAll` 同步裁剪。
 - **输入、窗口与文字/音频原语**：`ctx.input` 暴露 `keyDown`/`keyPressed`/`keyReleased`、鼠标坐标/增量/按键/滚轮、`width`/`height`/`logicalWidth`/`logicalHeight`/`dpiScale` 与 `focused`；窗口失焦或最小化时 `clearOnFocusLost()` 清空所有按住与瞬态输入，防止粘滞键。`ctx.measureText`/`ctx.setLabel` 复用 `haniya_text`；`ctx.playSound` 经 `systems::AudioQueue` 触发短音效，无音频设备时 `V2SdlAudio` 静音降级不崩溃。
 - **鼠标按键**：`mouseDown` 等接受名字 `"left"`、`"middle"`、`"right"`、`"x1"`、`"x2"`，或从 1 开始的编号；其他值报错并列出对应关系，`haniya v2` 的 `mouseDown` 相同。
+- **`ctx.setUniforms({ snow: 0.5 })`**：给所有着色器的同名参数一个共同的值，材质、Pass、天空与雾自己没有设置时使用；步末生效，保持到再次设置，`null` 取消。适合积雪、风、玩家位置这类全局变化，不必逐个改材质。
 - **`haniya test` 检查材质**：第一步与结束时，画面里用到的材质若缺少着色器要的参数、贴图或缓冲，测试失败并写明是哪一项，与真正绘制时的错误相同。
 - **运行时会话、确定性键鼠回放与观察**：无设备模块 `haniya_runtime`（`Engine/Runtime/`，`Project` + `Session`）负责校验 `project.haniya`（`format == 2`）、管理会话与隔离回调回放（通过 `Recorder::change("input", "state", ...)` 逐位记录每步 `script::InputState` 变化并在 `verifyReplay` 中精确重放，同时经 `world::replay` 的 `afterStep` 同步标签），分别接入 Vulkan `player`（`Apps/V2VulkanPlayer.cpp`）与无窗口 `haniya v2` 观察命令（`Apps/V2Command.cpp`）。
 

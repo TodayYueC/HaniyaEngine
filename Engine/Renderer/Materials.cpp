@@ -81,18 +81,18 @@ bool Materials::has(std::string_view name) const {
     return !name.empty() && impl_->entries.contains(name);
 }
 
-Status Materials::inputsOf(const render::MaterialData& m, std::string_view name) const { return impl_->inputsOf(m, name); }
+Status Materials::inputsOf(const render::MaterialData& m, std::string_view name, const SharedUniforms& shared) const { return impl_->inputsOf(m, name, shared); }
 
-Status Materials::Impl::inputsOf(const render::MaterialData& m, std::string_view name) const {
+Status Materials::Impl::inputsOf(const render::MaterialData& m, std::string_view name, const SharedUniforms& shared) const {
     const auto found = m.shader.empty() ? entries.end() : entries.find(m.shader);
     if (found == entries.end()) return {};  // Drawing shows what comes later.
     const auto error = [&](ErrorCode code, const char* what, const std::string& input, const std::string& message) {
         return Error{code, "material." + std::string(name) + "." + what + "." + input, message + " shader '" + m.shader + "'"};
     };
     for (const auto& u : found->second.uniforms) {
-        const auto it = m.uniforms.find(u.name);
-        if (it == m.uniforms.end()) return error(ErrorCode::MissingInput, "uniforms", u.name, "missing required uniform '" + u.name + "' for");
-        if (it->second.type != u.type) return error(ErrorCode::InvalidValue, "uniforms", u.name, "uniform '" + u.name + "' type does not match");
+        const auto* value = uniformOf(m.uniforms, shared, u.name);
+        if (!value) return error(ErrorCode::MissingInput, "uniforms", u.name, "missing required uniform '" + u.name + "' for");
+        if (value->type != u.type) return error(ErrorCode::InvalidValue, "uniforms", u.name, "uniform '" + u.name + "' type does not match");
     }
     for (const auto& [texture, kind] : found->second.textures)
         if (const auto it = m.textures.find(texture); it == m.textures.end() || !it->second.texture)

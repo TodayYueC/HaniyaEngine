@@ -388,10 +388,10 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
         const auto entryIt = m.shader.empty() ? materials->entries.end() : materials->entries.find(m.shader);
         if (entryIt != materials->entries.end() && entryIt->second.extraBytes > 0) {
             const auto& entry = entryIt->second;
-            if (auto lacking = materials->inputsOf(m, std::string_view(matPath).substr(std::string_view("material.").size()))) return *lacking;
+            if (auto lacking = materials->inputsOf(m, std::string_view(matPath).substr(std::string_view("material.").size()), frame.uniforms)) return *lacking;
             const std::size_t baseOff = out.extraBytes.size();
             out.extraBytes.resize(baseOff + entry.extraBytes, std::byte{0});
-            for (const auto& u : entry.uniforms) detail::writeUniform(out.extraBytes.data() + baseOff + u.offset, m.uniforms.at(u.name));
+            for (const auto& u : entry.uniforms) detail::writeUniform(out.extraBytes.data() + baseOff + u.offset, *uniformOf(m.uniforms, frame.uniforms, u.name));
             for (std::size_t k = 0; k < entry.textures.size(); ++k) {
                 const auto& [tName, tKind] = entry.textures[k];
                 const auto tIt = m.textures.find(tName);

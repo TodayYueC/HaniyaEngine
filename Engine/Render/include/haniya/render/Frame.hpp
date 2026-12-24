@@ -150,6 +150,7 @@ struct Frame {
     std::vector<LightItem> lights;
     std::vector<std::pair<MaterialHandle, MaterialData>> materials;
     std::vector<std::string> materialNames;  // Parallel to materials.
+    std::map<std::string, UniformValue> uniforms;  // For inputs that materials and passes do not set themselves.
     std::vector<std::uint32_t> materialGroups;  // Parallel to materials: the first one with the same pipeline state.
     std::vector<std::pair<MeshHandle, std::string>> meshes;  // Names at extraction time.
     struct MeshSource {

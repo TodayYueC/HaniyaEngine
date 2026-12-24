@@ -212,6 +212,7 @@ struct Resources::Impl {
     Store<TextureData> textures;
     Store<MaterialData> materials;
     Store<BufferData> buffers;
+    std::map<std::string, UniformValue> shared;
     std::size_t bytes{}, pending{};
     std::uint64_t transactions{}, versions{};
 

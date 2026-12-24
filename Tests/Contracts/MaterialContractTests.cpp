@@ -287,6 +287,29 @@ float4 fsMain(RawOut i) : SV_Target {
     CHECK(leftPx[0] == 0 && leftPx[1] == 0 && leftPx[2] == 0);
     CHECK(rightPx[1] > 200 && rightPx[0] < 140);
 
+    // Shared values stand in for what a material does not set, and only for that.
+    {
+        auto lacking = mat;
+        lacking.uniforms.erase("scale");
+        const auto put = [&](const r::MaterialData& data, std::vector<std::pair<std::string, std::optional<r::UniformValue>>> shared) {
+            auto change = res.begin();
+            ok(change.replace(matH, data));
+            for (auto& [name, given] : shared) change.share(name, given);
+            ok(change.commit());
+        };
+        const auto lacks = [&] { return value(r::extract(w, res, 90))->uniforms.empty() && materials.inputsOf(lacking, "m", res.sharedUniforms()).has_value(); };
+        put(lacking, {});
+        CHECK(lacks());
+        put(lacking, {{"scale", r::UniformValue::fromFloat(1)}, {"threshold", r::UniformValue::fromFloat(5)}});
+        CHECK(!materials.inputsOf(lacking, "m", res.sharedUniforms()) && renderFrame(dev, materials, w, res, 64, 64, opt, 2).rgba == good.rgba);
+        put(lacking, {{"scale", r::UniformValue::fromFloat(-9)}});
+        CHECK(renderFrame(dev, materials, w, res, 64, 64, opt, 3).rgba != good.rgba);
+        put(lacking, {{"scale", r::UniformValue::fromBool(true)}});
+        CHECK(materials.inputsOf(lacking, "m", res.sharedUniforms())->message.find("type does not match") != std::string::npos);
+        put(mat, {{"scale", {}}, {"threshold", {}}});
+        CHECK(lacks());
+    }
+
     // Pipeline states: Additive + Multiply + CullMode::Front + depthTest=false + polygonOffset
     auto txS = res.begin();
     auto qh = value(txS.mesh(makeQuad(1.0f), "pq"));

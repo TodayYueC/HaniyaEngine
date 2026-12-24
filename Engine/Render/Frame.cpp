@@ -510,6 +510,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
     frame->snapshot = sequence.fetch_add(1, std::memory_order_relaxed);
     frame->batchLayout = frame->snapshot;
     frame->store = resources.id();
+    frame->uniforms = resources.sharedUniforms();
     frame->key = {world.id(), frameNumber, tick};
     auto affine = [&](EntityHandle h) -> std::optional<Affine> {
         const auto* m = between.transform(world, h);

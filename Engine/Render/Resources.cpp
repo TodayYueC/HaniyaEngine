@@ -46,6 +46,7 @@ std::vector<BufferDelta> Resources::bufferDeltas(BufferHandle h) const {
 
 const MeshData* Resources::mesh(MeshHandle h) const { return live(impl_->meshes, h); }
 const TextureData* Resources::texture(TextureHandle h) const { return live(impl_->textures, h); }
+const std::map<std::string, UniformValue>& Resources::sharedUniforms() const { return impl_->shared; }
 const MaterialData* Resources::material(MaterialHandle h) const { return live(impl_->materials, h); }
 namespace {
 template<class Out, class Slots> std::vector<Out> allOf(const Slots& slots) {

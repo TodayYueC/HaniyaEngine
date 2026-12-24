@@ -349,8 +349,14 @@ Status Resources::Transaction::release(BufferHandle handle) {
     return {};
 }
 
+void Resources::Transaction::share(std::string name, std::optional<UniformValue> value) { shared_.insert_or_assign(std::move(name), std::move(value)); }
+
 Status Resources::Transaction::commit() {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
+    for (auto& [name, value] : std::exchange(shared_, {})) {
+        if (value) owner_->impl_->shared.insert_or_assign(name, std::move(*value));
+        else owner_->impl_->shared.erase(name);
+    }
     for (auto [kind, slot] : created_) owner_->impl_->finish(kind, slot, true, id_);
     if (!created_.empty()) owner_->impl_->revision = nextRevision();
     created_.clear();
