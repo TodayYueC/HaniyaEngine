@@ -17,6 +17,7 @@
 #include "V2Shaders.hpp"
 #include <haniya/base/Paths.hpp>
 #include <haniya/cook/Reuse.hpp>
+#include "ShaderMemory.hpp"
 #include <SDL3/SDL.h>
 #include <iostream>
 #include <utility>
@@ -110,6 +111,7 @@ public:
     ~Preview() { play_.stop(); }
 
     Json run() {
+        if (!play_.manifest().built) rememberShaders(*compiler_, play_.manifest());
         compiler_->setFiles(v2shaders::includes(play_.manifest().shadersDir, v2shaders::projectFiles(play_.manifest())));
         const auto files = v2shaders::projectShaders(play_.manifest());
         std::vector<world::Status> compiled(files.size());
@@ -268,7 +270,7 @@ private:
         const auto manifest = runtime::loadProject(root_);
         if (!std::holds_alternative<runtime::ProjectManifest>(manifest)) return;  // Starting the game says what is wrong.
         decltype(cook::reuseGenerators(std::get<runtime::ProjectManifest>(manifest), textHost())) made;
-        play_.aside([&] { made = cook::reuseGenerators(std::get<runtime::ProjectManifest>(manifest), textHost()); });
+        play_.aside([&] { made = cook::reuseGenerators(std::get<runtime::ProjectManifest>(manifest), textHost(), [this](std::vector<std::string> lines) { slow_ = std::move(lines); }); });
         if (auto* error = std::get_if<base::Error>(&made)) return report("cache", shown(*error));
         problems_.erase("cache");
         reusing_ = std::get<0>(std::move(made));
@@ -339,7 +341,7 @@ private:
         if (!play_.session() || halted_) return restart();
         if (auto error = play_.session()->reload()) return report("scripts", shown(*error));
         note(format("Scripts reloaded in %.0f ms; F5 starts the game anew", since(buildStart_)));
-        event({{"event", "reloaded"}, {"scripts", true}, {"ms", since(buildStart_)}});
+        loaded({{"event", "reloaded"}, {"scripts", true}, {"ms", since(buildStart_)}});
     }
 
     void restart() {
@@ -361,7 +363,7 @@ private:
             halted_ = true;
             return report("game", shown(*error));
         }
-        event({{"event", "started"}, {"ms", since(start)}});
+        loaded({{"event", "started"}, {"ms", since(start)}});
     }
 
     bool take(const platform::Event& event) {
@@ -420,6 +422,10 @@ private:
         if (number == 5) restart();
     }
 
+    void loaded(Json what) {
+        if (!slow_.empty()) what["slowStart"] = slow_;
+        event(std::move(what));
+    }
     void note(std::string text) {
         note_ = std::move(text);
         noted_ = Clock::now();
@@ -468,6 +474,7 @@ private:
     TextPanels panels_;
     FileWatch scripts_, shaders_, project_, scenes_;
     ScriptBuild build_;
+    std::vector<std::string> slow_;  // As in V2Host::slowContent.
     std::shared_ptr<script::LoadWatch> reusing_;
     Clock::time_point buildStart_, noted_;
     FlyCamera camera_;

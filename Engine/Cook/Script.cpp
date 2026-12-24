@@ -14,7 +14,7 @@ using Json = nlohmann::json;
 using script::Captured;
 using script::GeneratorProduct;
 
-// "<length of the text as 8 bytes><text><nodes>"
+// "<length of the text as 8 bytes><text><nodes>"; the text is JSON: { result, assigned }.
 Bytes join(std::string_view text, const std::vector<content::Node>& nodes) {
     Bytes out(8);
     for (int i = 0; i < 8; ++i) out[std::size_t(i)] = std::uint8_t(std::uint64_t(text.size()) >> (8 * i));
@@ -57,6 +57,7 @@ script::BuildPlan planOf(const ModuleGraph& graph) {
     script::BuildPlan plan;
     plan.capture = cookScript("Capture.js");
     plan.look = cookScript("Look.js");
+    plan.restore = cookScript("Restore.js");
     for (const auto& [path, m] : graph.modules()) {
         auto& out = plan.modules[path];
         for (const auto& [name, facts] : m.names) if (name != "*default*") out.names.push_back(name);
@@ -90,17 +91,30 @@ Result<GeneratorProduct> Observer::generate(script::Modules& modules, script::Ge
     std::optional<GeneratorProduct> made;
     node.run = [&](Context& context) -> Result<Made> {
         const auto lost = readFiles(context, call.files);
+        std::vector<script::Modules::Variable> variables;
+        for (const auto& value : values) variables.push_back(std::get<0>(value));
+        modules.hold(variables);
         auto* outer = std::exchange(reading_, &context);
         auto product = call.run();
         reading_ = outer;
         if (auto* error = std::get_if<Error>(&product)) return *error;
         made = std::get<GeneratorProduct>(std::move(product));
         sharedAfter_ = modules.shared();
-        Made out{join(made->result, made->nodes)};
+        Made out;
         out.uncacheable = made->result.empty() ? "it does more than declare content" : lost;
-        for (const auto& [name, functions, text] : values)
-            if (out.uncacheable.empty() && modules.capture(name.first, name.second, functions, false).text != text)
-                out.uncacheable = "it changes the variable " + name.second + " of " + name.first;
+        std::vector<std::size_t> altered;
+        for (std::size_t i = 0; i < values.size() && out.uncacheable.empty(); ++i) {
+            const auto& [name, functions, text] = values[i];
+            if (modules.capture(name.first, name.second, functions, false).text != text) altered.push_back(i);
+        }
+        Json text{{"result", made->result}, {"assigned", Json::array()}};
+        if (!altered.empty()) {
+            const auto assigned = modules.changes(altered);
+            if (const auto* error = std::get_if<Error>(&assigned))
+                out.uncacheable = "it changes the variable " + variables[altered[0]].second + " of " + variables[altered[0]].first + ", which " + error->message;
+            else for (const auto& each : std::get<0>(assigned)) text["assigned"].push_back({each.module, each.name, each.value, each.same});
+        }
+        out.product = join(text.dump(-1, ' ', false, Json::error_handler_t::replace), made->nodes);
         if (const auto changed = differences(sharedBefore_, sharedAfter_); !changed.empty())
             out.uncacheable = "it changes " + *changed.begin() + ", which all modules share";
         return out;
@@ -118,8 +132,12 @@ Result<GeneratorProduct> Observer::generate(script::Modules& modules, script::Ge
     if (auto* error = std::get_if<Error>(&bytes)) return *error;
     auto parts = split(*std::get<0>(bytes), id);
     if (auto* error = std::get_if<Error>(&parts)) return *error;
-    auto& [result, nodes] = std::get<0>(parts);
-    return GeneratorProduct{std::move(nodes), std::move(result)};
+    auto& [text, nodes] = std::get<0>(parts);
+    const auto rest = Json::parse(text);
+    std::vector<script::Assigned> assigned;  // What it left for those that come later.
+    for (const auto& each : rest.at("assigned")) assigned.push_back({each.at(0), each.at(1), each.at(2), each.at(3)});
+    if (auto error = modules.assign(assigned)) return *error;
+    return GeneratorProduct{std::move(nodes), rest.at("result")};
 }
 
 // The code that leads to the generator and everything it uses, as parameters of its node.

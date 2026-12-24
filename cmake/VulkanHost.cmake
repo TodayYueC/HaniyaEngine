@@ -75,7 +75,7 @@ if(vulkan_editor)
 endif()
 if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   target_sources(haniya PRIVATE Apps/ModuleCommand.cpp Apps/V2Command.cpp Apps/V2Host.cpp Apps/V2HostOps.cpp Apps/V2Hear.cpp Apps/V2Profile.cpp
-    Apps/V2Test.cpp Apps/V2Build.cpp Apps/V2Scripts.cpp Apps/V2Edit.cpp Apps/V2Guide.cpp Apps/DebugLines.cpp Apps/GpuReads.cpp)
+    Apps/V2Test.cpp Apps/V2Build.cpp Apps/V2Scripts.cpp Apps/V2Edit.cpp Apps/V2Guide.cpp Apps/DebugLines.cpp Apps/GpuReads.cpp Apps/ShaderMemory.cpp)
   set(guide "${PROJECT_SOURCE_DIR}/Apps/Guide")
   set(newFiles)
   foreach(file project.haniya package.json gitignore tsconfig.json AGENTS.md 3d/src/main.ts 3d/src/main.test.ts 2d/src/main.ts 2d/src/main.test.ts)

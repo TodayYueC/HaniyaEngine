@@ -81,6 +81,28 @@ bool Materials::has(std::string_view name) const {
     return !name.empty() && impl_->entries.contains(name);
 }
 
+Status Materials::inputsOf(const render::MaterialData& m, std::string_view name) const { return impl_->inputsOf(m, name); }
+
+Status Materials::Impl::inputsOf(const render::MaterialData& m, std::string_view name) const {
+    const auto found = m.shader.empty() ? entries.end() : entries.find(m.shader);
+    if (found == entries.end()) return {};  // Drawing shows what comes later.
+    const auto error = [&](ErrorCode code, const char* what, const std::string& input, const std::string& message) {
+        return Error{code, "material." + std::string(name) + "." + what + "." + input, message + " shader '" + m.shader + "'"};
+    };
+    for (const auto& u : found->second.uniforms) {
+        const auto it = m.uniforms.find(u.name);
+        if (it == m.uniforms.end()) return error(ErrorCode::MissingInput, "uniforms", u.name, "missing required uniform '" + u.name + "' for");
+        if (it->second.type != u.type) return error(ErrorCode::InvalidValue, "uniforms", u.name, "uniform '" + u.name + "' type does not match");
+    }
+    for (const auto& [texture, kind] : found->second.textures)
+        if (const auto it = m.textures.find(texture); it == m.textures.end() || !it->second.texture)
+            return error(ErrorCode::MissingInput, "textures", texture, "missing required texture '" + texture + "' for");
+    for (const auto& buffer : found->second.buffers)
+        if (const auto it = m.buffers.find(buffer); it == m.buffers.end() || !it->second)
+            return error(ErrorCode::MissingInput, "buffers", buffer, "missing required buffer '" + buffer + "' for");
+    return {};
+}
+
 std::size_t Materials::compilations() const {
     return impl_->compilations;
 }

@@ -13,6 +13,7 @@
 #include "ShaderLighting.hpp"
 #include "ShaderMotion.hpp"
 #include "Shaders.hpp"
+#include "RawShaderCheck.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -359,6 +360,8 @@ Result<Materials::Impl::Entry> detail::compileDualLayer(gpu::ShaderCompiler& com
     if (auto* error = std::get_if<Error>(&result))
         return formatCompileError(*error, file, source.name, others);
 
+    if (source.mode == ShaderMode::Raw)
+        if (auto error = detail::findUnbound(source, std::get<gpu::CompiledShader>(result).files)) return *error;
     Materials::Impl::Entry e;
     e.shader = std::get<gpu::CompiledShader>(std::move(result));
     e.generation = ++generation;

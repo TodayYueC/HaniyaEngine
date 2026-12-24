@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,6 +50,14 @@ struct CompiledShader {
 // Contents of a file that a shader includes or imports, or input.missing.
 using ShaderFiles = std::function<base::Result<std::string>(std::string_view path)>;
 
+// Remembers what was compiled, for later runs. Several compilers may use one at the same time.
+struct ShaderCache {
+    using Digest = std::function<std::string(const std::string& file)>;  // Of what a shader finds under a name, or "absent".
+    // What the recipe gave when all files it asked for were as they are now.
+    std::function<std::optional<std::string>(const std::string& recipe, const Digest& digest)> find;
+    std::function<void(const std::string& recipe, const std::map<std::string, std::string>& files, std::string_view bytes)> keep;  // The files with their digests.
+};
+
 class ShaderCompiler {
 public:
     // Fails with gpu.unavailable when the Slang compiler library cannot be loaded.
@@ -62,11 +71,14 @@ public:
     void setFiles(ShaderFiles files);
     // Files with fixed names that are found before any of those.
     void setLibrary(std::map<std::string, std::string, std::less<>> files);
+    // For all later compilations. Shaders with errors are not kept.
+    void setCache(ShaderCache cache);
     const std::vector<Diagnostic>& diagnostics() const noexcept;
     std::string version() const;
 
 private:
     struct Impl;
+    base::Result<CompiledShader> translate(std::string_view source, const std::string& file, const std::vector<EntryPoint>& entries);
     explicit ShaderCompiler(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };

@@ -59,6 +59,11 @@ Status SharedObjects::remember(Instance& inst) {
     return {};
 }
 
+const std::string* SharedObjects::name(JSValueConst value) const {
+    const auto it = JS_IsObject(value) ? index_.find(JS_VALUE_GET_PTR(value)) : index_.end();
+    return it == index_.end() ? nullptr : &objects_[it->second].name;
+}
+
 void SharedObjects::add(JSValueConst value, const std::string& name) {
     if (!JS_IsObject(value) || !index_.emplace(JS_VALUE_GET_PTR(value), objects_.size()).second) return;
     objects_.push_back({JS_DupValue(ctx_, value), JS_GetPrototype(ctx_, value), JS_IsExtensible(ctx_, value) > 0, name, {}});

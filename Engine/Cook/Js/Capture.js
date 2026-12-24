@@ -1,7 +1,8 @@
 // Turns the value of a variable into text while a project's modules load for the build. With `literal`
 // the text is JavaScript that makes the value again; without, it only tells values apart and large
 // arrays count by their digest. What cannot be told is an object with the reason: { why }.
-(sha256) => (value, literal, functions) => {
+// `shared` names what every module can reach without the project, such as "Math.sin"; what changes there is followed apart.
+(sha256, shared) => (value, literal, functions) => {
   "use strict";
   const no = (why) => { throw { why }; };
   const open = new Set(), met = new Map();
@@ -44,10 +45,12 @@
       case "symbol": return no("holds a symbol");
       case "function":
         if (literal) no("holds a function");
+        if (shared(v)) return `shared ${shared(v)}`;
         if (!functions) no("holds a function made while loading");
         return code(v);
     }
     if (v === null) return "null";
+    if (!literal && shared(v)) return `shared ${shared(v)}`;
     if (open.has(v)) no("refers to itself");
     if (literal && !isRef(v)) {
       if (met.has(v)) no("holds the same object twice");
@@ -75,6 +78,7 @@
     if (proto === Map.prototype) return `new Map([${[...v].map(([key, item]) => `[${text(key)},${text(item)}]`).join(",")}])`;
     if (proto === Set.prototype) return `new Set([${[...v].map(text).join(",")}])`;
     if (proto === RegExp.prototype && v.lastIndex === 0) return String(v);
+    if (!literal && proto?.constructor?.name === "SeededRng" && shared(proto) && !Reflect.ownKeys(v).length) return `SeededRng(${v.state})`;
     if (proto !== Object.prototype && proto !== null) no(`holds an object of class ${v.constructor?.name || "?"}`);
     const fields = [];
     for (const key of Reflect.ownKeys(v)) {

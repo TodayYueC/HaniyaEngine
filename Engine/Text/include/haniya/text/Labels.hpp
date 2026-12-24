@@ -10,7 +10,7 @@ namespace haniya::text {
 using render::EntityHandle;
 using render::World;
 
-// Text in the entity's local XY plane, facing +Z, the first baseline on y = 0 and the alignment
+// Text in the entity's local XY plane, facing +Z, its baseline on y = 0 and the alignment
 // point at the origin. Size and widths are local units.
 struct Label {
     std::string text;
@@ -18,6 +18,7 @@ struct Label {
     Align align = Align::Left;
     float lineHeight = 1.25f;
     float maxWidth = 0;
+    Baseline baseline = Baseline::Alphabetic;
     render::Color color;  // straight alpha; becomes the instance tint
     FontId font = 0;
     std::uint32_t layers = 1;
@@ -28,6 +29,7 @@ inline void hashValue(base::Hasher& h, const Label& l) noexcept {
     h.text(l.text).f32(l.size).u64(std::uint64_t(l.align)).f32(l.lineHeight).f32(l.maxWidth);
     render::hashValue(h, l.color);
     h.u64(l.font).u64(l.layers).boolean(l.pickable);
+    if (l.baseline != Baseline::Alphabetic) h.u64(std::uint64_t(l.baseline));  // Recordings from before it was there stay right.
 }
 
 // Registers core.Label.

@@ -54,7 +54,7 @@
       "operations": {
         "step": {"takes": {"op": "step", "count": 60, "render": false}, "does": "Fixed steps of the game, as many as count. Gives the tick and the metrics of the scripts."},
         "input": {
-          "takes": {"op": "input", "keysDown": ["KeyD", "Space"], "mouse": [640, 360], "mouseDown": [0], "wheel": [0, 1], "text": "abc", "gamepads": [{"axes": [1, 0, 0, 0, 0, 0], "buttons": [0]}], "touches": [{"id": 1, "x": 10, "y": 20}], "focus": true},
+          "takes": {"op": "input", "keysDown": ["KeyD", "Space"], "mouse": [640, 360], "mouseDown": ["left"], "wheel": [0, 1], "text": "abc", "gamepads": [{"axes": [1, 0, 0, 0, 0, 0], "buttons": [0]}], "touches": [{"id": 1, "x": 10, "y": 20}], "focus": true},
           "does": "What is held from now on; every field is optional. Keys have the names of KeyboardEvent.code. An empty list lets go."
         },
         "action": {"takes": {"op": "action", "name": "right", "value": 1}, "does": "One value of an action of project.haniya for the next step only, whatever is bound to it."},

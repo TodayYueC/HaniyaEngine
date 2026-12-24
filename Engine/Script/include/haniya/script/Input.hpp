@@ -173,6 +173,7 @@ std::span<const KeyCode> namedKeys();
 std::span<const char* const> gamepadButtonNames();
 std::span<const char* const> gamepadAxisNames();
 std::span<const char* const> mouseButtonNames();  // From button 1.
+inline constexpr const char* mouseButtonHelp = "a mouse button is left, middle, right, x1 or x2, or its number: 1 left, 2 middle, 3 right, 4 x1, 5 x2";
 std::vector<std::string> controlNames();          // Everything a binding can name.
 
 // A stick with its radial dead zone removed and the rest rescaled to 0..1.

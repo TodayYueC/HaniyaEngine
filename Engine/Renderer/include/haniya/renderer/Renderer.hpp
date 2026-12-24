@@ -85,6 +85,8 @@ public:
     Status add(std::span<const std::uint8_t> library);  // See Library.hpp.
     Status compile(const EffectSource& source);  // same rules; names are separate from materials
     bool has(std::string_view name) const;
+    // What a material lacks of the inputs its shader has, without drawing it. The error is at "material.<name>...".
+    Status inputsOf(const render::MaterialData& material, std::string_view name) const;
     bool hasEffect(std::string_view name) const;
     std::size_t compilations() const;
 

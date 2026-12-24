@@ -186,6 +186,7 @@ void Builder::work(const Node& node, const Known* before, Outcome& out) {
     out.bytes = made.product.size();
     out.note = made.note;
     if (!made.uncacheable.empty()) out.reason = made.uncacheable;
+    out.always = !node.uncacheable.empty() || !made.uncacheable.empty();
     // The product goes first and the list of files last, so that whatever is found leads to something whole.
     std::string paths;
     for (const auto& [path, digest] : context.files()) paths += path + "\n";

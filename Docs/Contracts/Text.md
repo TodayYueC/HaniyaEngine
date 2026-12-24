@@ -39,7 +39,7 @@ FreeType 和 HarfBuzz 只出现在源文件中。
 
 **`core.Label` 组件**
 - 文本、字号（本地单位的 em 高度）、对齐、行距、最大宽度、颜色（直通 alpha）、字体、层掩码、是否可拾取。
-- 文本位于实体本地 XY 平面、面向 +Z，第一行基线在 y = 0。
+- 文本位于实体本地 XY 平面、面向 +Z，第一行基线在 y = 0；`baseline` 可改为全部行的顶端、中间或底端在 y = 0（`"alphabetic"`、`"top"`、`"middle"`、`"bottom"`）。
 - `install(world)` 注册该组件；`hashValue` 让标签进入状态摘要。
 - `validate` 拒绝：非正的字号或行距、负的最大宽度、非有限或越界的颜色、不在任何层上。
 

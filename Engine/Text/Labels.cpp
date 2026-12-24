@@ -10,7 +10,7 @@ bool finite(float v) { return std::isfinite(v); }
 // What a label's mesh depends on; colour, layers and picking go to the instance instead.
 std::uint64_t shapeKey(const Label& l, const Library& library) {
     base::Hasher h;
-    h.text(l.text).f32(l.size).u64(std::uint64_t(l.align)).f32(l.lineHeight).f32(l.maxWidth).u64(l.font).u64(library.fallbackVersion(l.font)).u64(library.atlas().width);
+    h.text(l.text).f32(l.size).u64(std::uint64_t(l.align)).f32(l.lineHeight).f32(l.maxWidth).u64(std::uint64_t(l.baseline)).u64(l.font).u64(library.fallbackVersion(l.font)).u64(library.atlas().width);
     return h.value();
 }
 }
@@ -105,7 +105,7 @@ Status Labels::update(World& world) {
             if (layouts.contains(e.slot) || validate(label) ||
                 (found != d.entries.end() && found->second.entity == e && found->second.key == shapeKey(label, *d.library)))
                 continue;
-            layouts.emplace(e.slot, d.library->layout(label.text, label.font, {label.size, label.align, label.lineHeight, label.maxWidth}));
+            layouts.emplace(e.slot, d.library->layout(label.text, label.font, {label.size, label.align, label.lineHeight, label.maxWidth, label.baseline}));
         }
     }
 

@@ -94,6 +94,16 @@ void wrappingAndAlignment() {
     style.align = t::Align::Right;
     const auto right = value(f.library->layout("right", f.sans, style));
     CHECK(std::abs(right.right) < .01f && right.left < 0);
+    // The baseline chooses what is at y = 0; the lines keep their distances.
+    const auto standing = value(f.library->layout("a\nb", f.sans, style));
+    const float tall = standing.top - standing.bottom;
+    for (const auto& [baseline, top] : {std::pair{t::Baseline::Top, 0.f}, std::pair{t::Baseline::Middle, tall / 2}, std::pair{t::Baseline::Bottom, tall}}) {
+        style.baseline = baseline;
+        const auto moved = value(f.library->layout("a\nb", f.sans, style));
+        CHECK(std::abs(moved.top - top) < .01f && std::abs(moved.top - moved.bottom - tall) < .01f);
+        CHECK(std::abs((moved.quads[1].y0 - standing.quads[1].y0) - (top - standing.top)) < .01f);
+    }
+    style.baseline = t::Baseline::Alphabetic;
     const auto empty = value(f.library->layout("", f.sans, style));
     CHECK(empty.quads.empty() && empty.lines == 1);
 }

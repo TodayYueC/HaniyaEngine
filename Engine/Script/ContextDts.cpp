@@ -99,8 +99,10 @@ void emitContextDts(std::ostream& out) {
     /** The sample counts RenderSettings.antialias.msaa accepts on this GPU, 1 (off) included. */
     readonly msaa: readonly number[];
     keyDown(key: KeyName | number): boolean; keyPressed(key: KeyName | number): boolean; keyReleased(key: KeyName | number): boolean;
-    mouseDown(button: number): boolean; mousePressed(button: number): boolean; mouseReleased(button: number): boolean;
+    /** A name, or its number from 1: left, middle, right, x1, x2. */
+    mouseDown(button: MouseButton): boolean; mousePressed(button: MouseButton): boolean; mouseReleased(button: MouseButton): boolean;
   }
+  export type MouseButton = "left" | "middle" | "right" | "x1" | "x2" | number;
   export type CursorStyle = "default" | "pointer" | "text" | "crosshair" | "move" | "wait" | "progress" | "notAllowed" | "resizeX" | "resizeY" | "resizeNwse" | "resizeNesw" | "hidden";
   export interface WindowOptions {
     /** Hides the cursor and reports unbounded mouseDx and mouseDy. Released while the window has no focus. */
@@ -142,7 +144,8 @@ void emitContextDts(std::ostream& out) {
   }
   export interface SoundChange { gain?: number; pan?: number; rate?: number; loop?: boolean; /** Seconds over which gain, pan and rate move to the new values. */ fade?: number; }
   export interface BusOptions { gain?: number; paused?: boolean; fade?: number; }
-  export interface TextStyle { size?: number; /** A name from "fonts" in project.haniya or the key of an asset.font; the default font otherwise. */ font?: string; align?: "left" | "center" | "right"; lineHeight?: number; maxWidth?: number; }
+  export interface TextStyle { size?: number; /** A name from "fonts" in project.haniya or the key of an asset.font; the default font otherwise. */ font?: string; align?: "left" | "center" | "right"; lineHeight?: number; maxWidth?: number;
+    /** What of the text stands on y = 0: the line the first letters stand on (alphabetic, the default), or the top, the middle or the bottom of all lines. */ baseline?: "alphabetic" | "top" | "middle" | "bottom"; }
   export interface TextMetrics { width: number; height: number; lines: number; missing: number; }
   export interface LabelDesc extends TextStyle { text: string; color?: Vec4Tuple; layers?: number; pickable?: boolean; }
   /** Pixels of the texture, and of an animated file its frames. With columns they are in rows from the top left of one picture, without they are its layers. */

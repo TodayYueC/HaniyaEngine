@@ -171,6 +171,11 @@ Result<Placement> Library::Impl::place(std::string_view text, FontId primary, co
     }
     out.top = main.ascender;
     out.bottom = -static_cast<float>(lines.empty() ? 0 : lines.size() - 1) * style.lineHeight + main.descender;
+    if (style.baseline != Baseline::Alphabetic) {
+        const float at = style.baseline == Baseline::Top ? out.top : style.baseline == Baseline::Bottom ? out.bottom : (out.top + out.bottom) / 2;
+        for (auto& p : out.glyphs) p.y -= at;
+        out.top -= at, out.bottom -= at;
+    }
     return out;
 }
 }

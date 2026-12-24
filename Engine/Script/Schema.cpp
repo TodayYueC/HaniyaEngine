@@ -190,6 +190,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export interface TextureDesc { name?: string; width: number; height: number; pixels?: ArrayBufferView; format?: PixelFormat; dimension?: TextureDimension; layers?: number; /** Of a \"3d\" texture. */ depth?: number; usage?: readonly TextureUsageFlag[]; filter?: FilterMode; wrap?: WrapInput; mipmaps?: boolean; srgb?: boolean; }\n";
     out << "  export type BufferUsageFlag = " << render::nameUnion<render::BufferUsage>() << ";\n";
     out << "  export interface BufferDesc { name?: string; size?: number; data?: ArrayBufferView; usage: readonly BufferUsageFlag[]; }\n";
+    out << "  /** What a mode makes of a colour c with alpha a over what is there (d): alpha c*a + d*(1-a); additive c*a + d; multiply c*d; premultiplied c + d*(1-a); mask like opaque, without the pixels under alphaCutoff. */\n";
     out << "  export type BlendMode = " << render::nameUnion<render::BlendMode>() << ";\n";
     out << "  export type CullMode = " << render::nameUnion<render::CullMode>() << ";\n";
     out << "  export type BlendFactor = " << render::nameUnion<render::BlendFactor>() << ";\n";

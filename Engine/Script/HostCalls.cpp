@@ -1,4 +1,6 @@
 #include "Internal.hpp"
+#include <algorithm>
+#include <span>
 
 namespace haniya::script {
 
@@ -10,19 +12,19 @@ Status parseTextStyle(JSContext* ctx, JSValueConst obj, TextStyle& style, std::s
     if (auto e = jsOptString(ctx, obj, "font", style.font, at + ".font")) return e;
     if (const auto& inst = *static_cast<Instance*>(JS_GetContextOpaque(ctx)); inst.contentGraph)
         if (auto e = notWaiting(inst, style.font)) return e;
-    JSValue a = JS_GetPropertyStr(ctx, obj, "align");
-    if (!JS_IsUndefined(a)) {
-        if (!JS_IsString(a)) {
-            JS_FreeValue(ctx, a);
-            return Error{ErrorCode::InvalidValue, at + ".align", "expected 'left', 'center', or 'right'"};
-        }
-        const std::string as = jsReadString(ctx, a);
-        JS_FreeValue(ctx, a);
-        if (as == "left") style.align = 0;
-        else if (as == "center") style.align = 1;
-        else if (as == "right") style.align = 2;
-        else return Error{ErrorCode::InvalidValue, at + ".align", "unknown text align: " + as};
-    } else JS_FreeValue(ctx, a);
+    const auto choice = [&](JsName key, const std::string& field, std::span<const char* const> names, std::uint8_t& out) -> Status {
+        std::string chosen = names[out];
+        if (auto e = jsOptString(ctx, obj, key, chosen, at + "." + field)) return e;
+        const auto found = std::ranges::find(names, chosen);
+        std::string known;
+        for (const char* name : names) known += (known.empty() ? "" : ", ") + std::string(name);
+        if (found == names.end()) return Error{ErrorCode::InvalidValue, at + "." + field, "unknown '" + chosen + "'; use " + known};
+        return out = std::uint8_t(found - names.begin()), Status{};
+    };
+    static constexpr const char* aligns[] = {"left", "center", "right"};
+    static constexpr const char* baselines[] = {"alphabetic", "top", "middle", "bottom"};
+    if (auto e = choice("align", "align", aligns, style.align)) return e;
+    if (auto e = choice("baseline", "baseline", baselines, style.baseline)) return e;
     return {};
 }
 
@@ -74,6 +76,7 @@ JSValue jsSetLabel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (auto e = parseTextStyle(ctx, argv[1], style, "setLabel")) return throwError(ctx, *e);
     desc.size = style.size;
     desc.align = style.align;
+    desc.baseline = style.baseline;
     desc.lineHeight = style.lineHeight;
     desc.maxWidth = style.maxWidth;
     desc.font = style.font;

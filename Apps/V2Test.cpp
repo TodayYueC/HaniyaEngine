@@ -24,7 +24,7 @@ Json play(V2Host& host, std::size_t index, std::uint64_t maxSteps) {
                 failure["step"] = tick();
                 return failure;
             }
-            if (turn.contains("done")) return nullptr;
+            if (turn.contains("done")) return host.checkDrawn(), nullptr;
             apply(turn.at("ops"));
             if (turn.contains("request")) {
                 answer = host.run(turn.at("request"));
@@ -36,6 +36,7 @@ Json play(V2Host& host, std::size_t index, std::uint64_t maxSteps) {
                 if (tick() >= maxSteps)
                     return {{"step", tick()}, {"what", "the test ended within --max-steps"}, {"expected", maxSteps}, {"actual", "still running"}};
                 host.step();
+                if (tick() == 1) host.checkDrawn();
                 if (i == 0) apply(turn.at("after"));
             }
         } catch (const std::exception& e) {  // The game or the test itself broke.

@@ -97,7 +97,8 @@ struct Materials::Impl {
     // Only haniya_material_compiler provides these functions.
     Status build(const std::string& name, std::string_view code, const std::vector<std::string>& params, bool effect = false);
     Status buildSource(const ShaderSource& source);
-    Status compileSource(const ShaderSource& source);  // the same, checked before
+    Status compileSource(const ShaderSource& source);
+    Status inputsOf(const render::MaterialData& material, std::string_view name) const;  // the same, checked before
     static Result<std::unique_ptr<Impl>> compileBuiltins(gpu::ShaderCompiler& compiler);
 
     static Result<std::unique_ptr<Materials>> load(std::unique_ptr<Impl> impl);

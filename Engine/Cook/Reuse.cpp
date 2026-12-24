@@ -3,6 +3,7 @@
 #include "Observer.hpp"
 #include <haniya/base/Paths.hpp>
 #include <haniya/cook/Reuse.hpp>
+#include <cstdio>
 
 namespace haniya::cook {
 namespace fs = std::filesystem;
@@ -13,6 +14,7 @@ struct Memory {
     std::unique_ptr<Store> store;
     assets::Importers importers = importers::standard();
     content::ByteLimit limit{std::size_t(runtime::resourceLimits(manifest.limits, {}).bytes)};
+    SlowContent slow{};
     KnownNodes before{};  // Which files a node read the last time.
 };
 
@@ -75,9 +77,29 @@ public:
 
     void finished(script::Modules&) override {
         for (const auto& note : notes) memory->before[note.id] = {note.outcome.key, note.outcome.inputs};
+        if (memory->slow) memory->slow(whatIsSlow());
     }
 
 private:
+    std::vector<std::string> whatIsSlow() const {
+        struct Group { double ms = 0; std::vector<std::string> keys; };
+        std::map<std::string, Group> groups;  // By the reason.
+        for (const auto& note : notes) {
+            if (!note.outcome.always) continue;
+            auto& group = groups[note.outcome.reason];
+            group.ms += note.outcome.milliseconds;
+            group.keys.push_back(note.id.substr(note.id.find(':') + 1));
+        }
+        std::vector<std::string> lines;
+        for (const auto& [reason, group] : groups) {
+            if (group.ms < 200) continue;
+            char seconds[32];
+            std::snprintf(seconds, sizeof seconds, "%.1f s", group.ms / 1000);
+            const auto more = group.keys.size() - 1;
+            lines.push_back(group.keys[0] + (more ? " and " + std::to_string(more) + " more static assets take " : " takes ") + seconds + " at every start instead of coming from the cache: " + reason);
+        }
+        return lines;
+    }
     static Options options() { return {runtime::platformName(), BuildOptions{}.quality, 0, nullptr}; }
     // The game reads through its own files, so what it looks for under a short name is looked up here again.
     std::string readFiles(Context& into, const std::vector<std::string>& files) override {
@@ -90,10 +112,10 @@ private:
 };
 }  // namespace
 
-Result<std::shared_ptr<script::LoadWatch>> reuseGenerators(const runtime::ProjectManifest& manifest, std::string fonts) {
+Result<std::shared_ptr<script::LoadWatch>> reuseGenerators(const runtime::ProjectManifest& manifest, std::string fonts, SlowContent slow) {
     auto store = Store::open(cacheOf(manifest, {}));
     if (auto* error = std::get_if<Error>(&store)) return *error;
-    const auto memory = std::shared_ptr<Memory>(new Memory{manifest, std::move(fonts), std::get<0>(std::move(store))});
+    const auto memory = std::shared_ptr<Memory>(new Memory{manifest, std::move(fonts), std::get<0>(std::move(store)), importers::standard(), {std::size_t(runtime::resourceLimits(manifest.limits, {}).bytes)}, std::move(slow)});
     return script::watchLoads([memory](const std::vector<script::Source>& loaded) -> std::optional<script::Loading> {
         auto observer = std::make_unique<Reusing>(memory, loaded);
         if (!observer->read(loaded)) return {};

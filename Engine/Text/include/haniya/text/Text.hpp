@@ -20,12 +20,14 @@ using Status = std::optional<Error>;
 using FontId = std::uint32_t;
 
 enum class Align : std::uint8_t { Left, Center, Right };
+enum class Baseline : std::uint8_t { Alphabetic, Top, Middle, Bottom };  // What of the lines is at y = 0.
 
 struct Style {
     float size = 1;            // em height in text units (world units for render::Text)
     Align align = Align::Left;
     float lineHeight = 1.25f;  // distance between baselines, in em
     float maxWidth = 0;        // wrap lines longer than this (text units); 0 never wraps
+    Baseline baseline = Baseline::Alphabetic;
 };
 
 // One glyph: its rectangle in text space (x right, y up; the first line's baseline is y = 0 and

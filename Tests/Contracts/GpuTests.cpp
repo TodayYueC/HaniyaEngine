@@ -207,6 +207,40 @@ void discardFlag(ShaderCompiler& compiler) {
     CHECK(shader.entries[0].discards && !shader.entries[1].discards);
 }
 
+// A cache gives what compiling gave, until the source or a file it looked for is another.
+void shaderCache() {
+    auto compiler = value(ShaderCompiler::create());
+    struct Kept { std::string recipe; std::map<std::string, std::string> files; std::string bytes; };
+    std::vector<Kept> kept;
+    std::string shade = "float shade() { return .5; }\n";
+    compiler->setFiles([&](std::string_view path) -> haniya::base::Result<std::string> {
+        if (path == "shade.slang") return shade;
+        return haniya::base::Error{haniya::base::ErrorCode::MissingInput, std::string(path), "missing"};
+    });
+    const std::string code = "#include \"shade.slang\"\n[shader(\"fragment\")] float4 main(float4 p : SV_Position) : SV_Target { if (p.x < 1) discard; return shade(); }\n";
+    const std::vector<EntryPoint> points{{"main", Stage::Fragment}};
+    const auto plain = value(compiler->compile(code, "a.slang", points));
+    int found = 0;
+    compiler->setCache({[&](const std::string& recipe, const ShaderCache::Digest& digest) -> std::optional<std::string> {
+                            for (const auto& k : kept) {
+                                bool same = k.recipe == recipe;
+                                for (const auto& [file, was] : k.files) same = same && digest(file) == was;
+                                if (same) return ++found, k.bytes;
+                            }
+                            return {};
+                        },
+                        [&](const std::string& recipe, const std::map<std::string, std::string>& files, std::string_view bytes) { kept.push_back({recipe, files, std::string(bytes)}); }});
+    for (int round = 0; round < 2; ++round) {
+        const auto made = value(compiler->compile(code, "a.slang", points));
+        CHECK(found == round && kept.size() == 1 && made.files == plain.files && made.entries.size() == 1);
+        CHECK(made.entries[0].spirv == plain.entries[0].spirv && made.entries[0].name == plain.entries[0].name && made.entries[0].discards && made.entries[0].stage == Stage::Fragment);
+    }
+    shade = "float shade() { return .25; }\n";
+    CHECK(value(compiler->compile(code, "a.slang", points)).entries[0].spirv != plain.entries[0].spirv && kept.size() == 2 && found == 1);
+    shade = "float shade() { return nothing; }\n";
+    for (int round = 0; round < 2; ++round) CHECK(std::holds_alternative<haniya::base::Error>(compiler->compile(code, "a.slang", points)) && kept.size() == 2);
+}
+
 void shaderErrors(ShaderCompiler& compiler) {
     std::string broken = "float4 fragmentMain() : SV_Target\n{\n    return undefinedColour;\n}\n";
     auto error = failure(compiler.compile(broken, "Materials/broken.slang", {{"fragmentMain", Stage::Fragment}}));
@@ -289,6 +323,7 @@ int main(int argc, char** argv) try {
     std::cout << "slang " << compiler->version() << "\n";
     discardFlag(*compiler);
     shaderErrors(*compiler);
+    shaderCache();
 
     // Requirements no adapter meets produce a readable reason per adapter.
     {

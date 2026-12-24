@@ -30,6 +30,7 @@ template<class Fn> Json withHost(const Arguments& args, bool measure, Fn&& use) 
         if (const auto log = host.takeLog(); !log.is_null()) std::cerr << log.get<std::string>() << "\n";  // Printed before it went wrong.
         throw;
     }
+    if (!host.slowContent.empty()) result["slowStart"] = host.slowContent;
     host.releaseDevice();
     if (args.validation) {
         expectNoMessages(*host.instance);
@@ -59,8 +60,8 @@ Json operations(int argc, char** argv) {
     const auto args = parse(argc, argv, usage);
     if (args.positional.size() != 2) throw std::invalid_argument(usage);
     const auto request = Json::parse(v2host::readText(args.positional[1]));
-    const auto& ops = request.at("ops");
-    if (!ops.is_array()) throw std::invalid_argument("expected ops array");
+    if (!request.is_object() || !request.contains("ops") || !request["ops"].is_array()) throw std::invalid_argument("the request is an object with a list: {\"ops\": [...]}");
+    const auto& ops = request["ops"];
     const auto scripts = freshScripts(args.positional[0], false);
     const bool measure = std::any_of(ops.begin(), ops.end(), [](const Json& op) { return op.value("op", "") == "profile"; });
     return withHost(args, measure, [&](V2Host& host) {

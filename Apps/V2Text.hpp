@@ -53,6 +53,7 @@ public:
             label.align = desc.align == 1 ? text::Align::Center : desc.align == 2 ? text::Align::Right : text::Align::Left;
             label.lineHeight = desc.lineHeight;
             label.maxWidth = desc.maxWidth;
+            label.baseline = text::Baseline(desc.baseline);
             label.color = desc.color;
             label.font = std::get<text::FontId>(font);
             label.layers = desc.layers;
@@ -93,7 +94,7 @@ public:
 
 private:
     static text::Style styleOf(const script::TextStyle& s) {
-        return {s.size, s.align == 1 ? text::Align::Center : s.align == 2 ? text::Align::Right : text::Align::Left, s.lineHeight, s.maxWidth};
+        return {s.size, s.align == 1 ? text::Align::Center : s.align == 2 ? text::Align::Right : text::Align::Left, s.lineHeight, s.maxWidth, text::Baseline(s.baseline)};
     }
     template<class T> static script::TextMetrics metricsOf(const T& t) {
         return {t.right - t.left, t.top - t.bottom, t.left, t.right, t.bottom, t.top, t.lines, t.missing};

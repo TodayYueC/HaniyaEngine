@@ -13,6 +13,7 @@
 #include "Studio/Inbox.hpp"
 #include "Studio/VulkanEditor.hpp"
 #endif
+#include <haniya/base/Paths.hpp>
 #include <haniya/renderer/Baked.hpp>
 #include <stb_image_write.h>
 
@@ -42,7 +43,10 @@ void haniya::writePng(const std::vector<std::uint8_t>& image, const std::filesys
 #else
     stream = std::fopen(path.c_str(), "wbx");
 #endif
-    if (!stream) throw std::runtime_error("cannot create PNG; choose a new writable path");
+    if (!stream) {
+        std::error_code ec;
+        throw std::runtime_error(std::filesystem::exists(path, ec) ? "the picture " + base::pathText(path) + " is there already; pictures are not overwritten, so choose another path" : "cannot create " + base::pathText(path));
+    }
     const auto result = stbi_write_png_to_func([](void* context, void* data, int n) {
         std::fwrite(data, 1, n, static_cast<std::FILE*>(context));
     }, stream, columns, rows, 4, image.data(), columns * 4);

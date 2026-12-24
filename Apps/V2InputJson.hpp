@@ -87,10 +87,11 @@ inline void apply(const Json& op, script::InputState& in, bool& hasMouse) {
         if (op.contains("mouseDown")) {
             std::array<std::uint8_t, script::InputState::mouseButtonCount> next{};
             for (const auto& b : op.at("mouseDown")) {
-                if (!b.is_number_integer()) throw std::invalid_argument("mouseDown expects integer buttons");
-                const auto btn = b.get<std::int64_t>();
-                if (btn < 0 || btn >= static_cast<std::int64_t>(script::InputState::mouseButtonCount))
-                    throw std::invalid_argument("mouse button out of range");
+                const auto names = script::mouseButtonNames();
+                const auto btn = b.is_string() ? (std::ranges::find(names, b.get<std::string>()) - names.begin()) % std::ptrdiff_t(names.size()) + 1
+                               : b.is_number_integer() ? b.get<std::int64_t>() : 0;
+                if (btn < 1 || btn >= static_cast<std::int64_t>(script::InputState::mouseButtonCount))
+                    throw std::invalid_argument(std::string("mouseDown: ") + script::mouseButtonHelp);
                 next[static_cast<std::size_t>(btn)] = 1;
             }
             for (std::size_t i = 0; i < script::InputState::mouseButtonCount; ++i) {

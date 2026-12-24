@@ -63,8 +63,11 @@ std::string instrumented(const BuildPlan& plan, const std::string& module, const
         out += text.substr(at, offset - at) + code;
         at = offset;
     }
-    out += text.substr(at) + "\n" + call(-1) + "\nfunction __haniya_top(__haniya_index){switch(__haniya_index){";
-    for (std::size_t i = 0; i < it->second.names.size(); ++i) out += "case " + std::to_string(i) + ":return " + it->second.names[i] + ";";
+    out += text.substr(at) + "\n" + call(-1) + "\nfunction __haniya_top(__haniya_index,__haniya_set,__haniya_value){switch(__haniya_index){";
+    for (std::size_t i = 0; i < it->second.names.size(); ++i) {
+        const auto& name = it->second.names[i];
+        out += "case " + std::to_string(i) + ":return __haniya_set?" + name + "=__haniya_value:" + name + ";";
+    }
     return out + "}}\n";
 }
 
@@ -76,6 +79,8 @@ public:
         for (auto& [module, get] : tops_) JS_FreeValue(inst_.ctx, get);
         JS_FreeValue(inst_.ctx, capture_);
         JS_FreeValue(inst_.ctx, look_);
+        JS_FreeValue(inst_.ctx, restore_);
+        JS_FreeValue(inst_.ctx, held_);
         if (!live_) return;
         // The game goes on in this context as if nobody had watched.
         JSValue global = JS_GetGlobalObject(inst_.ctx);
@@ -104,12 +109,15 @@ public:
         JS_SetPropertyStr(ctx, error, "stackTraceLimit", JS_NewInt32(ctx, 1 << 20));
         JS_FreeValue(ctx, error);
         JS_FreeValue(ctx, global);
-        for (const auto& [code, name, function] : {std::tuple{&plan_.capture, "@haniya/engine/Capture.js", &capture_}, std::tuple{&plan_.look, "@haniya/engine/Look.js", &look_}}) {
+        for (const auto& [code, name, function] : {std::tuple{&plan_.capture, "@haniya/engine/Capture.js", &capture_}, std::tuple{&plan_.look, "@haniya/engine/Look.js", &look_},
+                                                 std::tuple{&plan_.restore, "@haniya/engine/Restore.js", &restore_}}) {
             if (code->empty()) continue;
             JSValue make = JS_Eval(ctx, code->data(), code->size(), name, JS_EVAL_TYPE_GLOBAL);
-            JSValue digest = JS_NewCFunction(ctx, sha256, "sha256", 1);
-            JSValue made = JS_IsException(make) ? JS_EXCEPTION : JS_Call(ctx, make, JS_UNDEFINED, 1, &digest);
-            JS_FreeValue(ctx, digest);
+            JSValue named = JS_NewCFunction(ctx, sharedName, "shared", 1);
+            JSValue help[2]{function == &restore_ ? JS_DupValue(ctx, named) : JS_NewCFunction(ctx, sha256, "sha256", 1), function == &restore_ ? JS_DupValue(ctx, capture_) : JS_DupValue(ctx, named)};
+            JS_FreeValue(ctx, named);
+            JSValue made = JS_IsException(make) ? JS_EXCEPTION : JS_Call(ctx, make, JS_UNDEFINED, 2, help);
+            for (auto& each : help) JS_FreeValue(ctx, each);
             JS_FreeValue(ctx, make);
             if (JS_IsException(made)) return formatException(ctx, inst_, name);
             *function = made;
@@ -246,6 +254,56 @@ public:
         });
         return out;
     }
+    void hold(const std::vector<Variable>& variables) override {
+        variables_ = variables;
+        JSValue values = current();
+        JS_FreeValue(inst_.ctx, held_);
+        held_ = invoke("hold", {values});
+    }
+    Result<std::vector<Assigned>> changes(const std::vector<std::size_t>& changed) override {
+        auto* ctx = inst_.ctx;
+        JSValue indices = JS_NewArray(ctx);
+        for (std::size_t i = 0; i < changed.size(); ++i) JS_SetPropertyUint32(ctx, indices, std::uint32_t(i), JS_NewUint32(ctx, std::uint32_t(changed[i])));
+        JSValue all = invoke("changes", {JS_DupValue(ctx, held_), current(), indices});
+        std::vector<Assigned> out;
+        std::string why;
+        if (JS_IsException(all)) why = formatException(ctx, inst_, "Restore.js").message;
+        else if (!JS_IsArray(all)) why = jsReadStringProp(ctx, all, "why");
+        for (std::size_t i = 0; why.empty() && i < changed.size(); ++i) {
+            JSValue each = JS_GetPropertyUint32(ctx, all, std::uint32_t(i));
+            const auto& [module, name] = variables_[changed[i]];
+            JSValue same = JS_GetPropertyStr(ctx, each, "same");
+            out.push_back({module, name, jsReadStringProp(ctx, each, "text"), JS_ToBool(ctx, same) > 0});
+            JS_FreeValue(ctx, same);
+            why = jsReadStringProp(ctx, each, "why");
+            JS_FreeValue(ctx, each);
+        }
+        JS_FreeValue(ctx, all);
+        if (!why.empty()) return Error{ErrorCode::Unsupported, {}, why};
+        return out;
+    }
+    Status assign(const std::vector<Assigned>& all) override {
+        auto* ctx = inst_.ctx;
+        for (const auto& each : all) {
+            const auto code = "(" + each.value + ")";
+            JSValue value = JS_Eval(ctx, code.data(), code.size(), "@haniya/engine/Value.js", JS_EVAL_TYPE_GLOBAL);
+            if (JS_IsException(value)) return formatException(ctx, inst_, each.module);
+            const auto& names = plan_.modules.at(each.module).names;
+            const auto at = std::int32_t(std::find(names.begin(), names.end(), each.name) - names.begin());
+            JSValue done;
+            if (each.same) {
+                Captured unset;
+                done = invoke("fill", {valueOf(each.module, each.name, unset), value});
+            } else {
+                JSValue args[3]{JS_NewInt32(ctx, at), JS_TRUE, value};
+                done = JS_Call(ctx, tops_.at(each.module), JS_UNDEFINED, 3, args);
+                JS_FreeValue(ctx, value);
+            }
+            if (JS_IsException(done)) return formatException(ctx, inst_, each.module);
+            JS_FreeValue(ctx, done);
+        }
+        return {};
+    }
     std::size_t nodes() const override { return nodes_.size(); }
     std::size_t others() const override { return others_.size() + inst_.log.size() - said_; }
 
@@ -269,6 +327,22 @@ private:
             return std::to_string(n);
         };
         return jsReadStringProp(ctx, fn, "fileName") + ":" + number("lineNumber") + ":" + number("columnNumber");
+    }
+    JSValue current() {  // The values of the variables of hold(), undefined for those without one.
+        JSValue out = JS_NewArray(inst_.ctx);
+        for (std::size_t i = 0; i < variables_.size(); ++i) {
+            Captured unset;
+            JSValue value = valueOf(variables_[i].first, variables_[i].second, unset);
+            JS_SetPropertyUint32(inst_.ctx, out, std::uint32_t(i), JS_IsUninitialized(value) ? JS_UNDEFINED : value);
+        }
+        return out;
+    }
+    JSValue invoke(const char* method, std::vector<JSValue> args) {  // Of Restore.js; frees the arguments.
+        JSValue function = JS_GetPropertyStr(inst_.ctx, restore_, method);
+        JSValue out = JS_Call(inst_.ctx, function, restore_, int(args.size()), args.data());
+        JS_FreeValue(inst_.ctx, function);
+        for (auto& each : args) JS_FreeValue(inst_.ctx, each);
+        return out;
     }
     // Uninitialized when it is not known or not set yet, with the reason in `out`.
     JSValue valueOf(const std::string& module, const std::string& name, Captured& out) {
@@ -339,6 +413,10 @@ private:
         const auto text = base::sha256(std::span<const std::uint8_t>(bytes));
         return JS_NewStringLen(ctx, text.data(), text.size());
     }
+    static JSValue sharedName(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
+        const auto* name = self(ctx).shared_.name(argv[0]);
+        return name ? JS_NewStringLen(ctx, name->data(), name->size()) : JS_UNDEFINED;
+    }
 
     const bool live_;  // A game goes on after this.
     std::int32_t stackLimit_{};
@@ -348,7 +426,8 @@ private:
     Program& program_;
     SharedObjects shared_;
     std::map<std::string, JSValue> tops_;
-    JSValue capture_ = JS_UNDEFINED, look_ = JS_UNDEFINED;
+    JSValue capture_ = JS_UNDEFINED, look_ = JS_UNDEFINED, restore_ = JS_UNDEFINED, held_ = JS_UNDEFINED;
+    std::vector<Variable> variables_;  // Of hold().
     std::vector<Declared> nodes_, others_;
     const GeneratorCall* generating_{};
     std::size_t said_{};  // By static generators, in characters: that is nothing the game does.

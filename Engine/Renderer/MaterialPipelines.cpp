@@ -388,24 +388,13 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
         const auto entryIt = m.shader.empty() ? materials->entries.end() : materials->entries.find(m.shader);
         if (entryIt != materials->entries.end() && entryIt->second.extraBytes > 0) {
             const auto& entry = entryIt->second;
+            if (auto lacking = materials->inputsOf(m, std::string_view(matPath).substr(std::string_view("material.").size()))) return *lacking;
             const std::size_t baseOff = out.extraBytes.size();
             out.extraBytes.resize(baseOff + entry.extraBytes, std::byte{0});
-            for (const auto& u : entry.uniforms) {
-                const auto uIt = m.uniforms.find(u.name);
-                if (uIt == m.uniforms.end())
-                    return Error{ErrorCode::MissingInput, matPath + ".uniforms." + u.name,
-                                 "missing required uniform '" + u.name + "' for shader '" + m.shader + "'"};
-                if (uIt->second.type != u.type)
-                    return Error{ErrorCode::InvalidValue, matPath + ".uniforms." + u.name,
-                                 "uniform '" + u.name + "' type does not match shader '" + m.shader + "'"};
-                detail::writeUniform(out.extraBytes.data() + baseOff + u.offset, uIt->second);
-            }
+            for (const auto& u : entry.uniforms) detail::writeUniform(out.extraBytes.data() + baseOff + u.offset, m.uniforms.at(u.name));
             for (std::size_t k = 0; k < entry.textures.size(); ++k) {
                 const auto& [tName, tKind] = entry.textures[k];
                 const auto tIt = m.textures.find(tName);
-                if (tIt == m.textures.end() || !tIt->second.texture)
-                    return Error{ErrorCode::MissingInput, matPath + ".textures." + tName,
-                                 "missing required texture '" + tName + "' for shader '" + m.shader + "'"};
                 std::uint32_t ts[2]{detail::noTexture, 0};
                 if (auto e = resolveTex(tIt->second.texture, tKind, tIt->second.filter, tIt->second.wrap, tIt->second.wrapV,
                                         matPath + ".textures." + tName, ts[0], ts[1]))
@@ -417,11 +406,7 @@ Result<detail::PackedMaterials> Renderer::Impl::packMaterials(const render::Fram
             }
             for (std::size_t k = 0; k < entry.buffers.size(); ++k) {
                 const auto& bName = entry.buffers[k];
-                const auto bIt = m.buffers.find(bName);
-                if (bIt == m.buffers.end() || !bIt->second)
-                    return Error{ErrorCode::MissingInput, matPath + ".buffers." + bName,
-                                 "missing required buffer '" + bName + "' for shader '" + m.shader + "'"};
-                const auto h = bIt->second;
+                const auto h = m.buffers.at(bName);
                 const auto bvIt = bufVersion.find(handleKey(h.slot, h.generation));
                 const std::uint64_t ver = bvIt != bufVersion.end() ? bvIt->second : 1u;
                 const auto* bObj = objects->find(cache->object(h, ver));

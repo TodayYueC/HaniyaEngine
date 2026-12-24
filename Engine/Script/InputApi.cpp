@@ -49,9 +49,14 @@ JSValue jsNativeProblem(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
 
 JSValue jsInputMouse(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
-    std::int32_t btn = -1;
-    if (!inst || argc < 1 || JS_ToInt32(ctx, &btn, argv[0]) != 0 || btn < 0 || btn >= static_cast<int>(InputState::mouseButtonCount))
-        return JS_FALSE;
+    std::int64_t btn = 0;
+    if (argc && JS_IsString(argv[0])) {
+        const auto control = controlNamed("mouse:" + jsReadString(ctx, argv[0]));
+        if (const auto* c = std::get_if<Control>(&control); c && c->kind == Control::Kind::MouseButton) btn = c->index;
+    } else if (argc && JS_IsNumber(argv[0]) && JS_ToInt64(ctx, &btn, argv[0]) != 0)
+        return JS_EXCEPTION;
+    if (btn < 1 || btn >= std::int64_t(InputState::mouseButtonCount))
+        return throwError(ctx, Error{ErrorCode::InvalidValue, "input.mouse", mouseButtonHelp});
     const auto& in = inst->host->input;
     const auto v = magic == 0 ? in.mouseDown[btn] : magic == 1 ? in.mousePressed[btn] : in.mouseReleased[btn];
     return JS_NewBool(ctx, v != 0);

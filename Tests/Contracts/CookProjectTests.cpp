@@ -202,13 +202,12 @@ export const g = defineAsset("after", () => gen.box({ width: state }));
         out << edit;
     }
     const auto second = good(f, cache.path);
-    only(second, "generator:", {"generator:random", "generator:counter", "generator:state", "generator:short", "generator:list", "generator:class"}, "after a comment");
+    only(second, "generator:", {"generator:counter", "generator:class"}, "after a comment");
     only(second, "content:", {}, "after a comment");
-    has(second, "generator:random", "random of dist/main.js, which holds an object of class SeededRng");
     has(second, "generator:counter", "counter of dist/main.js, which holds a function made while loading");
-    has(second, "generator:state", "it changes the variable state");
-    has(second, "generator:list", "it changes the variable list");
-    need(node(first, "generator:after").outcome.product == node(second, "generator:after").outcome.product, "a value after a change is not followed");
+    // What the others leave in variables comes from the cache with their content.
+    for (const char* id : {"generator:random", "generator:state", "generator:short", "generator:list", "generator:after"})
+        need(node(first, id).outcome.product == node(second, id).outcome.product, std::string(id) + " is another when it comes from the cache");
 }
 
 // However a module changes what all modules share, an old cache gives what an empty one does.

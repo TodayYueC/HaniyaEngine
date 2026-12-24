@@ -15,7 +15,7 @@ endif()
 set(cook_js "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Cook/Js")
 haniya_embed("${PROJECT_BINARY_DIR}/generated/CookScripts.inc" cookScripts
   acorn.js "${acorn_SOURCE_DIR}/dist/acorn.js" Facts.js "${cook_js}/Facts.js" Capture.js "${cook_js}/Capture.js"
-  Look.js "${cook_js}/Look.js" Calls.js "${cook_js}/Calls.js" Function.js "${cook_js}/Function.js")
+  Look.js "${cook_js}/Look.js" Restore.js "${cook_js}/Restore.js" Calls.js "${cook_js}/Calls.js" Function.js "${cook_js}/Function.js")
 set(cook_digest "${PROJECT_BINARY_DIR}/generated/EngineDigest.inc")
 set(digested)
 foreach(module Base World Render Assets Content Import Formats Script Extensions Cook)
@@ -46,7 +46,7 @@ add_library(haniya_cook STATIC
   Engine/Cook/Project.cpp
   Engine/Cook/Shaders.cpp
   Engine/Cook/Report.cpp
-  Engine/Cook/Reuse.cpp)
+  Engine/Cook/Reuse.cpp Engine/Cook/Remembered.cpp)
 target_sources(haniya_cook PRIVATE "${PROJECT_BINARY_DIR}/generated/EngineDigest.inc")
 target_include_directories(haniya_cook PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Cook/include" PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(haniya_cook PUBLIC haniya_runtime PRIVATE haniya_script_native haniya_zip nlohmann_json::nlohmann_json Threads::Threads)

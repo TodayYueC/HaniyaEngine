@@ -6,8 +6,11 @@
 #include "TextureBaker.hpp"
 #include <haniya/renderer/Baked.hpp>
 #include <haniya/renderer/Library.hpp>
+#include "ShaderMemory.hpp"
 #include "V2Shaders.hpp"
 #include "V2Sound.hpp"
+#include "V2Command.hpp"
+#include <haniya/cook/Reuse.hpp>
 #include <haniya/base/Digest.hpp>
 #include <haniya/base/Paths.hpp>
 #include <algorithm>
@@ -94,6 +97,7 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
     makeDevice(plan.needs);
     // A release is to run here as it does for players, who get what is compiled and nothing else.
     renderer::attachCompiler(*materials, manifest.built && !manifest.built->shaderCompiler ? nullptr : compiler.get());
+    if (!manifest.built) rememberShaders(*compiler, manifest);
     compiler->setFiles(v2shaders::includes(manifest.shadersDir, v2shaders::projectFiles(manifest)));
     check(v2shaders::loadProjectShaders(manifest, *materials));
     const fs::path exeDir = executableDirectory();
@@ -167,6 +171,12 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
         if (onPart) onPart(system, part, ms);
     };
     callbacks.replay = replay;
+    // Static content whose code did not change comes from the build cache, as in a preview.
+    if (!manifest.built) {
+        auto reused = cook::reuseGenerators(manifest, textHost(), [this](std::vector<std::string> lines) { slowContent = std::move(lines); });
+        if (auto* error = std::get_if<base::Error>(&reused)) std::cerr << "static content is made anew every time: " << error->path << ": " << error->message << "\n";
+        else callbacks.loading = std::get<0>(std::move(reused));
+    }
     session = require(runtime::Session::open(manifest.manifestPath, seed, std::move(callbacks)));
     native = require(native::Parts::start(*device, session->extensions(), plan));
     script::InputState in = session->input();
@@ -238,6 +248,11 @@ void V2Host::step() {
     in.textInput = window_.contains("textInput") && !window_.at("textInput").is_null();
     if (std::exchange(clipboardAsked_, false)) in.clipboard = window_.value("clipboard", std::string{});
     session->setInput(in);
+}
+
+void V2Host::checkDrawn() {
+    const auto frame = require(session->extract(++sequence));
+    for (std::size_t i = 0; i < frame->materials.size(); ++i) check(materials->inputsOf(frame->materials[i].second, frame->materialNames[i]));
 }
 
 Json V2Host::takeLog() {

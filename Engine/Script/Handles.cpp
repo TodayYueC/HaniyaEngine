@@ -205,7 +205,9 @@ JSValue packEntity(JSContext* ctx, EntityHandle h) {
     return JS_NewBigUint64(ctx, packed);
 }
 
-Result<std::uint64_t> unpackSeed64(JSContext*, JSValueConst val, std::string_view path) {
+Result<std::uint64_t> unpackSeed64(JSContext* ctx, JSValueConst val, std::string_view path) {
+    if (const auto key = JS_IsObject(val) ? assetKeyOf(ctx, val) : std::string{}; !key.empty())
+        return Error{ErrorCode::InvalidValue, std::string(path), "is the asset \"" + key + "\", not its handle; use ctx.mesh(\"" + key + "\"), ctx.material(\"" + key + "\") or ctx.texture(\"" + key + "\")"};
     if (!JS_IsBigInt(val))
         return Error{ErrorCode::InvalidValue, std::string(path), "expected 64-bit unsigned bigint, not number or other type"};
     std::uint64_t out = 0;

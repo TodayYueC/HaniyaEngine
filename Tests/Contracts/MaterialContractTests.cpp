@@ -327,6 +327,21 @@ float4 fsMain(RawOut i) : SV_Target {
     const auto afterBad = renderFrame(dev, materials, w, res, 64, 64, opt, 3);
     CHECK(afterBad.rgba == good.rgba);
 
+    // Each stage binds the inputs it reads; without it a shader would compile and draw something else.
+    const auto without = [&](std::string_view line) {
+        rr::ShaderSource s = raw;
+        s.code.erase(s.code.find(line), line.size());
+        return materials.compile(s);
+    };
+    CHECK(!without("    bindMaterial(mat);\n"));  // The vertex stage reads none.
+    const auto unbound = without("    bindMaterial(i.mat);\n");
+    CHECK(unbound && unbound->path == "shader.m2b_dissolve" && unbound->message.starts_with("line 18: fsMain reads ") && unbound->message.find("bindMaterial") != std::string::npos);
+    rr::ShaderSource helped = raw;
+    helped.code.replace(helped.code.find("bindMaterial(i.mat);"), 20, "ready(i.mat);       ");
+    helped.code = "void ready(uint mat) { bindMaterial(mat); }\n" + helped.code;
+    ok(materials.compile(helped));
+    ok(materials.compile(raw));
+
     rr::ShaderSource badHook;
     badHook.name = "m2b_surface";
     badHook.mode = rr::ShaderMode::Hooks;

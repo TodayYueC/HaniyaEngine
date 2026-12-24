@@ -71,6 +71,7 @@ struct Outcome {
     std::string key;             // SHA-256 over everything that decides the product.
     Values inputs;               // What the key was made of: name and value or digest, in key order.
     std::string reason;          // Why it was not reused.
+    bool always = false;         // It cannot be reused by the next build either.
     std::string product;         // SHA-256 of the bytes.
     std::uint64_t bytes = 0;
     double milliseconds = 0;

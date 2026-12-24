@@ -56,7 +56,7 @@ G03 分步交付，本页记录已完成的部分，以及仍未完成的部分�
    - 材质随实例记录，不再需要逐次绘制切换，所以同一区段（不透明、半透明、画布）内相邻、并且网格、版本、索引区间、管线（解析后的材质着色器和双面属性）、镜像性都相同的条目，合成一次实例化绘制。
    - 不同的小网格也合成一次调用（`mergeDraws`）：索引不超过 256 KiB 的网格共用索引页，每条绘制从实例数据中查自己的顶点位置，一次多重间接绘制画完相邻的、除网格与材质参数外都相同的批次。顺序、剔除粒度与拾取不变。线、点、`Raw` 着色器与文字不参与。
    - 实例化绘制按实例顺序光栅化，所以半透明条目仍按从后到前、画布条目仍按层的顺序叠加。
-   - 半透明条目（`blendedBegin` 之后）做深度测试但不写深度，按 alpha 混合。
+   - 半透明条目（`blendedBegin` 之后）做深度测试但不写深度，按 alpha 混合。远近沿相机的视线方向计算，不是到相机的直线距离；2D 游戏用 `z` 分层时，物体在画面任何位置都不会叠错。
 4. **画布。** 3D 之后绘制 `[canvasBegin, end)`：不测深度、按 alpha 混合，顺序由 `Frame` 决定（层、次序、槽位）。关闭 3D 不影响画布。不同颜色或纹理的精灵共用一个网格时只需一次绘制。
 5. **ID 通道。** 只画 `pick != 0` 的条目，混合关闭，画布叠在最上面。像素值等于 `Frame::pick` 返回的 `Hit::pick`。alpha 遮罩被剔掉的像素不产生 ID。
 6. **镜像。** 世界矩阵行列式为负时，正面切换为顺时针（`setFrontFace`），所以负缩放的单面物体不会被误剔。法线使用逆转置矩阵，光照与未镜像的物体一致。
@@ -130,6 +130,7 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 - **绘制计划的沿用。** 记录与批次（含其 GPU 缓冲区）按视图、级联和 `renderScene` Pass 跨帧保留，氛围、自定义着色器和自定义 Pass 开启时同样适用。
   - 绘制顺序、可见性、材质绑定、槽位、图层和着色器代次都不变时直接沿用，移动物体或相机只改变像素；
   - 任何着色器重新编译都会重建，因为着色器决定哪些条目可以合批；
+  - 物体移动时只复制它所在的那一块条目（每块 256 个），其余各帧共用；顺序改变时按置换搬动槽位。1.7 万个精灵、其中 3000 个在动的 2D 场景（`Tests/Benchmarks/Board`），CPU 每帧由 9.3 毫秒降到 2.6 毫秒；
   - 半透明条目的深度顺序真的改变时，全部计划重建。仅仅移动相机而顺序不变时不重建（`IncrementalFrame` 与 `RenderGraph` 有回归测试）；
   - 需要自己的半透明顺序的视图（非首个视图且半透明条目多于一个）每帧重建。
 - **GPU 剔除。** 每个视图依次运行三个计算调度，之间用屏障分隔：
@@ -311,7 +312,7 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
   - `renderScene` Pass 与主场景采样同样的阴影、IBL、材质纹理和缓冲，半透明按自己的相机排序。`Offscreen` 与 `BeforeShadow` 早于阴影通道，因此没有阴影；需要阴影时用 `BeforeOpaque` 或更晚的插槽。
 - **声明式 `GraphicsPass` / `ComputePass` 与命名 RT（`Pipeline.hpp` / `PassCompiler.{hpp,cpp}` / `PassBinding.cpp` / `CustomPasses.{hpp,cpp}`）**：
   - `Options::pipeline`（`RenderPipelineDesc`）开放命名瞬时 `targets` 与多插槽 `passes`（`Offscreen`/`BeforeShadow`/`BeforeOpaque`/`AfterOpaque`/`AfterTransparent`/`BeforePost`/`AfterPost`）；
-  - `ShaderMode::Compute`（`[shader("compute")] csMain`、`RWByteAddressBuffer` + `binding 3` `RWTexture2D<float4>`）与 `ShaderMode::Pass`（全屏三角形 + `float4 effect(float2 uv)` + `ByteAddressBuffer` 只读缓冲 + `sceneColor`/`sceneDepth`/`linearizeDepth`）经 `PassCompiler` 编译并复用 `#line` 诊断与回滚；全屏 `effect(uv)` 使用 `ShaderMode::Pass`，自定义顶点数/实例数绘制（如 `draw(6, 100000)`）使用 `ShaderMode::Raw`，并在 `vsMain`/`fsMain` 读取命名绑定前调用 `bindMaterial(0u)`；`source(uv)` 仅在输入与输出同尺寸时对当前像素逐像素精确读取，输出到缩放 RT 时按 `uv` 采样整幅图像；
+  - `ShaderMode::Compute`（`[shader("compute")] csMain`、`RWByteAddressBuffer` + `binding 3` `RWTexture2D<float4>`）与 `ShaderMode::Pass`（全屏三角形 + `float4 effect(float2 uv)` + `ByteAddressBuffer` 只读缓冲 + `sceneColor`/`sceneDepth`/`linearizeDepth`）经 `PassCompiler` 编译并复用 `#line` 诊断与回滚；全屏 `effect(uv)` 使用 `ShaderMode::Pass`，自定义顶点数/实例数绘制（如 `draw(6, 100000)`）使用 `ShaderMode::Raw`，并在 `vsMain`/`fsMain` 读取命名绑定前调用 `bindMaterial(0u)`，漏写时编译报错并指出是哪个阶段（`RawShaderCheck`）；`source(uv)` 仅在输入与输出同尺寸时对当前像素逐像素精确读取，输出到缩放 RT 时按 `uv` 采样整幅图像；
   - `GraphicsPass` 支持默认全屏 `draw(3)`、实例化 `draw(vertices, instances)`（如 10 万级 GPGPU 粒子直接消费 `ComputePass` 的 `Storage` 缓冲）、可选 `drawIndirect`、`Offscreen` 场景离屏渲染（`renderScene` + `viewIndex` 或自定义 `PassCamera` 到持久化 `RenderTarget | Sampled` 纹理供 3D 监视器采样）；`Offscreen` `renderScene` 不会自动排除采样其输出纹理的网格，须用相机 `lens.layers` 或视锥把监视器网格自身隔离在外，避免同一纹理边写边采的反馈环；`binding 0` 同时提供 `TextureCube cubeTextures[]` 与 `Texture2DArray arrayTextures[]` 别名声明。
 - **多个输出、混合、颜色通道、深度比较与模板（`M3-H`，`render/DrawState.hpp`，测试 `DrawState`）**：
   - `pass` 与 `raw` 着色器可以声明 `outputs: { albedo: "vec4", id: "uint" }`，此时写 `Outputs effect(float2 uv)`（`raw` 为 `fsMain` 返回 `Outputs`）；没有写满的通道补 `0, 0, 0, 1`（只对 `pass`）。Pass 用同名的 `outputs` 说明每个输出去哪里：命名目标、`sceneColor`，或纹理的某一级 `mip` 与某一层 `layer`，各自有 `clearColor`、`blend` 与 `channels`。数量上限来自显卡的 `maxColorAttachments`。尺寸不一致、着色器写整数而目标是浮点等情形会报错并指明输出名；

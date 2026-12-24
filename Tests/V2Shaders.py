@@ -53,6 +53,44 @@ def make(folder, late, build):
     return folder
 
 
+def mistakes(haniya, flags, d):
+    """Compiled shaders are kept for the next run, and mistakes are told by runs that draw nothing, too."""
+    project = make(d/"kept", 100, {"cache": str(d/"kept-cache")})
+    material = """import { defineAsset, defineMaterial, defineSystem, defineTest, gen, MeshInstance, Transform } from "@haniya/engine";
+defineMaterial("ore", { shader: "warm", uniforms: { UNIFORMS } });
+defineAsset("lump", () => gen.box());
+defineMaterial("later", { shader: "warm" });  // Nothing is drawn with it, so it may still get what it lacks.
+defineSystem({ name: "mine", run(ctx) { if (ctx.tick === 0n) { const e = ctx.spawn(); ctx.add(e, Transform, {}); ctx.add(e, MeshInstance, { mesh: ctx.mesh("lump"), material: ctx.material("ore") }); } } });
+defineTest("one", function* () { yield 1; });
+"""
+    (project/"dist/ore.test.js").write_text(material.replace("UNIFORMS", "heat: 2"), encoding="utf8")
+    (project/"Shaders/warm.slang").write_text('#include "lib/heat.slang"\nvoid surface(inout Surface s, SurfaceContext ctx) { s.albedo.rgb *= heated(u.heat); }\n', encoding="utf8")
+    (project/"Shaders/warm.shader.json").write_text('{"mode": "hooks", "hooks": ["surface"], "uniforms": {"heat": "float"}}', encoding="utf8")
+    include = project/"Shaders/lib/heat.slang"
+    include.write_text("float heated(float x) { return x; }\n", encoding="utf8")
+    products = lambda: sum(1 for p in (d/"kept-cache").rglob("*") if p.is_file())
+    test = lambda code=0: run(haniya, "test", *flags, project, code=code).stdout
+    test()
+    kept = products()
+    test()
+    assert kept > 8 and products() == kept, f"{kept} files in the cache became {products()}"
+    include.write_text("float heated(float x) { return y; }\n", encoding="utf8")
+    assert "lib/heat.slang:1" in test(1), "a mistake in an included file was hidden by what was kept"
+    include.write_text("float heated(float x) { return x * x; }\n", encoding="utf8")
+    test()
+    assert products() > kept
+    (project/"dist/ore.test.js").write_text(material.replace("UNIFORMS", ""), encoding="utf8")
+    assert "missing required uniform 'heat'" in test(2)
+    (project/"dist/ore.test.js").unlink()
+
+    def ask(ops):
+        (d/"ask.json").write_text(json.dumps({"viewport": [64, 64], "ops": ops}), encoding="utf8")
+        return run(haniya, "v2", *flags, project, d/"ask.json", code=1).stdout
+    assert "1 left, 2 middle, 3 right" in ask([{"op": "input", "mouseDown": [0]}])
+    capture = {"op": "capture", "path": str(d/"twice.png")}
+    assert "is there already" in ask([{"op": "input", "mouseDown": ["right"]}, {"op": "step", "count": 1}, capture, capture])
+
+
 def main():
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
     haniya, player, with_compiler = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -115,6 +153,7 @@ def main():
         assert any("slang" in p.name for p in (d/"pack").iterdir()) and packed["start"]["firstPictureMs"] > 0, packed
         run(haniya, "pack", "--cache", d/"cache", "--out", d/"small", project)
         assert not any("slang" in p.name for p in (d/"small").rglob("*"))
+        mistakes(haniya, flags, d)
     print("V2Shaders: all passed")
 
 

@@ -21,6 +21,7 @@ public:
         const JSPropertyDescriptor* now{};  // Of an added or changed one.
         JSValueConst prototype = JS_UNDEFINED;
     };
+    const std::string* name(JSValueConst value) const;  // Null for what is not among them.
     void changes(const std::function<void(const Change&)>& each) const;
 
 private:

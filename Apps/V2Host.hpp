@@ -46,6 +46,7 @@ struct V2Host {
     std::unique_ptr<VulkanObservation> observation;
     ObservedFrame image;
     std::vector<std::string> log;  // What the scripts printed; whoever reports it empties it.
+    std::vector<std::string> slowContent;  // What the last open made again though nothing changed, and why.
     Json takeLog();  // As one text, or null.
     bool server = false;                 // Set these before open.
     std::vector<std::string> arguments;
@@ -67,6 +68,7 @@ struct V2Host {
     void checkViewport() const;
     std::uint64_t gpuBytes() const;
 
+    void checkDrawn();  // What drawing would refuse of the materials in the picture, without drawing: tests do not draw.
 private:
     void hear();  // One step.
     Json audio(const Json& op);

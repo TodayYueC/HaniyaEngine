@@ -107,7 +107,7 @@ Result<std::string> Host::resumeTest(std::size_t index, std::string_view answer,
 void emitTestingDts(std::ostream& out) {
     out << R"(  export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
   /** An operation of `haniya v2`, such as { op: "capture", path: "a.png" } or { op: "query", x: 10, y: 10 }. */
-  export interface TestRequest { readonly op: string; readonly [key: string]: JsonValue; }
+  export interface TestRequest { readonly op: string; readonly [key: string]: JsonValue | undefined; }
   /** Looks at the world between steps and acts on it through input. A failed check ends the test and reports the step, the
       object, the expected and the actual value, and the line. */
   export interface TestContext {

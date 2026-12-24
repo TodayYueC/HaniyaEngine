@@ -22,6 +22,12 @@ struct SharedChange {
     Captured value;     // All about it, as text, or why that is not known.
     std::string added;  // The name of a property that was not there before.
 };
+// What a generator did to a top-level variable.
+struct Assigned {
+    std::string module, name;
+    std::string value;  // As JavaScript.
+    bool same = false;  // The variable holds the object it held before, with other things in it.
+};
 using SharedChanges = std::map<std::string, SharedChange>;  // By name, such as "Math.extra".
 
 struct GeneratorProduct {
@@ -55,6 +61,7 @@ struct BuildPlan {
     std::map<std::string, Module> modules;
     std::string capture;  // The source of Capture.js.
     std::string look;     // The source of Look.js.
+    std::string restore;  // The source of Restore.js.
     std::vector<Site> sites;
 };
 
@@ -66,6 +73,12 @@ public:
     // Tells whether two values look alike; with `why` set they could differ out of sight.
     virtual Captured look(const std::string& module, const std::string& name, bool functions) = 0;
     virtual SharedChanges shared() = 0;                 // However they were made.
+    // Keeps the values of these variables, and afterwards tells what became of some of them: what assign() needs to do
+    // it again, or why that cannot be done. The indices are those of the variables of hold().
+    using Variable = std::pair<std::string, std::string>;  // Module and name.
+    virtual void hold(const std::vector<Variable>&) = 0;
+    virtual Result<std::vector<Assigned>> changes(const std::vector<std::size_t>& changed) = 0;
+    virtual Status assign(const std::vector<Assigned>&) = 0;
     virtual std::size_t nodes() const = 0;   // Declared so far.
     virtual std::size_t others() const = 0;  // Components, events, systems and tests, and what was logged outside of static generators.
 };

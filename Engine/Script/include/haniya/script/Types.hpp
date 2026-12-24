@@ -102,7 +102,8 @@ struct Budget {
 
 struct TextStyle {
     float size = 16.0f;
-    std::uint8_t align = 0;  // 0 Left, 1 Center, 2 Right
+    std::uint8_t align = 0;     // 0 Left, 1 Center, 2 Right
+    std::uint8_t baseline = 0;  // 0 Alphabetic, 1 Top, 2 Middle, 3 Bottom
     float lineHeight = 1.25f;
     float maxWidth = 0.0f;
     std::string font;  // Name in the project's fonts; empty means "default".
@@ -125,7 +126,7 @@ struct TextOutline {
 struct LabelDesc {
     std::string text;
     float size = 16.0f;
-    std::uint8_t align = 0;
+    std::uint8_t align = 0, baseline = 0;  // As in TextStyle.
     float lineHeight = 1.25f;
     float maxWidth = 0.0f;
     render::Color color{};
