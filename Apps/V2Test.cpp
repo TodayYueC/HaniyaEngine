@@ -1,4 +1,5 @@
 #include "V2Test.hpp"
+#include "Recordings.hpp"
 #include <chrono>
 #include <utility>
 
@@ -42,9 +43,17 @@ Json play(V2Host& host, std::size_t index, std::uint64_t maxSteps) {
         }
     }
 }
+
+// The name of a test as that of a file, whatever is in it.
+std::filesystem::path fileOf(std::string name) {
+    for (char& c : name)
+        if (static_cast<unsigned char>(c) < ' ' || std::string_view("<>:\"/\\|?*.").find(c) != std::string_view::npos) c = '-';
+    return base::pathOf(name + ".replay");
+}
 }  // namespace
 
-Json runTests(V2Host& host, const std::filesystem::path& project, const std::string& filter, std::uint64_t maxSteps) {
+Json runTests(V2Host& host, const std::filesystem::path& project, const std::string& filter, std::uint64_t maxSteps, const std::filesystem::path& records) {
+    if (!records.empty()) std::filesystem::create_directories(records);
     host.tests = true;
     host.open(project, 1);
     const auto tests = host.session->host().tests();
@@ -57,6 +66,7 @@ Json runTests(V2Host& host, const std::filesystem::path& project, const std::str
             host.close();
             host.open(project, 1);
         }
+        if (!records.empty()) v2host::check(host.session->recordStart(host.session->manifest().tickHz));
         const auto start = std::chrono::steady_clock::now();
         auto failure = play(host, i, maxSteps);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -64,6 +74,11 @@ Json runTests(V2Host& host, const std::filesystem::path& project, const std::str
         Json item = {{"test", tests[i].name}, {"source", tests[i].location}, {"passed", passed},
                      {"steps", host.session->simulation().tick().value}, {"seconds", std::round(seconds * 1000) / 1000}};
         if (auto log = host.takeLog(); !log.is_null()) item["log"] = std::move(log);
+        if (!records.empty()) {
+            const auto file = records / fileOf(tests[i].name);
+            (void)recordings::save(file, v2host::require(host.session->recordFinish()));
+            item["replay"] = base::pathText(file);
+        }
         if (!passed) item["failure"] = std::move(failure);
         out[passed ? "passed" : "failed"] = out[passed ? "passed" : "failed"].get<int>() + 1;
         out["tests"].push_back(std::move(item));

@@ -122,7 +122,7 @@ world::Status V2Play::advance() {
     if (!session_->simulation().tick().value) due.steps = std::max(due.steps, 1u);  // Games set up their look in the first one.
     audio_->pass(std::chrono::duration<double>(now - last_).count());
     last_ = now;
-    for (std::uint32_t i = 0; i < due.steps && !asked_.quit; ++i)
+    for (std::uint32_t i = 0; i < due.steps && !(options_.replay ? session_->replayed() : asked_.quit); ++i)
         if (auto error = step()) return error;
     alpha_ = look_->settings.interpolate && session_->simulation().tick().value ? due.alpha : 1;
     return {};

@@ -3,6 +3,7 @@
 #include "V2Host.hpp"
 #include "V2InputJson.hpp"
 #include "Png.hpp"
+#include "Recordings.hpp"
 #include "ProcessMemory.hpp"
 #include "V2PipelineJson.hpp"
 #include "V2Shaders.hpp"
@@ -86,6 +87,8 @@ Json V2Host::query(const Json& op) {
 
 Json V2Host::run(const Json& op) {
     const auto kind = op.at("op").get<std::string>();
+    if (replay && (kind == "input" || kind == "action" || kind == "reload" || kind == "recordStart"))
+        throw std::invalid_argument(kind + ": the recording named by \"play\" says what happens in this game");
     if (kind == "describe") {
         auto doc = Json::parse(session->host().describe());
         Json m = session->host().metrics();
@@ -121,13 +124,15 @@ Json V2Host::run(const Json& op) {
     if (kind == "step") {
         const auto count = op.value("count", std::uint64_t{1});
         const bool drawn = op.value("render", false);  // Every step, as a window running at the step rate does.
-        for (std::uint64_t i = 0; i < count && !quit(); ++i) {
+        for (std::uint64_t i = 0; i < count && !(replay ? session->replayed() : quit()); ++i) {
             step();
             if (drawn) ensureFrame(1, true);
         }
         Json m = session->host().metrics();
         for (const auto& [k, v] : session->extensions().metrics()) m[k] = v;
-        return {{"tick", session->simulation().tick().value}, {"metrics", std::move(m)}};
+        Json out = {{"tick", session->simulation().tick().value}, {"metrics", std::move(m)}};
+        if (replay && session->replayed()) out["replay"] = recordings::report(session->replayReport());
+        return out;
     }
     if (kind == "capture") {
         if (op.contains("alpha")) {
@@ -224,32 +229,13 @@ Json V2Host::run(const Json& op) {
         return {{"ok", true}};
     }
     if (kind == "recordFinish") {
-        auto rec = require(session->recordFinish());
-        const std::string text = world::encode(rec);
-        if (op.contains("path")) {
-            std::ofstream out(op.at("path").get<std::string>(), std::ios::binary);
-            if (!out) throw std::runtime_error("cannot write replay file");
-            out << text;
-        }
-        return {{"ticks", rec.ticks}, {"bytes", text.size()}};
+        const auto rec = require(session->recordFinish());
+        const auto bytes = op.contains("path") ? recordings::save(base::pathOf(op.at("path").get<std::string>()), rec) : world::encode(rec).size();
+        return {{"ticks", rec.ticks}, {"bytes", bytes}};
     }
     if (kind == "replay") {
-        auto rec = require(world::decode(readText(op.at("path").get<std::string>())));
-        auto rep = require(session->verifyReplay(rec, textBridge->callbacks(session->manifest())));
-        Json out = {{"matches", rep.matches()}, {"rebound", rep.rebound()}, {"compared", rep.compared}};
-        if (rep.divergedAt) {
-            out["divergedAt"] = rep.divergedAt->value;
-            Json parts = Json::array();
-            for (const auto& p : rep.parts) parts.push_back(p.name);
-            out["parts"] = std::move(parts);
-        }
-        if (rep.error) out["error"] = diag(*rep.error);
-        if (rep.rebound()) {
-            Json mm = Json::array();
-            for (const auto& m : rep.mismatches) mm.push_back({{"what", m.what}, {"name", m.name}});
-            out["mismatches"] = std::move(mm);
-        }
-        return out;
+        const auto rec = recordings::load(base::pathOf(op.at("path").get<std::string>()));
+        return recordings::report(require(session->verifyReplay(*rec, textBridge->callbacks(session->manifest()))));
     }
     throw std::invalid_argument("there is no operation " + kind + "; operations are " + operationNames());
 }

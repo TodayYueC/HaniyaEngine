@@ -30,7 +30,9 @@ void Session::recordInput() {
 
 Result<world::Recording> Session::recordFinish() {
     if (!recorder_) return Error{ErrorCode::InvalidValue, "record", "recording is not active"};
-    auto rec = recorder_->finish(host_->bindings());
+    auto bound = host_->bindings();
+    std::erase_if(bound, [](const world::Binding& b) { return b.kind == "module" && b.name.ends_with(".test.js"); });  // Of `haniya test` alone.
+    auto rec = recorder_->finish(std::move(bound));
     recorder_.reset();
     lastRecordedInput_.reset();
     return rec;
@@ -52,47 +54,56 @@ Result<world::ReplayReport> Session::verifyReplay(const world::Recording& record
     seeNothing(callbacks);
     callbacks.print = nullptr;
     callbacks.device = callbacks_.device;
-    callbacks.savedBindings.clear();  // Those of the recording apply; the values of actions are recorded too.
-    callbacks.saveBindings = nullptr;
-    callbacks.replays = true;
+    callbacks.replay = {std::shared_ptr<const world::Recording>(), &recording};
     auto fresh = Session::open(manifest_.manifestPath, recording.seed, std::move(callbacks), budget_);
     if (auto* err = std::get_if<Error>(&fresh)) return *err;
     auto& s = *std::get<std::unique_ptr<Session>>(fresh);
-    auto applyChange = [&](const world::Change& c) -> Result<world::Binding> {
-        const auto is = [&](const char* name) { return c.binding.kind == "input" && c.binding.name == name; };
-        if (is("state")) {
-            auto decoded = decodeInputState(c.binding.value);
-            if (auto* err = std::get_if<Error>(&decoded)) return *err;
-            auto& next = std::get<script::InputState>(decoded);
-            next.system = s.input().system;
-            s.setInput(next);
-            return c.binding;
-        }
-        if (is("system")) {
-            auto decoded = decodeSystemInfo(c.binding.value);
-            if (auto* err = std::get_if<Error>(&decoded)) return *err;
-            auto next = s.input();
-            next.system = std::get<script::SystemInfo>(std::move(decoded));
-            s.setInput(next);
-            return c.binding;
-        }
-        if (is("arrived")) {
-            auto decoded = decodeArrivals(c.binding.value);
-            if (auto* err = std::get_if<Error>(&decoded)) return *err;
-            auto& arrived = std::get<0>(decoded);
-            if (auto err = s.host_->deliver(arrived)) return *err;
-            return world::Binding{c.binding.kind, c.binding.name, encodeArrivals(arrived)};  // Tasks ran again.
-        }
-        if (is("bindings")) {
-            auto decoded = parseBindings(c.binding.value, "replay.bindings");
-            if (auto* err = std::get_if<Error>(&decoded)) return *err;
-            if (auto lost = s.actionMap_->restore(std::get<ActionMap::Map>(std::move(decoded))); !lost.empty()) return lost.front();
-            return c.binding;
-        }
-        return Error{ErrorCode::Unsupported, "replay.change", "unsupported recorded change: " + c.binding.kind};
-    };
-    return world::replay(recording, s.simulation(), [&] { return s.host().bindings(); }, applyChange,
-                         [&] { return s.syncLabels(); });
+    while (!s.playback_->over()) (void)s.step();  // What goes wrong is in the report.
+    return s.replayReport();
+}
+
+Status Session::playBack() {
+    auto started = world::Playback::start(callbacks_.replay, *simulation_, [this](const world::Change& c) { return applyRecorded(c); });
+    if (auto* err = std::get_if<Error>(&started)) return *err;
+    playback_.emplace(std::get<world::Playback>(std::move(started)));
+    return {};
+}
+
+bool Session::replayed() const noexcept { return playback_ && playback_->over(); }
+world::ReplayReport Session::replayReport() const { return playback_->finish(host_->bindings()); }
+
+Result<world::Binding> Session::applyRecorded(const world::Change& c) {
+    const auto is = [&](const char* name) { return c.binding.kind == "input" && c.binding.name == name; };
+    if (is("state")) {
+        auto decoded = decodeInputState(c.binding.value);
+        if (auto* err = std::get_if<Error>(&decoded)) return *err;
+        auto& next = std::get<script::InputState>(decoded);
+        next.system = input().system;
+        host_->setInput(next);
+        return c.binding;
+    }
+    if (is("system")) {
+        auto decoded = decodeSystemInfo(c.binding.value);
+        if (auto* err = std::get_if<Error>(&decoded)) return *err;
+        auto next = input();
+        next.system = std::get<script::SystemInfo>(std::move(decoded));
+        host_->setInput(next);
+        return c.binding;
+    }
+    if (is("arrived")) {
+        auto decoded = decodeArrivals(c.binding.value);
+        if (auto* err = std::get_if<Error>(&decoded)) return *err;
+        auto& arrived = std::get<0>(decoded);
+        if (auto err = host_->deliver(arrived)) return *err;
+        return world::Binding{c.binding.kind, c.binding.name, encodeArrivals(arrived)};  // Tasks ran again.
+    }
+    if (is("bindings")) {
+        auto decoded = parseBindings(c.binding.value, "replay.bindings");
+        if (auto* err = std::get_if<Error>(&decoded)) return *err;
+        if (auto lost = actionMap_->restore(std::get<ActionMap::Map>(std::move(decoded))); !lost.empty()) return lost.front();
+        return c.binding;
+    }
+    return Error{ErrorCode::Unsupported, "replay.change", "unsupported recorded change: " + c.binding.kind};
 }
 
 }  // namespace haniya::runtime

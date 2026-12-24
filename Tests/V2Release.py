@@ -135,6 +135,33 @@ def pack(exe, project, d, name):
     return haniya(exe, "pack", "--cache", d/"cache", "--out", d/f"{name}-pack", project)["released"]["package"]
 
 
+def play_packed(exe, flags, project, d, info):
+    """A whole game that a test played, in the program that players get; and what a player does, looked at with haniya."""
+    program = pathlib.Path(info["zip"]).with_suffix("")/info["program"]
+    folder = d/"recordings"
+    test = haniya(exe, "test", *flags, "--record", folder, project, "a whole evening")["tests"][0]
+    quiet = ["--hidden", "--ticks", "100000", "--data", d/"player"]
+    said = json.loads(run([program, *quiet, "--replay", test["replay"], "--times", d/"times.json"]).splitlines()[-1])["replay"]
+    assert said["matches"] and not said["rebound"] and said["step"] == said["steps"] == test["steps"] and said["compared"] > 20, said
+    assert len(json.loads((d/"times.json").read_text())["rows"]) == test["steps"]
+
+    run([program, "--hidden", "--ticks", "90", "--data", d/"player", "--record", d/"player.replay"])
+    request = d/"play.json"
+    look = lambda *ops: json.dumps({"viewport": [320, 180], "play": str(d/"player.replay"), "ops": ops})
+    request.write_text(look({"op": "step", "count": 40}, {"op": "capture", "path": str(d/"moment.png")}, {"op": "step", "count": 500}), encoding="utf8")
+    results = haniya(exe, "v2", *flags, project, request)["results"]
+    assert results[0]["tick"] == 40 and "replay" not in results[0] and results[2]["tick"] == 90 and results[2]["replay"]["matches"], results
+    request.write_text(look({"op": "input", "keysDown": [7]}), encoding="utf8")
+    assert "the recording" in run([exe, "v2", *flags, project, request], code=1)
+
+    # A recording of another game does not fit, and the program says where.
+    text = pathlib.Path(test["replay"]).read_text(encoding="utf8")
+    first = next(line for line in text.splitlines() if line.startswith("digest 60 "))
+    (d/"other.replay").write_text(text.replace(first, " ".join([*first.split()[:2], "0" * 16, first.split()[3]])), encoding="utf8", newline="\n")
+    said = json.loads(run([program, *quiet, "--replay", d/"other.replay"], code=1).splitlines()[-1])["replay"]
+    assert not said["matches"] and said["divergedAt"] == 60 and said["step"] == 61, said
+
+
 def main():
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
     exe, extension, *only = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -177,7 +204,7 @@ def main():
                 bay = (out/"dist/buildings.js").read_text("utf8")
                 assert "gen." not in bay and "geometry" not in bay, bay
                 assert not (out/"Shaders").exists() and b"_haniya" not in (out/"built/shaders.bin").read_bytes()
-                pack(exe, project, d, name)
+                play_packed(exe, flags, project, d, pack(exe, project, d, name))
     print("V2Release: all passed")
 
 

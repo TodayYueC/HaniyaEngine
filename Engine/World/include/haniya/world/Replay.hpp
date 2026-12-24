@@ -139,6 +139,29 @@ struct ReplayReport {
 // Applies a recorded change to the replayed game and returns what it actually applied.
 using ApplyChange = std::function<Result<Binding>(const Change& change)>;
 
+// A recording that is played step by step, for a game that is watched meanwhile. The host steps the simulation:
+//   while (!playback.over()) if (playback.before()) { step; playback.after(); }
+class Playback {
+public:
+    // The simulation must be started and unstepped, set up like the recorded run. Seeds it and queues the inputs.
+    static Result<Playback> start(std::shared_ptr<const Recording> recording, Simulation& simulation, ApplyChange apply = {});
+    bool over() const noexcept;  // At the end of the recording, at the first differing digest or after an error.
+    bool before();               // Applies what changed before the next tick. False when that failed.
+    void after();                // Compares the digest of the tick that ran.
+    void failed(Error error) { report_.error = std::move(error); }  // The step did.
+    const Recording& recording() const noexcept { return *recording_; }
+    ReplayReport finish(std::vector<Binding> bindings) const;  // What there is so far; those of the game as it is now.
+    ReplayReport finish() const { return report_; }
+
+private:
+    Playback() = default;
+    std::shared_ptr<const Recording> recording_;
+    Simulation* simulation_ = nullptr;
+    ApplyChange apply_;
+    ReplayReport report_;
+    std::size_t digest_ = 0, change_ = 0;  // The next ones.
+};
+
 // simulation must be started and unstepped, set up like the recorded run. Seeds it, queues the
 // recorded inputs and steps to the recorded end, stopping at the first differing digest. bindings
 // is called after the run, when imported assets are known. Recorded changes go to apply before

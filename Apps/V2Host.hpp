@@ -49,6 +49,7 @@ struct V2Host {
     Json takeLog();  // As one text, or null.
     bool server = false;                 // Set these before open.
     std::vector<std::string> arguments;
+    std::shared_ptr<const world::Recording> replay;  // Played by the steps instead of input. Set before open.
     bool tests = false;      // Load *.test.js modules. Set before open.
     bool measuring = false;  // The device has timestamps, so `profile` works.
     std::function<void(std::string_view system, std::string_view part, double ms)> onPart;

@@ -1,4 +1,5 @@
 #include "V2VulkanPlayer.hpp"
+#include "Recordings.hpp"
 #include "V2Play.hpp"
 #include "V2Server.hpp"
 #include "V2Shaders.hpp"
@@ -78,8 +79,7 @@ bool shouldRunV2Player(int argc, char** argv) {
         if (a == "--v2" || a == "--server" || a == "--") return true;
         if (!a.starts_with("--") && runtime::isV2Project(fs::path(a))) return true;
     }
-    // A packed game may get options and no project. Scenes of v1 are named.
-    for (int i = 1; i < argc; ++i) if (std::string_view(argv[i]).ends_with(".json")) return false;
+    // A packed game gets options and no project.
     return runtime::isV2Project(exeDirectory() / "project.haniya");
 }
 
@@ -89,7 +89,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     bool smoke = false, startup = false, hidden = false;
     std::uint64_t maxTicks = 0;
     std::uint32_t resizeW = 0, resizeH = 0;
-    fs::path projectPath, dataPath, timesPath;
+    fs::path projectPath, dataPath, timesPath, replayPath, recordPath;
     std::vector<std::string> arguments;
     bool server = false;
 
@@ -113,6 +113,10 @@ int runV2VulkanPlayer(int argc, char** argv) try {
             dataPath = fs::path(argv[++i]);  // Instead of the user's own folder.
         } else if (a == "--times" && i + 1 < argc) {
             timesPath = fs::path(argv[++i]);  // Of every frame, as JSON.
+        } else if (a == "--replay" && i + 1 < argc) {
+            replayPath = fs::path(argv[++i]);  // Plays a recording and says whether the game went the same way.
+        } else if (a == "--record" && i + 1 < argc) {
+            recordPath = fs::path(argv[++i]);  // Keeps what the player does, also when the game breaks.
         } else if (a == "--resize" && i + 1 < argc) {
             if (!parseWxH(argv[++i], resizeW, resizeH))
                 throw std::invalid_argument("--resize expects WxH (e.g. 640x360)");
@@ -140,7 +144,9 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     if (!manifest.built && !v2shaders::projectShaders(manifest).empty())
         throw std::runtime_error(manifest.shadersDir + ": the player runs what haniya build --out writes, with compiled shaders; haniya preview runs the project itself");
 #endif
-    V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, {}, 0, 0, hidden}, std::move(materials));
+    if (!replayPath.empty() && !recordPath.empty()) throw std::invalid_argument("--replay and --record are not for the same run");
+    const auto replay = replayPath.empty() ? nullptr : recordings::load(replayPath);
+    V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, {}, replay, 0, 0, hidden}, std::move(materials));
     play.input().system.arguments = std::move(arguments);
     play.extend = [](runtime::HostCallbacks& callbacks) {
         callbacks.print = [](std::string_view level, std::string_view line) {
@@ -151,6 +157,19 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     check(play.start());
     if (!play.session()) return 0;  // The window was closed while the game opened.
     const auto readyTime = Clock::now();
+    struct Record {
+        runtime::Session* session;
+        const fs::path& path;
+        ~Record() {
+            if (path.empty()) return;
+            try {
+                (void)recordings::save(path, get(session->recordFinish()));
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "%s\n", e.what());
+            }
+        }
+    } record{play.session(), recordPath};
+    if (!recordPath.empty()) check(play.session()->recordStart(manifest.tickHz));
     FrameTimes times;
     bool didResize = false;
     const auto tick = [&] { return play.session()->simulation().tick().value; };
@@ -162,7 +181,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
             break;
         }
         check(smoke || maxTicks > 0 ? play.step() : play.advance());
-        if (play.quit()) break;
+        if (!replay && play.quit()) break;
         times.stepped();
         const auto stats = play.draw();
         if (!stats) {
@@ -189,10 +208,16 @@ int runV2VulkanPlayer(int argc, char** argv) try {
             play.window().setSize(resizeW, resizeH);
             didResize = true;
         }
-        if (smoke || (maxTicks > 0 && tick() >= maxTicks)) break;
+        if (smoke || (maxTicks > 0 && tick() >= maxTicks) || (replay && play.session()->replayed())) break;
     }
 
     if (!timesPath.empty()) times.save(timesPath);
+    if (replay) {
+        auto said = recordings::report(play.session()->replayReport());
+        said["step"] = tick(), said["steps"] = replay->ticks;
+        std::printf("%s\n", nlohmann::json{{"replay", std::move(said)}}.dump().c_str());
+        if (!play.session()->replayReport().matches()) return 1;
+    }
     if (didResize && !startup) {
         (void)play.poll();
         const auto& in = play.input();

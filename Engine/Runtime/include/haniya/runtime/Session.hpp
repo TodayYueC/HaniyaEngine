@@ -74,7 +74,9 @@ struct HostCallbacks {
     // A step begins only when all that scripts asked for before is done. Runs without a clock then always go the same way,
     // unless other computers take part: while a connection is open, steps take their real time.
     bool waitForRequests = false;
-    bool replays = false;  // What scripts ask for is not carried out: the recording says what came of it.
+    // Played again: input and seed come from it, and what scripts ask for is not carried out, because it says what came
+    // of that. Steps end with it, see Session::replayed.
+    std::shared_ptr<const world::Recording> replay;
     // Remember where things were a step ago, which extract needs to show the time between steps.
     bool interpolation = false;
     // Questions for the graphics card, and the answers that have come; with `wait` those to all questions so far.
@@ -139,6 +141,8 @@ public:
 
     [[nodiscard]] Status recordStart(std::uint64_t every = 1);
     [[nodiscard]] Result<world::Recording> recordFinish();
+    bool replayed() const noexcept;  // HostCallbacks::replay is over: at its end, or where the game first differed or broke.
+    world::ReplayReport replayReport() const;
     [[nodiscard]] Result<world::ReplayReport> verifyReplay(const world::Recording& recording, HostCallbacks callbacks = {}) const;
 
     // *.test.js modules belong to `haniya test` alone.
@@ -172,6 +176,8 @@ private:
     void restoreBindings();
     void saveBindings();
     void recordInput();
+    [[nodiscard]] Status playBack();
+    Result<world::Binding> applyRecorded(const world::Change& change);
     [[nodiscard]] Status receive();  // What came of the requests of earlier steps.
     [[nodiscard]] Status syncLabels();
     [[nodiscard]] Status renderTextures();  // Carries out ctx.renderTexture calls of the last step.
@@ -203,6 +209,7 @@ private:
     std::vector<systems::AudioCue> drainedAudio_;
     std::vector<systems::SoundControl> pendingControls_, drainedControls_;
     std::unique_ptr<world::Recorder> recorder_;
+    std::optional<world::Playback> playback_;
     std::optional<Scene> scene_;
     std::unique_ptr<Placement> placement_;
     std::optional<std::string> lastRecordedInput_, lastRecordedSystem_;

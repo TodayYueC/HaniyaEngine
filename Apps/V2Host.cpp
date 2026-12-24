@@ -166,6 +166,7 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
     if (measuring) callbacks.partTime = [this](std::string_view system, std::string_view part, double ms) {
         if (onPart) onPart(system, part, ms);
     };
+    callbacks.replay = replay;
     session = require(runtime::Session::open(manifest.manifestPath, seed, std::move(callbacks)));
     native = require(native::Parts::start(*device, session->extensions(), plan));
     script::InputState in = session->input();

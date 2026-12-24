@@ -3,6 +3,7 @@
 #include "V2Host.hpp"
 #include "V2Server.hpp"
 #include "V2Test.hpp"
+#include "Recordings.hpp"
 #include <algorithm>
 #include <iostream>
 
@@ -49,6 +50,7 @@ void prepare(V2Host& host, const Json& request) {
         host.server = request.at("launch").value("server", false);
         host.arguments = request.at("launch").value("arguments", std::vector<std::string>{});
     }
+    if (request.contains("play")) host.replay = recordings::load(base::pathOf(request.at("play").get<std::string>()));
     if (request.contains("bindings")) host.bindings_ = request.at("bindings");  // What an earlier run saved.
 }
 
@@ -99,13 +101,15 @@ Json profile(int argc, char** argv) {
 
 Json test(int argc, char** argv) {
     const auto usage = usageOf("test");
-    const auto args = parse(argc, argv, usage, {"--size", "--max-steps"});
+    const auto args = parse(argc, argv, usage, {"--size", "--max-steps", "--record"});
     if (args.positional.empty() || args.positional.size() > 2) throw std::invalid_argument(usage);
     const auto scripts = freshScripts(args.positional[0], true);
     return withHost(args, false, [&](V2Host& host) {
         const auto it = args.options.find("--size");
         prepare(host, {{"viewport", it == args.options.end() ? Json{640, 360} : asJson(sizeOf(it->second))}});
-        auto result = runTests(host, args.positional[0], args.positional.size() > 1 ? args.positional[1] : "", number(args, "--max-steps", std::uint64_t{36000}));
+        std::filesystem::path records;
+        if (const auto record = args.options.find("--record"); record != args.options.end()) records = base::pathOf(record->second);
+        auto result = runTests(host, args.positional[0], args.positional.size() > 1 ? args.positional[1] : "", number(args, "--max-steps", std::uint64_t{36000}), records);
         if (!scripts.is_null()) result["typescript"] = scripts;
         return result;
     });

@@ -128,6 +128,11 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     auto session = std::unique_ptr<Session>(new Session(std::move(manifest)));
     session->extensions_ = std::make_unique<extensions::ExtensionManager>();
     session->callbacks_ = std::move(callbacks);
+    if (const auto& replay = session->callbacks_.replay) {  // Its controls apply, and those of the player stay.
+        seed = replay->seed;
+        session->callbacks_.savedBindings.clear();
+        session->callbacks_.saveBindings = nullptr;
+    }
     session->budget_ = budget ? *budget : scriptBudget(session->manifest_.limits);
     session->actionMap_ = std::make_unique<ActionMap>(session->manifest_.actions);
     if (!session->callbacks_.savedBindings.empty()) session->restoreBindings();
@@ -182,7 +187,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
         raw->saveBindings();
         return {};
     };
-    if (!session->callbacks_.replays) {
+    if (!session->callbacks_.replay) {
         session->files_ = std::make_unique<UserFiles>(session->callbacks_.userFolder);
         session->net_ = std::make_unique<net::Network>();
     }
@@ -194,7 +199,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     };
     services.prepareGpu = session->callbacks_.prepareGpu;
     services.gpu = [raw](script::GpuRequest request) {
-        if (raw->callbacks_.replays) return;
+        if (raw->callbacks_.replay) return;
         if (raw->callbacks_.askGpu) raw->callbacks_.askGpu(std::move(request));
         else raw->refused_.push_back({request.id, script::Arrival::Kind::Failed, "unavailable", "this run draws no pictures"});
     };
@@ -259,6 +264,8 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     if (auto err = session->placement_->place()) return *err;
 
     if (auto err = session->simulation_->start()) return *err;
+    if (session->callbacks_.replay)
+        if (auto err = session->playBack()) return *err;
     return session;
 }
 
@@ -392,7 +399,9 @@ void Session::saveBindings() {
     }
 }
 
-void Session::setInput(const script::InputState& input) { host_->setInput(input); }
+void Session::setInput(const script::InputState& input) {
+    if (!playback_) host_->setInput(input);
+}
 const script::InputState& Session::input() const noexcept { return host_->input(); }
 
 Status Session::syncLabels() {
@@ -453,17 +462,26 @@ Result<world::StepReport> Session::step() {
         input.bindingsError = bindingsError_;
         host_->setInput(input);
     }
-    if (recorder_) recordInput();
-    if (auto err = receive()) return *err;
-    for (auto& [action, value] : actionMap_->update(host_->input()))
-        if (auto err = simulation_->actions().queue(simulation_->tick(), std::move(action), value)) return *err;
+    if (playback_) {
+        if (playback_->over()) return Error{ErrorCode::Locked, "replay", "the recording is over"};
+        if (!playback_->before()) return *playback_->finish().error;
+    } else {
+        if (recorder_) recordInput();
+        if (auto err = receive()) return *err;
+        for (auto& [action, value] : actionMap_->update(host_->input()))
+            if (auto err = simulation_->actions().queue(simulation_->tick(), std::move(action), value)) return *err;
+    }
     pendingSounds_.clear();
     pendingControls_.clear();
     jumped_.clear();
     auto rep = simulation_->step();
-    if (auto* err = std::get_if<Error>(&rep)) return *err;
-    if (auto err = syncLabels()) return *err;
-    if (auto err = renderTextures()) return *err;
+    auto broken = std::holds_alternative<Error>(rep) ? Status(std::get<Error>(rep)) : syncLabels();
+    if (!broken) broken = renderTextures();
+    if (broken) {
+        if (playback_) playback_->failed(*broken);
+        return *broken;
+    }
+    if (playback_) playback_->after();
     if (callbacks_.interpolation) motion_.record(world_, jumped_);
     if (recorder_) recorder_->capture();
 

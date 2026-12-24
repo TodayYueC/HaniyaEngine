@@ -387,67 +387,81 @@ Recording Recorder::finish(std::vector<Binding> bindings) const {
 
 // ---------------------------------------------------------------- replay
 
-Result<ReplayReport> replay(const Recording& recording, Simulation& simulation, const std::function<std::vector<Binding>()>& bindings,
-                            const ApplyChange& apply, const std::function<Status()>& afterStep) {
+Result<Playback> Playback::start(std::shared_ptr<const Recording> from, Simulation& simulation, ApplyChange apply) {
+    const auto& recording = *from;
     if (!simulation.started()) return Error{ErrorCode::Locked, "replay", "start the simulation before replaying"};
     if (simulation.tick().value != 0) return Error{ErrorCode::Locked, "replay", "replay needs a simulation that has not stepped"};
     if (!recording.changes.empty() && !apply)
         return Error{ErrorCode::InvalidValue, "replay.changes",
                      "the recording changes " + recording.changes.front().binding.name + " before tick " +
                          std::to_string(recording.changes.front().tick.value) + "; pass a handler that applies it"};
-    ReplayReport report;
+    Playback out;
+    auto& mismatches = out.report_.mismatches;
     if (recording.contract != base::contractVersion())
-        report.mismatches.push_back({"contract", "", std::to_string(recording.contract), std::to_string(base::contractVersion())});
-    if (recording.dt != simulation.dt()) report.mismatches.push_back({"dt", "", number(recording.dt), number(simulation.dt())});
-    diffSystems(recording.systems, simulation.order(), report.mismatches);
+        mismatches.push_back({"contract", "", std::to_string(recording.contract), std::to_string(base::contractVersion())});
+    if (recording.dt != simulation.dt()) mismatches.push_back({"dt", "", number(recording.dt), number(simulation.dt())});
+    diffSystems(recording.systems, simulation.order(), mismatches);
     if (auto error = simulation.seed(recording.seed)) return *error;
     for (const auto& input : recording.inputs)
         if (auto error = simulation.actions().queue(input.tick, input.action, input.value))
             return Error{error->code, "replay.inputs", error->message};
-    std::size_t next = 0, change = 0;
-    while (simulation.tick().value < recording.ticks) {
-        for (; change < recording.changes.size() && recording.changes[change].tick == simulation.tick(); ++change) {
-            const auto& c = recording.changes[change];
-            auto applied = apply(c);
-            if (auto* error = std::get_if<Error>(&applied)) {
-                report.error = Error{error->code, "replay.changes." + c.binding.name,
-                                     "tick " + std::to_string(c.tick.value) + ": " + error->message};
-                break;
-            }
-            const auto& b = std::get<Binding>(applied);
-            if (b.value != c.binding.value || b.kind != c.binding.kind || b.name != c.binding.name)
-                report.mismatches.push_back({"change", c.binding.name + "@" + std::to_string(c.tick.value), c.binding.value, b.value});
+    out.recording_ = std::move(from);
+    out.simulation_ = &simulation;
+    out.apply_ = std::move(apply);
+    return out;
+}
+
+bool Playback::over() const noexcept { return report_.divergedAt || report_.error || simulation_->tick().value >= recording_->ticks; }
+
+bool Playback::before() {
+    const auto& changes = recording_->changes;
+    for (; change_ < changes.size() && changes[change_].tick == simulation_->tick(); ++change_) {
+        const auto& c = changes[change_];
+        auto applied = apply_(c);
+        if (auto* error = std::get_if<Error>(&applied)) {
+            failed({error->code, "replay.changes." + c.binding.name, "tick " + std::to_string(c.tick.value) + ": " + error->message});
+            return false;
         }
-        if (report.error) break;
-        auto step = simulation.step();
-        if (auto* error = std::get_if<Error>(&step)) {
-            report.error = *error;
-            break;
-        }
-        if (afterStep) {
-            if (auto error = afterStep()) {
-                report.error = *error;
-                break;
-            }
-        }
-        const auto done = simulation.tick().value - 1;
-        if (next < recording.digests.size() && recording.digests[next].tick.value == done) {
-            const auto now = digest(simulation);
-            ++report.compared;
-            if (now.total != recording.digests[next].total) {
-                report.divergedAt = Tick{done};
-                report.parts = compare(recording.digests[next], now);
-                break;
-            }
-            ++next;
-        }
+        const auto& b = std::get<Binding>(applied);
+        if (b.value != c.binding.value || b.kind != c.binding.kind || b.name != c.binding.name)
+            report_.mismatches.push_back({"change", c.binding.name + "@" + std::to_string(c.tick.value), c.binding.value, b.value});
     }
-    if (bindings) {
-        auto current = bindings();
-        std::sort(current.begin(), current.end());
-        diffBindings(recording.bindings, current, report.mismatches);
+    return true;
+}
+
+void Playback::after() {
+    const auto& digests = recording_->digests;
+    const auto done = simulation_->tick().value - 1;
+    if (digest_ >= digests.size() || digests[digest_].tick.value != done) return;
+    const auto now = digest(*simulation_);
+    ++report_.compared;
+    if (now.total != digests[digest_].total) {
+        report_.divergedAt = Tick{done};
+        report_.parts = compare(digests[digest_], now);
     }
+    ++digest_;
+}
+
+ReplayReport Playback::finish(std::vector<Binding> current) const {
+    auto report = report_;
+    std::sort(current.begin(), current.end());
+    diffBindings(recording_->bindings, current, report.mismatches);
     return report;
+}
+
+Result<ReplayReport> replay(const Recording& recording, Simulation& simulation, const std::function<std::vector<Binding>()>& bindings,
+                            const ApplyChange& apply, const std::function<Status()>& afterStep) {
+    auto started = Playback::start({std::shared_ptr<const Recording>(), &recording}, simulation, apply);
+    if (auto* error = std::get_if<Error>(&started)) return *error;
+    auto& playback = std::get<Playback>(started);
+    while (!playback.over()) {
+        if (!playback.before()) break;
+        auto step = simulation.step();
+        auto error = std::holds_alternative<Error>(step) ? Status(std::get<Error>(step)) : afterStep ? afterStep() : Status{};
+        if (error) playback.failed(std::move(*error));
+        else playback.after();
+    }
+    return bindings ? playback.finish(bindings()) : playback.finish();
 }
 
 // ---------------------------------------------------------------- comparing two runs

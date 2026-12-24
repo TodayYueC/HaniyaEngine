@@ -46,6 +46,7 @@ runtime::HostCallbacks V2Play::callbacks() {
         return {};
     };
     const auto& data = *data_;
+    callbacks.replay = options_.replay;
     callbacks.savedBindings = data.controls();
     callbacks.userFolder = data.files();
     callbacks.saveBindings = [data](const std::string& json) { return data.saveControls(json); };
