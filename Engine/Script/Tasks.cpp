@@ -1,63 +1,13 @@
 #include "Demand.hpp"
+#include <haniya/script/Thread.hpp>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
 #include <utility>
-#if defined(_WIN32)
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#else
-#include <pthread.h>
-#endif
 
 namespace haniya::script {
 namespace {
 Instance& instance(JSContext* ctx) { return *static_cast<Instance*>(JS_GetContextOpaque(ctx)); }
-
-// std::thread has no say in the size of the stack, which scripts get as much of here as on the main thread.
-class Thread {
-public:
-    Thread(std::size_t stack, std::function<void()> body) : body_(std::move(body)) {
-#if defined(_WIN32)
-        handle_ = CreateThread(nullptr, stack, [](void* self) -> DWORD {
-            static_cast<Thread*>(self)->body_();
-            return 0;
-        }, this, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
-        started_ = handle_ != nullptr;
-#else
-        pthread_attr_t attributes;
-        pthread_attr_init(&attributes);
-        pthread_attr_setstacksize(&attributes, stack);
-        started_ = pthread_create(&handle_, &attributes, [](void* self) -> void* {
-            static_cast<Thread*>(self)->body_();
-            return nullptr;
-        }, this) == 0;
-        pthread_attr_destroy(&attributes);
-#endif
-    }
-    ~Thread() {
-        if (!started_) return;
-#if defined(_WIN32)
-        WaitForSingleObject(handle_, INFINITE);
-        CloseHandle(handle_);
-#else
-        pthread_join(handle_, nullptr);
-#endif
-    }
-    Thread(const Thread&) = delete;
-    Thread& operator=(const Thread&) = delete;
-    bool started() const { return started_; }
-
-private:
-    std::function<void()> body_;
-#if defined(_WIN32)
-    HANDLE handle_{};
-#else
-    pthread_t handle_{};
-#endif
-    bool started_ = false;
-};
 
 struct Job {
     std::uint64_t id;
@@ -241,7 +191,7 @@ void Tasks::start(std::uint64_t id, std::string module, std::string name, Parcel
     const std::lock_guard held(s.lock);
     s.waiting.push_back(std::move(job));
     if (s.waiting.size() > s.idle && s.threads.size() < s.most) {
-        auto thread = std::make_unique<Thread>(s.budget.maxStack + (1u << 20), [&s] { s.thread(); });
+        auto thread = std::make_unique<Thread>(s.budget.threadStack(), [&s] { s.thread(); });
         if (thread->started()) s.threads.push_back(std::move(thread));
         else if (s.threads.empty()) {
             s.waiting.pop_back();

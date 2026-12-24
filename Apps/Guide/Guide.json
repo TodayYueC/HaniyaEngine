@@ -10,6 +10,7 @@
   ],
   "project": {
     "project.haniya": "JSON: format 2, id (32 hex digits), name, entry, window, actions, fonts, sounds, extensions, limits, build. haniya new writes one.",
+    "project.haniya window": "title, width, height, resizable, fullscreen, vsync, maxFps, and loading: what the window shows while the game opens, {\"image\": \"Art/title.png\", \"fit\": \"cover\" or \"contain\", \"background\": \"#102030\", \"bar\": \"#ffcc00\" or false for none}. What the game does not need at once is better loaded later, see onDemand and ctx.assets.",
     "src/": "TypeScript, main.ts is the entry; *.test.ts hold tests. import from \"@haniya/engine\", from other files, and from npm packages that only calculate (npm install <name> in the project).",
     "Shaders/": "Slang: water.slang is the material shader \"water\"; water.shader.json beside it says what it is, such as {\"mode\": \"hooks\", \"hooks\": [\"vertex\", \"surface\"], \"uniforms\": {\"speed\": \"float\"}}",
     "Scenes/": "objects placed by hand; optional",

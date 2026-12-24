@@ -61,6 +61,7 @@ add_library(haniya_script STATIC
   Engine/Script/Outside.cpp
   Engine/Script/Parcel.cpp
   Engine/Script/Tasks.cpp
+  Engine/Script/Thread.cpp
   Engine/Script/NetApi.cpp
   Engine/Script/StateApi.cpp
   Engine/Script/InputApi.cpp

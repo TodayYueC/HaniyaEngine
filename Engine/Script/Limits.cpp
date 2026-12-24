@@ -161,11 +161,24 @@ std::size_t stackHere(std::size_t wanted) {
     return std::min(wanted, left - std::min(left, kept));
 }
 
-Status createRuntime(Instance& inst, const Budget& budget) {
+namespace {
+Status enoughStack(const Budget& budget) {
     if (const auto left = nativeStackLeft(budget.maxStack + reserve); left < budget.maxStack + reserve)
         return Error{ErrorCode::Exhausted, "limits.scriptStackKiB",
                      "needs " + std::to_string((budget.maxStack + reserve) >> 10) + " KiB of native stack but this program has " +
                          std::to_string(left >> 10) + " KiB left; lower limits.scriptStackKiB in project.haniya"};
+    return {};
+}
+}  // namespace
+
+Status moveToThisThread(Instance& inst, const Budget& budget) {
+    if (auto err = enoughStack(budget)) return err;
+    JS_UpdateStackTop(inst.rt);
+    return {};
+}
+
+Status createRuntime(Instance& inst, const Budget& budget) {
+    if (auto err = enoughStack(budget)) return err;
     static const JSMallocFunctions functions{scriptCalloc, scriptMalloc, scriptFree, scriptRealloc, sizeOf};
     inst.memory.limit = budget.memory;
     inst.rt = JS_NewRuntime2(&functions, &inst.memory);

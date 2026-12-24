@@ -8,6 +8,7 @@
 #include <haniya/world/Replay.hpp>
 #include <haniya/world/Simulation.hpp>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -92,6 +93,7 @@ struct Budget {
 
     std::size_t memory = std::size_t(2) << 30;  // limits.scriptMemoryMiB
     std::size_t maxStack = 32 << 20;           // limits.scriptStackKiB
+    std::size_t threadStack() const noexcept { return maxStack + (1u << 20); }  // What a thread needs to run scripts.
     std::uint32_t loadInterrupts = 2'000'000;   // limits.scriptLoadMegaOps: evaluating all modules.
     std::uint32_t interrupts = 200'000;         // limits.scriptStepMegaOps: one system run.
     std::size_t log = 1u << 20;                 // Captured console bytes.
@@ -209,6 +211,12 @@ struct DebugLine {
 };
 struct TestInfo { std::string name, location; };
 
+// How far a game has come that another thread opens.
+struct Opening {
+    std::atomic<std::size_t> all{}, there{};  // Pieces of content, as far as they are known.
+    std::atomic<bool> stop{};  // Set to give up: opening then fails soon.
+};
+
 // What an asset with onDemand brings for the graphics card. The materials have no textures yet.
 struct Arriving {
     std::vector<std::shared_ptr<const render::MeshData>> meshes;
@@ -270,6 +278,7 @@ struct Services {
     std::vector<std::string> startContent;  // Assets that are there from the start although they are declared with onDemand.
     // Any thread: brings what an asset on demand holds to the graphics card before the game hears that it is there.
     std::function<void(const Arriving& what, const std::function<bool()>& stopped)> prepareGpu;
+    std::shared_ptr<Opening> opening;
     bool levels = true;  // Static models get levels of detail where they have none.
     struct Stripped { std::string path, original, text; };  // Digests as in Host::bindings.
     std::vector<Stripped> stripped;

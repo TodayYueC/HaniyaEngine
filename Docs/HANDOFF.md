@@ -5,7 +5,7 @@
 
 ## 当前状态：`M3-E` 进行中，`M3-F` 之外的其余 `M3` 任务全部完成
 
-- **`M3-E`**（分四步提交）：① 内容文件分块、并行读取、`ctx.assets` 按需加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Outside.md](Contracts/Outside.md)，已完成；② 渲染管线后台创建、上传显卡不停顿，契约见 [Renderer.md](Contracts/Renderer.md) 的“不停顿的管线与上传”，已完成；③ 加载时窗口不卡住；④ 开发包、许可证收集、ZIP 校验与模板。
+- **`M3-E`**（分四步提交）：① 内容文件分块、并行读取、`ctx.assets` 按需加载，契约见 [Cook.md](Contracts/Cook.md) 与 [Outside.md](Contracts/Outside.md)，已完成；② 渲染管线后台创建、上传显卡不停顿，契约见 [Renderer.md](Contracts/Renderer.md) 的“不停顿的管线与上传”，已完成；③ 加载时窗口保持响应，契约见 [Runtime.md](Contracts/Runtime.md)，已完成；④ 开发包、许可证收集、ZIP 校验与模板。
 - **`M3-G`**：主流格式的图片、字体、模型与声音，块压缩，C++ 扩展的内容输入与字体，契约见 [Import.md](Contracts/Import.md) 与 [Extensions.md](Contracts/Extensions.md)；格式库在 `Engine/Formats`，与主程序的接口是 `Engine/Import/FormatModule.hpp`。
 - **`M3-D`**：发行版不编译着色器；贴图、材质、天空与调色可以烘焙，契约见 [Cook.md](Contracts/Cook.md)，样例 `Samples/Basics/BakedLook`。
 - **`M3-C`**：几何与批次优化，契约见 [Renderer.md](Contracts/Renderer.md) 的“几何优化”。
@@ -79,4 +79,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-E` 第 ③ 步：打开工程、读取内容与生成资源时窗口保持响应，并显示加载画面；开局的贴图与网格用 `GpuDevice::load` 并行上传。
+继续 `M3-E` 第 ④ 步：免编译开发包（`haniya`、`player`、类型声明、模板、说明与样例），`haniya pack` 或等价命令在没有编译器、Python 与 Node 的机器上完成新建、运行与打包；许可证自动收集；独立的 ZIP 校验；离线调试映射。

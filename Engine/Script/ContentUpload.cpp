@@ -157,6 +157,7 @@ Status uploadAsset(Instance& inst, render::Resources::Transaction& tx, const std
 }
 
 namespace {
+Error givenUp() { return {ErrorCode::Expired, "script", "the game was given up while it opened"}; }
 // What the build made of the nodes in `indices`, read by all processor cores; what `replaced` has is taken from there.
 Result<std::map<std::string, content::Product>> readPacked(const Instance& inst, const std::vector<std::size_t>& indices, const Instance* replaced) {
     const auto& host = *inst.host;
@@ -174,10 +175,17 @@ Result<std::map<std::string, content::Product>> readPacked(const Instance& inst,
         if (!product.value) missing.emplace_back(packed->second, &product);
     }
     std::vector<Status> failed(missing.size());
+    auto* opening = host.services.opening.get();
+    if (opening) opening->all += missing.size();
     content::inParallel(missing.size(), [&](std::size_t i) {
+        if (opening && opening->stop) {
+            failed[i] = givenUp();
+            return;
+        }
         auto value = host.services.readPacked(*missing[i].first);
         if (auto* err = std::get_if<Error>(&value)) failed[i] = std::move(*err);
         else missing[i].second->value = std::get<0>(std::move(value));
+        if (opening) ++opening->there;
     });
     for (auto& err : failed) if (err) return *err;
     return out;
@@ -206,9 +214,18 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
     if (replaced && replaced->contentGraph) inst.contentGraph->reuse(*replaced->contentGraph);
     auto packed = readPacked(inst, indices, replaced);
     if (auto* err = std::get_if<Error>(&packed)) return *err;
+    std::function<Status()> each;
+    if (auto* opening = services.opening.get()) {
+        opening->all += indices.size() - std::get<0>(packed).size();
+        each = [opening]() -> Status {
+            if (opening->stop) return givenUp();
+            ++opening->there;
+            return {};
+        };
+    }
     inst.contentGraph->provide(std::get<0>(std::move(packed)));
     if (auto err = inst.contentGraph->update(inst.host->registry, inst.contentNodes, inst.host->sessionSeed, inst.host->simulation->tick(), services.readFile,
-                                             [&](const content::Node& node) { return wanted.contains(node.key); }))
+                                             [&](const content::Node& node) { return wanted.contains(node.key); }, each))
         return err;
     dropSources(inst);
     if (!tx) return {};

@@ -98,6 +98,39 @@ std::optional<Error> readBuild(const Json& doc, BuildSettings& out) {
     }
     return std::nullopt;
 }
+// "#rrggbb"
+std::optional<std::array<float, 3>> readColour(const Json& value) {
+    if (!value.is_string()) return {};
+    const auto text = value.get<std::string>();
+    if (text.size() != 7 || text[0] != '#' || text.find_first_not_of("0123456789abcdefABCDEF", 1) != text.npos) return {};
+    const auto all = std::stoul(text.substr(1), nullptr, 16);
+    return std::array{float(all >> 16) / 255, float(all >> 8 & 255) / 255, float(all & 255) / 255};
+}
+std::optional<Error> readLoading(const Json& window, LoadingPicture& out) {
+    if (!window.contains("loading")) return std::nullopt;
+    const auto& loading = window.at("loading");
+    if (!loading.is_object()) return Error{ErrorCode::InvalidValue, "window.loading", "expected an object"};
+    for (const auto& [key, value] : loading.items()) {
+        const auto where = "window.loading." + key;
+        if (key == "image") {
+            if (!value.is_string() || !isCleanRelativePath(value.get<std::string>())) return Error{ErrorCode::OutsideRoot, where, "expected the path of an image in the project"};
+            out.image = value.get<std::string>();
+        } else if (key == "fit") {
+            if (value != "cover" && value != "contain") return Error{ErrorCode::InvalidValue, where, "expected \"cover\" or \"contain\""};
+            out.cover = value == "cover";
+        } else if (key == "background" || (key == "bar" && value != false)) {
+            const auto colour = readColour(value);
+            if (!colour) return Error{ErrorCode::InvalidValue, where, key == "bar" ? "expected a colour as \"#rrggbb\", or false for none" : "expected a colour as \"#rrggbb\""};
+            if (key == "bar") out.bar = colour;
+            else out.background = *colour;
+        } else if (key == "bar") {
+            out.bar.reset();
+        } else {
+            return Error{ErrorCode::InvalidValue, where, "unknown setting; use image, fit, background, bar"};
+        }
+    }
+    return std::nullopt;
+}
 std::optional<Error> readOptimize(const Json& doc, OptimizeSettings& out) {
     if (!doc.contains("optimize")) return std::nullopt;
     const auto& optimize = doc.at("optimize");
@@ -369,6 +402,7 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
                 return Error{ErrorCode::InvalidValue, "window.maxFps", "expected 0 (no limit) or a frame rate"};
             m.window.maxFps = w.at("maxFps").get<float>();
         }
+        if (auto err = readLoading(w, m.window.loading)) return *err;
     }
     if (auto err = readLimits(doc, m.limits)) return *err;
     if (auto err = readBuild(doc, m.build)) return *err;

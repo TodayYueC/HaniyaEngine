@@ -3,6 +3,7 @@
 #include <haniya/base/Id.hpp>
 #include <haniya/base/Result.hpp>
 #include <haniya/script/Input.hpp>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -18,6 +19,15 @@ using base::ProjectId;
 using base::SceneId;
 template<class T> using Result = base::Result<T>;
 
+// The "window.loading" object: what a window shows until the first picture of the game is there.
+struct LoadingPicture {
+    bool operator==(const LoadingPicture&) const = default;
+    std::string image;                    // Of the project; empty for none.
+    bool cover = true;                    // Fills the window, cut at the edges; or else all of it is seen.
+    std::array<float, 3> background{.08f, .09f, .11f};    // As on the screen, not linear.
+    std::optional<std::array<float, 3>> bar{{.75f, .78f, .82f}};  // How far it has come.
+};
+
 struct WindowConfig {
     std::string title = "HaniyaEngine";
     std::uint32_t width = 1280;
@@ -26,6 +36,7 @@ struct WindowConfig {
     bool fullscreen = false;
     bool vsync = true;
     float maxFps = 0;  // 0 is unlimited.
+    LoadingPicture loading;
 };
 
 // The "limits" object. They only stop runaway programs, so the defaults are far above normal use;

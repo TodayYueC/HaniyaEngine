@@ -47,12 +47,20 @@ std::vector<BufferDelta> Resources::bufferDeltas(BufferHandle h) const {
 const MeshData* Resources::mesh(MeshHandle h) const { return live(impl_->meshes, h); }
 const TextureData* Resources::texture(TextureHandle h) const { return live(impl_->textures, h); }
 const MaterialData* Resources::material(MaterialHandle h) const { return live(impl_->materials, h); }
-std::vector<const MaterialData*> Resources::materials() const {
-    std::vector<const MaterialData*> out;
-    for (const auto& s : impl_->materials.slots)
-        if (s.state == State::Live) out.push_back(s.data.get());
+namespace {
+template<class Out, class Slots> std::vector<Out> allOf(const Slots& slots) {
+    std::vector<Out> out;
+    for (const auto& s : slots)
+        if (s.state == State::Live) {
+            if constexpr (std::is_pointer_v<Out>) out.push_back(s.data.get());
+            else out.push_back(s.data);
+        }
     return out;
 }
+}  // namespace
+std::vector<const MaterialData*> Resources::materials() const { return allOf<const MaterialData*>(impl_->materials.slots); }
+std::vector<std::shared_ptr<const MeshData>> Resources::meshes() const { return allOf<std::shared_ptr<const MeshData>>(impl_->meshes.slots); }
+std::vector<std::shared_ptr<const TextureData>> Resources::textures() const { return allOf<std::shared_ptr<const TextureData>>(impl_->textures.slots); }
 const BufferData* Resources::buffer(BufferHandle h) const { return live(impl_->buffers, h); }
 
 std::string Resources::name(MeshHandle h) const { const auto* s = impl_->meshes.find(h); return s ? s->name : std::string(); }

@@ -1,9 +1,6 @@
 #include "V2Play.hpp"
-#include "TextureBaker.hpp"
 #include "V2Input.hpp"
 #include "V2Pipeline.hpp"
-#include "V2Shaders.hpp"
-#include "V2Sound.hpp"
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
@@ -73,92 +70,8 @@ void V2Play::stop() {
     audio_.reset();
 }
 
-world::Status V2Play::start() {
-    stop();
-    auto loaded = runtime::loadProject(options_.project);
-    if (auto* error = std::get_if<base::Error>(&loaded)) return *error;
-    const auto extensions = std::exchange(manifest_, std::get<runtime::ProjectManifest>(std::move(loaded))).extensions;
-    if (manifest_.extensions != extensions) {
-        auto plan = native::plan(manifest_.root, manifest_.extensions, *instance_, device_->adapter().index);
-        if (auto* error = std::get_if<base::Error>(&plan)) return *error;
-        plan_ = std::get<native::Plan>(std::move(plan));
-        if (plan_.needs != device_->needs())
-            return base::Error{base::ErrorCode::Unsupported, "project.extensions", "these extensions need another graphics device; close the window and open the game again"};
-    }
-    if (auto error = v2shaders::loadBuiltShaders(manifest_, *materials_)) return error;
-    look_ = std::make_shared<Look>();
-    shown_.reset();
-    asked_ = {};
-    alpha_ = 1;
-    pacer_.limit(manifest_.window.maxFps);
-    audio_ = V2SdlAudio::create(manifest_.limits.voices);
-
-    auto callbacks = text_->callbacks(manifest_);
-    callbacks.device = v2pipeline::deviceLimits(device_->adapter());
-    connect(callbacks, audio_->mixer());
-    callbacks.setWindow = [this](script::WindowRequest request) {
-        if (request.mouseLocked) mouse_.mouseLocked = request.mouseLocked;
-        if (request.cursor) mouse_.cursor = request.cursor;
-        if (holdMouse) {
-            request.mouseLocked.reset();
-            request.cursor.reset();
-        }
-        return applyWindowRequest(request, *window_, *swapchain_, pacer_, asked_);
-    };
-    callbacks.rumble = [](const script::RumbleRequest& r) -> world::Status {
-        // A controller can leave between the script's look at it and this call; that is not an error.
-        (void)platform::rumble(r.gamepad, {r.low, r.high, r.leftTrigger, r.rightTrigger, r.seconds});
-        return {};
-    };
-    const auto& data = *data_;
-    callbacks.savedBindings = data.controls();
-    callbacks.userFolder = data.files();
-    callbacks.saveBindings = [data](const std::string& json) { return data.saveControls(json); };
-    callbacks.warn = [](const std::string& message) { std::fprintf(stderr, "%s\n", message.c_str()); };
-    callbacks.interpolation = true;
-    reads_ = std::make_unique<GpuReads>(*device_);
-    callbacks.askGpu = [this](script::GpuRequest request) { reads_->ask(std::move(request)); };
-    callbacks.gpuAnswers = [this](bool wait) { return reads_->take(wait); };
-    callbacks.setRenderSettings = [this](const script::RenderSettings& s) -> world::Status {
-        wish().settings = s;
-        return {};
-    };
-    callbacks.setAtmosphere = [this](const std::optional<script::AtmosphereDesc>& desc) -> world::Status {
-        wish().atmosphere = desc;
-        return {};
-    };
-    callbacks.setRenderPipeline = [this](const script::RenderPipelineDesc& desc) -> world::Status {
-        wish().pipeline = desc;
-        return {};
-    };
-    callbacks.compileShader = [this](const script::ShaderCompileRequest& request) { return materials_->compile(request); };
-    callbacks.renderTexture = [this](const script::TextureJob& job, render::Resources& resources) { return bakeTexture(*device_, *materials_, resources, job.data, job.pass); };
-    callbacks.prepareGpu = [this](const script::Arriving& what, const std::function<bool()>& stopped) { stage_->loader.load(what, stopped); };
-    if (extend) extend(callbacks);
-
-    stage_ = std::make_unique<Stage>(*device_, *materials_);
-    auto opened = runtime::Session::open(manifest_.manifestPath, 1, std::move(callbacks));
-    if (auto* error = std::get_if<base::Error>(&opened)) {
-        stage_.reset();
-        audio_.reset();
-        return *error;
-    }
-    session_ = std::get<std::unique_ptr<runtime::Session>>(std::move(opened));
-    auto native = native::Parts::start(*device_, session_->extensions(), plan_);
-    if (auto* error = std::get_if<base::Error>(&native)) {
-        stop();
-        return *error;
-    }
-    native_ = std::get<std::unique_ptr<native::Parts>>(std::move(native));
-    input_.system.native = native_ ? native_->problems() : std::map<std::string, std::string>{};
-    session_->setInput(input_);
-    clock_ = get(world::FixedClock::make(manifest_.tickHz, std::max(8u, manifest_.tickHz / 8)));
-    last_ = Clock::now();
-    return {};
-}
-
 bool V2Play::poll(const std::function<bool(const platform::Event&)>& take) {
-    bool open = true;
+    bool open = !std::exchange(closed_, false);
     for (const auto& event : window_->poll()) {
         if (take && take(event)) continue;
         if (!pass(event)) open = false;
@@ -311,6 +224,7 @@ std::optional<V2Play::Picked> V2Play::pick(std::uint32_t x, std::uint32_t y) {
 
 std::optional<renderer::Stats> V2Play::draw() {
     if (session_) stage_->loader.pump();  // Even when nothing is visible, as with a minimized window.
+    if (session_ && !shown_ && !options_.hidden) awaitFirst();
     auto target = get(swapchain_->acquire());
     retire();
     if (!target) return {};
@@ -325,6 +239,8 @@ std::optional<renderer::Stats> V2Play::draw() {
         how = steady(*frame, std::move(how));
         stats = get(stage_->renderer.draw(*frame, commands, target, how));
         check(reads_->after(stage_->renderer, commands, frame, how, swapchain_->width(), swapchain_->height(), stats));
+    } else if (picture_) {
+        picture_->draw(commands, target, swapchain_->format(), swapchain_->width(), swapchain_->height(), {});
     } else {
         gpu::RenderPass pass;
         pass.colors.push_back({target, std::array<float, 4>{.08f, .09f, .11f, 1}});
@@ -334,7 +250,7 @@ std::optional<renderer::Stats> V2Play::draw() {
     if (overlay) check(overlay(commands, target, frame.get()));
     gpu::Ticket ticket;
     check(swapchain_->present(std::move(commands), &ticket));
-    if (session_) reads_->submitted(ticket);
+    if (session_) reads_->submitted(ticket), pictured_ = true;
     flights_.push_back({ticket, std::move(frame)});
     return stats;
 }

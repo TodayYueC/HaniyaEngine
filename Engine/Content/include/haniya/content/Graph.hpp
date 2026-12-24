@@ -157,9 +157,11 @@ class Graph {
 public:
     explicit Graph(std::string scope, ByteLimit limit = {std::size_t(1) << 30})
         : scope_(std::move(scope)), limit_(limit) {}
-    // With `wanted` only the nodes it says yes to are made, and what they need.
+    // With `wanted` only the nodes it says yes to are made, and what they need. `each` hears of every one that was made, and
+    // its error ends the update.
     [[nodiscard]] Status update(const Registry&, std::span<const Node>, std::uint64_t sessionSeed = 0,
-                                base::Tick tick = {}, FileReader reader = {}, const std::function<bool(const Node&)>& wanted = {});
+                                base::Tick tick = {}, FileReader reader = {}, const std::function<bool(const Node&)>& wanted = {},
+                                const std::function<Status()>& each = {});
     // Starts from what another graph made, so the next update repeats none of its work.
     void reuse(const Graph& other) { products_ = other.products_; }
     // The next update does not evaluate the nodes with these keys: this is their product.

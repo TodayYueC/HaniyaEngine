@@ -105,7 +105,7 @@ Status Graph::add(std::vector<Product> products, std::vector<std::string> keys) 
 }
 
 Status Graph::update(const Registry& registry, std::span<const Node> nodes, std::uint64_t sessionSeed,
-                     base::Tick tick, FileReader reader, const std::function<bool(const Node&)>& wanted) {
+                     base::Tick tick, FileReader reader, const std::function<bool(const Node&)>& wanted, const std::function<Status()>& each) {
     if (scope_.empty()) return Error{ErrorCode::InvalidValue, scope_, "expected scope"};
     std::map<std::string, const Node*> declarations;
     for (const auto& n : nodes) {
@@ -145,6 +145,8 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             made = std::get<Product>(std::move(result));
             if (std::exchange(made->fresh, false)) ++evaluated, ++byLifetime[std::size_t(node.lifetime)];
             else ++cached;
+            if (each)
+                if (auto error = each()) return error;
         }
         if (accounted.insert(made->value.get()).second) {
             const auto bytes = bytesUsed(*made->value);

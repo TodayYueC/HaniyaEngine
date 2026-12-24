@@ -68,6 +68,7 @@ struct HostCallbacks {
     std::function<void(std::span<const script::DebugLine>)> debugLines;
     std::function<void(std::string_view system, std::string_view part, double milliseconds)> partTime;
     bool tests = false;
+    std::shared_ptr<script::Opening> opening;  // When another thread waits for Session::open. That one calls moveHere before it goes on.
     // Where ctx.files keeps what a game writes, see UserFiles. Without it nothing is kept.
     std::filesystem::path userFolder;
     // A step begins only when all that scripts asked for before is done. Runs without a clock then always go the same way,
@@ -95,6 +96,8 @@ script::Budget scriptBudget(const ProjectLimits& limits);
 // A file that BuiltContent names, checked against its digest.
 Result<std::vector<std::uint8_t>> readBuiltFile(const content::FileReader& read, const std::string& path, const std::string& sha256);
 Result<std::vector<std::uint8_t>> readProjectFile(const std::filesystem::path& root, std::string_view path, content::ByteLimit limit);
+// The picture of window.loading. Any thread.
+Result<render::TextureData> loadingImage(const ProjectManifest& manifest);
 render::Limits resourceLimits(const ProjectLimits& limits, const DeviceLimits& device);
 
 class ActionMap;

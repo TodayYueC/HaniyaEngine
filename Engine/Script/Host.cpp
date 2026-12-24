@@ -64,6 +64,7 @@ Result<std::unique_ptr<Instance>> prepareInstance(Host::Impl& impl, std::vector<
         if (auto* err = std::get_if<Error>(&map)) return *err;
         inst->maps.emplace(s.path, std::get<SourceMap>(std::move(map)));
     }
+    if (impl.services.opening) inst->stop = &impl.services.opening->stop;
     if (auto err = initRuntime(*inst, impl.budget)) return *err;
     if (impl.services.packed) knowPacked(*inst, *impl.services.packed);
     return inst;
@@ -117,6 +118,8 @@ void addWork(Host::ContentWork& work, const Instance& inst) {
 }
 
 }  // namespace
+
+Status Host::moveHere() { return moveToThisThread(*impl_->active, impl_->budget); }
 
 const Host::ContentWork& Host::contentWork() const noexcept { return impl_->work; }
 

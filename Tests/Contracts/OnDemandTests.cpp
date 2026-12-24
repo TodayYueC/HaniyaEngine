@@ -1,5 +1,6 @@
 // Assets with onDemand: loaded beside the running game, let go again, and the same from a project as from its release.
 #include "GameUnderTest.hpp"
+#include <haniya/script/Thread.hpp>
 #include <haniya/cook/Project.hpp>
 #include <atomic>
 #include <iostream>
@@ -230,6 +231,42 @@ defineSystem({ name: "s", run(ctx) {
     check(never.inside == 0, "it ends with the game");
 }
 
+// A game that another thread opens says how far it is, can be given up, and then belongs to the thread that moves it here.
+void testOpening(const fs::path& tmp) {
+    const std::string text = R"js(import { defineAsset, defineSystem, gen } from "@haniya/engine";
+const boxes = Array.from({ length: 30 }, (_, i) => defineAsset("b" + i, gen.box({ width: 1 + i, height: 1, depth: 1 })));
+const deep = (n) => n ? deep(n - 1) + 1 : 0;
+defineSystem({ name: "s", run(ctx) { console.log("depth", deep(2000), ctx.mesh(boxes[29]) !== 0n); } });)js";
+    const auto opening = std::make_shared<script::Opening>();
+    std::unique_ptr<Game> game;
+    const auto stack = script::Budget{}.threadStack();
+    { const script::Thread opener(stack, [&] { game = std::make_unique<Game>(tmp / "opened", text, tmp / "user", true, "", [&](auto& c) { c.opening = opening; }); }); }
+    check(game != nullptr && opening->all >= 30 && opening->there == opening->all, std::to_string(opening->there) + " of " + std::to_string(opening->all));
+    check(!game->session->host().moveHere(), "it moves");
+    expect(game->log(2), "depth 2000 true");
+    check(!game->session->reload(), "it reloads here");
+    expect(game->log(2), "depth 2000 true");
+
+    for (const bool scripts : {true, false}) {
+        const auto given = std::make_shared<script::Opening>();
+        std::string error;
+        const auto endless = scripts ? "for (;;);" : text;
+        if (!scripts) given->stop = true;
+        {
+            const script::Thread opener(stack, [&] {
+                try {
+                    Game never(tmp / "given", endless, tmp / "user", true, R"(,"limits":{"scriptLoadMegaOps":1000000})", [&](auto& c) { c.opening = given; });
+                } catch (const std::exception& e) {
+                    error = e.what();
+                }
+            });
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            given->stop = true;
+        }
+        check(!error.empty(), "opening ends when it is given up");
+    }
+}
+
 void testDamage(const fs::path& tmp) {
     auto bytes = get(tmp / "release/built/content.bin");
     const auto opened = [&](const std::string& content) {
@@ -271,6 +308,7 @@ int main() {
         testBeside(tmp);
         testMany(tmp);
         testCard(tmp);
+        testOpening(tmp);
         testDamage(tmp);
         std::cout << "OnDemandTests passed\n";
     } catch (const std::exception& e) {

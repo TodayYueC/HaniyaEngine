@@ -206,6 +206,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.partTime = session->callbacks_.partTime;
     services.tests = session->callbacks_.tests;
     services.loading = session->callbacks_.loading;
+    services.opening = session->callbacks_.opening;
     services.addSound = session->callbacks_.addSound;
     if (session->callbacks_.feedSound) services.feedSound = [raw](script::SoundFeed feed) { raw->pendingFeeds_.push_back(std::move(feed)); };
     services.prepareFont = session->callbacks_.prepareFont;
@@ -302,6 +303,19 @@ Result<std::vector<std::uint8_t>> readProjectFile(const fs::path& root, std::str
     if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size)))
         return Error{ErrorCode::MissingInput, name, "the file changed while it was read"};
     return bytes;
+}
+
+Result<render::TextureData> loadingImage(const ProjectManifest& manifest) {
+    const auto wrong = [](const Error& err) { return Error{err.code, "window.loading.image", err.path + ": " + err.message}; };
+    const auto& path = manifest.window.loading.image;
+    auto bytes = readProjectFile(manifest.root, path, {std::size_t(1) << 30});
+    if (auto* err = std::get_if<Error>(&bytes)) return wrong(*err);
+    const auto& data = std::get<std::vector<std::uint8_t>>(bytes);
+    const auto table = importers::standard();
+    std::vector<content::Loss> losses;
+    auto image = importers::load(table, {path, {reinterpret_cast<const char*>(data.data()), data.size()}, {}, &table}, assets::Kind::Image, {}, losses);
+    if (auto* err = std::get_if<Error>(&image)) return wrong(*err);
+    return std::move(std::get<content::ImageAsset>(std::get<content::Value>(image)).texture);
 }
 
 Result<std::vector<std::uint8_t>> Session::readFile(std::string_view rel) const {

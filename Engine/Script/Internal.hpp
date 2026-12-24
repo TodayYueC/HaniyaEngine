@@ -333,6 +333,7 @@ JSValue throwError(JSContext* ctx, const Error& err);
 
 // Limits.cpp
 Status createRuntime(Instance& inst, const Budget& budget);
+Status moveToThisThread(Instance& inst, const Budget& budget);
 std::size_t stackHere(std::size_t wanted);  // As much of it as this thread has.
 std::string memoryMessage(const Instance& inst);
 std::string executionMessage(const Instance& inst);

@@ -2,6 +2,7 @@
 // A v2 game in a window. The player and the preview run it through this same code.
 #include "GpuLoader.hpp"
 #include "GpuReads.hpp"
+#include "LoadingPicture.hpp"
 #include "V2Data.hpp"
 #include "V2Text.hpp"
 #include "V2Window.hpp"
@@ -10,6 +11,7 @@
 #include <haniya/renderer/Renderer.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <haniya/world/Clock.hpp>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <filesystem>
@@ -38,8 +40,15 @@ public:
     bool canvas = true;  // Whether 2D is drawn over a 3D view.
     bool holdMouse = false;  // The game's wishes for mouse and cursor wait for releaseMouse.
 
-    world::Status start();  // A new game in place of the running one.
+    std::function<bool()> mayClose;  // Whether closing the window while a game opens gives it up; so it does without this.
+
+    // A new game in place of the running one. The window shows window.loading until it is there. There is no session
+    // when the window was closed meanwhile, which poll() tells then too.
+    world::Status start();
     void stop();
+    // Does something that takes long on another thread and returns when it is done. The window answers meanwhile and
+    // shows window.loading. `part` is how far the work is, if anybody knows; giveUp is called when the window is closed.
+    void aside(const std::function<void()>& work, const std::function<std::optional<double>()>& part = {}, const std::function<void()>& giveUp = {});
     runtime::Session* session() { return session_.get(); }
     const runtime::ProjectManifest& manifest() const { return manifest_; }
     const V2SdlAudio& audio() const { return *audio_; }
@@ -98,6 +107,9 @@ private:
     } platform_;
 
     void retire();
+    runtime::HostCallbacks callbacks();
+    void meanwhile(const std::atomic<bool>& over, const std::function<std::optional<double>()>& part, const std::function<void()>& giveUp);
+    void awaitFirst();
     renderer::Options options(const Look& look) const;
     std::shared_ptr<const render::Frame> frame();
     renderer::Stats record(gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame);
@@ -130,6 +142,11 @@ private:
     renderer::Options steady(const render::Frame& frame, renderer::Options wanted);
     std::shared_ptr<Look> look_ = std::make_shared<Look>();
     std::shared_ptr<const Look> shown_;
+    std::unique_ptr<LoadingPicture> picture_;  // Until the first picture of the game.
+    std::chrono::steady_clock::time_point since_{};  // The last start().
+    double part_ = 0;
+    bool pictured_ = false;  // The window shows a game.
+    bool closed_ = false;
     std::uint64_t frame_ = 0;
     float alpha_ = 1;  // Between the last two steps; 1 shows the present state.
     double gpuMs_ = 0;

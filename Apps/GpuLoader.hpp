@@ -17,9 +17,12 @@ public:
     // Any thread. Returns when the graphics card has it, or as soon as `stopped` says so. What fails here is tried again
     // when it is drawn, and reported then. The thread that draws does not wait for itself.
     void load(const script::Arriving& what, const std::function<bool()>& stopped);
+    // Any thread but the one that draws: all that `resources` hold, as long as there is room for more than frames need.
+    void bring(const render::Resources& resources, const gpu::Device& device, script::Opening& progress);
     void pump();  // Before every frame, on the thread that draws.
 
 private:
+    template<class Data> void bring(const std::shared_ptr<const Data>& data);
     struct Request {
         const script::Arriving* what;
         std::function<bool()> ready;  // Once pump() has asked for the pipelines.

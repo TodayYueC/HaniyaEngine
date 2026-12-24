@@ -148,6 +148,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
         };
     };
     check(play.start());
+    if (!play.session()) return 0;  // The window was closed while the game opened.
     const auto readyTime = Clock::now();
     FrameTimes times;
     bool didResize = false;

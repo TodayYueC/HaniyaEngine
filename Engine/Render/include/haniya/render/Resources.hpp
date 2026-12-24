@@ -616,7 +616,10 @@ public:
     std::shared_ptr<const TextureData> share(TextureHandle handle) const;
     const TextureData* texture(TextureHandle handle) const;
     const MaterialData* material(MaterialHandle handle) const;
-    std::vector<const MaterialData*> materials() const;  // All live ones.
+    // All live ones.
+    std::vector<const MaterialData*> materials() const;
+    std::vector<std::shared_ptr<const MeshData>> meshes() const;
+    std::vector<std::shared_ptr<const TextureData>> textures() const;
     const BufferData* buffer(BufferHandle handle) const;
     std::shared_ptr<const BufferData> share(BufferHandle handle) const;
     std::vector<BufferDelta> bufferDeltas(BufferHandle handle) const;

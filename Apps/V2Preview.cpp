@@ -55,6 +55,7 @@ public:
           build_(v2host::executableDirectory(), root_, folder_) {
         const auto& built = play_.manifest().built;  // Players of a release have what is compiled and nothing else.
         renderer::attachCompiler(play_.materials(), built && !built->shaderCompiler ? nullptr : compiler_.get());
+        play_.mayClose = [this] { return !editing_.unsaved(); };
         play_.extend = [this](runtime::HostCallbacks& callbacks) {
             callbacks = editing_.prepare(std::move(callbacks));
             callbacks.painter = painter_.painter(play_.manifest().shadersDir);
@@ -113,10 +114,15 @@ public:
     }
 
     Json run() {
+        compiler_->setFiles(v2shaders::includes(play_.manifest().shadersDir, v2shaders::projectFiles(play_.manifest())));
+        const auto files = v2shaders::projectShaders(play_.manifest());
+        std::vector<world::Status> compiled(files.size());
+        play_.aside([&] {
+            for (std::size_t i = 0; i < files.size(); ++i) compiled[i] = v2shaders::compileProjectShader(play_.manifest(), files[i], play_.materials());
+        });
+        for (std::size_t i = 0; i < files.size(); ++i) answered(files[i], compiled[i]);
         declare();
         reuse();
-        compiler_->setFiles(v2shaders::includes(play_.manifest().shadersDir, v2shaders::projectFiles(play_.manifest())));
-        for (const auto& file : v2shaders::projectShaders(play_.manifest())) compile(file);
         rebuild();
         if (settings_.control) control_.start();
         auto last = Clock::now(), looked = last;
@@ -254,7 +260,8 @@ private:
 
     void declare() {
         fs::create_directories(folder_);
-        auto text = runtime::Session::dumpDts(root_);
+        base::Result<std::string> text;
+        play_.aside([&] { text = runtime::Session::dumpDts(root_); });
         if (auto* error = std::get_if<base::Error>(&text)) return report("project", shown(*error));
         problems_.erase("project");
         std::ofstream(folder_ / "engine.d.ts", std::ios::binary) << std::get<std::string>(text);
@@ -265,15 +272,17 @@ private:
         reusing_ = nullptr;
         const auto manifest = runtime::loadProject(root_);
         if (!std::holds_alternative<runtime::ProjectManifest>(manifest)) return;  // Starting the game says what is wrong.
-        auto made = cook::reuseGenerators(std::get<runtime::ProjectManifest>(manifest), textHost());
+        decltype(cook::reuseGenerators(std::get<runtime::ProjectManifest>(manifest), textHost())) made;
+        play_.aside([&] { made = cook::reuseGenerators(std::get<runtime::ProjectManifest>(manifest), textHost()); });
         if (auto* error = std::get_if<base::Error>(&made)) return report("cache", shown(*error));
         problems_.erase("cache");
         reusing_ = std::get<0>(std::move(made));
     }
 
-    bool compile(const fs::path& file) {
+    bool compile(const fs::path& file) { return answered(file, v2shaders::compileProjectShader(play_.manifest(), file, play_.materials())); }
+    bool answered(const fs::path& file, const world::Status& error) {
         const auto name = "Shaders/" + base::pathText(file.filename());
-        if (auto error = v2shaders::compileProjectShader(play_.manifest(), file, play_.materials())) {
+        if (error) {
             report(name, shown(*error));
             return false;
         }
@@ -349,6 +358,7 @@ private:
             halted_ = true;
             return report("game", shown(*error));
         }
+        if (!play_.session()) return;  // The window was closed.
         if (auto error = editing_.attach()) report("scene", shown(*error));
         else problems_.erase("scene");
         // One step, so that there is something to see.

@@ -46,6 +46,8 @@ public:
         std::uint64_t packed{};                     // Products of the build in use now.
     };
     const ContentWork& contentWork() const noexcept;
+    // From now on this thread runs the scripts, which must be the only one that does. For a game that another thread opened.
+    [[nodiscard]] Status moveHere();
     // Makes or reads every asset with onDemand, says what is wrong with one, and keeps none.
     [[nodiscard]] Status tryOnDemand();
 

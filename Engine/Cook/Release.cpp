@@ -65,6 +65,8 @@ public:
         (void)importers::takeUsedModules();  // By the build itself.
         if (auto error = verify()) return *error;
         if (auto error = shaders()) return *error;
+        if (!project_.manifest.window.loading.image.empty())
+            if (const auto image = runtime::loadingImage(project_.manifest); const auto* error = std::get_if<Error>(&image)) return *error;
         auto decoders = packDecoders(work_, project_.manifest.build.formats, importers::takeUsedModules());
         if (auto* error = std::get_if<Error>(&decoders)) return *error;
         out_.decoders = std::get<0>(std::move(decoders));
@@ -112,6 +114,8 @@ private:
         }
         for (const auto* files : {&manifest.sounds, &manifest.fonts})
             for (const auto& [name, path] : *files) if (auto error = copy(path)) return error;
+        if (const auto& image = manifest.window.loading.image; !image.empty())
+            if (auto error = copy(image)) return error;
         for (const auto& extension : project_.extensions.loaded()) if (auto error = copy(extension.file)) return error;
         for (const auto& path : manifest.build.include) {
             std::error_code ec;
