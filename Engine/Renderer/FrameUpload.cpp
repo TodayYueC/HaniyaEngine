@@ -131,7 +131,7 @@ Status FrameRecorder::uploadFrame() {
                    {l.light.color.x * l.light.intensity, l.light.color.y * l.light.intensity, l.light.color.z * l.light.intensity,
                     l.light.range},
                    {l.direction.x, l.direction.y, l.direction.z, std::cos(l.light.outer)},
-                   std::cos(l.light.inner), l.light.layers, {}};
+                   std::cos(l.light.inner), l.light.layers, l.light.natural ? 1.f : 0.f, {}};
         std::memcpy(frameData.data() + sizeof(Header) + i * sizeof(LightGpu), &g, sizeof g);
     }
 

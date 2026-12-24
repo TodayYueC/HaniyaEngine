@@ -112,7 +112,7 @@ Result<Value> rawImage(const Request& r) {
     t.format = format;
     t.dimension = dimension;
     t.layers = std::uint32_t(layers);
-    t.filter = r.option("filter") == "nearest" ? render::Filter::Nearest : render::Filter::Linear;
+    t.filter = *render::named<render::Filter>(r.option("filter"));
     const auto wrap = [](std::string_view s) {
         return s == "clamp" ? render::Wrap::Clamp : s == "mirror" ? render::Wrap::Mirror : render::Wrap::Repeat;
     };
@@ -190,7 +190,7 @@ void addRawOperators(Registry& registry) {
         op.paramMeta["dimension"] = {"One picture, several of the same size, the six sides of a cube, or a volume", {}, {}, false, false, {}};
         for (const auto& [name, unused] : render::names<render::TextureDimension>()) op.paramMeta["dimension"].choices.emplace_back(name);
         op.paramMeta["layers"] = {"Pictures of a 2dArray, or the depth of a 3d image", 1, UINT32_MAX, true, false, {}};
-        op.paramMeta["filter"].choices = {"linear","nearest"};
+        op.paramMeta["filter"].choices = {"linear","nearest","crisp"};
         op.paramMeta["wrap"].choices = {"repeat","clamp","mirror"};
         op.paramMeta["wrapV"] = {"Vertical addressing, when it differs from wrap", {}, {}, false, false, {"","repeat","clamp","mirror"}};
         op.paramMeta["srgb"] = {"False for linear data, like usage data", {}, {}, false, true, {}};

@@ -88,8 +88,8 @@ struct GpuDevice::Impl {
     gpu::Device* device{};
     std::unordered_map<std::uint64_t, Object> objects;
     std::uint64_t next = 1;
-    std::array<gpu::SamplerHandle, 18> samplers{};  // by filter, wrap and wrapV
-    std::array<std::uint32_t, 18> samplerSlots{};
+    std::array<gpu::SamplerHandle, 27> samplers{};  // by filter, wrap and wrapV
+    std::array<std::uint32_t, 27> samplerSlots{};
     std::uint64_t uploadedBytes = 0;
     std::uint64_t partialUploads = 0;
 

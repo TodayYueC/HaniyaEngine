@@ -73,7 +73,7 @@ const std::vector<Column<render::Light>>& columnsOf(const render::Light*) {
                                                                                           : render::LightKind::Directional;
          }},
         HANIYA_FLOATS(T, "color", color, FieldKind::Vec3, 3), HANIYA_F32(T, "intensity", intensity), HANIYA_F32(T, "range", range),
-        HANIYA_F32(T, "inner", inner), HANIYA_F32(T, "outer", outer), HANIYA_BOOL(T, "castShadows", castShadows),
+        HANIYA_F32(T, "inner", inner), HANIYA_F32(T, "outer", outer), HANIYA_BOOL(T, "castShadows", castShadows), HANIYA_BOOL(T, "natural", natural),
         HANIYA_U32(T, "layers", layers),
     };
     return list;
@@ -216,6 +216,7 @@ JSValue toObject(JSContext* ctx, const render::Light& l) {
     w.number("inner", l.inner);
     w.number("outer", l.outer);
     w.boolean("castShadows", l.castShadows);
+    w.boolean("natural", l.natural);
     w.number("layers", l.layers);
     return w.out;
 }

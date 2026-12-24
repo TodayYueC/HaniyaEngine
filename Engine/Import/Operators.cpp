@@ -1,6 +1,7 @@
 // asset.texture, asset.model, asset.sound and asset.font: files as content nodes, cached and combined
 // like generated ones.
 #include "Readers.hpp"
+#include <haniya/render/Names.hpp>
 
 namespace haniya::importers {
 namespace {
@@ -51,6 +52,7 @@ content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind ki
             settings.origin = r.option("origin");
             settings.lights = r.params.at("lights") != 0;
             settings.cameras = r.params.at("cameras") != 0;
+            settings.lightScale = float(r.params.at("lightScale"));
             settings.skipMissing = r.option("missing") == "skip";
         } else if (kind == Kind::Font) {
             settings.face = std::uint32_t(r.params.at("face"));
@@ -67,7 +69,7 @@ content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind ki
         if (!image) return loaded;
         const auto wrap = r.option("wrap");
         image->texture.wrap = wrap == "clamp" ? render::Wrap::Clamp : wrap == "mirror" ? render::Wrap::Mirror : render::Wrap::Repeat;
-        image->texture.filter = r.option("filter") == "nearest" || render::traits(image->texture.format).integer() ? render::Filter::Nearest : render::Filter::Linear;
+        image->texture.filter = render::traits(image->texture.format).integer() ? render::Filter::Nearest : *render::named<render::Filter>(r.option("filter"));
         if (r.params.at("mipmaps") == 0) {
             image->texture.mipmaps = false;
             image->texture.mipPixels.clear();
@@ -102,7 +104,7 @@ Status addOperators(content::Registry& registry, std::shared_ptr<const assets::I
     texture.stringDefaults.insert({{"usage", "color"}, {"wrap", "repeat"}, {"filter", "linear"}, {"frames", "first"}, {"layer", ""}});
     texture.paramMeta["usage"].choices = {"color", "data", "normal"};
     texture.paramMeta["wrap"].choices = {"repeat", "clamp", "mirror"};
-    texture.paramMeta["filter"].choices = {"linear", "nearest"};
+    texture.paramMeta["filter"].choices = {"linear", "nearest", "crisp"};
     texture.paramMeta["frames"].choices = {"first", "sheet", "array"};
     texture.paramMeta["frames"].description = "What becomes of an animated image: its first frame, all frames in rows from the top left, or a texture array.";
     texture.paramMeta["layer"].description = "Which picture of an OpenEXR file with several layers or parts; without it the first.";
@@ -125,6 +127,9 @@ Status addOperators(content::Registry& registry, std::shared_ptr<const assets::I
     }
     model.paramMeta["lights"].description = "Lights in the file become lights of its nodes.";
     model.paramMeta["cameras"].description = "Cameras in the file become cameras of its nodes, which draw as soon as the model is in the world.";
+    model.defaults["lightScale"] = 1;
+    model.paramMeta["lightScale"].min = 0;
+    model.paramMeta["lightScale"].description = "Times the intensity of the lights in the file.";
     model.stringDefaults["missing"] = "error";
     model.paramMeta["missing"].choices = {"error", "skip"};
     model.paramMeta["missing"].description = "Pictures the file names that are not in the project: an error, or left out.";

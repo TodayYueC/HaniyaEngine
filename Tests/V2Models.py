@@ -12,7 +12,7 @@ from V2Formats import FIXTURES, ROOT, haniya, picture, run
 
 MODELS = FIXTURES/"models"
 CODE = """
-import { asset, defineSystem, Light, Lens } from "@haniya/engine";
+import { asset, defineAsset, defineSystem, Light, Lens } from "@haniya/engine";
 const crate = asset.model("Art/FILE", { key: "crate" });
 const box = asset.model("Art/max_pbr_metal_rough_material_7700_ascii.fbx", { key: "box", origin: "center", scale: 6, compress: "auto" });
 const cube = asset.model("Art/cube_with_2UVs.DAE", { key: "cube", origin: "center", scale: 3 });
@@ -23,6 +23,13 @@ defineSystem({ name: "a.main", run(ctx) {
   ctx.setAtmosphere({ fog: { enabled: false }, bloom: { enabled: false }, toneMap: "none" });
   ctx.spawnModel(crate, { position: [-5, -4, 0] }); ctx.spawnModel(box, { position: [1.5, 0, 0] }); ctx.spawnModel(cube, { position: [4.5, 0, 0] });
 } });
+"""
+
+
+# Reads a compressed model while the game loads.
+LATE = """
+const late = defineAsset("late", () => asset.model("Art/blender-draco.glb"), { lifetime: "load" });
+defineSystem({ name: "a.late", run(ctx) { if (ctx.tick === 0n) ctx.spawnModel(late, { position: [-5, -4, 0] }); } });
 """
 
 
@@ -59,6 +66,16 @@ def main():
         again = haniya(exe, "build", *flags, "--cache", d/"cache", project)
         assert {n["id"] for n in again["nodes"] if n["state"] != "reused" and n["id"].startswith("import:")} == {"import:box"}, again["nodes"]
         run([sys.executable, ROOT/"Tools/PackV2.py", project, "--build-dir", build_dir, "--config", config, "--cache", d/"cache", "--out", d/"pack", "--verify"])
+
+        # The same picture with the first model read by the running game, which needs the library for it.
+        late = d/"late"
+        make(late, "blender.fbx")
+        code = late/"dist/main.js"
+        code.write_text(code.read_text(encoding="utf8").replace("ctx.spawnModel(crate, { position: [-5, -4, 0] }); ", "") + LATE, encoding="utf8")
+        report = haniya(exe, "build", *flags, "--cache", d/"cache", "--out", d/"late-release", "--map", d/"late.json", late)
+        assert report["released"]["decoders"] == ["draco"], report["released"]
+        _, shot = picture(exe, flags, d/"late-release", d, "late-released")
+        assert all(close(shot.rgb(x, y), a.rgb(x, y), 6) for y in range(203, a.height, 40) for x in range(3, a.width, 40)), "the model of Draco looks different"
 
         (project/"Art/textures/checkerboard_diffuse.png").unlink()
         lost = subprocess.run([str(exe), "build", *flags, "--cache", str(d/"cache"), str(project)], capture_output=True, text=True, encoding="utf8", timeout=300)

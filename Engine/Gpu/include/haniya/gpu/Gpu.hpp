@@ -161,6 +161,7 @@ struct SamplerDesc {
     float anisotropy = 1.0f;  // clamped to the adapter's limit; 1 disables it
     std::string label;
     std::optional<AddressMode> addressV{};  // when it differs from address
+    std::optional<Filter> magFilter{};      // close up, when it differs from filter
 };
 
 struct VertexAttribute {

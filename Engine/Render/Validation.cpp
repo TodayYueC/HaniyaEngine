@@ -311,7 +311,7 @@ static bool canHaveMipmaps(PixelFormat format) noexcept {
 
 bool makesMipmaps(const TextureData& t) noexcept {
     const bool usual = t.format == PixelFormat::RGBA8 && t.dimension == TextureDimension::Tex2D && !writtenByGpu(t);
-    return t.mipmaps.value_or(usual) && canHaveMipmaps(t.format) && t.filter == Filter::Linear && !t.append.previous && !t.pixels.empty();
+    return t.mipmaps.value_or(usual) && canHaveMipmaps(t.format) && t.filter != Filter::Nearest && !t.append.previous && !t.pixels.empty();
 }
 
 bool hasLevels(const TextureData& t) noexcept { return makesMipmaps(t) || !t.mipPixels.empty() || (t.mipmaps.value_or(false) && t.pixels.empty() && writtenByGpu(t)); }
@@ -456,7 +456,7 @@ Status validate(const MaterialData& m) {
     for (const auto& [k, tb] : m.textures) {
         const auto path = "material.textures." + k;
         if (!asciiIdent(k)) return invalid(path, "texture binding name must be an ASCII identifier");
-        if (tb.filter && *tb.filter != Filter::Linear && *tb.filter != Filter::Nearest)
+        if (tb.filter && *tb.filter > Filter::Crisp)
             return invalid(path, "unknown texture filter");
         if ((tb.wrap && *tb.wrap > Wrap::Mirror) || (tb.wrapV && *tb.wrapV > Wrap::Mirror))
             return invalid(path, "unknown texture wrap");

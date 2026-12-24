@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <numbers>
 #include <set>
 
 extern "C" int haniyaWritePng(void (*write)(void* to, void* data, int size), void* to, int width, int height, const void* rgba);
@@ -119,8 +120,8 @@ private:
         if (!haniyaWritePng(write, &png, int(t.width), int(t.height), plain ? t.pixels.data() : seen.data())) fail(ErrorCode::OutOfRange, where, "cannot be written as PNG");
         push("images", {{"bufferView", view(png.data(), png.size())}, {"mimeType", "image/png"}, {"extras", {{"haniya", imageExtras(image, raw, mips)}}}});
         constexpr int wraps[] = {10497, 33071, 33648};
-        const bool nearest = t.filter == render::Filter::Nearest;
-        const auto sampler = push("samplers", {{"magFilter", nearest ? 9728 : 9729}, {"minFilter", nearest ? 9728 : 9987}, {"wrapS", wraps[std::size_t(t.wrap)]},
+        const bool nearest = t.filter == render::Filter::Nearest, blocks = t.filter != render::Filter::Linear;
+        const auto sampler = push("samplers", {{"magFilter", blocks ? 9728 : 9729}, {"minFilter", nearest ? 9728 : 9987}, {"wrapS", wraps[std::size_t(t.wrap)]},
                                                {"wrapT", wraps[std::size_t(t.wrapV.value_or(t.wrap))]}});
         push("textures", {{"source", doc_["images"].size() - 1}, {"sampler", sampler}});
     }
@@ -344,7 +345,12 @@ private:
             const auto& l = *o.light;
             constexpr const char* kinds[] = {"directional", "point", "spot"};
             const float most = std::max({1.f, l.color.x, l.color.y, l.color.z});
-            Json light{{"type", kinds[std::size_t(l.kind)]}, {"color", {l.color.x / most, l.color.y / most, l.color.z / most}}, {"intensity", l.intensity * most}};
+            // The file counts the light that arrives, of which white gives back a pi-th; here an intensity of 1 makes it 1.
+            // One that does not fade as in nature is as bright for others a quarter of the way to its end.
+            const bool alike = l.kind == render::LightKind::Directional || l.natural;
+            const float strength = l.intensity * std::numbers::pi_v<float> * (alike ? 1 : 9 * l.range * l.range / 256);
+            if (!alike) lose(key, "its light fades in another way in other programs, which only know the way of nature");
+            Json light{{"type", kinds[std::size_t(l.kind)]}, {"color", {l.color.x / most, l.color.y / most, l.color.z / most}}, {"intensity", strength * most}};
             if (l.kind != render::LightKind::Directional && l.range > 0) light["range"] = l.range;
             if (l.kind == render::LightKind::Spot) light["spot"] = {{"innerConeAngle", l.inner}, {"outerConeAngle", l.outer}};
             auto& list = extension(doc_, "KHR_lights_punctual")["lights"];

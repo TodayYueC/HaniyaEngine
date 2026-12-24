@@ -30,7 +30,7 @@ const Field<render::Light> lightFields[]{
      }},
     {"color", [](const render::Light& l) { return three(l.color); }, [](render::Light& l, const Value& v) { l.color = three(v); }},
     HANIYA_NUMBER(render::Light, "intensity", intensity), HANIYA_NUMBER(render::Light, "range", range), HANIYA_NUMBER(render::Light, "inner", inner),
-    HANIYA_NUMBER(render::Light, "outer", outer), HANIYA_SWITCH(render::Light, "castShadows", castShadows)};
+    HANIYA_NUMBER(render::Light, "outer", outer), HANIYA_SWITCH(render::Light, "castShadows", castShadows), HANIYA_SWITCH(render::Light, "natural", natural)};
 const Field<render::Lens> lensFields[]{
     HANIYA_SWITCH(render::Lens, "orthographic", orthographic), HANIYA_NUMBER(render::Lens, "fovY", fovY), HANIYA_NUMBER(render::Lens, "height", height),
     HANIYA_NUMBER(render::Lens, "near", nearPlane), HANIYA_NUMBER(render::Lens, "far", farPlane), HANIYA_NUMBER(render::Lens, "order", order)};

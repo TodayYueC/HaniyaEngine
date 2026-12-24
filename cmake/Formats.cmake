@@ -30,7 +30,11 @@ FetchContent_Declare(pugixml
   URL https://codeload.github.com/zeux/pugixml/tar.gz/refs/tags/v1.16
   URL_HASH SHA256=357bcab8877dc9943f355d3a72daba1b053238ba955f50fa81586afb65090219
   SOURCE_SUBDIR unused)
-FetchContent_MakeAvailable(libwebp openexr lunasvg brotli woff2 ufbx pugixml)
+FetchContent_Declare(draco
+  URL https://codeload.github.com/google/draco/tar.gz/refs/tags/1.5.9
+  URL_HASH SHA256=5b84e0e212ccc7b03ace681760a65a66fe2481a5f54df65154cfc8f0cbb87148
+  SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(libwebp openexr lunasvg brotli woff2 ufbx pugixml draco)
 haniya_fetch_files(imath https://raw.githubusercontent.com/AcademySoftwareFoundation/Imath/5f27ba266d3ea1565e912570c30b5eafc89959f1
   src/Imath/half.h 270139a0a36405338104807f3f772bc8eecfe7ceaaec432162be053e7242b789
   src/Imath/ImathExport.h 5c2f253b5639f87e1156c355fb92f860b2f6bccefd25d6d36f432aec20b556f9
@@ -217,6 +221,21 @@ add_library(haniya_pugixml STATIC "${pugixml_SOURCE_DIR}/src/pugixml.cpp")
 target_include_directories(haniya_pugixml SYSTEM PUBLIC "${pugixml_SOURCE_DIR}/src")
 haniya_foreign(haniya_pugixml)
 
+# Draco: what reads meshes, with every way of packing them that its encoder has had.
+file(GLOB_RECURSE draco_sources "${draco_SOURCE_DIR}/src/draco/attributes/*.cc" "${draco_SOURCE_DIR}/src/draco/compression/*.cc" "${draco_SOURCE_DIR}/src/draco/core/*.cc"
+  "${draco_SOURCE_DIR}/src/draco/mesh/*.cc" "${draco_SOURCE_DIR}/src/draco/metadata/*.cc" "${draco_SOURCE_DIR}/src/draco/point_cloud/*.cc")
+list(FILTER draco_sources EXCLUDE REGEX "(encod[^/]*|_test[^/]*|expert_encode)[.]cc$")
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/generated/draco/draco/draco_features.h" CONTENT "#pragma once
+#define DRACO_MESH_COMPRESSION_SUPPORTED
+#define DRACO_NORMAL_ENCODING_SUPPORTED
+#define DRACO_STANDARD_EDGEBREAKER_SUPPORTED
+#define DRACO_PREDICTIVE_EDGEBREAKER_SUPPORTED
+#define DRACO_BACKWARDS_COMPATIBILITY_SUPPORTED
+")
+add_library(haniya_draco STATIC ${draco_sources})
+target_include_directories(haniya_draco SYSTEM PUBLIC "${draco_SOURCE_DIR}/src" "${PROJECT_BINARY_DIR}/generated/draco")
+haniya_foreign(haniya_draco)
+
 # Every format module is a library of its own in "formats" beside the programs.
 add_custom_target(haniya_formats)
 get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -265,6 +284,7 @@ haniya_format_module(fbx SOURCES Engine/Formats/Fbx.cpp Engine/Formats/FbxMesh.c
   NOTICES "${ufbx_SOURCE_DIR}/LICENSE")
 haniya_format_module(dae SOURCES Engine/Formats/Dae.cpp Engine/Formats/DaeFile.cpp Engine/Formats/DaeMesh.cpp Engine/Formats/DaeMaterial.cpp Engine/Formats/ModelParts.cpp
   LIBRARIES haniya_pugixml NOTICES "${pugixml_SOURCE_DIR}/LICENSE.md")
+haniya_format_module(draco SOURCES Engine/Formats/Draco.cpp LIBRARIES haniya_draco NOTICES "${draco_SOURCE_DIR}/LICENSE")
 haniya_format_module(fonts SOURCES Engine/Formats/Fonts.cpp Engine/Formats/BitmapFont.cpp Engine/Formats/OutlineFont.cpp LIBRARIES haniya_woff2 haniya_deflate
   NOTICES "${woff2_SOURCE_DIR}/LICENSE" "${brotli_SOURCE_DIR}/LICENSE" "${openexr_SOURCE_DIR}/external/deflate/COPYING")
 haniya_format_module(textures SOURCES Engine/Formats/Dds.cpp Engine/Formats/Ktx.cpp Engine/Formats/Blocks.cpp Engine/Formats/Container.cpp

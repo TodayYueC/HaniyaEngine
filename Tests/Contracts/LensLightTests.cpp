@@ -168,11 +168,73 @@ void testLayers(Device& dev, rr::Materials& materials) {
     CHECK(shadowed(1) < 20);
     CHECK(shadowed(2) > 100);
 }
+
+// The middle of a pane that faces a lamp at each distance, as a fraction of what a light of strength 1 gives.
+void testNatural(Device& dev, rr::Materials& materials) {
+    const auto middle = [&](float distance, r::Light light) {
+        Lit scene(false);
+        for (int i = 0; i < 3; ++i) ok(scene.world.setTransform(scene.panes[i], {{i ? 100.f : 0.f, 0, -distance}, {}, {3, 3, 3}}));
+        const auto lamp = value(scene.world.create());
+        ok(scene.world.setTransform(lamp, {}));
+        ok(scene.world.add(lamp, light));
+        scene.options.atmosphere->toneMap = r::ToneMap::None;
+        const auto drawn = scene.draw(dev, materials);
+        const float v = drawn.rgba[(size / 2 * size + size / 2) * 4] / 255.f;
+        return v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f);
+    };
+    const float one = middle(4, {.kind = r::LightKind::Directional, .intensity = .5f});
+    const auto lamp = [&](float distance, float range) { return middle(distance, {.kind = r::LightKind::Point, .intensity = 8, .range = range, .natural = true}); };
+    CHECK(std::abs(lamp(4, 1000) / one - 1) < .03f);       // 8 at one metre is a half at four.
+    CHECK(std::abs(lamp(8, 1000) / one - .25f) < .02f);    // Twice as far, a quarter.
+    CHECK(std::abs(lamp(4, 5) / one - .3486f) < .03f);     // (1 - 0.8^4)^2 of it towards the end of its range,
+    CHECK(lamp(8, 8) == 0);                                // where there is nothing left.
+}
+
+// A picture of two colours, close up and far away.
+void testCrisp(Device& dev, rr::Materials& materials) {
+    const auto seen = [&](r::Filter filter, float distance) {
+        Lit scene(false);
+        auto tx = scene.resources.begin();
+        r::TextureData picture;
+        picture.width = picture.height = 64, picture.filter = filter, picture.mipmaps = filter != r::Filter::Nearest;
+        for (int i = 0; i < 64 * 64; ++i) {
+            const std::uint8_t c = (i % 64 / (distance > 5 ? 1 : 32) + i / 64 / (distance > 5 ? 1 : 32)) % 2 ? 255 : 0;
+            picture.pixels.insert(picture.pixels.end(), {c, c, c, 255});
+        }
+        r::MaterialData m;
+        m.unlit = true, m.baseTexture = value(tx.texture(picture, "picture"));
+        const auto material = value(tx.material(m, "picture"));
+        ok(tx.commit());
+        for (int i = 0; i < 3; ++i) {
+            ok(scene.world.setTransform(scene.panes[i], {{i ? 1000.f : 0.f, 0, -distance}, {}, {1, 1, 1}}));
+            scene.world.find<r::MeshInstance>(scene.panes[i])->materials[0] = material;
+        }
+        scene.options.atmosphere->toneMap = r::ToneMap::None;
+        const auto drawn = scene.draw(dev, materials);
+        std::array<int, 3> count{};  // Black, white and between, away from the edges of the pane.
+        for (std::size_t y = 0; y < size; ++y)
+            for (std::size_t x = 0; x < size; ++x) {
+                const auto i = y * size + x;
+                if (!x || !y || x + 1 == size || y + 1 == size || !drawn.ids[i] || !drawn.ids[i - 1] || !drawn.ids[i + 1] || !drawn.ids[i - size] || !drawn.ids[i + size]) continue;
+                const int c = drawn.rgba[i * 4];
+                ++count[c < 8 ? 0 : c > 247 ? 1 : 2];
+            }
+        return count;
+    };
+    CHECK(seen(r::Filter::Crisp, 1.5f)[2] == 0);   // Close up as sharp as with nearest,
+    CHECK(seen(r::Filter::Nearest, 1.5f)[2] == 0);
+    const auto far = seen(r::Filter::Crisp, 30);  // and gray far away, where nearest shows black and white grains.
+    CHECK(far[2] > 0 && far[0] + far[1] == 0);
+    const auto grains = seen(r::Filter::Nearest, 10);
+    CHECK(grains[0] + grains[1] > 0 && grains[2] == 0);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
     return onEveryAdapter("LensLightTests", argc, argv, [](Device& dev, rr::Materials& materials) {
         testProjection(dev, materials);
         testLayers(dev, materials);
+        testNatural(dev, materials);
+        testCrisp(dev, materials);
     });
 }

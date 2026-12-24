@@ -217,6 +217,7 @@ public:
         call.origin = text(settings.origin);
         call.layer = text(settings.layer);
         call.scale = settings.scale;
+        call.lightScale = settings.lightScale;
         call.size = settings.size;
         call.usage = std::uint32_t(settings.usage);
         call.face = settings.face;
@@ -273,29 +274,43 @@ std::span<const Module> modules() {
             if (it == out.end()) it = out.insert(out.end(), {format.module, {}});
             it->formats.push_back(format.name);
         }
+        out.push_back({"draco", {"draco"}});  // Meshes inside glTF, not files.
         return out;
     }();
     return all;
 }
 
 namespace {
-Result<ImageAsset> repack(const ImageAsset& image, std::string_view reader, std::string_view as, std::vector<Loss>& losses) try {
-    const auto encoded = content::encode(Value(image));
-    const Source source{as, {reinterpret_cast<const char*>(encoded.data()), encoded.size()}, {}, nullptr};
-    const Settings settings;
+// Calls a module for something that is not a file of its own.
+Result<Value> use(std::string_view module, std::string_view reader, std::string_view bytes, std::string_view what, const Settings& settings, std::vector<Loss>& losses) try {
+    const Source source{what, bytes, {}, nullptr};
     Host host{&source, &settings, &losses};
-    const auto call = host.call(reader);
-    library("textures").decode(&call);
+    auto call = host.call(reader);
+    call.layer = text(what);
+    call.limit = settings.limit.bytes;
+    library(module).decode(&call);
     if (host.failed) return *host.failed;
-    return std::get<ImageAsset>(take(std::move(*host.value)));
+    return std::move(*host.value);
 } catch (const Error& error) {
     return error;
+}
+Result<ImageAsset> repack(const ImageAsset& image, std::string_view reader, std::string_view as, std::vector<Loss>& losses) {
+    const auto encoded = content::encode(Value(image));
+    auto made = use("textures", reader, {reinterpret_cast<const char*>(encoded.data()), encoded.size()}, as, {}, losses);
+    if (auto* error = std::get_if<Error>(&made)) return std::move(*error);
+    return std::get<ImageAsset>(std::get<Value>(std::move(made)));
 }
 }
 Result<ImageAsset> compress(const ImageAsset& image, std::string_view as, std::vector<Loss>& losses) { return repack(image, "compress", as, losses); }
 Result<ImageAsset> uncompress(const ImageAsset& image) {
     std::vector<Loss> none;
     return repack(image, "uncompress", {}, none);
+}
+Result<render::MeshData> unpackMesh(std::string_view bytes, std::string_view wanted, const Settings& settings) {
+    std::vector<Loss> none;
+    auto made = use("draco", "mesh", bytes, wanted, settings, none);
+    if (auto* error = std::get_if<Error>(&made)) return std::move(*error);
+    return std::move(std::get<ModelAsset>(std::get<Value>(made)).meshes.at(0).data);
 }
 
 void addModules(assets::Importers& table) {

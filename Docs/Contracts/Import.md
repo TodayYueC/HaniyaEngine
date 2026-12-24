@@ -42,6 +42,7 @@
 | `fonts` | WOFF、WOFF2、BMFont | 0.7 MB |
 | `fbx` | FBX | 0.9 MB |
 | `dae` | COLLADA | 0.7 MB |
+| `draco` | glTF 中用 Draco 压缩的网格 | 0.5 MB |
 | `textures` | DDS、KTX、KTX2，以及块压缩与解压 | 1.9 MB |
 
 ### 1b. 图片细节
@@ -75,9 +76,13 @@
 ## 2. glTF 与 GLB
 
 - 支持外部文件、data URI 与 GLB 内嵌缓冲区；全部分量类型、归一化与稀疏访问器；七种图元模式（条带、扇形和环展开为列表）；两套 UV；`KHR_texture_transform`；镜像环绕，横纵可以不同；`EXT_mesh_gpu_instancing`（展开为节点）。
-- 材质：全部 PBR 贴图槽、`KHR_materials_unlit`、`emissive_strength`、`ior`、`specular`、`clearcoat`，以及 `KHR_mesh_quantization`。
+- 材质：全部 PBR 贴图槽、`KHR_materials_unlit`、`emissive_strength`、`ior`、`specular`、`clearcoat`，以及旧文件常用的 `pbrSpecularGlossiness`（换算后画面与金属度写法一致）。
+- **压缩**：`KHR_draco_mesh_compression`（格式库 `draco`）、`EXT_meshopt_compression` 与 `KHR_meshopt_compression`、`KHR_mesh_quantization`；贴图 `KHR_texture_basisu`、`EXT_texture_webp`、`MSFT_texture_dds` 优先于给其他程序准备的 PNG、JPEG。
 - 材质中每张图片可以各自是任一图片格式。
-- 蒙皮、动画与形变按静态导入并报告（`M4-C`）；相机、灯光与其他可选扩展报告后略过（引擎自己写出的 `.glb` 除外）；必需但不支持的扩展直接报错。
+- **UV**：文件可以有任意多套，每个材质读取其中任意两套；同一材质用到第三套时略过那张贴图并报告。
+- **过滤**：放大清晰、缩小平滑的贴图对应 `filter: "crisp"`。
+- **灯光与相机**见第 3c 节。
+- 蒙皮、动画与形变按静态导入并报告（`M4-C`）；其他可选扩展报告后略过；必需但不支持的扩展直接报错。
 
 - **写出**：`importers::writeGlb` 把任一 `ModelAsset` 写成标准 `.glb`，引擎独有的数据放在 `extras.haniya`，再次导入时恢复；其他软件看不到的部分逐条列出。用法见 [Editing.md](Editing.md)。
 
@@ -105,10 +110,12 @@
 - 蒙皮保持静止姿势。多边形的洞会被填上并报告。引用其他 `.dae` 文件时报错。
 - 错误精确到行，例如 `Art/a.dae#line 10`。
 
-## 3c. 贴图、灯光与相机（FBX、COLLADA）
+## 3c. 贴图、灯光与相机
 
-- **贴图的位置**：文件里常写着另一台电脑的路径，因此依次查找原路径、模型旁边的同名文件、`textures/`、`Textures/` 与上一级的 `textures/`。都没有时报错并列出找过的位置；`missing: "skip"` 改为略过并报告，此时用材质自己的数值。MTL 也支持 `missing`。
-- **灯光与相机**默认略过并报告；`lights: true`、`cameras: true` 把它们变成 `spawnModel` 实体上的 `Light` 与 `Lens`。真实光源按距离平方衰减，引擎的公式不同，因此换算成最接近的强度与范围，过近与过远处仍有差别（[D-009](../Decisions/D-009-CapabilityFirst.md)，`M4-H`）。
+- **贴图的位置**（FBX、COLLADA）：文件里常写着另一台电脑的路径，因此依次查找原路径、模型旁边的同名文件、`textures/`、`Textures/` 与上一级的 `textures/`，都没有时报错并列出找过的位置。
+- **缺少贴图**：默认报错；全部模型格式都可以用 `missing: "skip"` 改为略过并报告，此时用材质自己的数值。
+- **灯光与相机**默认略过并报告；`lights: true`、`cameras: true` 把它们变成 `spawnModel` 实体上的 `Light` 与 `Lens`。点光与聚光按真实的平方反比衰减（`natural`）。
+- **亮度单位**：glTF 用坎德拉与勒克斯，除以 π 得到引擎的 `intensity`；Blender 的 FBX 按瓦特换算；其他 FBX 与 COLLADA 的 1 就是 1。Blender 导出 glTF 时默认把每瓦写成 683，引擎不猜测，只在灯光异常亮时提示写 `lightScale: 1 / 683`。
 
 ## 4. 从 TypeScript 使用
 
@@ -140,6 +147,7 @@ ctx.playSound(song, { loop: true, bus: "music" });
 - `ModuleFormats`：格式库读取的每种图片，用 Blender、Photoshop、GIMP、Pillow、KTX-Software 等工具导出的真实文件核对像素值；各种截断、损坏、扩展名不符；各压缩格式的误差。来源与许可见 `Tests/Fixtures/Formats/README.md`。
 - `FontFormats`：WOFF、WOFF2 与原字体逐表相同；BMFont 三种写法得到同一个字体，轮廓面积与像素数一致。
 - `ModelFiles`：3ds Max、Blender 与 Lightwave 导出的真实 FBX 与 COLLADA 核对位置、朝向、层级、材质、贴图像素、灯光与相机；与同一场景的 OBJ 比较；各种几何写法、截断、随机损坏与错误的行号。
+- `GltfExtensions`：Draco 与 Meshopt 解出的网格与未压缩的一致；三种贴图扩展；同一 Blender 场景的灯光与相机在 GLB 与 FBX 中相同；多套 UV、过滤、光泽度与缺少贴图。
 - `V2Models`：同一场景分别存成 FBX 与 GLB，画面一致；改一张贴图只重新导入用到它的模型；发行版逐字节相同，不带原文件与格式库。
 - `V2Formats`：同一工程在真实渲染器中显示、改一张图只重新导入它、构建后画面逐字节相同、打包后在干净目录运行，缺少格式库时报错写明办法。
 - `ShaderTexture`：每种块压缩格式在显卡上取到手写数据块中的值。

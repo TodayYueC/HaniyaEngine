@@ -1,16 +1,20 @@
 // glTF 2.0 and GLB to normalized models: hierarchy, every PBR texture slot, all primitive modes,
 // instancing and the common material extensions. Skins and animations are imported at rest (M4-C).
 #include "Extras.hpp"
-#include "GltfMesh.hpp"
+#include "GltfMaterial.hpp"
+#include "ImageParts.hpp"
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <set>
 
 namespace haniya::importers {
 namespace {
 constexpr std::string_view understood[] = {
     "KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat",
-    "KHR_texture_transform", "KHR_mesh_quantization", "EXT_mesh_gpu_instancing"};
+    "KHR_materials_pbrSpecularGlossiness", "KHR_texture_transform", "KHR_texture_basisu", "EXT_texture_webp", "MSFT_texture_dds",
+    "KHR_mesh_quantization", "KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_meshopt_compression", "EXT_mesh_gpu_instancing",
+    "KHR_lights_punctual"};
 
 struct Builder {
     GltfData& data;
@@ -18,11 +22,11 @@ struct Builder {
     const Settings& settings;
     std::vector<Loss>& losses;
     ModelAsset model{};
-    std::map<std::pair<const cgltf_texture*, Usage>, std::uint32_t> images{};
     std::vector<std::vector<std::uint32_t>> parts{};
     bool ours = false;  // Written by writeGlb and by nobody since, so what the engine says about its parts holds.
     double used = 0;    // Bytes decoded so far.
     std::optional<std::uint32_t> fallback{};
+    std::optional<GltfMaterials> materials{};
 
     void spend(const std::string& where, double bytes) {
         afford(settings, where, used + bytes);
@@ -36,124 +40,18 @@ struct Builder {
             if (!known(name)) fail(ErrorCode::Unsupported, "extensionsRequired", std::string(name) + " is required by the file but not supported");
         // The engine's own lights and cameras come from what it wrote beside them.
         const auto own = [&](auto has) { return std::size_t(std::count_if(data->nodes, data->nodes + data->nodes_count, [&](const cgltf_node& n) { return has(n) && ownExtras(n.extras.data); })); };
-        const bool lights = data->lights_count > own([](const cgltf_node& n) { return n.light != nullptr; });
+        const auto lights = data->lights_count - std::min(data->lights_count, own([](const cgltf_node& n) { return n.light != nullptr; }));
         const auto cameras = data->cameras_count - std::min(data->cameras_count, own([](const cgltf_node& n) { return n.camera != nullptr; }));
         for (auto name : std::span(data->extensions_used, data->extensions_used_count))
-            if (!known(name) && (lights || std::string_view(name) != "KHR_lights_punctual")) losses.push_back({"extensionsUsed", "optional extension not used: " + std::string(name)});
+            if (!known(name)) losses.push_back({"extensionsUsed", "optional extension not used: " + std::string(name)});
         if (data->animations_count)
             losses.push_back({"animations", std::to_string(data->animations_count) + " animation(s) left out; the model is imported at rest (planned for M4-C)"});
-        if (cameras) losses.push_back({"cameras", std::to_string(cameras) + " camera(s) left out (planned for M3-G)"});
+        if (lights && !settings.lights) losses.push_back({"lights", std::to_string(lights) + " light(s) left out; { lights: true } brings them along"});
+        const bool blender = data->asset.generator && std::string_view(data->asset.generator).starts_with("Khronos glTF Blender I/O");
+        if (settings.lights && blender && settings.lightScale == 1 && std::any_of(data->lights, data->lights + data->lights_count, [](const cgltf_light& l) { return l.intensity > 500; }))
+            losses.push_back({"lights", "Blender writes 683 for every watt unless its lighting mode is Unitless, which is far brighter than it shows them; { lightScale: 1 / 683 } makes up for it"});
+        if (cameras && !settings.cameras) losses.push_back({"cameras", std::to_string(cameras) + " camera(s) left out; { cameras: true } brings them along"});
         if (data->skins_count) losses.push_back({"skins", "skinning left out; meshes keep their rest pose (planned for M4-C)"});
-    }
-
-    std::uint32_t image(const cgltf_texture& texture, Usage usage, const std::string& where) {
-        const auto [it, added] = images.emplace(std::pair{&texture, usage}, std::uint32_t(model.images.size()));
-        if (!added) return it->second;
-        require(texture.image != nullptr, where, "the texture has no image in a supported format", ErrorCode::Unsupported);
-        const auto field = "images/" + std::to_string(texture.image - data->images);
-        const auto file = data.image(*texture.image);
-        auto one = settings;
-        one.usage = usage;
-        one.limit.bytes -= std::min(one.limit.bytes, std::size_t(used));
-        auto decoded = readEmbedded(source, file.path, file.bytes, field, one, losses);
-        auto& t = decoded.texture;
-        auto own = ownExtras(texture.image->extras.data);
-        if (own && !ours) own->erase("pixels");
-        if (own) applyImage(*own, field, decoded, [&](std::size_t view) { return data.view(view, field); });
-        spend(field, double(t.bytes()));
-        if (own) {
-        } else if (const auto* s = texture.sampler) {
-            const auto wrap = [](cgltf_wrap_mode mode) {
-                return mode == cgltf_wrap_mode_clamp_to_edge ? render::Wrap::Clamp : mode == cgltf_wrap_mode_mirrored_repeat ? render::Wrap::Mirror : render::Wrap::Repeat;
-            };
-            t.wrap = wrap(s->wrap_s);
-            if (s->wrap_t != s->wrap_s) t.wrapV = wrap(s->wrap_t);
-            const bool blocky = s->min_filter == cgltf_filter_type_nearest || s->min_filter == cgltf_filter_type_nearest_mipmap_nearest ||
-                                s->min_filter == cgltf_filter_type_nearest_mipmap_linear;
-            if (s->mag_filter == cgltf_filter_type_nearest || (!s->mag_filter && blocky)) t.filter = render::Filter::Nearest;
-            if (s->mag_filter && s->min_filter && blocky != (s->mag_filter == cgltf_filter_type_nearest))
-                losses.push_back({where, "one filter is used for both magnification and minification"});
-        } else {
-            t.wrap = render::Wrap::Repeat;
-        }
-        model.images.push_back(std::move(decoded));
-        return it->second;
-    }
-
-    void texture(MaterialAsset& mat, const cgltf_texture_view& view, std::string role, Usage usage, std::string channels) {
-        if (!view.texture) return;
-        const auto index = image(*view.texture, usage, mat.key + "/" + role);
-        render::TextureUv uv;
-        uv.set = std::uint32_t(view.texcoord);
-        if (view.has_transform) {
-            const auto& t = view.transform;
-            uv.offset = {t.offset[0], t.offset[1]};
-            uv.scale = {t.scale[0], t.scale[1]};
-            uv.rotation = t.rotation;
-            if (t.has_texcoord) uv.set = std::uint32_t(t.texcoord);
-        }
-        if (uv.set > 1) {
-            losses.push_back({mat.key + "/" + role, "TEXCOORD_" + std::to_string(uv.set) + " is not read (sets 0 and 1 are); the texture is left out"});
-            return;
-        }
-        if (uv != render::TextureUv{}) mat.data.uv[*materialTexture(role)] = uv;
-        mat.textures.push_back({std::move(role), index, usage, std::move(channels)});
-    }
-
-    void materials() {
-        for (std::size_t i = 0; i < data->materials_count; ++i) {
-            const auto& m = data->materials[i];
-            MaterialAsset mat;
-            mat.key = data.key("material", i);
-            if (m.name) mat.name = m.name;
-            auto& out = mat.data;
-            const auto& p = m.pbr_metallic_roughness;
-            if (m.has_pbr_metallic_roughness) {
-                const auto& c = p.base_color_factor;
-                out.baseColor = {c[0], c[1], c[2], c[3]};
-                out.metallic = p.metallic_factor;
-                out.roughness = p.roughness_factor;
-            } else out.metallic = 1;
-            out.doubleSided = m.double_sided;
-            out.unlit = m.unlit;
-            const float strength = m.has_emissive_strength ? m.emissive_strength.emissive_strength : 1;
-            out.emissive = {m.emissive_factor[0] * strength, m.emissive_factor[1] * strength, m.emissive_factor[2] * strength};
-            out.cutoff = m.alpha_cutoff;
-            if (m.alpha_mode == cgltf_alpha_mode_mask) out.alpha = render::AlphaMode::Mask;
-            if (m.alpha_mode == cgltf_alpha_mode_blend) out.alpha = render::AlphaMode::Blend;
-            texture(mat, p.base_color_texture, "baseColor", Usage::Color, "rgba");
-            texture(mat, m.normal_texture, "normal", Usage::Normal, "rgb");
-            if (m.normal_texture.texture) out.normalScale = m.normal_texture.scale;
-            texture(mat, p.metallic_roughness_texture, "metallicRoughness", Usage::Data, "g:roughness b:metallic");
-            texture(mat, m.occlusion_texture, "occlusion", Usage::Data, "r");
-            if (m.occlusion_texture.texture) out.occlusionStrength = m.occlusion_texture.scale;
-            texture(mat, m.emissive_texture, "emissive", Usage::Color, "rgb");
-            if (m.has_ior) out.ior = m.ior.ior;
-            if (m.has_specular) {
-                const auto& s = m.specular;
-                out.specular = s.specular_factor;
-                out.specularColor = {s.specular_color_factor[0], s.specular_color_factor[1], s.specular_color_factor[2]};
-                texture(mat, s.specular_texture, "specular", Usage::Data, "a");
-                texture(mat, s.specular_color_texture, "specularColor", Usage::Color, "rgb");
-            }
-            if (m.has_clearcoat) {
-                const auto& c = m.clearcoat;
-                out.clearcoat = c.clearcoat_factor;
-                out.clearcoatRoughness = c.clearcoat_roughness_factor;
-                texture(mat, c.clearcoat_texture, "clearcoat", Usage::Data, "r");
-                texture(mat, c.clearcoat_roughness_texture, "clearcoatRoughness", Usage::Data, "g");
-                texture(mat, c.clearcoat_normal_texture, "clearcoatNormal", Usage::Normal, "rgb");
-                if (c.clearcoat_normal_texture.texture) out.clearcoatNormalScale = c.clearcoat_normal_texture.scale;
-            }
-            auto own = ownExtras(m.extras.data);
-            if (own && !ours && own->erase("textures")) losses.push_back({mat.key, "another program saved the file, so the textures of its shader " + own->value("shader", "") + " are not known any more"});
-            if (own) applyMaterial(*own, mat.key, mat, [&](std::size_t texture) {
-                if (texture >= data->textures_count) fail(ErrorCode::OutOfRange, mat.key, "texture " + std::to_string(texture) + " does not exist");
-                const auto at = image(data->textures[texture], Usage::Data, mat.key);
-                return std::pair{at, model.images[at].usage};
-            });
-            model.materials.push_back(std::move(mat));
-        }
     }
 
     std::uint32_t plain(bool unlit) {
@@ -182,7 +80,8 @@ struct Builder {
             MeshAsset part;
             part.key = j ? key + "/primitive/" + std::to_string(j) : key;
             if (src.name) part.name = src.name;
-            const bool lit = readPrimitive(data, p, part.key, [this](const std::string& where, double bytes) { spend(where, bytes); }, losses, part.data);
+            const auto sets = p.material ? materials->sets(std::size_t(p.material - data->materials)) : std::array{0, 1};
+            const bool lit = readPrimitive(data, p, part.key, sets, [this](const std::string& where, double bytes) { spend(where, bytes); }, losses, part.data);
             const auto& mesh = part.data;
             auto slot = p.material ? std::uint32_t(p.material - data->materials) : plain(!lit);
             if (p.material && !lit && !model.materials[slot].data.unlit) {
@@ -201,7 +100,7 @@ struct Builder {
                 const auto uv = model.materials[slot].data.uv.find(*materialTexture(bound.role));
                 const bool second = uv != model.materials[slot].data.uv.end() && uv->second.set == 1;
                 if ((second ? mesh.uvs1 : mesh.uvs).empty())
-                    fail(ErrorCode::Corrupt, part.key, "the material's " + bound.role + " texture needs TEXCOORD_" + (second ? "1" : "0"));
+                    fail(ErrorCode::Corrupt, part.key, "the material's " + bound.role + " texture needs TEXCOORD_" + std::to_string(sets[second]));
             }
             parts[index].push_back(std::uint32_t(model.meshes.size()));
             model.meshes.push_back(std::move(part));
@@ -267,6 +166,33 @@ struct Builder {
         }
     }
 
+    // The file counts what arrives, and white paper gives back a pi-th of it; an engine light of 1 makes it 1.
+    render::Light light(const cgltf_light& from) const {
+        render::Light out;
+        const float strength = from.intensity / std::numbers::pi_v<float> * settings.lightScale;
+        const base::Vec3 color{from.color[0], from.color[1], from.color[2]};
+        if (from.type == cgltf_light_type_directional) {
+            out.color = color, out.intensity = strength;
+            return out;
+        }
+        out.kind = from.type == cgltf_light_type_spot ? render::LightKind::Spot : render::LightKind::Point;
+        setLamp(out, color, strength, from.range);
+        if (from.type == cgltf_light_type_spot) out.inner = from.spot_inner_cone_angle, out.outer = from.spot_outer_cone_angle;
+        return out;
+    }
+    render::Lens lens(const cgltf_camera& from, const std::string& where) const {
+        render::Lens out;
+        if (from.type == cgltf_camera_type_orthographic) {
+            const auto& o = from.data.orthographic;
+            out.orthographic = true, out.height = std::abs(o.ymag) * 2, out.nearPlane = std::max(o.znear, 1e-3f), out.farPlane = o.zfar;
+        } else {
+            require(from.type == cgltf_camera_type_perspective, where, "unknown type of camera");
+            const auto& p = from.data.perspective;
+            out.fovY = p.yfov, out.nearPlane = p.znear, out.farPlane = p.has_zfar ? p.zfar : std::max(p.znear * 1e5f, 1000.f);
+        }
+        return out;
+    }
+
     void nodes() {
         std::vector<std::pair<const cgltf_node*, int>> todo;
         const auto* scene = data->scene ? data->scene : data->scenes_count ? data->scenes : nullptr;
@@ -297,8 +223,12 @@ struct Builder {
                     return data.key("node", at);
                 });
             }
-            if (n->camera && !node.object) losses.push_back({node.key, "camera left out"});
-            if (n->light && !node.object) losses.push_back({node.key, "light left out"});
+            else {
+                content::ObjectData object;
+                if (n->light && settings.lights) object.light = light(*n->light);
+                if (n->camera && settings.cameras) object.lens = lens(*n->camera, node.key);
+                if (object != content::ObjectData{}) node.object = std::move(object);
+            }
             float matrix[16];
             cgltf_node_transform_local(n, matrix);
             require(matrix[3] == 0 && matrix[7] == 0 && matrix[11] == 0 && matrix[15] == 1 &&
@@ -323,7 +253,8 @@ ModelAsset readGltf(const Source& source, bool binary, const assets::Scan& scan,
     Builder builder{data, source, settings, losses};
     builder.parts.resize(data->meshes_count);
     builder.extensions();
-    builder.materials();
+    builder.materials.emplace(data, source, settings, losses, builder.model, builder.ours, [&](const std::string& where, double bytes) { builder.spend(where, bytes); });
+    builder.materials->read();
     for (std::size_t i = 0; i < data->meshes_count; ++i) builder.mesh(i);
     builder.nodes();
     if (auto error = normalize(builder.model, settings.scale, settings.origin)) throw *error;

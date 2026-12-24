@@ -1,4 +1,5 @@
 // glTF, GLB, OBJ and MTL: what the formats allow, what is refused, and what is reported as lost.
+#include "ModelSupport.hpp"
 #include <haniya/import/Import.hpp>
 #include <cmath>
 #include <cstring>
@@ -58,48 +59,7 @@ void bad(const std::string& path, std::string_view bytes, ErrorCode code, const 
           path + ": " + where + " is not named in " + out.error.path + ": " + out.error.message);
 }
 
-template<class T> std::string raw(std::initializer_list<T> values) {
-    std::string out(values.size() * sizeof(T), '\0');
-    std::memcpy(out.data(), std::data(values), out.size());
-    return out;
-}
-std::string base64(std::string_view bytes) {
-    static constexpr char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    for (std::size_t i = 0; i < bytes.size(); i += 3) {
-        std::uint32_t v = 0;
-        for (std::size_t k = 0; k < 3; ++k) v = v << 8 | (i + k < bytes.size() ? static_cast<unsigned char>(bytes[i + k]) : 0u);
-        for (std::size_t k = 0; k < 4; ++k) out += i + k > bytes.size() ? '=' : digits[v >> (18 - 6 * k) & 63];
-    }
-    return out;
-}
-// Joins pieces into one buffer with a view and an accessor each.
-struct Buffer {
-    std::string bytes, views, accessors;
-    int count = 0;
-    int add(const std::string& data, int items, int component, const std::string& type, const std::string& more = {}) {
-        while (bytes.size() % 4) bytes += '\0';
-        const std::string comma = count ? "," : "";
-        views += comma + R"({"buffer":0,"byteOffset":)" + std::to_string(bytes.size()) + R"(,"byteLength":)" + std::to_string(data.size()) + "}";
-        accessors += comma + R"({"bufferView":)" + std::to_string(count) + R"(,"count":)" + std::to_string(items) + R"(,"componentType":)" +
-                     std::to_string(component) + R"(,"type":")" + type + "\"" + more + "}";
-        bytes += data;
-        return count++;
-    }
-    std::string json(const std::string& rest, const std::string& uri = {}) const {
-        return R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":)" + std::to_string(bytes.size()) + (uri.empty() ? "" : R"(,"uri":")" + uri + "\"") +
-               R"(}],"bufferViews":[)" + views + R"(],"accessors":[)" + accessors + "]," + rest + "}";
-    }
-    std::string embedded(const std::string& rest) const { return json(rest, "data:application/octet-stream;base64," + base64(bytes)); }
-};
-std::string glb(std::string json, std::string bin) {
-    while (json.size() % 4) json += ' ';
-    while (bin.size() % 4) bin += '\0';
-    const auto word = [](std::uint32_t v) { return std::string(reinterpret_cast<const char*>(&v), 4); };
-    return "glTF" + word(2) + word(std::uint32_t(28 + json.size() + bin.size())) + word(std::uint32_t(json.size())) + "JSON" + json +
-           word(std::uint32_t(bin.size())) + std::string("BIN\0", 4) + bin;
-}
-
+using modeltest::base64, modeltest::Buffer, modeltest::glb, modeltest::raw;
 const std::string square = raw<float>({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0});
 const std::string corners = raw<float>({0, 0, 1, 0, 1, 1, 0, 1});
 const std::string triangles = raw<std::uint16_t>({0, 1, 2, 0, 2, 3});
@@ -204,8 +164,7 @@ void lossesAndErrors() {
         "meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":5,"material":0}]}],"nodes":[{"mesh":0}],)" + scene), ErrorCode::InvalidValue, "the content is bmp", {{"skin.png", bmp}});
     bad("far.gltf", b.json(plain, "gone.bin"), ErrorCode::MissingInput, "gone.bin");
     bad("short.gltf", b.json(plain, "short.bin"), ErrorCode::Corrupt, "buffers/0", {{"short.bin", "abc"}});
-    bad("draco.gltf", b.embedded(R"("extensionsRequired":["KHR_draco_mesh_compression"],"extensionsUsed":["KHR_draco_mesh_compression"],)" + plain),
-        ErrorCode::Unsupported, "KHR_draco_mesh_compression");
+    bad("unknown.gltf", b.embedded(R"("extensionsRequired":["EXT_of_tomorrow"],"extensionsUsed":["EXT_of_tomorrow"],)" + plain), ErrorCode::Unsupported, "EXT_of_tomorrow");
     Buffer wrong;
     wrong.add(square, 4, 5126, "VEC3");
     wrong.add(raw<std::uint16_t>({0, 1, 9}), 3, 5123, "SCALAR");

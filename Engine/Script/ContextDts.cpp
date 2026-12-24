@@ -15,6 +15,7 @@ void emitComponentDts(std::ostream& out) {
   export interface CanvasData { layer?: number; order?: number; scissor?: Vec4Tuple | null; }
   export type LightKind = "directional" | "point" | "spot";
   export interface LightData { kind?: LightKind; color?: Vec3Tuple; intensity?: number; range?: number; inner?: number; outer?: number; castShadows?: boolean;
+    /** Of a point or spot light: fades with the square of the distance, as in nature, and intensity is what arrives one meter away. Otherwise the light is full at the lamp and fades evenly up to range. */ natural?: boolean;
     /** Bits: it lights the instances whose layers share one, and only those cast its shadow. All by default. */ layers?: number; }
   export interface LensData { orthographic?: boolean; fovY?: number; height?: number; near?: number; far?: number; order?: number; layers?: number; viewport?: Vec4Tuple;
     /** Instead of fovY, height and the shape of the window: a matrix from view to clip space as Mat4.perspective makes it, column by column, x to the right, y up and depth from 0 to 1.
@@ -36,7 +37,7 @@ void emitComponentDts(std::ostream& out) {
     "core.Transform": { readonly position: Float32Array; readonly rotation: Float32Array; readonly scale: Float32Array };
     "core.MeshInstance": { readonly mesh: BigUint64Array; readonly material: BigUint64Array; readonly tint: Float32Array; readonly params: Float32Array; readonly layers: Uint32Array; readonly castShadows: Uint8Array; readonly pickable: Uint8Array };
     "core.Canvas": { readonly layer: Int32Array; readonly order: Int32Array; readonly clip: Uint8Array; readonly scissor: Float32Array };
-    "core.Light": { readonly kind: LightKind[]; readonly color: Float32Array; readonly intensity: Float32Array; readonly range: Float32Array; readonly inner: Float32Array; readonly outer: Float32Array; readonly castShadows: Uint8Array; readonly layers: Uint32Array };
+    "core.Light": { readonly kind: LightKind[]; readonly color: Float32Array; readonly intensity: Float32Array; readonly range: Float32Array; readonly inner: Float32Array; readonly outer: Float32Array; readonly castShadows: Uint8Array; readonly natural: Uint8Array; readonly layers: Uint32Array };
     "core.Lens": { readonly orthographic: Uint8Array; readonly fovY: Float32Array; readonly height: Float32Array; readonly near: Float32Array; readonly far: Float32Array; readonly order: Int32Array; readonly layers: Uint32Array; readonly viewport: Float32Array };
   }
   export type TransformColumns = CoreColumns["core.Transform"];

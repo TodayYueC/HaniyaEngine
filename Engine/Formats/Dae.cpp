@@ -125,13 +125,12 @@ struct Builder {
         auto& light = to.light.emplace();
         const auto v = kind.child("color") ? file.numbers(kind.child("color"), 3) : std::vector<float>{1, 1, 1};
         const base::Vec3 color{toLinear(v[0]), toLinear(v[1]), toLinear(v[2])};
-        if (name == "directional") return void(light.color = color);
+        if (name == "directional") return void((light.color = color, light.intensity = settings.lightScale));
         light.kind = name == "spot" ? render::LightKind::Spot : render::LightKind::Point;
         const auto number = [&](const char* element, float otherwise) { return kind.child(element) ? file.numbers(kind.child(element), 1)[0] : otherwise; };
         const float square = number("quadratic_attenuation", 0);
-        if (square > 0) setLamp(light, color, meters * meters / square, 0);
-        else {
-            setLamp(light, color, 1, 0);
+        setLamp(light, color, (square > 0 ? meters * meters / square : 1) * settings.lightScale, 0);
+        if (square <= 0) {
             losses.push_back({where, "falls off with the square of the distance here, but not in the file"});
         }
         if (light.kind == render::LightKind::Spot) {

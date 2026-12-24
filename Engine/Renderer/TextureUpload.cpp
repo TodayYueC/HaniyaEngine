@@ -42,13 +42,15 @@ static gpu::AddressMode mapWrap(render::Wrap wrap) noexcept {
 
 Result<std::uint32_t> GpuDevice::Impl::samplerFor(render::Filter filter, render::Wrap wrap, std::optional<render::Wrap> wrapV) {
     const auto vertical = wrapV.value_or(wrap);
-    const std::size_t which = (filter == render::Filter::Nearest ? 0 : 9) + std::size_t(wrap) * 3 + std::size_t(vertical);
+    const std::size_t which = std::size_t(filter) * 9 + std::size_t(wrap) * 3 + std::size_t(vertical);
     if (!samplers[which]) {
         gpu::SamplerDesc s;
         s.filter = s.mipFilter = filter == render::Filter::Nearest ? gpu::Filter::Nearest : gpu::Filter::Linear;
         s.address = mapWrap(wrap);
         s.addressV = mapWrap(vertical);
-        if (filter == render::Filter::Linear) s.anisotropy = 8;  // floors and walls seen at a grazing angle
+        if (filter == render::Filter::Crisp) s.magFilter = gpu::Filter::Nearest;
+        // Floors and walls seen at a grazing angle. Some graphics cards then smooth close up too, whatever magFilter says.
+        else if (filter != render::Filter::Nearest) s.anisotropy = 8;
         s.label = "texture sampler";
         HANIYA_TRY(sampler, device->createSampler(s));
         auto slot = device->bindless(sampler);

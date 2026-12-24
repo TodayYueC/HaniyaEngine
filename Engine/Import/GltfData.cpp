@@ -1,4 +1,5 @@
 #include "GltfData.hpp"
+#include <algorithm>
 #include <cstring>
 
 namespace haniya::importers {
@@ -63,9 +64,12 @@ GltfData::GltfData(const Source& source, bool binary, const assets::Scan& scan, 
                 fail(ErrorCode::Corrupt, field, owner(field + "/uri") + (path.empty() ? "data URI" : path) + " has " + std::to_string(bytes.size()) +
                      " bytes, fewer than its byteLength " + std::to_string(b.size));
             b.data = const_cast<char*>(bytes.data());
-        } else {
-            require(!i && data.bin && b.size <= data.bin_size, field, "missing GLB binary data");
+        } else if (!i && data.bin && b.size <= data.bin_size) {
             b.data = const_cast<void*>(data.bin);
+        } else {
+            // Only what a program without the compression would read may be missing.
+            const auto spare = std::any_of(b.extensions, b.extensions + b.extensions_count, [](const cgltf_extension& e) { return std::string_view(e.name).ends_with("_meshopt_compression"); });
+            require(spare, field, "missing GLB binary data");
         }
         b.data_free_method = cgltf_data_free_method_none;
     }
@@ -73,6 +77,8 @@ GltfData::GltfData(const Source& source, bool binary, const assets::Scan& scan, 
         const auto& v = data.buffer_views[i];
         require(v.buffer && v.offset <= v.buffer->size && v.size <= v.buffer->size - v.offset, at("bufferViews", i), "view exceeds its buffer");
     }
+    unpackViews();
+    unpackDraco();
     for (std::size_t i = 0; i < data.accessors_count; ++i) check(data.accessors[i], at("accessors", i));
     if (cgltf_validate(&data) == cgltf_result_success) return;
     // cgltf does not say what is wrong. Name the usual mistakes before giving its answer.

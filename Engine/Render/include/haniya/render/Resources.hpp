@@ -180,7 +180,7 @@ struct PixelTraits {
     bool integer() const noexcept { return values == PixelValues::Uint || values == PixelValues::Int; }
 };
 PixelTraits traits(PixelFormat format) noexcept;
-enum class Filter { Linear, Nearest };
+enum class Filter { Linear, Nearest, Crisp };  // Crisp: blocks close up as Nearest, smooth far away as Linear.
 enum class Wrap { Repeat, Clamp, Mirror };
 enum class TextureDimension : std::uint8_t { Tex2D, Cube, Tex2DArray, Tex3D };
 

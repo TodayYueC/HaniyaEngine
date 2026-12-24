@@ -139,7 +139,7 @@ template<class S> void item(S& s, render::MeshData& m) {
         m.vertexStreams, m.topology, m.vertexCount, m.clusters, m.levels, m.levelIndices, m.levelsChosen);
 }
 template<class S> void item(S& s, MeshAsset& m) { all(s, m.key, m.name, m.data, m.materials); }
-template<class S> void item(S& s, render::Light& l) { all(s, l.kind, l.color, l.intensity, l.range, l.inner, l.outer, l.castShadows, l.layers); }
+template<class S> void item(S& s, render::Light& l) { all(s, l.kind, l.color, l.intensity, l.range, l.inner, l.outer, l.castShadows, l.natural, l.layers); }
 template<class S, std::size_t N> void item(S& s, std::array<float, N>& v) { for (auto& each : v) flat(s, each); }
 template<class S> void item(S& s, render::Lens& l) { all(s, l.orthographic, l.fovY, l.height, l.nearPlane, l.farPlane, l.layers, l.viewport, l.order, l.projection); }
 template<class S> void item(S& s, render::Canvas& c) { all(s, c.layer, c.order, c.clip, c.scissor); }

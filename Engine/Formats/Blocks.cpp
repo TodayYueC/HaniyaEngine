@@ -237,7 +237,7 @@ Value compress(const Source& source, const Settings&, std::vector<Loss>& losses)
     }
     const auto as = wanted(image, source.path);
     if (kind.compressed()) {
-        const bool lacksLevels = t.mipPixels.empty() && t.mipmaps.value_or(t.filter == render::Filter::Linear) && std::max(t.width, t.height) > 1;
+        const bool lacksLevels = t.mipPixels.empty() && t.mipmaps.value_or(t.filter != render::Filter::Nearest) && std::max(t.width, t.height) > 1;
         const bool canMake = t.format != F::BC2 && t.format != F::BC4S && t.format != F::BC5S && t.format != F::BC6HS;
         if (automatic ? !lacksLevels || !canMake : t.format == as && !lacksLevels) return image;
         const auto same = t.format;

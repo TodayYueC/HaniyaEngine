@@ -12,7 +12,12 @@ Seen trace(float3 from, float3 direction, float far, bool any) {
     RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
     query.TraceRayInline(scene, any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, 0xff, ray);
     query.Proceed();
-    Seen seen = { query.CommittedStatus() == COMMITTED_TRIANGLE_HIT, query.CommittedRayT(), query.CommittedInstanceID() };
+    Seen seen = { false, far, 0 };
+    if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {  // Without a hit there is nothing to ask about: some drivers crash.
+        seen.hit = true;
+        seen.distance = query.CommittedRayT();
+        seen.paint = query.CommittedInstanceID();
+    }
     return seen;
 }
 

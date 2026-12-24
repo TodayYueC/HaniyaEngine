@@ -44,7 +44,7 @@ render::Topology topologyOf(const cgltf_primitive& p) {
     }
 }
 
-void readVertices(const GltfData& data, const cgltf_primitive& p, const std::string& key, const Spend& spend, std::vector<Loss>& losses, render::MeshData& mesh,
+void readVertices(const GltfData& data, const cgltf_primitive& p, const std::string& key, std::array<int, 2> uvs, const Spend& spend, std::vector<Loss>& losses, render::MeshData& mesh,
                   bool own = false) {
     const auto* positions = cgltf_find_accessor(&p, cgltf_attribute_type_position, 0);
     require(positions && positions->type == cgltf_type_vec3, key, "missing VEC3 POSITION");
@@ -55,7 +55,7 @@ void readVertices(const GltfData& data, const cgltf_primitive& p, const std::str
     for (const auto& a : std::span(p.attributes, p.attributes_count)) {
         if (own && a.data && !a.data->buffer_view) continue;  // Zeros the writer added for other programs.
         const auto name = std::string(a.name ? a.name : "");
-        const bool uv = a.type == cgltf_attribute_type_texcoord && a.index < 2;
+        const bool uv = a.type == cgltf_attribute_type_texcoord && (a.index == uvs[0] || a.index == uvs[1]);
         const bool used_ = uv || (!a.index && (a.type == cgltf_attribute_type_color || a.type == cgltf_attribute_type_position ||
                                                a.type == cgltf_attribute_type_normal || a.type == cgltf_attribute_type_tangent));
         if (!used_) {
@@ -68,7 +68,7 @@ void readVertices(const GltfData& data, const cgltf_primitive& p, const std::str
         spend(where, double(count) * double(width) * 4);
         const auto v = data.floats(*a.data, uv ? 2 : a.type == cgltf_attribute_type_color ? (width == 3 ? 3 : 4) : a.type == cgltf_attribute_type_tangent ? 4 : 3, where);
         if (uv) {
-            auto& to = a.index ? mesh.uvs1 : mesh.uvs;
+            auto& to = a.index == uvs[1] ? mesh.uvs1 : mesh.uvs;
             to.resize(count);
             for (std::size_t i = 0; i < count; ++i) to[i] = {v[i * 2], v[i * 2 + 1]};
         } else if (a.type == cgltf_attribute_type_color) {
@@ -100,9 +100,8 @@ std::vector<std::uint32_t> readIndices(const GltfData& data, const cgltf_primiti
 }
 }  // namespace
 
-bool readPrimitive(const GltfData& data, const cgltf_primitive& p, const std::string& key, const Spend& spend, std::vector<Loss>& losses, render::MeshData& mesh) {
-    require(!p.has_draco_mesh_compression, key, "Draco compression is not supported (planned for M3-G)", ErrorCode::Unsupported);
-    readVertices(data, p, key, spend, losses, mesh);
+bool readPrimitive(const GltfData& data, const cgltf_primitive& p, const std::string& key, std::array<int, 2> uvs, const Spend& spend, std::vector<Loss>& losses, render::MeshData& mesh) {
+    readVertices(data, p, key, uvs, spend, losses, mesh);
     mesh.indices = readIndices(data, p, mesh.positions.size(), key, spend);
     // Quantized normals and tangents are only nearly unit length.
     for (auto& n : mesh.normals) {
@@ -122,7 +121,7 @@ bool readPrimitive(const GltfData& data, const cgltf_primitive& p, const std::st
 void readParts(const GltfData& data, std::span<const cgltf_primitive> primitives, const MeshExtras& extras, const std::string& key, const Spend& spend, std::vector<Loss>& losses,
                render::MeshData& mesh) {
     if (extras.layout.empty()) {
-        readVertices(data, primitives[0], key, spend, losses, mesh, true);
+        readVertices(data, primitives[0], key, {0, 1}, spend, losses, mesh, true);
     } else {
         mesh.topology = topologyOf(primitives[0]);
         mesh.layout = extras.layout;

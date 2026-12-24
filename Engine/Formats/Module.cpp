@@ -74,6 +74,7 @@ HANIYA_MODULE void haniya_format_decode(const Call* call) {
                             &table};
         Settings settings;
         settings.scale = call->scale;
+        settings.lightScale = call->lightScale;
         settings.size = call->size;
         settings.origin = call->origin.view();
         settings.layer = call->layer.view();

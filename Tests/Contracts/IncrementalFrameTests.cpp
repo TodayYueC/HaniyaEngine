@@ -53,7 +53,7 @@ void compare(const Frame& actual, const Frame& reference) {
         const auto& a = l.light;
         const auto& b = r.light;
         CHECK(a.kind == b.kind && a.color == b.color && a.intensity == b.intensity && a.range == b.range);
-        CHECK(a.inner == b.inner && a.outer == b.outer && a.castShadows == b.castShadows);
+        CHECK(a.inner == b.inner && a.outer == b.outer && a.castShadows == b.castShadows && a.natural == b.natural);
     }
     CHECK(actual.blendedBegin == reference.blendedBegin && actual.canvasBegin == reference.canvasBegin);
     CHECK(actual.items.size() == reference.items.size());

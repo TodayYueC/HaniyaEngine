@@ -90,9 +90,14 @@ struct Builder {
     void light(const ufbx_light& from, const std::string& name, content::ObjectData& to) {
         auto& light = to.light.emplace();
         light.castShadows = from.cast_shadows;
-        const auto color = vec(from.color);
-        // Blender says how many watts a lamp gives off in all directions; other programs what arrives.
-        const float strength = std::max(0.f, float(from.intensity)) * (blender && from.type != UFBX_LIGHT_DIRECTIONAL ? .25f / std::numbers::pi_v<float> : 1);
+        // Blender writes no colour for white light, though its files say that this would mean light gray.
+        const auto& own = from.props.props;
+        const bool given = !blender || std::any_of(own.begin(), own.end(), [](const ufbx_prop& p) { return text(p.name) == "Color"; });
+        const auto color = given ? vec(from.color) : base::Vec3{1, 1, 1};
+        // Blender says how many watts a lamp gives off in all directions, or how many arrive from the sun, and white gives back
+        // a pi-th of them. In other programs an intensity of 1 makes white 1, as it does here.
+        constexpr float pi = std::numbers::pi_v<float>;
+        const float strength = std::max(0.f, float(from.intensity)) * settings.lightScale * (!blender ? 1 : from.type == UFBX_LIGHT_DIRECTIONAL ? 1 / pi : .25f / (pi * pi));
         if (from.type == UFBX_LIGHT_DIRECTIONAL) {
             light.color = color, light.intensity = strength;
             return;

@@ -1,86 +1,13 @@
 // FBX and COLLADA: files that other programs wrote, compared with what those programs show, and every way of writing
 // geometry, transforms and materials that the formats have.
-#include "FormatSupport.hpp"
-#include <cmath>
+#include "ModelSupport.hpp"
 #include <iostream>
-#include <numbers>
 
 namespace {
-using namespace formattest;
-using base::Vec3;
-using content::ModelAsset;
-using Files = std::map<std::string, std::string>;
-constexpr float pi = std::numbers::pi_v<float>;
+using namespace modeltest;
 fs::path folder;
 
-bool near(float a, float b, float within = 1e-4f) { return std::abs(a - b) <= within; }
-bool near(Vec3 a, Vec3 b, float within = 1e-4f) { return near(a.x, b.x, within) && near(a.y, b.y, within) && near(a.z, b.z, within); }
-std::string say(Vec3 v) { return std::to_string(v.x) + " " + std::to_string(v.y) + " " + std::to_string(v.z); }
-
-struct Read {
-    ModelAsset model;
-    std::vector<content::Loss> losses;
-    const content::NodeAsset& node(const std::string& name) const {
-        for (const auto& n : model.nodes) if (n.name == name) return n;
-        throw std::runtime_error("no node " + name);
-    }
-    const content::MaterialAsset& material(const std::string& name) const {
-        for (const auto& m : model.materials) if (m.name == name) return m;
-        throw std::runtime_error("no material " + name);
-    }
-    const ImageAsset& picture(const content::MaterialAsset& m, const std::string& role) const {
-        for (const auto& t : m.textures) if (t.role == role) return model.images.at(t.image);
-        throw std::runtime_error(m.name + " has no " + role);
-    }
-    bool lost(const std::string& what) const {
-        for (const auto& l : losses) if ((l.where + ": " + l.what).find(what) != std::string::npos) return true;
-        return false;
-    }
-};
-Loaded import(const std::string& path, const Files& files, const Options& options = {}) { return load(files, path, options, "asset.model"); }
-Read good(const std::string& path, const Files& files, const Options& options = {}) {
-    auto loaded = import(path, files, options);
-    check(bool(loaded.value), path + ": " + loaded.error.path + ": " + loaded.error.message);
-    return {std::get<ModelAsset>(*loaded.value), loaded.losses};
-}
 Read file(const std::string& name, const Options& options = {}) { return good("Art/" + name, {{"Art/" + name, slurp(folder / name)}}, options); }
-
-// What a model looks like whichever way it is cut into triangles and nodes.
-struct Shape {
-    double area = 0;
-    Vec3 centre{}, low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
-};
-Shape shapeOf(const ModelAsset& m) {
-    Shape out;
-    std::vector<base::Affine> world;
-    for (const auto& n : m.nodes) {
-        world.push_back(n.parent < 0 ? n.local : world[std::size_t(n.parent)] * n.local);
-        for (const auto i : n.meshes) {
-            const auto& d = m.meshes[i].data;
-            for (std::size_t k = 0; d.topology == render::Topology::Triangles && k < d.indices.size(); k += 3) {
-                Vec3 p[3];
-                for (std::size_t j = 0; j < 3; ++j) p[j] = world.back().point(d.positions[d.indices[k + j]]);
-                const auto across = base::cross(p[1] - p[0], p[2] - p[0]);
-                const float area = base::length(across) / 2;
-                out.area += area;
-                for (const auto& q : p) {
-                    out.centre = out.centre + q * (area / 3);
-                    out.low = {std::min(out.low.x, q.x), std::min(out.low.y, q.y), std::min(out.low.z, q.z)};
-                    out.high = {std::max(out.high.x, q.x), std::max(out.high.y, q.y), std::max(out.high.z, q.z)};
-                }
-                const auto& a = d.positions;
-                const auto local = base::cross(a[d.indices[k + 1]] - a[d.indices[k]], a[d.indices[k + 2]] - a[d.indices[k]]);
-                check(base::dot(local, d.normals[d.indices[k]]) >= 0, "a triangle faces the way its normals point");
-            }
-        }
-    }
-    out.centre = out.centre * float(1 / out.area);
-    return out;
-}
-std::array<int, 4> texel(const ImageAsset& image, std::uint32_t x, std::uint32_t y) {
-    const auto* p = &image.texture.pixels.at((std::size_t(y) * image.texture.width + x) * 4);
-    return {p[0], p[1], p[2], p[3]};
-}
 
 void fromMax() {
     // 3ds Max: inches, +Z up, and geometry that lies away from the pivot of its object. The OBJ is the same scene.
@@ -142,11 +69,10 @@ void fromBlender() {
     const auto& m = r.material("Metal").data;
     check(near(m.baseColor.r, .2f) && near(m.baseColor.a, .5f) && near(m.metallic, .75f) && near(m.roughness, .25f) && m.alpha == render::AlphaMode::Blend, "principled material");
     const auto& lamp = r.node("Lamp").object->light.value();
-    // 400 pi watts in all directions are 100 one meter away; a quarter of the way to its end the light is as strong as in nature.
-    const float distance = lamp.range / 4, there = lamp.intensity * 9 / 16;
-    check(lamp.kind == render::LightKind::Point && near(there, 100 / (distance * distance), 1e-3f) && near(lamp.color, {1, .5f, .25f}), "lamp");
+    // 400 pi watts in all directions are 100 one meter away, of which white gives back a pi-th.
+    check(lamp.kind == render::LightKind::Point && lamp.natural && near(lamp.intensity, 100 / pi, 1e-3f) && near(lamp.color, {1, .5f, .25f}), "lamp");
     const auto& sun = r.node("Sun");
-    check(sun.object->light->kind == render::LightKind::Directional && near(sun.object->light->intensity, 2) && near(sun.local.axis[2], {0, 1, 0}), "the sun shines down");
+    check(sun.object->light->kind == render::LightKind::Directional && near(sun.object->light->intensity, 2 / pi) && near(sun.local.axis[2], {0, 1, 0}), "the sun shines down");
     const auto& spot = r.node("Spot");
     check(near(spot.object->light->outer, pi / 6) && near(spot.local.axis[2], {0, 0, 1}), "spot light");
     const auto& eye = r.node("Eye");

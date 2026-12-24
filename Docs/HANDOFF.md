@@ -5,7 +5,7 @@
 
 ## 当前状态：`M3-A`–`M3-D`、`M3-H`、`M3-K`–`M3-O` 完成，`M3-G` 进行中
 
-- **`M3-G`**：图片、字体、块压缩、FBX 与 DAE 已完成，契约见 [Import.md](Contracts/Import.md)；格式库在 `Engine/Formats`，与主程序的接口是 `Engine/Import/FormatModule.hpp`。剩余见文末。
+- **`M3-G`**：图片、字体、块压缩、FBX、DAE 与 glTF 的压缩、灯光、相机扩展已完成，契约见 [Import.md](Contracts/Import.md)；格式库在 `Engine/Formats`，与主程序的接口是 `Engine/Import/FormatModule.hpp`。剩余见文末。
 - **`M3-D`**：发行版不编译着色器；贴图、材质、天空与调色可以烘焙，契约见 [Cook.md](Contracts/Cook.md)，样例 `Samples/Basics/BakedLook`。
 - **`M3-C`**：几何与批次优化，契约见 [Renderer.md](Contracts/Renderer.md) 的“几何优化”。
 - **`M3-H`**：开放渲染能力，契约见 [Renderer.md](Contracts/Renderer.md)、[Extensions.md](Contracts/Extensions.md) 第 3a 节；`haniya describe shaders` 列出全部着色器接口。
@@ -54,8 +54,9 @@
   - 渲染管线在第一次绘制时同步创建，没有驱动缓存时一次停顿 300–600 毫秒，须在 `M3-E` 改为后台创建或加载时预热（`M6-F` 要求没有超过 50 毫秒的卡顿）。
   - 素材在 CPU 上保留两份（内容图与资源库），登记在 `M3-E`。
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
+- **未重现的失败**：`V2Shaders` 在一次串行测试中失败，之后 7 次都通过，当时的输出没有留下；再失败时先存下完整输出。
 - **运行测试前先完整构建** `build-vk`，否则旧的测试程序会照样通过（`6d0a68a` 的 CI 因此失败）。
-- **CI**：`45310de` 到 `7e8923d` 的失败来自 `Net` 测试写死 IPv4 地址，以及 Linux 上 Mbed TLS 把构建路径写进玩家程序，均已修复；`7e8923d` 之后的失败也只在 `Net`：Windows 上测试服务器的连接队列太短，Linux 上测试发消息太密、互相超车，测试已改。结果以最新提交为准。
+- **CI**：`8a95a03` 及以前的失败只剩 `NativeExtension`（样例的光线追踪读取不存在的命中），已修；结果以最新提交为准。
 - **常用构建目录**：`build-c4`、`build-vk`，保持 31 个，不要新增；Windows 上不要同时跑两个 MSBuild `--parallel`；测试运行期间不要改 CMake 文件。
 
 ## 连续开发指令（维护者，2026-12-23）
@@ -77,4 +78,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-继续 `M3-G`（[ImplementationPlan.md](ImplementationPlan.md) 该行）：① glTF 的 Draco、Meshopt、`KHR_texture_basisu`、sheen、anisotropy、iridescence（FBX 一并接上）、灯光与相机、第三套以上 UV、不同的放大与缩小过滤；② Ogg 的缺口、超过 2 GiB 的图片；③ C++ 内容算子的输入与扩展字体导入器。缺口清单见 [D-009](Decisions/D-009-CapabilityFirst.md) 第 3 节。
+继续 `M3-G`（[ImplementationPlan.md](ImplementationPlan.md) 该行）：① sheen、anisotropy、iridescence 三种材质（渲染器、glTF、FBX 一并接上）；② Ogg 的缺口、超过 2 GiB 的图片；③ C++ 内容算子的输入与扩展字体导入器。缺口清单见 [D-009](Decisions/D-009-CapabilityFirst.md) 第 3 节。

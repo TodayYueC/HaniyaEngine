@@ -271,6 +271,12 @@ Result<Scan> gltf(std::string_view text, bool glb, std::optional<std::uint64_t> 
             }
             const auto* uri = item.find("uri");
             if (!uri) {
+                // Only programs that do not read the compressed copy would need this one, and it was left out.
+                const auto* extensions = item.find("extensions");
+                if (sized && extensions && (extensions->find("EXT_meshopt_compression") || extensions->find("KHR_meshopt_compression"))) {
+                    ++i;
+                    continue;
+                }
                 if (sized && !(glb && i == 0)) return corrupt(field, "buffer without uri outside a GLB");
                 if (sized && (!bin || *bin < *length)) return corrupt(field, "GLB binary chunk is shorter than byteLength");
                 ++i;

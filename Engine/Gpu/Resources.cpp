@@ -173,7 +173,8 @@ Result<SamplerHandle> Device::createSampler(const SamplerDesc& desc) {
     if (!(desc.anisotropy >= 1.0f) || !std::isfinite(desc.anisotropy))
         return Error{ErrorCode::OutOfRange, where, "anisotropy must be a finite value of at least 1"};
     VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    info.magFilter = info.minFilter = desc.filter == Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    info.minFilter = desc.filter == Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    info.magFilter = desc.magFilter.value_or(desc.filter) == Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     info.mipmapMode = desc.mipFilter == Filter::Linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
     const auto mode = [](AddressMode a) {
         return a == AddressMode::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT

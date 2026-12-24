@@ -2,6 +2,7 @@
 // cgltf data with every buffer in memory and every accessor checked, and typed reads from it.
 #include "Readers.hpp"
 #include <cgltf.h>
+#include <deque>
 #include <map>
 #include <memory>
 #include <span>
@@ -30,6 +31,8 @@ private:
     std::string owner(const std::string& field) const;
     std::string_view keep(const char* uri, const std::string& field);
     void check(const cgltf_accessor&, const std::string& where) const;
+    void unpackViews();
+    void unpackDraco();
 
     const Source& source_;
     const Settings& settings_;
@@ -37,5 +40,11 @@ private:
     std::map<std::string, const assets::Reference*> references_;
     std::map<std::pair<std::string, std::size_t>, std::string> keys_;
     std::map<std::string, std::string> embedded_;  // Decoded data: URIs by field.
+    struct Unpacked {
+        cgltf_buffer buffer{};
+        cgltf_buffer_view view{};
+        std::vector<std::uint8_t> bytes;
+    };
+    std::deque<Unpacked> unpacked_;  // What accessors read instead of the compressed data of their mesh.
 };
 }

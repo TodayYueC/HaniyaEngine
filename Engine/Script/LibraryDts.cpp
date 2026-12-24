@@ -48,8 +48,9 @@ void emitAssetDts(std::ostream& out) {
     /** Pixels along the longer side of an SVG drawing; the size it asks for by default. */ size?: number;
     /** Which picture of an OpenEXR file with several layers or parts; the first by default. */ layer?: string; }
   export interface ModelFileOptions extends AssetFileOptions { /** For all its images. */ compress?: TextureCompression; scale?: number; /** Puts the middle, or the middle of the underside, at 0, 0, 0. */ origin?: "source" | "center" | "bottom";
-    /** Brings the lights and cameras of an FBX or COLLADA file along as Light and Lens of the spawned entities; left out by default. */ lights?: boolean; cameras?: boolean;
-    /** "skip" leaves out pictures that an FBX, COLLADA or MTL file names but that are not in the project, and lists them in the losses; by default they are an error. */ missing?: "error" | "skip"; }
+    /** Brings the lights and cameras of the file along as Light and Lens of the spawned entities; left out by default. */ lights?: boolean; cameras?: boolean;
+    /** Times the intensity of its lights: programs disagree about their unit. A glTF that Blender wrote with its usual settings needs 1 / 683. */ lightScale?: number;
+    /** "skip" leaves out pictures that the file or its .mtl names but that are not in the project, and lists them in the losses; by default they are an error. */ missing?: "error" | "skip"; }
   export interface FontFileOptions extends AssetFileOptions { /** Which font of a .ttc or .otc collection. */ face?: number; }
   export type TextureAsset = ContentNode & { readonly op: "asset.texture" };
   export type ModelAsset = ContentNode & { readonly op: "asset.model" };

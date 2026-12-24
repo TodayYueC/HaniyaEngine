@@ -168,7 +168,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export type TextureDimension = " << render::nameUnion<render::TextureDimension>() << ";\n";
     out << "  export type TextureKind = " << render::nameUnion<render::TextureKind>() << ";\n";
     out << "  export type TextureUsageFlag = " << render::nameUnion<render::TextureUsage>() << ";\n";
-    out << "  export type FilterMode = " << render::nameUnion<render::Filter>() << ";\n";
+    out << "  /** Between the texels of a picture: smooth, blocks, or \"crisp\": blocks close up and smooth far away, for pixel art in 3D. */\n  export type FilterMode = " << render::nameUnion<render::Filter>() << ";\n";
     out << "  export type WrapMode = " << render::nameUnion<render::Wrap>() << ";\n";
     out << "  /** One mode, or [horizontal, vertical]. */\n";
     out << "  export type WrapInput = WrapMode | readonly [WrapMode, WrapMode];\n";

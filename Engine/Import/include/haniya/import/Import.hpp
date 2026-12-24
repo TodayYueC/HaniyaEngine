@@ -21,6 +21,7 @@ struct Settings {
     float scale = 1;                 // Models.
     std::string origin = "source";
     bool lights = false, cameras = false;  // Models: whether those of the file come along.
+    float lightScale = 1;             // Models: times the intensity of their lights.
     bool skipMissing = false;        // Models: pictures that are not there are left out instead of being an error.
     content::Usage usage = content::Usage::Color;  // Images.
     Frames frames = Frames::First;

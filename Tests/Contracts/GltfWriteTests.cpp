@@ -104,7 +104,7 @@ ModelAsset everything() {
     NodeAsset lamp{"node/house/lamp", "house/lamp", 0, {}, {1, 2}};
     lamp.object.emplace();
     lamp.object->visible = false;
-    lamp.object->light = render::Light{render::LightKind::Spot, {1, .5f, 2}, 40, 7, .2f, .4f, true, 6};
+    lamp.object->light = render::Light{render::LightKind::Spot, {1, .5f, 2}, 40, 7, .2f, .4f, true, true, 6};
     NodeAsset eye{"node/eye", "eye", -1, {}, {}};
     eye.object.emplace();
     eye.object->lens = render::Lens{true, 1, 12, .2f, 90, 3, {.5f, 0, .5f, 1}, 4, std::array<float, 16>{1, 0, 0, 0, 0, 2, 0, 0, 0, 0, -1.5f, -1, 0, .25f, .1f, 0}};

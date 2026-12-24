@@ -201,7 +201,7 @@ Result<ImageAsset> BakePainter::Impl::surface(const BakeJob& job, const Request&
         pixels = std::move(wide);
         texture.format = PixelFormat::RGBA16F;
         texture.srgb = false;
-        texture.mipmaps = texture.mipmaps.value_or(texture.filter == render::Filter::Linear);
+        texture.mipmaps = texture.mipmaps.value_or(texture.filter != render::Filter::Nearest);
     } else if (most > 1.001f && request.losses)
         request.losses->push_back({"baseColor", "is brighter than white in places, which a texture cuts off"});
     const auto bytes = render::bytesPerTexel(texture.format);

@@ -20,7 +20,7 @@ HANIYA_NAMES(TextureDimension, {"2d", Tex2D}, {"cube", Cube}, {"2dArray", Tex2DA
 HANIYA_NAMES(TextureUsage, {"sampled", Sampled}, {"renderTarget", RenderTarget}, {"storage", Storage}, {"transferSrc", TransferSrc}, {"transferDst", TransferDst})
 HANIYA_NAMES(TextureKind, {"2d", Flat}, {"2dArray", Array}, {"cube", Cube}, {"3d", Volume}, {"uint2d", UintFlat}, {"int2d", IntFlat},
              {"uint2dArray", UintArray}, {"int2dArray", IntArray}, {"uint3d", UintVolume}, {"int3d", IntVolume})
-HANIYA_NAMES(Filter, {"linear", Linear}, {"nearest", Nearest})
+HANIYA_NAMES(Filter, {"linear", Linear}, {"nearest", Nearest}, {"crisp", Crisp})
 HANIYA_NAMES(Wrap, {"repeat", Repeat}, {"clamp", Clamp}, {"mirror", Mirror})
 HANIYA_NAMES(AlphaMode, {"opaque", Opaque}, {"mask", Mask}, {"blend", Blend})
 HANIYA_NAMES(BlendMode, {"opaque", Opaque}, {"mask", Mask}, {"alpha", AlphaBlend}, {"additive", Additive}, {"multiply", Multiply}, {"premultiplied", Premultiplied})

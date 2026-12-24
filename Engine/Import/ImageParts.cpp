@@ -5,11 +5,11 @@
 
 namespace haniya::importers {
 void setLamp(render::Light& light, base::Vec3 color, float intensity, float range) {
-    const float most = std::max({color.x, color.y, color.z, 1e-6f});
-    light.color = color * (1 / most);
-    const float full = intensity * most;
-    light.range = range > 0 ? range : std::max(1.f, std::sqrt(full / .05f));  // Up to where hardly any is left.
-    light.intensity = full * 256 / (9 * light.range * light.range);
+    light.color = color;
+    light.intensity = intensity;
+    light.natural = true;
+    light.range = std::max(.01f, 10 * std::sqrt(intensity * std::max({color.x, color.y, color.z})));  // Up to where hardly any is left.
+    if (range > 0) light.range = std::min(light.range, range);
 }
 
 float toLinear(float v) { return v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f); }

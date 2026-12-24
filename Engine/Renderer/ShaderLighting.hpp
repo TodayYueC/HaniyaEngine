@@ -22,8 +22,12 @@ float3 lightRadiance(LightData l, float3 position, out float3 direction) {
     float3 d = l.vector.xyz - position;
     float distance = length(d);
     direction = d / max(distance, 1e-4);
-    float fade = saturate(1.0 - distance / max(l.color.w, 1e-4));
+    float part = distance / max(l.color.w, 1e-4), fade = saturate(1.0 - part);
     fade *= fade;
+    if (l.natural > 0.0) {
+        float end = saturate(1.0 - part * part * part * part);
+        fade = end * end / max(distance * distance, 1e-4);
+    }
     if (kind > 1.5)
         fade *= smoothstep(l.spot.w, max(l.inner, l.spot.w + 1e-3), dot(-direction, normalize(l.spot.xyz)));
     return l.color.rgb * fade;

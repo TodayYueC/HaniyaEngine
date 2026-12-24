@@ -12,7 +12,8 @@ struct LightData {
     float4 spot;    // xyz direction; w = cos(outer)
     float inner;    // cos
     uint layers;    // of the instances it reaches
-    float2 pad;
+    float natural;  // 1: fades with the square of the distance
+    float pad;
 };
 static const uint fogInputsAt = 148, skyInputsAt = 152;
 static const uint lightsOffset = 160;  // the cascades follow the lights

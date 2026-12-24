@@ -13,6 +13,9 @@ FontAsset readFont(std::string_view bytes, const Settings&);
 ModelAsset readGltf(const Source&, bool binary, const assets::Scan&, const Settings&, std::vector<Loss>&);
 ModelAsset readObj(const Source&, const Settings&, std::vector<Loss>&);
 
+// Indices and streams of a mesh packed by Draco. `wanted`: "id,type,components;" for each stream, with the types of glTF.
+Result<render::MeshData> unpackMesh(std::string_view bytes, std::string_view wanted, const Settings&);
+
 void addModules(assets::Importers&);  // The formats of modules().
 
 [[noreturn]] inline void fail(ErrorCode code, std::string where, std::string why) { throw Error{code, std::move(where), std::move(why)}; }
@@ -27,9 +30,7 @@ template<class T> T take(Result<T> result) {
     return std::get<T>(std::move(result));
 }
 
-// A lamp whose light falls off with the square of the distance, as in nature: `intensity` arrives one meter away, and
-// range is 0 where the file gives none. The engine's lights end at their range, so this one is as bright a quarter of
-// the way there and close to it elsewhere.
+// A lamp as in nature: `intensity` arrives one meter away, and range is 0 where the file gives none.
 void setLamp(render::Light&, base::Vec3 color, float intensity, float range);
 
 // An image a model refers to, by its place in the model file.

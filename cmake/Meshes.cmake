@@ -5,7 +5,8 @@ FetchContent_Declare(meshoptimizer
   SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(meshoptimizer)
 add_library(haniya_meshopt STATIC "${meshoptimizer_SOURCE_DIR}/src/allocator.cpp" "${meshoptimizer_SOURCE_DIR}/src/indexgenerator.cpp"
-  "${meshoptimizer_SOURCE_DIR}/src/simplifier.cpp" "${meshoptimizer_SOURCE_DIR}/src/vcacheoptimizer.cpp")
+  "${meshoptimizer_SOURCE_DIR}/src/simplifier.cpp" "${meshoptimizer_SOURCE_DIR}/src/vcacheoptimizer.cpp"
+  "${meshoptimizer_SOURCE_DIR}/src/indexcodec.cpp" "${meshoptimizer_SOURCE_DIR}/src/vertexcodec.cpp" "${meshoptimizer_SOURCE_DIR}/src/vertexfilter.cpp")
 target_include_directories(haniya_meshopt SYSTEM PUBLIC "${meshoptimizer_SOURCE_DIR}/src")
 if(MSVC)
   target_compile_options(haniya_meshopt PRIVATE /W0)

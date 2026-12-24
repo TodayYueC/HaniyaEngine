@@ -30,7 +30,7 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   Tools, Editor, Player and Game installations include `licenses/enet.txt`.
 * [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer/tree/v1.3):
   MIT, Copyright (c) 2016-2026 Arseny Kapoulkine. Levels of detail of static models and the order of their
-  triangles; only its simplifier and vertex cache optimizer are compiled, into `haniya_content`. Pinned by SHA-256 in
+  triangles, and compressed meshes in glTF; only its simplifier, vertex cache optimizer and decoders are compiled. Pinned by SHA-256 in
   `cmake/Meshes.cmake`. Tools, Editor, Player and Game installations include `licenses/meshoptimizer.txt`.
 ## Format libraries
 
@@ -49,6 +49,8 @@ archives are pinned by SHA-256 in `cmake/Formats.cmake`.
   BSD-3-Clause. The archive brings libdeflate (MIT, Eric Biggers and others), OpenJPH (BSD-2-Clause, Aous Naman and
   others) and zstd (BSD-3-Clause, chosen from BSD OR GPL-2.0, Meta Platforms).
 * `fbx`: [ufbx 0.25.0](https://github.com/ufbx/ufbx/tree/v0.25.0), MIT (chosen from MIT OR Unlicense), Samuli Raivio.
+* `draco` (compressed meshes in glTF): [Draco 1.5.9](https://github.com/google/draco/tree/1.5.9), Apache-2.0, The Draco Authors.
+  The decoder only.
 * `dae` (COLLADA): [pugixml 1.16](https://github.com/zeux/pugixml/tree/v1.16), MIT, Arseny Kapoulkine.
 * `fonts` (WOFF, WOFF2, BMFont): [woff2 1.0.3](https://github.com/google/woff2/tree/v1.0.3) and
   [Brotli 1.2.1](https://github.com/google/brotli/tree/v1.2.1), MIT, Google Inc. and the Brotli Authors, for reading only;

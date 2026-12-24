@@ -140,6 +140,7 @@ Json objectExtras(const ObjectData& o, const std::function<std::size_t(const std
         const auto& l = *o.light;
         out["light"] = {{"kind", lights[std::size_t(l.kind)]}, {"color", vec(l.color)}, {"intensity", l.intensity}, {"range", l.range},
                         {"inner", l.inner}, {"outer", l.outer}, {"castShadows", l.castShadows}};
+        if (l.natural) out["light"]["natural"] = true;
         if (l.layers != render::Light{}.layers) out["light"]["layers"] = l.layers;
     }
     if (o.lens) {
@@ -172,7 +173,7 @@ ObjectData objectFrom(const Json& json, const std::string& where, const std::fun
         const Reader from(*light, where + "/light");
         auto& l = out.light.emplace();
         from("kind", lights, l.kind), from("color", l.color), from("intensity", l.intensity), from("range", l.range);
-        from("inner", l.inner), from("outer", l.outer), from("castShadows", l.castShadows), from("layers", l.layers);
+        from("inner", l.inner), from("outer", l.outer), from("castShadows", l.castShadows), from("natural", l.natural), from("layers", l.layers);
     }
     if (const auto* lens = read.find("lens")) {
         const Reader from(*lens, where + "/lens");
