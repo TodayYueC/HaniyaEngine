@@ -56,6 +56,7 @@ ShaderReference shaderReference() {
     take(out.materials, hookPrelude, {"standardLight", "standardAmbient", "sampleEnvironment", "sampleIrradiance"});
     take(out.materials, envContextHelpers, {"makeEnvContext"});
     take(out.materials, environment, {"linearizeDepth"});
+    take(out.materials, sharedEntryHelpers, {"bentNormal"});
     take(out.raw, vertexPullHelpers, {"project", "instanceAt", "vertexAt"});
     take(out.raw, hookPrelude, {"materialOf"});
     take(out.output, outputHelpers, {"shadedColor"});

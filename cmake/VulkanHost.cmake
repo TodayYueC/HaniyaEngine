@@ -1,6 +1,13 @@
 add_library(haniya_observation STATIC Apps/VulkanObservation.cpp Apps/TextureBaker.cpp)
 target_include_directories(haniya_observation PUBLIC "${PROJECT_SOURCE_DIR}")
 target_link_libraries(haniya_observation PUBLIC haniya_renderer)
+# Images that shaders draw for builds and for projects that were not built; players have no use for it.
+add_library(haniya_bake STATIC Apps/BakePainter.cpp Apps/BakeMesh.cpp)
+haniya_source_digest("${PROJECT_BINARY_DIR}/generated/tool/RendererDigest.inc" rendererDigest "${PROJECT_SOURCE_DIR}/Engine/Gpu/*"
+  "${PROJECT_SOURCE_DIR}/Engine/Renderer/*" "${PROJECT_SOURCE_DIR}/Engine/Render/*" "${PROJECT_SOURCE_DIR}/Apps/V2Shaders.hpp")
+target_sources(haniya_bake PRIVATE "${PROJECT_BINARY_DIR}/generated/tool/RendererDigest.inc")
+target_include_directories(haniya_bake PRIVATE "${PROJECT_BINARY_DIR}/generated/tool")
+target_link_libraries(haniya_bake PUBLIC haniya_observation haniya_content PRIVATE haniya_material_compiler haniya_baked_materials haniya_runtime haniya_script nlohmann_json::nlohmann_json)
 if(BUILD_TESTING)
   add_executable(ObservationTests Tests/Contracts/ObservationTests.cpp)
   target_link_libraries(ObservationTests PRIVATE haniya_observation haniya_baked_materials)
@@ -69,13 +76,11 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
   haniya_embed("${PROJECT_BINARY_DIR}/generated/tool/Guide.inc" guideFiles Guide.json "${guide}/Guide.json" Shaders.json "${guide}/Shaders.json"
     Starter/project.haniya "${guide}/Starter/project.haniya" Starter/package.json "${guide}/Starter/package.json" Starter/gitignore "${guide}/Starter/gitignore"
     Starter/src/main.ts "${guide}/Starter/src/main.ts" Starter/src/main.test.ts "${guide}/Starter/src/main.test.ts")
-  haniya_source_digest("${PROJECT_BINARY_DIR}/generated/tool/RendererDigest.inc" rendererDigest "${PROJECT_SOURCE_DIR}/Engine/Gpu/*"
-    "${PROJECT_SOURCE_DIR}/Engine/Renderer/*" "${PROJECT_SOURCE_DIR}/Engine/Render/*" "${PROJECT_SOURCE_DIR}/Apps/V2Shaders.hpp")
   haniya_source_digest("${PROJECT_BINARY_DIR}/generated/tool/TextDigest.inc" textDigest "${PROJECT_SOURCE_DIR}/Engine/Text/*"
     "${PROJECT_SOURCE_DIR}/Apps/V2Text.hpp" "${PROJECT_SOURCE_DIR}/cmake/Text.cmake")
-  target_sources(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool/RendererDigest.inc" "${PROJECT_BINARY_DIR}/generated/tool/TextDigest.inc")
+  target_sources(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool/TextDigest.inc")
   target_include_directories(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool")
-  target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_runtime haniya_native haniya_text haniya_cook haniya_scene_operations)
+  target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_runtime haniya_native haniya_text haniya_bake haniya_cook haniya_scene_operations)
   haniya_slang_runtime(haniya)
   add_custom_command(TARGET haniya POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:haniya>/fonts"
@@ -191,6 +196,8 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME V2Shaders COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Shaders.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:player> $<TARGET_FILE:player-shaders> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
   set_tests_properties(V2Shaders PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  add_test(NAME Bake COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/Bake.py" $<TARGET_FILE:haniya> $<TARGET_FILE:player> ${v2_validation_args})
+  set_tests_properties(Bake PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Release COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Release.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:starter_ext> "${PROJECT_BINARY_DIR}" "$<CONFIG>" ${v2_validation_args})
   set_tests_properties(V2Release PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")

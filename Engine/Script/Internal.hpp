@@ -344,6 +344,9 @@ void attachContentNatives(JSContext* ctx, JSValue native);
 
 // SceneApi.cpp
 void attachSceneNatives(JSContext* ctx, JSValue native);
+void attachBakeNatives(JSContext* ctx, JSValue native);
+Status findBakedShaders(Instance& inst);  // Gives the images that shaders draw their code, once all modules have run.
+void emitBakeDts(std::ostream& out);
 // A row of a component with the values a scene or a model gives it; `member` finds other objects of the same one.
 Result<std::vector<FieldValue>> componentRow(const ComponentDesc&, const content::SceneComponent&, const std::function<std::optional<EntityHandle>(const std::string&)>& member);
 Status eachElement(JSContext* ctx, JSValueConst list, const std::function<Status(std::uint32_t, JSValueConst)>& fn);
@@ -568,6 +571,7 @@ void registerShaderExports(JSContext* ctx, JSModuleDef* mod);
 void attachShaderModule(JSContext* ctx, JSModuleDef* mod);
 Status compileShaders(const Services& services, const Instance& inst, const Instance* before);  // What defineShader names and `before` had not.
 JSValue jsSetAtmosphere(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+Status parseUniforms(JSContext* ctx, JSValueConst v, std::map<std::string, render::UniformValue>& out, const std::string& path);
 Status parsePassBindings(JSContext* ctx, JSValueConst v, render::ShaderInputs& p, const std::string& path);
 JSValue jsRenderTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsSetRenderPipeline(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);

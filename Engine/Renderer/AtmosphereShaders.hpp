@@ -6,6 +6,7 @@ namespace haniya::renderer::detail {
 
 constexpr const char* atmosphereShader = R"(
 [[vk::binding(0, 0)]] Texture2D textures[];
+[[vk::binding(0, 0)]] TextureCube cubeTextures[];
 [[vk::binding(1, 0)]] SamplerState samplers[];
 [[vk::binding(2, 0)]] ByteAddressBuffer buffers[];
 
@@ -14,7 +15,7 @@ struct AtmConstants {
     float4 v1;  // sky: up.xyz, tanY    | bloom: dstTexel.xy, 0, 0                 | tonemap: texelSize.xy, 0, 0
     float4 v2;  // sky: forward.xyz, 0
     uint u0, u1, u2, u3;  // sky: paramsBuf, encode | bloom: srcTex, addTex, sampler, flags | tonemap: sceneTex, bloomTex, lutTex, sampler
-    uint u4, u5, u6, u7;  // tonemap: toneMap, Curve, lutSize (0=1D, >=2=3D N), lutWidth
+    uint u4, u5, u6, u7;  // tonemap: toneMap, Curve, lutSize (0=1D, >=2=3D N; top bit: encoded), lutWidth
 };
 [[vk::push_constant]] ConstantBuffer<AtmConstants> pc;
 
@@ -37,7 +38,9 @@ FsOut fsVert(uint id : SV_VertexID) {
 float4 defaultSkyFrag(FsOut i) : SV_Target {
     float3 dir = normalize(pc.v2.xyz + pc.v0.xyz * (i.ndc.x * pc.v0.w) + pc.v1.xyz * (i.ndc.y * pc.v1.w));
     SkyParams p = buffers[pc.u0].Load<SkyParams>(0);
-    float3 rgb = evalDefaultSky(dir, p);
+    float3 rgb = p.ground.w > 1.5
+        ? cubeTextures[NonUniformResourceIndex(asuint(p.sunDir.w))].Sample(samplers[NonUniformResourceIndex(asuint(p.sunColor.w))], dir).rgb * p.horizon.w
+        : evalDefaultSky(dir, p);
     if ((pc.u1 & 1u) != 0u)
         rgb = pow(max(rgb, float3(0.0, 0.0, 0.0)), float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
     return float4(rgb, 1.0);
@@ -173,6 +176,10 @@ float3 applyLut(float3 c, uint lutTex, uint smp, uint lutSize, uint lutWidth) {
 float toSrgb(float v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055; }
 float fromSrgb(float v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
 
+// Colours as this target shows them; passes after post see the same.
+float3 shown(float3 c) { return pc.u5 == 1u ? pow(c, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2)) : float3(toSrgb(c.r), toSrgb(c.g), toSrgb(c.b)); }
+float3 fromShown(float3 c) { return pc.u5 == 1u ? pow(c, float3(2.2, 2.2, 2.2)) : float3(fromSrgb(c.r), fromSrgb(c.g), fromSrgb(c.b)); }
+
 [shader("fragment")]
 float4 tonemapFrag(FsOut i) : SV_Target {
     float2 uv = i.position.xy * pc.v1.xy;
@@ -185,12 +192,16 @@ float4 tonemapFrag(FsOut i) : SV_Target {
     else if (pc.u4 == 1u) c = tonemapACES(c);
     else if (pc.u4 == 2u) c = tonemapNeutral(c);
     else c = max(c, float3(0.0, 0.0, 0.0));
-    if (pc.u2 != 0xffffffffu && pc.v0.z > 0.0)
-        c = lerp(c, applyLut(c, pc.u2, pc.u3, pc.u6, pc.u7), saturate(pc.v0.z));
-    if (pc.u5 == 1u)
-        c = pow(max(c, float3(0.0, 0.0, 0.0)), float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
-    else if (pc.u5 == 2u)
-        c = float3(toSrgb(c.r), toSrgb(c.g), toSrgb(c.b));
+    if (pc.u2 != 0xffffffffu && pc.v0.z > 0.0) {
+        bool encoded = (pc.u6 >> 31) != 0u;
+        float3 graded = encoded ? shown(saturate(c)) : c;
+        graded = applyLut(graded, pc.u2, pc.u3, pc.u6 & 0x7fffffffu, pc.u7);
+        if (encoded)
+            graded = fromShown(graded);
+        c = lerp(c, graded, saturate(pc.v0.z));
+    }
+    if (pc.u5 == 1u || pc.u5 == 2u)
+        c = shown(max(c, float3(0.0, 0.0, 0.0)));
     else if (pc.u5 == 3u)
         c = float3(fromSrgb(c.r), fromSrgb(c.g), fromSrgb(c.b));
     return float4(c, src.a);

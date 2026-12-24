@@ -44,10 +44,58 @@ IblState::~IblState() {
         device->destroy(p);
 }
 
+Status IblState::pipe(Materials::Impl& materials, gpu::PipelineHandle& dst, const char* entry) {
+    if (dst) return {};
+    const auto* e = materials.ibl.find(entry);
+    if (!e) return Error{ErrorCode::MissingInput, std::string("shader.ibl.") + entry, "missing IBL shader entry"};
+    HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{e->spirv, e->name}, sizeof(IblPush), std::string("ibl ") + entry}));
+    dst = p;
+    return {};
+}
+
+Result<GraphTexture> IblState::brdf(PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials, EnvGpu& envOut, Stats& stats) {
+    if (pendingBrdf) {
+        const auto state = pendingBrdf->load(std::memory_order_acquire);
+        if (state == gpu::SubmissionState::Submitted) pendingBrdf.reset();
+        else if (state == gpu::SubmissionState::Abandoned || pendingBrdf != list.submissionState()) brdfReady = false, pendingBrdf.reset();
+    }
+    if (!brdfLut) {
+        HANIYA_TRY(t, device->createTexture({128, 128, gpu::Format::RGBA16Float, gpu::Sampled | gpu::StorageImage, "ibl brdf lut"}));
+        brdfLut = t;
+        brdfReady = false;
+    }
+    HANIYA_TRY(slot, device->bindless(brdfLut));
+    envOut.iblSlots[2] = slot;
+    envOut.iblSlots[3] = iblSamplerSlot;
+    const auto table = graph.importTexture(brdfLut, "ibl.brdfLut");
+    if (brdfReady) return table;
+    if (auto e = pipe(materials, brdfPipe, "brdfLutMain")) return *e;
+    HANIYA_TRY(storage, device->storageBindless(brdfLut, 0, 0));
+    brdfReady = true;
+    pendingBrdf = list.submissionState();
+    PassNode node;
+    node.name = "ibl.brdf";
+    node.isGraphics = false;
+    node.hasSideEffects = true;
+    node.textures = {{table, GraphAccess::StorageWrite}};
+    node.run = [this, storage, &stats](gpu::CommandList& l) -> Status {
+        l.setPipeline(brdfPipe);
+        IblPush pc{};
+        pc.dst[0] = storage;
+        pc.size = 128;
+        l.pushConstants(std::as_bytes(std::span(&pc, 1)));
+        l.dispatch(16, 16, 1);
+        ++stats.dispatches;
+        return {};
+    };
+    graph.addPass(std::move(node));
+    return table;
+}
+
 Result<std::vector<GraphTexture>> IblState::prepare(
     PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials,
     const Atmosphere& atm, const render::Frame& frame, const SkyParamsGpu& skyParams, gpu::BufferHandle skyParamsBuf,
-    const std::string& activeSky, const std::vector<std::uint64_t>& skySeen, const PackedPass& skyReads, const render::Vec3& ambient, std::uint32_t frameBufSlot,
+    const std::string& activeSky, gpu::TextureHandle skyCube, const BakedLight& baked, const std::vector<std::uint64_t>& skySeen, const PackedPass& skyReads, const render::Vec3& ambient, std::uint32_t frameBufSlot,
     EnvGpu& envOut, Stats& stats) {
     if (!atm.ibl.enabled || atm.ibl.intensity == 0.0f)
         return std::vector<GraphTexture>{};
@@ -59,7 +107,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         return Error{ErrorCode::OutOfRange, "atmosphere.ibl.prefilterSize", "prefilterSize must be a power of 2 in 16..1024"};
 
     const bool useCustomSky = !activeSky.empty();
-    if (!useCustomSky && atm.sky.mode == SkyMode::None)
+    if (!useCustomSky && !skyCube && !baked.irradiance.texture && atm.sky.mode == SkyMode::None)
         return std::vector<GraphTexture>{};
 
     if (!iblSampler) {
@@ -69,20 +117,16 @@ Result<std::vector<GraphTexture>> IblState::prepare(
         iblSamplerSlot = slot;
     }
     list.use(iblSampler);
-
-    auto ensurePipe = [&](gpu::PipelineHandle& dst, const char* entryName, std::uint32_t pcBytes) -> Status {
-        if (dst) return {};
-        const auto* e = materials.ibl.find(entryName);
-        if (!e) return Error{ErrorCode::MissingInput, std::string("shader.ibl.") + entryName, "missing IBL shader entry"};
-        HANIYA_TRY(p, device->createPipeline(gpu::ComputePipelineDesc{{e->spirv, e->name}, pcBytes, std::string("ibl ") + entryName}));
-        dst = p;
-        return {};
-    };
-    if (auto e = ensurePipe(envSkyPipe, "envSkyMain", sizeof(IblPush))) return *e;
-    if (auto e = ensurePipe(envMipPipe, "envMipMain", sizeof(IblPush))) return *e;
-    if (auto e = ensurePipe(irrPipe, "irradianceMain", sizeof(IblPush))) return *e;
-    if (auto e = ensurePipe(prefPipe, "prefilterMain", sizeof(IblPush))) return *e;
-    if (auto e = ensurePipe(brdfPipe, "brdfLutMain", sizeof(IblPush))) return *e;
+    HANIYA_TRY(gBrdf, brdf(graph, list, materials, envOut, stats));
+    if (baked.irradiance.texture) {
+        envOut.iblSlots[0] = baked.irradiance.slot;
+        envOut.iblSlots[1] = baked.reflections.slot;
+        envOut.iblFog0[0] = atm.ibl.intensity * atm.sky.exposure;
+        envOut.iblFog0[1] = float(std::min(5u, std::uint32_t(std::bit_width(baked.reflections.size))) - 1);
+        return std::vector{graph.importTexture(baked.irradiance.texture, "ibl.irradiance"), graph.importTexture(baked.reflections.texture, "ibl.reflections"), gBrdf};
+    }
+    for (const auto& [handle, entry] : {std::pair{&envSkyPipe, "envSkyMain"}, {&envMipPipe, "envMipMain"}, {&irrPipe, "irradianceMain"}, {&prefPipe, "prefilterMain"}})
+        if (auto e = pipe(materials, *handle, entry)) return *e;
 
     gpu::PipelineHandle customSkyPipe{};
     std::uint64_t skyGen = 0;
@@ -115,7 +159,6 @@ Result<std::vector<GraphTexture>> IblState::prepare(
             pendingBuild.reset();
         } else if (state == gpu::SubmissionState::Abandoned || pendingBuild != list.submissionState()) {
             hasKey = false;
-            brdfReady = false;
             pendingBuild.reset();
         }
     }
@@ -142,6 +185,7 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     } else {
         // Only a sun taken whole from the light is already in the picture as that light's highlight.
         nextKey.sunIsLight = sun != frame.lights.end() && !atm.sky.sunDirection && !atm.sky.sunColor;
+        nextKey.cube = std::uint64_t{skyCube.generation} << 32 | skyCube.index;
         nextKey.mode = atm.sky.mode;
         put(nextKey.zenith, skyParams.zenith);
         put(nextKey.horizon, skyParams.horizon);
@@ -156,11 +200,6 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     nextKey.prefilterSize = atm.ibl.prefilterSize;
     nextKey.version = atm.ibl.version;
 
-    if (!brdfLut) {
-        HANIYA_TRY(t, device->createTexture({128, 128, gpu::Format::RGBA16Float, gpu::Sampled | gpu::StorageImage, "ibl brdf lut"}));
-        brdfLut = t;
-        brdfReady = false;
-    }
     const auto envMips = static_cast<std::uint32_t>(std::bit_width(atm.ibl.envSize));
     const std::uint32_t wantMips = std::min(5u, static_cast<std::uint32_t>(std::bit_width(atm.ibl.prefilterSize)));
     auto recreateCube = [&](gpu::TextureHandle& h, std::uint32_t& curSize, std::uint32_t wantSize, std::uint32_t mips, const char* label) -> Status {
@@ -181,21 +220,17 @@ Result<std::vector<GraphTexture>> IblState::prepare(
 
     HANIYA_TRY(irrSlot, device->bindless(irradianceCube));
     HANIYA_TRY(prefSlot, device->bindless(prefilterCube));
-    HANIYA_TRY(brdfSlot, device->bindless(brdfLut));
     HANIYA_TRY(envSlot, device->bindless(envCube));
     envOut.iblSlots[0] = irrSlot;
     envOut.iblSlots[1] = prefSlot;
-    envOut.iblSlots[2] = brdfSlot;
-    envOut.iblSlots[3] = iblSamplerSlot;
     envOut.iblFog0[0] = atm.ibl.intensity;
     envOut.iblFog0[1] = prefMips > 1 ? static_cast<float>(prefMips - 1) : 0.0f;
 
     const GraphTexture gIrr = graph.importTexture(irradianceCube, "ibl.irradiance");
     const GraphTexture gPref = graph.importTexture(prefilterCube, "ibl.prefilter");
-    const GraphTexture gBrdf = graph.importTexture(brdfLut, "ibl.brdfLut");
     const std::vector<GraphTexture> sceneReads{gIrr, gPref, gBrdf};
 
-    const bool needRebuild = !hasKey || key != nextKey || !brdfReady;
+    const bool needRebuild = !hasKey || key != nextKey;
     if (!needRebuild)
         return sceneReads;
 
@@ -214,18 +249,15 @@ Result<std::vector<GraphTexture>> IblState::prepare(
             prefStorage[m][f] = ps;
         }
     }
-    HANIYA_TRY(brdfStorage, device->storageBindless(brdfLut, 0, 0));
     std::uint32_t skyParamsSlot = 0;
     if (!useCustomSky) {
         HANIYA_TRY(sp, device->bindless(skyParamsBuf));
         skyParamsSlot = sp;
     }
 
-    const bool doBrdf = !brdfReady;
     stats.iblRebuilds = 1;
     key = nextKey;
     hasKey = true;
-    brdfReady = true;
     pendingBuild = list.submissionState();
 
     PassNode node;
@@ -235,19 +267,10 @@ Result<std::vector<GraphTexture>> IblState::prepare(
     node.textures = {{gIrr, GraphAccess::StorageWrite}, {gPref, GraphAccess::StorageWrite}};
     node.textures.insert(node.textures.end(), skyReads.texAccesses.begin(), skyReads.texAccesses.end());
     node.buffers = skyReads.bufAccesses;
-    if (doBrdf) node.textures.push_back({gBrdf, GraphAccess::StorageWrite});
-    node.run = [this, doBrdf, useCustomSky, customSkyPipe, envSlot, skyParamsSlot, frameBufSlot,
+    if (skyCube) node.textures.push_back({graph.importTexture(skyCube, "atmosphere.sky"), GraphAccess::Sampled});
+    node.run = [this, useCustomSky, customSkyPipe, envSlot, skyParamsSlot, frameBufSlot,
                 sunIsLight = nextKey.sunIsLight, envStorage = std::move(envStorage), irrStorage,
-                prefStorage = std::move(prefStorage), brdfStorage, &stats](gpu::CommandList& l) -> Status {
-        if (doBrdf) {
-            l.setPipeline(brdfPipe);
-            IblPush pc{};
-            pc.dst[0] = brdfStorage;
-            pc.size = 128;
-            l.pushConstants(std::as_bytes(std::span(&pc, 1)));
-            l.dispatch(16, 16, 1);
-            ++stats.dispatches;
-        }
+                prefStorage = std::move(prefStorage), &stats](gpu::CommandList& l) -> Status {
         l.useStorage(envCube);
         if (useCustomSky) {
             l.setPipeline(customSkyPipe);

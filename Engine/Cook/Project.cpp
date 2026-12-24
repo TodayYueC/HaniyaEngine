@@ -77,7 +77,7 @@ std::size_t Report::count(State state) const {
     return std::size_t(std::count_if(nodes.begin(), nodes.end(), [&](const NodeReport& n) { return n.outcome.state == state; }));
 }
 
-Result<std::unique_ptr<Opened>> openProject(const fs::path& path) {
+Result<std::unique_ptr<Opened>> openProject(const fs::path& path, const Hosting& hosting) {
     auto manifest = runtime::loadProject(path);
     if (auto* error = std::get_if<Error>(&manifest)) return *error;
     auto out = std::make_unique<Opened>(std::get<0>(std::move(manifest)));
@@ -98,6 +98,8 @@ Result<std::unique_ptr<Opened>> openProject(const fs::path& path) {
     out->importers = std::make_shared<const assets::Importers>(std::move(table));
     if (auto error = importers::addOperators(out->registry, out->importers)) return *error;
     if (auto error = runtime::addSceneOperators(out->registry)) return *error;
+    if (auto error = content::addBakeContent(out->registry, hosting.painter ? hosting.painter(out->manifest) : content::Painter{})) return *error;
+    out->services.shaderFolder = out->manifest.shadersDir;
     out->services.registerOperators = [registry = &out->registry](content::Registry& into) -> Status {
         into = *registry;
         return {};
@@ -116,7 +118,7 @@ content::FileReader readerOf(const Opened& project, Context& context) {
 
 Result<Report> build(const fs::path& path, const Hosting& hosting, const BuildOptions& settings) {
     const auto started = std::chrono::steady_clock::now();
-    auto opened = openProject(path);
+    auto opened = openProject(path, hosting);
     if (auto* error = std::get_if<Error>(&opened)) return *error;
     auto& project = *std::get<0>(opened);
     const auto& manifest = project.manifest;

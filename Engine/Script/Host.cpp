@@ -1,5 +1,6 @@
 #include "Events.hpp"
 #include "Tasks.hpp"
+#include <haniya/content/Bake.hpp>
 #include <algorithm>
 #include <set>
 #include <utility>
@@ -86,6 +87,7 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
             if (s.path.ends_with(".test.js"))
                 if (auto err = evalModule(*inst, s.path)) return *err;
     inst->registering = false;
+    if (auto err = findBakedShaders(*inst)) return *err;
     if (watch) watch->loaded();
     inst->build = nullptr;
     watch.reset();
@@ -169,6 +171,8 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
 
     if (!impl.registry.operators().contains("scene.map"))
         if (auto err = content::addSceneContent(impl.registry)) return *err;
+    if (!impl.registry.operators().contains("bake.image"))
+        if (auto err = content::addBakeContent(impl.registry)) return *err;
 
     auto candRes = compileCandidate(impl, std::move(sources), std::move(entry));
     if (auto* err = std::get_if<Error>(&candRes)) return *err;

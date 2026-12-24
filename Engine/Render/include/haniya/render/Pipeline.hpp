@@ -166,6 +166,7 @@ struct FogSettings {
 struct SkySettings {
     std::string shader;  // A shader with the sky hook, whatever the mode. Options::skyShader has precedence.
     ShaderInputs inputs;  // Textures only by handle, for the sky is drawn before and outside of the passes too.
+    TextureHandle texture;  // A cube that is the sky, such as a baked one, instead of what mode computes. exposure scales it.
     SkyMode mode = SkyMode::RayleighMie;
     Vec3 zenith{0.10f, 0.28f, 0.68f};
     Vec3 horizon{0.58f, 0.75f, 0.92f};
@@ -183,12 +184,16 @@ struct IblSettings {
     std::uint32_t irradianceSize = 32;
     std::uint32_t prefilterSize = 128;
     std::uint32_t version = 0;  // increment to force IBL recomputation
+    // Cubes that hold what else is computed from the sky when the game starts and whenever the sky changes: the light from all
+    // sides, and in the levels of the other what surfaces of growing roughness reflect. Both or none.
+    TextureHandle irradiance, reflections;
 };
 
 // Optional 1D (N x 1, N >= 2) or 3D horizontal strip (N^2 x N, N >= 2, e.g. 1024x32) linear LUT.
 struct LutSettings {
     TextureHandle texture;
     float intensity = 1.0f;
+    bool encoded = false;  // Colours go in and come out as they are shown, which keeps dark ones apart. Baked tables and those of image editors are so.
 };
 
 struct Atmosphere {

@@ -219,6 +219,8 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     session->importers_ = std::make_shared<const assets::Importers>(std::move(importers));
     if (auto err = importers::addOperators(operators, session->importers_)) return *err;
     if (auto err = addSceneOperators(operators)) return *err;
+    if (auto err = content::addBakeContent(operators, session->callbacks_.painter)) return *err;
+    services.shaderFolder = session->manifest_.shadersDir;
     if (session->manifest_.built)
         if (auto err = session->loadBuilt(services)) return *err;
     auto scene = startScene(session->manifest_);

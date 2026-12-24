@@ -294,6 +294,7 @@ std::string buildModuleDts(const content::Registry& registry,
     emitGeometryDts(out, registry);
     emitAssetDts(out);
     emitSceneDts(out);
+    emitBakeDts(out);
     emitGpuDts(out, services.gpuOperators);
     out << "  export const ext: {\n";
     {

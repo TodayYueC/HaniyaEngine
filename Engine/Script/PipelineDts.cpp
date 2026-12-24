@@ -18,9 +18,12 @@ void emitPipelineDts(std::ostream& out) {
            "  export interface FogDesc extends ShaderInputs { enabled?: boolean; shader?: string; density?: number; start?: number; end?: number; height?: number; heightFalloff?: number; color?: [number, number, number]; sunScatter?: number; sunColor?: [number, number, number]; }\n";
     out << "  /** shader: one compiled with the \"sky\" hook, instead of mode; it also lights the scene through ibl, which follows its uniforms and textures.\n"
            "      Not what a shader draws into a texture: raise ibl.version for that. Its textures are handles, not targets. */\n"
-           "  export interface SkyDesc extends ShaderInputs { mode?: SkyModeName; shader?: string; zenith?: [number, number, number]; horizon?: [number, number, number]; ground?: [number, number, number]; sunDirection?: [number, number, number] | null; sunColor?: [number, number, number] | null; sunIntensity?: number; exposure?: number; }\n";
-    out << "  export interface IblDesc { enabled?: boolean; intensity?: number; envSize?: number; irradianceSize?: number; prefilterSize?: number; version?: number; }\n";
-    out << "  export interface LutDesc { texture?: TextureHandle | null; intensity?: number; }\n";
+           "  export interface SkyDesc extends ShaderInputs { /** What defineSky made, with the light it gives. */ baked?: BakedSky | string; /** A cube instead of mode, such as one a compute shader wrote. */ texture?: TextureHandle | null; mode?: SkyModeName; shader?: string; zenith?: [number, number, number]; horizon?: [number, number, number]; ground?: [number, number, number]; sunDirection?: [number, number, number] | null; sunColor?: [number, number, number] | null; sunIntensity?: number; exposure?: number; }\n";
+    out << "  export interface IblDesc { enabled?: boolean; intensity?: number; envSize?: number; irradianceSize?: number; prefilterSize?: number; version?: number;\n"
+           "    /** Cubes to use instead of computing them from the sky; sky.baked brings both. */ irradiance?: TextureHandle | null; reflections?: TextureHandle | null; }\n";
+    out << "  /** n x 1 texels, or n * n x n for all colours together: red along each square, green downwards, blue from square to square. encoded: indexed by and holding colours as they are shown, as tables of\n"
+           "      image editors do; otherwise linear. baked: one that bake.grade made. */\n"
+           "  export interface LutDesc { texture?: TextureHandle | null; baked?: TextureHandle | null; encoded?: boolean; intensity?: number; }\n";
     out << "  export interface AtmosphereDesc { hdr?: boolean; toneMap?: ToneMapName; exposure?: number; bloom?: BloomDesc; fog?: FogDesc; sky?: SkyDesc; ibl?: IblDesc; lut?: LutDesc; }\n";
     out << "  export type PassSlotName = " << render::nameUnion<render::PassSlot>() << ";\n";
     out << "  export type PassKindName = " << render::nameUnion<render::PassKind>() << ";\n";

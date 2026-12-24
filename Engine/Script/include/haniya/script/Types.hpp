@@ -244,6 +244,7 @@ struct Services {
     std::function<Status(const RenderSettings& settings)> setRenderSettings;
     // The entity, with all below it, jumps in this step instead of moving there evenly.
     std::function<void(EntityHandle entity)> skipInterpolation;
+    std::string shaderFolder = "Shaders";  // Of the project, by its path.
     bool renderTextures = false;  // Whether someone carries out Host::drainTextureJobs().
     // Development only: without them ctx.debug and ctx.measure cost nothing and tests are left out.
     std::function<void(std::span<const DebugLine>)> debugLines;

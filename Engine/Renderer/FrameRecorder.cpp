@@ -101,7 +101,7 @@ void FrameRecorder::resolveShaders() {
     useM2C = !ids && (options.atmosphere.has_value() || !options.pipeline.empty() || smoothed ||
                       std::ranges::any_of(options.reads, [](const ReadRequest& r) { return r.target == "sceneColor"; }));
     stats.reads.resize(options.reads.size());
-    hasDefaultSky = !ids && activeSky.empty() && options.atmosphere.has_value() && options.atmosphere->sky.mode != SkyMode::None;
+    hasDefaultSky = !ids && activeSky.empty() && options.atmosphere.has_value() && (options.atmosphere->sky.texture || options.atmosphere->sky.mode != SkyMode::None);
     const bool plain = !ids && !useM2C && activeSky.empty() && activeFog.empty();
     unlit = plain && std::all_of(frame.materials.begin(), frame.materials.end(),
                                  [](const auto& m) { return m.second.unlit && m.second.shader.empty(); });

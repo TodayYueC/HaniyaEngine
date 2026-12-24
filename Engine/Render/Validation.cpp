@@ -317,6 +317,16 @@ std::size_t mipBytes(std::uint32_t width, std::uint32_t height) {
     return total;
 }
 
+std::size_t levelBytes(const TextureData& t) noexcept {
+    const bool volume = t.dimension == TextureDimension::Tex3D;
+    std::size_t texels = 0;
+    for (std::uint32_t w = t.width, h = t.height, d = volume ? t.layers : 1; w > 1 || h > 1 || d > 1;) {
+        w = std::max(w / 2, 1u), h = std::max(h / 2, 1u), d = std::max(d / 2, 1u);
+        texels += std::size_t(w) * h * d;
+    }
+    return texels * bytesPerTexel(t.format) * (volume ? 1 : t.layers);
+}
+
 Status validate(const TextureData& t) {
     if (!t.width || !t.height)
         return Error{ErrorCode::OutOfRange, "texture.size", "width and height must be at least 1"};
@@ -362,10 +372,8 @@ Status validate(const TextureData& t) {
         return invalid("texture.srgb", "sRGB is only supported for RGBA8 (without Storage) and 2D sampled R8 textures with pixel data");
     if (t.mipmaps.value_or(false) && !canHaveMipmaps(t.format) && !hasLevels(t))
         return invalid("texture.mipmaps", "are not made for integer, packed and depth formats");
-    if (!t.mipPixels.empty() && (t.format != PixelFormat::RGBA8 || t.dimension != TextureDimension::Tex2D ||
-                                 t.filter != Filter::Linear || t.pixels.empty() ||
-                                 t.mipPixels.size() != mipBytes(t.width, t.height)))
-        return invalid("texture.mips", "expected all smaller levels of a linear-filtered RGBA8 2D texture");
+    if (!t.mipPixels.empty() && (!makesMipmaps(t) || t.format == PixelFormat::R8 || t.mipPixels.size() != levelBytes(t)))
+        return invalid("texture.mips", "expected all smaller levels of a texture with pixels, linear filter and mipmaps");
     return {};
 }
 

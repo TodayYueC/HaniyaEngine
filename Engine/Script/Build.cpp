@@ -408,6 +408,7 @@ Result<Program> loadForBuild(Simulation& simulation, std::vector<Source> sources
     inst.build = &run;
     if (auto err = evalModule(inst, entry)) return *err;
     inst.registering = false;
+    if (auto err = findBakedShaders(inst)) return *err;
     run.finish();
     inst.build = nullptr;
     program.nodes.erase(program.nodes.begin(), program.nodes.begin() + std::ptrdiff_t(known.size()));

@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "id": "5b7f0e2c9a6d4f13b8c1d4e07f3a9261",
+  "name": "Baked look",
+  "version": "0.1.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "shadersDir": "Shaders",
+  "tickHz": 60,
+  "window": { "title": "Baked look", "width": 1280, "height": 720, "resizable": true },
+  "render": { "antialias": { "taa": true } },
+  "actions": { "live": ["key:KeyL"] }
+}

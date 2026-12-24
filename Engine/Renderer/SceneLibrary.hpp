@@ -10,7 +10,7 @@ constexpr const char* sceneLibraryName = "haniya/scene.slang";
 
 // Hook and raw shaders have all of it already, so a file that they share with passes may include it too.
 inline std::string sceneLibrary() {
-    return std::string("#pragma once\n#ifdef _HANIYA_PASS\n") + lightTypes + R"(
+    return std::string("#pragma once\n#ifdef _HANIYA_BAKED\n#error a baked image does not know the camera and the lights, so it cannot use haniya/scene.slang\n#endif\n#ifdef _HANIYA_PASS\n") + lightTypes + R"(
 struct _HaniyaPassView {
     float4 viewRow0, viewRow1, viewRow2, viewRow3;
     float4 back0, back1, back2, back3;  // from clip space to the world

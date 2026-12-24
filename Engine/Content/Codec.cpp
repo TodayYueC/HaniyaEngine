@@ -1,4 +1,5 @@
 #include <haniya/content/Codec.hpp>
+#include <haniya/content/Bake.hpp>
 #include <bit>
 #include <cstring>
 #include <type_traits>
@@ -165,6 +166,15 @@ template<class S> void item(S& s, Node& n) {
     all(s, n.key, n.op, n.params, n.inputs, n.lifetime, n.seed, n.location, n.rings, n.options, n.arrays, n.declaredFiles, n.memberPath,
         n.internal, n.blobs);
 }
+template<class S> void item(S& s, render::ShaderUniform& u) { all(s, u.name, u.type); }
+template<class S> void item(S& s, render::ShaderTexture& t) { all(s, t.name, t.kind); }
+template<class S> void item(S& s, render::ShaderOutput& o) { all(s, o.name, o.type); }
+template<class S> void item(S& s, render::ShaderSource& p) {
+    all(s, p.name, p.code, p.params, p.mode, p.hooks, p.uniforms, p.textures, p.buffers, p.attributes, p.storageTextures, p.outputs, p.levels);
+}
+template<class S> void item(S& s, BakeJob& j) {
+    all(s, j.kind, j.shader, j.uniforms, j.textures, j.picture, j.usage, j.map, j.material, j.onMesh, j.secondUv, j.sharedUv, j.slot, j.sunDirection, j.sunColor, j.ambient);
+}
 template<class S> void item(S& s, Value& v) { variant(s, v); }
 template<class S> void item(S& s, Packed& p) {
     all(s, p.node, p.fingerprint);
@@ -193,7 +203,7 @@ template<class S, class T> void item(S& s, std::vector<T>& v) {
 }
 
 constexpr char magic[4] = {'H', 'N', 'Y', 'C'};
-enum class Holds : std::uint32_t { Value = 1, Nodes, Packed };
+enum class Holds : std::uint32_t { Value = 1, Nodes, Packed, Bake };
 
 template<class T> std::vector<std::uint8_t> write(Holds what, const T& value) {
     Writer s;
@@ -229,6 +239,8 @@ template<class T> Result<T> read(Holds expected, ByteView bytes, const std::stri
 std::vector<std::uint8_t> encode(const Value& value) { return write(Holds::Value, value); }
 std::vector<std::uint8_t> encode(const std::vector<Node>& nodes) { return write(Holds::Nodes, nodes); }
 std::vector<std::uint8_t> encode(const std::vector<Packed>& packed) { return write(Holds::Packed, packed); }
+std::vector<std::uint8_t> encode(const BakeJob& job) { return write(Holds::Bake, job); }
+Result<BakeJob> decodeBakeJob(ByteView bytes, const std::string& path) { return read<BakeJob>(Holds::Bake, bytes, path); }
 Result<Value> decodeValue(ByteView bytes, const std::string& path) { return read<Value>(Holds::Value, bytes, path); }
 Result<std::vector<Node>> decodeNodes(ByteView bytes, const std::string& path) { return read<std::vector<Node>>(Holds::Nodes, bytes, path); }
 Result<std::vector<Packed>> decodePacked(ByteView bytes, const std::string& path) { return read<std::vector<Packed>>(Holds::Packed, bytes, path); }

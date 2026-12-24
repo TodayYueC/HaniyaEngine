@@ -26,7 +26,7 @@ struct Opened {
     Values libraries;                         // Digests of the native extensions.
     content::ByteLimit limit;
 };
-Result<std::unique_ptr<Opened>> openProject(const std::filesystem::path&);
+Result<std::unique_ptr<Opened>> openProject(const std::filesystem::path&, const Hosting& = {});
 Sources::Reader readerOf(const Opened&);
 content::FileReader readerOf(const Opened&, Context&);  // Finds "Art/wall" as the runtime does.
 

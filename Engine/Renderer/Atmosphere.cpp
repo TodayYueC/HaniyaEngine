@@ -58,6 +58,8 @@ Status AtmosphereState::validate(const Atmosphere& a) {
         return Error{ErrorCode::InvalidValue, "atmosphere.ibl.intensity", "IBL intensity must be finite and >= 0"};
     if (!std::isfinite(a.lut.intensity) || a.lut.intensity < 0.0f || a.lut.intensity > 1.0f)
         return Error{ErrorCode::OutOfRange, "atmosphere.lut.intensity", "LUT intensity must be in [0, 1]"};
+    if (a.ibl.enabled && bool(a.ibl.irradiance) != bool(a.ibl.reflections))
+        return Error{ErrorCode::MissingInput, a.ibl.irradiance ? "atmosphere.ibl.reflections" : "atmosphere.ibl.irradiance", "irradiance and reflections come together, as defineSky makes them"};
     return {};
 }
 
@@ -87,12 +89,9 @@ SkyParamsGpu AtmosphereState::resolveSkyParams(const Atmosphere& atm, const rend
     return p;
 }
 
-Result<ResolvedLut> AtmosphereState::resolveLut(gpu::Device& dev, GpuDevice::Impl& objects, render::DeviceCache& cache,
-                                                const render::Frame& frame, const Options& options) {
-    ResolvedLut out;
-    if (!options.atmosphere || !options.atmosphere->lut.texture)
-        return out;
-    const auto h = options.atmosphere->lut.texture;
+namespace {
+Result<const GpuDevice::Impl::Object*> uploaded(GpuDevice::Impl& objects, render::DeviceCache& cache, const render::Frame& frame, const Options& options,
+                                                render::TextureHandle h, const char* path) {
     if (options.resources) {
         if (auto e = cache.ensureTexture(*options.resources, h, frame.key.frame))
             return *e;
@@ -106,7 +105,26 @@ Result<ResolvedLut> AtmosphereState::resolveLut(gpu::Device& dev, GpuDevice::Imp
     if (!objId) objId = cache.object(h);
     const auto* obj = objects.find(objId);
     if (!obj || !obj->texture || obj->textureSlot == noTexture)
-        return Error{ErrorCode::InvalidValue, "atmosphere.lut", "LUT texture is not uploaded or lacks Sampled usage"};
+        return Error{ErrorCode::InvalidValue, path, "the texture is not uploaded or lacks Sampled usage"};
+    return obj;
+}
+}  // namespace
+
+Result<ResolvedCube> AtmosphereState::resolveCube(gpu::Device& dev, GpuDevice::Impl& objects, render::DeviceCache& cache, const render::Frame& frame,
+                                                  const Options& options, render::TextureHandle texture, const char* path) {
+    HANIYA_TRY(obj, uploaded(objects, cache, frame, options, texture, path));
+    HANIYA_TRY(desc, dev.describe(obj->texture));
+    if (desc.dimension != gpu::TextureDimension::Cube) return Error{ErrorCode::InvalidValue, path, "expected a cube texture"};
+    return ResolvedCube{obj->texture, obj->textureSlot, obj->samplerSlot, desc.width};
+}
+
+Result<ResolvedLut> AtmosphereState::resolveLut(gpu::Device& dev, GpuDevice::Impl& objects, render::DeviceCache& cache,
+                                                const render::Frame& frame, const Options& options) {
+    ResolvedLut out;
+    if (!options.atmosphere || !options.atmosphere->lut.texture)
+        return out;
+    const auto h = options.atmosphere->lut.texture;
+    HANIYA_TRY(obj, uploaded(objects, cache, frame, options, h, "atmosphere.lut"));
     HANIYA_TRY(desc, dev.describe(obj->texture));
     if (desc.dimension != gpu::TextureDimension::Tex2D || desc.format == gpu::Format::D32Float)
         return Error{ErrorCode::InvalidValue, "atmosphere.lut", "LUT texture must be a 2D colour texture"};
@@ -296,7 +314,7 @@ Result<std::string> AtmosphereState::addPostPasses(PassGraph& graph, Materials::
         pc.u[3] = linearSamplerSlot;
         pc.u[4] = static_cast<std::uint32_t>(atm.toneMap);
         pc.u[5] = static_cast<std::uint32_t>(curve);
-        pc.u[6] = lut.size;
+        pc.u[6] = lut.size | (atm.lut.encoded ? 1u << 31 : 0u);
         pc.u[7] = lut.width;
         l.pushConstants(std::as_bytes(std::span(&pc, 1)));
         l.draw(3);

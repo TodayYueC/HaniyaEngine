@@ -1,5 +1,6 @@
 #pragma once
 // A v2 project without a window: runs it, answers the operations of `haniya v2` and draws pictures of it.
+#include "BakePainter.hpp"
 #include "DebugLines.hpp"
 #include "GpuReads.hpp"
 #include "V2Text.hpp"
@@ -21,6 +22,7 @@ struct V2Host {
     std::unique_ptr<gpu::ShaderCompiler> compiler;
     std::unique_ptr<renderer::Materials> materials;
     std::unique_ptr<DebugLines> debugLines;
+    std::unique_ptr<BakePainter> painter;  // Before the session, which asks it.
     std::unique_ptr<V2TextBridge> textBridge;
     // What ctx.files keeps. A folder that lasts, set before open; otherwise a new one for every game, gone when it is closed.
     std::filesystem::path data;

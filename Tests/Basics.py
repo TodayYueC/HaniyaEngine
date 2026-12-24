@@ -10,7 +10,7 @@ from StylizedBay import REPO, haniya
 
 KEYS = {"EndlessMap": ["KeyW", "KeyA"], "SavedGame": ["Space", "KeyD", "KeyK"], "LiveMusic": ["KeyW", "Space"], "Together": ["KeyH", "KeyD"],
         "NoiseVolume": ["KeyD", "KeyW"], "InkCartoon": ["KeyD", "KeyW"], "LanternHall": ["KeyD", "KeyA"],
-        "MirrorPond": ["KeyD", "KeyA"], "WindyMeadow": ["KeyD", "Space"]}
+        "MirrorPond": ["KeyD", "KeyA"], "WindyMeadow": ["KeyD", "Space"], "BakedLook": ["KeyL", "KeyL"]}
 
 
 def main():

@@ -1,6 +1,7 @@
 // haniya edit: changes to the scene of a project without a window, and what was changed by hand so far.
 #include "V2Arguments.hpp"
 #include "V2Command.hpp"
+#include "BakePainter.hpp"
 #include "V2Host.hpp"
 #include "V2Text.hpp"
 #include <haniya/operations/SceneEditor.hpp>
@@ -32,6 +33,9 @@ Json editCommand(int argc, char** argv) {
     callbacks.warn = [&](const std::string& what) {
         if (std::find(warnings.begin(), warnings.end(), what) == warnings.end()) warnings.push_back(what);
     };
+    BakePainter painter;  // Exports hold the images that shaders draw.
+    callbacks.painter = painter.painter(manifest.shadersDir);
+    runtime::seeNothing(callbacks);  // Nothing is shown, and shaders may be defined all the same.
     const auto session = v2host::require(runtime::Session::open(args.positional[0], 1, std::move(callbacks)));
     // All or nothing: the first request that fails ends the command, and the files stay as they were.
     for (const auto& request : requests) results.push_back(Json::parse(v2host::require(editor->run(*session, request.dump()))));

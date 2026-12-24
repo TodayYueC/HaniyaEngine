@@ -1,4 +1,5 @@
 // haniya build: every generator, import, content node and shader of a project, once per change.
+#include "BakePainter.hpp"
 #include "V2Arguments.hpp"
 #include "V2Command.hpp"
 #include "V2Host.hpp"
@@ -176,6 +177,8 @@ Json buildCommand(int argc, char** argv) {
     hosting.fonts = textHost();
     hosting.session = [&](const runtime::ProjectManifest& m) { return text.callbacks(m); };
     hosting.shaders = shaderTool(manifest);
+    BakePainter painter;
+    hosting.painter = [&](const runtime::ProjectManifest& m) { return painter.painter(m.shadersDir); };
 
     const auto before = std::signal(SIGINT, onInterrupt);
     auto report = cook::build(path, hosting, options);

@@ -210,8 +210,9 @@ float3 _haniyaEmissive(MaterialData m, float4 uvs) {
 }
 
 // Recover the tangent frame from world-space derivatives, including the sign
-// of mirrored UVs and transforms. No tangent stream is required.
-float3 mappedNormal(uint texture, uint sampler, float scale, float2 uv, float3 world, float3 n) {
+// of mirrored UVs and transforms. No tangent stream is required. As in glTF, green points up in the
+// picture, which is where v becomes smaller.
+float3 _haniyaBend(float3 v, float2 uv, float3 world, float3 n) {
     float2 dx = ddx(uv), dy = ddy(uv);
     float3 px = ddx(world), py = ddy(world);
     float det = dx.x * dy.y - dx.y * dy.x;
@@ -224,13 +225,19 @@ float3 mappedNormal(uint texture, uint sampler, float scale, float2 uv, float3 w
     float handedness = dot(b, dv);
     if (handedness * handedness <= 1e-10 * dot(du, du) * dot(dv, dv))
         return n;
-    float3 v = textures[NonUniformResourceIndex(texture)].SampleGrad(
-        samplers[NonUniformResourceIndex(sampler)], uv, dx, dy).xyz * 2.0 - 1.0;
-    v.xy *= scale;
     // Opposing normals may cancel during minification (including UNORM rounding).
     if (dot(v, v) < 1e-4)
         return n;
-    return normalize(normalize(t) * v.x + normalize(b) * (sign(handedness) * v.y) + n * v.z);
+    return normalize(normalize(t) * v.x - normalize(b) * (sign(handedness) * v.y) + n * v.z);
+}
+
+// The normal of s turned by one as a normal map holds it: x along u, y towards smaller v, z outwards.
+float3 bentNormal(Surface s, float3 tangentNormal) { return _haniyaBend(tangentNormal, s.uv, s.position, s.normal); }
+
+float3 mappedNormal(uint texture, uint sampler, float scale, float2 uv, float3 world, float3 n) {
+    float3 v = textures[NonUniformResourceIndex(texture)].Sample(samplers[NonUniformResourceIndex(sampler)], uv).xyz * 2.0 - 1.0;
+    v.xy *= scale;
+    return _haniyaBend(v, uv, world, n);
 }
 
 // Everything the material and its textures say about a pixel. The alpha mask is up to the caller.

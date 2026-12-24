@@ -77,6 +77,7 @@ haniya preview MyGame
 | 内容 | 写法 | 玩家运行时 |
 | --- | --- | --- |
 | 模型、贴图、声音等固定内容 | `defineAsset`，默认 `static` | 直接加载，不运行生成代码 |
+| 不随时间变化的着色器：石材、云天、调色 | `bake.material`、`bake.texture`、`defineSky`、`bake.grade`，例子见 `Samples/Basics/BakedLook` | 直接使用图片，不再每帧计算 |
 | 固定的地图 | `defineScene`，用循环、函数与分组摆放；也可以写场景文件，两者可混用 | 直接加载，不运行摆放代码；每个物体都能单独编辑，脚本仍能用 `ctx.sceneObject` 找到并修改 |
 | 每局不同的内容 | `defineAsset` 的 `lifetime: "load"` | 开局时生成一次 |
 | 敌人、子弹等临时出现的物体 | 系统中的 `ctx.spawn` | 运行时创建，模型仍是提前做好的 |

@@ -95,6 +95,7 @@
 | 发行输出包含起始场景以外的场景 | 运行时只加载起始场景，其他场景不进包 | `M4-J` |
 | 运行中用 `ctx.compileShader` 提交的 Slang 在构建时预编译 | 已完成：第一秒内提交的自动收进，其余用 `defineShader` 声明 | `M3-D` ✅ |
 | 在发行包中编译游戏运行中才拼出来的着色器代码 | 已完成：默认不带；工程写 `build.shaderCompiler` 后带上，包体增加约 35 MB（压缩前） | `M3-D` ✅ |
+| 不变的着色器在构建时画成贴图、天空、环境光与调色表 | 已完成（[Cook.md](../Contracts/Cook.md)） | `M3-D` ✅ |
 | 用代码摆放的静态场景在构建时固化，可单独选中、编辑、断开联系与导出 `.glb` | 已完成（[Editing.md](../Contracts/Editing.md)） | `M3-K` ✅ |
 | 在窗口中直接拖动、旋转、缩放、复制与删除物体 | 已完成（[Editing.md](../Contracts/Editing.md)），一次一个物体 | `M3-L` ✅；完整编辑器在 `M5` |
 | 复杂玩法在 TypeScript 中的运行速度 | 解释执行，实测比 V8 慢约 20–85 倍（[D-010](D-010-RealAssetsAndNativeScripts.md) 第 3 节） | `M3-M` |

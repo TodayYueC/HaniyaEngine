@@ -41,6 +41,7 @@ void seeNothing(HostCallbacks& callbacks) {
     if (!callbacks.setAtmosphere) callbacks.setAtmosphere = [](const auto&) -> Status { return {}; };
     if (!callbacks.setRenderPipeline) callbacks.setRenderPipeline = [](const auto&) -> Status { return {}; };
     if (!callbacks.setRenderSettings) callbacks.setRenderSettings = [](const auto&) -> Status { return {}; };
+    if (!callbacks.painter.paint) callbacks.painter.paint = [](const content::BakeJob& job, const content::Request&) { return content::blankImage(job); };
     if (!callbacks.renderTexture)
         callbacks.renderTexture = [](const script::TextureJob& job, render::Resources&) -> Result<std::vector<std::uint8_t>> {
             return std::vector<std::uint8_t>(std::size_t(job.data.width) * job.data.height * render::bytesPerTexel(job.data.format));

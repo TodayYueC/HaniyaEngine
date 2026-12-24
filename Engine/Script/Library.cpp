@@ -8,7 +8,7 @@
 namespace haniya::script {
 namespace {
 constexpr const char* exports[] = {"Scalar", "Vec2", "Vec3", "Vec4", "Quat", "Mat4", "Ray", "Box3",
-                                   "SeededRng", "Curve", "DataTexture", "CanvasTexture", "geometry", "asset", "defineMaterial", "defineScene", "defineTest", "defineTask", "transfer"};
+                                   "SeededRng", "Curve", "DataTexture", "CanvasTexture", "geometry", "asset", "defineMaterial", "defineScene", "bake", "defineSky", "defineTest", "defineTask", "transfer"};
 
 // native.context({ ... }): methods and objects of ctx.
 JSValue jsContext(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
@@ -34,6 +34,7 @@ int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
     attachTestNatives(ctx, args[0], inst);
     attachContentNatives(ctx, args[0]);
     attachSceneNatives(ctx, args[0]);
+    attachBakeNatives(ctx, args[0]);
     JS_SetPropertyStr(ctx, args[0], "context", JS_NewCFunction(ctx, jsContext, "context", 1));
     attachOutsideNatives(ctx, args[0]);
     attachTaskNatives(ctx, args[0]);

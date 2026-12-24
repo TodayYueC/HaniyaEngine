@@ -30,6 +30,7 @@ struct Hosting {
     std::function<script::Result<script::TextOutline>(std::string_view, const script::TextStyle&)> textOutline;
     std::string fonts;  // Tells apart what the two answer with.
     std::optional<ShaderTool> shaders;
+    std::function<content::Painter(const runtime::ProjectManifest&)> painter;  // Of images that shaders draw.
     std::vector<Bake> bakes;
     // What a game of the project runs with, for loading a release once before it is done.
     std::function<runtime::HostCallbacks(const runtime::ProjectManifest&)> session;

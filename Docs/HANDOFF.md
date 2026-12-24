@@ -3,8 +3,9 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A`–`M3-C`、`M3-H`、`M3-K`–`M3-O` 完成，下一项 `M3-D`
+## 当前状态：`M3-A`–`M3-D`、`M3-H`、`M3-K`–`M3-O` 完成，下一项 `M3-G`
 
+- **`M3-D`**：发行版不编译着色器；贴图、材质、天空与调色可以烘焙，契约见 [Cook.md](Contracts/Cook.md)，样例 `Samples/Basics/BakedLook`。
 - **`M3-C`**：几何与批次优化，契约见 [Renderer.md](Contracts/Renderer.md) 的“几何优化”。
 - **`M3-H`**：开放渲染能力，契约见 [Renderer.md](Contracts/Renderer.md)、[Extensions.md](Contracts/Extensions.md) 第 3a 节；`haniya describe shaders` 列出全部着色器接口。
 - **`M3-O`**：玩家文件、网络、世界状态、后台任务、代码生成的声音与不开窗口的服务端，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`、`LiveMusic`、`Together`、`NoiseVolume`、`InkCartoon`、`LanternHall`、`MirrorPond`、`WindyMeadow`）。
@@ -49,6 +50,7 @@
 - **已知风险**：
   - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；复用同一图像的临时纹理也一样；`PassGraph` 与 `Graph` 的 `execute` 已加全局内存屏障规避，成因未确认。
   - 升级 QuickJS-ng 时，`cmake/QuickJs.cmake` 的补丁位置可能变化，配置阶段会报错，须逐处核对。
+  - 渲染管线在第一次绘制时同步创建，没有驱动缓存时一次停顿 300–600 毫秒，须在 `M3-E` 改为后台创建或加载时预热（`M6-F` 要求没有超过 50 毫秒的卡顿）。
   - 素材在 CPU 上保留两份（内容图与资源库），登记在 `M3-E`。
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
 - **运行测试前先完整构建** `build-vk`，否则旧的测试程序会照样通过（`6d0a68a` 的 CI 因此失败）。
@@ -74,4 +76,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-下一步是 `M3-D`：读 [ImplementationPlan.md](ImplementationPlan.md) 该行，先做着色器全量预编译（发行版现在不能用自定义着色器），再做贴图、天空与调色的烘焙，每项单独提交。注意：雾、天空立方体、`output` 钩子与每个材质合编出的变体也要提前编译，发行版里没有编译器。
+下一步是 `M3-G`：读 [ImplementationPlan.md](ImplementationPlan.md) 该行，补齐图片、字体、模型与声音格式，以及 D-008 的五项证明。烘焙出的天空立方体是半精度浮点，压缩时用 `BC6H`。

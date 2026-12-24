@@ -9,9 +9,9 @@ constexpr const char* defaultSkyEval = R"(
 struct SkyParams {
     float4 zenith;   // rgb, w = sunIntensity
     float4 horizon;  // rgb, w = exposure
-    float4 ground;   // rgb, w = mode (0 Gradient, 1 RayleighMie)
-    float4 sunDir;   // xyz toward sun
-    float4 sunColor; // rgb
+    float4 ground;   // rgb, w = mode (0 Gradient, 1 RayleighMie, 2 a cube, which who draws the sky samples)
+    float4 sunDir;   // xyz toward sun, w = slot of the cube
+    float4 sunColor; // rgb, w = slot of its sampler
 };
 
 float3 evalDefaultSky(float3 dir, SkyParams p) {
@@ -151,7 +151,16 @@ void envSkyMain(uint3 id : SV_DispatchThreadID) {
     SkyParams p = buffers[pc.src].Load<SkyParams>(0);
     if (pc.sunIsLight != 0u)
         p.zenith.w = 0.0;
-    float3 c = min(evalDefaultSky(dir, p), float3(65000.0, 65000.0, 65000.0));
+    float3 c;
+    if (p.ground.w > 1.5) {
+        uint cube = asuint(p.sunDir.w), width, height;
+        cubeTextures[NonUniformResourceIndex(cube)].GetDimensions(width, height);
+        float lod = max(log2(float(width) / float(pc.size)), 0.0);
+        c = cubeTextures[NonUniformResourceIndex(cube)].SampleLevel(samplers[NonUniformResourceIndex(asuint(p.sunColor.w))], dir, lod).rgb * p.horizon.w;
+    } else {
+        c = evalDefaultSky(dir, p);
+    }
+    c = min(c, float3(65000.0, 65000.0, 65000.0));
     storageImages[NonUniformResourceIndex(faceSlot(id.z))][id.xy] = float4(c, 1.0);
 }
 

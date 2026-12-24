@@ -216,8 +216,8 @@ struct TextureData {
         TextureHandle previous;
         std::uint32_t x0{}, y0{}, x1{}, y1{};  // half-open, top-left origin
     } append{};
-    // Optional CPU-prepared RGBA8 levels 1..N, tightly packed in descending order.
-    // Level zero remains independently usable for picking and compatibility backends.
+    // Optional levels 1..N in the same format, tightly packed from large to small: of a 2D texture or a volume,
+    // or of layer after layer. Level zero remains independently usable for picking and compatibility backends.
     std::vector<std::uint8_t> mipPixels;
     TextureDimension dimension = TextureDimension::Tex2D;
     std::uint32_t layers = 1;  // 1 for Tex2D, 6 for Cube, any number the device supports for Tex2DArray, the depth of Tex3D.
@@ -229,7 +229,8 @@ struct TextureData {
         return base + mipPixels.size();
     }
 };
-std::size_t mipBytes(std::uint32_t width, std::uint32_t height);
+std::size_t mipBytes(std::uint32_t width, std::uint32_t height);  // Of an RGBA8 image.
+std::size_t levelBytes(const TextureData&) noexcept;               // Of all the levels 1..N that this texture would have.
 // Whether uploading makes mipmaps: for linear filtering, where asked for or for images that are only sampled.
 bool makesMipmaps(const TextureData&) noexcept;
 inline bool writtenByGpu(const TextureData& t) noexcept { return hasUsage(t.usage, TextureUsage::Storage) || hasUsage(t.usage, TextureUsage::RenderTarget); }

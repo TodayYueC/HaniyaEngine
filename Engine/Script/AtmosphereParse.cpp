@@ -23,6 +23,22 @@ Status jsOptOptionalVec3(JSContext* ctx, JSValueConst obj, JsName key,
     return {};
 }
 
+// What defineSky returned, or its name.
+Status readBakedSky(JSContext* ctx, JSValueConst sky, AtmosphereDesc& a) {
+    JSValue v = JS_GetPropertyStr(ctx, sky, "baked");
+    if (JS_IsUndefined(v) || JS_IsNull(v)) return JS_FreeValue(ctx, v), Status{};
+    const auto key = JS_IsString(v) ? jsReadString(ctx, v) : JS_IsObject(v) ? jsReadStringProp(ctx, v, "__sky") : std::string{};
+    JS_FreeValue(ctx, v);
+    const auto& assets = static_cast<Instance*>(JS_GetContextOpaque(ctx))->uploadedAssets;
+    for (const auto& [part, to] : {std::pair{"/sky", &a.sky.texture}, {"/irradiance", &a.ibl.irradiance}, {"/reflections", &a.ibl.reflections}}) {
+        const auto found = assets.find(key + part);
+        if (key.empty() || found == assets.end() || found->second.textures.empty())
+            return Error{ErrorCode::MissingInput, "atmosphere.sky.baked", key.empty() ? "expected what defineSky returned" : "no sky named " + key + " is defined"};
+        *to = found->second.textures.front();
+    }
+    return {};
+}
+
 Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
     if (!JS_IsObject(obj) || JS_IsNull(obj) || JS_IsArray(obj))
         return Error{ErrorCode::InvalidValue, "atmosphere", "expected atmosphere descriptor"};
@@ -55,6 +71,8 @@ Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
         return e;
 
     if (auto e = parseSubObj(ctx, obj, "sky", "atmosphere.sky", [&](JSValueConst s) -> Status {
+            if (auto r = readBakedSky(ctx, s, a)) return r;
+            if (auto r = jsOptHandle<render::TextureTag>(ctx, s, "texture", a.sky.texture, "atmosphere.sky.texture")) return r;
             if (auto r = jsOptName(ctx, s, "mode", a.sky.mode, "atmosphere.sky.mode")) return r;
             if (auto r = jsOptString(ctx, s, "shader", a.sky.shader, "atmosphere.sky.shader")) return r;
             if (auto r = jsOptVec3(ctx, s, "zenith", a.sky.zenith, "atmosphere.sky.zenith")) return r;
@@ -71,6 +89,8 @@ Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
     if (auto e = parseSubObj(ctx, obj, "ibl", "atmosphere.ibl", [&](JSValueConst i) -> Status {
             if (auto r = jsOptBool(ctx, i, "enabled", a.ibl.enabled, "atmosphere.ibl.enabled")) return r;
             if (auto r = jsOptFloat(ctx, i, "intensity", a.ibl.intensity, "atmosphere.ibl.intensity")) return r;
+            if (auto r = jsOptHandle<render::TextureTag>(ctx, i, "irradiance", a.ibl.irradiance, "atmosphere.ibl.irradiance")) return r;
+            if (auto r = jsOptHandle<render::TextureTag>(ctx, i, "reflections", a.ibl.reflections, "atmosphere.ibl.reflections")) return r;
             if (auto r = jsOptUint32(ctx, i, "envSize", a.ibl.envSize, "atmosphere.ibl.envSize")) return r;
             if (auto r = jsOptUint32(ctx, i, "irradianceSize", a.ibl.irradianceSize, "atmosphere.ibl.irradianceSize")) return r;
             if (auto r = jsOptUint32(ctx, i, "prefilterSize", a.ibl.prefilterSize, "atmosphere.ibl.prefilterSize")) return r;
@@ -80,6 +100,10 @@ Status parseAtmosphere(JSContext* ctx, JSValueConst obj, AtmosphereDesc& a) {
 
     return parseSubObj(ctx, obj, "lut", "atmosphere.lut", [&](JSValueConst l) -> Status {
         if (auto r = jsOptHandle<render::TextureTag>(ctx, l, "texture", a.lut.texture, "atmosphere.lut.texture")) return r;
+        if (auto r = jsOptBool(ctx, l, "encoded", a.lut.encoded, "atmosphere.lut.encoded")) return r;
+        render::TextureHandle baked;
+        if (auto r = jsOptHandle<render::TextureTag>(ctx, l, "baked", baked, "atmosphere.lut.baked")) return r;
+        if (baked) a.lut.texture = baked, a.lut.encoded = true;
         return jsOptFloat(ctx, l, "intensity", a.lut.intensity, "atmosphere.lut.intensity");
     });
 }

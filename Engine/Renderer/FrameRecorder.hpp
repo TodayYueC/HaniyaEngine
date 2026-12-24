@@ -67,6 +67,7 @@ private:
     Header header{};
     SkyParamsGpu skyParams{};
     gpu::BufferHandle skyParamsBuf{};
+    gpu::TextureHandle skyCube{};  // Of a sky that is a texture.
     std::vector<std::uint32_t> lightOrder;  // directional lights first
     Constants constants{};
     PassGraph graph;  // M2-C passes; IBL adds its own while the frame data is uploaded

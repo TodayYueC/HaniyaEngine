@@ -16,6 +16,11 @@ struct ResolvedLut {
     std::uint32_t width = 0;
 };
 
+struct ResolvedCube {
+    gpu::TextureHandle texture;
+    std::uint32_t slot = noTexture, sampler = noTexture, size = 0;
+};
+
 // What a full-screen copy does to the colour it writes. Same numbers as in AtmosphereShaders.hpp.
 enum class Curve : std::uint32_t { None, Gamma22, ToSrgb, FromSrgb };
 
@@ -34,6 +39,8 @@ struct AtmosphereState {
     static SkyParamsGpu resolveSkyParams(const Atmosphere& atm, const render::Frame& frame);
     static Result<ResolvedLut> resolveLut(gpu::Device& dev, GpuDevice::Impl& objects, render::DeviceCache& cache,
                                           const render::Frame& frame, const Options& options);
+    static Result<ResolvedCube> resolveCube(gpu::Device& dev, GpuDevice::Impl& objects, render::DeviceCache& cache, const render::Frame& frame,
+                                            const Options& options, render::TextureHandle texture, const char* path);
 
     Result<gpu::PipelineHandle> getPipe(Pipes& table, Materials::Impl& materials,
                                         const char* fragName, gpu::Format format, std::optional<gpu::Format> depth, std::uint32_t samples = 1);

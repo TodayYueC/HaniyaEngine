@@ -1,5 +1,6 @@
 // haniya preview: the game in a window that follows changes to its TypeScript, shaders and scenes, and in which
 // the scene can be changed by hand.
+#include "BakePainter.hpp"
 #include "DebugLines.hpp"
 #include "FlyCamera.hpp"
 #include "Png.hpp"
@@ -47,7 +48,7 @@ class Preview {
 public:
     explicit Preview(const Settings& settings)
         : settings_(settings), compiler_(v2host::require(gpu::ShaderCompiler::create())),
-          play_(settings.play, v2host::require(renderer::bakedMaterials())), root_(play_.manifest().root),
+          play_(settings.play, v2host::require(renderer::bakedMaterials())), root_(play_.manifest().root), painter_(&play_.device()),
           lines_(play_.device(), *compiler_), handles_(play_.device(), *compiler_), editing_(play_, settings.play.project), panels_(play_.device(), *compiler_, settings.play.fonts),
           scripts_(root_ / "src", {".ts"}), shaders_(root_ / play_.manifest().shadersDir, {".slang", ".shader.json"}),
           project_(root_, {"project.haniya"}), scenes_(root_ / "Scenes", {".json"}), folder_(fs::temp_directory_path() / ("haniya-preview-" + std::to_string(SDL_GetTicksNS()))),
@@ -56,6 +57,7 @@ public:
         renderer::attachCompiler(play_.materials(), built && !built->shaderCompiler ? nullptr : compiler_.get());
         play_.extend = [this](runtime::HostCallbacks& callbacks) {
             callbacks = editing_.prepare(std::move(callbacks));
+            callbacks.painter = painter_.painter(play_.manifest().shadersDir);
             callbacks.warn = [said = std::set<std::string>(), warn = std::move(callbacks.warn)](const std::string& text) mutable {
                 if (said.insert(text).second) warn(text);  // Every change of the scene finds the same again.
             };
@@ -453,6 +455,7 @@ private:
     std::unique_ptr<gpu::ShaderCompiler> compiler_;
     V2Play play_;
     fs::path root_;
+    BakePainter painter_;
     DebugLines lines_, handles_;
     SceneEditing editing_;
     ControlLines control_;

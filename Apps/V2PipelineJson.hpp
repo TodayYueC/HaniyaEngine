@@ -125,6 +125,7 @@ inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
             else throw std::invalid_argument("unknown sky.mode '" + m + "'");
         }
         a.sky.shader = s.value("shader", a.sky.shader);
+        if (s.contains("texture")) a.sky.texture = parseJsonHandle<render::TextureTag>(s.at("texture"));
         a.sky.zenith = reqVec3(s, "zenith", a.sky.zenith);
         a.sky.horizon = reqVec3(s, "horizon", a.sky.horizon);
         a.sky.ground = reqVec3(s, "ground", a.sky.ground);
@@ -142,12 +143,15 @@ inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
         if (i.contains("envSize")) a.ibl.envSize = i.at("envSize").get<std::uint32_t>();
         if (i.contains("irradianceSize")) a.ibl.irradianceSize = i.at("irradianceSize").get<std::uint32_t>();
         if (i.contains("prefilterSize")) a.ibl.prefilterSize = i.at("prefilterSize").get<std::uint32_t>();
+        if (i.contains("irradiance")) a.ibl.irradiance = parseJsonHandle<render::TextureTag>(i.at("irradiance"));
+        if (i.contains("reflections")) a.ibl.reflections = parseJsonHandle<render::TextureTag>(i.at("reflections"));
         if (i.contains("version")) a.ibl.version = i.at("version").get<std::uint32_t>();
     }
     if (j.contains("lut")) {
         const auto& l = j.at("lut");
         if (l.contains("texture")) a.lut.texture = parseJsonHandle<render::TextureTag>(l.at("texture"));
         a.lut.intensity = reqFinite(l, "intensity", a.lut.intensity);
+        a.lut.encoded = l.value("encoded", a.lut.encoded);
     }
     return a;
 }

@@ -3,6 +3,7 @@
     "Shaders/water.slang": "A shader named \"water\", in Slang. MeshInstance materials, passes and setAtmosphere name it so.",
     "Shaders/water.shader.json": "What kind it is and which inputs it has; see beside. TypeScript gives the inputs their values under the same names: createMaterial({ shader: \"water\", uniforms: {...}, textures: {...}, buffers: {...} }), or the same fields of a pass.",
     "Shaders/lib/noise.slang": "Code that shaders share lies in folders below: #include \"lib/noise.slang\", with the path from the file that includes. Files directly in Shaders are shaders of their own. Begin a shared file with #pragma once.",
+    "drawn once": "What does not change while the game runs can be images: bake.material for a surface hook, bake.texture for a pass, defineSky for a sky with its light, bake.grade for a pass that only turns colours into colours. They are declared at the top of a module and look the same for a fraction of the time. bentNormal(s, n) in a surface hook works both ways.",
     "from TypeScript": "defineShader({ name: \"glow\", hooks: [\"surface\"], uniforms: {...}, code: `...` }) at the top of a module gives the name; the fields are those of the .shader.json. haniya build compiles files and these into the game, which ships without a compiler.",
     "errors": "Name file, line and column, also in included files. haniya preview compiles again whatever a saved file changes; with an error the last working shader stays."
   },

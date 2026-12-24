@@ -1,5 +1,6 @@
 #pragma once
 // v2 runtime session: owns World, Simulation, Resources, Script Host, AudioQueue, and Recorder.
+#include <haniya/content/Bake.hpp>
 #include <haniya/extensions/Loader.hpp>
 #include <haniya/import/Import.hpp>
 #include <haniya/render/Frame.hpp>
@@ -61,6 +62,7 @@ struct HostCallbacks {
     std::function<Status(const std::optional<script::AtmosphereDesc>&)> setAtmosphere;
     std::function<Status(const script::RenderPipelineDesc&)> setRenderPipeline;
     std::function<Status(const script::RenderSettings&)> setRenderSettings;
+    content::Painter painter;  // Draws images that a build would bake; a release has them.
     // Development only; see the same names in script::Services.
     std::shared_ptr<script::LoadWatch> loading;
     std::function<void(std::span<const script::DebugLine>)> debugLines;

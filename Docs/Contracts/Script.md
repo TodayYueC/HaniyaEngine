@@ -93,6 +93,8 @@
   - 本步用 `set` 或 `query` 做的改动立即生效，`spawn` 的实体从下一步起算。不知道顶点着色器移动了什么（用 `ctx.pick`），不含画布上的图形、点与线；
   - 实测（RTX 4070 SUPER 所在的电脑）：10001 个实体中第一条射线 3.5 ms，之后每个系统的第一条约 0.6 ms，1000 条约 0.7 ms，每条之前都移动一个物体时 1000 条约 1.2 ms。网格的三角形在第一条射线靠近时排序，一百万个三角形约 0.2 秒，应在载入时先发一条。
 
+**烘焙（`M3-D`）**：`bake.texture`、`bake.material`、`bake.grade` 与 `defineSky` 把不变的着色器画成普通图片，只在模块顶层声明，规则与报错见 [Cook.md](Cook.md) 的“贴图、天空与调色的烘焙”，例子见 `Samples/Basics/BakedLook`。实现为内容算子 `bake.image`（`Engine/Content/Bake.cpp`），绘制由宿主提供（`Apps/BakePainter.cpp`），脚本层只描述要画什么（`Lib/Bake.js`、`BakeApi.cpp`）。
+
 ## 9. 素材（`M2-E`）
 
 `asset.texture/model/sound/font`、`ctx.model` 与 `ctx.spawnModel` 见 [Import.md](Import.md)。扩展的 GPU 算子以 `gpu.<名称>` 出现，见 [Extensions.md](Extensions.md)。

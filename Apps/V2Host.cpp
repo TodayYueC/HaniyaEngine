@@ -75,10 +75,12 @@ V2Host::V2Host(const gpu::InstanceOptions& options, const std::string& gpu, bool
 void V2Host::makeDevice(gpu::DeviceNeeds needs) {
     if (device && device->needs() == needs) return;
     debugLines.reset();
+    painter.reset();
     device.reset();
     wanted_.needs = std::move(needs);
     device = require(instance->createDevice(wanted_));
     debugLines = std::make_unique<DebugLines>(*device, *compiler);
+    painter = std::make_unique<BakePainter>(device.get());
 }
 
 V2Host::Scratch::~Scratch() {
@@ -116,6 +118,7 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
         return {};
     };
     callbacks.interpolation = true;
+    callbacks.painter = painter->painter(manifest.shadersDir);
     reads = std::make_unique<GpuReads>(*device);
     callbacks.askGpu = [this](script::GpuRequest request) { reads->ask(std::move(request)); };
     // Without a clock a step waits for the answers, and is drawn for them when nobody else had a picture taken of it.
@@ -250,6 +253,7 @@ void V2Host::releaseDevice() {
     native.reset();
     debugLines.reset();
     materials.reset();
+    painter.reset();
     (void)device->waitIdle();
     device.reset();
 }

@@ -35,6 +35,7 @@ def main():
 
         def haniya(*args, **environment):
             done = subprocess.run([str(a) for a in (exe, *args)], capture_output=True, encoding="utf8", timeout=300, env={**os.environ, **environment})
+            assert done.stdout, f"{args}: exit {done.returncode} without an answer\n{done.stderr[-3000:]}"
             return json.loads(done.stdout), done.stderr
 
         # The sample, on every graphics card.

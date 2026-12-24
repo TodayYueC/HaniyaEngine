@@ -23,16 +23,19 @@ Status parseTarget(JSContext* ctx, JSValueConst v, RenderTargetDesc& t, std::str
 
 }  // namespace
 
+Status parseUniforms(JSContext* ctx, JSValueConst v, std::map<std::string, render::UniformValue>& out, const std::string& path) {
+    return parseSubObj(ctx, v, "uniforms", path, [&](JSValueConst uo) -> Status {
+        return forEachJsOwnProp(ctx, uo, path, [&](const std::string& k, JSValueConst uv) -> Status {
+            auto parsed = parseUniformInput(ctx, uv, path + "." + k);
+            if (auto* err = std::get_if<Error>(&parsed)) return *err;
+            out[k] = std::get<render::UniformValue>(parsed);
+            return {};
+        });
+    });
+}
+
 Status parsePassBindings(JSContext* ctx, JSValueConst v, render::ShaderInputs& p, const std::string& ppath) {
-    if (auto e = parseSubObj(ctx, v, "uniforms", ppath + ".uniforms", [&](JSValueConst uo) -> Status {
-            return forEachJsOwnProp(ctx, uo, ppath + ".uniforms", [&](const std::string& k, JSValueConst uv) -> Status {
-                auto parsed = parseUniformInput(ctx, uv, ppath + ".uniforms." + k);
-                if (auto* err = std::get_if<Error>(&parsed)) return *err;
-                p.uniforms[k] = std::get<render::UniformValue>(parsed);
-                return {};
-            });
-        }))
-        return e;
+    if (auto e = parseUniforms(ctx, v, p.uniforms, ppath + ".uniforms")) return e;
 
     if (auto e = parseSubObj(ctx, v, "textures", ppath + ".textures", [&](JSValueConst to) -> Status {
             return forEachJsOwnProp(ctx, to, ppath + ".textures", [&](const std::string& k, JSValueConst tv) -> Status {

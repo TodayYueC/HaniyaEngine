@@ -1,5 +1,6 @@
 #pragma once
 // Dirty-key cached IBL cubemap / irradiance / GGX prefilter / BRDF LUT state for Renderer::Impl.
+#include "Atmosphere.hpp"
 #include "PassGraph.hpp"
 #include "RendererInternal.hpp"
 
@@ -34,10 +35,16 @@ struct IblKey {
     std::uint32_t irradianceSize = 0;
     std::uint32_t prefilterSize = 0;
     std::uint32_t version = 0;
+    std::uint64_t cube = 0;  // Of a sky that is a texture.
     bool operator==(const IblKey&) const = default;
 };
 
 struct PackedPass;
+
+// Cubes with the light of the sky that a build made, if there are any.
+struct BakedLight {
+    ResolvedCube irradiance, reflections;
+};
 
 struct IblState {
     gpu::Device* device = nullptr;
@@ -50,7 +57,7 @@ struct IblState {
     bool brdfReady = false;
     bool hasKey = false;
     IblKey key;
-    std::shared_ptr<const std::atomic<gpu::SubmissionState>> pendingBuild;
+    std::shared_ptr<const std::atomic<gpu::SubmissionState>> pendingBuild, pendingBrdf;
 
     explicit IblState(gpu::Device& d) : device(&d) {}
     ~IblState();
@@ -62,8 +69,13 @@ struct IblState {
     Result<std::vector<GraphTexture>> prepare(
         PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials,
         const Atmosphere& atm, const render::Frame& frame, const SkyParamsGpu& skyParams, gpu::BufferHandle skyParamsBuf,
-        const std::string& activeSky, const std::vector<std::uint64_t>& skySeen, const PackedPass& skyReads, const render::Vec3& ambient, std::uint32_t frameBufSlot,
+        const std::string& activeSky, gpu::TextureHandle skyCube, const BakedLight& baked, const std::vector<std::uint64_t>& skySeen, const PackedPass& skyReads, const render::Vec3& ambient, std::uint32_t frameBufSlot,
         EnvGpu& envOut, Stats& stats);
+
+private:
+    Status pipe(Materials::Impl& materials, gpu::PipelineHandle& dst, const char* entry);
+    // The table that both kinds of light need, computed once.
+    Result<GraphTexture> brdf(PassGraph& graph, gpu::CommandList& list, Materials::Impl& materials, EnvGpu& envOut, Stats& stats);
 };
 
 }  // namespace haniya::renderer::detail

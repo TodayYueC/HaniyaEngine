@@ -124,6 +124,11 @@ void downsampleAny(render::PixelTraits format, const std::uint8_t* src, std::uin
     }
 }
 
+void smaller(bool srgb, render::PixelFormat format, const std::uint8_t* src, std::uint8_t* dst, unsigned width, unsigned height, unsigned depth) {
+    if (format == render::PixelFormat::RGBA8 && depth == 1) (srgb ? downsample<true> : downsample<false>)(src, dst, width, height);
+    else downsampleAny(render::traits(format), src, dst, width, height, depth);
+}
+
 gpu::TextureDimension mapDimension(render::TextureDimension d) noexcept {
     switch (d) {
     case render::TextureDimension::Tex2D: return gpu::TextureDimension::Tex2D;
@@ -149,17 +154,22 @@ std::uint32_t mapTextureUsage(const render::TextureData& t) noexcept {
 
 Status prepareMipmaps(render::TextureData& texture) {
     if (auto error = render::validate(texture)) return error;
-    if (texture.format != render::PixelFormat::RGBA8 || texture.dimension != render::TextureDimension::Tex2D || !render::makesMipmaps(texture)) return {};
-    auto width = texture.width, height = texture.height;
-    texture.mipPixels.resize(render::mipBytes(width, height));
-    const auto* source = texture.pixels.data();
+    if (texture.format == render::PixelFormat::R8 || !render::makesMipmaps(texture)) return {};
+    const auto traits = render::traits(texture.format);
+    const bool volume = texture.dimension == render::TextureDimension::Tex3D;
+    texture.mipPixels.resize(render::levelBytes(texture));
     auto* next = texture.mipPixels.data();
-    while (width > 1 || height > 1) {
-        (texture.srgb ? downsample<true> : downsample<false>)(source, next, width, height);
-        source = next;
-        width = std::max(1u, width / 2);
-        height = std::max(1u, height / 2);
-        next += std::size_t(width) * height * 4;
+    for (std::uint32_t layer = 0; layer < (volume ? 1 : texture.layers); ++layer) {
+        auto width = texture.width, height = texture.height, depth = volume ? texture.layers : 1u;
+        const auto* source = texture.pixels.data() + std::size_t(layer) * width * height * traits.bytes;
+        while (width > 1 || height > 1 || depth > 1) {
+            smaller(texture.srgb, texture.format, source, next, width, height, depth);
+            source = next;
+            width = std::max(1u, width / 2);
+            height = std::max(1u, height / 2);
+            depth = std::max(1u, depth / 2);
+            next += std::size_t(width) * height * depth * traits.bytes;
+        }
     }
     return {};
 }
@@ -240,25 +250,24 @@ Result<std::uint64_t> GpuDevice::upload(const render::TextureData& texture) {
         }
         if (wantMips && desc.mips > 1) {
             const auto traits = render::traits(uploadFormat);
-            const bool volume = texture.dimension == render::TextureDimension::Tex3D, fast = uploadFormat == render::PixelFormat::RGBA8 && !volume;
+            const bool volume = texture.dimension == render::TextureDimension::Tex3D;
             const auto images = volume ? 1u : layers;  // Each with levels of its own.
+            auto prepared = std::span(texture.mipPixels);
             for (std::uint32_t image = 0; image < images; ++image) {
                 std::vector<std::uint8_t> level0;  // Only when the pixels were expanded.
                 if (expandR8) level0.swap(scratch);
                 const auto* previous = expandR8 ? level0.data() : texture.pixels.data() + image * layerBytes;
-                auto prepared = std::span(texture.mipPixels);
                 auto width = desc.width, height = desc.height, depth = volume ? layers : 1u;
                 for (unsigned level = 1; level < desc.mips; ++level) {
                     const auto w = std::max(1u, width / 2), h = std::max(1u, height / 2), slices = std::max(1u, depth / 2);
                     const auto slice = std::size_t{w} * h * traits.bytes;
                     std::span<const std::uint8_t> pixelsAtLevel;
                     if (!prepared.empty()) {
-                        pixelsAtLevel = prepared.first(slice);
-                        prepared = prepared.subspan(slice);
+                        pixelsAtLevel = prepared.first(slice * slices);
+                        prepared = prepared.subspan(slice * slices);
                     } else {
                         if (level == 1) scratch.resize(slice * slices);
-                        if (fast) (texture.srgb ? downsample<true> : downsample<false>)(previous, scratch.data(), width, height);
-                        else downsampleAny(traits, previous, scratch.data(), width, height, depth);
+                        smaller(texture.srgb, uploadFormat, previous, scratch.data(), width, height, depth);
                         pixelsAtLevel = std::span(scratch.data(), slice * slices);
                         previous = scratch.data();
                     }

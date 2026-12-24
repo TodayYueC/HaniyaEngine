@@ -8,6 +8,7 @@
 #include <haniya/render/Projection.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -98,7 +99,21 @@ Result<std::vector<std::uint64_t>> FrameRecorder::uploadSceneInputs() {
 
 Status FrameRecorder::uploadFrame() {
     HANIYA_TRY(skySeen, uploadSceneInputs());
+    BakedLight light;
     if (useM2C && options.atmosphere) {
+        const auto cube = [&](render::TextureHandle texture, const char* path) { return AtmosphereState::resolveCube(*device, *impl.objects, *impl.cache, frame, options, texture, path); };
+        if (hasDefaultSky && options.atmosphere->sky.texture) {
+            HANIYA_TRY(sky, cube(options.atmosphere->sky.texture, "atmosphere.sky.texture"));
+            skyParams.ground[3] = 2;
+            skyParams.sunDir[3] = std::bit_cast<float>(sky.slot);
+            skyParams.sunColor[3] = std::bit_cast<float>(sky.sampler);
+            skyCube = sky.texture;
+        }
+        if (options.atmosphere->ibl.enabled && options.atmosphere->ibl.irradiance) {
+            HANIYA_TRY(irradiance, cube(options.atmosphere->ibl.irradiance, "atmosphere.ibl.irradiance"));
+            HANIYA_TRY(reflections, cube(options.atmosphere->ibl.reflections, "atmosphere.ibl.reflections"));
+            light = {irradiance, reflections};
+        }
         HANIYA_TRY(spb, transient(std::as_bytes(std::span(&skyParams, 1)), sizeof(skyParams), gpu::Storage, "sky params"));
         skyParamsBuf = spb;
     }
@@ -134,10 +149,11 @@ Status FrameRecorder::uploadFrame() {
     constants.materials = slotOf(materialBuffer);
     if (useM2C && options.atmosphere && options.atmosphere->ibl.enabled) {
         HANIYA_TRY(reads, impl.ibl->prepare(graph, list, *materials, *options.atmosphere, frame, skyParams, skyParamsBuf,
-                                            activeSky, skySeen, skyReads, options.ambient, constants.frame, header.env, stats));
+                                            activeSky, skyCube, light, skySeen, skyReads, options.ambient, constants.frame, header.env, stats));
         iblReads = std::move(reads);
         std::memcpy(frameData.data(), &header, sizeof header);
     }
+    if (skyCube) iblReads.push_back(graph.importTexture(skyCube, "atmosphere.sky"));
     if (auto up = device->upload(frameBuffer, frameData); std::holds_alternative<Error>(up))
         return std::get<Error>(up);
     canvasFrame = constants.frame;
