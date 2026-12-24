@@ -57,6 +57,7 @@ struct Materials::Impl {
         std::uint32_t extraBytes = 0;
         bool readsColor = false, readsDepth = false;  // passes: calls source() or sceneDepth()
         bool readsScene = false;  // passes: includes haniya/scene.slang
+        bool levels = false;      // materials: coarser levels of a mesh do although the shader moves its vertices
         bool anything = false;    // stands for a native pass, which takes textures of any kind
         std::string sourceCode;
         std::vector<std::string> legacyParams;

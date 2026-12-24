@@ -14,7 +14,8 @@ namespace haniya::renderer {
 struct NativeMesh {
     render::MeshHandle mesh;
     std::uint64_t version = 0;
-    gpu::BufferHandle buffer;  // The indices are at its beginning.
+    gpu::BufferHandle buffer, indexBuffer;  // Small meshes share the latter; others have both in one.
+    std::uint64_t indexOffset = 0;
     std::uint64_t positionOffset = 0;
     std::uint32_t positionStride = 0, vertices = 0, indices = 0;
     render::AttributeFormat positionFormat = render::AttributeFormat::F32;

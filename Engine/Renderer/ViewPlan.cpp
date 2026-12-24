@@ -5,6 +5,8 @@
 #include "FrameRecorder.hpp"
 #include "ViewMath.hpp"
 
+#include <haniya/render/Half.hpp>
+#include <haniya/render/Projection.hpp>
 #include <haniya/render/ViewOrder.hpp>
 
 #include <algorithm>
@@ -56,8 +58,9 @@ FrameRecorder::Work& FrameRecorder::acquire(bool canvas, bool shadow, std::uint3
     auto& w = works[workCount++];
     // Shaders decide what may share a batch, so any recompilation starts over.
     const bool reuse = allowReuse && w.layout && w.layout == frame.batchLayout && w.slots == impl.slotLayout &&
-                       w.shaders == materials->generation && w.canvas == canvas && w.shadow == shadow &&
-                       w.offscreen == offscreen && w.offscreenIndex == offscreenIdx && w.layers == layers;
+                       w.shaders == materials->generation && w.placed == impl.placed && w.canvas == canvas && w.shadow == shadow &&
+                       w.offscreen == offscreen && w.offscreenIndex == offscreenIdx && w.layers == layers &&
+                       w.leveled == (options.levelOfDetail > 0);
     if (!reuse) {
         ++stats.rebuiltPlans;
         retire(w);
@@ -66,13 +69,62 @@ FrameRecorder::Work& FrameRecorder::acquire(bool canvas, bool shadow, std::uint3
         w.layout = allowReuse ? frame.batchLayout : 0;
         w.slots = impl.slotLayout;
         w.shaders = materials->generation;
+        w.placed = impl.placed;
         w.layers = layers;
         w.canvas = canvas;
         w.shadow = shadow;
         w.offscreen = offscreen;
         w.offscreenIndex = offscreenIdx;
+        w.leveled = options.levelOfDetail > 0;
     }
     return w;
+}
+
+void FrameRecorder::closeBatch(Work& w, std::uint32_t source, std::uint32_t first, Kind kind, bool glyphs, bool leveled) {
+    const auto& item = frame.items[source];
+    const auto* mesh = meshes[item.meshIndex];
+    const auto start = static_cast<std::uint32_t>(mesh->indices.offset / (mesh->wideIndices ? 4 : 2));
+    const auto count = static_cast<std::uint32_t>(w.records.size() / 4) - first;
+    constexpr std::uint32_t infinite = 0x7c00;  // As half a float.
+    struct Range {
+        std::uint32_t count, first;
+        std::uint32_t error = 0, next = infinite;
+        std::uint32_t cluster = render::MeshLevel::whole;
+    };
+    std::vector<Range> ranges;
+    const auto clusters = leveled && std::ranges::any_of(item.data->clusters, [&](const auto& c) { return c.part == item.part; });
+    if (!clusters) ranges.push_back({glyphs ? 6u : item.count, item.first});
+    if (leveled)
+        for (const auto& level : item.data->levels) {
+            const std::uint32_t error = render::toHalf(level.error);
+            if (level.part != item.part || error == infinite) continue;
+            const Range next{level.count, static_cast<std::uint32_t>(item.data->indices.size()) + level.first, error, infinite, level.cluster};
+            const bool follows = !ranges.empty() && ranges.back().cluster == next.cluster;
+            if (follows && error == ranges.back().error) {
+                ranges.back() = next;  // As good, with fewer triangles.
+                continue;
+            }
+            if (follows) ranges.back().next = error;
+            ranges.push_back(next);
+        }
+    const auto words = std::size_t(count) * 4;
+    const std::vector<std::uint32_t> records(w.records.end() - std::ptrdiff_t(words), w.records.end());
+    for (std::size_t i = 0; i < ranges.size(); ++i) {
+        const auto& range = ranges[i];
+        const auto begin = first + static_cast<std::uint32_t>(i) * count;
+        w.batches.push_back({begin, begin + count, range.count, start + range.first});
+        w.draws.push_back(i ? 0 : static_cast<std::uint32_t>(ranges.size()));
+        w.itemOf.push_back(source);
+        w.kinds.push_back(kind);
+        if (ranges.size() == 1) return;
+        w.levels = true;
+        if (i) w.records.insert(w.records.end(), records.begin(), records.end());
+        for (std::uint32_t r = begin; r < begin + count; ++r) w.records[r * 4 + 3] = range.error | range.next << 16;
+        if (range.cluster == render::MeshLevel::whole) continue;
+        w.clusters.resize(std::size_t(begin) * 2, noTexture);
+        for (std::uint32_t r = 0; r < count; ++r)
+            w.clusters.insert(w.clusters.end(), {mesh->bufferSlot, mesh->clusterBase + range.cluster * std::uint32_t(sizeof(ClusterGpu))});
+    }
 }
 
 void FrameRecorder::emitView(Work& w, const render::ViewItem& view, bool canvas, bool jitter) {
@@ -81,6 +133,9 @@ void FrameRecorder::emitView(Work& w, const render::ViewItem& view, bool canvas,
     w.view = &view;
     w.aspect = static_cast<float>(w.rect.width) / static_cast<float>(w.rect.height);
     viewRows(view, w.aspect, w.rows);
+    const float unit = std::hypot(w.rows[1][0], w.rows[1][1], w.rows[1][2]) * static_cast<float>(w.rect.height) * .5f;  // pixels
+    const float errors = w.leveled ? unit / options.levelOfDetail : 0;
+    w.detail = {view.world.origin.x, view.world.origin.y, view.world.origin.z, render::isParallel(view.lens) ? -errors : errors};
     w.jitter = {};
     if (temporal && jitter) {
         w.jitter = {2 * jitterPixels[0] / static_cast<float>(w.rect.width), 2 * jitterPixels[1] / static_cast<float>(w.rect.height)};
@@ -98,6 +153,8 @@ void FrameRecorder::emitView(Work& w, const render::ViewItem& view, bool canvas,
             if (!visible(item)) continue;
             const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
             const bool glyphs = glyphRun(frame, item);
+            const auto levels = [&](std::uint32_t k) { return w.leveled && k < frame.blendedBegin && impl.takesLevels(frame, frame.items[k]); };
+            const bool leveled = levels(source);
             auto append = [&](std::uint32_t k) {
                 const auto& current = frame.items[k];
                 if (!glyphs) {
@@ -122,13 +179,11 @@ void FrameRecorder::emitView(Work& w, const render::ViewItem& view, bool canvas,
                     if (item.material != candidate.material || !glyphRun(frame, candidate) ||
                         item.hasScissor != candidate.hasScissor || (item.hasScissor && item.scissor != candidate.scissor) ||
                         (item.world.determinant() < 0) != (candidate.world.determinant() < 0)) break;
-                } else if (!impl.batchable(frame, item, candidate, ids) || glyphRun(frame, candidate)) break;
+                } else if (!impl.batchable(frame, item, candidate, ids) || leveled != levels(next) || glyphRun(frame, candidate)) break;
                 append(next);
                 ++i;
             }
-            w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), glyphs ? 6u : item.count, item.first});
-            w.itemOf.push_back(source);
-            w.kinds.push_back(kind);
+            closeBatch(w, source, first, kind, glyphs, leveled);
         }
     };
     const auto direct = [](std::uint32_t i) { return i; };
@@ -227,10 +282,10 @@ void FrameRecorder::emitCasters(Work& w) {
         const auto& matI = frame.materials[item.materialIndex].second;
         const auto& shI = impl.shaderOf(frame, item, Kind::Shadow);
         const bool mirI = item.world.determinant() < 0;
-        while (j < frame.blendedBegin && casts(frame.items[j]) && frame.items[j].mesh == item.mesh &&
-               frame.items[j].meshVersion == item.meshVersion && frame.items[j].first == item.first &&
+        const bool leveled = w.leveled && impl.takesLevels(frame, item);
+        while (j < frame.blendedBegin && casts(frame.items[j]) && frame.items[j].geometry == item.geometry && frame.items[j].first == item.first &&
                frame.items[j].count == item.count &&
-               impl.shaderOf(frame, frame.items[j], Kind::Shadow) == shI &&
+               impl.shaderOf(frame, frame.items[j], Kind::Shadow) == shI && leveled == (w.leveled && impl.takesLevels(frame, frame.items[j])) &&
                frame.materials[frame.items[j].materialIndex].second.polygonOffset == matI.polygonOffset &&
                frame.materials[frame.items[j].materialIndex].second.pointSize == matI.pointSize &&
                frame.materials[frame.items[j].materialIndex].second.lineWidth == matI.lineWidth &&
@@ -240,9 +295,7 @@ void FrameRecorder::emitCasters(Work& w) {
         const auto first = static_cast<std::uint32_t>(w.records.size() / 4);
         for (std::uint32_t k = i; k < j; ++k)
             w.records.insert(w.records.end(), {itemSlots[k], frame.items[k].pick, frame.items[k].materialIndex, 0});
-        w.batches.push_back({first, static_cast<std::uint32_t>(w.records.size() / 4), item.count, item.first});
-        w.itemOf.push_back(i);
-        w.kinds.push_back(Kind::Shadow);
+        closeBatch(w, i, first, Kind::Shadow, false, leveled);
         i = j;
     }
 }
@@ -290,6 +343,7 @@ Status FrameRecorder::planCascades() {
         auto& w = acquire(false, true, 0, true);
         w.rect = {static_cast<std::int32_t>(c * options.shadowSize), 0, options.shadowSize, options.shadowSize};
         std::memcpy(w.rows, cascades[c].rows, sizeof w.rows);
+        w.detail = mainView->detail;  // The shadow of what is seen, or surfaces would shade themselves.
         if (w.batches.empty()) emitCasters(w);
     }
     return {};

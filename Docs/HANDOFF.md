@@ -3,8 +3,10 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3-A`、`M3-B`、`M3-K`–`M3-O` 完成，下一项 `M3-H`
+## 当前状态：`M3-A`–`M3-C`、`M3-H`、`M3-K`–`M3-O` 完成，下一项 `M3-D`
 
+- **`M3-C`**：几何与批次优化，契约见 [Renderer.md](Contracts/Renderer.md) 的“几何优化”。
+- **`M3-H`**：开放渲染能力，契约见 [Renderer.md](Contracts/Renderer.md)、[Extensions.md](Contracts/Extensions.md) 第 3a 节；`haniya describe shaders` 列出全部着色器接口。
 - **`M3-O`**：玩家文件、网络、世界状态、后台任务、代码生成的声音与不开窗口的服务端，契约见 [Outside.md](Contracts/Outside.md)，小样例在 `Samples/Basics`（`SavedGame`、`EndlessMap`、`LiveMusic`、`Together`、`NoiseVolume`、`InkCartoon`、`LanternHall`、`MirrorPond`、`WindyMeadow`）。
 - **`M3-N`**：`haniya` 自带 v2 说明书、`haniya new`、npm 包、约 0.6 秒的重载，契约见 [Script.md](Contracts/Script.md) 第 13、14 节，实测见 [Progress.md](Progress.md)。
 - **`M3-M`**：发行构建把脚本编译成机器码，目标达到，见 [D-011](Decisions/D-011-CompiledScripts.md)。
@@ -73,4 +75,4 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-`M3-H` 已全部完成（契约见 [Renderer.md](Contracts/Renderer.md)、[Extensions.md](Contracts/Extensions.md) 第 3a 节；`haniya describe shaders` 列出全部着色器接口）。下一步是 `M3-C`：读 [ImplementationPlan.md](ImplementationPlan.md) 该行，按验收标准从第一项做起，每项单独提交。`M3-D` 注意：雾、天空立方体、`output` 钩子与每个材质合编出的变体也要提前编译，发行版里没有编译器。
+下一步是 `M3-D`：读 [ImplementationPlan.md](ImplementationPlan.md) 该行，先做着色器全量预编译（发行版现在不能用自定义着色器），再做贴图、天空与调色的烘焙，每项单独提交。注意：雾、天空立方体、`output` 钩子与每个材质合编出的变体也要提前编译，发行版里没有编译器。

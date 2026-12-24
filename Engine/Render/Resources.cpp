@@ -87,7 +87,7 @@ bool Resources::usable(MaterialHandle h) const { const auto* s = impl_->material
 bool Resources::usable(BufferHandle h) const { const auto* s = impl_->buffers.find(h); return s && !s->releasing; }
 
 const MeshData* Resources::staged(MeshHandle h) const { const auto* s = impl_->meshes.find(h); return s ? s->data.get() : nullptr; }
-const TextureData* Resources::staged(TextureHandle h) const { const auto* s = impl_->textures.find(h); return s ? s->data.get() : nullptr; }
+std::shared_ptr<const TextureData> Resources::staged(TextureHandle h) const { const auto* s = impl_->textures.find(h); return s ? s->data : nullptr; }
 const MaterialData* Resources::staged(MaterialHandle h) const {
     const auto* s = impl_->materials.find(h);
     return !s ? nullptr : s->next ? s->next.get() : s->data.get();

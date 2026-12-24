@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <set>
+#include <tuple>
 
 namespace haniya::render {
 namespace {
@@ -108,6 +109,11 @@ PixelTraits traits(PixelFormat format) noexcept {
 
 std::size_t channels(PixelFormat format) noexcept { return traits(format).channels; }
 std::size_t bytesPerTexel(PixelFormat format) noexcept { return traits(format).bytes; }
+bool samePipeline(const MaterialData& a, const MaterialData& b) noexcept {
+    return a.effectiveCull() == b.effectiveCull() && a.effectiveBlend() == b.effectiveBlend() && a.pixels == b.pixels &&
+           a.depthTest == b.depthTest && a.effectiveDepthWrite() == b.effectiveDepthWrite() && a.polygonOffset == b.polygonOffset &&
+           a.pointSize == b.pointSize && a.lineWidth == b.lineWidth;
+}
 bool isFloatOrDepth(PixelFormat format) noexcept {
     const auto v = traits(format).values;
     return v == PixelValues::Float || v == PixelValues::Depth;
@@ -117,6 +123,7 @@ std::size_t bytes(const MeshData& m) noexcept {
     std::size_t total = m.positions.size() * sizeof(Vec3) + m.normals.size() * sizeof(Vec3) +
                         (m.uvs.size() + m.uvs1.size()) * sizeof(Vec2) + m.colors.size() * sizeof(Color) +
                         m.tangents.size() * sizeof(Vec4) + m.indices.size() * sizeof(std::uint32_t) +
+                        m.levels.size() * sizeof(MeshLevel) + m.clusters.size() * sizeof(MeshCluster) + m.levelIndices.size() * sizeof(std::uint32_t) +
                         m.submeshes.size() * sizeof(Submesh) + std::max<std::size_t>(1, m.submeshes.size()) * sizeof(Bounds);
     for (const auto& s : m.vertexStreams) total += s.size();
     total += m.layout.streams.size() * sizeof(VertexStream) + m.layout.attributes.size() * sizeof(VertexAttribute);
@@ -266,6 +273,25 @@ Status validate(const MeshData& m) {
             return invalid(path, "range must be a non-empty multiple of " + std::to_string(per));
         if (std::size_t(s.first) + s.count > m.indices.size()) return Error{ErrorCode::OutOfRange, path, "range is outside the indices"};
     }
+    for (std::size_t i = 0; i < m.clusters.size(); ++i) {
+        const auto& c = m.clusters[i];
+        if (!finite(c.low) || !finite(c.high) || c.low.x > c.high.x || c.low.y > c.high.y || c.low.z > c.high.z) return invalid(at("clusters", i), "expected finite bounds");
+    }
+    for (std::size_t i = 0; i < m.levels.size(); ++i) {
+        const auto& l = m.levels[i];
+        const auto path = at("levels", i);
+        if (l.part >= std::max<std::size_t>(m.submeshes.size(), 1)) return Error{ErrorCode::OutOfRange, path + ".part", "the mesh has " + std::to_string(std::max<std::size_t>(m.submeshes.size(), 1)) + " parts"};
+        if (l.count == 0 || l.first % per || l.count % per) return invalid(path, "range must be a non-empty multiple of " + std::to_string(per));
+        if (std::size_t(l.first) + l.count > m.levelIndices.size()) return Error{ErrorCode::OutOfRange, path, "range is outside the indices of the levels"};
+        if (!std::isfinite(l.error) || l.error < 0) return invalid(path + ".error", "expected a finite distance of 0 or more");
+        if (l.cluster != MeshLevel::whole && (l.cluster >= m.clusters.size() || m.clusters[l.cluster].part != l.part)) return invalid(path + ".cluster", "not a cluster of this part");
+        // The whole part comes first: + 1 turns its number into 0.
+        const auto key = [](const MeshLevel& x) { return std::tuple(x.part, x.cluster + 1, x.error); };
+        if (i && key(m.levels[i - 1]) > key(l)) return invalid(path, "levels go by part and cluster, and in each from the smallest error to the largest");
+    }
+    for (std::size_t i = 0; i < m.levelIndices.size(); ++i)
+        if (m.levelIndices[i] >= n)
+            return Error{ErrorCode::OutOfRange, at("levelIndices", i), "index " + std::to_string(m.levelIndices[i]) + " is outside " + std::to_string(n) + " vertices"};
     return {};
 }
 

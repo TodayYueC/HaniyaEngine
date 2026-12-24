@@ -222,6 +222,7 @@ renderer::Options V2Play::options() const {
     options.atmosphere = atmosphere_;
     options.pipeline = pipeline_;
     v2pipeline::apply(settings_, options);
+    options.mergeDraws = manifest_.optimize.mergeDraws;
     options.time = static_cast<float>((static_cast<double>(session_->simulation().tick().value) - 1 + alpha_) / manifest_.tickHz);
     options.canvas = canvas;
     if (native_) options.native = native_->recorder();

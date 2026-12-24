@@ -36,20 +36,57 @@ void mergeVertexPatches(std::vector<VertexPatch>& dst, const std::vector<VertexP
 }
 }  // namespace
 
+template<class T>
+Result<std::uint64_t> DeviceCache::take(const std::shared_ptr<const T>& source, double* uploadMs) {
+    if (const auto known = bySource_.find(source.get()); known != bySource_.end()) {
+        auto& object = objects_.at(known->second);
+        if (object.source.lock() == source) {
+            ++object.uses;
+            return known->second;
+        }
+    }
+    using Clock = std::chrono::steady_clock;
+    const auto start = uploadMs ? Clock::now() : Clock::time_point{};
+    auto made = device_->upload(*source);
+    if (uploadMs) *uploadMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    if (auto* id = std::get_if<std::uint64_t>(&made)) {
+        objects_[*id] = {};
+        moved(*id, source);
+        ++created_;
+    }
+    return made;
+}
+
+void DeviceCache::moved(std::uint64_t id, const std::shared_ptr<const void>& source) {
+    auto& object = objects_.at(id);
+    if (const auto old = bySource_.find(object.at); old != bySource_.end() && old->second == id) bySource_.erase(old);
+    object.source = source;
+    object.at = source.get();
+    bySource_[source.get()] = id;
+}
+
+void DeviceCache::drop(std::uint64_t id) {
+    auto& object = objects_.at(id);
+    if (--object.uses) return;
+    if (const auto known = bySource_.find(object.at); known != bySource_.end() && known->second == id) bySource_.erase(known);
+    objects_.erase(id);
+    device_->destroy(id);
+    ++destroyed_;
+}
+
 Status DeviceCache::stageTexture(const Resources& resources, TextureHandle texture) {
     if (closed_) return Error{ErrorCode::Locked, "device", "the device cache was shut down"};
     if (store_ && store_ != resources.id())
         return Error{ErrorCode::ForeignHandle, "device", "texture belongs to a different resource store"};
-    const auto* source = resources.staged(texture);
+    const auto source = resources.staged(texture);
     if (!source || resources.texture(texture))
         return Error{ErrorCode::InvalidValue, "device", "expected a pending texture"};
     const Key key{1, texture.slot, texture.generation, 1};
     if (entries_.contains(key)) return {};
-    auto object = device_->upload(*source);
+    auto object = take(source);
     if (auto* error = std::get_if<Error>(&object)) return *error;
     entries_.emplace(key, Entry{std::get<std::uint64_t>(object), 0});
     store_ = resources.id();
-    ++created_;
     return {};
 }
 
@@ -57,7 +94,7 @@ Status DeviceCache::ensureTexture(const Resources& resources, TextureHandle text
     if (closed_) return Error{ErrorCode::Locked, "device", "the device cache was shut down"};
     if (store_ && store_ != resources.id())
         return Error{ErrorCode::ForeignHandle, "device", "texture belongs to a different resource store"};
-    const auto* source = resources.texture(texture);
+    const auto source = resources.share(texture);
     if (!source) return Error{ErrorCode::StaleHandle, "device", "texture handle is stale or uncommitted"};
     const Key key{1, texture.slot, texture.generation, resources.version(texture)};
     if (auto it = entries_.find(key); it != entries_.end()) {
@@ -66,11 +103,10 @@ Status DeviceCache::ensureTexture(const Resources& resources, TextureHandle text
         return {};
     }
     ++cacheMisses_;
-    auto object = device_->upload(*source);
+    auto object = take(source);
     if (auto* error = std::get_if<Error>(&object)) return *error;
     entries_.emplace(key, Entry{std::get<std::uint64_t>(object), frame});
     store_ = resources.id();
-    ++created_;
     return {};
 }
 
@@ -78,7 +114,7 @@ Status DeviceCache::ensureBuffer(const Resources& resources, BufferHandle buffer
     if (closed_) return Error{ErrorCode::Locked, "device", "the device cache was shut down"};
     if (store_ && store_ != resources.id())
         return Error{ErrorCode::ForeignHandle, "device", "buffer belongs to a different resource store"};
-    const auto* source = resources.buffer(buffer);
+    const auto source = resources.share(buffer);
     if (!source) return Error{ErrorCode::StaleHandle, "device", "buffer handle is stale or uncommitted"};
     const Key key{2, buffer.slot, buffer.generation, resources.version(buffer)};
     if (auto it = entries_.find(key); it != entries_.end()) {
@@ -87,11 +123,10 @@ Status DeviceCache::ensureBuffer(const Resources& resources, BufferHandle buffer
         return {};
     }
     ++cacheMisses_;
-    auto object = device_->upload(*source);
+    auto object = take(source);
     if (auto* error = std::get_if<Error>(&object)) return *error;
     entries_.emplace(key, Entry{std::get<std::uint64_t>(object), frame});
     store_ = resources.id();
-    ++created_;
     return {};
 }
 
@@ -110,28 +145,25 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
     std::vector<Key> uploaded;
     auto rollback = [&] {
         for (const auto& k : uploaded) {
-            device_->destroy(entries_.at(k).object);
+            drop(entries_.at(k).object);
             entries_.erase(k);
-            ++destroyed_;
         }
     };
-    auto ensure = [&](const Key& key, auto&& upload) -> Status {
+    auto ensure = [&](const Key& key, const auto& source) -> Status {
         if (auto found = entries_.find(key); found != entries_.end()) {
             ++cacheHits_;
             used.push_back(&found->second);
             return {};
         }
         ++cacheMisses_;
-        const auto start = uploadMs ? Clock::now() : Clock::time_point{};
-        auto object = upload();
-        if (uploadMs) *uploadMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        auto object = take(source, uploadMs);
         if (auto* error = std::get_if<Error>(&object)) return *error;
         entries_[key] = {std::get<std::uint64_t>(object), frame.key.frame};
         uploaded.push_back(key);
-        ++created_;
         return {};
     };
-    auto isIdle = [&](const Entry& e) { return inFlight_.empty() || *inFlight_.begin() > e.lastUsed; };
+    // Another resource may still need what a shared object holds.
+    auto isIdle = [&](const Entry& e) { return !shared(e.object) && (inFlight_.empty() || *inFlight_.begin() > e.lastUsed); };
 
     // Collect candidate in-place mesh/buffer patches; execute them only after all non-mutating
     // full uploads succeed so rollback never leaves a mutated predecessor behind.
@@ -176,7 +208,7 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
                 continue;
             }
         }
-        if (auto error = ensure(key, [&] { return device_->upload(*source.data); })) {
+        if (auto error = ensure(key, source.data)) {
             rollback();
             return error;
         }
@@ -212,7 +244,7 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
                 continue;
             }
         }
-        if (auto error = ensure(key, [&] { return device_->upload(*bs.data); })) {
+        if (auto error = ensure(key, bs.data)) {
             rollback();
             return error;
         }
@@ -236,7 +268,7 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
                 continue;
             }
         }
-        if (auto error = ensure(key, [&] { return device_->upload(*data); })) {
+        if (auto error = ensure(key, data)) {
             rollback();
             return error;
         }
@@ -263,8 +295,9 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
             auto node = entries_.extract(old);
             node.key() = mp.newKey;
             node.mapped().lastUsed = frame.key.frame;
+            moved(node.mapped().object, source.data);
             entries_.insert(std::move(node));
-        } else if (auto error = ensure(mp.newKey, [&] { return device_->upload(*source.data); })) {
+        } else if (auto error = ensure(mp.newKey, source.data)) {
             rollback();
             return error;
         }
@@ -291,8 +324,9 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
             auto node = entries_.extract(old);
             node.key() = bp.newKey;
             node.mapped().lastUsed = frame.key.frame;
+            moved(node.mapped().object, bs.data);
             entries_.insert(std::move(node));
-        } else if (auto error = ensure(bp.newKey, [&] { return device_->upload(*bs.data); })) {
+        } else if (auto error = ensure(bp.newKey, bs.data)) {
             rollback();
             return error;
         }
@@ -316,8 +350,9 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
             auto node = entries_.extract(old);
             node.key() = key;
             node.mapped().lastUsed = frame.key.frame;
+            moved(node.mapped().object, data);
             entries_.insert(std::move(node));
-        } else if (auto error = ensure(key, [&] { return device_->upload(*data); })) {
+        } else if (auto error = ensure(key, data)) {
             rollback();
             return error;
         }
@@ -380,8 +415,7 @@ void DeviceCache::complete(std::uint64_t frame, const Resources& resources) {
         const bool used = std::any_of(inFlight_.begin(), inFlight_.end(),
                                       [&](std::uint64_t f) { return f <= it->second.lastUsed; });
         if (!current && !used) {
-            device_->destroy(it->second.object);
-            ++destroyed_;
+            drop(it->second.object);
             it = entries_.erase(it);
         } else {
             ++it;
@@ -391,16 +425,13 @@ void DeviceCache::complete(std::uint64_t frame, const Resources& resources) {
 
 void DeviceCache::shutdown() {
     if (closed_) return;
-    for (const auto& [key, entry] : entries_) {
-        device_->destroy(entry.object);
-        ++destroyed_;
-    }
+    for (const auto& [key, entry] : entries_) drop(entry.object);
     entries_.clear();
     inFlight_.clear();
     closed_ = true;
 }
 
 DeviceStats DeviceCache::stats() const {
-    return {entries_.size(), inFlight_.size(), created_, destroyed_, cacheHits_, cacheMisses_, duplicateMeshes_};
+    return {objects_.size(), inFlight_.size(), created_, destroyed_, cacheHits_, cacheMisses_, duplicateMeshes_};
 }
 }

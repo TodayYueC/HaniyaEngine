@@ -134,6 +134,7 @@ void describe(Materials::Impl::Entry& e, const ShaderSource& source) {
     e.attributes = source.attributes;
     e.storageTextures = source.storageTextures;
     e.outputs = source.outputs;
+    e.levels = source.levels;
     e.texturesOffset = plan.texturesOffset;
     e.buffersOffset = plan.buffersOffset;
     e.storageOffset = plan.storageOffset;
@@ -153,6 +154,7 @@ ShaderSource sourceOf(const std::string& name, const Materials::Impl::Entry& e) 
     s.attributes = e.attributes;
     s.storageTextures = e.storageTextures;
     s.outputs = e.outputs;
+    s.levels = e.levels;
     return s;
 }
 }  // namespace detail
@@ -508,9 +510,9 @@ Result<std::vector<std::uint8_t>> compileToBytes(gpu::ShaderCompiler& compiler, 
         for (const auto& name : all) text(name);
     };
     text("HNYM");
-    number(3);  // Version of this layout.
+    number(4);  // Version of this layout.
     for (const auto v : {std::uint32_t(entry.mode), std::uint32_t(entry.hooks), entry.texturesOffset, entry.buffersOffset, entry.storageOffset, entry.extraBytes,
-                         std::uint32_t(entry.readsColor), std::uint32_t(entry.readsDepth), std::uint32_t(entry.readsScene)})
+                         std::uint32_t(entry.readsColor), std::uint32_t(entry.readsDepth), std::uint32_t(entry.readsScene), std::uint32_t(entry.levels)})
         number(v);
     names(entry.legacyParams);
     number(std::uint32_t(entry.uniforms.size()));

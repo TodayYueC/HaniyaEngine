@@ -21,6 +21,7 @@ struct RenderSettings {
     std::uint32_t msaa = 1;
     bool taa = false, fxaa = false;
     float renderScale = 1;
+    float levelOfDetail = 1;
     render::Vec3 ambient{.25f, .25f, .28f};
     struct Shadows {
         bool enabled = true;

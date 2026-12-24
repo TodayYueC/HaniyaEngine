@@ -35,6 +35,7 @@ struct DrawItem {
     MeshHandle mesh;
     std::uint64_t meshVersion{};
     std::uint32_t meshIndex{};  // Into Frame::meshes.
+    std::uint32_t geometry{};   // The first of Frame::meshes with the same data; meshes made alike are drawn together.
     std::shared_ptr<const MeshData> data;
     std::uint32_t slot{}, first{}, count{};
     MaterialHandle material;
@@ -73,7 +74,7 @@ private:
     std::shared_ptr<std::vector<DrawItem>> data_ = std::make_shared<std::vector<DrawItem>>();
 };
 
-// Items [begin, end) share mesh, version, range and material and can be drawn instanced.
+// Items [begin, end) share mesh data, range and material and can be drawn instanced.
 struct Batch {
     std::uint32_t begin{}, end{};
 };
@@ -109,6 +110,7 @@ struct Frame {
     std::vector<LightItem> lights;
     std::vector<std::pair<MaterialHandle, MaterialData>> materials;
     std::vector<std::string> materialNames;  // Parallel to materials.
+    std::vector<std::uint32_t> materialGroups;  // Parallel to materials: the first one with the same pipeline state.
     std::vector<std::pair<MeshHandle, std::string>> meshes;  // Names at extraction time.
     struct MeshSource {
         std::uint64_t version;
@@ -127,7 +129,7 @@ struct Frame {
         std::vector<BufferDelta> deltas;
     };
     std::vector<BufferSource> buffers;
-    // Opaque and masked 3D items first, grouped by batch; blended 3D items back to front from
+    // Opaque and masked 3D items first, by pipeline state, mesh data and material; blended 3D items back to front from
     // the first view; canvas items last by layer, order and slot. Pick ids index this order.
     DrawItems items;
     std::vector<Batch> batches;

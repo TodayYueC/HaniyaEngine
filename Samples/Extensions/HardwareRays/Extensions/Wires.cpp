@@ -114,7 +114,7 @@ void recordWires(Wires& w, const HaniyaVulkanPass& pass) {
         w.f.vkCmdPushConstants(pass.commands, w.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof constants, constants);
         const VkDeviceSize stride = mesh.position_stride;
         w.f.vkCmdBindVertexBuffers2(pass.commands, 0, 1, &mesh.buffer.buffer, &mesh.position_offset, nullptr, &stride);
-        w.f.vkCmdBindIndexBuffer(pass.commands, mesh.buffer.buffer, 0, mesh.index_type);
+        w.f.vkCmdBindIndexBuffer(pass.commands, mesh.index_buffer.buffer, mesh.index_offset, mesh.index_type);
         w.f.vkCmdDrawIndexed(pass.commands, item.index_count, 1, item.first_index, 0, 0);
     }
 }

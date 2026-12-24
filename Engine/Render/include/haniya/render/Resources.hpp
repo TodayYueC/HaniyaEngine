@@ -118,6 +118,23 @@ constexpr std::uint32_t indicesPer(Topology t) noexcept {
     return t == Topology::Triangles ? 3u : t == Topology::Lines ? 2u : 1u;
 }
 
+// A region of a large submesh, which is culled by itself and has levels of its own.
+struct MeshCluster {
+    std::uint32_t part{};
+    Vec3 low{}, high{};
+    bool operator==(const MeshCluster&) const = default;
+};
+
+// A coarser stand-in for one submesh, or for one of its clusters, over the same vertices, drawn where nobody can tell the difference.
+struct MeshLevel {
+    static constexpr std::uint32_t whole = 0xffffffff;
+    std::uint32_t part{};           // Ordinal of the submesh.
+    std::uint32_t cluster = whole;  // Of MeshData::clusters; the first level of a cluster is all of it.
+    std::uint32_t first{}, count{}; // Of MeshData::levelIndices.
+    float error{};                  // How far its surface may be from the full one, in units of the mesh.
+    bool operator==(const MeshLevel&) const = default;
+};
+
 // Indexed primitives. When layout is empty, positions/normals/uvs/colors/tangents form the compact
 // fast path. When layout is non-empty, vertexStreams carry the raw vertex bytes described by layout.
 // Counter-clockwise triangles face outwards; +Y is up, -Z is forward.
@@ -129,6 +146,10 @@ struct MeshData {
     std::vector<Vec4> tangents;  // Optional MikkTSpace tangents: unit xyz, w in {-1, +1}.
     std::vector<std::uint32_t> indices;
     std::vector<Submesh> submeshes;  // Empty means one submesh over all indices using slot 0.
+    std::vector<MeshCluster> clusters;  // By part. The levels of the whole part begin where drawing all clusters would be a waste.
+    std::vector<MeshLevel> levels;   // By part, then those of the whole part and of cluster after cluster, each from fine to coarse.
+    std::vector<std::uint32_t> levelIndices;
+    bool levelsChosen = false;       // Static content gets levels by itself unless somebody decided about them.
     VertexLayout layout;
     std::vector<std::vector<std::uint8_t>> vertexStreams;
     Topology topology = Topology::Triangles;
@@ -441,6 +462,9 @@ struct MaterialData {
     }
 };
 
+// Whether both are drawn with the same state of the device: all but their shader, textures and values.
+bool samePipeline(const MaterialData&, const MaterialData&) noexcept;
+
 // What an importer produces; generators may use it too.
 struct ModelData {
     MeshData mesh;
@@ -482,6 +506,8 @@ struct Limits {
     std::uint32_t cubeSize = 16384;
     std::uint32_t textureLayers = 2048;
     std::uint32_t volumeSize = 2048;        // Texels per side of a 3D texture.
+    // Meshes and textures made with the same content keep one copy of it, on the device as well. Each still counts in full.
+    bool shareEqual = true;
 };
 
 struct Stats {
@@ -576,7 +602,7 @@ public:
     bool usable(MaterialHandle handle) const;
     bool usable(BufferHandle handle) const;
     const MeshData* staged(MeshHandle handle) const;
-    const TextureData* staged(TextureHandle handle) const;
+    std::shared_ptr<const TextureData> staged(TextureHandle handle) const;
     const MaterialData* staged(MaterialHandle handle) const;  // As it will be after an open replacement.
 
     // Whether transactional releases are waiting for a sweep.

@@ -75,16 +75,17 @@ inline void applyShaderMeta(const nlohmann::json& meta, renderer::ShaderSource& 
     if (meta.contains("outputs"))
         for (const auto& [name, type] : meta.at("outputs").items()) src.outputs.push_back({name, named<render::UniformType>(type, "shader.outputs")});
     if (meta.contains("storageTextures")) src.storageTextures = shaderTextures(meta.at("storageTextures"), "shader.storageTextures");
+    if (meta.contains("levels")) src.levels = meta.at("levels").get<bool>();
 }
 
 // A name nobody reads would look as if it had been understood.
 inline void applyShaderFile(const std::string& text, renderer::ShaderSource& src) {
     const auto meta = nlohmann::json::parse(text);
     if (!meta.is_object()) throw std::invalid_argument("expected an object such as {\"mode\": \"pass\"}");
-    constexpr std::string_view known[]{"mode", "hooks", "params", "uniforms", "textures", "buffers", "attributes", "outputs", "storageTextures"};
+    constexpr std::string_view known[]{"mode", "hooks", "params", "uniforms", "textures", "buffers", "attributes", "outputs", "storageTextures", "levels"};
     for (const auto& [name, value] : meta.items())
         if (std::ranges::find(known, name) == std::end(known))
-            throw std::invalid_argument("unknown field \"" + name + "\"; there are mode, hooks, uniforms, textures, buffers, attributes, outputs and storageTextures, see haniya describe shaders");
+            throw std::invalid_argument("unknown field \"" + name + "\"; there are mode, hooks, uniforms, textures, buffers, attributes, outputs, storageTextures and levels, see haniya describe shaders");
     applyShaderMeta(meta, src);
 }
 

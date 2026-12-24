@@ -80,7 +80,7 @@ const flat = asset.texture("Art/wall.bmp", { usage: "data", filter: "nearest", w
 const file = asset.model("Models/surface.glb");
 const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-5);
 defineSystem({ name: "l.main", reads: [MeshInstance], writes: [Transform, MeshInstance, Lens, Light], run(ctx) {
-  if (ctx.tick === 0n) {
+  if (ctx.tick === 0n) { ctx.setRenderSettings({ levelOfDetail: 0 });  // The models themselves are compared.
     const cam = ctx.spawn(); ctx.setTransform(cam, { position: [0, 0, 6] }); ctx.add(cam, Lens, { fovY: 0.8 });
     const sun = ctx.spawn(); ctx.setTransform(sun, { rotation: [-0.35, 0.2, 0, Math.sqrt(1 - 0.35 * 0.35 - 0.04)] }); ctx.add(sun, Light, { kind: "directional", intensity: 3, castShadows: true });
   }

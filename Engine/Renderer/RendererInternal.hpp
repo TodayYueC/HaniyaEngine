@@ -28,7 +28,7 @@ struct Instance {
     float normals[3][4];
     float tint[4];
     float params[4];
-    std::uint32_t layers, pad[3];
+    std::uint32_t layers, vertices, vertexBase, pad;  // The middle two are the mesh's bufferSlot and vertexBase.
     float low[4], high[4];  // world bounds, for culling
 };
 struct MaterialGpu {
@@ -134,9 +134,10 @@ struct BatchGpu {
     std::uint32_t first, end, indexCount, firstIndex;
 };
 struct CullConstants {
-    std::uint32_t cull, view, records, instances, scratch, visible, args, batches, count, batchCount, pad0, pad1;
+    std::uint32_t cull, view, records, instances, scratch, visible, args, batches, count, batchCount, leveled, clusters;
 };
 constexpr std::uint32_t cullGroup = 256;
+constexpr std::size_t cullViewFloats = 28;  // six planes, then Work::detail
 static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128 && sizeof(MaterialExtensionGpu) == 4 * sizeof(MaterialGpu));
 static_assert(offsetof(Header, env) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112 && offsetof(Header, env.fogInputs) == 148);
 static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 160 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
@@ -239,14 +240,26 @@ struct Renderer::Impl {
     std::uint64_t residentSnapshot{};
     std::shared_ptr<const std::atomic<gpu::SubmissionState>> pendingScene;
     std::uint64_t slotLayout{};
+    // Where the vertices and indices of the frame's meshes are, and how often that has changed.
+    struct Place {
+        gpu::BufferHandle indices;
+        std::uint64_t offset = 0;
+        std::uint32_t slot = 0, base = 0;
+        std::size_t levels = 0;  // An edit of the mesh in place drops them.
+        bool operator==(const Place& o) const noexcept {
+            return indices.index == o.indices.index && indices.generation == o.indices.generation && offset == o.offset && slot == o.slot && base == o.base && levels == o.levels;
+        }
+    };
+    std::vector<Place> places;
+    std::uint64_t placed{}, residentPlaced{};
     std::vector<std::uint32_t> freeSlots;
     std::uint32_t slotCount = 0;
 
     struct Buffers {
         gpu::Device* device{};
-        gpu::BufferHandle records, batches, scratch, visible, args, glyphs;
+        gpu::BufferHandle records, batches, scratch, visible, args, glyphs, clusters;
         ~Buffers() {
-            for (auto b : {records, batches, scratch, visible, args, glyphs})
+            for (auto b : {records, batches, scratch, visible, args, glyphs, clusters})
                 if (b) device->destroy(b);
         }
     };
@@ -260,12 +273,17 @@ struct Renderer::Impl {
         std::array<float, 2> jitter{};  // already in rows; clip space
         render::Vec3 eye{};
         std::vector<std::uint32_t> records;
+        std::vector<std::uint32_t> clusters;  // Two words by record: the buffer and the byte of a ClusterGpu, or noTexture; empty if there are none.
         std::vector<detail::BatchGpu> batches;
+        std::vector<std::uint32_t> draws;  // By batch: how many from this one on are drawn at once; 0 for the ones behind it.
+        std::array<float, 4> detail{};     // Where from and with which errors levels of detail are chosen; see Shaders.hpp.
         std::vector<std::uint32_t> itemOf;
         std::vector<detail::Kind> kinds;
         std::vector<detail::Glyph> glyphs;
         std::uint32_t visible{}, viewIndex{}, motionIndex{}, layers{};
-        std::uint64_t layout{}, slots{}, shaders{};  // what the batches were built from
+        std::uint64_t layout{}, slots{}, shaders{}, placed{};  // what the batches were built from
+        bool leveled{};  // Built with levels of detail where meshes have them,
+        bool levels{};   // and some have.
         std::unique_ptr<Buffers> buffers;
     };
     // A deque: planning keeps references to earlier views while it appends shadow cascades.
@@ -277,6 +295,8 @@ struct Renderer::Impl {
     Result<std::uint32_t> linearSampler();
     const std::string& shaderOf(const render::Frame& frame, const render::DrawItem& item, detail::Kind kind) const;
     bool batchable(const render::Frame& frame, const render::DrawItem& a, const render::DrawItem& b, bool ids) const;
+    // Whether coarser levels of its mesh look the same: not when a shader moves the vertices or does everything itself.
+    bool takesLevels(const render::Frame& frame, const render::DrawItem& item) const;
     Result<gpu::PipelineHandle> pipeline(const std::string& name, detail::Kind kind, const render::MaterialData& mat,
                                          gpu::Format format, bool unlit, render::Topology topology,
                                          const std::string& activeFog, std::uint32_t samples, std::optional<gpu::Format> depthFormat,

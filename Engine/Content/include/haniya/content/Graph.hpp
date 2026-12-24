@@ -121,6 +121,8 @@ struct Product {
     std::vector<std::string> memberPath;
     bool internal = false;
     std::shared_ptr<const std::vector<Loss>> losses;  // Null when nothing was lost.
+    std::shared_ptr<const Value> drawn{};  // The value with levels of detail, when addLevels() gave it some.
+    const std::shared_ptr<const Value>& shown() const noexcept { return drawn ? drawn : value; }
     [[nodiscard]] Status publish(std::string key, Output& output) const;
     std::string_view kind() const noexcept { return value ? valueKind(*value) : "unknown"; }
 };
@@ -147,6 +149,8 @@ public:
     // Nodes with these keys are not evaluated: this is their product. The caller keeps the list alive.
     void provide(std::span<const Packed> packed);
     const auto& products() const { return products_; }
+    // Gives static models that are drawn levels of detail; what is made from them still starts from the models as they are.
+    void addLevels();
     std::size_t provided() const noexcept { return used_; }  // By the last update.
     std::size_t evaluated() const noexcept { return evaluated_; }
     std::size_t cached() const noexcept { return cached_; }

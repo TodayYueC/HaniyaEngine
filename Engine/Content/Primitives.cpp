@@ -1,5 +1,6 @@
 #include "Raw.hpp"
 #include <haniya/content/Geometry.hpp>
+#include <haniya/content/Levels.hpp>
 #include <cmath>
 #include <stdexcept>
 
@@ -119,6 +120,18 @@ Result<Value> checker(const Request& request) {
     return Value{std::move(image)};
 }
 
+Result<Value> levels(const Request& r) {
+    const auto* source = std::get_if<ModelAsset>(r.inputs[0]);
+    if (!source) return invalid("inputs", "expected a model");
+    auto result = *source;
+    for (auto& part : result.meshes)
+        if (part.data.topology == render::Topology::Triangles) {
+            part.data.levelsChosen = true;
+            if (auto error = addLevels(part.data, {count(r.params.at("count")), float(r.params.at("ratio")), count(r.params.at("leastTriangles")), count(r.params.at("clusterTriangles"))})) return *error;
+        }
+    return Value{std::move(result)};
+}
+
 Result<Value> paint(const Request& r) {
     const auto* source = std::get_if<ModelAsset>(r.inputs[0]);
     const auto* image = std::get_if<ImageAsset>(r.inputs[1]);
@@ -211,6 +224,19 @@ Registry Registry::standard() {
         op.summary = "Procedural RGBA8 checkerboard texture seeded for phase.";
         op.example = "api.gen.checker{width=64, height=64, tile=8}";
         add("checker", std::move(op));
+    }
+    {
+        Operator op{1, {{"count",16},{"ratio",0.5},{"leastTriangles",32},{"clusterTriangles",16384}}, 1, levels};
+        op.inputKinds = {"model"}; op.outputKind = "model"; op.category = "mesh";
+        for (const char* whole : {"count", "leastTriangles", "clusterTriangles"}) op.paramMeta[whole].integer = true;
+        op.paramMeta["count"].min = 0; op.paramMeta["leastTriangles"].min = 1; op.paramMeta["clusterTriangles"].min = 0;
+        op.paramMeta["count"].description = "At most this many levels; 0 always draws the full model.";
+        op.paramMeta["ratio"].description = "Triangles of each level, of those of the one before; between 0 and 1.";
+        op.paramMeta["leastTriangles"].description = "No level has fewer.";
+        op.paramMeta["clusterTriangles"].description = "A part with more than twice as many is split into regions of at most this many, each culled and refined by itself; 0 for none.";
+        op.summary = "Decides about the levels of detail that are drawn far away. Static models get them by themselves.";
+        op.example = "gen.levels(gen.sphere({ radius: 1, segments: 96 }), { count: 4 })";
+        add("levels", std::move(op));
     }
     {
         Operator op{1, {}, 2, paint};

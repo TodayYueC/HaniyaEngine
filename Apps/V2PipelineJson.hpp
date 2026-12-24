@@ -37,8 +37,10 @@ inline script::RenderSettings jsonToSettings(const nlohmann::json& j) {
         for (const auto& [key, value] : o.items())
             if (std::find(names.begin(), names.end(), key) == names.end()) throw std::invalid_argument("unknown setting '" + key + "'");
     };
-    known(j, {"antialias", "renderScale", "shadows", "ambient", "interpolate"});
+    known(j, {"antialias", "renderScale", "levelOfDetail", "shadows", "ambient", "interpolate"});
     s.renderScale = reqFinite(j, "renderScale", s.renderScale);
+    s.levelOfDetail = reqFinite(j, "levelOfDetail", s.levelOfDetail);
+    if (s.levelOfDetail < 0) throw std::invalid_argument("levelOfDetail must be 0 or more pixels");
     s.ambient = reqVec3(j, "ambient", s.ambient);
     s.interpolate = j.value("interpolate", s.interpolate);
     if (j.contains("antialias")) {

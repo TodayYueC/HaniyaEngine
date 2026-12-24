@@ -129,7 +129,9 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     session->budget_ = budget ? *budget : scriptBudget(session->manifest_.limits);
     session->actionMap_ = std::make_unique<ActionMap>(session->manifest_.actions);
     if (!session->callbacks_.savedBindings.empty()) session->restoreBindings();
-    session->resources_.setLimits(resourceLimits(session->manifest_.limits, session->callbacks_.device));
+    auto limits = resourceLimits(session->manifest_.limits, session->callbacks_.device);
+    limits.shareEqual = session->manifest_.optimize.shareEqual;
+    session->resources_.setLimits(limits);
     session->simulation_ = std::make_unique<world::Simulation>(session->world_, 1.0f / float(session->manifest_.tickHz));
 
     if (auto err = render::install(session->world_)) return *err;
@@ -142,6 +144,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
 
     script::Services services;
     services.resources = &session->resources_;
+    services.levels = session->manifest_.optimize.levels && !session->manifest_.built;  // A release has them in its content.
     services.measureText = session->callbacks_.measureText;
     services.textOutline = session->callbacks_.textOutline;
     services.setLabel = session->callbacks_.setLabel;

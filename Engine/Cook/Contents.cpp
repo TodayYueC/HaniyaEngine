@@ -3,6 +3,7 @@
 #include <haniya/base/Sha256.hpp>
 #include <haniya/content/Codec.hpp>
 #include <haniya/content/Evaluate.hpp>
+#include <haniya/content/Levels.hpp>
 #include <algorithm>
 #include <charconv>
 
@@ -68,7 +69,26 @@ Result<Node> nodeOf(const Opened& project, const content::Node& node, std::vecto
     };
     return out;
 }
+// The model with levels of detail as the game draws it, or nothing where it needs none.
+Node levelsOf(const content::Node& node) {
+    Node out{"levels:" + node.key, "content", "levels", engineVersion()};
+    out.place = node.location;
+    out.inputs = {idOf(node)};
+    out.run = [key = node.key](Context& context) -> Result<Made> {
+        auto value = content::decodeValue(*context.inputs[0], key);
+        if (auto* error = std::get_if<Error>(&value)) return *error;
+        const auto* model = std::get_if<content::ModelAsset>(&std::get<content::Value>(value));
+        auto made = model ? content::withLevels(*model) : std::nullopt;
+        return Made{made ? content::encode(content::Value(std::move(*made))) : Bytes{}};
+    };
+    return out;
+}
 }  // namespace
+
+bool drawsLevels(const Opened& project, const content::Node& node) {
+    const auto& kind = project.registry.operators().at(node.op).outputKind;
+    return project.manifest.optimize.levels && !node.internal && node.lifetime == content::Lifetime::Static && (kind.empty() || kind == "any" || kind == "model");
+}
 
 Status contentNodes(const Opened& project, const script::Program& program, std::vector<Node>& out) {
     std::map<std::string, const content::Node*> all;
@@ -100,6 +120,7 @@ Status contentNodes(const Opened& project, const script::Program& program, std::
         auto made = nodeOf(project, node, std::move(inputs));
         if (auto* error = std::get_if<Error>(&made)) return *error;
         out.push_back(std::get<Node>(std::move(made)));
+        if (drawsLevels(project, node)) out.push_back(levelsOf(node));
     }
     return {};
 }

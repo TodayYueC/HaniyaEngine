@@ -175,7 +175,11 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
 // A new observer has no render state of its own; it takes over all of the session's.
 void V2Host::resetObservation() {
     observation = std::make_unique<VulkanObservation>(*device, *materials, session->resources(), width, height);
-    observation->setOptions([this](renderer::Options& options) { v2pipeline::apply(settings_, options); if (native) options.native = native->recorder(); });
+    observation->setOptions([this](renderer::Options& options) {
+        v2pipeline::apply(settings_, options);
+        options.mergeDraws = session->manifest().optimize.mergeDraws;
+        if (native) options.native = native->recorder();
+    });
     observation->setAtmosphere(atmosphere_);
     observation->setRenderPipeline(pipeline_);
     observation->setOverlay([this](gpu::CommandList& list, gpu::TextureHandle target, const render::Frame& frame) {

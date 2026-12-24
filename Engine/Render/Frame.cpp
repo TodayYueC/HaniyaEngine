@@ -192,7 +192,11 @@ auto canvasKey(const DrawItem& i) {
 }
 
 auto batchKey(const DrawItem& i) {
-    return std::tuple{i.materialIndex, i.mesh.slot, i.mesh.generation, i.meshVersion, i.first, i.count};
+    return std::tuple{i.geometry, i.first, i.count, i.materialIndex};
+}
+// Meshes stay together across materials that differ in textures and values only: a renderer draws them at once.
+auto opaqueKey(const Frame& frame, const DrawItem& i) {
+    return std::tuple_cat(std::tuple{frame.materialGroups[i.materialIndex]}, batchKey(i), std::tuple{i.entity.slot});
 }
 
 void assignPicksAndBatches(Frame& frame) {
@@ -213,6 +217,8 @@ std::uint32_t addMaterial(Frame& frame, ResourceIndices& indices, MaterialHandle
     auto [it, inserted] = indices.try_emplace(std::pair{material.slot, material.generation}, std::uint32_t(frame.materials.size()));
     if (inserted) {
         const auto& data = *resources.material(material);
+        const auto same = std::find_if(frame.materials.begin(), frame.materials.end(), [&](const auto& m) { return m.second.shader == data.shader && samePipeline(m.second, data); });
+        frame.materialGroups.push_back(std::uint32_t(same - frame.materials.begin()));
         frame.materials.emplace_back(material, data);
         frame.materialNames.push_back(resources.name(material));
         frame.materialVersions.push_back(resources.version(material));
@@ -362,6 +368,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
     if (!materialsChanged) {
         frame.materials = old.materials;
         frame.materialNames = old.materialNames;
+        frame.materialGroups = old.materialGroups;
         frame.materialVersions = old.materialVersions;
         frame.textures = old.textures;
         frame.textureVersions = old.textureVersions;
@@ -389,6 +396,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
                 }
                 opacityChanged |= frame.materials[i].second.isBlended() != old.materials[i].second.isBlended();
             }
+            bijection = bijection && frame.materialGroups == old.materialGroups;
         }
         if (bijection) {
             compatible = false;
@@ -396,6 +404,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         } else {
             frame.materials.clear();
             frame.materialNames.clear();
+            frame.materialGroups.clear();
             frame.materialVersions.clear();
             frame.textures.clear();
             frame.textureVersions.clear();
@@ -429,7 +438,7 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         reorder(*edits, 0, frame.canvasBegin, [&](const DrawItem& a, const DrawItem& b) {
             if (blended(a) != blended(b)) return !blended(a);
             if (blended(a)) return byDepth(a, b);
-            return std::tuple{batchKey(a), a.entity.slot} < std::tuple{batchKey(b), b.entity.slot};
+            return opaqueKey(frame, a) < opaqueKey(frame, b);
         });
         frame.blendedBegin = std::uint32_t(std::find_if(frame.items.begin(), frame.items.begin() + frame.canvasBegin,
                                                         blended) - frame.items.begin());
@@ -526,12 +535,14 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
         frame->meshSources.clear();
         frame->materials.clear();
         frame->materialNames.clear();
+        frame->materialGroups.clear();
         frame->materialVersions.clear();
         frame->textures.clear();
         frame->textureVersions.clear();
         frame->buffers.clear();
     }
     ResourceIndices materialIndex, meshIndex;
+    std::map<const MeshData*, std::uint32_t> geometry;
     std::vector<DrawItem> opaque, blended, canvas;
     auto handles = sorted("core.MeshInstance");
     const auto canvasType = world.typeNamed("core.Canvas");
@@ -556,6 +567,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
             frame->meshes.emplace_back(instance.mesh, resources.name(instance.mesh));
             frame->meshSources.push_back({resources.version(instance.mesh), data, resources.meshDeltas(instance.mesh)});
         }
+        const auto first = geometry.try_emplace(data.get(), meshIt->second).first->second;
         const auto bounds = resources.rangeBounds(instance.mesh);
         for (std::size_t part = 0; part < bounds.size(); ++part) {
             const auto range = data->submeshes.empty() ? Submesh{0, std::uint32_t(data->indices.size()), 0} : data->submeshes[part];
@@ -565,6 +577,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
             item.mesh = instance.mesh;
             item.meshVersion = resources.version(instance.mesh);
             item.meshIndex = meshIt->second;
+            item.geometry = first;
             item.data = data;
             item.slot = range.slot;
             item.part = std::uint32_t(part);
@@ -594,10 +607,10 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
             (item.canvas ? canvas : blend ? blended : opaque).push_back(std::move(item));
         }
     }
-    // Opaque: group identical draws; ties by entity slot so the order never depends on pools.
+    // Opaque: group draws that can go together; ties by entity slot so the order never depends on pools.
     const auto itemsStart = start();
     std::sort(opaque.begin(), opaque.end(), [&](const DrawItem& a, const DrawItem& b) {
-        return std::tuple_cat(batchKey(a), std::tuple{a.entity.slot}) < std::tuple_cat(batchKey(b), std::tuple{b.entity.slot});
+        return opaqueKey(*frame, a) < opaqueKey(*frame, b);
     });
     // Blended: back to front from the first view.
     const Vec3 eye = frame->views.empty() ? Vec3{} : frame->views.front().world.origin;

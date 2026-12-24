@@ -118,8 +118,11 @@ struct Recording {
             if (auto* error = std::get_if<Error>(&all)) return refuse(err, HANIYA_EXT_ERROR, error->path + ": " + error->message);
             for (const auto& m : std::get<std::vector<renderer::NativeMesh>>(all)) {
                 auto buffer = gpu::native(device, m.buffer);
-                if (auto* error = std::get_if<Error>(&buffer)) return refuse(err, HANIYA_EXT_ERROR, error->message);
-                meshes.push_back({std::uint64_t(m.mesh.generation) << 32 | m.mesh.slot, m.version, bufferOf(std::get<gpu::NativeBuffer>(buffer)), m.positionOffset, m.positionStride,
+                auto indices = gpu::native(device, m.indexBuffer);
+                for (auto* each : {&buffer, &indices})
+                    if (auto* error = std::get_if<Error>(each)) return refuse(err, HANIYA_EXT_ERROR, error->message);
+                meshes.push_back({std::uint64_t(m.mesh.generation) << 32 | m.mesh.slot, m.version, bufferOf(std::get<gpu::NativeBuffer>(buffer)),
+                                  bufferOf(std::get<gpu::NativeBuffer>(indices)), m.indexOffset, m.positionOffset, m.positionStride,
                                   formatOf(m.positionFormat, m.positionComponents), m.vertices, m.indices, m.wideIndices ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16, topologyOf(m.topology)});
             }
             const auto& frame = pass.frame;

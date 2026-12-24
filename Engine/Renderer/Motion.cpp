@@ -218,7 +218,7 @@ Status FrameRecorder::uploadMotion() {
     motionAnything = std::any_of(works.begin(), works.end(), [&](const Work& w) {
         if (w.canvas || w.shadow || w.offscreen) return false;
         for (std::size_t b = 0; b < w.batches.size(); ++b)
-            if (movesOnItsOwn(w, b)) return true;
+            if (w.draws[b] && movesOnItsOwn(w, b)) return true;
         return false;
     });
     s.views = std::move(views);

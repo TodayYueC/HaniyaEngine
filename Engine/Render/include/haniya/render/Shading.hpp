@@ -73,6 +73,7 @@ struct ShaderSource {
     std::vector<std::string> attributes;
     std::vector<ShaderTexture> storageTextures;
     std::vector<ShaderOutput> outputs;
+    bool levels = false;  // Meshes far away may have fewer vertices although this moves them.
     bool operator==(const ShaderSource&) const = default;
 };
 }

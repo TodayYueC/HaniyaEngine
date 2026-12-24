@@ -44,6 +44,8 @@ struct Evaluation {
 Result<Evaluation> evaluateScripts(Opened&, const Hosting&, Store&, Sources&, const Options&, Builder&, const KnownNodes&);
 
 // Nodes "content:<key>" and "import:<key>" for all static content.
+// Models that are drawn have a node "levels:<key>" as well: with levels of detail, or empty where they need none.
+bool drawsLevels(const Opened&, const content::Node&);
 Status contentNodes(const Opened&, const script::Program&, std::vector<Node>&);
 Status soundNodes(Opened&, std::vector<Node>&);
 

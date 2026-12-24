@@ -1,8 +1,11 @@
 #include <haniya/content/Evaluate.hpp>
+#include <haniya/content/Levels.hpp>
 #include <haniya/base/Digest.hpp>
 #include <algorithm>
 #include <cmath>
+#include <atomic>
 #include <set>
+#include <thread>
 
 namespace haniya::content {
 namespace {
@@ -102,6 +105,22 @@ void Graph::provide(std::span<const Packed> packed) {
         if (each.value) provided_.emplace(each.node.key, &each);
 }
 
+void Graph::addLevels() {
+    std::vector<Product*> todo;
+    for (auto& [key, product] : products_)
+        if (product.lifetime == Lifetime::Static && !product.internal && !product.drawn)
+            if (const auto* model = std::get_if<ModelAsset>(product.value.get()); model && std::any_of(model->meshes.begin(), model->meshes.end(), [](const auto& m) { return wantsLevels(m.data); }))
+                todo.push_back(&product);
+    std::atomic<std::size_t> next{0};
+    const auto work = [&] {
+        for (std::size_t i; (i = next++) < todo.size();)
+            if (auto made = withLevels(std::get<ModelAsset>(*todo[i]->value))) todo[i]->drawn = std::make_shared<const Value>(std::move(*made));
+    };
+    std::vector<std::jthread> helpers;
+    for (std::size_t i = 1; i < std::min<std::size_t>(std::thread::hardware_concurrency(), todo.size()); ++i) helpers.emplace_back(work);
+    work();
+}
+
 Status Graph::update(const Registry& registry, std::span<const Node> nodes, std::uint64_t sessionSeed,
                      base::Tick tick, FileReader reader) {
     if (scope_.empty()) return Error{ErrorCode::InvalidValue, scope_, "expected scope"};
@@ -118,10 +137,11 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         std::shared_ptr<const Value> value;
         std::uint64_t fingerprint{};
         std::shared_ptr<const std::vector<Loss>> losses;
+        std::shared_ptr<const Value> drawn;
     };
     std::map<std::uint64_t, Made> byRecipe;
     for (const auto& [k, product] : products_)
-        byRecipe.try_emplace(product.recipe, Made{product.value, product.fingerprint, product.losses});
+        byRecipe.try_emplace(product.recipe, Made{product.value, product.fingerprint, product.losses, product.drawn});
     std::map<std::string, Result<std::vector<std::uint8_t>>, std::less<>> files;  // Read once per update.
 
     const auto whereIs = [&](const Node& node) {
@@ -189,16 +209,19 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
         std::shared_ptr<const Value> value;
         std::uint64_t fingerprint = 0;
         std::shared_ptr<const std::vector<Loss>> losses;
+        std::shared_ptr<const Value> drawn;
         const auto old = products_.find(node.key);
         if (old != products_.end() && old->second.recipe == recipe) {
             value = old->second.value;
             fingerprint = old->second.fingerprint;
             losses = old->second.losses;
+            drawn = old->second.drawn;
             ++cached;
         } else if (auto hit = byRecipe.find(recipe); hit != byRecipe.end()) {
             value = hit->second.value;
             fingerprint = hit->second.fingerprint;
             losses = hit->second.losses;
+            drawn = hit->second.drawn;
             ++cached;
         } else {
             auto made = content::evaluate(prepared, inputs, dynamic ? std::optional{tick} : std::nullopt, {limit_.bytes - cost, limit_.setting});
@@ -207,13 +230,13 @@ Status Graph::update(const Registry& registry, std::span<const Node> nodes, std:
             fingerprint = std::visit([](const auto& a) { return digest(a); }, asset);
             value = std::make_shared<const Value>(std::move(asset));
             if (!reported.empty()) losses = std::make_shared<const std::vector<Loss>>(std::move(reported));
-            byRecipe.emplace(recipe, Made{value, fingerprint, losses});
+            byRecipe.emplace(recipe, Made{value, fingerprint, losses, nullptr});
             ++evaluated;
             ++byLifetime[std::size_t(node.lifetime)];
         }
         if (auto error = count(value, where)) return error;
         next.emplace(node.key, Product{identity(scope_, node.key), recipe, fingerprint, node.lifetime,
-                                       node.location, std::move(value), node.memberPath, node.internal, std::move(losses)});
+                                       node.location, std::move(value), node.memberPath, node.internal, std::move(losses), std::move(drawn)});
         return {};
     };
 

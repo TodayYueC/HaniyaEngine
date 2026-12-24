@@ -1,6 +1,6 @@
 #pragma once
 // Private storage shared by Resources.cpp and ResourceTransaction.cpp.
-#include <haniya/render/Resources.hpp>
+#include "Twins.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -60,6 +60,11 @@ struct MeshVersion final : MeshData {
     std::vector<Bounds> ranges;
     std::vector<MeshDelta> deltas;
     explicit MeshVersion(MeshData mesh) : MeshData(std::move(mesh)) { recomputeBounds(); }
+    void dropLevels() {  // They no longer look like the mesh.
+        levels.clear();
+        clusters.clear();
+        levelIndices.clear();
+    }
     void recomputeBounds() {
         ranges.clear();
         ranges.reserve(std::max<std::size_t>(1, submeshes.size()));
@@ -109,6 +114,7 @@ struct Store {
         std::vector<ByteRange> stagedBufferPatches;
     };
     std::vector<Slot> slots;
+    Twins<T, typename Slot::Stored> twins;  // Only of meshes and textures.
     std::vector<std::uint32_t> free;
     std::size_t live{};
     std::vector<std::uint32_t> releasing;
@@ -265,6 +271,8 @@ struct Resources::Impl {
         s.bytes = size;
         s.name = std::move(name);
         s.data = std::make_shared<const typename Store<T>::Slot::Stored>(std::move(data));
+        if constexpr (std::is_same_v<T, MeshData> || std::is_same_v<T, TextureData>)
+            if (limits.shareEqual) s.data = store.twins.of(std::move(s.data));
         s.version = globalVersion ? ++versions : 1;
         bytes += size;
         ++pending;

@@ -24,7 +24,7 @@ renderer = root/"Engine/Renderer"
 text = root/"Engine/Text"
 # target -> (module directory, public include directory, allowed link targets, readable public headers)
 modules = {
-    "haniya_content": ("Content", content, content/"include", {"haniya_render"},
+    "haniya_content": ("Content", content, content/"include", {"haniya_render", "haniya_meshopt"},
                        [content/"include", render/"include", world/"include", base/"include"]),
     "haniya_import": ("Import", importers, importers/"include", {"haniya_assets", "haniya_content", "haniya_codecs", "nlohmann_json::nlohmann_json"},
                       [importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
@@ -82,7 +82,7 @@ external = {"GameAPI": {"lauxlib.h", "lua.h", "lualib.h", "nlohmann/json.hpp"},
             "Net": {"curl/curl.h", "enet.h", "nlohmann/json.hpp", "iphlpapi.h", "ifaddrs.h", "net/if.h"},  # the addresses of this computer
             "Operations": {"nlohmann/json.hpp"},
             "Cook": {"nlohmann/json.hpp", "windows.h", "fcntl.h", "sys/file.h", "unistd.h"},  # file locks between processes
-            "Content": {"mapbox/earcut.hpp"},
+            "Content": {"mapbox/earcut.hpp", "meshoptimizer.h"},
             "Import": {"nlohmann/json.hpp", "stb_image_write.h", "stb_image.h", "stb_vorbis.c", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
             "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftoutln.h", "freetype/ftmodapi.h", "hb.h"},

@@ -425,6 +425,7 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
                                              inst.host->services.readFile))
         return err;
     if (!tx) return {};
+    if (inst.host->services.levels) inst.contentGraph->addLevels();
     const auto* res = inst.host->services.resources;
     for (const auto& [key, product] : inst.contentGraph->products()) {
         if (product.internal || !product.value) continue;
@@ -434,7 +435,7 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
         }
         UploadedAsset asset;
         asset.key = key;
-        if (const auto* model = std::get_if<content::ModelAsset>(product.value.get())) {
+        if (const auto* model = std::get_if<content::ModelAsset>(product.shown().get())) {
             if (auto err = content::validate(*model)) return err;
             const std::string prefix = key.empty() ? key : key + "/";
             for (std::size_t i = 0; i < model->images.size(); ++i) {

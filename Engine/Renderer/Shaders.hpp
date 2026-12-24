@@ -66,7 +66,7 @@ struct InstanceData {
     float4 normal0, normal1, normal2;  // inverse-transpose rows
     float4 tint;
     float4 params;
-    uint layers, pad1, pad2, pad3;
+    uint layers, vertices, vertexBase, pad;  // the middle two: where the vertices of the mesh are
     float4 low, high;  // world bounds
 };
 struct MaterialData {
@@ -294,26 +294,77 @@ uint idMain(IdVertexOut i) : SV_Target {
 // flagMain   tests each record's bounds against the frustum and prefix-sums the flags per block;
 // scanMain   turns block totals into block offsets (one thread; blocks are 256 records);
 // scatterMain writes visible slots in record order and one indirect draw per batch.
-// Records are (slot, pick, material, 0). Scratch holds, per record, (exclusive count in block << 1) | visible, then one value per block,
+// Records are (slot, pick, material, levels of detail or glyph). A mesh with levels has all its records once per level, in batches
+// one after the other; the last word then holds two half floats: the error of this level and that of the next one, in units of the mesh.
+// The view's detail is the eye and how many errors of one unit fit the limit at a distance of one; negative where size does not
+// depend on distance. Exactly one level of an instance is within the limit while the next is not. Large meshes fall into clusters,
+// each with bounds and levels of its own, drawn unless a level of the whole mesh is within the limit. Scratch holds, per record, (exclusive count in block << 1) | visible, then one value per block,
 // then the total. The order of visible instances never depends on thread timing.
 constexpr const char* culling = R"(
 [[vk::binding(2, 0)]] RWByteAddressBuffer buffers[];
 struct CullConstants {
-    uint cull, view, records, instances, scratch, visible, args, batches, count, batchCount, pad0, pad1;
+    uint cull, view, records, instances, scratch, visible, args, batches, count, batchCount, leveled, clusters;
 };
 [[vk::push_constant]] ConstantBuffer<CullConstants> pc;
 groupshared uint sums[256];
 
-bool inside(uint slot) {
-    float3 low = asfloat(buffers[pc.instances].Load3(slot * 176 + 144));
-    float3 high = asfloat(buffers[pc.instances].Load3(slot * 176 + 160));
+struct Box { float3 low, high; };
+
+Box boundsOf(uint slot) {
+    return {asfloat(buffers[pc.instances].Load3(slot * 176 + 144)), asfloat(buffers[pc.instances].Load3(slot * 176 + 160))};
+}
+
+bool inside(Box box) {
     for (uint p = 0; p < 6; ++p) {
-        float4 plane = asfloat(buffers[pc.cull].Load4(pc.view * 96 + p * 16));
-        float3 corner = float3(plane.x >= 0 ? high.x : low.x, plane.y >= 0 ? high.y : low.y, plane.z >= 0 ? high.z : low.z);
+        float4 plane = asfloat(buffers[pc.cull].Load4(pc.view * 112 + p * 16));
+        float3 corner = float3(plane.x >= 0 ? box.high.x : box.low.x, plane.y >= 0 ? box.high.y : box.low.y, plane.z >= 0 ? box.high.z : box.low.z);
         if (dot(plane.xyz, corner) + plane.w < 0)
             return false;
     }
     return true;
+}
+
+// An error is within the limit up to this many times the largest unit that fits there.
+float distanceTo(Box box, float4 detail) {
+    return detail.w < 0 ? 1.0 : max(length(detail.xyz - clamp(detail.xyz, box.low, box.high)), 1e-6);
+}
+
+// Whether half a float, which is not negative, is within the limit; never where there is no level, which is written as infinite.
+// f16tof32 would need cards that calculate with 16 bits, and shader compilers are free to ignore infinite numbers.
+bool fits(uint h, float unit, float distance) {
+    float error = h < 0x400 ? float(h) * asfloat(0x33800000) : asfloat((h << 13) + 0x38000000);
+    return h < 0x7c00 && error * unit <= distance;
+}
+
+bool drawn(uint i) {
+    uint4 record = buffers[pc.records].Load4(i * 16);
+    uint slot = record.x;
+    Box box = boundsOf(slot);
+    if (pc.leveled == 0 || record.w == 0)
+        return inside(box);
+    float4 detail = asfloat(buffers[pc.cull].Load4(pc.view * 112 + 96));
+    float4 rows[3];
+    float3 squares = 0;  // of the lengths of the columns of its transform
+    for (uint row = 0; row < 3; ++row) {
+        rows[row] = asfloat(buffers[pc.instances].Load4(slot * 176 + row * 16));
+        squares += rows[row].xyz * rows[row].xyz;
+    }
+    float unit = sqrt(max(squares.x, max(squares.y, squares.z))) * abs(detail.w);
+    uint2 cluster = pc.clusters == 0xffffffff ? pc.clusters.xx : buffers[pc.clusters].Load2(i * 8);
+    if (cluster.x != 0xffffffff) {
+        float4 low = asfloat(buffers[cluster.x].Load4(cluster.y));
+        float3 high = asfloat(buffers[cluster.x].Load3(cluster.y + 16));
+        if (low.w >= 0 && low.w * unit <= distanceTo(box, detail))
+            return false;
+        float3 middle = (low.xyz + high) * 0.5, reach = (high - low.xyz) * 0.5;
+        for (uint k = 0; k < 3; ++k) {
+            float at = dot(rows[k].xyz, middle) + rows[k].w, off = dot(abs(rows[k].xyz), reach);
+            box.low[k] = at - off;
+            box.high[k] = at + off;
+        }
+    }
+    float distance = distanceTo(box, detail);
+    return fits(record.w & 0xffff, unit, distance) && !fits(record.w >> 16, unit, distance) && inside(box);
 }
 
 uint blocks() { return (pc.count + 255) / 256; }
@@ -323,7 +374,7 @@ uint blocks() { return (pc.count + 255) / 256; }
 void flagMain(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID) {
     uint i = id.x;
     uint flag = 0;
-    if (i < pc.count && inside(buffers[pc.records].Load(i * 16)))
+    if (i < pc.count && drawn(i))
         flag = 1;
     sums[local.x] = flag;
     GroupMemoryBarrierWithGroupSync();

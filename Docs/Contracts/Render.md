@@ -11,7 +11,8 @@
 **网格**。`MeshData` 是带索引的图元，`topology` 为三角形（默认）、线或点，支持两条同构路径：
 - 默认紧凑 SoA 路径：位置必填；法线、UV、第二套 UV（`uvs1`）、线性颜色与切线可选，给出时数量必须与位置相同；
 - 开放 `VertexLayout` 路径：通过 `layout.streams`（stride）与 `layout.attributes`（命名属性如 `position`/`normal`/`uv`/`color`/`aPhase`/`aCustom0..3`、`AttributeFormat::{F32,F16,U8Norm,U16,U32}`、1–4 分量、offset/stream）配原始字节流 `vertexStreams`；`validate` 对空布局、越界、对齐与长度不匹配快速失败，`bounds()` 与 CPU/GPU 拾取准确复用；
-- 索引为 32 位，数量是每个图元索引数（3、2 或 1）的倍数；子网格是一段索引范围加材质槽，槽数不限，不给子网格时全部索引使用槽 0；约定 +Y 向上、-Z 向前，逆时针为正面。
+- 索引为 32 位，数量是每个图元索引数（3、2 或 1）的倍数；子网格是一段索引范围加材质槽，槽数不限，不给子网格时全部索引使用槽 0；约定 +Y 向上、-Z 向前，逆时针为正面；
+- `clusters` 与 `levels` 是大网格的空间分簇与远处用的粗级别，引用同一份顶点，见 [Renderer.md](Renderer.md) 的“几何优化”。
 
 `validate` 的错误路径指向具体元素，例如 `mesh.indices[7]: index 9 is outside 4 vertices`、`mesh.uvs: has 3 entries for 4 positions`。另有两个工具函数：`computeNormals`（仅支持默认 SoA 网格）按面积加权生成平滑法线，退化顶点取 +Y；`bounds` 计算包围盒。
 
@@ -41,6 +42,8 @@
 - 支持局部动态更新：`updateVertices(MeshHandle, byteOffset, bytes, stream)`、`updateIndices(MeshHandle, byteOffset, bytes)` 与 `updateBuffer(BufferHandle, byteOffset, bytes)` 记录脏区间（`offset`, `size`），越界、未提交或已释放立即报错，回滚时完全撤销。
 
 **限额**。`Limits::bytes` 是总字节预算，来自 `limits.resourceMemoryMiB`；纹理尺寸与层数是显卡上限。超出返回 `counter.exhausted` 或 `range.invalid`，并写明设置项。
+
+**共享**。`Limits::shareEqual`（默认开）时，新建的网格与贴图内容若与现有的相同，就共用一份数据；句柄、版本与预算仍各算各的，改动其中一个不影响其他。
 
 **释放**。`release` 在提交时放弃一个资源：之后不能建立新引用，但仍在使用它的实体、材质与 Pass 照常绘制，`sweep()` 发现没有引用后才回收内存，GPU 副本等到在途帧完成后销毁。`stats().releasing` 是等待回收的数量。网格/缓冲的 `version` 与脏区间队列供设备缓存按需做增量上传，渲染快照见 [Frame](Frame.md)。
 

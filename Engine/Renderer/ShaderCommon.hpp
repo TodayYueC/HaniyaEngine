@@ -48,6 +48,10 @@ float4 project(float3 world) {
 // For SV_PointSize; only meshes made of points use it.
 float _haniyaPointSize() { return max(float(pc.encode >> 8), 16.0) / 16.0; }
 
+// Where the vertices of the drawn mesh are: which buffer, and the byte with flags in its low bits.
+static uint2 _haniyaMeshes = uint2(0u, 0u);
+uint2 _haniyaMesh() { return pc.vertices == 0xffffffffu ? _haniyaMeshes : uint2(pc.vertices, pc.vertexBase); }
+
 // What the world says of an instance; `instance` is SV_VulkanInstanceID.
 InstanceData instanceAt(uint instance) {
     // The indirect draw's first instance points into the visible list, so the Vulkan instance index
@@ -59,27 +63,31 @@ InstanceData instanceAt(uint instance) {
 }
 
 VertexData _haniyaVertexAt(uint vertex, uint instance) {
+    // Draws of several meshes at once know theirs from the instance.
+    if (pc.vertices == 0xffffffffu)
+        _haniyaMeshes = buffers[pc.instances].Load2(buffers[pc.visible].Load(instance * 16) * 176 + 132);
+    uint2 mesh = _haniyaMesh();
     // Low bits of the aligned vertex offset select the stream layout.
-    if ((pc.vertexBase & 4u) != 0)
+    if ((mesh.y & 4u) != 0)
         return readCustomVertex(vertex);
-    bool second = (pc.vertexBase & 8u) != 0;  // a second set of texture coordinates ends the buffer
-    if ((pc.vertexBase & 2u) != 0) {
-        uint start = pc.vertexBase & ~15u;
+    bool second = (mesh.y & 8u) != 0;  // a second set of texture coordinates ends the buffer
+    if ((mesh.y & 2u) != 0) {
+        uint start = mesh.y & ~15u;
         uint bytes;
-        buffers[pc.vertices].GetDimensions(bytes);
+        buffers[mesh.x].GetDimensions(bytes);
         uint count = (bytes - start) / (second ? 40 : 32);
         uint normals = start + count * 20;
         VertexData compact;
-        compact.position = asfloat(buffers[pc.vertices].Load3(start + vertex * 20));
-        compact.normal = asfloat(buffers[pc.vertices].Load3(normals + vertex * 12));
-        compact.uv = asfloat(buffers[pc.vertices].Load2(start + vertex * 20 + 12));
+        compact.position = asfloat(buffers[mesh.x].Load3(start + vertex * 20));
+        compact.normal = asfloat(buffers[mesh.x].Load3(normals + vertex * 12));
+        compact.uv = asfloat(buffers[mesh.x].Load2(start + vertex * 20 + 12));
         compact.color = float4(1, 1, 1, 1);
-        compact.uv1 = second ? asfloat(buffers[pc.vertices].Load2(start + count * 32 + vertex * 8)) : float2(0, 0);
+        compact.uv1 = second ? asfloat(buffers[mesh.x].Load2(start + count * 32 + vertex * 8)) : float2(0, 0);
         return compact;
     }
-    if (pc.vertexBase != 1) {
-        uint start = pc.vertexBase & ~15u;
-        _HaniyaPackedVertex p = buffers[pc.vertices].Load<_HaniyaPackedVertex>(start + vertex * 48);
+    if (mesh.y != 1) {
+        uint start = mesh.y & ~15u;
+        _HaniyaPackedVertex p = buffers[mesh.x].Load<_HaniyaPackedVertex>(start + vertex * 48);
         VertexData full;
         full.position = p.position;
         full.normal = p.normal;
@@ -88,8 +96,8 @@ VertexData _haniyaVertexAt(uint vertex, uint instance) {
         full.uv1 = float2(0, 0);
         if (second) {
             uint bytes;
-            buffers[pc.vertices].GetDimensions(bytes);
-            full.uv1 = asfloat(buffers[pc.vertices].Load2(start + (bytes - start) / 56 * 48 + vertex * 8));
+            buffers[mesh.x].GetDimensions(bytes);
+            full.uv1 = asfloat(buffers[mesh.x].Load2(start + (bytes - start) / 56 * 48 + vertex * 8));
         }
         return full;
     }

@@ -93,6 +93,13 @@ std::uint64_t digest(const ModelAsset& a) {
         vector(h,mesh.indices);
         h.u64(mesh.submeshes.size());
         for (auto range : mesh.submeshes) h.u64(range.first).u64(range.count).u64(range.slot);
+        // Those that static models get by themselves are no part of what somebody made.
+        if (mesh.levelsChosen) {
+            h.text("levels/1").u64(mesh.levels.size());
+            for (const auto& l : mesh.levels) h.u64(l.part).u64(l.cluster).u64(l.first).u64(l.count).f32(l.error);
+            for (const auto& c : mesh.clusters) h.u64(c.part).f32(c.low.x).f32(c.low.y).f32(c.low.z).f32(c.high.x).f32(c.high.y).f32(c.high.z);
+            vector(h,mesh.levelIndices);
+        }
         vector(h,part.materials);
     }
     h.u64(a.materials.size());

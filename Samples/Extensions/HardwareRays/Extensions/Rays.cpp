@@ -141,7 +141,7 @@ void recordRays(Rays& r, const HaniyaVulkanPass& pass) {
             t.vertexStride = mesh.position_stride;
             t.maxVertex = mesh.vertex_count - 1;
             t.indexType = mesh.index_type;
-            t.indexData.deviceAddress = mesh.buffer.address;
+            t.indexData.deviceAddress = mesh.index_buffer.address + mesh.index_offset;
             r.build(pass, structure, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, shape, item.index_count / 3, item.first_index);
             structure->version = mesh.version;
         }

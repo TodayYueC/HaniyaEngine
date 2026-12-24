@@ -43,6 +43,13 @@ struct BuildSettings {
     std::vector<std::string> include;  // Files and folders a release needs besides those the build finds.
 };
 
+// What makes drawing cheaper without a visible difference. On unless a comparison or a special case needs it off.
+struct OptimizeSettings {
+    bool levels = true;      // Coarser stand-ins for static models that are far away.
+    bool shareEqual = true;  // One copy of meshes and textures with the same content, and one draw for them.
+    bool mergeDraws = true;  // One indirect call for small meshes in a row that are drawn alike.
+};
+
 struct SceneEntry {
     SceneId id;
     std::string path;
@@ -79,6 +86,7 @@ struct ProjectManifest {
     WindowConfig window{};
     ProjectLimits limits{};
     BuildSettings build{};
+    OptimizeSettings optimize{};
     std::optional<BuiltContent> built{};
     std::string modulesDir = "dist";
     std::string shadersDir = "Shaders";

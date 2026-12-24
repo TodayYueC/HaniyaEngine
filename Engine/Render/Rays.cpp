@@ -185,14 +185,14 @@ void RayScene::update(world::World& world, const Resources& resources) {
     }
     items_ = std::move(now);
     itemOf_.clear();
-    std::map<std::pair<std::uint64_t, std::uint64_t>, std::shared_ptr<Shape>> shapes;
+    std::map<const MeshData*, std::shared_ptr<Shape>> shapes;
     std::vector<Bounds> boxes(items_.size());
     for (std::uint32_t i = 0; i < items_.size(); ++i) {
         auto& item = items_[i];
-        auto& shape = shapes[{std::uint64_t(item.mesh.generation) << 32 | item.mesh.slot, item.version}];
+        const auto data = resources.share(item.mesh);
+        auto& shape = shapes[data.get()];
         if (!shape) {
-            const auto data = resources.share(item.mesh);
-            const auto known = shapes_.find({std::uint64_t(item.mesh.generation) << 32 | item.mesh.slot, item.version});
+            const auto known = shapes_.find(data.get());
             shape = known != shapes_.end() && known->second->data.lock() == data ? known->second : std::make_shared<Shape>(Shape{data, {}});
         }
         item.shape = shape;

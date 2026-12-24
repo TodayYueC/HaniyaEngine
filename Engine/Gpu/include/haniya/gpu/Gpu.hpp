@@ -59,6 +59,8 @@ struct Adapter {
     bool dedicatedTransfer = false;  // a transfer-only queue family usable for uploads
     bool dedicatedCompute = false;   // a compute queue family without graphics
     bool drawIndirectCount = false;  // drawIndexedIndirectCount is available
+    bool multiDrawIndirect = false;  // indirect draws take more than one record at once,
+    std::uint32_t maxDraws = 1;      // and at most this many
     // Largest images the device can create, in pixels per side and array layers.
     std::uint32_t maxTextureSize = 0, maxCubeSize = 0, maxTextureLayers = 0, maxVolumeSize = 0;
     float maxPointSize = 1, maxLineWidth = 1;  // pixels

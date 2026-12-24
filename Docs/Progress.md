@@ -4,6 +4,11 @@
 
 ## 重构起点与本地验证
 
+- **`M3-C` 几何与批次优化（2026-12-24，[Renderer.md](Contracts/Renderer.md) 的“几何优化”）**。相同网格与贴图共享、不同小网格合并绘制、静态模型自动的多级细节、大网格的分块剔除，各有开关；接入 `meshoptimizer` 1.3。
+  - **收益**：4000 种网格的绘制调用 16000 → 40，CPU 4.1 → 1.3 ms；209 万面地形在 UHD 770 上 39.8 → 14.8 ms；400 个 13 万面的模型 294 → 11 ms。`StylizedBay` 没有变化，它的耗时在像素与运动向量。
+  - **一致性**：共享与合并的画面、拾取逐像素相同；级别造成的差异不到 1% 的像素；自动级别不改变内容摘要，开发版与发行版一致。
+  - **着色器与材质**：材质每个只占 128 字节，不去重；着色器变体按内容去重随 `M3-D` 的预编译一起做。
+  - **测试**：`build-vk` 全部 138 项在 RTX 4070 SUPER 上开启校验层运行，3 项因这次改动失败，修复后与相关项一起复跑通过；`Optimize` 另在 UHD 770 上通过。**未测**：Linux。
 - **`M3-H` 开放渲染能力（2026-12-24，[Renderer.md](Contracts/Renderer.md)、[Extensions.md](Contracts/Extensions.md)、[Outside.md](Contracts/Outside.md)）**。环境光钩子、更多像素格式与 3D 纹理、多渲染目标、模板与混合、`output` 钩子与延迟着色、天空与雾的输入、自定义投影、灯光图层、粗线、运动向量、Pass 的多重采样、射线与拾取、GPU 读回、扩展的原生 Vulkan 出口、`haniya describe shaders`。
   - **样例**：`InkCartoon`（纯色卡通）、`LanternHall`（延迟着色）、`NoiseVolume`（3D 噪声体积）、`MirrorPond`（倒影）、`WindyMeadow`（射线与读回）、`HardwareRays`（扩展用引擎网格建立加速结构并追踪光线）。
   - **不支持光线追踪的显卡**：扩展没有备用办法时，启动即报错并写出缺少的每个扩展与功能；有备用办法时照常运行。扩展没有声明时，设备与缓冲用途不变，`StylizedBay` 等三张画面逐字节相同。

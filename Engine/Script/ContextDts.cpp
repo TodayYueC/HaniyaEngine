@@ -276,7 +276,8 @@ void emitStepContextDts(std::ostream& out) {
     /** Ends the game after this step. */
     quit(): void;
     rumble(gamepad: number, opts: RumbleOptions): void;
-    createMesh(desc: MeshDesc): MeshHandle;
+    /** levels: make coarser levels of detail now, which are drawn far away. Static content has them by itself; updateMesh drops them. */
+    createMesh(desc: MeshDesc & { levels?: boolean }): MeshHandle;
     updateMesh(handle: MeshHandle, patch: MeshUpdateDesc): void;
     createTexture(desc: TextureDesc): TextureHandle;
     /**

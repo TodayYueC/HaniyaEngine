@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <utility>
 
 namespace haniya::renderer {
 using render::DrawItem;
@@ -59,8 +60,9 @@ Result<std::span<const std::uint32_t>> Renderer::Impl::updateScene(const Frame& 
             pendingScene.reset();
         }
     }
-    const bool same = residentSnapshot && residentSnapshot == frame.snapshot;
-    const bool delta = residentSnapshot && residentSnapshot == frame.changesFrom;
+    const bool stay = std::exchange(residentPlaced, placed) == placed;  // The meshes are where they were.
+    const bool same = stay && residentSnapshot && residentSnapshot == frame.snapshot;
+    const bool delta = stay && residentSnapshot && residentSnapshot == frame.changesFrom;
     residentSnapshot = 0; // After a failed upload retry from the complete snapshot.
     newSlots.clear();
     if (!same && !delta) reconcileSlots(frame);
@@ -85,6 +87,9 @@ Result<std::span<const std::uint32_t>> Renderer::Impl::updateScene(const Frame& 
     const auto update = [&](std::size_t i) {
         const auto s = orderedSlots[i];
         next[s] = instanceOf(frame.items[i]);
+        const auto& mesh = places[frame.items[i].meshIndex];
+        next[s].vertices = mesh.slot;
+        next[s].vertexBase = mesh.base;
         ++stats.rebuiltInstances;
         if (s >= onGpu.size() || std::memcmp(&onGpu[s], &next[s], sizeof(Instance)) != 0)
             changedSlots.push_back(s);

@@ -98,9 +98,10 @@
 
 ## 10. 画面设置（`M2-H`）
 
-- `ctx.setRenderSettings({ antialias: { msaa, taa, fxaa }, renderScale, shadows, ambient, interpolate })`，或在 `project.haniya` 写 `render`。每次调用替换全部设置，没写的取默认值。
+- `ctx.setRenderSettings({ antialias: { msaa, taa, fxaa }, renderScale, levelOfDetail, shadows, ambient, interpolate })`，或在 `project.haniya` 写 `render`。每次调用替换全部设置，没写的取默认值。
   - `msaa` 可用的档位在 `ctx.input.msaa`，阴影贴图的上限是适配器的纹理边长；超出时报错写明本机的值。
   - 抗锯齿、`renderScale` 与阴影只作用于 3D 画面，画布与文字始终按窗口原始像素绘制。各档的用途见 [Renderer.md](Renderer.md)。
+  - `levelOfDetail` 是模型的形状在屏幕上最多可以差多少像素，默认 1；越大越快，0 永远画完整模型。
 - **显示插值**默认开启：画面取最近两步之间的位置，最多晚一步，不改变模拟、回放与摘要。物体瞬移或镜头切换时调用 `ctx.skipInterpolation(实体)`，这一步直接出现在新位置，TAA 也不留残影。`interpolate: false` 关闭。
 - **有状态的 Compute 粒子**：画面帧数与逻辑步数不同，每帧推进固定的量会让速度随刷新率变化。应在缓冲中保存上次的时间，用 `passTime()` 的差值推进。
 

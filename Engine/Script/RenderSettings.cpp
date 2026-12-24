@@ -37,7 +37,7 @@ Status onlyKnown(JSContext* ctx, JSValueConst obj, const std::string& path, std:
 
 Status parse(JSContext* ctx, JSValueConst o, RenderSettings& s) {
     const std::string root = "setRenderSettings";
-    if (auto e = onlyKnown(ctx, o, root, {"antialias", "renderScale", "shadows", "ambient", "interpolate"})) return e;
+    if (auto e = onlyKnown(ctx, o, root, {"antialias", "renderScale", "levelOfDetail", "shadows", "ambient", "interpolate"})) return e;
     if (auto e = part(ctx, o, "antialias", root + ".antialias", [&](JSValueConst a) -> Status {
             const auto path = root + ".antialias";
             if (auto r = onlyKnown(ctx, a, path, {"msaa", "taa", "fxaa"})) return r;
@@ -48,6 +48,8 @@ Status parse(JSContext* ctx, JSValueConst o, RenderSettings& s) {
         return e;
     if (auto e = jsOptFloat(ctx, o, "renderScale", s.renderScale, root + ".renderScale")) return e;
     if (!(s.renderScale > 0)) return Error{ErrorCode::OutOfRange, root + ".renderScale", "must be above 0; 1 draws at the window's own size"};
+    if (auto e = jsOptFloat(ctx, o, "levelOfDetail", s.levelOfDetail, root + ".levelOfDetail")) return e;
+    if (!(s.levelOfDetail >= 0)) return Error{ErrorCode::OutOfRange, root + ".levelOfDetail", "must be 0 or more pixels; 0 always draws the full models"};
     float ambient[3]{s.ambient.x, s.ambient.y, s.ambient.z};
     if (auto e = jsOptFloatArray(ctx, o, "ambient", ambient, 3, root + ".ambient")) return e;
     s.ambient = {ambient[0], ambient[1], ambient[2]};
@@ -133,6 +135,9 @@ void emitRenderSettingsDts(std::ostream& out) {
     antialias?: AntialiasDesc;
     /** Size of the 3D image relative to the window, for speed below 1 and for quality above. Default 1. */
     renderScale?: number;
+    /** How many pixels the shape of a model may be off before a coarser level of detail is drawn: larger is faster, 0 always draws
+        the full models. Static models have levels by themselves; gen.levels decides about them. Default 1. */
+    levelOfDetail?: number;
     shadows?: ShadowDesc;
     /** Light from everywhere, linear RGB, where no image based light is used. Default [0.25, 0.25, 0.28]. */
     ambient?: [number, number, number];

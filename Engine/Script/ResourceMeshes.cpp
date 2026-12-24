@@ -1,4 +1,5 @@
 #include "Internal.hpp"
+#include <haniya/content/Levels.hpp>
 #include <cmath>
 #include <cstring>
 
@@ -395,6 +396,12 @@ JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     if (auto e = parseMesh(ctx, argv[0], mesh)) return throwError(ctx, *e);
     std::string name;
     if (auto e = jsOptString(ctx, argv[0], "name", name, "mesh.name")) return throwError(ctx, *e);
+    bool levels = false;
+    if (auto e = jsOptBool(ctx, argv[0], "levels", levels, "mesh.levels")) return throwError(ctx, *e);
+    if (levels) {
+        if (auto e = render::validate(mesh)) return throwError(ctx, *e);
+        if (auto e = content::addLevels(mesh)) return throwError(ctx, *e);
+    }
     auto res = tx->mesh(std::move(mesh), std::move(name));
     if (auto* err = std::get_if<Error>(&res)) return throwError(ctx, *err);
     return packHandle(ctx, std::get<render::MeshHandle>(res));

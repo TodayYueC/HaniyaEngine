@@ -101,7 +101,7 @@ def copy_cjk_font(stage: Path, build_dir: Path, config: str, wanted: str) -> Non
 def validate_stage(stage: Path, manifest: dict, repo: Path, build_dir: Path) -> None:
     player_name = "player.exe" if sys.platform == "win32" else "player"
     for req in (player_name, "project.haniya", *([manifest["entry"]] if manifest.get("entry") else []),
-                "licenses/quickjs-ng.txt", "licenses/earcut.txt", "licenses/curl.txt", "licenses/enet.txt", "licenses/LICENSE"):
+                "licenses/quickjs-ng.txt", "licenses/earcut.txt", "licenses/meshoptimizer.txt", "licenses/curl.txt", "licenses/enet.txt", "licenses/LICENSE"):
         if not (stage / req).is_file():
             raise SystemExit(f"FAIL: packed stage missing required file: {req}")
 

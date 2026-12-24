@@ -155,6 +155,7 @@ Adapter describe(const VolkInstanceTable& vki, VkPhysicalDevice pd, std::uint32_
     a.device = props.properties.deviceID;
     a.api = unpack(props.properties.apiVersion);
     a.maxTextureSize = props.properties.limits.maxImageDimension2D;
+    a.maxDraws = props.properties.limits.maxDrawIndirectCount;
     a.maxCubeSize = props.properties.limits.maxImageDimensionCube;
     a.maxTextureLayers = props.properties.limits.maxImageArrayLayers;
     a.maxVolumeSize = props.properties.limits.maxImageDimension3D;
@@ -213,6 +214,7 @@ Adapter describe(const VolkInstanceTable& vki, VkPhysicalDevice pd, std::uint32_
     if (!v13.synchronization2) a.missing.push_back(missingText("synchronization2"));
     if (!v12.timelineSemaphore) a.missing.push_back(missingText("timelineSemaphore"));
     a.drawIndirectCount = v12.drawIndirectCount;
+    a.multiDrawIndirect = features.features.multiDrawIndirect;
     if (!v12.bufferDeviceAddress) a.missing.push_back(missingText("bufferDeviceAddress"));
     if (!v12.descriptorIndexing || !v12.runtimeDescriptorArray || !v12.descriptorBindingPartiallyBound ||
         !v12.descriptorBindingSampledImageUpdateAfterBind || !v12.descriptorBindingStorageBufferUpdateAfterBind ||

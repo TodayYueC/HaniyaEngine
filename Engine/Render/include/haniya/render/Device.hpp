@@ -5,7 +5,9 @@
 #include <haniya/render/Frame.hpp>
 #include <map>
 #include <set>
+#include <memory>
 #include <tuple>
+#include <unordered_map>
 
 namespace haniya::render {
 // Implemented by a graphics backend. Object ids are nonzero and owned by the backend.
@@ -72,10 +74,25 @@ private:
     struct Entry {
         std::uint64_t object{}, lastUsed{};
     };
+    // Resources with one copy of their content between them share its object.
+    struct Object {
+        std::weak_ptr<const void> source;
+        const void* at{};
+        std::size_t uses = 1;
+    };
     // Kind (0 mesh, 1 texture, 2 buffer), slot, generation, version.
     using Key = std::tuple<int, std::uint32_t, std::uint32_t, std::uint64_t>;
     Device* device_{};
+    // Upload what is not there yet, and give up a use of an object.
+    template<class T>
+    Result<std::uint64_t> take(const std::shared_ptr<const T>& source, double* uploadMs = nullptr);
+    void drop(std::uint64_t object);
+    void moved(std::uint64_t object, const std::shared_ptr<const void>& source);  // It was patched to hold this instead.
+    bool shared(std::uint64_t object) const { return objects_.at(object).uses > 1; }
+
     std::map<Key, Entry> entries_;
+    std::unordered_map<std::uint64_t, Object> objects_;
+    std::unordered_map<const void*, std::uint64_t> bySource_;
     std::set<std::uint64_t> inFlight_;
     std::size_t created_{}, destroyed_{};
     std::size_t cacheHits_{}, cacheMisses_{};

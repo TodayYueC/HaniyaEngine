@@ -68,12 +68,14 @@ typedef struct HaniyaVulkanBuffer {
 /* A mesh on the GPU. One that the game rewrites keeps its id and gets another version. */
 typedef struct HaniyaVulkanMesh {
     uint64_t id, version;
-    HaniyaVulkanBuffer buffer;
+    HaniyaVulkanBuffer buffer;        /* Vertices. */
+    HaniyaVulkanBuffer index_buffer;  /* Small meshes share one. */
+    VkDeviceSize index_offset;
     VkDeviceSize position_offset;
     uint32_t position_stride;
     VkFormat position_format;
     uint32_t vertex_count, index_count;
-    VkIndexType index_type;     /* The indices are at the beginning of the buffer. */
+    VkIndexType index_type;
     VkPrimitiveTopology topology;
 } HaniyaVulkanMesh;
 

@@ -113,30 +113,33 @@ bool _haniyaFindNamedAttr(uint buf, uint headerBase, uint nameHash, out AttrSlot
 }
 
 float4 meshAttrFloat(uint vertex, uint nameHash, float4 fallback) {
-    if ((pc.vertexBase & 4u) == 0u) return fallback;
+    uint2 mesh = _haniyaMesh();
+    if ((mesh.y & 4u) == 0u) return fallback;
     AttrSlot slot;
-    if (!_haniyaFindNamedAttr(pc.vertices, pc.vertexBase & ~4u, nameHash, slot))
+    if (!_haniyaFindNamedAttr(mesh.x, mesh.y & ~4u, nameHash, slot))
         return fallback;
-    return _haniyaLoadAttrFloat(pc.vertices, slot, vertex, fallback);
+    return _haniyaLoadAttrFloat(mesh.x, slot, vertex, fallback);
 }
 
 uint4 meshAttrUint(uint vertex, uint nameHash, uint4 fallback) {
-    if ((pc.vertexBase & 4u) == 0u) return fallback;
+    uint2 mesh = _haniyaMesh();
+    if ((mesh.y & 4u) == 0u) return fallback;
     AttrSlot slot;
-    if (!_haniyaFindNamedAttr(pc.vertices, pc.vertexBase & ~4u, nameHash, slot))
+    if (!_haniyaFindNamedAttr(mesh.x, mesh.y & ~4u, nameHash, slot))
         return fallback;
-    return _haniyaLoadAttrUint(pc.vertices, slot, vertex, fallback);
+    return _haniyaLoadAttrUint(mesh.x, slot, vertex, fallback);
 }
 
 VertexData readCustomVertex(uint vertex) {
-    uint headerBase = pc.vertexBase & ~4u;
-    MeshLayoutHeader h = buffers[pc.vertices].Load<MeshLayoutHeader>(headerBase);
+    uint2 mesh = _haniyaMesh();
+    uint headerBase = mesh.y & ~4u;
+    MeshLayoutHeader h = buffers[mesh.x].Load<MeshLayoutHeader>(headerBase);
     VertexData v;
-    v.position = _haniyaLoadAttrFloat(pc.vertices, h.pos, vertex, float4(0, 0, 0, 1)).xyz;
-    v.normal = _haniyaLoadAttrFloat(pc.vertices, h.nrm, vertex, float4(0, 0, 1, 0)).xyz;
-    v.uv = _haniyaLoadAttrFloat(pc.vertices, h.uv, vertex, float4(0, 0, 0, 0)).xy;
-    v.color = _haniyaLoadAttrFloat(pc.vertices, h.col, vertex, float4(1, 1, 1, 1));
-    v.uv1 = _haniyaLoadAttrFloat(pc.vertices, h.uv1, vertex, float4(0, 0, 0, 0)).xy;
+    v.position = _haniyaLoadAttrFloat(mesh.x, h.pos, vertex, float4(0, 0, 0, 1)).xyz;
+    v.normal = _haniyaLoadAttrFloat(mesh.x, h.nrm, vertex, float4(0, 0, 1, 0)).xyz;
+    v.uv = _haniyaLoadAttrFloat(mesh.x, h.uv, vertex, float4(0, 0, 0, 0)).xy;
+    v.color = _haniyaLoadAttrFloat(mesh.x, h.col, vertex, float4(1, 1, 1, 1));
+    v.uv1 = _haniyaLoadAttrFloat(mesh.x, h.uv1, vertex, float4(0, 0, 0, 0)).xy;
     return v;
 }
 )";

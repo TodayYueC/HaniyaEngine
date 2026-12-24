@@ -263,6 +263,7 @@ JSValue jsCompileShader(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
         }))
         return throwError(ctx, *e);
     if (auto e = parseShaderTextures(ctx, argv[0], "storageTextures", req.storageTextures, "shader.storageTextures")) return throwError(ctx, *e);
+    if (auto e = jsOptBool(ctx, argv[0], "levels", req.levels, "shader.levels")) return throwError(ctx, *e);
     if (auto e = inst->host->services.compileShader(req)) return throwError(ctx, *e);
     return JS_UNDEFINED;
 }

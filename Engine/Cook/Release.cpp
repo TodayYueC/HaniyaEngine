@@ -131,6 +131,11 @@ private:
             if (node.op != "asset.sound") {
                 auto bytes = builder_.product((asset ? "import:" : "content:") + node.key);
                 if (auto* error = std::get_if<Error>(&bytes)) return *error;
+                if (drawsLevels(project_, node)) {
+                    auto drawn = builder_.product("levels:" + node.key);
+                    if (auto* error = std::get_if<Error>(&drawn)) return *error;
+                    if (!std::get<0>(drawn)->empty()) bytes = std::move(drawn);
+                }
                 auto value = content::decodeValue(*std::get<0>(bytes), node.key);
                 if (auto* error = std::get_if<Error>(&value)) return *error;
                 if (auto* scene = std::get_if<content::SceneAsset>(&std::get<0>(value)))

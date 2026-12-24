@@ -181,18 +181,21 @@ FetchContent_Declare(earcut
   URL_HASH SHA256=fcfa6a47a52d4c94dc960bdb747f17e077609235517b0bb5ce8097d6b747695a
   SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(earcut)
-add_library(haniya_content STATIC Engine/Content/Content.cpp Engine/Content/Digest.cpp
+include(cmake/Meshes.cmake)
+add_library(haniya_content STATIC Engine/Content/Content.cpp Engine/Content/Digest.cpp Engine/Content/Levels.cpp
   Engine/Content/Graph.cpp Engine/Content/Evaluate.cpp Engine/Content/Codec.cpp Engine/Content/Scene.cpp Engine/Content/Primitives.cpp Engine/Content/Geometry.cpp Engine/Content/Polygon.cpp
   Engine/Content/Contour.cpp Engine/Content/Shapes.cpp Engine/Content/Raw.cpp
   Engine/Content/Canvas.cpp Engine/Content/CanvasStroke.cpp)
 target_include_directories(haniya_content SYSTEM PRIVATE "${earcut_SOURCE_DIR}/include")
 target_include_directories(haniya_content PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Content/include")
-target_link_libraries(haniya_content PUBLIC haniya_render)
+target_link_libraries(haniya_content PUBLIC haniya_render PRIVATE haniya_meshopt)
 if(HANIYA_BUILD_TOOLS)
   install(FILES "${earcut_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME earcut.txt COMPONENT Tools)
+  install(FILES "${meshoptimizer_SOURCE_DIR}/LICENSE.md" DESTINATION licenses RENAME meshoptimizer.txt COMPONENT Tools)
 endif()
 if(HANIYA_BUILD_EDITOR)
   install(FILES "${earcut_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME earcut.txt COMPONENT Editor)
+  install(FILES "${meshoptimizer_SOURCE_DIR}/LICENSE.md" DESTINATION licenses RENAME meshoptimizer.txt COMPONENT Editor)
 endif()
 
 # R05 game modules: Lua systems and components on the runtime world.
@@ -273,7 +276,7 @@ if(BUILD_TESTING)
   add_executable(haniya_v1next Compatibility/V1/Next.cpp)
   target_link_libraries(haniya_v1next PRIVATE haniya_v1game)
   add_executable(GameAPITests Tests/Contracts/GameAPITests.cpp)
-  foreach(name Shape Canvas)
+  foreach(name Shape Canvas Levels)
     add_executable(${name}Tests Tests/Contracts/${name}Tests.cpp)
     target_link_libraries(${name}Tests PRIVATE haniya_content)
     add_test(NAME ${name} COMMAND ${name}Tests)

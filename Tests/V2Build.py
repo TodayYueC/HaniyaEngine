@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix="haniya-build-") as folder:
     changed = text.replace("build.pine(i)", "build.pine(i + 10)")
     assert changed != text
     places.write_text(changed, encoding="utf8", newline="\n")
-    pines = [f"{kind}:pine{i}" for kind in ("content", "generator") for i in (1, 2, 3)]
+    pines = [f"{kind}:pine{i}" for kind in ("content", "generator", "levels") for i in (1, 2, 3)]
     # The bay is placed anew, because its code names the pines, and comes out the same.
     before = products(build(copy, folder/"one", "--last", "--show", "all"))["content:bay"][1]
     report = build(copy, folder/"one", "--show", "all")

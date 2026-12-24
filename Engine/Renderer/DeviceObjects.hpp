@@ -1,5 +1,6 @@
 #pragma once
 // Private device-object state shared by DeviceUpload.cpp, TextureUpload.cpp and Renderer.cpp.
+#include "IndexPages.hpp"
 #include "TextureFormats.hpp"
 #include <haniya/renderer/Renderer.hpp>
 
@@ -27,6 +28,13 @@ inline constexpr std::uint32_t fnv1a32(std::string_view s) noexcept {
     }
     return h;
 }
+
+// What the culling of one cluster needs.
+struct ClusterGpu {
+    float low[3], error;  // Of the finest level of the whole part, which is drawn instead where it does; negative if there is none.
+    float high[3], pad;
+};
+static_assert(sizeof(ClusterGpu) == 32);
 
 // GPU custom-layout metadata placed at (vertexBase & ~4u) in the mesh buffer.
 // Mirrors ShaderLayout.hpp.
@@ -58,12 +66,14 @@ static_assert(sizeof(AttrSlotGpu) == 16 && sizeof(NamedAttrGpu) == 20 && sizeof(
 
 struct GpuDevice::Impl {
     struct Object {
-        gpu::BufferHandle buffer;  // meshes: indices then vertices at vertexBase; generic buffers: raw bytes
+        gpu::BufferHandle buffer;  // meshes: vertices at vertexBase, behind the indices if they are here; generic buffers: raw bytes
+        detail::IndexPages::Place indices;  // of a mesh: here, or on a page with those of others
         std::uint32_t bufferSlot = detail::noTexture, vertexBase = 0;
         bool wideIndices = true;
         bool customLayout = false;
         render::Topology topology = render::Topology::Triangles;
-        std::uint64_t indexBytes = 0;
+        std::uint32_t clusterBase = 0;  // of a ClusterGpu for each of the mesh's clusters
+        std::uint64_t indexBytes = 0, pagedBytes = 0;  // the latter with levels of detail, 0 if not on a page
         std::uint64_t totalSize = 0;
         std::uint32_t legacyVertexCount = 0;
         std::vector<std::uint64_t> streamOffsets;
@@ -83,7 +93,21 @@ struct GpuDevice::Impl {
     std::uint64_t uploadedBytes = 0;
     std::uint64_t partialUploads = 0;
 
+    detail::IndexPages pages;
+
+    // Gives a new mesh its indices, on a page if they are not in its buffer.
+    std::optional<Error> place(Object& o, std::span<const std::byte> paged) {
+        o.indices = {o.buffer, 0};
+        if (paged.empty()) return {};
+        auto at = pages.add(*device, paged, o.wideIndices);
+        if (auto* e = std::get_if<Error>(&at)) return *e;
+        o.indices = std::get<detail::IndexPages::Place>(at);
+        o.pagedBytes = paged.size();
+        return {};
+    }
     void release(Object& o) {
+        if (o.pagedBytes)
+            pages.remove(*device, o.indices, o.pagedBytes, o.wideIndices);
         if (o.buffer)
             device->destroy(o.buffer);
         if (o.texture)

@@ -88,7 +88,7 @@ private:
     std::vector<Item> items_;
     std::vector<std::uint32_t> itemOf_;  // By the slot of the entity.
     BoxTree tree_;
-    std::map<std::pair<std::uint64_t, std::uint64_t>, std::shared_ptr<Shape>> shapes_;  // By mesh and version.
+    std::map<const MeshData*, std::shared_ptr<Shape>> shapes_;
     std::vector<world::EntityHandle> moved_;
     std::uint64_t store_{};
     bool looked_ = false;

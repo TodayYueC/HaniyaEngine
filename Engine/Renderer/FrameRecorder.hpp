@@ -96,6 +96,8 @@ private:
                   std::size_t offscreenIdx = 0);
     void emitView(Work& w, const render::ViewItem& view, bool canvas, bool jitter);
     void emitCasters(Work& w);
+    // Ends the batch that began at the record `first`, and adds the coarser levels of its mesh.
+    void closeBatch(Work& w, std::uint32_t source, std::uint32_t first, Kind kind, bool glyphs, bool leveled);
     Status planViews();
     Status planCascades();
 
@@ -119,6 +121,7 @@ private:
     // The clear colour is what the target shows in the end; a pass that writes linear colour gets it decoded.
     std::array<float, 4> clearOf(bool linear) const;
     Status drawSky(gpu::CommandList& l, const Work& w, const PassShape& pass);
+    std::uint32_t drawnTogether(const Work& w, std::size_t b, const std::string& shader, Kind kind, bool motion) const;
     // Records the chosen views into the open pass.
     Status drawWorks(gpu::CommandList& l, Which which, const PassShape& pass, std::array<float, 4> clear,
                      std::uint32_t shadowMap, std::size_t offscreenIdx = SIZE_MAX);

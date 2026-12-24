@@ -224,6 +224,7 @@ Status Resources::Transaction::updateVertices(MeshHandle handle, std::uint64_t b
         }
         s.next->vertexStreams[stream] = std::move(updated);
     }
+    s.next->dropLevels();
     mergeVertexPatch(s.stagedVertexPatches, stream, {byteOffset, patch.size()});
     if (firstStage) created_.emplace_back(ReplaceMeshKind, handle.slot);
     return {};
@@ -265,6 +266,7 @@ Status Resources::Transaction::updateIndices(MeshHandle handle, std::uint64_t by
         created_.emplace_back(ReplaceMeshKind, handle.slot);
     }
     std::memcpy(reinterpret_cast<std::byte*>(s.next->indices.data()) + byteOffset, patch.data(), patch.size());
+    s.next->dropLevels();
     mergeRange(s.stagedIndexPatches, {byteOffset, patch.size()});
     return {};
 }

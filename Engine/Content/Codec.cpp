@@ -131,9 +131,11 @@ template<class S> void item(S& s, render::MaterialData& m) {
 template<class S> void item(S& s, render::TextureBinding& b) { all(s, b.filter, b.wrap, b.wrapV); }
 template<class S> void item(S& s, MaterialAsset& m) { all(s, m.key, m.name, m.data, m.data.textures, m.textures); }
 template<class S> void item(S& s, render::VertexAttribute& a) { all(s, a.name, a.format, a.components, a.offset, a.stream); }
+template<class S> void item(S& s, render::MeshCluster& c) { all(s, c.part, c.low, c.high); }
+template<class S> void item(S& s, render::MeshLevel& l) { all(s, l.part, l.cluster, l.first, l.count, l.error); }
 template<class S> void item(S& s, render::MeshData& m) {
     all(s, m.positions, m.normals, m.uvs, m.uvs1, m.colors, m.tangents, m.indices, m.submeshes, m.layout.streams, m.layout.attributes,
-        m.vertexStreams, m.topology, m.vertexCount);
+        m.vertexStreams, m.topology, m.vertexCount, m.clusters, m.levels, m.levelIndices, m.levelsChosen);
 }
 template<class S> void item(S& s, MeshAsset& m) { all(s, m.key, m.name, m.data, m.materials); }
 template<class S> void item(S& s, render::Light& l) { all(s, l.kind, l.color, l.intensity, l.range, l.inner, l.outer, l.castShadows, l.layers); }

@@ -156,6 +156,10 @@ struct Options {
     // Optional TransferDestination readback of this draw's depth (width * height D32Float texels).
     gpu::BufferHandle depthReadback{};
     bool frustumCulling = true;
+    // How many pixels the shape of a mesh may be off for a coarser level of detail to be drawn; 0 always draws the full one.
+    float levelOfDetail = 1;
+    // One call for all the small meshes in a row that are drawn alike; off only to compare.
+    bool mergeDraws = true;
     bool traceBatches = false;
     // Optional M2-B scene-level sky and fog hook shaders, plus elapsed time in seconds.
     std::string skyShader;

@@ -10,7 +10,8 @@ Result<std::vector<NativeMesh>> meshesOf(Renderer::Impl& impl, gpu::CommandList&
         const auto* object = impl.objects->find(impl.cache->object(frame.meshes[i].first, source.version));
         if (!object || !object->buffer) return Error{ErrorCode::StaleHandle, "native.meshes", "mesh '" + frame.meshes[i].second + "' is not uploaded"};
         list.use(object->buffer);
-        NativeMesh mesh{frame.meshes[i].first, source.version, object->buffer, object->vertexBase & ~15u};
+        list.use(object->indices.buffer);
+        NativeMesh mesh{frame.meshes[i].first, source.version, object->buffer, object->indices.buffer, object->indices.offset, object->vertexBase & ~15u};
         mesh.vertices = render::vertexCount(*source.data);
         mesh.indices = static_cast<std::uint32_t>(source.data->indices.size());
         mesh.wideIndices = object->wideIndices;

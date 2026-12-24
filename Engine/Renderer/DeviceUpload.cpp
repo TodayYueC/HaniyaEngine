@@ -1,8 +1,10 @@
 // Mesh and generic GPU buffer uploads and partial dirty-range updates for GpuDevice.
 #include "DeviceObjects.hpp"
 
+#include <haniya/render/Half.hpp>
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace haniya::renderer {
 namespace {
@@ -35,6 +37,39 @@ std::uint32_t mapBufferUsage(render::BufferUsage usage) noexcept {
     return out;
 }
 
+// The mesh's own indices, then those of its levels of detail.
+std::vector<std::byte> indicesOf(const render::MeshData& mesh, bool wide) {
+    std::vector<std::byte> data((mesh.indices.size() + mesh.levelIndices.size()) * (wide ? 4 : 2));
+    std::size_t at = 0;
+    for (const auto* indices : {&mesh.indices, &mesh.levelIndices}) {
+        if (wide) {
+            const auto bytes = std::as_bytes(std::span(*indices));
+            std::ranges::copy(bytes, data.begin() + static_cast<std::ptrdiff_t>(at));
+            at += bytes.size();
+            continue;
+        }
+        for (const auto each : *indices) {
+            const auto index = static_cast<std::uint16_t>(each);
+            std::memcpy(data.data() + at, &index, sizeof index);
+            at += sizeof index;
+        }
+    }
+    return data;
+}
+
+void writeClusters(std::byte* at, const render::MeshData& mesh) {
+    for (const auto& c : mesh.clusters) {
+        detail::ClusterGpu g{{c.low.x, c.low.y, c.low.z}, -1, {c.high.x, c.high.y, c.high.z}, 0};
+        for (const auto& l : mesh.levels)
+            if (l.part == c.part && l.cluster == render::MeshLevel::whole) {
+                g.error = render::fromHalf(render::toHalf(l.error));  // Exactly as in the records of that level.
+                break;
+            }
+        std::memcpy(at, &g, sizeof g);
+        at += sizeof g;
+    }
+}
+
 Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::MeshData& mesh) {
     if (auto error = render::validate(mesh))
         return *error;
@@ -42,7 +77,10 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
     const bool wide = vcount > 65536 ||
         std::any_of(mesh.indices.begin(), mesh.indices.end(), [](auto i) { return i > UINT16_MAX; });
     const std::uint64_t indexBytes = mesh.indices.size() * (wide ? 4ull : 2ull);
-    const std::uint64_t headerBase = alignUp(indexBytes, detail::indexAlignment);
+    auto indices = indicesOf(mesh, wide);
+    const bool paged = indices.size() <= detail::IndexPages::largest;
+    const std::uint64_t clusterBase = paged ? 0 : alignUp(indices.size(), detail::indexAlignment);
+    const std::uint64_t headerBase = clusterBase + mesh.clusters.size() * sizeof(detail::ClusterGpu);
     const std::uint64_t headerBytes = sizeof(detail::MeshLayoutHeaderGpu) +
         mesh.layout.attributes.size() * sizeof(detail::NamedAttrGpu);
     std::uint64_t cursor = alignUp(headerBase + headerBytes, detail::indexAlignment);
@@ -57,14 +95,8 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
         return Error{ErrorCode::OutOfRange, "device.mesh", "a mesh is limited to 4 GiB"};
 
     std::vector<std::byte> data(static_cast<std::size_t>(cursor));
-    if (wide) {
-        std::memcpy(data.data(), mesh.indices.data(), static_cast<std::size_t>(indexBytes));
-    } else {
-        for (std::size_t i = 0; i < mesh.indices.size(); ++i) {
-            const auto index = static_cast<std::uint16_t>(mesh.indices[i]);
-            std::memcpy(data.data() + i * sizeof index, &index, sizeof index);
-        }
-    }
+    if (!paged) std::ranges::copy(std::exchange(indices, {}), data.begin());
+    writeClusters(data.data() + clusterBase, mesh);
 
     detail::MeshLayoutHeaderGpu header;
     header.namedCount = static_cast<std::uint32_t>(mesh.layout.attributes.size());
@@ -105,11 +137,16 @@ Result<std::uint64_t> uploadCustomMesh(GpuDevice::Impl& impl, const render::Mesh
     o.customLayout = true;
     o.topology = mesh.topology;
     o.indexBytes = indexBytes;
+    o.clusterBase = static_cast<std::uint32_t>(clusterBase);
     o.totalSize = data.size();
     o.vertexBase = static_cast<std::uint32_t>(headerBase) | 4u;
     o.streamOffsets = std::move(streamOffsets);
     o.streamSizes = std::move(streamSizes);
-    impl.uploadedBytes += data.size();
+    if (auto e = impl.place(o, indices)) {
+        d.destroy(buffer);
+        return *e;
+    }
+    impl.uploadedBytes += data.size() + indices.size();
     const auto id = impl.next++;
     impl.objects.emplace(id, std::move(o));
     return id;
@@ -119,7 +156,7 @@ Status uploadIndexRange(gpu::Device& d, const GpuDevice::Impl::Object& o, const 
                         render::ByteRange r, std::uint64_t& uploadedBytes, std::uint64_t& partialUploads) {
     if (o.wideIndices) {
         const auto bytes = std::as_bytes(std::span(mesh.indices)).subspan(r.offset, r.size);
-        if (auto res = d.upload(o.buffer, bytes, r.offset); std::holds_alternative<Error>(res))
+        if (auto res = d.upload(o.indices.buffer, bytes, o.indices.offset + r.offset); std::holds_alternative<Error>(res))
             return std::get<Error>(res);
         uploadedBytes += bytes.size();
         ++partialUploads;
@@ -131,7 +168,7 @@ Status uploadIndexRange(gpu::Device& d, const GpuDevice::Impl::Object& o, const 
     for (std::size_t i = 0; i < count; ++i)
         narrow[i] = static_cast<std::uint16_t>(mesh.indices[first + i]);
     const auto bytes = std::as_bytes(std::span(narrow));
-    if (auto res = d.upload(o.buffer, bytes, first * sizeof(std::uint16_t)); std::holds_alternative<Error>(res))
+    if (auto res = d.upload(o.indices.buffer, bytes, o.indices.offset + first * sizeof(std::uint16_t)); std::holds_alternative<Error>(res))
         return std::get<Error>(res);
     uploadedBytes += bytes.size();
     ++partialUploads;
@@ -163,7 +200,10 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
     const bool wide = mesh.positions.size() > 65536 ||
         std::any_of(mesh.indices.begin(), mesh.indices.end(), [](auto i) { return i > UINT16_MAX; });
     const std::uint64_t indexBytes = mesh.indices.size() * (wide ? 4ull : 2ull);
-    const std::uint64_t vertexBase = alignUp(indexBytes, detail::indexAlignment);
+    auto indices = indicesOf(mesh, wide);
+    const bool paged = indices.size() <= detail::IndexPages::largest;
+    const std::uint64_t clusterBase = paged ? 0 : alignUp(indices.size(), detail::indexAlignment);
+    const std::uint64_t vertexBase = clusterBase + mesh.clusters.size() * sizeof(detail::ClusterGpu);
     // On colourless meshes separate normal data from the position/UV stream
     // so unlit, ID and shadow passes need only 20 bytes per vertex.
     const auto stride = mesh.colors.empty() ? offsetof(detail::Vertex, color) : sizeof(detail::Vertex);
@@ -174,14 +214,8 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
     std::vector<std::byte> data(static_cast<std::size_t>(end));
     if (!mesh.uvs1.empty())
         std::memcpy(data.data() + vertexEnd, mesh.uvs1.data(), mesh.uvs1.size() * sizeof(render::Vec2));
-    if (wide) {
-        std::memcpy(data.data(), mesh.indices.data(), static_cast<std::size_t>(indexBytes));
-    } else {
-        for (std::size_t i = 0; i < mesh.indices.size(); ++i) {
-            const auto index = static_cast<std::uint16_t>(mesh.indices[i]);
-            std::memcpy(data.data() + i * sizeof index, &index, sizeof index);
-        }
-    }
+    if (!paged) std::ranges::copy(std::exchange(indices, {}), data.begin());
+    writeClusters(data.data() + clusterBase, mesh);
     for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
         const auto& p = mesh.positions[i];
         const auto& n = mesh.normals[i];
@@ -210,12 +244,17 @@ Result<std::uint64_t> GpuDevice::upload(const render::MeshData& source) {
     o.bufferSlot = std::get<std::uint32_t>(slot);
     o.wideIndices = wide;
     o.indexBytes = indexBytes;
+    o.clusterBase = static_cast<std::uint32_t>(clusterBase);
     o.totalSize = data.size();
     o.legacyVertexCount = static_cast<std::uint32_t>(mesh.positions.size());
     o.vertexBase = static_cast<std::uint32_t>(vertexBase) | (mesh.colors.empty() ? 2u : 0u) |
                    (mesh.uvs1.empty() ? 0u : 8u);
     o.topology = mesh.topology;
-    impl_->uploadedBytes += data.size();
+    if (auto e = impl_->place(o, indices)) {
+        d.destroy(buffer);
+        return *e;
+    }
+    impl_->uploadedBytes += data.size() + indices.size();
     const auto id = impl_->next++;
     impl_->objects.emplace(id, std::move(o));
     return id;

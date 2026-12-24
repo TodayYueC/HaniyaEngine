@@ -22,6 +22,7 @@ haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 
 | `generator` | 一个 `defineAsset(key, 函数)` 的静态生成器，随 `script` 执行 | 见下节 |
 | `content` | 一个内容算子 | 规范化后的全部参数、输入产物；扩展算子再加扩展的二进制 |
 | `import` | `asset.*` 与 `sounds` 的导入 | 参数、文件及其引用的文件、扩展的二进制 |
+| `content`（`levels:<键>`） | 要绘制的静态模型的粗级别与分簇，只在有网格需要时产生内容；`optimize.levels: false` 时没有 | 模型的产物 |
 | `strip` | 从脚本中取出静态内容，见“发行输出”；只在给出 `--out` 时出现 | 与 `script` 相同，外加 `script` 的产物 |
 | `scripts` | 把剥离后的脚本编译成机器码：每个 C 文件一个节点 `scripts/<编号>`，最后由 `scripts` 链接 | C 源码、它包含的头文件、编译命令；链接节点是链接命令与各目标文件 |
 | `shader` | `Shaders/` 顶层的一个 `.slang` | 源码、`.shader.json`、`#include` 与 `import` 到的文件、Slang 版本、渲染器源码摘要 |

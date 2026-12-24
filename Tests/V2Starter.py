@@ -58,7 +58,7 @@ def main() -> int:
         ext_entry = f"Extensions/{starter_ext.name}"
         for req in ("project.haniya", "dist/main.js", "dist/rules.js", ext_entry,
                     "Sounds/start.wav", "Sounds/pickup.wav", "Sounds/hit.wav",
-                    "licenses/quickjs-ng.txt", "licenses/earcut.txt", "manifest.json"):
+                    "licenses/quickjs-ng.txt", "licenses/earcut.txt", "licenses/meshoptimizer.txt", "manifest.json"):
             assert req in names, f"missing {req} in Starter.zip"
         for name in names:
             low = name.lower()

@@ -224,7 +224,7 @@ void testM2BMaterialAndShaderBindings() {
         return {};
     };
     const std::string code = R"(
-import { defineSystem } from "@haniya/engine";
+import { defineSystem, geometry } from "@haniya/engine";
 let matH = 0n;
 defineSystem({
   name: "m2b",
@@ -294,6 +294,12 @@ defineSystem({
         attributes: { aBad: { data: new Float32Array(9), components: 259 } },
       }));
       const am = ctx.createMesh({ positions: new Float32Array([1,2,3, 4,5,6, 7,8,9]), indices: [0, 1, 2] });
+      const grid = geometry.sphere({ radius: 1, segments: 32, rings: 16 });
+      const lod = ctx.createMesh({ ...grid, levels: true });
+      ctx.metric("lod_slot", Number(lod & 0xffffffffn)); ctx.metric("lod_gen", Number(lod >> 32n));
+      mustThrow(() => ctx.createMesh({ ...grid, levels: 1 }));
+      mustThrow(() => ctx.createMesh({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0, 1, 9], levels: true }));
+      mustThrow(() => ctx.createMesh({ positions: [0,0,0, 1,0,0], indices: [0, 1], topology: "lines", levels: true }));
       ctx.metric("am_slot", Number(am & 0xffffffffn)); ctx.metric("am_gen", Number(am >> 32n));
       mustThrow(() => ctx.updateMesh(am, { vertices: { offset: 0, data: new Float32Array([9,9,9]) }, indices: { offset: 0, data: 123 } }));
       ctx.metric("rej_ok", 1);
@@ -341,6 +347,9 @@ defineSystem({
     const render::MeshHandle amH{static_cast<std::uint32_t>(host->metrics().at("am_slot")),
                                  static_cast<std::uint32_t>(host->metrics().at("am_gen"))};
     check(!res.texture(rgH)->srgb && !res.texture(stH)->srgb, "rg8 and rgba8+storage default srgb=false");
+    const render::MeshHandle lodH{static_cast<std::uint32_t>(host->metrics().at("lod_slot")),
+                                  static_cast<std::uint32_t>(host->metrics().at("lod_gen"))};
+    check(!res.mesh(lodH)->levels.empty(), "createMesh makes levels of detail when asked");
     check(res.mesh(amH)->positions[0].x == 1.0f, "atomic updateMesh leaves vertices intact on bad indices");
 
     ok(sim.step());

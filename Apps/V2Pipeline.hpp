@@ -38,6 +38,7 @@ inline void apply(const script::RenderSettings& s, renderer::Options& options) {
     options.antialias.temporal = s.taa;
     options.antialias.post = s.fxaa;
     options.renderScale = s.renderScale;
+    options.levelOfDetail = s.levelOfDetail;
     options.ambient = s.ambient;
     options.shadows = s.shadows.enabled;
     options.shadowDistance = s.shadows.distance;

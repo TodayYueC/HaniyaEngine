@@ -28,6 +28,10 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   unreliable messages over UDP. Pinned by SHA-256 in `cmake/Net.cmake`, which changes one condition: packets
   with `ENET_PACKET_FLAG_UNTHROTTLED` are not thrown away when the network gets slower.
   Tools, Editor, Player and Game installations include `licenses/enet.txt`.
+* [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer/tree/v1.3):
+  MIT, Copyright (c) 2016-2026 Arseny Kapoulkine. Levels of detail of static models and the order of their
+  triangles; only its simplifier and vertex cache optimizer are compiled, into `haniya_content`. Pinned by SHA-256 in
+  `cmake/Meshes.cmake`. Tools, Editor, Player and Game installations include `licenses/meshoptimizer.txt`.
 * [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0):
   MIT, Niels Lohmann and contributors. Scene and command serialization.
 * [Dear ImGui 1.91.9b docking](https://github.com/ocornut/imgui/tree/v1.91.9b-docking):

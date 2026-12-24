@@ -148,8 +148,10 @@ Status FrameRecorder::uploadFrame() {
         HANIYA_TRY(canvas, transient(frameData, frameData.size(), gpu::Storage, "canvas frame"));
         canvasFrame = slotOf(canvas);
     }
-    for (const auto* mesh : meshes)
+    for (const auto* mesh : meshes) {
         list.use(mesh->buffer);
+        list.use(mesh->indices.buffer);
+    }
     for (const auto* t : packed.textures)
         list.use(t->texture);
     for (const auto* bObj : packed.buffers)
@@ -178,6 +180,10 @@ Status FrameRecorder::uploadPlan(Work& w) {
     if (auto e = allocate(b->args, w.batches.size() * 20ull, "view draws", {}, gpu::Indirect)) return *e;
     if (!w.glyphs.empty())
         if (auto e = allocate(b->glyphs, bytesOf(w.glyphs).size(), "view glyphs", bytesOf(w.glyphs))) return *e;
+    if (!w.clusters.empty()) {
+        w.clusters.resize(count * 2ull, noTexture);
+        if (auto e = allocate(b->clusters, count * 8ull, "view clusters", bytesOf(w.clusters))) return *e;
+    }
     w.buffers = std::move(b);
     return {};
 }
@@ -185,10 +191,11 @@ Status FrameRecorder::uploadPlan(Work& w) {
 // GPU culling: flag the records inside each view's frustum, prefix-sum them per block, then compact
 // the visible slots in draw order and write one indirect draw per batch.
 Status FrameRecorder::cull() {
-    std::vector<float> planes(std::max<std::size_t>(works.size(), 1) * 24);
-    if (options.frustumCulling)
-        for (std::size_t v = 0; v < works.size(); ++v)
-            planesOf(works[v].rows, reinterpret_cast<float(*)[4]>(planes.data() + v * 24));
+    std::vector<float> planes(std::max<std::size_t>(works.size(), 1) * cullViewFloats);
+    for (std::size_t v = 0; v < works.size(); ++v) {
+        if (options.frustumCulling) planesOf(works[v].rows, reinterpret_cast<float(*)[4]>(planes.data() + v * cullViewFloats));
+        std::ranges::copy(works[v].detail, planes.data() + v * cullViewFloats + 24);
+    }
     HANIYA_TRY(planeBuffer, transient(bytesOf(planes), planes.size() * sizeof(float), gpu::Storage, "frame frustums"));
     std::vector<CullConstants> culls;
     for (std::size_t v = 0; v < works.size(); ++v) {
@@ -198,11 +205,11 @@ Status FrameRecorder::cull() {
         if (!w.buffers)
             if (auto e = uploadPlan(w)) return e;
         const auto& b = *w.buffers;
-        for (auto handle : {b.records, b.batches, b.scratch, b.visible, b.args, b.glyphs})
+        for (auto handle : {b.records, b.batches, b.scratch, b.visible, b.args, b.glyphs, b.clusters})
             if (handle) list.use(handle);
         w.visible = slotOf(b.visible);
         culls.push_back({slotOf(planeBuffer), static_cast<std::uint32_t>(v), slotOf(b.records), impl.sceneSlot, slotOf(b.scratch), w.visible,
-                         slotOf(b.args), slotOf(b.batches), static_cast<std::uint32_t>(w.records.size() / 4), static_cast<std::uint32_t>(w.batches.size()), 0, 0});
+                         slotOf(b.args), slotOf(b.batches), static_cast<std::uint32_t>(w.records.size() / 4), static_cast<std::uint32_t>(w.batches.size()), w.levels, b.clusters ? slotOf(b.clusters) : noTexture});
     }
     if (culls.empty()) return {};
     finishPhase(stats.viewsMs);

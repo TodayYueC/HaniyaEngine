@@ -17,13 +17,15 @@
     { "id": "资产 id", "content": "tower" },
     { "id": "资产 id", "content": "house", "member": "parts/window" }
   ],
-  "build": { "cache": "目录", "cacheMiB": 32768, "include": ["Data"] }
+  "build": { "cache": "目录", "cacheMiB": 32768, "include": ["Data"] },
+  "optimize": { "levels": true, "shareEqual": true, "mergeDraws": true }
 }
 ```
 
 - `entry` 与 `scenes` 至少有一个。`startScene` 省略时取第一个场景。
 - 资产要么是工程里的文件（`path`），要么是脚本用 `defineAsset` 声明的键（`content`）；`member` 只取模型的一个部件。
 - 作者工具以前写的 `{ "version": 2, "projectId", "entry": <场景 id> }` 仍能打开，`MigrateV1.py` 也继续写这种形式。
+- `optimize` 默认全开，只为对照或特殊情形关闭，含义见 [Renderer.md](Renderer.md) 的“几何优化”。
 - 其余字段见 [Script.md](Script.md) 与 [D-007](../Decisions/D-007-JsRuntime.md)。
 
 ## 场景文件

@@ -70,6 +70,31 @@ Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, const PassShap
     return {};
 }
 
+// How many draws from the batch b on one indirect call can take: those of other meshes too, as long as nothing but the
+// meshes and the uniforms of the materials differ.
+std::uint32_t FrameRecorder::drawnTogether(const Work& w, std::size_t b, const std::string& shader, Kind kind, bool motion) const {
+    auto count = w.draws[b];
+    const auto& item = frame.items[w.itemOf[b]];
+    const auto* mesh = meshes[item.meshIndex];
+    const auto glyphs = [&](std::size_t i) { return w.canvas && w.records[4 * w.batches[i].first + 3] != 0; };
+    if (!options.mergeDraws || !device->adapter().multiDrawIndirect || !mesh->pagedBytes || mesh->topology != render::Topology::Triangles || glyphs(b) ||
+        (!shader.empty() && materials->entries.at(shader).mode == ShaderMode::Raw) || (motion && pastMeshes[item.meshIndex] != noTexture)) return count;
+    const bool mirrored = item.world.determinant() < 0;
+    for (auto n = b + count; n < w.batches.size() && count + w.draws[n] <= device->adapter().maxDraws; n = b + count) {
+        const auto& next = frame.items[w.itemOf[n]];
+        const auto* other = meshes[next.meshIndex];
+        if (w.kinds[n] != w.kinds[b] || other->indices.buffer.index != mesh->indices.buffer.index ||
+            other->indices.buffer.generation != mesh->indices.buffer.generation || other->topology != mesh->topology || glyphs(n) ||
+            (next.world.determinant() < 0) != mirrored || next.hasScissor != item.hasScissor || (item.hasScissor && next.scissor != item.scissor)) break;
+        if (next.materialIndex != item.materialIndex && frame.materialGroups[next.materialIndex] != frame.materialGroups[item.materialIndex] &&
+            (!render::samePipeline(frame.materials[item.materialIndex].second, frame.materials[next.materialIndex].second) ||
+             impl.shaderOf(frame, item, kind) != impl.shaderOf(frame, next, kind))) break;
+        if (motion && (pastMeshes[next.meshIndex] != noTexture || !movesOnItsOwn(w, n))) break;
+        count += w.draws[n];
+    }
+    return count;
+}
+
 Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShape& pass, std::array<float, 4> clear,
                                 std::uint32_t shadowMap, std::size_t offscreenIdx) {
     const auto limited = [&](const char* what, float wanted, float most) {
@@ -81,7 +106,8 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
     const bool motion = which == Which::Motion;  // shadowMap is the motion data then
     gpu::PipelineHandle current{};
     bool clockwise = false;
-    const GpuDevice::Impl::Object* boundMesh = nullptr;
+    gpu::BufferHandle boundIndices{};
+    bool boundWide = false;
     // Keep the descriptor index in range even if the driver prefetches it before
     // the shader's branch. Slot zero can also be a real atlas, so use a separate flag.
     constants.hasShadowMap = (!motion && shadowMap != noTexture ? 1u : 0u) | pass.inputs << 1;
@@ -118,11 +144,16 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
         constants.eye[3] = !w.shadow && render::isParallel(w.view->lens) ? 1.0f : 0.0f;
         constants.visible = w.visible;
         constants.viewRecord = w.viewIndex;
-        for (std::size_t b = 0; b < w.batches.size(); ++b) {
+        const auto skipped = [&](std::size_t b) {
             using Queue = render::SceneQueue;
-            if (w.kinds[b] == Kind::Opaque && (pass.queue == Queue::Transparent || pass.queue == Queue::None)) continue;
-            if (w.kinds[b] == Kind::Blended && (pass.queue == Queue::Opaque || pass.queue == Queue::None)) continue;
-            if (motion && !movesOnItsOwn(w, b)) continue;
+            return (w.kinds[b] == Kind::Opaque && (pass.queue == Queue::Transparent || pass.queue == Queue::None)) ||
+                   (w.kinds[b] == Kind::Blended && (pass.queue == Queue::Opaque || pass.queue == Queue::None)) || (motion && !movesOnItsOwn(w, b));
+        };
+        for (std::size_t b = 0; b < w.batches.size();) {
+            if (skipped(b)) {
+                b += w.draws[b];
+                continue;
+            }
             const auto& item = frame.items[w.itemOf[b]];
             const Rect wantScissor = w.canvas && item.hasScissor ? scissorOf(item, w.rect) : w.rect;
             if (wantScissor.x != currentScissor.x || wantScissor.y != currentScissor.y ||
@@ -154,13 +185,16 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
                 l.setFrontFace(mirrored);
                 clockwise = mirrored;
             }
-            if (mesh != boundMesh) {
-                l.setIndexBuffer(mesh->buffer, 0, mesh->wideIndices);
-                boundMesh = mesh;
+            if (mesh->indices.buffer.index != boundIndices.index || mesh->indices.buffer.generation != boundIndices.generation || mesh->wideIndices != boundWide) {
+                l.setIndexBuffer(mesh->indices.buffer, 0, mesh->wideIndices);
+                boundIndices = mesh->indices.buffer;
+                boundWide = mesh->wideIndices;
             }
-            const bool glyphs = w.records[4 * w.batches[b].first + 3] != 0;
+            const bool glyphs = w.canvas && w.records[4 * w.batches[b].first + 3] != 0;
             if (motion) constants.hasShadowMap = pastMeshes[item.meshIndex] == noTexture ? 0u : (pastMeshes[item.meshIndex] + 1) << 1;
-            constants.vertices = glyphs ? slotOf(w.buffers->glyphs) : mesh->bufferSlot;
+            const auto count = drawnTogether(w, b, *shader, kind, motion);
+            const bool several = count > w.draws[b];
+            constants.vertices = glyphs ? slotOf(w.buffers->glyphs) : several ? noTexture : mesh->bufferSlot;
             constants.vertexBase = glyphs ? 1u : mesh->vertexBase; // mesh offsets are 16-byte aligned
             const bool points = mesh->topology == render::Topology::Points;
             if (points) limited("pointSize", material.pointSize, device->adapter().maxPointSize);
@@ -173,12 +207,16 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
             constants.encode = (constants.encode & 3u) | (coverage ? 4u : 0u) |
                 (points ? std::uint32_t(std::min(material.pointSize, device->adapter().maxPointSize) * 16) << 8 : 0u);
             l.pushConstants(std::as_bytes(std::span(&constants, 1)));
-            l.drawIndexedIndirect(w.buffers->args, b * 20, 1, 20);
-            if (options.traceBatches && !w.shadow && !motion) stats.batchItems.push_back(w.itemOf[b]);
+            if (device->adapter().multiDrawIndirect) l.drawIndexedIndirect(w.buffers->args, b * 20, count, 20);
+            else for (std::uint32_t i = 0; i < count; ++i) l.drawIndexedIndirect(w.buffers->args, (b + i) * 20, 1, 20);
             ++stats.drawCalls;
-            if (mesh->topology == render::Topology::Triangles)
-                stats.inputTriangles += std::size_t(w.batches[b].indexCount / 3) * (w.batches[b].end - w.batches[b].first);
-            stats.instances += w.batches[b].end - w.batches[b].first;
+            for (const auto end = b + count; b < end; ++b) {
+                if (!w.draws[b]) continue;
+                if (options.traceBatches && !w.shadow && !motion) stats.batchItems.push_back(w.itemOf[b]);
+                const auto drawn = w.batches[b].end - w.batches[b].first;
+                if (mesh->topology == render::Topology::Triangles) stats.inputTriangles += std::size_t(glyphs ? 2u : frame.items[w.itemOf[b]].count / 3) * drawn;
+                stats.instances += drawn;
+            }
         }
     }
     std::tie(constants.frame, constants.clusters) = lit;

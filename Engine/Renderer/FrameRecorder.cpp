@@ -123,6 +123,16 @@ Status FrameRecorder::resolveMeshes() {
         if (!meshes[i] || !meshes[i]->buffer)
             return Error{ErrorCode::StaleHandle, "device", "frame " + std::to_string(frame.key.frame) + " was not prepared"};
     }
+    std::vector<Renderer::Impl::Place> places;
+    places.reserve(meshes.size());
+    for (std::size_t i = 0; i < meshes.size(); ++i) {
+        const auto& m = *meshes[i];
+        places.push_back({m.indices.buffer, m.indices.offset, m.bufferSlot, m.vertexBase, frame.meshSources[i].data->levels.size()});
+    }
+    if (places != impl.places) {
+        impl.places = std::move(places);
+        ++impl.placed;
+    }
     return {};
 }
 

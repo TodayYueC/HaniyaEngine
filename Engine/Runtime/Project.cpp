@@ -84,6 +84,18 @@ std::optional<Error> readBuild(const Json& doc, BuildSettings& out) {
     }
     return std::nullopt;
 }
+std::optional<Error> readOptimize(const Json& doc, OptimizeSettings& out) {
+    if (!doc.contains("optimize")) return std::nullopt;
+    const auto& optimize = doc.at("optimize");
+    if (!optimize.is_object()) return Error{ErrorCode::InvalidValue, "optimize", "expected an object"};
+    for (const auto& [key, value] : optimize.items()) {
+        auto* field = key == "levels" ? &out.levels : key == "shareEqual" ? &out.shareEqual : key == "mergeDraws" ? &out.mergeDraws : nullptr;
+        if (!field) return Error{ErrorCode::InvalidValue, "optimize." + key, "unknown setting; use levels, shareEqual, mergeDraws"};
+        if (!value.is_boolean()) return Error{ErrorCode::InvalidValue, "optimize." + key, "expected true or false"};
+        *field = value.get<bool>();
+    }
+    return std::nullopt;
+}
 // Authoring tools wrote { version: 2, projectId, entry: <scene id> } before both used one manifest.
 bool isAuthorForm(const Json& doc) {
     return doc.is_object() && !doc.contains("format") && doc.contains("projectId") && doc.contains("version") && doc.at("version") == 2;
@@ -340,6 +352,7 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
     }
     if (auto err = readLimits(doc, m.limits)) return *err;
     if (auto err = readBuild(doc, m.build)) return *err;
+    if (auto err = readOptimize(doc, m.optimize)) return *err;
     if (auto err = readBuilt(doc, m.built)) return *err;
     auto readMap = [&](const char* key, std::map<std::string, std::string>& dst) -> std::optional<Error> {
         if (!doc.contains(key)) return std::nullopt;

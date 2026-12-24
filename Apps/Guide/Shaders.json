@@ -13,7 +13,8 @@
     "buffers": "[\"wake\"]; made by ctx.createBuffer",
     "storageTextures": "written by a compute shader; named as textures are",
     "attributes": "vertex attributes of the mesh, by the names that createMesh gave them; for the vertex hook and raw shaders",
-    "outputs": "{ \"color\": \"vec4\", \"id\": \"uint\" } makes struct Outputs, which the shader returns; for pass, raw and the output hook"
+    "outputs": "{ \"color\": \"vec4\", \"id\": \"uint\" } makes struct Outputs, which the shader returns; for pass, raw and the output hook",
+    "levels": "true: the vertex hook looks the same on the coarser levels of detail of a mesh, so they are drawn far away; otherwise every vertex of the mesh is there at any distance"
   },
   "inputs": {
     "u.<uniform>": "its value; bool is a uint",

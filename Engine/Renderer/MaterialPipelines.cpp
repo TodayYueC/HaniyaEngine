@@ -122,19 +122,21 @@ const std::string& Renderer::Impl::shaderOf(const render::Frame& frame, const re
     return shader;
 }
 
+bool Renderer::Impl::takesLevels(const render::Frame& frame, const render::DrawItem& item) const {
+    if (item.data->levels.empty()) return false;
+    const auto& shader = frame.materials[item.materialIndex].second.shader;
+    const auto it = shader.empty() ? materials->entries.end() : materials->entries.find(shader);
+    return it == materials->entries.end() || it->second.levels || (it->second.mode != ShaderMode::Raw && !hasHook(it->second.hooks, ShaderHook::Vertex));
+}
+
 bool Renderer::Impl::batchable(const render::Frame& frame, const render::DrawItem& a, const render::DrawItem& b, bool ids) const {
     const auto& ma = frame.materials[a.materialIndex].second;
     const auto& mb = frame.materials[b.materialIndex].second;
     const auto kind = ids ? detail::Kind::Ids : detail::Kind::Opaque;
-    return a.mesh == b.mesh && a.meshVersion == b.meshVersion && a.first == b.first && a.count == b.count &&
+    return a.geometry == b.geometry && a.first == b.first && a.count == b.count &&
            (a.world.determinant() < 0) == (b.world.determinant() < 0) &&
            a.hasScissor == b.hasScissor && (!a.hasScissor || a.scissor == b.scissor) &&
-           ma.effectiveCull() == mb.effectiveCull() &&
-           ma.effectiveBlend() == mb.effectiveBlend() && ma.pixels == mb.pixels &&
-           ma.depthTest == mb.depthTest &&
-           ma.effectiveDepthWrite() == mb.effectiveDepthWrite() &&
-           ma.polygonOffset == mb.polygonOffset && ma.pointSize == mb.pointSize && ma.lineWidth == mb.lineWidth &&
-           shaderOf(frame, a, kind) == shaderOf(frame, b, kind);
+           render::samePipeline(ma, mb) && shaderOf(frame, a, kind) == shaderOf(frame, b, kind);
 }
 
 Result<gpu::PipelineHandle> Renderer::Impl::pipeline(const std::string& name, detail::Kind kind,

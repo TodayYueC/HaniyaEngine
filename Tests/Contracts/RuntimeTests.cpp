@@ -295,10 +295,10 @@ defineSystem({
       ctx.add(id, MeshInstance, { mesh, material: ctx.createMaterial({}) });
       ctx.metric("refused",
         refused(ctx, { antialias: { msaa: 3 } }, "this GPU has 1, 2, 4") + refused(ctx, { antialias: { msaa: 16 } }, "msaa") +
-        refused(ctx, { shadows: { cascades: 8, resolution: 4096 } }, "16384") + refused(ctx, { renderScale: 0 }, "renderScale") +
+        refused(ctx, { shadows: { cascades: 8, resolution: 4096 } }, "16384") + refused(ctx, { renderScale: 0 }, "renderScale") + refused(ctx, { levelOfDetail: -1 }, "levelOfDetail") +
         refused(ctx, { shadow: {} }, "unknown setting") + refused(ctx, { antialias: { taa: 1 } }, "boolean") +
         refused(ctx, { ambient: [1, 2] }, "ambient") + refused(ctx, 4, "null for the defaults"));
-      ctx.setRenderSettings({ antialias: { msaa: 2, taa: true }, renderScale: 0.75, ambient: [0.1, 0.2, 0.3],
+      ctx.setRenderSettings({ antialias: { msaa: 2, taa: true }, renderScale: 0.75, levelOfDetail: 0, ambient: [0.1, 0.2, 0.3],
                               shadows: { distance: 20, cascades: 2, resolution: 2048, bias: 0.001 }, interpolate: false });
     }
     if (ctx.tick === 2n) ctx.setRenderSettings(null);
@@ -320,11 +320,11 @@ defineSystem({
     check(!s->recordStart(1), "record");
     const auto x = [&](std::uint64_t n, float alpha) { return ok(s->extract(n, alpha))->items[0].world.origin.x; };
     for (int i = 0; i < 3; ++i) ok(s->step());
-    check(s->host().metrics().at("refused") == 8 && s->host().metrics().at("msaa") == 3, "bad settings refused");
-    check(seen.size() == 2 && seen[0].msaa == 2 && seen[0].taa && !seen[0].fxaa && seen[0].renderScale == .75f && seen[0].ambient.y == .2f &&
+    check(s->host().metrics().at("refused") == 9 && s->host().metrics().at("msaa") == 3, "bad settings refused");
+    check(seen.size() == 2 && seen[0].msaa == 2 && seen[0].taa && !seen[0].fxaa && seen[0].renderScale == .75f && seen[0].levelOfDetail == 0 && seen[0].ambient.y == .2f &&
           seen[0].shadows.distance == 20 && seen[0].shadows.cascades == 2 && seen[0].shadows.resolution == 2048 && seen[0].shadows.bias == .001f &&
           seen[0].shadows.normalBias == 1.5f && !seen[0].interpolate, "settings arrive");
-    check(seen[1].msaa == 1 && !seen[1].taa && seen[1].renderScale == 1 && seen[1].interpolate, "null restores the defaults");
+    check(seen[1].msaa == 1 && !seen[1].taa && seen[1].renderScale == 1 && seen[1].levelOfDetail == 1 && seen[1].interpolate, "null restores the defaults");
     check(x(1, .25f) == 12.5f && x(2, 1) == 20, "between steps");
     ok(s->step());
     check(x(3, .25f) == 30, "a skipped move is shown at once");
