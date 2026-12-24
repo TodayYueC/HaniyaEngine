@@ -8,7 +8,7 @@ add_library(haniya_extensions STATIC
   Engine/Extensions/Bridge.cpp
   Engine/Extensions/ContentSink.cpp
   Engine/Extensions/Events.cpp
-  Engine/Extensions/Vulkan.cpp
+  Engine/Extensions/NativeParts.cpp
   Engine/Extensions/Contents.cpp)
 target_include_directories(haniya_extensions PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Extensions/include")
 target_link_libraries(haniya_extensions PUBLIC haniya_script haniya_import PRIVATE ${CMAKE_DL_LIBS})

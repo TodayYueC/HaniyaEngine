@@ -4,6 +4,7 @@
 #include <haniya/ext_vulkan.h>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 // Functions of the device, by their names.
 #define FUNCTIONS(X) \
