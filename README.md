@@ -282,7 +282,7 @@ See the [documentation index](Docs/README.md) for everything else.
 
 ## Contributing
 
-Bug reports and suggestions are welcome in [Issues](https://github.com/TodayYueC/HaniyaEngine/issues). Please read the development rules in [AGENTS.md](AGENTS.md) before working on the engine.
+Bug reports and suggestions are welcome in [Issues](https://github.com/TodayYueC/HaniyaEngine/issues).
 
 ## License
 

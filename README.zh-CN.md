@@ -282,7 +282,7 @@ Linux 所需的软件包和构建选项见 [CI 配置](.github/workflows/native.
 
 ## 参与贡献
 
-欢迎通过 [Issues](https://github.com/TodayYueC/HaniyaEngine/issues) 报告问题或提出建议。参与引擎开发前，请阅读 [AGENTS.md](AGENTS.md) 中的开发规范。
+欢迎通过 [Issues](https://github.com/TodayYueC/HaniyaEngine/issues) 报告问题或提出建议。
 
 ## 许可证
 
