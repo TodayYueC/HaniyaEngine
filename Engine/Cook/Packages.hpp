@@ -16,8 +16,10 @@ struct Use {
 };
 // By package. The modules are as esbuild writes them.
 std::map<std::string, Use> used(const Files& modules);
-// The same module, importing dist/npm/ instead of packages. Lines stay where they are.
-std::string rewritten(const std::string& module, const std::string& text);
+// Packages of the engine and of the project (package.haniya) that the game has as modules in dist/, by name. They are not of npm.
+using Own = std::map<std::string, std::string>;
+// The same module, importing dist/npm/ instead of packages, or what `own` says. Lines stay where they are.
+std::string rewritten(const std::string& module, const std::string& text, const Own& own);
 
 struct Bundled {
     Files files;

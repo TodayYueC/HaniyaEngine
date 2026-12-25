@@ -51,7 +51,7 @@ public:
         : settings_(settings), compiler_(v2host::require(gpu::ShaderCompiler::create())),
           play_(settings.play, v2host::require(renderer::bakedMaterials())), root_(play_.manifest().root), painter_(&play_.device()),
           lines_(play_.device(), *compiler_), handles_(play_.device(), *compiler_), editing_(play_, settings.play.project), panels_(play_.device(), *compiler_, settings.play.fonts),
-          scripts_(root_ / "src", {".ts"}), shaders_(root_ / play_.manifest().shadersDir, {".slang", ".shader.json"}),
+          scripts_(root_ / "src", {".ts"}), packages_(root_ / "Packages", {".ts"}), shaders_(root_ / play_.manifest().shadersDir, {".slang", ".shader.json"}),
           project_(root_, {"project.haniya"}), scenes_(root_ / "Scenes", {".json"}),
           build_(root_, v2host::executableDirectory() / "typescript") {
         const auto& built = play_.manifest().built;  // Players of a release have what is compiled and nothing else.
@@ -288,7 +288,8 @@ private:
     }
 
     void look() {
-        if (!scripts_.changed().empty()) rebuild();
+        const bool packages = !packages_.changed().empty();
+        if (!scripts_.changed().empty() || packages) rebuild();
         std::set<fs::path> shaders;
         const auto start = Clock::now();
         for (auto file : shaders_.changed()) {
@@ -472,7 +473,7 @@ private:
     ControlLines control_;
     ControlInput input_;
     TextPanels panels_;
-    FileWatch scripts_, shaders_, project_, scenes_;
+    FileWatch scripts_, packages_, shaders_, project_, scenes_;
     ScriptBuild build_;
     std::vector<std::string> slow_;  // As in V2Host::slowContent.
     std::shared_ptr<script::LoadWatch> reusing_;

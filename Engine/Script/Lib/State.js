@@ -55,6 +55,11 @@
     });
     const state = { components: names, entities: saved, lost };
     if (options.random) state.random = native.randomState();
+    if (options.packages) {
+      state.packages = {};
+      for (const [name, hooks] of native.packages)
+        if (hooks.capture) state.packages[name] = hooks.capture(this, (entity) => pointer(entity, `packages["${name}"]`));
+    }
     return state;
   };
 
@@ -113,6 +118,11 @@
       }
     });
     if (state.random) native.setRandomState(state.random);
+    for (const [name, value] of Object.entries(state.packages ?? {})) {
+      const hooks = native.packages.get(name);
+      if (!hooks?.restore) lost.push(`packages["${name}"]: this game has no such package`);
+      else hooks.restore(this, value, (saved) => { const entity = pointer(saved, `packages["${name}"]`); return entity === 0n ? null : entity; });
+    }
     return { entities: made.map((m) => m.entity), lost };
   };
   native.context({ capture, restore });

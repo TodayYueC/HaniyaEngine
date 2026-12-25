@@ -1,4 +1,5 @@
 #include "Package.hpp"
+#include "Release.hpp"
 #include "Files.hpp"
 #include "Process.hpp"
 #include "Zip.hpp"
@@ -106,7 +107,7 @@ private:
             const auto now = read(at(name), texts);
             if (now.sha256 != each.value("sha256", "") || now.bytes != each.value("bytes", std::uint64_t{0})) return bad(name, "is not the file that was packed");
             if (now.found.empty()) {
-            } else if (name.starts_with("Extensions/")) {
+            } else if (name.starts_with("Extensions/") || name.starts_with("packages/")) {
                 out_.notes.push_back(name + " contains the path " + now.found + " of this computer, as debug information does; link it without");
             } else return bad(name, "contains the path " + now.found + " of this computer");
             out_.bytes += now.bytes;
@@ -129,7 +130,7 @@ private:
         for (const auto& scene : manifest_->scenes) needed.push_back(scene.path);
         if (!manifest_->window.loading.image.empty()) needed.push_back(manifest_->window.loading.image);
         for (const auto& extension : manifest_->extensions)
-            if (std::ranges::none_of(names_, [&](const auto& name) { return name.starts_with(extension + "."); })) needed.push_back(extension);
+            if (std::ranges::none_of(names_, [&](const auto& name) { return name == extension.path || name.starts_with(extension.path + "."); })) needed.push_back(extension.path);
         for (const auto& name : needed) if (!names_.contains(name)) return bad(name, "is missing, and the game needs it");
         return {};
     }
@@ -138,6 +139,7 @@ private:
         for (const char* name : always) needed.push_back(std::string("licenses/") + name);
         if (!out_.program.ends_with(".exe")) needed.push_back("licenses/mbedtls.txt");
         if (std::ranges::any_of(names_, [](const auto& n) { return n.find("slang-compiler") != n.npos; })) needed.push_back("licenses/slang.txt");
+        for (const auto& package : manifest_->built->packages) needed.push_back(licenseFileOf(package));
         for (const auto& name : names_) {
             const auto dot = name.rfind('.');
             if (name.starts_with("formats/") && !name.ends_with(".txt")) needed.push_back(name.substr(0, dot) + ".txt");

@@ -20,12 +20,22 @@ using base::ErrorCode;
 using world::Status;
 template<class T> using Result = base::Result<T>;
 
+// A library: `path` below `root`, with or without the ending that such files have on this system.
+struct ExtensionFile {
+    std::filesystem::path root;
+    std::string path;
+    std::string package{};  // The one it belongs to, if any.
+    bool operator==(const ExtensionFile&) const = default;
+};
+
 struct ExtensionInfo {
     std::string name;
     std::string version;
     std::string license;
     std::string path;
-    std::string file{};  // The library `path` stands for, below the project root.
+    std::string file{};  // The library `path` stands for, below `root`.
+    std::filesystem::path root{};
+    std::string package{};
     std::string digest;
     std::vector<std::string> functions;
     std::vector<std::string> operators;
@@ -42,7 +52,7 @@ struct NativePart {
     std::shared_ptr<const void> library;  // Keeps the description where nothing else does.
 };
 // Asks extensions without registering them, for the needs of a device that is still to be made.
-[[nodiscard]] Result<std::vector<NativePart>> nativeParts(const std::filesystem::path& projectRoot, const std::vector<std::string>& relPaths);
+[[nodiscard]] Result<std::vector<NativePart>> nativeParts(const std::vector<ExtensionFile>& files);
 
 // Owns loaded project native extension libraries. Must outlive any Simulation/Host using its callbacks;
 // destructor invokes each extension's unregister(state) and unloads all dynamic libraries in reverse order.
@@ -53,8 +63,8 @@ public:
     ExtensionManager(const ExtensionManager&) = delete;
     ExtensionManager& operator=(const ExtensionManager&) = delete;
 
-    // Loads and validates one extension relative to projectRoot. Any error leaves manager & targets untouched.
-    [[nodiscard]] Status load(const std::filesystem::path& projectRoot, std::string_view relPath,
+    // Loads and validates one extension. Any error leaves manager & targets untouched.
+    [[nodiscard]] Status load(const ExtensionFile& file,
                               world::Simulation& simulation, content::Registry& registry,
                               const std::shared_ptr<assets::Importers>& importers, script::Services& services);
     // The host whose components native systems query. Call it before the first step.

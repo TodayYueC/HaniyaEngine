@@ -80,7 +80,7 @@ world::Status V2Play::start() {
     if (auto* error = std::get_if<base::Error>(&loaded)) return *error;
     const auto extensions = std::exchange(manifest_, std::get<runtime::ProjectManifest>(std::move(loaded))).extensions;
     if (manifest_.extensions != extensions) {
-        auto plan = native::plan(manifest_.root, manifest_.extensions, *instance_, device_->adapter().index);
+        auto plan = native::plan(manifest_.extensions, *instance_, device_->adapter().index);
         if (auto* error = std::get_if<base::Error>(&plan)) return *error;
         plan_ = std::get<native::Plan>(std::move(plan));
         if (plan_.needs != device_->needs())

@@ -198,7 +198,7 @@ std::map<std::string, Use> used(const Files& modules) {
     return out;
 }
 
-std::string rewritten(const std::string& module, const std::string& text) {
+std::string rewritten(const std::string& module, const std::string& text, const Own& own) {
     std::string up, out;
     for (const char c : module) if (c == '/') up += "../";
     if (up.empty()) up = "./";
@@ -206,6 +206,11 @@ std::string rewritten(const std::string& module, const std::string& text) {
     for (const auto& found : importsOf(text)) {
         const auto name = text.substr(found.name, found.end - found.name);
         if (!isPackage(name)) continue;
+        if (const auto it = own.find(name); it != own.end()) {
+            out += text.substr(done, found.name - done) + up + it->second;
+            done = found.end;
+            continue;
+        }
         auto head = text.substr(found.what, found.name - found.what);
         // What an old module exports is known only when it runs, so all of it comes as one object.
         if (const auto star = head.find("* as "); star != head.npos) {

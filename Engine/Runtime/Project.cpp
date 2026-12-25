@@ -2,47 +2,13 @@
 #include <haniya/import/Import.hpp>
 #include <haniya/runtime/Project.hpp>
 #include "ActionMap.hpp"
-#include <nlohmann/json.hpp>
-#include <algorithm>
-#include <fstream>
+#include "ManifestFields.hpp"
 #include <iterator>
-#include <sstream>
 
 namespace haniya::runtime {
 namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
-
-Result<std::string> readTextFile(const fs::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return Error{ErrorCode::MissingInput, base::pathText(file), "cannot open file"};
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
-}
-
-Result<std::string> requireRelPath(const Json& obj, const char* key, const std::string& fallback, bool required) {
-    if (!obj.contains(key)) {
-        if (required) return Error{ErrorCode::MissingInput, key, std::string("missing required field: ") + key};
-        return fallback;
-    }
-    if (!obj.at(key).is_string()) return Error{ErrorCode::InvalidValue, key, "expected relative path string"};
-    const std::string val = obj.at(key).get<std::string>();
-    if (!isCleanRelativePath(val))
-        return Error{ErrorCode::OutsideRoot, key, "path must be a clean root-relative POSIX path"};
-    return val;
-}
-
-// A name nobody reads would look as if it had been understood.
-std::optional<Error> onlyKnown(const Json& object, const std::string& at, std::initializer_list<std::string_view> names) {
-    for (const auto& [key, value] : object.items()) {
-        if (std::ranges::find(names, key) != names.end()) continue;
-        std::string known;
-        for (const auto name : names) (known += known.empty() ? "" : ", ") += name;
-        return Error{ErrorCode::InvalidValue, at + key, "unknown setting; use " + known};
-    }
-    return std::nullopt;
-}
 
 std::optional<Error> readLimits(const Json& doc, ProjectLimits& out) {
     if (!doc.contains("limits")) return std::nullopt;
@@ -236,6 +202,7 @@ std::optional<Error> readBuilt(const Json& doc, std::optional<BuiltContent>& out
         if (!isCleanRelativePath(b.shaders->path) || b.shaders->sha256.size() != 64) return Error{ErrorCode::Corrupt, "built.shaders", "not written by haniya build --out"};
     }
     b.shaderCompiler = built.value("shaderCompiler", false);
+    if (built.contains("packages")) for (const auto& p : built.at("packages")) b.packages.push_back(text(p, "name"));
     out = std::move(b);
     return std::nullopt;
 }
@@ -270,6 +237,13 @@ bool isCleanRelativePath(std::string_view rel) {
         pos = slash + 1;
     }
     return true;
+}
+
+// The scripts say so by importing it, which puts its modules among theirs. One without scripts is there to be used.
+bool ProjectManifest::uses(const Package& package) const {
+    if (package.entry.empty()) return true;
+    std::error_code ec;
+    return fs::is_regular_file(root / base::pathOf(modulesDir + "/" + package.module()), ec);
 }
 
 bool isV2Project(const fs::path& path) {
@@ -317,7 +291,7 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
         return Error{ErrorCode::Unsupported, "format", "expected v2 project manifest with format == 2"};
 
     if (auto err = onlyKnown(doc, "", {"format", "id", "projectId", "name", "version", "entry", "source", "modulesDir", "shadersDir", "assetsDir", "tickHz", "window", "actions", "fonts",
-                                       "sounds", "extensions", "scenes", "startScene", "assets", "limits", "build", "optimize", "built"})) return *err;
+                                       "sounds", "extensions", "packages", "scenes", "startScene", "assets", "limits", "build", "optimize", "built"})) return *err;
     if (!doc.contains("id") || !doc.at("id").is_string())
         return Error{ErrorCode::InvalidId, "id", "project id string is required"};
     auto idRes = base::parseId<ProjectId>(doc.at("id").get<std::string>(), "id");
@@ -440,6 +414,7 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
         m.actions = std::get<ActionMap::Map>(std::move(actions));
     }
 
+    std::vector<extensions::ExtensionFile> own;
     if (doc.contains("extensions")) {
         if (!doc.at("extensions").is_array())
             return Error{ErrorCode::InvalidValue, "extensions", "expected array of clean root-relative paths"};
@@ -450,9 +425,23 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
             const std::string rel = item.get<std::string>();
             if (!isCleanRelativePath(rel))
                 return Error{ErrorCode::OutsideRoot, "extensions[" + std::to_string(i) + "]", "extension path escapes project root"};
-            m.extensions.push_back(rel);
+            own.push_back({m.root, rel});
         }
     }
+    if (doc.contains("packages")) {
+        std::map<std::string, std::string> wanted;
+        if (!doc.at("packages").is_object()) return Error{ErrorCode::InvalidValue, "packages", "expected names with versions, such as {\"@haniya/physics-jolt\": \"^1.0\"}"};
+        for (const auto& [name, range] : doc.at("packages").items()) {
+            if (!range.is_string() || !isRange(range.get<std::string>())) return Error{ErrorCode::InvalidValue, "packages." + name, "expected a version such as \"^1.2\", \"1\" or \"*\""};
+            wanted[name] = range.get<std::string>();
+        }
+        auto found = resolvePackages(m.root, wanted);
+        if (auto* error = std::get_if<Error>(&found)) return *error;
+        m.packages = std::get<std::vector<Package>>(std::move(found));
+        for (const auto& p : m.packages)
+            if (!p.library.empty() && m.uses(p)) m.extensions.push_back({p.folder, p.library, p.name});
+    }
+    m.extensions.insert(m.extensions.end(), own.begin(), own.end());
 
     return m;
 }

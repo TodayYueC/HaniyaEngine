@@ -97,6 +97,9 @@ public:
     std::string source(std::string text) const;
     std::vector<TestInfo> tests() const;
     [[nodiscard]] Result<std::string> resumeTest(std::size_t test, std::string_view answer = "null", bool fresh = false);
+    // The packages whose modules called definePackage, and what one answers to a question; both are JSON.
+    std::vector<std::string> packages() const;
+    [[nodiscard]] Result<std::string> askPackage(const std::string& name, std::string_view question = "null");
     std::size_t scriptBytes() const noexcept;  // In use by the script heap.
     std::vector<SystemDesc> systems() const;
 

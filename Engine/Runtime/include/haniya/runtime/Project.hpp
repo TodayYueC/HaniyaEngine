@@ -2,6 +2,8 @@
 // v2 project manifest (project.haniya, format 2). Zero third-party types appear here.
 #include <haniya/base/Id.hpp>
 #include <haniya/base/Result.hpp>
+#include <haniya/extensions/Loader.hpp>
+#include <haniya/runtime/Packages.hpp>
 #include <haniya/script/Input.hpp>
 #include <array>
 #include <cstdint>
@@ -85,6 +87,7 @@ struct BuiltContent {
     std::optional<Scripts> scripts{};
     struct File { std::string path, sha256; };
     std::optional<File> shaders{};  // The compiled ones; whoever draws loads them.
+    std::vector<std::string> packages{};  // Names of the optional packages that came along.
     bool shaderCompiler = false;    // The game may write further ones while it runs.
 };
 std::string platformName();  // "windows-x64", "linux-arm64"...
@@ -112,10 +115,13 @@ struct ProjectManifest {
     std::vector<AssetEntry> assets{};
     std::map<std::string, std::string> fonts{};
     std::map<std::string, std::string> sounds{};
-    std::vector<std::string> extensions{};
+    std::vector<Package> packages{};  // "packages" and all that those need, each after what it needs. A release has none: they are part of it.
+    std::vector<extensions::ExtensionFile> extensions{};  // Of the packages that the scripts use, and of the project.
     std::map<std::string, std::vector<script::ActionBinding>> actions{};
     std::filesystem::path root{};
     std::filesystem::path manifestPath{};
+
+    bool uses(const Package& package) const;
 };
 
 bool isV2Project(const std::filesystem::path& path);

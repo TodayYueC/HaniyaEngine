@@ -256,9 +256,9 @@ void emitStepContextDts(std::ostream& out) {
     readonly net: Network;
     /**
      * The chosen components of entities as plain values: of all that have every component of the first list, or of the entities in it.
-     * With random also what ctx.random gives next. Reads the components, so the system declares them.
+     * With random also what ctx.random gives next, with packages what the packages in use keep, such as speeds in physics. Reads the components, so the system declares them.
      */
-    capture(which: readonly QueryableRef[] | readonly EntityId[], components: readonly QueryableRef[], options?: { random?: boolean }): WorldState;
+    capture(which: readonly QueryableRef[] | readonly EntityId[], components: readonly QueryableRef[], options?: { random?: boolean; packages?: boolean }): WorldState;
     /**
      * Brings captured entities back when the step ends, and returns them in the order of the state; what the scene has lost since is undefined.
      * replace names components: entities that have them all and are not in the state are destroyed.

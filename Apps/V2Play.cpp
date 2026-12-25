@@ -38,7 +38,7 @@ V2Play::V2Play(const PlayOptions& options, std::unique_ptr<renderer::Materials> 
     gpu::DeviceOptions device;
     device.adapter = v2pipeline::adapterNamed(*instance_, options.gpu);
     device.timing = options.timing;
-    plan_ = get(native::plan(manifest_.root, manifest_.extensions, *instance_, device.adapter));
+    plan_ = get(native::plan(manifest_.extensions, *instance_, device.adapter));
     device.needs = plan_.needs;
     if (!options.data.empty()) data_.emplace(options.data);
     else data_ = get(V2Data::forProject(manifest_.id.text()));

@@ -4,11 +4,13 @@
 #include "Packages.hpp"
 #include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
+#include <haniya/runtime/Packages.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <fstream>
 #include <future>
+#include <utility>
 
 namespace haniya::cook {
 namespace fs = std::filesystem;
@@ -40,14 +42,17 @@ Error wrong(std::string text) { return {ErrorCode::InvalidValue, {}, std::move(t
 struct Places {
     fs::path root, source, modules;
     std::string prefix;  // The folder of the modules in the project, as "dist".
+    std::vector<runtime::Package> packages{};
 };
+// A .ts file and the module it becomes, without endings: "rules", "packages/@haniya/physics-jolt/index".
+struct Script { std::string module; fs::path file; };
 Result<Places> placesOf(const fs::path& project) {
     auto loaded = runtime::loadProject(project);
     if (auto* error = std::get_if<Error>(&loaded)) return *error;
     const auto& manifest = std::get<0>(loaded);
     std::error_code ec;
     const auto root = fs::absolute(manifest.root, ec);
-    return Places{root, root / "src", root / base::pathOf(manifest.modulesDir), manifest.modulesDir};
+    return Places{root, root / "src", root / base::pathOf(manifest.modulesDir), manifest.modulesDir, manifest.packages};
 }
 // Relative to the folder, in order.
 std::vector<std::string> below(const fs::path& folder, std::string_view ending) {
@@ -58,12 +63,16 @@ std::vector<std::string> below(const fs::path& folder, std::string_view ending) 
     std::sort(out.begin(), out.end());
     return out;
 }
-std::vector<std::string> sourcesOf(const Places& places) {
-    auto all = below(places.source, ".ts");
-    std::erase_if(all, [](const auto& name) { return name.ends_with(".d.ts"); });
-    return all;
-}
 std::string bare(const std::string& name, std::size_t ending) { return name.substr(0, name.size() - ending); }
+std::vector<Script> scriptsIn(const fs::path& folder, const std::string& modules, bool tests) {
+    std::vector<Script> out;
+    for (const auto& name : below(folder, ".ts"))
+        if (!name.ends_with(".d.ts") && (tests || !name.ends_with(".test.ts"))) out.push_back({modules + bare(name, 3), folder / base::pathOf(name)});
+    return out;
+}
+std::vector<Script> sourcesOf(const Places& places) { return scriptsIn(places.source, "", true); }
+fs::path sourceOf(const runtime::Package& p) { return (p.folder / base::pathOf(p.entry)).parent_path(); }
+std::vector<Script> sourcesOf(const runtime::Package& p) { return scriptsIn(sourceOf(p), p.modules(), false); }
 std::string digestOf(const fs::path& source, const std::string& installed) { return base::sha256(textOf(source) + '\0' + installed); }
 std::string installedIn(const fs::path& root) { return textOf(root / "node_modules" / ".package-lock.json"); }
 
@@ -80,15 +89,16 @@ std::string typeErrors(const std::string& said, const fs::path& root) {
             auto place = line.substr(open + 1, close - open - 1);
             std::replace(place.begin(), place.end(), ',', ':');
             auto file = base::pathOf(line.substr(0, open));
-            if (file.is_absolute()) file = file.lexically_relative(root);
+            if (file.is_absolute())  // Those of the engine's packages stay as they are.
+                if (const auto near = file.lexically_relative(root); !near.empty() && *near.begin() != "..") file = near;
             line = base::pathText(file) + ":" + place + ": " + line.substr(close + 9);
         }
         if (!line.empty()) out += (out.empty() ? "" : "\n") + line;
     }
     return out;
 }
-// "X [ERROR] what\n\n    main.ts:12:5:\n" of esbuild, which runs in src/ and counts columns from 0.
-std::string syntaxErrors(const std::string& said) {
+// "X [ERROR] what\n\n    main.ts:12:5:\n" of esbuild, which runs in src/ or the like and counts columns from 0.
+std::string syntaxErrors(const std::string& said, const std::string& folder) {
     std::string out;
     const std::string_view mark = "[ERROR] ";
     for (auto at = said.find(mark); at != said.npos; at = said.find(mark, at + 1)) {
@@ -100,7 +110,7 @@ std::string syntaxErrors(const std::string& said) {
         const auto colon = place.rfind(':');
         if (colon == place.npos || place.find('\n') != place.npos) continue;
         place = place.substr(0, colon + 1) + std::to_string(std::atoi(place.c_str() + colon + 1) + 1);
-        out += (out.empty() ? "src/" : "\nsrc/") + place + ": " + what;
+        out += (out.empty() ? "" : "\n") + folder + "/" + place + ": " + what;
     }
     return out.empty() ? said : out;
 }
@@ -167,8 +177,10 @@ private:
     }
     // What is wrong, or nothing.
     Result<std::string> check(const std::atomic<bool>& enough) {
+        Json paths{{"@haniya/engine", {shown(kept_ / "engine.d.ts")}}};
+        for (const auto& p : places_.packages) if (!p.entry.empty()) paths[p.name] = {shown(p.folder / base::pathOf(p.entry))};
         Json options{{"target", "ES2022"}, {"module", "ESNext"}, {"moduleResolution", "bundler"}, {"strict", true}, {"skipLibCheck", false}, {"noEmit", true}, {"types", Json::array()},
-                     {"paths", {{"@haniya/engine", {shown(kept_ / "engine.d.ts")}}}}};
+                     {"paths", std::move(paths)}};
         if (!job_.check) options["incremental"] = true, options["tsBuildInfoFile"] = shown(kept_ / "types.json");
         const auto config = kept_ / "tsconfig.json";
         if (auto error = put(config, Json{{"compilerOptions", options}, {"include", {shown(places_.source) + "/**/*.ts"}}}.dump())) return *error;
@@ -183,33 +195,82 @@ private:
     }
     Result<Ran> esbuild(const Command& command) { return cook::run({"esbuild", "[ERROR] ", logs_ / "esbuild.log"}, command, made_.notes); }
 
-    Status transpile() {
-        const auto out = work_.path() / "dist";
-        for (std::size_t at = 0; at < sources_.size();) {  // A command line holds 32767 characters on Windows.
+    // `folder` is what `scripts` are below; errors call it `named`. The modules go to dist/`into`.
+    Status transpile(const std::vector<Script>& scripts, const fs::path& folder, const std::string& named, const std::string& into) {
+        const auto out = work_.path() / "dist" / base::pathOf(into);
+        for (std::size_t at = 0; at < scripts.size();) {  // A command line holds 32767 characters on Windows.
             Command command{job_.tools / esbuildName, {"--format=esm", "--target=es2022", "--sourcemap=external", "--sources-content=false", "--outbase=.", "--outdir=" + shown(out),
-                                                       "--log-limit=0", "--color=false"}, places_.source};
-            for (std::size_t length = 0; at < sources_.size() && length < 20000; ++at) {
-                length += sources_[at].size() + 5;
-                command.arguments.push_back("./" + sources_[at]);
+                                                       "--log-limit=0", "--color=false"}, folder};
+            for (std::size_t length = 0; at < scripts.size() && length < 20000; ++at) {
+                command.arguments.push_back("./" + base::pathText(scripts[at].file.lexically_relative(folder)));
+                length += command.arguments.back().size() + 3;
             }
             command.stop = [&] { return stopped(); };
             auto ran = esbuild(command);
             if (auto* error = std::get_if<Error>(&ran)) return *error;
-            if (std::get<0>(ran).code) return wrong(syntaxErrors(std::get<0>(ran).output));
+            if (std::get<0>(ran).code) return wrong(syntaxErrors(std::get<0>(ran).output, named));
         }
-        for (const auto& name : below(out, ".js")) files_[name] = textOf(out / base::pathOf(name));
+        for (const auto& name : below(out, ".js")) files_[into + name] = textOf(out / base::pathOf(name));
         return {};
+    }
+    // The scripts of the project, then the packages that they import, and those that these import.
+    Status transpile() {
+        for (const auto& [module, file] : sources_)
+            if (module.starts_with("packages/")) return Error{ErrorCode::Conflict, "src/packages", "is where packages go; use another name"};
+        if (auto error = transpile(sources_, places_.source, "src", "")) return error;
+        std::string missing;
+        for (bool more = true; std::exchange(more, false);)
+            for (const auto& [name, use] : packages::used(files_)) {
+                if (own_.contains(name)) continue;
+                const auto it = std::ranges::find(places_.packages, name, &runtime::Package::name);
+                if (it == places_.packages.end()) {
+                    if (const auto text = notNamed(name, *use.from.begin()); !text.empty() && missing.find(text) == missing.npos) missing += (missing.empty() ? "" : "\n") + text;
+                    continue;
+                }
+                if (it->entry.empty()) return wrong(sourceName(*use.from.begin()) + " imports \"" + name + "\", which has no scripts; what its library adds is there without that");
+                own_[name] = it->module();
+                const auto scripts = sourcesOf(*it);
+                if (auto error = transpile(scripts, sourceOf(*it), shown(sourceOf(*it)), it->modules())) return error;
+                sources_.insert(sources_.end(), scripts.begin(), scripts.end());
+                // Without it nobody could find out what a package does in a running game; a package for builds does nothing there.
+                const bool defines = std::ranges::any_of(files_, [&](const auto& f) { return f.first.starts_with(it->modules()) && f.second.find("definePackage(") != f.second.npos; });
+                if (const bool runs = it->use == runtime::Package::Use::Runtime; defines != runs)
+                    return wrong(shown(it->folder / base::pathOf(it->entry)) + (runs ? ": the scripts of a runtime package call definePackage(\"" + name + "\", { state: ... }), which says what it is doing"
+                                                                                     : ": a package for builds does nothing in games, so it cannot call definePackage"));
+                more = true;
+            }
+        if (!missing.empty()) return wrong(std::move(missing));
+        return {};
+    }
+    // A package of the engine or of the project that project.haniya, or the package that imports it, does not name.
+    std::string notNamed(const std::string& name, const std::string& module) const {
+        for (const auto& folder : {places_.root / "Packages", runtime::enginePackages()}) {
+            const auto all = runtime::packagesIn(folder);
+            const auto it = all.find(name);
+            const auto* package = it == all.end() ? nullptr : std::get_if<runtime::Package>(&it->second);
+            if (!package) continue;
+            const auto importer = std::ranges::find_if(places_.packages, [&](const auto& p) { return module.starts_with(p.modules()); });
+            return sourceName(module) + " imports the package \"" + name + "\"; add it to " +
+                         (importer == places_.packages.end() ? "project.haniya: \"packages\": {\"" : "the \"dependencies\" of " + shown(importer->folder / "package.haniya") + ": {\"") + name + "\": \"^" + package->version + "\"}";
+        }
+        return {};
+    }
+    std::string sourceName(const std::string& module) const {
+        const auto it = std::ranges::find(sources_, bare(module, 3), &Script::module);
+        return it == sources_.end() ? module : module.starts_with("packages/") ? shown(it->file) : "src/" + it->module + ".ts";
     }
 
     // Packages of npm, and source maps with paths from dist/.
     Status link() {
         const auto out = work_.path() / "dist";
-        const auto uses = packages::used(files_);
+        auto uses = packages::used(files_);
+        const bool any = !uses.empty();
+        std::erase_if(uses, [&](const auto& use) { return own_.contains(use.first); });
+        if (any) for (auto& [name, text] : files_) text = packages::rewritten(name, text, own_);
         if (!uses.empty()) {
             const std::string folder = packages::folder;
             for (const auto& [name, text] : files_)
                 if (name.starts_with(folder + "/")) return Error{ErrorCode::Conflict, "src/" + folder, "is where packages go; use another name"};
-            for (auto& [name, text] : files_) text = packages::rewritten(name, text);
             auto bundled = packages::bundle(uses, places_.root, work_.path(), [&](const std::vector<std::string>& arguments, bool& good) -> Result<std::string> {
                 Command command{job_.tools / esbuildName, arguments, places_.root};
                 command.stop = [&] { return stopped(); };
@@ -224,13 +285,14 @@ private:
             files_.merge(std::get<0>(bundled).files);
         }
         const auto installed = installedIn(places_.root);
-        for (const auto& source : sources_) {
-            const auto module = bare(source, 3) + ".js";
+        for (const auto& [name, file] : sources_) {
+            const auto module = name + ".js";
             const auto map = out / base::pathOf(module + ".map"), written = places_.modules / base::pathOf(module);
             auto text = Json::parse(textOf(map), nullptr, false);
             if (!text.is_object()) return Error{ErrorCode::Corrupt, shown(map), "is no source map"};
-            text["sources"] = {base::pathText((places_.source / base::pathOf(source)).lexically_relative(written.parent_path()))};
-            text[madeFrom] = digestOf(places_.source / base::pathOf(source), installed);
+            const auto near = file.lexically_relative(written.parent_path());  // None on another drive.
+            text["sources"] = {base::pathText(near.empty() ? file : near)};
+            text[madeFrom] = digestOf(file, installed);
             files_[module + ".map"] = text.dump();
         }
         return {};
@@ -279,7 +341,9 @@ private:
     const WorkFolder work_{"typescript"};
     const fs::path kept_ = job_.check ? work_.path() : places_.root / ".haniya";  // From one time to the next.
     const fs::path logs_ = places_.root / ".haniya";
-    std::vector<std::string> sources_, typeNotes_;  // The latter while the types are checked beside the rest.
+    std::vector<Script> sources_;
+    packages::Own own_;  // The packages that something imports.
+    std::vector<std::string> typeNotes_;  // While the types are checked beside the rest.
     Files files_;
     ScriptsMade made_;
 };
@@ -295,21 +359,24 @@ ScriptState scriptState(const fs::path& project) {
     const auto found = placesOf(project);
     const auto* places = std::get_if<Places>(&found);
     if (!places) return ScriptState::None;  // Whoever opens the project says why it cannot be read.
-    const auto sources = sourcesOf(*places);
+    auto sources = sourcesOf(*places);
     if (sources.empty()) return ScriptState::None;
+    for (const auto& p : places->packages)
+        if (std::error_code ec; !p.entry.empty() && fs::is_regular_file(places->modules / base::pathOf(p.module()), ec))
+            for (auto& script : sourcesOf(p)) sources.push_back(std::move(script));
     if (below(places->modules, ".js").empty()) return ScriptState::Missing;
     Files made;  // The digests by the names of the sources.
     for (const auto& map : below(places->modules, ".js.map")) {
         const auto text = Json::parse(textOf(places->modules / base::pathOf(map)), nullptr, false);
-        if (text.is_object() && text.contains(madeFrom)) made[bare(map, 7) + ".ts"] = text.value(madeFrom, "");
+        if (text.is_object() && text.contains(madeFrom)) made[bare(map, 7)] = text.value(madeFrom, "");
     }
     if (made.empty()) return ScriptState::Foreign;
     const auto installed = installedIn(places->root);
-    for (const auto& source : sources) {
-        const auto it = made.find(source);
-        if (it == made.end() || it->second != digestOf(places->source / base::pathOf(source), installed)) return ScriptState::Stale;
+    for (const auto& [module, file] : sources) {
+        const auto it = made.find(module);
+        if (it == made.end() || it->second != digestOf(file, installed)) return ScriptState::Stale;
         made.erase(it);
-        if (std::error_code ec; !fs::is_regular_file(places->modules / base::pathOf(bare(source, 3) + ".js"), ec)) return ScriptState::Stale;
+        if (std::error_code ec; !fs::is_regular_file(places->modules / base::pathOf(module + ".js"), ec)) return ScriptState::Stale;
     }
     return made.empty() ? ScriptState::Current : ScriptState::Stale;
 }

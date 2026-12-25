@@ -32,6 +32,13 @@ if(BUILD_TESTING)
   target_link_libraries(ExtensionContentTests PRIVATE haniya_runtime)
   add_test(NAME ExtensionContent COMMAND ExtensionContentTests $<TARGET_FILE:ContentExtension> "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Fixtures")
 
+  foreach(package score blob)  # Libraries of Tests/Fixtures/Packages.
+    add_library(test_${package} MODULE Tests/Fixtures/Packages/library.cpp)
+    target_link_libraries(test_${package} PRIVATE haniya_ext_headers)
+    set_target_properties(test_${package} PROPERTIES PREFIX "")
+  endforeach()
+  target_compile_definitions(test_score PRIVATE RUNTIME_PACKAGE)
+
   foreach(bad_idx 1 2 3 4 5 6)
     add_library(BadExtension${bad_idx} MODULE Tests/Contracts/BadExtension.cpp)
     target_link_libraries(BadExtension${bad_idx} PRIVATE haniya_ext_headers)

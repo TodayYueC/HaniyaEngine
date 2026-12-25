@@ -178,6 +178,8 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   set_tests_properties(NativeExtension PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
   add_test(NAME WindowReads COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/WindowReads.py" $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(WindowReads PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")
+  add_test(NAME V2Packages COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/Packages.py" $<TARGET_FILE:haniya> $<TARGET_FILE:test_score> $<TARGET_FILE:test_blob> ${v2_validation_args})
+  set_tests_properties(V2Packages PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   foreach(test V2Guide NpmPackages)
     add_test(NAME ${test} COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/${test}.py" $<TARGET_FILE:haniya> ${v2_validation_args})
     set_tests_properties(${test} PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}")

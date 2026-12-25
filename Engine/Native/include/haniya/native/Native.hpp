@@ -19,7 +19,7 @@ struct Plan {
     std::map<std::string, std::string> unavailable;
 };
 // Fails when an extension cannot do without something that the GPU lacks, and names it.
-[[nodiscard]] Result<Plan> plan(const std::filesystem::path& projectRoot, const std::vector<std::string>& extensions,
+[[nodiscard]] Result<Plan> plan(const std::vector<extensions::ExtensionFile>& files,
                                 const gpu::Instance& instance, std::optional<std::uint32_t> adapter);
 
 // The parts of a session's extensions on one device. It ends before the session and the device.

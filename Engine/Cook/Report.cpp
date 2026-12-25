@@ -103,6 +103,9 @@ Json summary(const Report& r) {
     if (r.released) {
         out["released"]["shaders"] = r.released->shaders;
         out["released"]["scripts"] = r.released->compiler.empty() ? Json("interpreted") : Json{{"compiler", r.released->compiler}, {"compiledFunctions", r.released->compiledFunctions}, {"interpreted", r.released->interpreted}, {"bytes", r.released->scriptBytes}};
+        Json packages = Json::object();
+        for (const auto& [name, version] : r.released->packages) packages[name] = version;
+        if (!packages.empty()) out["released"]["packages"] = std::move(packages);
         if (r.released->package) out["released"]["package"] = packageJson(*r.released->package);
         // Every change by hand that the code does not agree with, and how many it does.
         Json edits = Json::array();

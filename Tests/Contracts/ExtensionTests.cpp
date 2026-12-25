@@ -167,7 +167,7 @@ void testAtomicLoadRollback(const fs::path& tmp, const fs::path& sampleLib) {
         script::Services svc;
         const auto table = std::make_shared<assets::Importers>(importers::standard());
         extensions::ExtensionManager mgr;
-        auto err = mgr.load(dir, extRel, sim, reg, table, svc);
+        auto err = mgr.load({dir, extRel}, sim, reg, table, svc);
         check(err.has_value() && err->code == base::ErrorCode::Conflict, "colliding system returns Conflict");
         check(!reg.operators().contains("ext_quad"), "failed load left no residual operator in registry");
         check(svc.nativeFunctions.empty() && mgr.loaded().empty(), "failed load left no residual functions or records");
@@ -185,7 +185,7 @@ void testAtomicLoadRollback(const fs::path& tmp, const fs::path& sampleLib) {
         script::Services svc;
         const auto table = std::make_shared<assets::Importers>(importers::standard());
         extensions::ExtensionManager mgr;
-        auto err = mgr.load(dir, extRel, sim, reg, table, svc);
+        auto err = mgr.load({dir, extRel}, sim, reg, table, svc);
         check(err.has_value() && err->code == base::ErrorCode::Locked, "started simulation rejects load with Locked");
         check(!reg.operators().contains("ext_quad"), "locked load left no residual operator");
         check(svc.nativeFunctions.empty() && mgr.loaded().empty(), "locked load left no residual functions");
@@ -215,28 +215,28 @@ void testNegativeExtensionCases(const fs::path& tmp, const fs::path& badAbi, con
     const auto table = std::make_shared<assets::Importers>(importers::standard());
     extensions::ExtensionManager mgr;
 
-    auto e1 = mgr.load(dir, pAbi, sim, reg, table, svc);
+    auto e1 = mgr.load({dir, pAbi}, sim, reg, table, svc);
     check(e1.has_value() && e1->code == base::ErrorCode::Unsupported && e1->message.find("ABI 103") != std::string::npos &&
           e1->message.find("rebuild") != std::string::npos, "a newer ABI is refused by number before anything is called");
-    auto old = mgr.load(dir, copyExt(oldAbi, "old_abi"), sim, reg, table, svc);
+    auto old = mgr.load({dir, copyExt(oldAbi, "old_abi")}, sim, reg, table, svc);
     check(old.has_value() && old->code == base::ErrorCode::Unsupported && old->message.find("rebuild") != std::string::npos,
           "an extension from before ABI 2 is refused before anything is called");
 
-    auto e2 = mgr.load(dir, pSize, sim, reg, table, svc);
+    auto e2 = mgr.load({dir, pSize}, sim, reg, table, svc);
     check(e2.has_value() && e2->code == base::ErrorCode::InvalidValue, "small struct_size rejected");
 
-    auto e3 = mgr.load(dir, pNoSym, sim, reg, table, svc);
+    auto e3 = mgr.load({dir, pNoSym}, sim, reg, table, svc);
     check(e3.has_value() && e3->code == base::ErrorCode::MissingInput, "missing register symbol rejected");
 
-    auto e4 = mgr.load(dir, "Extensions/does_not_exist", sim, reg, table, svc);
+    auto e4 = mgr.load({dir, "Extensions/does_not_exist"}, sim, reg, table, svc);
     check(e4.has_value() && e4->code == base::ErrorCode::MissingInput, "missing binary rejected");
 
-    auto e5 = mgr.load(dir, "../outside", sim, reg, table, svc);
+    auto e5 = mgr.load({dir, "../outside"}, sim, reg, table, svc);
     check(e5.has_value() && e5->code == base::ErrorCode::OutsideRoot, "escaping path rejected");
 
-    auto e6 = mgr.load(dir, pFail, sim, reg, table, svc);
+    auto e6 = mgr.load({dir, pFail}, sim, reg, table, svc);
     check(e6.has_value() && e6->message.find("intentional init failure") != std::string::npos, "non-zero register rejected");
-    auto e7 = mgr.load(dir, pBadSig, sim, reg, table, svc);
+    auto e7 = mgr.load({dir, pBadSig}, sim, reg, table, svc);
     check(e7.has_value() && e7->code == base::ErrorCode::InvalidValue &&
           e7->message.find("rejected bad dts_sig/name") != std::string::npos,
           "control chars and semicolons in dts_sig/name rejected");

@@ -171,6 +171,8 @@ struct Instance {
     std::vector<DefinedShader> shaders;
     std::vector<TestEntry> tests;
     JSValue testDriver = JS_UNDEFINED;
+    std::vector<std::string> packages;      // What definePackage named.
+    JSValue packageAsker = JS_UNDEFINED;    // Lib/Package.js
     bool testing = false;  // What runs belongs to a test and not to the game.
     struct TaskEntry { std::string module; JSValue run = JS_UNDEFINED; };
     std::map<std::string, TaskEntry> tasks;  // What defineTask registers, by name.
@@ -518,6 +520,8 @@ void emitGpuReadDts(std::ostream& out);
 void attachRays(JSContext* ctx, JSValue obj);
 void emitRayDts(std::ostream& out);
 void attachTestNatives(JSContext* ctx, JSValue native, Instance& inst);
+void attachPackageNatives(JSContext* ctx, JSValue native);  // PackageApi.cpp
+void emitPackageDts(std::ostream& out);
 void emitDebugDts(std::ostream& out);
 void emitTestingDts(std::ostream& out);
 void attachActions(JSContext* ctx, JSValue obj);

@@ -24,7 +24,7 @@ struct Project {
     explicit Project(const fs::path& library) : root(fs::temp_directory_path() / "haniya-extension-content") {
         fs::create_directories(root);
         fs::copy_file(library, root / library.filename(), fs::copy_options::overwrite_existing);
-        if (auto error = extensions.load(root, library.filename().string(), simulation, registry, importers, services)) throw std::runtime_error(error->path + ": " + error->message);
+        if (auto error = extensions.load({root, library.filename().string()}, simulation, registry, importers, services)) throw std::runtime_error(error->path + ": " + error->message);
         check(!importers::addOperators(registry, importers), "operators");
         content::Operator pattern;  // A picture in blocks, and one with 16-bit floats.
         pattern.version = 1, pattern.outputKind = "image", pattern.defaults["blocks"] = 0;

@@ -93,7 +93,7 @@ V2Host::Scratch::~Scratch() {
 
 void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
     const auto manifest = require(runtime::loadProject(projectPath));
-    const auto plan = require(native::plan(manifest.root, manifest.extensions, *instance, wanted_.adapter));
+    const auto plan = require(native::plan(manifest.extensions, *instance, wanted_.adapter));
     makeDevice(plan.needs);
     // A release is to run here as it does for players, who get what is compiled and nothing else.
     renderer::attachCompiler(*materials, manifest.built && !manifest.built->shaderCompiler ? nullptr : compiler.get());

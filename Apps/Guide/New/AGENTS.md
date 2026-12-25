@@ -3,6 +3,7 @@
 A game for HaniyaEngine, written in TypeScript and Slang. The program `haniya` does everything; it needs no compiler, Python or Node.js.
 
 - `haniya` alone lists its commands, and `haniya describe <command>` explains one. `haniya describe shaders` is about Slang.
+- `haniya describe packages` lists optional packages, such as physics.
 - `haniya dts . --find <text>` shows declarations of `@haniya/engine`. All of them are in `.haniya/engine.d.ts`. Look there before you guess a name.
 - `haniya scripts .` checks `src/*.ts` and writes `dist/`. Never edit `dist/`.
 - `haniya test .` runs `src/*.test.ts`. Add a test for every rule of the game.

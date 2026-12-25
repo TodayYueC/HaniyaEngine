@@ -138,7 +138,14 @@ private:
             for (const auto& [name, path] : *files) if (auto error = copy(path)) return error;
         if (const auto& image = manifest.window.loading.image; !image.empty())
             if (auto error = copy(image)) return error;
-        for (const auto& extension : project_.extensions.loaded()) if (auto error = copy(extension.file)) return error;
+        auto packed = releasePackages(project_, program_, stripped_, work_);
+        if (auto* error = std::get_if<Error>(&packed)) return Error{error->code, sourceOf(error->path), error->message};
+        packages_ = std::get<0>(std::move(packed));
+        out_.packages = packages_.packages;
+        out_.notes.insert(out_.notes.end(), packages_.notes.begin(), packages_.notes.end());
+        for (const auto& extension : project_.extensions.loaded())
+            if (extension.package.empty())
+                if (auto error = copy(extension.file)) return error;
         for (const auto& path : manifest.build.include) {
             std::error_code ec;
             if (!fs::exists(manifest.root / fs::path(std::u8string(path.begin(), path.end())), ec)) return Error{ErrorCode::MissingInput, "build.include", path + " does not exist"};
@@ -236,7 +243,12 @@ private:
         doc["format"] = 2;
         doc["id"] = m.id.text();
         doc["name"] = m.name;
-        for (const char* key : {"source", "build", "scenes", "startScene", "assets", "assetsDir"}) doc.erase(key);
+        for (const char* key : {"source", "build", "scenes", "startScene", "assets", "assetsDir", "packages"}) doc.erase(key);
+        // Those of packages first, as in the project.
+        auto libraries = packages_.libraries;
+        for (const auto& file : m.extensions) if (file.package.empty()) libraries.push_back(file.path);
+        if (libraries.empty()) doc.erase("extensions");
+        else doc["extensions"] = libraries;
         for (const auto& s : m.scenes) {
             if (s.id != *m.startScene) continue;
             doc["scenes"] = Json::array({{{"id", s.id.text()}, {"path", s.path}}});
@@ -256,6 +268,7 @@ private:
             modules.push_back({{"path", path}, {"original", digestOf(text)}, {"text", it == stripped_.modules.end() ? "" : digestOf(it->second)}});
         }
         doc["built"] = {{"content", contentFile}, {"sha256", sha256}, {"modules", std::move(modules)}};
+        for (const auto& [name, version] : packages_.packages) doc["built"]["packages"].push_back({{"name", name}, {"version", version}});
         if (scripts_) doc["built"]["scripts"] = {{"file", scriptsFile}, {"sha256", base::sha256(std::span<const std::uint8_t>(*scripts_->library))}, {"platform", runtime::platformName()}};
         return doc;
     }
@@ -383,6 +396,7 @@ private:
     const KnownNodes& before_;
     std::vector<script::ShaderCompileRequest> asked_;
     Json manifest_;
+    ReleasedPackages packages_;
     fs::path work_;
     std::set<std::string> copied_, scene_;
     std::set<base::AssetId> shown_;

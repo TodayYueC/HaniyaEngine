@@ -237,8 +237,8 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
 
     auto operators = content::Registry::standard();
     auto importers = std::make_shared<assets::Importers>(importers::standard());
-    for (const auto& extRel : session->manifest_.extensions) {
-        if (auto err = session->extensions_->load(session->manifest_.root, extRel, *session->simulation_, operators, importers, services))
+    for (const auto& file : session->manifest_.extensions) {
+        if (auto err = session->extensions_->load(file, *session->simulation_, operators, importers, services))
             return *err;
     }
     session->importers_ = std::move(importers);
@@ -303,8 +303,12 @@ Result<std::string> Session::declarationsOf(const ProjectManifest* manifest) {
         auto table = std::make_shared<assets::Importers>(importers::standard());
         script::Services svc;
         if (manifest) svc.actions = ActionMap(manifest->actions).names();
-        for (const auto& extRel : manifest ? manifest->extensions : std::vector<std::string>{}) {
-            if (auto err = extMgr.load(manifest->root, extRel, sim, reg, table, svc)) return *err;
+        if (manifest) {
+            auto files = manifest->extensions;
+            for (const auto& p : manifest->packages)  // Also those that no script imports yet: whoever writes the import needs them.
+                if (!p.library.empty() && !manifest->uses(p)) files.push_back({p.folder, p.library, p.name});
+            for (const auto& file : files)
+                if (auto err = extMgr.load(file, sim, reg, table, svc)) return *err;
         }
         if (auto err = importers::addOperators(reg, table)) return *err;
         dts = script::Host::generateDtsFor(reg, svc);
@@ -540,6 +544,11 @@ Status Session::reload(std::optional<std::vector<script::Source>> overrideSource
         auto src = loadSources(manifest_, callbacks_.tests);
         if (auto* err = std::get_if<Error>(&src)) return *err;
         overrideSources = std::get<std::vector<script::Source>>(std::move(src));
+    }
+    for (const auto& p : manifest_.packages) {  // Its library loads with the game.
+        const bool loaded = p.library.empty() || std::ranges::any_of(manifest_.extensions, [&](const auto& file) { return file.package == p.name; });
+        if (!loaded && std::ranges::any_of(*overrideSources, [&](const auto& s) { return s.path == manifest_.modulesDir + "/" + p.module(); }))
+            return Error{ErrorCode::Locked, p.name, "the scripts use this package only now; open the game again"};
     }
     if (auto err = host_->reload(std::move(*overrideSources), manifest_.entry)) return err;
     return placement_->follow();

@@ -136,6 +136,8 @@ void emitStateDts(std::ostream& out) {
     /** What could not be kept, in words: pointers to entities that were not captured, resources made while the game ran. */
     lost: string[];
     random?: Record<string, string>;
+    /** By name of the package. */
+    packages?: Record<string, unknown>;
   }
 )";
 }

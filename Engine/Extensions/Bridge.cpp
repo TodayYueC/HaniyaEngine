@@ -236,13 +236,14 @@ const std::vector<ExtensionInfo>& ExtensionManager::loaded() const noexcept { re
 void ExtensionManager::attach(script::Host& host) { impl_->host = &host; }
 std::map<std::string, double> ExtensionManager::metrics() const { return impl_->metrics; }
 
-Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::string_view relPath,
+Status ExtensionManager::load(const ExtensionFile& file,
                               world::Simulation& simulation, content::Registry& registry,
                               const std::shared_ptr<assets::Importers>& importers, script::Services& services) {
+    const std::string_view relPath = file.path;
     if (simulation.started())
         return Error{ErrorCode::Locked, std::string(relPath), "cannot load extensions after simulation has started"};
-    auto libRes = DynamicLib::open(projectRoot, relPath);
-    if (auto* err = std::get_if<Error>(&libRes)) return *err;
+    auto libRes = DynamicLib::open(file.root, relPath);
+    if (auto* err = std::get_if<Error>(&libRes)) return file.package.empty() ? *err : Error{err->code, file.package + ": " + err->path, err->message};
     DynamicLib lib = std::get<DynamicLib>(std::move(libRes));
 
     if (auto error = checkAbi(lib, relPath)) return error;
@@ -288,6 +289,8 @@ Status ExtensionManager::load(const std::filesystem::path& projectRoot, std::str
     info.license = desc.license ? desc.license : "";
     info.path = std::string(relPath);
     info.file = lib.file;
+    info.root = file.root;
+    info.package = file.package;
     info.digest = lib.digest;
     for (const auto& s : staging.systems) info.systems.push_back(s.name);
     for (auto& event : staging.events) {

@@ -157,6 +157,7 @@ std::string buildModuleDts(const content::Registry& registry,
     emitAssetLoadingDts(out);
     emitNetDts(out);
     emitStateDts(out);
+    emitPackageDts(out);
 
     emitLibraryDts(out);
     emitComponentDts(out);

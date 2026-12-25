@@ -1,6 +1,7 @@
 # M1-C: v2 project manifest & runtime session (device-free, links haniya_script + haniya_systems).
 add_library(haniya_runtime STATIC
   Engine/Runtime/Project.cpp
+  Engine/Runtime/Packages.cpp
   Engine/Runtime/Session.cpp
   Engine/Runtime/Scene.cpp
   Engine/Runtime/Placement.cpp
@@ -30,6 +31,12 @@ if(BUILD_TESTING)
   add_executable(RuntimeTests Tests/Contracts/RuntimeTests.cpp)
   target_link_libraries(RuntimeTests PRIVATE haniya_runtime)
   add_test(NAME V2Runtime COMMAND RuntimeTests)
+  add_executable(PackageRuleTests Tests/Contracts/PackageRuleTests.cpp)
+  target_link_libraries(PackageRuleTests PRIVATE haniya_runtime)
+  if(MSVC)
+    target_compile_options(PackageRuleTests PRIVATE /W4 /permissive- /utf-8)
+  endif()
+  add_test(NAME PackageRules COMMAND PackageRuleTests)
   add_executable(ControlTests Tests/Contracts/ControlTests.cpp)
   target_link_libraries(ControlTests PRIVATE haniya_runtime)
   if(MSVC)

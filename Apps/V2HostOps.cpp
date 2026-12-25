@@ -40,7 +40,7 @@ Json frameMeta(const ObservedFrame& img) {
 // Those of the operations that hand their fields on are looked at where they are read.
 void checkFields(const std::string& kind, const Json& op) {
     static const std::map<std::string_view, std::vector<std::string_view>> fields = {
-        {"describe", {"op"}}, {"dts", {"op"}}, {"memory", {"op"}}, {"window", {"op"}},
+        {"describe", {"op"}}, {"dts", {"op"}}, {"package", {"op", "name", "question"}}, {"memory", {"op"}}, {"window", {"op"}},
         {"viewport", {"op", "width", "height"}},
         {"input", {"op", "focus", "keysDown", "mouse", "mouseDown", "wheel", "text", "composition", "language", "gamepads", "touches", "clipboard"}},
         {"action", {"op", "name", "value"}},
@@ -124,7 +124,15 @@ Json V2Host::run(const Json& op) {
         Json m = session->host().metrics();
         for (const auto& [k, v] : session->extensions().metrics()) m[k] = v;
         doc["metrics"] = std::move(m);
+        doc["packages"] = Json::array();
+        const auto asked = session->host().packages();
+        for (const auto& p : session->manifest().packages)
+            if (session->manifest().uses(p)) doc["packages"].push_back({{"name", p.name}, {"version", p.version}, {"summary", p.summary}, {"answers", std::ranges::find(asked, p.name) != asked.end()}});
         return doc;
+    }
+    if (kind == "package") {
+        const auto answer = require(session->host().askPackage(op.at("name").get<std::string>(), op.value("question", Json()).dump()));
+        return {{"tick", session->simulation().tick().value}, {"answer", Json::parse(answer)}};
     }
     if (kind == "dts") return {{"dts", session->host().generateDts()}};
     if (kind == "viewport") {

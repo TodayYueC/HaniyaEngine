@@ -3,7 +3,9 @@
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
-## 当前状态：`M3` 全部完成，按维护者要求暂停
+## 当前状态：`M3` 全部完成，`M4` 进行中（维护者 2026-12-25 已发话继续）
+
+- **`M4-A`** ✅：可选扩展包与裁剪，契约见 [Packages.md](Contracts/Packages.md)。
 
 - **`M3-F`** ✅：退出验收、全部数据、未测与未达到的内容见 [M3Report.md](Contracts/M3Report.md)。
 
@@ -59,8 +61,6 @@
 
 ## 连续开发指令（维护者，2026-12-23）
 
-> **2026-12-25 维护者更新**：`M3` 阶段全部完成（含 `M3-F` 的报告、推送与 CI 通过）后暂停，**不要开始 `M4`**，等维护者发话再继续。
-
 维护者要求连续完成 `M3`–`M6` 全部任务和终审游戏 `M6-F`，中途不等待审查、不询问。文档中“等待审查”“由维护者确认”的停点一律取消，按北极星、[D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 7 节与 11 条红线自行决定，理由写进文档。顺序：
 
 - `M3-K→L→M→N→O→H→C→D→G→E→F`
@@ -78,7 +78,7 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-**先等维护者发话。** 收到继续的指示后，从 `M4-A`（包规范与按需裁剪器，[ImplementationPlan.md](ImplementationPlan.md) 对应行）开始，按上面的顺序做。
+做 `M4-J`（预制体与场景切换，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
 
 `M3` 留下、需要记住的：
 

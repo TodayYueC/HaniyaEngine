@@ -1,0 +1,1 @@
+{"format": 1, "name": "test-words", "version": "0.2.4", "summary": "Numbers as words.", "use": "runtime", "entry": "src/index.ts", "license": "MIT", "licenses": ["LICENSE.txt"]}

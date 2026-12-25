@@ -42,10 +42,12 @@ struct Parts {  // Of one load; the observer refers to them.
           }),
           context(sources, {}, nullptr), reading(&context) {
         const auto& manifest = memory->manifest;
-        for (const auto& path : manifest.extensions)
+        for (const auto& [root, path, package] : manifest.extensions) {
+            Sources files([&root, this](std::string_view name) { return runtime::readProjectFile(root, name, memory->limit); });
             for (const char* ending : {"", ".dll", ".so", ".dylib"})
-                if (const auto& digest = sources.read(base::pathText(fs::path(base::pathOf(path)).replace_extension(ending))).digest; digest != "absent")
-                    common.emplace_back("extension " + path + ending, digest);
+                if (const auto& digest = files.read(base::pathText(fs::path(base::pathOf(path)).replace_extension(ending))).digest; digest != "absent")
+                    common.emplace_back("extension " + package + ":" + path + ending, digest);
+        }
         const auto rest = commonValues(manifest, memory->fonts, sources);
         common.insert(common.end(), rest.begin(), rest.end());
     }

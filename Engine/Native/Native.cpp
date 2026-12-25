@@ -208,8 +208,8 @@ struct Parts::Impl {
     }
 };
 
-Result<Plan> plan(const std::filesystem::path& root, const std::vector<std::string>& extensions, const gpu::Instance& instance, std::optional<std::uint32_t> adapter) {
-    auto found = extensions::nativeParts(root, extensions);
+Result<Plan> plan(const std::vector<extensions::ExtensionFile>& files, const gpu::Instance& instance, std::optional<std::uint32_t> adapter) {
+    auto found = extensions::nativeParts(files);
     if (auto* error = std::get_if<Error>(&found)) return *error;
     Plan out;
     for (const auto& part : std::get<std::vector<extensions::NativePart>>(found)) {

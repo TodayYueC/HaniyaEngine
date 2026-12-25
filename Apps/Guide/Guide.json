@@ -10,7 +10,7 @@
     "haniya pack --out Out/MyGame MyGame    the folder and the ZIP file that players get"
   ],
   "project": {
-    "project.haniya": "JSON: format 2, id (32 hex digits), name, entry, window, actions, fonts, sounds, extensions, limits, build. haniya new writes one.",
+    "project.haniya": "JSON: format 2, id (32 hex digits), name, entry, window, actions, fonts, sounds, extensions, packages, limits, build. haniya new writes one.",
     "project.haniya window": "title, width, height, resizable, fullscreen, vsync, maxFps, and loading: what the window shows while the game opens, {\"image\": \"Art/title.png\", \"fit\": \"cover\" or \"contain\", \"background\": \"#102030\", \"bar\": \"#ffcc00\" or false for none}. What the game does not need at once is better loaded later, see onDemand and ctx.assets.",
     "src/": "TypeScript, main.ts is the entry; *.test.ts hold tests. import from \"@haniya/engine\", from other files, and from npm packages that only calculate (npm install <name> in the project).",
     "Shaders/": "Slang: water.slang is the material shader \"water\"; water.shader.json beside it says what it is, such as {\"mode\": \"hooks\", \"hooks\": [\"vertex\", \"surface\"], \"uniforms\": {\"speed\": \"float\"}}",
@@ -21,8 +21,15 @@
     ".haniya/engine.d.ts": "the declarations of @haniya/engine, written by haniya scripts, for editors and for reading"
   },
   "examples": "Samples/Basics in the folder of the engine (see folders) has one small game for each: a save file that later versions still read, an endless map made by background tasks, music that is made up while it plays, and two to eight players on their own computers who pick apples together.",
-  "more": "haniya describe <command> says what a command takes, such as haniya describe v2. haniya describe shaders is all about writing Slang for the engine. haniya describe player lists the options of a packed game, for trying it out without hands.",
+  "more": "haniya describe <command> says what a command takes, such as haniya describe v2. haniya describe shaders is all about writing Slang for the engine. haniya describe packages lists optional packages, such as physics, and how to use them. haniya describe player lists the options of a packed game, for trying it out without hands.",
   "old": "haniya describe v1 is about the frozen first version (scenes with .lua scripts). New games do not use it.",
+  "packages": {
+    "does": "Optional parts for games. A game without them is not a byte larger.",
+    "use": "Name them in project.haniya, \"packages\": {\"@haniya/some-package\": \"^1.0\"}, and import from \"@haniya/some-package\" in scripts. The file named by interface has the types, manual says how to use it.",
+    "runtime and build": "A runtime package comes with the game. A build package makes static content (defineAsset, defineScene); the release has the result, and nothing of the package.",
+    "look inside": "{\"op\": \"package\", \"name\": \"...\", \"question\": ...} of haniya v2 asks a runtime package what it is doing. ctx.capture and ctx.restore with { packages: true } keep and bring back what it holds.",
+    "write one": "A folder Packages/<any name>/ in the project with package.haniya: {\"format\": 1, \"name\": \"my-kit\", \"version\": \"1.0.0\", \"summary\": \"...\", \"use\": \"runtime\", \"entry\": \"src/index.ts\", \"license\": \"MIT\", \"licenses\": [\"LICENSE.txt\"]}, optional \"dependencies\", and \"library\" with \"abi\" for C++. A copy of a package of the engine there is used instead of it, to change it."
+  },
   "player": {
     "usage": "\"My Game.exe\" [options] [-- <arguments for the game>]",
     "does": "The program of a release. Players start it without options; these are for trying a release out, also two of them against each other on one computer.",
@@ -43,7 +50,7 @@
     "together": "haniya relay stands between two copies on this computer as a bad connection."
   },
   "commands": {
-    "describe": {"usage": "describe [command|shaders|player]", "does": "This text, or all about one command, or about the options of a packed game, or about writing shaders: the kinds, the hooks with an example each, their inputs, and every type and function that Slang code can use."},
+    "describe": {"usage": "describe [command|shaders|player|packages [project]]", "does": "This text, or all about one command, or about the options of a packed game, or about the optional packages such as physics, or about writing shaders: the kinds, the hooks with an example each, their inputs, and every type and function that Slang code can use."},
     "new": {"usage": "new <folder> [--name <name>] [--template 3d|2d]", "does": "Writes a small game that runs: a scene, a player that moves, a test. 3d has models and light, 2d has drawn pictures and points to win. The folder must be new or empty."},
     "scripts": {
       "usage": "scripts [--check] <project.haniya|dir>",
@@ -93,6 +100,7 @@
         "env": {"takes": {"op": "env", "time": 12.5}, "does": "Holds the time of shaders, or replaces skyShader and fogShader; null ends that."},
         "pipeline": {"takes": {"op": "pipeline", "reset": true}, "does": "Tries render targets and passes; fields are those of ctx.setRenderPipeline."},
         "settings": {"takes": {"op": "settings", "settings": {}}, "does": "Tries render settings; fields are those of ctx.setRenderSettings."},
+        "package": {"takes": {"op": "package", "name": "@haniya/some-package", "question": {}}, "does": "Asks a runtime package that the game uses what it is doing now; its manual says what question may be."},
         "recordStart": {"takes": {"op": "recordStart", "every": 1}, "does": "Records inputs, and a checksum of the game every so many steps. Before the first step."},
         "recordFinish": {"takes": {"op": "recordFinish", "path": "run.replay"}, "does": "Ends the recording and writes it."},
         "replay": {"takes": {"op": "replay", "path": "run.replay"}, "does": "Plays a recording in a game of its own and names the first step that differs."}

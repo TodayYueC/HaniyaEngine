@@ -38,10 +38,10 @@ Status readNative(const DynamicLib& lib, std::string_view path, std::vector<Nati
     return {};
 }
 
-Result<std::vector<NativePart>> nativeParts(const std::filesystem::path& projectRoot, const std::vector<std::string>& relPaths) {
+Result<std::vector<NativePart>> nativeParts(const std::vector<ExtensionFile>& files) {
     std::vector<NativePart> out;
-    for (const auto& path : relPaths) {
-        auto opened = DynamicLib::open(projectRoot, path);
+    for (const auto& [root, path, package] : files) {
+        auto opened = DynamicLib::open(root, path);
         if (auto* error = std::get_if<Error>(&opened)) return *error;
         const auto library = std::make_shared<DynamicLib>(std::get<DynamicLib>(std::move(opened)));
         if (auto error = checkAbi(*library, path)) return *error;

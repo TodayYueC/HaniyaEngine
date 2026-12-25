@@ -16,6 +16,7 @@ haniya pack --out Out/MyGame MyGame    the folder and the ZIP file that players 
 | `Docs/GameDevelopment.md` | The guide to making games, in Chinese; `Docs/Contracts` has the details |
 | `Samples/Basics` | One small game for each subject: saved games, multiplayer, endless maps, live music, looks |
 | `Samples/Games` | `StylizedBay`, a 3D game from title to ending, and `Starter`, a 2D game with a C++ extension |
+| `packages` | Optional parts for games, such as physics; `haniya describe packages` lists them |
 | `Engine/Extensions/include` | Headers for C++ extensions, which are optional and the only thing that takes a compiler |
 | `players` | What `haniya pack` adds to a game |
 | `licenses` | Licenses of what is in this folder |

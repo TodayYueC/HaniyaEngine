@@ -4,6 +4,11 @@
 
 ## 重构起点与本地验证
 
+- **`M4-A` 可选扩展包（2026-12-25，[Packages.md](Contracts/Packages.md)）**。
+  - **包**：`package.haniya` 描述脚本、C++ 库、依赖、许可证与用途；工程写一行 `packages` 即可导入，也可以自带或改写包。
+  - **裁剪**：没有用到的包不进入发行版；构建包只留下它做出的内容，游戏运行时仍用到它就构建失败并指出源码行。
+  - **AI 可见**：运行时包必须用 `definePackage` 说明当前状态，`haniya v2` 可以提问；`ctx.capture` 能连同包的状态一起保存。
+  - **测试**：`PackageRules`、`V2Packages` 与 14 项相关测试通过（Windows，RTX 4070 SUPER）。**未测**：Linux，留到 `M4-F`。
 - **`M3-F` 退出验收（2026-12-25，[M3Report.md](Contracts/M3Report.md)）**。`M3` 全部完成。
   - **退出样例**：`StylizedBay` 打包后回放标题到终幕，55 处状态核对一致；全新的 Agent 只凭开发包做出双人合作游戏 THAW；`E01`、`E02` 的数据在 `Tests/Benchmarks/Results`。
   - **录制与回放**：随机数由种子决定，时钟写进录像；THAW 整局 39,198 步、655 处核对一致。

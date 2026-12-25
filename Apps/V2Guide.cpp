@@ -55,7 +55,30 @@ fs::path besideOrAbove(const fs::path& name) {
     }
 }
 
+// Those beside the program and, given a project, those in its Packages/.
+Json packages(const std::string& project) {
+    auto out = guide().at("packages");
+    out["packages"] = Json::array();
+    std::vector<fs::path> folders{runtime::enginePackages()};
+    if (!project.empty()) folders.insert(folders.begin(), (fs::is_directory(base::pathOf(project)) ? base::pathOf(project) : base::pathOf(project).parent_path()) / "Packages");
+    for (const auto& folder : folders)
+        for (const auto& [name, found] : runtime::packagesIn(folder)) {
+            if (const auto* error = std::get_if<base::Error>(&found)) {
+                out["broken"].push_back(error->path + ": " + error->message);
+                continue;
+            }
+            const auto& p = std::get<runtime::Package>(found);
+            Json about{{"name", p.name}, {"version", p.version}, {"summary", p.summary}, {"use", p.use == runtime::Package::Use::Build ? "build" : "runtime"}, {"license", p.license}, {"folder", base::pathText(p.folder)}};
+            if (!p.entry.empty()) about["interface"] = base::pathText(p.folder / base::pathOf(p.entry));
+            if (fs::exists(p.folder / "README.md")) about["manual"] = base::pathText(p.folder / "README.md");
+            if (!p.dependencies.empty()) about["needs"] = p.dependencies;
+            out["packages"].push_back(std::move(about));
+        }
+    return out;
+}
+
 Json describe(int argc, char** argv) {
+    if (argc > 2 && argc < 5 && argv[2] == std::string_view("packages")) return packages(argc == 4 ? argv[3] : "");
     if (argc > 3) throw std::invalid_argument(usageOf("describe"));
     const auto& commands = guide().at("commands");
     if (argc == 3) {
@@ -66,6 +89,7 @@ Json describe(int argc, char** argv) {
     }
     auto out = guide();
     out.erase("player");
+    out.erase("packages");
     for (auto& [name, about] : out["commands"].items()) about = {{"usage", about["usage"]}, {"does", about["does"]}};
     out["folders"] = {{"haniya", base::pathText(v2host::executableDirectory())}};
     const auto file = [](const char* name) { return fs::path("Docs") / name; };

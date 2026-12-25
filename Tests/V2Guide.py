@@ -116,7 +116,7 @@ def main():
             (game / f"Shaders/guide_{name}.shader.json").write_text(json.dumps(about["beside"]), encoding="utf8")
         first = ["recordStart"]
         last = ["recordFinish", "replay"]  # The pictures come from settings that are tried in between.
-        names = first + [n for n in v2["operations"] if n not in first + last] + last
+        names = first + [n for n in v2["operations"] if n not in first + last + ["package"]] + last  # The game has no packages; see Tests/Packages.py.
         request = request_of(root, {**v2["example"], "ops": [v2["operations"][n]["takes"] for n in names]})
         results = {r["op"]: r for r in call("v2", *flags, game, request, cwd=root)["results"]}
         assert results["shader"]["ok"] and results["reload"]["ok"], (results["shader"], results["reload"])

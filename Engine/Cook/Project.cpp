@@ -90,10 +90,10 @@ Result<std::unique_ptr<Opened>> openProject(const fs::path& path, const Hosting&
     out->limit = {std::size_t(runtime::resourceLimits(out->manifest.limits, {}).bytes)};
     out->registry = content::Registry::standard();
     auto table = std::make_shared<assets::Importers>(importers::standard());
-    for (const auto& extension : out->manifest.extensions)
-        if (auto error = out->extensions.load(out->manifest.root, extension, *out->simulation, out->registry, table, out->services)) return *error;
+    for (const auto& file : out->manifest.extensions)
+        if (auto error = out->extensions.load(file, *out->simulation, out->registry, table, out->services)) return *error;
     for (const auto& extension : out->extensions.loaded()) {
-        auto bytes = runtime::readProjectFile(out->manifest.root, extension.file, {});
+        auto bytes = runtime::readProjectFile(extension.root, extension.file, {});
         if (auto* error = std::get_if<Error>(&bytes)) return *error;
         out->libraries.emplace_back("extension " + extension.name, base::sha256(std::span<const std::uint8_t>(std::get<0>(bytes))));
     }

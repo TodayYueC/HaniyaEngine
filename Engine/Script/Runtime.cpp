@@ -186,7 +186,7 @@ Instance::~Instance() {
             JS_FreeAtom(ctx, name);
             JS_FreeValue(ctx, method);
         }
-        for (auto* v : {&testDriver, &contextMethods, &inputObject, &restoreClocks, &arrived}) JS_FreeValue(ctx, std::exchange(*v, JS_UNDEFINED));
+        for (auto* v : {&testDriver, &packageAsker, &contextMethods, &inputObject, &restoreClocks, &arrived}) JS_FreeValue(ctx, std::exchange(*v, JS_UNDEFINED));
         JS_FreeContext(ctx);
         ctx = nullptr;
     }

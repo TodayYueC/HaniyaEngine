@@ -79,7 +79,7 @@ void testManifestValidation(const fs::path& tmp) {
     check(runtime::isV2Project(dir), "isV2Project accepts format == 2");
     auto m = ok(runtime::loadProject(dir));
     check(m.format == 2 && m.name == "Ok" && m.entry == "dist/main.js" && m.tickHz == 60 &&
-          m.extensions.size() == 1 && m.extensions[0] == "Extensions/demo", "valid manifest loaded");
+          m.extensions.size() == 1 && m.extensions[0].path == "Extensions/demo", "valid manifest loaded");
 }
 
 void testInputFocusLossNoStickyKeys() {

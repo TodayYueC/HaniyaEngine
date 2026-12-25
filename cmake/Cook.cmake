@@ -42,6 +42,7 @@ add_library(haniya_cook STATIC
   Engine/Cook/Rewriter.cpp
   Engine/Cook/NativeScripts.cpp
   Engine/Cook/Release.cpp
+  Engine/Cook/ReleasePackages.cpp
   Engine/Cook/Decoders.cpp
   Engine/Cook/Standing.cpp
   Engine/Cook/Project.cpp
