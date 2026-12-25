@@ -370,7 +370,8 @@ void Recorder::capture() {
     recording_.digests.push_back(digest(*simulation_));
 }
 
-void Recorder::change(Binding binding) { recording_.changes.push_back({simulation_->tick(), std::move(binding)}); }
+void Recorder::change(Binding binding) { change(simulation_->tick(), std::move(binding)); }
+void Recorder::change(Tick tick, Binding binding) { recording_.changes.push_back({tick, std::move(binding)}); }
 
 Recording Recorder::finish(std::vector<Binding> bindings) const {
     Recording r = recording_;

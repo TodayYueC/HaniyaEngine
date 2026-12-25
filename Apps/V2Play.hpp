@@ -3,6 +3,7 @@
 #include "GpuLoader.hpp"
 #include "GpuReads.hpp"
 #include "LoadingPicture.hpp"
+#include "Seed.hpp"
 #include "V2Data.hpp"
 #include "V2Text.hpp"
 #include "V2Window.hpp"
@@ -25,6 +26,7 @@ struct PlayOptions {
     std::string gpu;  // An adapter's index or part of its name; empty for the usual choice.
     std::shared_ptr<const world::Recording> replay;  // What the player does comes from it; see runtime::HostCallbacks::replay.
     std::uint32_t width = 0, height = 0;  // Instead of the project's.
+    std::uint64_t seed = newSeed();
     bool hidden = false, validation = false, timing = false;
 };
 

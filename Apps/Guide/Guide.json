@@ -30,6 +30,7 @@
       "--hidden": "No window appears. Everything else goes on as usual, in real time.",
       "--data <folder>": "Keeps what belongs to the player there instead of in their own folder: ctx.files in files/ of it, changed keys in controls.json, and pipelines.bin, which only makes the next start quicker. Give every copy that runs at the same time its own. haniya v2 with \"data\": \"<folder>/files\" reads the same saves.",
       "--ticks <n>": "Ends after so many steps, one with every picture instead of in real time.",
+      "--seed <n>": "Where ctx.random, Math.random and generator.sessionSeed start. Without it every start of the game has another one.",
       "--server": "No window, sound and GPU, for others to join; see haniya describe serve.",
       "--record <file>": "Keeps what the player does, also when the game breaks. haniya v2 plays it with \"play\".",
       "--replay <file>": "Plays such a recording, or one of haniya test --record, as fast as it goes and prints whether the game went the same way. Exit code 1 if not.",
@@ -53,7 +54,7 @@
       "does": "The TypeScript declarations of @haniya/engine, with what the native extensions of a project add. --find gives only the declarations that contain the text."
     },
     "preview": {
-      "usage": "preview [--validation] [--require-validation] [--gpu <index or part of its name>] [--size WxH] [--camera x,y,z,yaw,pitch] [--record <folder>] [--events <n>] [--hidden] [--control] <project.haniya|dir> [-- <arguments for the game>]",
+      "usage": "preview [--validation] [--require-validation] [--gpu <index or part of its name>] [--size WxH] [--seed <n>] [--camera x,y,z,yaw,pitch] [--record <folder>] [--events <n>] [--hidden] [--control] <project.haniya|dir> [-- <arguments for the game>]",
       "does": "The game in a window. Saved TypeScript, shaders and scenes take effect at once while the game goes on. F6 edits the scene with the mouse.",
       "output": "One JSON object a line, as things happen: started, reloaded, checked (the types are right), error, edited, and log for every line the scripts print with console. --record adds a picture to each but log.",
       "control": "With --control one JSON object a line is read from standard input, and each gets an answer event: any request of haniya edit, or one of these.",
@@ -98,7 +99,7 @@
       }
     },
     "serve": {
-      "usage": "serve [--data <folder>] [--ticks <n>] <project.haniya|dir> [-- <arguments for the game>]",
+      "usage": "serve [--data <folder>] [--ticks <n>] [--seed <n>] <project.haniya|dir> [-- <arguments for the game>]",
       "does": "The game in real time without window, sound and GPU, for others to join over the network. ctx.input.launch.server is true. Ctrl+C ends it after a last step with ctx.input.closing. A release does the same with --server.",
       "output": "One JSON object a line: started, log for what the scripts print, stopped."
     },

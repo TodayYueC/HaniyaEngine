@@ -137,8 +137,10 @@ void Writer::load(const Instruction& i, bool keep) {
     const auto cache = this->cache(i.pc);
     const auto t = temp(Rep::Any, "");
     line(cat("if (HN_UNLIKELY(!hnPeek(", cache, ", ", object, ", &", t, "))) {"));
-    if (const auto held = loose(1); !held.empty()) line(cat("    if (", held, ") goto ", rest(i.pc, 0), ";"));
-    line(cat("    ", at_(i.next), t, " = U->api->load(ctx, ", cache, ", ", object, ", U->atoms[", all_.atom(f_.id, i.pc), "]);"));
+    const auto atom = cat("U->atoms[", all_.atom(f_.id, i.pc), "]");
+    if (const auto held = loose(1); !held.empty())
+        line(cat("    if (", held, ") { if (!U->api->find(ctx, ", cache, ", ", object, ", ", atom, ", &", t, ")) goto ", rest(i.pc, 0), "; } else"));
+    line(cat("    { ", at_(i.next), t, " = U->api->load(ctx, ", cache, ", ", object, ", ", atom, "); }"));
     line(cat("    if (HN_UNLIKELY(JS_IsException(", t, "))) goto ", rest(i.next, 1), ";"));
     stash(t);
     line("}");
@@ -185,8 +187,10 @@ void Writer::length(const Instruction& i) {
     const auto object = borrow(stack_.back());
     const auto n = temp(Rep::Int, "");
     line(cat("if (HN_UNLIKELY(!hnLength(U, ", object, ", &", n, "))) {"));
-    if (const auto held = loose(1); !held.empty()) line(cat("    if (", held, ") goto ", rest(i.pc, 0), ";"));
-    line(cat("    JSValue v_; ", at_(i.next), "v_ = U->api->lengthOf(ctx, ", object, ");"));
+    line("    JSValue v_;");
+    if (const auto held = loose(1); !held.empty())
+        line(cat("    if (", held, ") { if (!U->api->findLength(ctx, ", object, ", &v_)) goto ", rest(i.pc, 0), "; } else"));
+    line(cat("    { ", at_(i.next), "v_ = U->api->lengthOf(ctx, ", object, "); }"));
     line(cat("    if (HN_UNLIKELY(JS_IsException(v_))) goto ", rest(i.next, 1), ";"));
     stash("v_");
     const auto kept = cat("h", stashes_ - 1);
@@ -217,9 +221,14 @@ void Writer::element(const Instruction& i, bool keep) {
     const auto t = temp(Rep::Any, "");
     const auto k = temp(Rep::Uint, "");
     line(cat("if (HN_UNLIKELY(!(", index(key, k), " && hnElement(", object, ", ", k, ", &", t, ")))) {"));
-    if (const auto held = loose(2); !held.empty()) line(cat("    if (", held, ") goto ", rest(i.pc, 0), ";"));
+    if (const auto held = loose(2); !held.empty()) {
+        line(cat("    if (", held, ") {\n    JSValueConst k_ = ", borrow(key), ";"));
+        line(cat("    if (!U->api->findElement(ctx, ", object, ", k_, &", t, ")) goto ", rest(i.pc, 0), ";"));
+        release(key);
+        line("    } else");
+    }
     pop();  // The key belongs to the call from here on.
-    line(cat("    ", at_(i.next), t, " = U->api->element(ctx, ", object, ", ", box(key), ");"));
+    line(cat("    { ", at_(i.next), t, " = U->api->element(ctx, ", object, ", ", box(key), "); }"));
     line(cat("    if (HN_UNLIKELY(JS_IsException(", t, "))) goto ", rest(i.next, 1), ";"));
     stash(t);
     line("}");  // On the usual way the key is a number, which nobody has to free.

@@ -123,12 +123,13 @@ Json test(int argc, char** argv) {
 #ifdef HANIYA_PREVIEW
 Json serve(int argc, char** argv) {
     const auto usage = usageOf("serve");
-    const auto args = parse(argc, argv, usage, {"--data", "--ticks"}, {"--"});
+    const auto args = parse(argc, argv, usage, {"--data", "--ticks", "--seed"}, {"--"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     const auto data = args.options.find("--data");
+    const auto seed = args.options.find("--seed");
     (void)freshScripts(args.positional[0], false);
     runServer({args.positional[0], data == args.options.end() ? std::filesystem::path{} : base::pathOf(data->second), v2host::executableDirectory() / "fonts",
-               args.game, number(args, "--ticks", std::uint64_t{0}), true});
+               args.game, seed == args.options.end() ? newSeed() : seedOf(seed->second), number(args, "--ticks", std::uint64_t{0}), true});
     return {{"event", "ended"}};
 }
 #endif

@@ -222,6 +222,28 @@ Result<script::InputState> decodeInputState(std::string_view s) {
     return in;
 }
 
+std::string encodeClock(const std::deque<double>& said) {
+    std::string out;
+    for (const double time : said) {
+        char text[32];
+        const auto end = std::to_chars(text, text + sizeof text, time).ptr;
+        if (!out.empty()) out += ',';
+        out.append(text, end);
+    }
+    return out;
+}
+bool decodeClock(std::string_view text, std::deque<double>& said) {
+    for (const char *at = text.data(), *const end = at + text.size();; ++at) {
+        double time = 0;
+        const auto [next, error] = std::from_chars(at, end, time);
+        if (error != std::errc{}) return false;
+        said.push_back(time);
+        if (next == end) return true;
+        if (*next != ',') return false;
+        at = next;
+    }
+}
+
 std::string encodeSystemInfo(const script::SystemInfo& in) {
     std::string out = "lang=" + hexBytes(in.language) + ";at=" + std::to_string(in.display) + ";msaa=";
     for (std::size_t i = 0; i < in.sampleCounts.size(); ++i) out += (i ? "," : "") + std::to_string(in.sampleCounts[i]);

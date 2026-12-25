@@ -4,6 +4,8 @@
 # 1. Numbers get a hash that differs for small whole numbers: they all fell into a few buckets of a Map.
 # 2. Functions can have machine code, and an interpreter frame can be entered in the middle
 #    (Engine/Script/Native, Docs/Decisions/D-011-CompiledScripts.md).
+# 3. The host is asked what time it is, and can set the state of Math.random, so that recordings repeat a game
+#    (Engine/Script/Chance.cpp).
 set(quickjs_patched_dir "${PROJECT_BINARY_DIR}/generated/quickjs")
 set(quickjs_native_dir "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Script/Native")
 file(READ "${quickjs_SOURCE_DIR}/quickjs.c" quickjs_text)
@@ -22,6 +24,24 @@ haniya_quickjs_change("        h = (u.u32[0] ^ u.u32[1]) * 3163;
 " "        h = (u.u32[0] ^ u.u32[1]) * 0x9E3779B1u; /* hn_hash_real in Bridge.h does the same. */
         h ^= h >> 15;
 ")
+
+haniya_quickjs_change([=[static int64_t date_now(void) {
+    return js__gettimeofday_us() / 1000;
+}]=] [=[double (*hn_clock)(JSContext *ctx, double now);
+static double hn_now(JSContext *ctx, double now) { return hn_clock ? hn_clock(ctx, now) : now; }
+uint64_t hn_random(JSContext *ctx, uint64_t next)
+{
+    uint64_t before = ctx->random_state;
+    if (next)
+        ctx->random_state = next;
+    return before;
+}
+static double date_now(JSContext *ctx) {
+    return hn_now(ctx, (double)(js__gettimeofday_us() / 1000));
+}]=])
+haniya_quickjs_change("        val = date_now();" "        val = date_now(ctx);")
+haniya_quickjs_change("    return js_int64(date_now());" "    return js_int64((int64_t)date_now(ctx));")
+haniya_quickjs_change("    return js_float64(js__now_ms() - ctx->time_origin);" "    return js_float64(hn_now(ctx, js__now_ms() - ctx->time_origin));")
 
 haniya_quickjs_change(
 [=[    h = map_hash_key(ctx, key) & (s->hash_size - 1);

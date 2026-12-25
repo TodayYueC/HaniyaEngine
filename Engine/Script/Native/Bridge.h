@@ -68,47 +68,128 @@ static void hn_forget(JSRuntime *rt, HnIc *ic)
     ic->holder = ic->between = NULL;
 }
 
+static int hn_find(JSContext *ctx, HnIc *ic, JSValueConst obj, JSAtom atom, JSValue *out)
+{
+    JSObject *chain[3], *p;
+    int n, object = JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT;
+    if (__JS_AtomIsTaggedInt(atom))
+        return 0;
+    if (object) {
+        p = JS_VALUE_GET_OBJ(obj);
+    } else {  /* A method of a string or number. */
+        JSValueConst proto;
+        if (JS_IsNull(obj) || JS_IsUndefined(obj) || (JS_VALUE_GET_TAG(obj) == JS_TAG_STRING && atom == JS_ATOM_length))
+            return 0;
+        proto = JS_GetPrototypePrimitive(ctx, obj);
+        if (JS_VALUE_GET_TAG(proto) != JS_TAG_OBJECT)
+            return 0;
+        p = JS_VALUE_GET_OBJ(proto);
+    }
+    for (n = 0; p; ++n, p = p->shape->proto) {
+        JSProperty *pr;
+        JSShapeProperty *prs = find_own_property(&pr, p, atom);
+        if (n < 3)
+            chain[n] = p;
+        if (!prs) {
+            if (p->is_exotic && p->class_id != JS_CLASS_ARRAY)
+                return 0;
+            continue;
+        }
+        if (prs->flags & JS_PROP_TMASK)
+            return 0;
+        if (object && n < 3 && p->shape->is_hashed && chain[0]->shape->is_hashed &&
+            (n < 2 || chain[1]->shape->is_hashed) && ic->misses < 1000) {
+            ++ic->misses;
+            hn_forget(ctx->rt, ic);
+            ic->index = pr - p->prop;
+            ic->shape = js_dup_shape(chain[0]->shape);
+            if (n) {
+                ic->holder = p;
+                ic->last = js_dup_shape(p->shape);
+            }
+            if (n == 2) {
+                ic->between = chain[1];
+                ic->middle = js_dup_shape(chain[1]->shape);
+            }
+        }
+        *out = js_dup(pr->u.value);
+        return 1;
+    }
+    *out = JS_UNDEFINED;
+    return 1;
+}
+
 static JSValue hn_load(JSContext *ctx, HnIc *ic, JSValueConst obj, JSAtom atom)
 {
-    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT && !__JS_AtomIsTaggedInt(atom)) {
-        JSObject *chain[3], *p = JS_VALUE_GET_OBJ(obj);
-        int n;
-        for (n = 0; n < 3 && p; ++n, p = p->shape->proto) {
-            JSProperty *pr;
-            JSShapeProperty *prs = find_own_property(&pr, p, atom);
-            chain[n] = p;
-            if (!prs) {
-                if (p->is_exotic && p->class_id != JS_CLASS_ARRAY)
-                    break;
-                continue;
-            }
-            if ((prs->flags & JS_PROP_TMASK) == 0 && p->shape->is_hashed && chain[0]->shape->is_hashed &&
-                (n < 2 || chain[1]->shape->is_hashed) && ic->misses < 1000) {
-                ++ic->misses;
-                hn_forget(ctx->rt, ic);
-                ic->index = pr - p->prop;
-                ic->shape = js_dup_shape(chain[0]->shape);
-                if (n) {
-                    ic->holder = p;
-                    ic->last = js_dup_shape(p->shape);
-                }
-                if (n == 2) {
-                    ic->between = chain[1];
-                    ic->middle = js_dup_shape(chain[1]->shape);
-                }
-            }
-            if ((prs->flags & JS_PROP_TMASK) == 0)
-                return js_dup(pr->u.value);
-            break;
-        }
-    }
+    JSValue self, val;
+    if (hn_find(ctx, ic, obj, atom, &val))
+        return val;
     /* A getter may let go of the object. */
-    JSValue self = js_dup(obj), val = JS_GetPropertyInternal(ctx, self, atom, self, false);
+    self = js_dup(obj);
+    val = JS_GetPropertyInternal(ctx, self, atom, self, false);
     JS_FreeValue(ctx, self);
     return val;
 }
 
-/* After an addition that went the ordinary way: may the next one take the short way? */
+static int hn_find_element(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValue *out)
+{
+    int tag = JS_VALUE_GET_TAG(key), found = 0;
+    JSObject *p;
+    JSAtom atom;
+    if (tag != JS_TAG_INT && tag != JS_TAG_STRING && tag != JS_TAG_SYMBOL && !JS_TAG_IS_FLOAT64(tag))
+        return 0;
+    if (JS_VALUE_GET_TAG(obj) == JS_TAG_STRING) {
+        if (tag != JS_TAG_INT || JS_VALUE_GET_INT(key) < 0 || (uint32_t)JS_VALUE_GET_INT(key) >= JS_VALUE_GET_STRING(obj)->len)
+            return 0;
+        *out = JS_GetPropertyValue(ctx, obj, js_dup(key));
+        return !JS_IsException(*out);
+    }
+    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+        return 0;
+    atom = JS_ValueToAtom(ctx, key);
+    if (atom == JS_ATOM_NULL) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return 0;
+    }
+    for (p = JS_VALUE_GET_OBJ(obj);; p = p->shape->proto) {
+        JSProperty *pr;
+        JSShapeProperty *prs;
+        if (!p) {
+            *out = JS_UNDEFINED;
+            found = 1;
+            break;
+        }
+        if (p->is_exotic && p->class_id != JS_CLASS_ARRAY)
+            break;
+        if (p->class_id == JS_CLASS_ARRAY && p->fast_array && __JS_AtomIsTaggedInt(atom) && __JS_AtomToUInt32(atom) < p->u.array.count) {
+            *out = js_dup(p->u.array.u.values[__JS_AtomToUInt32(atom)]);
+            found = 1;
+            break;
+        }
+        prs = find_own_property(&pr, p, atom);
+        if (!prs)
+            continue;
+        if (!(prs->flags & JS_PROP_TMASK)) {
+            *out = js_dup(pr->u.value);
+            found = 1;
+        }
+        break;
+    }
+    JS_FreeAtom(ctx, atom);
+    return found;
+}
+
+static int hn_find_length(JSContext *ctx, JSValueConst obj, JSValue *out)
+{
+    HnIc none = { 0 };
+    if (JS_VALUE_GET_TAG(obj) == JS_TAG_STRING) {
+        *out = js_uint32(JS_VALUE_GET_STRING(obj)->len);
+        return 1;
+    }
+    none.misses = 1000;  /* Keeps nothing. */
+    return hn_find(ctx, &none, obj, JS_ATOM_length, out);
+}
+
 static void hn_grown(JSContext *ctx, HnIc *ic, JSObject *p, JSShape *before)
 {
     JSShape *sh = p->shape;
@@ -358,6 +439,7 @@ static int hn_overflow(JSContext *ctx)
 
 static const HnApi hn_api = {
     .release = JS_FreeValue, .poll = __js_poll_interrupts, .resume = hn_resume, .step = hn_step,
+    .find = hn_find, .findElement = hn_find_element, .findLength = hn_find_length,
     .load = hn_load, .store = hn_store, .define = hn_define, .element = JS_GetPropertyValue, .setElement = hn_set_element,
     .global = hn_global, .call = hn_call, .construct = hn_construct, .add = hn_add, .compare = hn_compare,
     .truth = JS_ToBoolFree, .typeOf = hn_type_of, .closure = hn_closure, .closeVariable = hn_close_variable,

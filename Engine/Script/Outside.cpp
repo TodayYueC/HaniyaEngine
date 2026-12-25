@@ -162,7 +162,7 @@ void emitOutsideDts(std::ostream& out) {
    * A function for work that takes longer than a step may, such as making a piece of a map or searching a way. ctx.tasks.run runs it on
    * another processor core while the game goes on. Call this at the top of a module. The function has the modules it is made from to
    * itself: variables it changes stay there, and there is no ctx. Everything it needs is in its input. Numbers that have to be the same in a
-   * replay come from new SeededRng(seed) and not from Math.random or the clock; a replay that gets another result says so.
+   * replay come from new SeededRng(seed) or Math.random and not from the clock; a replay that gets another result says so.
    */
   export function defineTask<Input, Output>(name: string, run: (input: Input) => Output): Task<Input, Output>;
   /**

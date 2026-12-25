@@ -9,6 +9,12 @@
 - `uniform()` 返回 [0, 1)，`range(低, 高)` 返回闭区间内的整数，用拒绝采样保证无偏；
 - 流的状态与抽取次数属于状态摘要。
 
+**v2 的种子、`Math.random` 与时钟**：
+- `player`、`haniya preview` 与 `haniya serve` 每次开局取一个新种子，用 `--seed <数>` 指定；`haniya v2` 默认为 1（请求中的 `seed`），`haniya test` 固定为 1。种子决定 `ctx.random`、`g.sessionSeed` 与 `Math.random`，写入录像。
+- `Math.random` 由种子派生；后台任务按任务编号各有自己的数列，与在哪个核心上执行无关。
+- 录像保存 `Date` 与 `performance.now` 在游戏中的每次读数，回放时得到同样的值。后台任务读到的是真实时间，不在此列；测试代码读到的也不算。
+- 实现在 `Engine/Script/Chance.cpp`，对 QuickJS 的改动在 `cmake/QuickJs.cmake`。
+
 Lua 沙箱仍移除 `math.random`，改用 `ctx:random()`、`ctx:random(m)`、`ctx:random(m, n)`，语义与 `math.random` 相同，但取自系统的种子流。区间为空时报错，并给出脚本行号。
 
 ## 状态摘要

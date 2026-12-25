@@ -240,6 +240,8 @@ void emitStepContextDts(std::ostream& out) {
     readBuffer(buffer: BufferHandle, range?: { offset?: number; bytes?: number }): Pending<ArrayBuffer, GpuProblem>;
     /** False once the entity was destroyed. Everything else done with its id then throws. */
     alive(entity: EntityId): boolean;
+    /** From 0 to below 1. Every start of the game has other numbers; haniya v2, haniya test and a player started with
+     *  --seed have the same ones again, and a recording repeats its own. That goes for Math.random, too. */
     random(stream?: string): number;
     /** The value of an action from "actions" in project.haniya, 0 at rest; pressed and released are true in the step it leaves or reaches 0. */
     action(name: ActionName): number; actionPressed(name: ActionName): boolean; actionReleased(name: ActionName): boolean;

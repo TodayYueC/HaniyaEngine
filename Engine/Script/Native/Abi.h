@@ -10,7 +10,7 @@
 #include "quickjs.h"
 #include <stdint.h>
 
-#define HN_ABI 1
+#define HN_ABI 2
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #define HN_LIKELY(x) (x)
@@ -48,6 +48,10 @@ typedef struct HnApi {
     int (*poll)(JSContext*);
     JSValue (*resume)(HnFrame*, HnRest, int thrown);
     int (*step)(HnFrame*, HnRest);
+    /* What reads run no script: 0 when it would. For code that holds values nobody counts. */
+    int (*find)(JSContext*, HnIc*, JSValueConst object, JSAtom, JSValue*);
+    int (*findElement)(JSContext*, JSValueConst object, JSValueConst key, JSValue*);
+    int (*findLength)(JSContext*, JSValueConst object, JSValue*);
     JSValue (*load)(JSContext*, HnIc*, JSValueConst object, JSAtom);
     int (*store)(JSContext*, HnIc*, JSValueConst object, JSAtom, JSValue);
     int (*define)(JSContext*, HnIc*, JSValueConst object, JSAtom, JSValue);

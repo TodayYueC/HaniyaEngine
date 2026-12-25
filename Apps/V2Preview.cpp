@@ -489,7 +489,7 @@ private:
 
 nlohmann::json previewCommand(int argc, char** argv) {
     const auto usage = usageOf("preview");
-    const auto args = parse(argc, argv, usage, {"--size", "--camera", "--record", "--events"}, {"--hidden", "--control", "--"});
+    const auto args = parse(argc, argv, usage, {"--size", "--seed", "--camera", "--record", "--events"}, {"--hidden", "--control", "--"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     Settings settings;
     auto& play = settings.play;
@@ -504,6 +504,7 @@ nlohmann::json previewCommand(int argc, char** argv) {
     settings.arguments = args.game;
     settings.events = number(args, "--events", std::uint64_t{0});
     if (const auto it = args.options.find("--size"); it != args.options.end()) std::tie(play.width, play.height) = sizeOf(it->second);
+    if (const auto it = args.options.find("--seed"); it != args.options.end()) play.seed = seedOf(it->second);
     if (const auto it = args.options.find("--record"); it != args.options.end()) {
         settings.record = it->second;
         fs::create_directories(settings.record);

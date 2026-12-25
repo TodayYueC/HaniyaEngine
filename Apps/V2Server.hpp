@@ -1,4 +1,5 @@
 #pragma once
+#include "Seed.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -10,6 +11,7 @@ struct ServerOptions {
     std::filesystem::path data;   // For ctx.files, instead of a folder of the server's own below the user's.
     std::filesystem::path fonts;  // Texts are still measured.
     std::vector<std::string> arguments;
+    std::uint64_t seed = newSeed();
     std::uint64_t ticks = 0;      // Ends after so many; 0 goes on until it is told to stop.
     bool json = false;            // One JSON object a line instead of plain text.
 };

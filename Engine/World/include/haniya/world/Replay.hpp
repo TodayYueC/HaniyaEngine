@@ -108,8 +108,9 @@ public:
     // Digest every `every` ticks; the last tick is always digested by finish.
     explicit Recorder(const Simulation& simulation, std::uint64_t every = 1);
     void capture();
-    // Records a host change applied now, before the next tick runs.
+    // Records a host change applied now, before the next tick runs, or one that `tick` needs and is only known after it.
     void change(Binding binding);
+    void change(Tick tick, Binding binding);
     Recording finish(std::vector<Binding> bindings) const;
 
 private:

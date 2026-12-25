@@ -98,6 +98,7 @@ Result<std::string> Host::resumeTest(std::size_t index, std::string_view answer,
     auto error = impl_->simulation->inspect("test", [&](world::StepContext& step) -> Status {
         inst.resetInterrupt();
         inst.enter(step, world::Phase::Publish, "test", inst.entry);
+        const OutsideGame test(inst);
         JSValue args[4]{inst.tests.at(index).fn, buildStepContext(inst.ctx, inst), JS_ParseJSON(inst.ctx, std::string(answer).c_str(), answer.size(), "answer"),
                         JS_NewBool(inst.ctx, fresh)};
         JSValue ret = JS_Call(inst.ctx, inst.testDriver, JS_UNDEFINED, 4, args);

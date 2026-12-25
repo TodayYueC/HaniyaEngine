@@ -93,15 +93,20 @@ void testValues(const fs::path& tmp) {
     check(report.matches() && !report.rebound(), "tasks run again and give the same");
 }
 
-// Tasks whose result depends on the moment are found by a replay.
+// A replay gives a task the same chance, and finds the one whose result depends on the moment.
 void testChance(const fs::path& tmp) {
-    Game game(tmp / "chance", R"js(import { defineSystem, defineTask } from "@haniya/engine";
-const Dice = defineTask("dice", () => Math.random());
+    const auto replayed = [&](const char* folder, const std::string& result) {
+        Game game(tmp / folder, R"js(import { defineSystem, defineTask } from "@haniya/engine";
+const Dice = defineTask("dice", () => )js" + result + R"js();
 defineSystem({ name: "a", run(ctx) { if (ctx.tick === 0n) ctx.tasks.run(Dice, undefined); } });)js", tmp / "user");
-    check(!game.session->recordStart(), "records");
-    (void)game.log(3);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // QuickJS seeds Math.random with the clock, which Windows can move on in steps of 16 ms.
-    const auto report = ok(game.session->verifyReplay(ok(game.session->recordFinish())));
+        check(!game.session->recordStart(), "records");
+        (void)game.log(3);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));  // Windows can move its clock on in steps of 16 ms.
+        return ok(game.session->verifyReplay(ok(game.session->recordFinish())));
+    };
+    const auto same = replayed("chance", "Math.random()");
+    check(same.matches() && !same.rebound(), "Math.random in a task is the same in a replay");
+    const auto report = replayed("clock", "Date.now()");
     check(report.rebound() && report.mismatches.front().name.starts_with("arrived@"), "the replay reports it");
 }
 

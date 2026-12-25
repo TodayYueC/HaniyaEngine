@@ -43,7 +43,7 @@ void setCompiler(const char* command) {
 // Numbers that depend on rounding, a class, closures, exceptions with their places, a generator and a Map.
 constexpr const char* game = R"(import { defineSystem } from "@haniya/engine";
 import { mix } from "./mix.js";
-import { second, walk } from "./pairs.js";
+import { reads, second, walk } from "./pairs.js";
 class Walker {
   constructor(x) { this.x = x; this.seen = new Map(); }
   move(t) { this.x += Math.sin(t * 0.1) / 3; this.seen.set(t % 7, (this.seen.get(t % 7) ?? 0) + this.x); return this; }
@@ -59,12 +59,22 @@ defineSystem({ name: "walk", run() {
   try { if (tick % 3 === 0) null.x; } catch (e) { console.log(e.message, e.stack); }
   const o = { a: [1, tick], b: { at: [1, 2, 3], x: null }, c: { at: "word" } };
   console.log(second(o, "a"), second(o, "none"), walk(o, ["b", "c", "none"]));
+  console.log(reads(o, ["a", "b", "missing", 1, -1, "length"]));
   console.log(tick, sum, [...walkers[3].seen].join(";"));
 } });
 )";
 // Loops that end in a condition, with a value on the way that is a new object or belongs to another one.
 constexpr const char* pairs = R"(export function second(o, k) { const [a, b] = o[k] ?? [1, 0]; return b; }
 export function walk(o, keys) { let n = 0; for (const k of keys) { const { at, x } = o[k] ?? { at: [k], x: { y: 1 } }; n += at.length + (x?.y ?? 2); } return n; }
+// Reads that no kept place answers, while the names before them belong to other objects.
+const many = Array.from({ length: 12 }, (_, i) => ({ name: "n" + i, ["k" + i]: i, x: { v: [i, "t" + i] } }));
+class Base { get late() { return "got " + this.name; } } many.push(Object.assign(new Base(), { name: "last" }));
+export function reads(o, keys) {
+  let s = "";
+  for (const m of many) s = [m.name, m.x?.v, m.nothing, m.k3, m.name.length, m.late, m.toString.name].join() + s.slice(0, 200);
+  for (const k of keys) s = [o.a, o[k], many[k]?.name, o.a[k], o.c.at[k]].join() + s;
+  return s;
+}
 )";
 constexpr const char* mix = "export function mix(a, b) {\n  let h = a | 0;\n  for (let i = 0; i < 8; ++i) h = Math.imul(h ^ (h >>> 13), 1274126177) + (b * 1000 | 0);\n  return (h >>> 0) / 4294967296;\n}\n";
 
@@ -110,6 +120,8 @@ void run(const fs::path& at) {
     need(heard.log == expected.log && heard.warnings.empty(), "compiled scripts do something else:\n" + heard.log + heard.warnings + "instead of\n" + expected.log);
 
     need(heard.compiled.functions > 100 && heard.compiled.stopped == 0, "compiled functions run interpreted");
+    // Per step: three exceptions are thrown now and then, a getter, and places outside of a text.
+    need(heard.compiled.returns < 40 * 40, "compiled functions went back to the interpreter " + std::to_string(heard.compiled.returns) + " times");
 
     // The same again, and only what changed.
     need(compiled(made(BuildOptions::Scripts::Compiled)) == 0, "the second build compiles again");

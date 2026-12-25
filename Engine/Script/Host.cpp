@@ -76,6 +76,7 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
     if (auto* err = std::get_if<Error>(&prepared)) return *err;
     auto inst = std::get<0>(std::move(prepared));
     inst->defers = true;
+    seedChance(*inst, "game", impl.reloads);
     std::unique_ptr<BuildRun> watch;
     if (impl.services.loading) {
         auto begun = impl.services.loading->begin(*inst);

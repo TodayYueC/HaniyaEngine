@@ -130,6 +130,10 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     session->callbacks_ = std::move(callbacks);
     if (const auto& replay = session->callbacks_.replay) {  // Its controls apply, and those of the player stay.
         seed = replay->seed;
+        session->clock_.plays = true;
+        for (const auto& c : replay->changes)
+            if (c.binding.kind == "input" && c.binding.name == "clock at start")
+                if (!decodeClock(c.binding.value, session->clock_.said)) return Error{ErrorCode::Corrupt, "replay.clock", "expected numbers"};
         session->callbacks_.savedBindings.clear();
         session->callbacks_.saveBindings = nullptr;
     }
@@ -151,6 +155,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
 
     script::Services services;
     services.resources = &session->resources_;
+    services.clock = &session->clock_;
     services.levels = session->manifest_.optimize.levels && !session->manifest_.built;  // A release has them in its content.
     services.measureText = session->callbacks_.measureText;
     services.textOutline = session->callbacks_.textOutline;
@@ -467,6 +472,7 @@ Result<world::StepReport> Session::step() {
         if (!playback_->before()) return *playback_->finish().error;
     } else {
         if (recorder_) recordInput();
+        else clock_ = {{}, false};
         if (auto err = receive()) return *err;
         for (auto& [action, value] : actionMap_->update(host_->input()))
             if (auto err = simulation_->actions().queue(simulation_->tick(), std::move(action), value)) return *err;
@@ -474,7 +480,9 @@ Result<world::StepReport> Session::step() {
     pendingSounds_.clear();
     pendingControls_.clear();
     jumped_.clear();
+    const auto tick = simulation_->tick();
     auto rep = simulation_->step();
+    if (recorder_ && !clock_.said.empty()) recorder_->change(tick, {"input", "clock", encodeClock(std::exchange(clock_.said, {}))});
     auto broken = std::holds_alternative<Error>(rep) ? Status(std::get<Error>(rep)) : syncLabels();
     if (!broken) broken = renderTextures();
     if (broken) {

@@ -90,7 +90,7 @@ haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 
 - `--scripts auto`（默认）找不到编译器时照常输出，脚本解释执行，并写进 `released.notes`；`compiled` 改为报错；`interpreted` 不编译，适合只想快速看发行效果时使用。
 - 报告的 `released.scripts`：编译器、编译的函数数、字节数，以及仍然解释执行的函数和原因（生成器与异步函数）。不编译时为 `"interpreted"`。
 - 加载时核对摘要，不符就报错。发行版中的某个 `.js` 被改过时，那个模块解释执行，日志写明。放到其他平台时整体解释执行并提示。
-- 运行中 `haniya v2` 的 `describe` 给出 `compiled`：`functions` 是有机器码的函数数，`returns` 是把少见情况交回解释器的次数，`stopped` 是因脚本改写内置函数（如 `Math.sin`）而改为解释执行的函数数。`stopped` 大于 0 时 `haniya profile` 的结论会指出。改写 `Math.random` 没有影响。
+- 运行中 `haniya v2` 的 `describe` 给出 `compiled`：`functions` 是有机器码的函数数，`returns` 是把少见情况交回解释器的次数（读取对象、数组与文字而不会运行脚本时不交回；THAW 每步约 1 次），`stopped` 是因脚本改写内置函数（如 `Math.sin`）而改为解释执行的函数数。`stopped` 大于 0 时 `haniya profile` 的结论会指出。改写 `Math.random` 没有影响。
 
 **剥离怎样进行。** 构建执行模块时，记下每个产生静态内容的调用返回了什么、改动了哪些变量，然后：
 

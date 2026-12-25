@@ -92,6 +92,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     fs::path projectPath, dataPath, timesPath, replayPath, recordPath;
     std::vector<std::string> arguments;
     bool server = false;
+    std::uint64_t seed = newSeed();
 
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
@@ -109,6 +110,8 @@ int runV2VulkanPlayer(int argc, char** argv) try {
             auto r = std::from_chars(v.data(), v.data() + v.size(), maxTicks);
             if (r.ec != std::errc{} || r.ptr != v.data() + v.size() || maxTicks == 0)
                 throw std::invalid_argument("--ticks expects a positive integer");
+        } else if (a == "--seed" && i + 1 < argc) {
+            seed = seedOf(argv[++i]);  // The same random numbers again.
         } else if (a == "--data" && i + 1 < argc) {
             dataPath = fs::path(argv[++i]);  // Instead of the user's own folder.
         } else if (a == "--times" && i + 1 < argc) {
@@ -129,7 +132,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     if (projectPath.empty()) projectPath = exeDirectory() / "project.haniya";
 
     if (server) {
-        runServer({projectPath, dataPath, exeDirectory() / "fonts", std::move(arguments), maxTicks});
+        runServer({projectPath, dataPath, exeDirectory() / "fonts", std::move(arguments), seed, maxTicks});
         return 0;
     }
 
@@ -146,7 +149,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
 #endif
     if (!replayPath.empty() && !recordPath.empty()) throw std::invalid_argument("--replay and --record are not for the same run");
     const auto replay = replayPath.empty() ? nullptr : recordings::load(replayPath);
-    V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, {}, replay, 0, 0, hidden}, std::move(materials));
+    V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, {}, replay, 0, 0, seed, hidden}, std::move(materials));
     play.input().system.arguments = std::move(arguments);
     play.extend = [](runtime::HostCallbacks& callbacks) {
         callbacks.print = [](std::string_view level, std::string_view line) {
@@ -180,7 +183,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
             check(play.lastStep());
             break;
         }
-        check(smoke || maxTicks > 0 ? play.step() : play.advance());
+        check(smoke || maxTicks > 0 || replay ? play.step() : play.advance());
         if (!replay && play.quit()) break;
         times.stepped();
         const auto stats = play.draw();

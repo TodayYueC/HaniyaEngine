@@ -5,6 +5,7 @@
 #include <iostream>
 #include <set>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 using namespace haniya;
@@ -222,6 +223,54 @@ void testProjectLimits(const fs::path& tmp) {
         check(std::holds_alternative<base::Error>(manifest(bad)), bad);
 }
 
+// Math.random and the clock are what they were, wherever a game uses them; tests do not get in between.
+void testChanceAndClock(const fs::path& tmp) {
+    const auto dir = tmp / "chance";
+    writeFile(dir / "project.haniya", R"({"format":2,"id":"66666666666666666666666666666666","name":"Chance","entry":"dist/main.js"})");
+    writeFile(dir / "dist/main.js", R"js(
+        import { Transform, defineSystem, defineTask } from "@haniya/engine";
+        const began = [Math.random(), Date.now() % 1e6, performance.now() * 1000];
+        const roll = defineTask("roll", (n) => Array.from({ length: n }, () => Math.random()));
+        let e, task, rolled = 0; const seen = new Set();
+        defineSystem({ name: "main", writes: [Transform], run(ctx) {
+            if (!e) { e = ctx.spawn(); task = [1, 2, 3].map(n => ctx.tasks.run(roll, n)); }
+            for (const t of task) if (t.state === "done" && !seen.has(t)) { seen.add(t); rolled += t.value.reduce((a, b) => a + b, 0); }
+            const now = [Math.random() + rolled * 10, new Date().getTime() % 1e6 + new Date(5).getTime(), performance.now() * 1000];
+            ctx.setTransform(e, { position: now, scale: began.map(v => v + 1) });
+        } });
+    )js");
+    writeFile(dir / "dist/look.test.js", R"js(
+        import { defineTest } from "@haniya/engine";
+        defineTest("looks", function* (t) { for (;;) { Math.random(); Date.now(); yield; } });
+    )js");
+    const auto play = [&](std::uint64_t seed, bool tested) {
+        runtime::HostCallbacks callbacks;
+        callbacks.tests = tested;
+        callbacks.waitForRequests = true;
+        auto s = ok(runtime::Session::open(dir, seed, std::move(callbacks)));
+        check(!s->recordStart(1), "recording starts");
+        for (int i = 0; i < 20; ++i) {
+            if (tested) (void)ok(s->host().resumeTest(0, "null", i == 0));
+            (void)ok(s->step());
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return s;
+    };
+    const auto chance = [](runtime::Session& s) {
+        float x = 0;
+        (void)s.world().each<const world::Transform>([&](world::EntityHandle, const world::Transform& t) { x = t.position.x; });
+        return x;
+    };
+    auto a = play(3, false);
+    check(chance(*a) > 1, "the tasks are done");
+    auto b = play(3, true), c = play(4, false);
+    check(chance(*a) == chance(*b) && chance(*a) != chance(*c), "the seed decides Math.random");
+    for (auto* s : {a.get(), b.get(), c.get()}) {
+        const auto report = ok(s->verifyReplay(ok(world::decode(world::encode(ok(s->recordFinish()))))));
+        check(report.matches() && report.compared == 20, "random numbers and the clock replay");
+    }
+}
+
 // Controllers, touch and window state reach the script the same way live and in a replay.
 void testNewInputReplay(const fs::path& tmp) {
     const auto dir = tmp / "pad_replay";
@@ -402,6 +451,7 @@ int main(int argc, char** argv) {
         testSessionAndReplayHeadless(tmp);
         testProjectLimits(tmp);
         testNewInputReplay(tmp);
+        testChanceAndClock(tmp);
         testRenderSettings(tmp);
         testCanvasScissorCpuPickAndIncremental();
         fs::remove_all(tmp);

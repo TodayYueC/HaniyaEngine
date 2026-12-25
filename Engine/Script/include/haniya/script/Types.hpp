@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <optional>
@@ -230,8 +231,16 @@ struct Arriving {
 };
 
 class LoadWatch;  // For tools; see watchLoads in Build.hpp.
+// What Date and performance.now told the game, in order. Recordings keep it, and a replay hears the same again.
+struct ClockLog {
+    std::deque<double> said;
+    bool keeps = true;   // What is told goes to the end of `said`.
+    bool plays = false;  // What is told comes from its front, as long as there is any.
+};
+
 struct Services {
     render::Resources* resources = nullptr;
+    ClockLog* clock = nullptr;  // Without one the game hears the true time.
     std::function<Result<render::ModelData>(std::string_view path)> importModel;
     std::function<Status(content::Registry&)> registerOperators;
     content::FileReader readFile;

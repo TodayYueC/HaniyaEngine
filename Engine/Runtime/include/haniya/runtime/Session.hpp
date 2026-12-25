@@ -191,6 +191,7 @@ private:
     std::unique_ptr<world::Simulation> simulation_;
     // After resources_, which labels give back to, and before host_, whose threads read files to the end.
     HostCallbacks callbacks_;
+    script::ClockLog clock_;
     std::unique_ptr<script::Host> host_;
     render::FrameExtractor extractor_;
     render::Motion motion_;

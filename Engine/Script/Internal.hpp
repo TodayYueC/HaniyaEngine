@@ -171,6 +171,7 @@ struct Instance {
     std::vector<DefinedShader> shaders;
     std::vector<TestEntry> tests;
     JSValue testDriver = JS_UNDEFINED;
+    bool testing = false;  // What runs belongs to a test and not to the game.
     struct TaskEntry { std::string module; JSValue run = JS_UNDEFINED; };
     std::map<std::string, TaskEntry> tasks;  // What defineTask registers, by name.
     std::vector<JSValue> moving;             // Buffers named by transfer() that the next pack takes.
@@ -316,6 +317,22 @@ Result<render::Handle<Tag>> unpackHandle(JSContext* ctx, JSValueConst val, std::
     if (gen == 0) return Error{ErrorCode::StaleHandle, std::string(path), "invalid resource handle (generation 0)"};
     return render::Handle<Tag>{slot, gen};
 }
+
+// Chance.cpp
+// Math.random starts from the seed of the session, so that the same seed gives the same game.
+void seedChance(Instance& inst, std::string_view what, std::uint64_t which = 0);
+// While a test looks at the game: its random numbers and its clock are none of the game's.
+class OutsideGame {
+public:
+    explicit OutsideGame(Instance& inst);
+    ~OutsideGame();
+    OutsideGame(const OutsideGame&) = delete;
+    OutsideGame& operator=(const OutsideGame&) = delete;
+
+private:
+    Instance& inst_;
+    std::uint64_t chance_;
+};
 
 // Runtime.cpp
 // Gives what JS_Eval compiled its machine code from Services::compiled.

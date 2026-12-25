@@ -90,6 +90,7 @@ add_library(haniya_script STATIC
   Engine/Script/Demand.cpp
   Engine/Script/AssetsApi.cpp
   Engine/Script/Generators.cpp
+  Engine/Script/Chance.cpp
   Engine/Script/Build.cpp
   Engine/Script/BuildShared.cpp
   Engine/Script/ModelApi.cpp

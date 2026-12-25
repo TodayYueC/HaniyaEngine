@@ -104,7 +104,7 @@ world::Status V2Play::start() {
     auto with = callbacks();
     with.opening = opening;
     aside([&] {
-        result = runtime::Session::open(manifest_.manifestPath, 1, std::move(with));
+        result = runtime::Session::open(manifest_.manifestPath, options_.seed, std::move(with));
         if (const auto* session = std::get_if<std::unique_ptr<runtime::Session>>(&*result); session && !options_.hidden)
             stage_->loader.bring((*session)->resources(), *device_, sending);
     }, [&]() -> std::optional<double> {

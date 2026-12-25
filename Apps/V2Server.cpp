@@ -79,7 +79,7 @@ void runServer(const ServerOptions& options) {
     callbacks.userFolder = options.data.empty() ? require(V2Data::forProject(manifest.id.text())).files().parent_path() / "server" : options.data;
 
     const Stopping stopping;
-    const auto session = require(runtime::Session::open(manifest.manifestPath, 1, std::move(callbacks)));
+    const auto session = require(runtime::Session::open(manifest.manifestPath, options.seed, std::move(callbacks)));
     auto input = session->input();
     input.system.server = true;
     input.system.arguments = options.arguments;

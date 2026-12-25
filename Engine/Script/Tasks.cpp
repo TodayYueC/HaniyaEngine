@@ -90,6 +90,7 @@ struct Tasks::State {
         const auto defined = [&] { return job.generates ? inst->contentKeys.contains(job.name) : inst->tasks.contains(job.name); };
         if (!defined()) {
             inst->registering = true;
+            seedChance(*inst, job.module);
             const auto err = evalModule(*inst, job.module);
             inst->registering = false;
             if (err) {
@@ -99,6 +100,7 @@ struct Tasks::State {
             }
             releaseClocks(*inst);
         }
+        seedChance(*inst, "task", job.id);
         if (job.generates) return generated(*inst, job);
         const auto task = inst->tasks.find(job.name);
         if (task == inst->tasks.end()) return failed(Error{ErrorCode::MissingInput, job.module, "defines the task \"" + job.name + "\" only sometimes; call defineTask at the top of the module"});

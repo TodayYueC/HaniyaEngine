@@ -11,6 +11,7 @@ Status Session::recordStart(std::uint64_t every) {
     recorder_ = std::make_unique<world::Recorder>(*simulation_, every);
     lastRecordedInput_.reset();
     lastRecordedSystem_.reset();
+    if (!clock_.said.empty()) recorder_->change({"input", "clock at start", encodeClock(std::exchange(clock_.said, {}))});
     if (const auto& own = actionMap_->changed(); !own.empty()) recorder_->change({"input", "bindings", encodeBindings(own)});
     return {};
 }
@@ -88,6 +89,12 @@ Result<world::Binding> Session::applyRecorded(const world::Change& c) {
         auto next = input();
         next.system = std::get<script::SystemInfo>(std::move(decoded));
         host_->setInput(next);
+        return c.binding;
+    }
+    if (is("clock at start")) return c.binding;  // Session::open.
+    if (is("clock")) {
+        clock_.said.clear();
+        if (!decodeClock(c.binding.value, clock_.said)) return Error{ErrorCode::Corrupt, "replay.clock", "expected numbers"};
         return c.binding;
     }
     if (is("arrived")) {
