@@ -5,6 +5,7 @@ FetchContent_Declare(curl
   URL_HASH SHA256=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174)
 FetchContent_Declare(enet
   URL https://raw.githubusercontent.com/zpl-c/enet/v2.7.3/include/enet.h
+      https://cdn.jsdelivr.net/gh/zpl-c/enet@v2.7.3/include/enet.h
   URL_HASH SHA256=9e9ce53e0d43e35cd6ba8fd1593613fc270476a24fc95a25d754c9e9d10f00eb
   DOWNLOAD_NO_EXTRACT TRUE
   SOURCE_SUBDIR unused)

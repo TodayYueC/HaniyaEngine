@@ -7,6 +7,7 @@ FetchContent_Declare(stb
 # headers (heap overflows, frees of uninitialised pointers). Its licence is the one of stb.
 FetchContent_Declare(stb_vorbis
   URL https://raw.githubusercontent.com/nothings/stb/142a31d651b375e93e1c43db82b1c9b49d59c126/stb_vorbis.c
+      https://cdn.jsdelivr.net/gh/nothings/stb@142a31d651b375e93e1c43db82b1c9b49d59c126/stb_vorbis.c
   URL_HASH SHA256=e2de39615080a5b3bbfe7e0457c28b3f8d577a8251d4e8cfb91474284c5446c2
   DOWNLOAD_NO_EXTRACT TRUE
   SOURCE_SUBDIR unused)

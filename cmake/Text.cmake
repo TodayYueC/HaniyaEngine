@@ -9,11 +9,13 @@ FetchContent_Declare(harfbuzz
   URL_HASH SHA256=4e0a74d85b38a5ade5e4556e00d07fbfb9fa6b0ef24816949d46518fea89e2df)
 FetchContent_Declare(noto_sans
   URL https://raw.githubusercontent.com/notofonts/notofonts.github.io/0e03236297f1d4827976821753e93efc2bce365a/fonts/NotoSans/hinted/ttf/NotoSans-Regular.ttf
+      https://cdn.jsdelivr.net/gh/notofonts/notofonts.github.io@0e03236297f1d4827976821753e93efc2bce365a/fonts/NotoSans/hinted/ttf/NotoSans-Regular.ttf
   URL_HASH SHA256=478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823
   DOWNLOAD_NO_EXTRACT TRUE
   SOURCE_SUBDIR unused)
 FetchContent_Declare(noto_sans_sc
   URL https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf
+      https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@Sans2.004/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf
   URL_HASH SHA256=faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9
   DOWNLOAD_NO_EXTRACT TRUE
   SOURCE_SUBDIR unused)
