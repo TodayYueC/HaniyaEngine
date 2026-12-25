@@ -27,7 +27,7 @@
   </tr>
 </table>
 
-<p align="center"><sub>以上场景均由 HaniyaEngine 渲染。左：带动态光照的 2D 像素场景；右：写实 3D 场景。<br>场景使用了 <a href="https://polyhaven.com">Poly Haven</a> 的 CC0 扫描素材。</sub></p>
+<p align="center"><sub>以上场景均由 HaniyaEngine 渲染。左：带动态光照的 2D 像素场景；右：写实 3D 场景。</sub></p>
 
 ## 简介
 

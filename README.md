@@ -27,7 +27,7 @@
   </tr>
 </table>
 
-<p align="center"><sub>Scenes rendered by HaniyaEngine: 2D pixel art with dynamic lighting on the left, realistic 3D on the right.<br>They use CC0 scanned assets from <a href="https://polyhaven.com">Poly Haven</a>.</sub></p>
+<p align="center"><sub>Scenes rendered by HaniyaEngine: 2D pixel art with dynamic lighting on the left, realistic 3D on the right.</sub></p>
 
 ## Introduction
 
