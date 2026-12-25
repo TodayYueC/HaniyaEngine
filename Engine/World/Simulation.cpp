@@ -162,8 +162,12 @@ Result<std::vector<std::size_t>> Simulation::schedule(const std::vector<Entry>& 
     for (std::size_t i = 0; i < n; ++i) {
         const auto& s = systems[i].system;
         for (bool afterList : {true, false})
-            for (const auto& other : afterList ? s.after : s.before) {
+            for (const auto& written : afterList ? s.after : s.before) {
+                // "name?" stands for a system that may not be there, such as one of an optional package.
+                const bool optional = written.ends_with('?');
+                const auto other = optional ? written.substr(0, written.size() - 1) : written;
                 const auto it = index.find(other);
+                if (it == index.end() && optional) continue;
                 if (it == index.end())
                     return Error{ErrorCode::InvalidValue, "systems." + s.name, "unknown system " + other};
                 const auto j = it->second;

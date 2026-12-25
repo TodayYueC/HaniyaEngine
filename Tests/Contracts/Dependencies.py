@@ -160,7 +160,7 @@ def check_headers(file, text):
 
 
 # Optional packages see the public headers for extensions and their own libraries, nothing else of the engine.
-packages = {"physics-jolt": ("Jolt/", "VHACD.h"), "physics-box2d": ("box2d/",), "animation-gltf": ()}
+packages = {"physics-jolt": ("Jolt/", "VHACD.h"), "physics-box2d": ("box2d/",), "animation-gltf": (), "navigation-recast": ("Recast", "Detour")}
 
 
 def check_package(folder, file, text):

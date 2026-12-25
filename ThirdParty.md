@@ -51,7 +51,11 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
 * [Box2D 3.2.0](https://github.com/erincatto/box2d/tree/v3.2.0): MIT, Erin Catto. The library of the optional package
   `@haniya/physics-box2d`. Compilers older than Visual Studio 17.9 get another form of its `B2_SWAP`.
 
-  All three are pinned by SHA-256 in `cmake/Packages.cmake`. Their notices are in `packages/<name>/licenses` of the Tools
+* [Recast Navigation 1.6.0](https://github.com/recastnavigation/recastnavigation/tree/v1.6.0): zlib, Mikko Mononen. The library
+  of the optional package `@haniya/navigation-recast`. Its `DetourMath.h` is replaced by one whose sines are the same on every
+  computer, and `dtNodeIndex` has 32 bits.
+
+  All four are pinned by SHA-256 in `cmake/Packages.cmake`. Their notices are in `packages/<name>/licenses` of the Tools
   installation, and in `licenses/packages` of games that use the package; other games contain nothing of them.
 
 ## Format libraries

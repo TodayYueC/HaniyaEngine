@@ -96,7 +96,7 @@ haniya pack --out Out/MyGame MyGame
 引擎只提供 AI 写不出来或写了跑不快的部分，其余都由游戏自己决定，分工见 [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 2 节。
 
 - **自己写**：玩法规则、存档系统、联机同步、界面控件、多语言、动作状态机、过场、粒子、破碎、天气与画风。
-- **引擎提供**：渲染、输入、声音、文字与自动合批；物理用可选包 `@haniya/physics-jolt`（3D）或 `@haniya/physics-box2d`（2D），骨骼动画用 `@haniya/animation-gltf`：给导入的或代码写的角色播放、混合动作，做 IK、贴地与布娃娃。`haniya describe packages` 列出全部可选包与手册；寻路在 `M4`。
+- **引擎提供**：渲染、输入、声音、文字与自动合批；物理用可选包 `@haniya/physics-jolt`（3D）或 `@haniya/physics-box2d`（2D），骨骼动画用 `@haniya/animation-gltf`：给导入的或代码写的角色播放、混合动作，做 IK、贴地与布娃娃。寻路用 `@haniya/navigation-recast`：导航网格随世界变化，角色互相避让。`haniya describe packages` 列出全部可选包与手册。
 - **为此提供的基础接口**：`ctx.files` 读写玩家的文件，`ctx.net` 收发网络消息，`ctx.capture` 与 `ctx.restore` 读出和恢复世界，`defineTask` 把费时的计算放到其他处理器核心。用法见 [Outside.md](Contracts/Outside.md)，可以直接参考的小样例在 `Samples/Basics`：`SavedGame` 是能升级旧版本的存档，`EndlessMap` 是边走边生成的无限地图，`LiveMusic` 是实时合成的音乐，`Together` 是能断线重连的联机。
 - **还没有的接口**：全部缺口与任务编号见 [D-009](Decisions/D-009-CapabilityFirst.md)。
 
@@ -105,7 +105,7 @@ haniya pack --out Out/MyGame MyGame
 - **用 `console.log` 查问题**：`haniya v2` 与 `test` 的结果在 `log` 中给出打印的内容，`preview` 输出 `log` 事件。对象按 JSON 显示。
 - **实体 id 是 `bigint`**，不要转成 `number`。`ctx.spawn` 返回的 id 可以保存并跨步使用；当步只能对它用命令（`add`、`setTransform` 等）。
 - **一次处理很多物体时用 `ctx.query` 的数组列**，不要逐个 `get` 与 `set`：后者的耗时在引擎一侧，编译也不会变快。
-- **单步超过几毫秒的计算放进 `defineTask`**，如生成地形、寻路，否则画面会停顿。
+- **单步超过几毫秒的计算放进 `defineTask`**，如生成地形，否则画面会停顿。
 - **3D 游戏中的文字与界面**用第二台相机：`lens: { orthographic: true, height: 720, layers: 2, order: 1 }`，放在 `z = 10`；界面物体加 `Canvas` 组件，图层设为 2，主相机的 `layers` 设为 1。例子见 `Samples/Basics/SavedGame`。
 - **不要改写内置函数**（如 `Math.sin`、数组的迭代器），否则发行版的脚本退回解释执行。改写 `Math.random` 没有影响。
 - **改画风先用着色器钩子**（`vertex`、`surface`、`light`、`sky`、`fog`、`effect`），阴影、实例化、剔除与拾取自动保留；不够用时再写完整着色器、自定义 Pass 或 Compute。写法、例子与可用的全部类型和函数见 `haniya describe shaders`。

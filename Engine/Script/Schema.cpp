@@ -301,6 +301,7 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export interface SystemDesc {\n";
     out << "    name: string; phase?: Phase;\n";
     out << "    reads?: readonly (AnyComponentRef | AnyEventRef | string)[]; writes?: readonly (AnyComponentRef | AnyEventRef | string)[];\n";
+    out << "    /** Systems of the same phase; \"name?\" is for one that may not be there, such as one of an optional package. */\n";
     out << "    after?: readonly string[]; before?: readonly string[];\n";
     out << "    run(ctx: StepContext): void;\n";
     out << "  }\n";

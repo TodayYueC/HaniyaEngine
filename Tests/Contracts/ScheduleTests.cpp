@@ -439,6 +439,20 @@ void streams() {
     CHECK(simulation.read<Score>().empty());
 }
 
+// "name?" is for a system that may not be there: it orders those that are, and is no mistake otherwise.
+void optionalOrder() {
+    World world;
+    Simulation simulation(world);
+    std::vector<std::string> ran;
+    auto named = [&](std::string name, std::vector<std::string> after = {}) {
+        return sys(name, Phase::PreGame, {}, {}, [&ran, name](StepContext&) -> Status { return ran.push_back(name), Status{}; }, std::move(after));
+    };
+    CHECK(!start(simulation, {named("a", {"b?", "ghost?"}), named("b")}));
+    value(simulation.step());
+    CHECK(ran == (std::vector<std::string>{"b", "a"}));
+    CHECK(code(simulation.replaceSystems({"a"}, {named("a", {"ghost"})})) == ErrorCode::InvalidValue);
+}
+
 void replacing() {
     World world;
     const auto signal = std::get<std::uint32_t>(world.registerRecord("game.Signal", 2));
@@ -498,6 +512,7 @@ void realMain() {
     events();
     streams();
     replacing();
+    optionalOrder();
 }
 
 #include <iostream>

@@ -117,6 +117,8 @@
 | 静态生成器内部每个 `gen.*` 的来源行 | 来源表只到 `defineAsset` 所在的行和生成器函数 | `M5-D` |
 | 后台加载与生成：资源加载和 `load` 生成器不阻塞画面 | 已实现：声明 `onDemand` 的资源由 `ctx.assets` 在其他 CPU 核心上载入与生成，用完可以卸载；渲染管线与显卡上传同样在后台完成，`done` 之后显示不停顿 | `M3-E` |
 | TypeScript 后台任务：脚本随时把任意计算放到其他线程 | 已完成：`defineTask` 与 `ctx.tasks`，线程数可调，执行时间不限（[Outside.md](../Contracts/Outside.md)） | `M3-O` ✅ |
+| 寻路：随世界变化的导航网格、不同地面的代价、跳跃与梯子、人群避让 | 已完成：`@haniya/navigation-recast`（[Navigation.md](../Contracts/Navigation.md)） | `M4-E` ✅ |
+| 两个可选包之间声明系统的先后，对方不存在时不报错 | 已完成：`after: ["名字?"]` | `M4-E` ✅ |
 | 骨骼、蒙皮、形变，可由代码创建；分层与叠加混合、IK、重定向、根运动 | 已完成：引擎保存与绘制，`@haniya/animation-gltf` 播放（[Animation.md](../Contracts/Animation.md)） | `M4-C` ✅ |
 | 物理碰撞与导航网格随分区加载和卸载 | 无 | `M4-N` |
 | 碰撞分层与遮罩、触发区、关节、布娃娃、车辆、布料与软体 | 已完成：`@haniya/physics-jolt` 与 `@haniya/physics-box2d`（[Physics.md](../Contracts/Physics.md)） | `M4-B` ✅ |

@@ -110,3 +110,41 @@ file(GLOB physics_box2d_sources CONFIGURE_DEPENDS Packages/physics-box2d/native/
 add_library(physics_box2d MODULE ${physics_box2d_sources})
 target_link_libraries(physics_box2d PRIVATE haniya_box2d)
 haniya_package(physics-box2d physics_box2d "${box2d_SOURCE_DIR}/LICENSE=licenses/Box2D.txt")
+
+# Recast and Detour. Everything they do comes out the same on every computer: their sines are ours, numbers of polygons and
+# of places on a way have room for worlds of any size, and what ground costs is up to the game.
+FetchContent_Declare(recast
+  URL https://github.com/recastnavigation/recastnavigation/archive/refs/tags/v1.6.0.tar.gz
+  URL_HASH SHA256=d48ca0121962fa0639502c0f56c4e3ae72f98e55d88727225444f500775c0074
+  SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(recast)
+set(recast_headers "${PROJECT_BINARY_DIR}/recast/include")
+file(GLOB recast_given "${recast_SOURCE_DIR}/Recast/Include/*.h" "${recast_SOURCE_DIR}/Detour/Include/*.h" "${recast_SOURCE_DIR}/DetourCrowd/Include/*.h")
+foreach(header ${recast_given})
+  get_filename_component(name "${header}" NAME)
+  if(name STREQUAL "DetourMath.h")
+    set(header "${CMAKE_CURRENT_SOURCE_DIR}/Packages/navigation-recast/native/DetourMath.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${header}")
+  endif()
+  file(READ "${header}" text)
+  if(name STREQUAL "DetourNode.h")
+    string(REPLACE "typedef unsigned short dtNodeIndex;" "typedef unsigned int dtNodeIndex;" text "${text}")
+  endif()
+  file(CONFIGURE OUTPUT "${recast_headers}/${name}" CONTENT "${text}" @ONLY)
+endforeach()
+file(GLOB recast_sources "${recast_SOURCE_DIR}/Recast/Source/*.cpp" "${recast_SOURCE_DIR}/Detour/Source/*.cpp")
+add_library(haniya_recast STATIC ${recast_sources} "${recast_SOURCE_DIR}/DetourCrowd/Source/DetourPathCorridor.cpp"
+  "${recast_SOURCE_DIR}/DetourCrowd/Source/DetourLocalBoundary.cpp" "${recast_SOURCE_DIR}/DetourCrowd/Source/DetourObstacleAvoidance.cpp")
+target_include_directories(haniya_recast SYSTEM PUBLIC "${recast_headers}")
+target_compile_features(haniya_recast PUBLIC cxx_std_20)
+target_compile_definitions(haniya_recast PUBLIC DT_POLYREF64 DT_VIRTUAL_QUERYFILTER)
+target_compile_options(haniya_recast PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/W0,-w> PUBLIC $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>)
+set_target_properties(haniya_recast PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
+
+file(GLOB navigation_recast_sources CONFIGURE_DEPENDS Packages/navigation-recast/native/*.cpp Packages/navigation-recast/native/*.hpp)
+add_library(navigation_recast MODULE ${navigation_recast_sources})
+target_link_libraries(navigation_recast PRIVATE haniya_recast)
+if(UNIX)
+  target_link_libraries(navigation_recast PRIVATE Threads::Threads)
+endif()
+haniya_package(navigation-recast navigation_recast "${recast_SOURCE_DIR}/License.txt=licenses/Recast.txt")

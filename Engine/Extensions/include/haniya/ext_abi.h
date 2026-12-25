@@ -354,7 +354,7 @@ typedef struct HaniyaSystemDesc {
     uint32_t read_count;
     const char* const* writes;
     uint32_t write_count;
-    const char* const* after;
+    const char* const* after;   /* Systems of the same phase. "name?" is for one that may not be there. */
     uint32_t after_count;
     const char* const* before;
     uint32_t before_count;

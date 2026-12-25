@@ -6,7 +6,7 @@
 
 **动作**。`Actions::queue(tick, 名称, 值)` 登记某一步要采样的动作，同一步按到达顺序生效。目标 tick 已采样时返回 `range.invalid`。`pressed` 与 `released` 只在变化的那一步为真，`value` 与 `down` 保持到下次变化。`applied()` 按实际消费的 tick 记录全部输入，原样重新登记即可重放。设备到动作的映射属于平台层。
 
-**系统**。`System` 声明名称、阶段（Begin、PreGame、Physics、PostGame、Publish）、读写的组件或事件名称、同阶段的 `after` / `before`。提交阶段内置在 PostGame 与 Publish 之间，不接受用户系统。`start` 依次检查：
+**系统**。`System` 声明名称、阶段（Begin、PreGame、Physics、PostGame、Publish）、读写的组件或事件名称、同阶段的 `after` / `before`（写成 `"名字?"` 时，那个系统不存在也不报错）。提交阶段内置在 PostGame 与 Publish 之间，不接受用户系统。`start` 依次检查：
 - 未知组件或事件返回 `component.missing`，未知系统返回 `value.invalid`。
 - Publish 写组件，或约束与阶段先后矛盾，返回 `schedule.conflict`。
 - 同阶段循环返回 `graph.cycle`，消息给出整条环，例如 `b -> c -> a -> b`。

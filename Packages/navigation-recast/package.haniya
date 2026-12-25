@@ -1,0 +1,6 @@
+{
+  "format": 1, "name": "@haniya/navigation-recast", "version": "1.0.0", "use": "runtime",
+  "summary": "Finding ways in 3D: navigation meshes that follow the world while it changes, for walkers of any size, ground of different kinds, links such as jumps and ladders, and crowds that make room for each other.",
+  "entry": "src/index.ts", "library": "navigation_recast", "abi": 6,
+  "license": "MIT", "licenses": ["LICENSE.txt", "licenses/Recast.txt"]
+}
