@@ -82,7 +82,6 @@ struct Builder {
             if (src.name) part.name = src.name;
             const auto sets = p.material ? materials->sets(std::size_t(p.material - data->materials)) : std::array{0, 1};
             const bool lit = readPrimitive(data, p, part.key, sets, [this](const std::string& where, double bytes) { spend(where, bytes); }, losses, part.data);
-            const auto& mesh = part.data;
             auto slot = p.material ? std::uint32_t(p.material - data->materials) : plain(!lit);
             if (p.material && !lit && !model.materials[slot].data.unlit) {
                 // glTF draws lines and points without normals in their plain colour.
@@ -96,12 +95,6 @@ struct Builder {
                 slot = it->second;
             }
             part.materials.push_back(slot);
-            for (const auto& bound : model.materials[slot].textures) {
-                const auto uv = model.materials[slot].data.uv.find(*materialTexture(bound.role));
-                const bool second = uv != model.materials[slot].data.uv.end() && uv->second.set == 1;
-                if ((second ? mesh.uvs1 : mesh.uvs).empty())
-                    fail(ErrorCode::Corrupt, part.key, "the material's " + bound.role + " texture needs TEXCOORD_" + std::to_string(sets[second]));
-            }
             parts[index].push_back(std::uint32_t(model.meshes.size()));
             model.meshes.push_back(std::move(part));
         }

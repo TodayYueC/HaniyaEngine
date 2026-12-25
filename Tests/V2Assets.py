@@ -14,6 +14,16 @@ from Pictures import Picture, close
 PROJECT = {"format": 2, "id": "88888888888888888888888888888888", "name": "Assets", "entry": "dist/main.js",
            "limits": {"resourceMemoryMiB": 2048}}
 
+BARE = """
+import { asset, defineAsset, defineScene, defineSystem } from "@haniya/engine";
+const tree = defineAsset("tree", () => asset.model("Models/surface.glb"));
+defineScene("s", s => { s.add("tree", { model: tree }); s.add("camera", { lens: {}, position: [0, 0, 5] }); });
+defineSystem({ name: "b.main", run(ctx) {
+  const { meshes, materials } = ctx.model(tree);
+  ctx.metric("parts", meshes.length); ctx.metric("bare", materials.filter(m => m.key.includes("withoutUv")).length);
+} });
+"""
+
 FORMATS = """
 import { asset, defineSystem, geometry, CanvasTexture, Transform, MeshInstance, Lens } from "@haniya/engine";
 const names = ["png", "jpg", "bmp", "tga", "gif", "hdr"];
@@ -112,7 +122,8 @@ defineSystem({ name: "l.main", reads: [MeshInstance], writes: [Transform, MeshIn
 """
 
 
-def glb(wall, flat):
+def glb(wall, flat, bare=False):
+    """bare: the first mesh has a second part with the same material and no texture coordinates."""
     positions, normals, uvs, indices = surface()
     parts = [struct.pack(f"<{len(v)}f", *v) for v in (positions, normals, uvs)] + [struct.pack(f"<{len(indices)}I", *indices), wall, flat]
     views, blob = [], b""
@@ -137,6 +148,10 @@ def glb(wall, flat):
            "nodes": [{"mesh": 0, "translation": [-1.25, 0.5, 0], "rotation": SPIN, "scale": [1, 1.5, 1], "children": [1]},
                      {"mesh": 1, "translation": [2.5, 0, 0], "scale": [-0.5, 0.5, 0.5]}],
            "scenes": [{"nodes": [0]}]}
+    if bare:
+        doc["materials"][0]["name"] = "bark"
+        doc["meshes"][0]["name"] = "tree"
+        doc["meshes"][0]["primitives"].append({"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 3, "material": 0})
     text = json.dumps(doc).encode()
     text += b" " * (-len(text) % 4)
     return struct.pack("<4sIIII", b"glTF", 2, 28 + len(text) + len(blob), len(text), 0x4E4F534A) + text + struct.pack("<II", len(blob), 0x004E4942) + blob
@@ -257,6 +272,18 @@ def main():
         shutil.copy(root / "Art/wall.png", root / "Art/any.png")
         done, _ = run(FORMATS, [step])
         assert done.returncode and "write the extension" in done.stdout + done.stderr, done.stdout
+
+        # A part without texture coordinates goes without the pictures of its material, and every command says so.
+        (root / "Models/surface.glb").write_bytes(glb((root / "Art/wall.png").read_bytes(), (root / "Art/wall.bmp").read_bytes(), bare=True))
+        (root / "project.haniya").write_text(json.dumps(PROJECT), encoding="utf8")
+        says = "the part tree (mesh/tree/primitive/1) has no texture coordinates, so it shows the material bark (material/bark) without its textures: baseColor"
+        for _ in range(2):  # Also when the result is known already.
+            done, out = run(BARE, [step, {"op": "capture", "path": str(root / f"bare{_}.png")}])
+            assert done.returncode == 0 and any(says in w for w in json.loads(done.stdout)["result"].get("warnings", [])), done.stdout[-3000:]
+            assert out[0]["metrics"] == {"parts": 3, "bare": 1}, out[0]
+        for _ in range(2):
+            built = json.loads(subprocess.run([haniya, "build", str(root)], capture_output=True, text=True, encoding="utf8", timeout=120).stdout)
+            assert built["ok"] and any(says in w for w in built["result"].get("warnings", [])), json.dumps(built)[:3000]
     print("assets passed")
 
 

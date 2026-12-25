@@ -278,6 +278,7 @@ struct Services {
     // Development only: without them ctx.debug and ctx.measure cost nothing and tests are left out.
     std::function<void(std::span<const DebugLine>)> debugLines;
     std::function<void(std::string_view system, std::string_view part, double milliseconds)> partTime;
+    std::function<void(const std::string&)> warn;  // What the author should know and nothing stops for.
     std::shared_ptr<LoadWatch> loading;  // Answers static generators whose results are known.
     bool tests = false;  // Load *.test.js modules after the entry and keep what defineTest registers.
     std::vector<NativeFunction> nativeFunctions;

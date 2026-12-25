@@ -29,6 +29,7 @@ struct PipelineGraphBuilder {
         bool depthStale = true;
     } samples;
     std::size_t restores = 0;
+    bool backgroundDrawn = false;  // Passes before the scene drew on it, so the scene leaves it as it is.
 
     Status build();
     // Adds the user passes of one slot, in declaration order.
@@ -47,6 +48,8 @@ private:
     bool readsSceneColor(const RenderPassDesc& p) const;
     bool readsSceneDepth(const RenderPassDesc& p) const;
     Status addShadows();
+    // The clear colour and the sky, ahead of the first pass that draws on them or reads them before the scene is drawn.
+    void addBackground();
     Status addScene(bool needIntermediate, bool split, bool canvasLast);
     Status addEffects(const gpu::TextureDesc& sceneDesc, bool lastIsFinal);
     Status addPost(bool hasAfterPost);

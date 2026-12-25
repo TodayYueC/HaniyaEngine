@@ -69,7 +69,7 @@
     "v2": {
       "usage": "v2 [--validation] [--require-validation] [--gpu <index or part of its name>] <project.haniya|dir> <request.json>",
       "does": "Plays without a window and answers questions about it. The request is a JSON file; its operations run in order in one game. What the scripts print with console is in log of the operation that ran them. What the game keeps with ctx.files is gone afterwards; \"data\": \"<folder>\" beside ops keeps it there (a release with --data <folder> has it in files/ of that folder), and \"launch\": {\"server\": true, \"arguments\": [\"--port\", \"7777\"]} is what ctx.input.launch says. \"play\": \"run.replay\" plays a recording instead of input: step to any moment of it and look.",
-      "example": {"seed": 1, "viewport": [1280, 720], "ops": [{"op": "step", "count": 60}, {"op": "capture", "path": "picture.png"}, {"op": "query", "x": 640, "y": 360}]},
+      "example": {"seed": 1, "viewport": [1280, 720], "ops": [{"op": "step", "count": 60}, {"op": "capture", "path": "picture.png", "overwrite": true}, {"op": "query", "x": 640, "y": 360}]},
       "operations": {
         "step": {"takes": {"op": "step", "count": 60, "render": false}, "does": "Fixed steps of the game, as many as count. Gives the tick and the metrics of the scripts. Nothing is drawn before render is true or a picture is asked for, and the first one takes a while: a game that is connected to others better draws one step before it joins."},
         "input": {
@@ -77,7 +77,7 @@
           "does": "What is held from now on; every field is optional. Keys have the names of KeyboardEvent.code. An empty list lets go."
         },
         "action": {"takes": {"op": "action", "name": "right", "value": 1}, "does": "One value of an action of project.haniya for the next step only, whatever is bound to it."},
-        "capture": {"takes": {"op": "capture", "path": "picture.png"}, "does": "The picture as PNG. alpha, 0 to 1, shows a moment between the last two steps."},
+        "capture": {"takes": {"op": "capture", "path": "picture.png", "overwrite": true}, "does": "The picture as PNG. One that is there already is an error unless overwrite is true; it is replaced only when the new one is whole. alpha, 0 to 1, shows a moment between the last two steps."},
         "query": {"takes": {"op": "query", "x": 640, "y": 360}, "does": "What is at a pixel: entity, mesh, material, depth, color and the line of code that made it. {\"mesh\": \"name\"} finds a pixel of a mesh instead."},
         "describe": {"takes": {"op": "describe"}, "does": "What the running game consists of: components, systems, events, assets, generators."},
         "dts": {"takes": {"op": "dts"}, "does": "The declarations, as haniya dts gives them."},

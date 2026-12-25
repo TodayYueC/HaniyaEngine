@@ -344,6 +344,7 @@ Status adopt(Instance& inst, Demand::Outcome& outcome) {
         }
     if (tx) (void)tx->commit();
     for (const auto& each : publish) each();
+    for (const auto& product : products) tellLosses(inst, product);
     if (outcome.generated) {
         // Its key may be read by other threads just now.
         auto& node = inst.contentNodes[inst.contentKeys.at(outcome.asset)];

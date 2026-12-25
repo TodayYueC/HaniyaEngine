@@ -38,7 +38,7 @@ void addCompression(content::Operator& op, const char* standard) {
 
 content::Operator reader(std::shared_ptr<const assets::Importers> table, Kind kind) {
     content::Operator op;
-    op.version = kind == Kind::Model ? 2 : 1;
+    op.version = kind == Kind::Model ? 3 : 1;
     op.category = "asset";
     op.outputKind = kind == Kind::Image ? "image" : kind == Kind::Model ? "model" : kind == Kind::Sound ? "sound" : "font";
     op.stringDefaults["path"] = "";

@@ -233,6 +233,7 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
     if (tx) (void)tx->commit();
     for (const auto& publish : std::get<0>(fonts)) publish();
     publishSounds(*candidate, nullptr);
+    tellLosses(*candidate, nullptr);
     addWork(impl.work, *candidate);
     impl.active = std::move(candidate);
     auto alive = impl.alive;
@@ -331,6 +332,7 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
     if (tx) (void)tx->commit();
     for (const auto& publish : std::get<0>(fonts)) publish();
     publishSounds(*candidate, impl.active.get());
+    tellLosses(*candidate, impl.active.get());
 
     impl.demand.reset();
     impl.tasks.reset();  // They run the modules as they were, for those that are gone.

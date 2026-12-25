@@ -22,6 +22,7 @@
 }
 ```
 
+- 不认识的字段会报错并列出可用的名字，不会被悄悄忽略。画面设置不写在这里，由脚本用 `ctx.setRenderSettings` 决定。
 - `entry` 与 `scenes` 至少有一个。`startScene` 省略时取第一个场景。
 - 资产要么是工程里的文件（`path`），要么是脚本用 `defineAsset` 声明的键（`content`）；`member` 只取模型的一个部件。
 - 作者工具以前写的 `{ "version": 2, "projectId", "entry": <场景 id> }` 仍能打开，`MigrateV1.py` 也继续写这种形式。

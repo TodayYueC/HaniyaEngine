@@ -141,13 +141,64 @@ defineSystem({ name: "demo.run", reads: [Val], writes: [Val], run(ctx) {
 )");
     need(p.good().modules == 1, "the extension is not declared");
 }
+
+// This program under the name of a compiler: each start takes one word from the file "behave" beside it.
+int pretend(const fs::path& self) {
+    const auto file = self.parent_path() / "behave";
+    std::ifstream in(file);
+    std::string word, rest;
+    std::getline(in, word), std::getline(in, rest, '\0');
+    in.close();
+    std::ofstream(file) << rest;
+    std::ofstream(self.parent_path() / "starts", std::ios::app) << word << ' ';
+    if (word == "crash") std::cerr << "runtime.minit: duplicatehandle failed; errno=6\nfatal error: runtime.minit: duplicatehandle failed\n\nruntime stack:\ngoroutine 1 [running]:\n\tdeep/inside.go:12\n";
+    else if (word == "types") std::cout << "src/main.ts(1,14): error TS2322: Type 'panic: ' is not assignable.\n";
+    else if (word != "silent") return 0;
+    return 2;
+}
+// A compiler that breaks down is started once more, and only then; mistakes in the code are not tried again.
+void breaksDown(const fs::path& tools, const fs::path& self) {
+    const Project p(u8"haniya-types-crash", tools);
+    p.write("src/main.ts", "export const a = 1;\n");
+    const auto fake = p.path / "tools";
+    fs::create_directories(fake);
+    const auto ending = self.extension();
+    fs::copy_file(self, (fake / "tsc").replace_extension(ending));
+    fs::copy_file((tools / "esbuild").replace_extension(ending), (fake / "esbuild").replace_extension(ending));
+    const auto run = [&](const char* behave) {
+        p.write("tools/behave", behave), p.write("tools/starts", "");
+        ScriptJob job{fake};
+        return makeScripts(p.path, job);
+    };
+    const auto text = [](const Result<ScriptsMade>& made) {
+        const auto* error = std::get_if<Error>(&made);
+        need(error, "this should have failed");
+        return error->message;
+    };
+    const auto once = run("crash\ngood\n");
+    need(std::holds_alternative<ScriptsMade>(once) && p.read("tools/starts") == "crash good ", "not started again");
+    need(std::get<0>(once).notes.size() == 1, "the second start is not told");
+    has(std::get<0>(once).notes[0], "was started again");
+    has(p.read(".haniya/tsc.log"), "deep/inside.go:12");
+    const auto both = text(run("crash\ntypes\n"));
+    has(both, "src/main.ts:1:14: TS2322: "), has(both, "was started again");
+    const auto twice = text(run("crash\nsilent\ngood\n"));
+    has(twice, "no mistake in your code"), has(twice, ".haniya/tsc.log");
+    need(twice.find("goroutine") == twice.npos && twice.find('\n') == twice.npos && p.read("tools/starts") == "crash silent ", "not one sentence after two starts: " + twice);
+    has(p.read(".haniya/tsc.log"), "second try, exit code 2");
+    has(text(run("types\ngood\n")), "TS2322");
+    need(p.read("tools/starts") == "types ", "a mistake in the code was tried again");
+}
 }  // namespace
 
 int main(int argc, char** argv) try {
+    const auto self = fs::absolute(argv[0]);
+    if (self.stem() == "tsc") return pretend(self);
     need(argc == 4, "TypeScriptTests <typescript folder> <extension> <Samples>");
     const fs::path tools = argv[1], samples = argv[3];
     makes(tools);
     many(tools);
+    breaksDown(tools, self);
     extends(tools, argv[2]);
     // The scripts kept in the repository are the ones its sources give.
     ScriptJob check{tools};

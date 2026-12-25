@@ -80,7 +80,7 @@
 - **释放**：`releaseMesh`、`releaseTexture`、`releaseMaterial`、`releaseBuffer`。释放后不能再被新对象引用；仍在使用它的实体、材质与 Pass 继续正常绘制，最后一处引用消失且 GPU 用完后才回收。`resourceStats()` 给出数量、字节数与等待回收的数量。
 - **组件**：`query`、`get`、`has` 可读全部内置组件；`set` 只修改给出的字段，也支持自定义组件。
 - **输入**：`ctx.input.gamepads`（热插拔、摇杆、扳机、按键）、`touches`、`mouseLocked` 与 `fullscreen`；`ctx.rumble` 震动；`ctx.setWindow` 设置鼠标锁定、光标、全屏、垂直同步、`maxFps`、标题与大小。这些输入全部进入录制与回放。
-- **声音**：`playSound` 返回句柄，可停止、暂停、继续、变调、变声像与淡入淡出；`setBus` 控制音量总线，主总线限幅，增益可大于 1。
+- **声音**：`playSound` 返回句柄，名字不存在时报错并列出已有的声音，可停止、暂停、继续、变调、变声像与淡入淡出；`setBus` 控制音量总线，主总线限幅，增益可大于 1。
 
 ## 8. 纹理、数学与几何（`M2-D`）
 
@@ -139,7 +139,7 @@
   - 通过输入操作游戏（`t.hold`、`t.press`、`t.mouse`、`t.type` …），只能查看世界，不能修改。
   - `t.check`、`t.equal`、`t.near`、`t.ok`、`t.until` 失败时给出所在步、对象（含生成它的系统与源码位置）、期望值、实际值与断言的位置；有失败时退出码不为 0。
   - 这些文件平时不加载，也不会被打包。
-- **`haniya v2` 新增操作**：`settings`、`debug`、`profile`；`capture` 可带 `alpha`（两步之间的位置），`step` 可带 `render: true`（逐步绘制，用于 TAA）；请求可带 `bindings`；三条命令都可用 `--gpu` 选择显卡。
+- **`haniya v2` 新增操作**：`settings`、`debug`、`profile`；`capture` 可带 `alpha`（两步之间的位置）与 `overwrite: true`（覆盖已有的图片；不写时目标已存在就报错。新图片完整写好后才替换，写入失败时原图不变），`step` 可带 `render: true`（逐步绘制，用于 TAA）；请求可带 `bindings`；三条命令都可用 `--gpu` 选择显卡。
 - **录像**（实现在 `Engine/World/Replay`、`Engine/Runtime/SessionReplay.cpp`）：
   - `haniya test --record <目录>` 把每个测试存成 `<测试名>.replay`；打包后的程序用 `--replay <录像>` 重放，结束时输出一行 JSON：状态是否一致、哪一步开始不同。加 `--times <文件>` 同时记录每一帧的耗时。录像中的窗口大小取自 `--size`，应与游戏的窗口相同。
   - 种子、`Math.random` 与时钟（`Date`、`performance.now`）的读数都随录像重现，见 [Replay.md](Replay.md)。
@@ -158,6 +158,7 @@
 `haniya preview <工程> [--size 1280x720] [--gpu 序号或名称] [--camera x,y,z,yaw,pitch]` 在窗口中运行游戏，与 `player` 用同一段主循环（`Apps/V2Play`）。
 
 - **自动重载**：保存 `src/**/*.ts` 后在后台转译，完成就重载脚本，世界保持不变；类型检查继续在后台进行，通过时发出 `checked` 事件，不通过时发出来源为 `types` 的 `error` 事件并显示在画面上，游戏照常运行新脚本。命令行运行 `haniya scripts` 时，类型不对就不写 `dist/`（[Package.md](Package.md) 第 2 节）。
+- **编译器自己崩溃**：`tsc` 或 `esbuild` 以非 0 退出，又没有报告代码错误或打印了 Go 运行时的崩溃信息时，视为它自身崩溃（`Engine/Cook/Compilers.cpp`）。引擎删去可能写了一半的增量信息，重新启动一次，并在 `notes` 中注明；再次崩溃就返回一句话的错误。两次的完整输出写在 `.haniya/tsc.log` 或 `.haniya/esbuild.log`。代码中的错误不重试。曾出现一次 `runtime.minit: duplicatehandle failed; errno=6`，根因**未查到，也未复现**：10 个工程并发、连续 1,200 次启动（类型检查与转译同时进行）都没有再出现。检查启动代码时发现并发启动的程序会互相继承对方的输出管道，现已限定只继承自己的两个句柄；没有证据说明它与那次崩溃有关。
 - **只重跑有变化的生成器**：代码、所用的值、声明的文件与全局对象都没有变的静态生成器，直接取构建缓存中的结果，规则与 `haniya build` 相同（`Engine/Cook/Reuse.cpp`，`Services::loading`）。没有写 `lifetime` 而读取了时钟的生成器每次都执行。`StylizedBay`（RTX 4070 SUPER）从保存到新画面：改一行普通脚本约 0.6 秒，改动整张地图的生成代码约 0.9–1.0 秒，此前都是 2.1 秒。缓存为空时，第一次打开要多花约 0.7 秒。
 - 保存 `Shaders/*.slang` 或 `*.shader.json` 后只编译改过的那个着色器。只在第一步搭建场景的代码要按 `F5` 重新开局才会再次执行。
 - **出错**：保留上一个可用版本，画面左下角显示文件、行列与原因。游戏运行中抛错时停在最后一帧，下一次改对后自动重新开局。

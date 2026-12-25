@@ -75,20 +75,34 @@ Result<Ran> run(const Command& command) {
     if (!CreatePipe(&read.value, &write.value, &inherited, 1 << 16)) return unstarted(command, lastError());
     SetHandleInformation(read.value, HANDLE_FLAG_INHERIT, 0);
     nothing.value = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherited, OPEN_EXISTING, 0, nullptr);
-    STARTUPINFOW start{};
-    start.cb = sizeof(start);
-    start.dwFlags = STARTF_USESTDHANDLES;
-    start.hStdInput = nothing.value;
-    start.hStdOutput = start.hStdError = write.value;
+    if (nothing.value == INVALID_HANDLE_VALUE) nothing.value = nullptr;
+    if (!nothing.value) return unstarted(command, lastError());
+    // Only these two: without the list it would also get the pipes of programs that other threads start right now.
+    HANDLE handed[]{nothing.value, write.value};
+    SIZE_T bytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+    std::vector<std::byte> room(bytes);
+    STARTUPINFOEXW start{};
+    start.StartupInfo.cb = sizeof(start);
+    start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    start.StartupInfo.hStdInput = nothing.value;
+    start.StartupInfo.hStdOutput = start.StartupInfo.hStdError = write.value;
+    start.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
+    if (!InitializeProcThreadAttributeList(start.lpAttributeList, 1, 0, &bytes)) return unstarted(command, lastError());
+    struct List {
+        LPPROC_THREAD_ATTRIBUTE_LIST value;
+        ~List() { DeleteProcThreadAttributeList(value); }
+    } const list{start.lpAttributeList};
+    if (!UpdateProcThreadAttribute(list.value, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handed, sizeof(handed), nullptr, nullptr)) return unstarted(command, lastError());
     PROCESS_INFORMATION made{};
     const auto folder = command.folder.wstring();
-    if (!CreateProcessW(command.program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                        command.variables.empty() ? nullptr : block.data(), folder.empty() ? nullptr : folder.c_str(), &start, &made))
+    if (!CreateProcessW(command.program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                        command.variables.empty() ? nullptr : block.data(), folder.empty() ? nullptr : folder.c_str(), &start.StartupInfo, &made))
         return unstarted(command, lastError());
     Handle process{made.hProcess}, thread{made.hThread};
     write.close();
     Ran ran;
-    // Peeks, because a program started at the same time may hold the other end of the pipe.
+    // Peeks, because what the program itself started may hold the other end of the pipe.
     const auto drain = [&] {
         char buffer[4096];
         DWORD ready = 0, got = 0;

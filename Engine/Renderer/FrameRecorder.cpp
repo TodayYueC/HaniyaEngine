@@ -206,7 +206,7 @@ Result<std::vector<std::string>> FrameRecorder::recordPipeline() {
         [&](bool linear) { return clearOf(linear); },
         [&](gpu::CommandList& l, const SceneDraw& d, std::optional<std::size_t> pass) -> Status {
             l.beginPass(d.into);
-            const PassShape shape{d.format, d.encode, d.samples, depth->format, d.queue, d.background, d.keepDepth, d.output ? &*d.output : nullptr, d.inputs};
+            const PassShape shape{d.format, d.encode, d.samples, depth->format, d.queue, d.background, d.sky, d.keepDepth, d.output ? &*d.output : nullptr, d.inputs};
             auto drawn = drawWorks(l, pass ? Which::Offscreen : d.canvas ? Which::All : Which::ThreeD, shape, d.clear, d.shadowMap, pass.value_or(SIZE_MAX));
             l.endPass();
             return drawn;

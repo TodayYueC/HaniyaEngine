@@ -1,4 +1,5 @@
 // The operations of `haniya v2`: one JSON object in, one out.
+#include "Fields.hpp"
 #include "V2Command.hpp"
 #include "V2Host.hpp"
 #include "V2InputJson.hpp"
@@ -10,6 +11,7 @@
 #include <haniya/base/Digest.hpp>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -33,6 +35,32 @@ Json frameMeta(const ObservedFrame& img) {
         {"limits", img.stats.limits},
         {"skipped", std::move(skipped)},
     };
+}
+
+// Those of the operations that hand their fields on are looked at where they are read.
+void checkFields(const std::string& kind, const Json& op) {
+    static const std::map<std::string_view, std::vector<std::string_view>> fields = {
+        {"describe", {"op"}}, {"dts", {"op"}}, {"memory", {"op"}}, {"window", {"op"}},
+        {"viewport", {"op", "width", "height"}},
+        {"input", {"op", "focus", "keysDown", "mouse", "mouseDown", "wheel", "text", "composition", "language", "gamepads", "touches", "clipboard"}},
+        {"action", {"op", "name", "value"}},
+        {"step", {"op", "count", "render"}},
+        {"capture", {"op", "path", "alpha", "overwrite"}},
+        {"query", {"op", "x", "y", "mesh"}},
+        {"audio", {"op", "keep", "path"}},
+        {"debug", {"op", "visible"}},
+        {"profile", {"op", "steps", "warmup"}},
+        {"reload", {"op", "modules"}},
+        {"shader", {"op", "name", "path", "code", "mode", "hooks", "params", "uniforms", "textures", "buffers", "attributes", "outputs", "storageTextures", "levels"}},
+        {"env", {"op", "skyShader", "fogShader", "time"}},
+        {"settings", {"op", "settings"}},
+        {"recordStart", {"op", "every"}},
+        {"recordFinish", {"op", "path"}},
+        {"replay", {"op", "path"}},
+    };
+    if (const auto it = fields.find(kind); it != fields.end()) onlyFields(op, kind, it->second);
+    for (const std::string_view tried : {"atmosphere", "pipeline"})
+        if (kind == tried && (op.contains(tried) || op.contains("reset"))) onlyFields(op, kind, {"op", tried, "reset"});
 }
 }  // namespace
 
@@ -86,7 +114,9 @@ Json V2Host::query(const Json& op) {
 }
 
 Json V2Host::run(const Json& op) {
+    if (!op.is_object() || !op.contains("op")) throw std::invalid_argument("an operation is an object such as {\"op\": \"step\"}, not " + op.dump());
     const auto kind = op.at("op").get<std::string>();
+    checkFields(kind, op);
     if (replay && (kind == "input" || kind == "action" || kind == "reload" || kind == "recordStart"))
         throw std::invalid_argument(kind + ": the recording named by \"play\" says what happens in this game");
     if (kind == "describe") {
@@ -143,7 +173,7 @@ Json V2Host::run(const Json& op) {
         }
         ensureFrame();
         const std::string outPath = op.at("path").get<std::string>();
-        writePng(image.rgba, outPath, static_cast<int>(width), static_cast<int>(height));
+        writePng(image.rgba, base::pathOf(outPath), static_cast<int>(width), static_cast<int>(height), op.value("overwrite", false));
         auto meta = frameMeta(image);
         meta["image"] = outPath;
         if (op.contains("alpha")) image = {};  // What follows looks at the present state again.

@@ -62,6 +62,7 @@ defineSystem({
   reads: [Walk],
   writes: [Transform, Walk],
   run(ctx) {
+    if (ctx.tick === 0n) ctx.setRenderSettings({ antialias: { msaa: 4 } });
     if (ctx.tick === 0n) ctx.setAtmosphere({ hdr: false, toneMap: "none", bloom: { enabled: false }, fog: { enabled: false }, ibl: { intensity: 1 }, sky: { mode: "gradient", zenith: shown(0.45, 0.75, 0.9), horizon: SKY, ground: SKY, sunIntensity: 0 } });
     const hero = ctx.sceneObject("start", "hero"), { speed, turn } = ctx.get(hero, Walk);
     const x = ctx.action("right") - ctx.action("left"), z = ctx.action("back") - ctx.action("forward"), length = Math.hypot(x, z);

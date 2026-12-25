@@ -1,3 +1,4 @@
+#include "Fields.hpp"
 #include "V2Command.hpp"
 #include "V2Arguments.hpp"
 #include "V2Host.hpp"
@@ -44,6 +45,7 @@ template<class Fn> Json withHost(const Arguments& args, bool measure, Fn&& use) 
 }
 
 void prepare(V2Host& host, const Json& request) {
+    onlyFields(request, "the request", {"seed", "viewport", "data", "launch", "play", "bindings", "ops"});
     if (request.contains("viewport")) {
         const auto& vp = request.at("viewport");
         if (!vp.is_array() || vp.size() != 2) throw std::invalid_argument("viewport must be [width, height]");
@@ -53,6 +55,7 @@ void prepare(V2Host& host, const Json& request) {
     }
     if (request.contains("data")) host.data = base::pathOf(request.at("data").get<std::string>());
     if (request.contains("launch")) {
+        onlyFields(request.at("launch"), "launch", {"server", "arguments"});
         host.server = request.at("launch").value("server", false);
         host.arguments = request.at("launch").value("arguments", std::vector<std::string>{});
     }
@@ -68,7 +71,7 @@ Json operations(int argc, char** argv) {
     if (!request.is_object() || !request.contains("ops") || !request["ops"].is_array()) throw std::invalid_argument("the request is an object with a list: {\"ops\": [...]}");
     const auto& ops = request["ops"];
     const auto scripts = freshScripts(args.positional[0], false);
-    const bool measure = std::any_of(ops.begin(), ops.end(), [](const Json& op) { return op.value("op", "") == "profile"; });
+    const bool measure = std::any_of(ops.begin(), ops.end(), [](const Json& op) { return op.is_object() && op.value("op", "") == "profile"; });
     return withHost(args, measure, [&](V2Host& host) {
         prepare(host, request);
         host.open(args.positional[0], request.value("seed", std::uint64_t{1}));

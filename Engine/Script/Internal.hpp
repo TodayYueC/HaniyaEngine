@@ -404,6 +404,9 @@ void emitSceneDts(std::ostream& out);
 Result<std::function<void()>> prepareFont(Host::Impl& host, const std::string& key, const content::FontAsset& font, std::uint64_t fingerprint);
 Result<std::vector<std::function<void()>>> prepareFonts(const Instance& inst, const Instance* previous);
 void publishSounds(const Instance& inst, const Instance* previous);
+// Warns of what the importers left out, for all products or those that `previous` does not have.
+void tellLosses(const Instance& inst, const content::Product& product);
+void tellLosses(const Instance& inst, const Instance* previous);
 void releaseUnusedAssets(render::Resources& res, const std::map<std::string, UploadedAsset>& oldAssets,
                          const std::map<std::string, UploadedAsset>& newAssets);
 

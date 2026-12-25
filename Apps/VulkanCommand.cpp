@@ -15,6 +15,7 @@
 #endif
 #include <haniya/base/Paths.hpp>
 #include <haniya/renderer/Baked.hpp>
+#include <haniya/runtime/UserFiles.hpp>
 #include <stb_image_write.h>
 
 #include <chrono>
@@ -33,10 +34,22 @@ template<class T> T get(base::Result<T> result) {
 
 }
 
-void haniya::writePng(const std::vector<std::uint8_t>& image, const std::filesystem::path& path, int columns, int rows) {
+void haniya::writePng(const std::vector<std::uint8_t>& image, const std::filesystem::path& path, int columns, int rows, bool overwrite) {
     if (columns <= 0 || rows <= 0 || image.size() != std::size_t(columns) * rows * 4)
         throw std::invalid_argument("invalid RGBA image");
     if (path.extension() != ".png") throw std::invalid_argument("choose a new .png output path");
+    if (overwrite) {
+        std::vector<std::uint8_t> bytes;
+        const bool made = stbi_write_png_to_func([](void* context, void* data, int n) {
+            const auto* from = static_cast<const std::uint8_t*>(data);
+            static_cast<std::vector<std::uint8_t>*>(context)->insert(static_cast<std::vector<std::uint8_t>*>(context)->end(), from, from + n);
+        }, &bytes, columns, rows, 4, image.data(), columns * 4);
+        if (!made) throw std::runtime_error("PNG write failed");
+        const auto whole = std::filesystem::absolute(path);
+        if (std::error_code ec; !std::filesystem::is_directory(whole.parent_path(), ec)) throw std::runtime_error("cannot create " + base::pathText(path));
+        if (const auto failed = runtime::replaceFile(whole, bytes)) throw std::runtime_error("cannot write " + base::pathText(path) + ": " + failed->message);
+        return;
+    }
     std::FILE* stream = nullptr;
 #ifdef _WIN32
     _wfopen_s(&stream, path.c_str(), L"wbx");
@@ -45,7 +58,7 @@ void haniya::writePng(const std::vector<std::uint8_t>& image, const std::filesys
 #endif
     if (!stream) {
         std::error_code ec;
-        throw std::runtime_error(std::filesystem::exists(path, ec) ? "the picture " + base::pathText(path) + " is there already; pictures are not overwritten, so choose another path" : "cannot create " + base::pathText(path));
+        throw std::runtime_error(std::filesystem::exists(path, ec) ? "the picture " + base::pathText(path) + " is there already; choose another path, or give the operation capture \"overwrite\": true" : "cannot create " + base::pathText(path));
     }
     const auto result = stbi_write_png_to_func([](void* context, void* data, int n) {
         std::fwrite(data, 1, n, static_cast<std::FILE*>(context));

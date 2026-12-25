@@ -16,6 +16,9 @@ ModelAsset readObj(const Source&, const Settings&, std::vector<Loss>&);
 // Indices and streams of a mesh packed by Draco. `wanted`: "id,type,components;" for each stream, with the types of glTF.
 Result<render::MeshData> unpackMesh(std::string_view bytes, std::string_view wanted, const Settings&);
 
+// Takes the textures from parts that have no texture coordinates for them, and says so.
+void leaveUnmapped(ModelAsset&, std::vector<Loss>&);
+
 void addModules(assets::Importers&);  // The formats of modules().
 
 [[noreturn]] inline void fail(ErrorCode code, std::string where, std::string why) { throw Error{code, std::move(where), std::move(why)}; }

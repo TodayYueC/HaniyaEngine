@@ -9,7 +9,6 @@
   "shadersDir": "Shaders",
   "tickHz": 60,
   "window": { "title": "Ink cartoon", "width": 1280, "height": 720, "resizable": true },
-  "render": { "antialias": { "msaa": 4 } },
   "actions": {
     "left": ["key:KeyA", "key:ArrowLeft"],
     "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"],

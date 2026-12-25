@@ -9,6 +9,5 @@
   "shadersDir": "Shaders",
   "tickHz": 60,
   "window": { "title": "Baked look", "width": 1280, "height": 720, "resizable": true },
-  "render": { "antialias": { "taa": true } },
   "actions": { "live": ["key:KeyL"] }
 }

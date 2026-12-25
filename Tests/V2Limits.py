@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import wave
 
 PROJECT = {"format": 2, "id": "66666666666666666666666666666666", "name": "Limits", "entry": "dist/main.js",
            "limits": {"resourceMemoryMiB": 512}}
@@ -66,6 +67,7 @@ import { defineSystem } from "@haniya/engine";
 let hum = 0n;
 defineSystem({ name: "c.main", run(ctx) {
   if (ctx.tick === 0n) {
+    try { ctx.playSound("hmm"); } catch (e) { console.log(e.message); }
     ctx.setWindow({ mouseLocked: true, cursor: "hidden", vsync: false, maxFps: 90 });
     hum = ctx.playSound("hum", { loop: true, bus: "music", gain: 1.5, fadeIn: 0.5 });
   }
@@ -85,6 +87,10 @@ defineSystem({ name: "c.main", run(ctx) {
 def controls(haniya, flags, d):
     """Controllers, touch, window requests and sound control through the command an AI uses, then a replay of them."""
     (d / "dist/main.js").write_text(CONTROLS, encoding="utf8")
+    (d / "project.haniya").write_text(json.dumps({**PROJECT, "sounds": {"hum": "hum.wav"}}), encoding="utf8")
+    with wave.open(str(d / "hum.wav"), "wb") as w:
+        w.setparams((1, 2, 48000, 0, "NONE", ""))
+        w.writeframes(b"\x00\x10" * 4800)
     pad = lambda x, buttons: {"op": "input", "gamepads": [None, {"name": "Pad", "axes": [x], "buttons": buttons}]}
     finger = lambda x: {"op": "input", "touches": [{"id": 4, "x": x, "y": 5}]}
     step, sounds = {"op": "step"}, {"op": "audio"}
@@ -97,6 +103,7 @@ def controls(haniya, flags, d):
     assert run.returncode == 0, f"{run.stdout[-3000:]}\n{run.stderr[-3000:]}"
     r = json.loads(run.stdout)["result"]["results"]
     assert r[2]["window"] == {"mouseLocked": True, "cursor": "hidden", "vsync": False, "maxFps": 90}, r[2]
+    assert 'there is no sound "hmm"; sounds are hum' in r[1]["log"], r[1]
     cue = r[3]["cues"][0]
     assert cue["loop"] and cue["bus"] == "music" and cue["gain"] == 1.5 and cue["fadeIn"] == 0.5, cue
     m = r[6]["metrics"]

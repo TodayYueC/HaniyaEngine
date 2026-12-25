@@ -174,7 +174,7 @@ An AI agent can run the game, take a screenshot and query a pixel with a JSON re
   "viewport": [1280, 720],
   "ops": [
     { "op": "step", "count": 30 },
-    { "op": "capture", "path": "shot.png" },
+    { "op": "capture", "path": "shot.png", "overwrite": true },
     { "op": "query", "x": 640, "y": 480 }
   ]
 }

@@ -1,5 +1,6 @@
 #pragma once
 // JSON forms of input, window requests and sounds for the v2 observation command.
+#include "Fields.hpp"
 #include "V2Input.hpp"
 #include <haniya/systems/Audio.hpp>
 #include <nlohmann/json.hpp>
@@ -19,6 +20,7 @@ inline void gamepads(const Json& list, script::InputState& in) {
         if (!present || !pad.connected) applyGamepad(in, {std::uint32_t(slot), present, "Gamepad"});
         if (!present) continue;
         const auto& item = list.at(slot);
+        onlyFields(item, "input.gamepads", {"name", "axes", "buttons"});
         pad.name = item.value("name", pad.name);
         if (item.contains("axes")) {
             const auto axes = item.at("axes").get<std::vector<float>>();
@@ -42,6 +44,7 @@ inline void touches(const Json& list, script::InputState& in) {
     using Phase = script::TouchState::Phase;
     std::vector<std::uint64_t> down;
     for (const auto& item : list) {
+        onlyFields(item, "input.touches", {"id", "x", "y", "pressure"});
         platform::TouchEvent e{item.at("id").get<std::uint64_t>(), platform::TouchPhase::Moved, item.at("x").get<float>(),
                                item.at("y").get<float>(), 0, 0, item.value("pressure", 1.0f)};
         down.push_back(e.id);

@@ -105,6 +105,33 @@ void materialsAndTextures() {
     check(m.meshes[0].data.uvs1.size() == 4 && m.meshes[0].data.uvs1[2] == render::Vec2{1, 1} && m.meshes[0].data.colors.size() == 4, "second UV set and colours");
 }
 
+// Two parts wear one material with pictures, and only the first has texture coordinates.
+void partsWithoutCoordinates() {
+    Buffer b;
+    b.add(square, 4, 5126, "VEC3");
+    b.add(raw<float>({0, 0, 1, 0, 1, 1, 0, 1}), 4, 5126, "VEC2");
+    const std::string material = R"("images":[{"uri":"data:image/png;base64,)" + base64(bmp) + R"("}],"textures":[{"source":0}],"materials":[{"name":"bark","doubleSided":true,
+        "pbrMetallicRoughness":{"baseColorFactor":[0.5,0.25,1,1],"baseColorTexture":{"index":0},"roughnessFactor":0.7},"normalTexture":{"index":0,"texCoord":1}}],)";
+    const auto part = [](const std::string& more) { return R"({"attributes":{"POSITION":0)" + more + R"(},"mode":5,"material":0})"; };
+    const auto tree = b.embedded(material + R"("meshes":[{"name":"tree","primitives":[)" + part(R"(,"TEXCOORD_0":1,"TEXCOORD_1":1)") + "," + part("") + "," + part(R"(,"TEXCOORD_0":1)") + "," +
+                                 part("") + R"(]}],"nodes":[{"mesh":0}],)" + scene);
+    const auto m = load("tree.gltf", tree);
+    check(m.model.has_value(), m.error.path + ": " + m.error.message);
+    const auto worn = [&](std::size_t i) -> const content::MaterialAsset& { return m.model->materials.at(m.model->meshes.at(i).materials.at(0)); };
+    const auto &whole = worn(0), &bare = worn(1), &half = worn(2);
+    check(whole.textures.size() == 2 && &whole == &m.model->materials[0], "the part with coordinates keeps the material");
+    check(bare.textures.empty() && bare.data.uv.empty() && bare.data.baseColor == whole.data.baseColor && bare.data.roughness == .7f && bare.data.doubleSided, "a part without them keeps the rest");
+    check(half.textures.size() == 1 && half.textures[0].role == "baseColor" && half.data.uv.empty(), "a part without the second set keeps the pictures of the first");
+    check(&worn(3) == &bare && m.model->materials.size() == 3, "equal parts share a material");
+    check(m.losses.size() == 2 && m.lost("the parts tree (mesh/tree/primitive/1), tree (mesh/tree/primitive/3) have no") && m.lost("bark (") && m.losses[0].what.ends_with("without its textures: baseColor, normal") && m.lost("second set") && m.losses[1].what.ends_with(": normal"),
+          "each part is told with its material and pictures");
+    check(!load("tree.gltf", tree, {}, true).model, "strict refuses it");
+    // The same in a format that has no rule about it.
+    const Files files{{"a.mtl", "newmtl paint\nKd 0.5 0.5 0.5\nmap_Kd p.bmp\n"}, {"p.bmp", bmp}};
+    const auto plain = load("a.obj", "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl paint\nf 1 2 3\n", files);
+    check(plain.model && plain.lost("has no texture coordinates") && plain.model->materials.at(plain.model->meshes.at(0).materials.at(0)).textures.empty(), "OBJ without vt");
+}
+
 void primitivesAndInstances() {
     Buffer b;
     b.add(square, 4, 5126, "VEC3");
@@ -241,7 +268,7 @@ void large() {
 
 int main() {
     int failed = 0;
-    const std::pair<const char*, void (*)()> tests[]{{"materials and textures", materialsAndTextures}, {"primitives and instances", primitivesAndInstances},
+    const std::pair<const char*, void (*)()> tests[]{{"materials and textures", materialsAndTextures}, {"parts without texture coordinates", partsWithoutCoordinates}, {"primitives and instances", primitivesAndInstances},
                                                      {"losses and errors", lossesAndErrors}, {"wavefront", wavefront}, {"large", large}};
     for (const auto& [name, run] : tests) try {
         run();

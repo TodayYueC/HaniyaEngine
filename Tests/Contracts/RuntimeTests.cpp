@@ -49,6 +49,13 @@ void testManifestValidation(const fs::path& tmp) {
     check(std::holds_alternative<base::Error>(runtime::loadProject(dir / "bad_ver.haniya")), "rejects non-string version");
     writeFile(dir / "bad_win.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"X","window":{"width":"wide"},"entry":"dist/main.js"})");
     check(std::holds_alternative<base::Error>(runtime::loadProject(dir / "bad_win.haniya")), "rejects non-int window.width");
+    // A name nobody reads, at the top and inside window.
+    for (const auto& [field, where] : {std::pair{R"("render":{"antialias":{"msaa":4}})", "render"}, std::pair{R"("window":{"widht":640})", "window.widht"}}) {
+        writeFile(dir / "bad_name.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"X","entry":"dist/main.js",)" + std::string(field) + "}");
+        const auto read = runtime::loadProject(dir / "bad_name.haniya");
+        const auto* error = std::get_if<base::Error>(&read);
+        check(error && error->path == where && error->message.starts_with("unknown setting; use "), "tells a field that does not exist");
+    }
     writeFile(dir / "bad_ext.haniya", R"({"format":2,"id":"11111111111111111111111111111111","name":"X","extensions":["../evil.dll"],"entry":"dist/main.js"})");
     check(std::holds_alternative<base::Error>(runtime::loadProject(dir / "bad_ext.haniya")), "rejects escaping extension path");
 

@@ -79,6 +79,7 @@ defineSystem({
       picture = ctx.createTexture({ name: "mirror", width: 1280, height: 720, format: "rgba16f", usage: ["renderTarget", "sampled"], wrap: "clamp", mipmaps: false });
       const material = ctx.createMaterial({ name: "water", shader: "water", roughness: 0.1, textures: { mirror: picture }, uniforms: { deep: [0.012, 0.035, 0.04] } });
       ctx.set(ctx.sceneObject("start", "water")!, MeshInstance, { material });
+      ctx.setRenderSettings({ antialias: { msaa: 4 } });
       ctx.setAtmosphere({ sky: { zenith: [0.13, 0.22, 0.42], horizon: [0.95, 0.62, 0.42], ground: [0.2, 0.17, 0.15] }, fog: { density: 0.012, start: 12, color: [0.8, 0.56, 0.42] }, ibl: { intensity: 0.7 }, bloom: { intensity: 0.25 } });
     }
     const below = mirrored(position, pitch, angle);

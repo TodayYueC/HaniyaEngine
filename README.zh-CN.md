@@ -174,7 +174,7 @@ AI Agent 可以通过 JSON 请求运行游戏、截图并查询像素：
   "viewport": [1280, 720],
   "ops": [
     { "op": "step", "count": 30 },
-    { "op": "capture", "path": "shot.png" },
+    { "op": "capture", "path": "shot.png", "overwrite": true },
     { "op": "query", "x": 640, "y": 480 }
   ]
 }

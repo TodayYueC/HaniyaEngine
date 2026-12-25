@@ -49,6 +49,10 @@ Status PipelineGraphBuilder::emitSlot(PassSlot slot) {
     for (std::size_t pi = 0; pi < opt.pipeline.passes.size(); ++pi) {
         const auto& p = opt.pipeline.passes[pi];
         if (p.slot != slot) continue;
+        if (slot < PassSlot::AfterOpaque && !backgroundDrawn && (targetsSceneColor(p) || readsSceneColor(p))) {
+            if (!p.renderScene || !p.shader.empty()) addBackground();  // Otherwise the pass draws it itself.
+            backgroundDrawn = true;
+        }
         PassNode node;
         node.name = p.name;
         node.isGraphics = p.kind == PassKind::Graphics;
@@ -316,18 +320,22 @@ Status PipelineGraphBuilder::sceneViewNode(std::size_t passIndex, PassNode& node
     // Slots after the shadow pass see its cascades; `shadowImage` is still empty before it.
     const auto msColour = smooth ? multisampled(node.name + ".samples", out.format, gpu::RenderTarget, out.width, out.height) : GraphTexture{};
     const auto msDepth = smooth ? multisampled(node.name + ".depthSamples", ctx.depth.format, gpu::DepthTarget, out.width, out.height) : GraphTexture{};
+    // Drawn before the scene and into its picture, it begins with the sky, and what the scene draws later it leaves out.
+    const bool under = !entry && p.slot < PassSlot::AfterOpaque && out.texture == currentColor;
+    const bool repeated = under && !p.camera && !p.viewIndex && opt.pipeline.scene != render::SceneQueue::Opaque && opt.pipeline.scene != render::SceneQueue::None;
     drewFlat(outs, named);
     if (msColour) {
         node.textures.push_back({msColour, GraphAccess::ColorWrite});
         node.textures.push_back({msDepth, GraphAccess::DepthWrite});
     }
-    node.run = [this, passIndex, &p, entry, outs, depth, keepDepth, named = bool(named), msColour, msDepth, shadows = shadowImage, colour = currentColor](gpu::CommandList& l) -> Status {
+    node.run = [this, passIndex, &p, entry, outs, depth, keepDepth, named = bool(named), msColour, msDepth, under, repeated, shadows = shadowImage, colour = currentColor](gpu::CommandList& l) -> Status {
         if (auto e = bindFog()) return e;
         const auto& out = outs[0];
         HANIYA_TRY(shadowMap, shadowSlot(shadows));
         const bool encode = !entry && isUnorm(out.format);
         SceneDraw draw{.clear = out.clear ? std::array<float, 4>{out.clear->r, out.clear->g, out.clear->b, out.clear->a} : ctx.clearColour(!encode),
-                       .format = out.format, .encode = encode, .shadowMap = shadowMap, .queue = p.queue.value_or(entry ? render::SceneQueue::Opaque : render::SceneQueue::All)};
+                       .format = out.format, .encode = encode, .shadowMap = shadowMap, .queue = p.queue.value_or(entry || repeated ? render::SceneQueue::Opaque : render::SceneQueue::All),
+                       .sky = p.renderSky || (under && !out.clear)};
         const auto far = keepDepth && !graph.undefined(depth) ? std::nullopt : std::optional(1.0f);
         if (msColour) {
             draw.samples = ctx.samples;
@@ -339,7 +347,7 @@ Status PipelineGraphBuilder::sceneViewNode(std::size_t passIndex, PassNode& node
             draw.into = {{{graph.texture(out.texture), draw.clear, {}, out.mip, out.layer}}, gpu::DepthAttachment{graph.texture(depth), far}};
             return ctx.drawScene(l, draw, passIndex);
         }
-        draw.background = false;
+        draw.background = Background::None;
         draw.output = SceneOutput{p.shader, {}, {}};
         for (const auto& o : outs) {
             draw.output->formats.push_back(o.format);

@@ -60,6 +60,23 @@ void publishSounds(const Instance& inst, const Instance* previous) {
         changed<content::SoundAsset>(inst, previous, inst.host->services.addSound);
 }
 
+void tellLosses(const Instance& inst, const content::Product& product) {
+    if (!product.losses || !inst.host->services.warn) return;
+    for (const auto& loss : *product.losses) inst.host->services.warn(loss.where + ": " + loss.what);
+}
+
+void tellLosses(const Instance& inst, const Instance* previous) {
+    if (!inst.contentGraph) return;
+    const auto had = [&](const std::string& key, const content::Product& product) {
+        if (!previous || !previous->contentGraph) return false;
+        const auto& before = previous->contentGraph->products();
+        const auto it = before.find(key);
+        return it != before.end() && it->second.value == product.value;
+    };
+    for (const auto& [key, product] : inst.contentGraph->products())
+        if (!had(key, product)) tellLosses(inst, product);
+}
+
 Result<ReadyAsset> readyAsset(const content::Product& product) {
     ReadyAsset out;
     const auto take = [&](const auto& data, auto& to) -> Status {

@@ -343,6 +343,8 @@ void testRefusals(Device& dev, rr::Materials& materials) {
 }
 }  // namespace
 
+void runBeforeSceneTests(Device& dev, rr::Materials& materials);
+
 int main(int argc, char** argv) {
     return onEveryAdapter("SceneShaderTests", argc, argv, [](Device& dev, rr::Materials& materials) {
         testFog(dev, materials);
@@ -351,5 +353,6 @@ int main(int argc, char** argv) {
         testQueue(dev, materials);
         testDeferred(dev, materials);
         testRefusals(dev, materials);
+        runBeforeSceneTests(dev, materials);
     });
 }

@@ -64,6 +64,7 @@ defineSystem({
   name: "hall", reads: [Lantern, Orbit], writes: [Transform, Orbit],
   run(ctx) {
     if (ctx.tick === 0n) {
+      ctx.setRenderSettings({ antialias: { taa: true } });
       ctx.setAtmosphere(atmosphere);
       ctx.setRenderPipeline(pipeline);
     }

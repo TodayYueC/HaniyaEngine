@@ -172,6 +172,13 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     };
     services.skipInterpolation = [raw](world::EntityHandle entity) { raw->skipInterpolation(entity); };
     services.playSound = [raw](const script::SoundPlay& s) -> Status {
+        const auto& named = raw->manifest_.sounds;
+        if (raw->callbacks_.addSound && !named.contains(s.cue) && !raw->sounds_.contains(s.cue) && !script::isMadeSound(s.cue)) {
+            std::string all;
+            for (const auto& [name, path] : named) all += (all.empty() ? "" : ", ") + name;
+            for (const auto& name : raw->sounds_) all += (all.empty() ? "" : ", ") + name;
+            return Error{ErrorCode::MissingInput, "playSound", "there is no sound \"" + s.cue + "\"; " + (all.empty() ? "the project has none" : "sounds are " + all)};
+        }
         raw->pendingSounds_.push_back({s.cue, {}, s.gain, s.pan, s.id, s.rate, s.loop, s.bus, s.priority, s.fadeIn, s.startAt});
         return {};
     };
@@ -215,9 +222,14 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.debugLines = session->callbacks_.debugLines;
     services.partTime = session->callbacks_.partTime;
     services.tests = session->callbacks_.tests;
+    services.warn = session->callbacks_.warn;
     services.loading = session->callbacks_.loading;
     services.opening = session->callbacks_.opening;
-    services.addSound = session->callbacks_.addSound;
+    if (session->callbacks_.addSound) services.addSound = [raw](const std::string& key, std::shared_ptr<const content::SoundAsset> sound) {
+        if (sound) raw->sounds_.insert(key);
+        else raw->sounds_.erase(key);
+        raw->callbacks_.addSound(key, std::move(sound));
+    };
     if (session->callbacks_.feedSound) services.feedSound = [raw](script::SoundFeed feed) { raw->pendingFeeds_.push_back(std::move(feed)); };
     services.prepareFont = session->callbacks_.prepareFont;
     if (!session->callbacks_.readFile) session->callbacks_.readFile = [raw](std::string_view rel) { return raw->readFile(rel); };

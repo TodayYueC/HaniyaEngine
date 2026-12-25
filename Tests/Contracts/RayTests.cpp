@@ -137,6 +137,17 @@ void testAgainstAll() {
         rays.moved(e);
         agrees(g, rays, random, 8);
     }
+    // Without a ray for a long time no notes pile up, and the next one still finds everything where it is.
+    for (int i = 0; i < 5000; ++i) {
+        const auto e = all[3 + random() % 50];
+        ok(g.world.setTransform(e, anywhere()));
+        rays.moved(e);
+        CHECK(rays.noted() <= 61);
+    }
+    agrees(g, rays, random, 50);
+    r::RayScene unused;
+    for (int i = 0; i < 5000; ++i) unused.moved(all[0]);
+    CHECK(unused.noted() == 0);
     // Everything else: another mesh, layers, one less, one more, another shape behind the same handle.
     g.world.find<r::MeshInstance>(all[4])->mesh = smooth;
     g.world.find<r::MeshInstance>(all[5])->layers = 6;

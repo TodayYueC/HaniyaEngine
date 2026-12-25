@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 
 namespace haniya::net { class Network; }
 namespace haniya::runtime {
@@ -205,6 +206,7 @@ private:
     std::optional<std::string> bindingsError_;
     script::Budget budget_;
     std::vector<systems::AudioRequest> pendingSounds_;
+    std::set<std::string> sounds_;  // Those of the content, by key; for playSound to know a wrong name.
     std::vector<script::SoundFeed> pendingFeeds_;
     std::vector<script::Arrival> refused_;  // Questions for a graphics card that is not there.
     std::vector<systems::AudioCue> drainedAudio_;

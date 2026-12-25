@@ -35,7 +35,9 @@ void emitPipelineDts(std::ostream& out) {
     out << "  export interface PassCameraDesc { transform?: TransformData; lens?: LensData; }\n";
     out << "  export type SceneQueueName = " << render::nameUnion<render::SceneQueue>() << ";\n";
     out << "  export interface RenderPassDesc extends ShaderInputs {\n";
-    out << "    name: string; kind?: PassKindName; slot?: PassSlotName; shader?: string;\n";
+    out << "    name: string; kind?: PassKindName;\n"
+           "    /** Before afterOpaque, what a pass draws into the scene lies on the sky and under the objects. */\n"
+           "    slot?: PassSlotName; shader?: string;\n";
     out << "    /** Instead of a shader: what a C++ extension records with Vulkan itself, by the name in its haniya_extension_vulkan. It finds what the pass names here: textures,\n"
            "        storageTextures, buffers, uniforms, and for kind \"graphics\" outputs (attachments in the order of their names) and depthTarget. */\n"
            "    native?: string;\n";

@@ -9,7 +9,6 @@
   "shadersDir": "Shaders",
   "tickHz": 60,
   "window": { "title": "Lantern hall", "width": 1280, "height": 720, "resizable": true },
-  "render": { "antialias": { "temporal": true } },
   "actions": {
     "left": ["key:KeyA", "key:ArrowLeft"],
     "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"]

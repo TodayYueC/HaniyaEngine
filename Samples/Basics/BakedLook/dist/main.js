@@ -32,6 +32,7 @@ defineSystem({
     ctx.query([MeshInstance], ({ entities }) => {
       for (const id of entities) if (ctx.get(id, MeshInstance).materials[0] === from) ctx.set(id, MeshInstance, { material: to });
     });
+    if (ctx.tick === 0n) ctx.setRenderSettings({ antialias: { taa: true } });
     ctx.setAtmosphere({
       sky: live ? { shader: "evening" } : { baked: evening },
       toneMap: "acesFilmic",

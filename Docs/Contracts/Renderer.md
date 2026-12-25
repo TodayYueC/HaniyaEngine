@@ -310,6 +310,8 @@ R08 的效果在伽马编码后的颜色上运算；这里在线性颜色上运�
 - **Pass 的颜色与初值约定（`PassContractTests.cpp`）**：
   - `sceneColor` 对 Pass 是线性颜色，有氛围时的 `afterPost` 除外（见“颜色的含义”）。Pass 写入场景颜色且目标为 `UNORM` 时，同样经过中间纹理，由最后一步统一编码，结果不取决于是否恰好采样了场景；启用氛围且 `hdr: false` 时，中间纹理用 `RGBA8Srgb`，保住暗部精度；
   - Pass 采样 `sceneColor` 又写回场景时，结果落在一张新纹理上。Pass 没有给 `clearColor` 且不保证替换全部像素（`Raw`、混合、剔除、开启深度测试、着色器含 `discard`、绘制参数不是完整全屏三角形）时，引擎先把当前画面铺进新纹理，未覆盖的像素保留原场景、混合叠加在原场景上；全屏不透明 Pass 没有这次复制（`Stats::drawCalls` 可见差别）；
+  - `offscreen`、`beforeShadow`、`beforeOpaque` 的 Pass 画进场景颜色时，结果是背景的一部分：引擎先清屏并画好天空，再执行这些 Pass，然后把不透明物体画在上面（测试 `BeforeSceneTests.cpp`，覆盖多重采样、时间抗锯齿与 `scene` 的各种取值）。Pass 没有盖住的地方仍是天空，`source(uv)` 读到的也是天空。这时背景由名为 `scene.background` 的步骤画，没有这类 Pass 时没有这一步，画面与以前相同。`renderScene` 且没有 `shader` 的 Pass 不写 `clearColor` 就自带天空；与主画面同一相机时默认只画不透明部分，半透明部分随后由引擎画，不会重复。叠在另一相机画面上的小窗口从自己的背景开始，不显示这些 Pass 的颜色。只想换天空时用天空着色器更合适：它还会参与环境光；
+  - 场景颜色是光，不小于 0。材质输出（`unlitMain`、`fragmentMain` 与钩子材质共用的 `_haniyaShaded`）在写入前把负数变成 0，因为半透明混合、多重采样求平均和时间抗锯齿都按光来计算：去掉截断后实测，标记物体前面的半透明物体会变暗，标记的值也会被它改掉。需要传递标记、负数或其他数据时，写到自己的目标里：声明 `rgba16f` 等浮点 `targets`，用带 `output` 钩子的 `renderScene` Pass 返回 `s.emissive` 或别的字段（表面钩子写的负数原样保留），后面的 Pass 用 `load_名字` 读取；不带抗锯齿，值就是写入的值；
   - 图形 Pass 首次写入命名瞬时目标且没有给 `clearColor` 时清为透明黑，不会读到纹理池里其他目标的旧内容；计算 Pass 首次写入的瞬时目标不自动清除，须写满；
   - `renderScene` Pass 与主场景采样同样的阴影、IBL、材质纹理和缓冲，半透明按自己的相机排序。`Offscreen` 与 `BeforeShadow` 早于阴影通道，因此没有阴影；需要阴影时用 `BeforeOpaque` 或更晚的插槽。
 - **声明式 `GraphicsPass` / `ComputePass` 与命名 RT（`Pipeline.hpp` / `PassCompiler.{hpp,cpp}` / `PassBinding.cpp` / `CustomPasses.{hpp,cpp}`）**：

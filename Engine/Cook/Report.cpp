@@ -3,6 +3,8 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
+#include <set>
+#include <sstream>
 
 namespace haniya::cook {
 namespace {
@@ -87,6 +89,11 @@ Json summary(const Report& r) {
              {"kinds", std::move(byKind)}, {"productBytes", bytes},
              {"cache", {{"folder", utf8(r.cache)}, {"limitMiB", r.cacheMiB}, {"bytes", r.reclaimed.after}, {"removedFiles", r.reclaimed.files},
                         {"removedBytes", r.reclaimed.before - r.reclaimed.after}, {"inUseElsewhere", r.reclaimed.busy}}}};
+    std::set<std::string> told;
+    for (const auto& n : r.nodes)
+        for (std::istringstream lines(n.outcome.note); !lines.eof();)
+            if (std::string line; std::getline(lines, line) && !line.empty()) told.insert(std::move(line));
+    if (!told.empty()) out["warnings"] = told;
     if (r.released) {
         const auto& d = *r.released;
         const auto counts = [](const auto& list) { return Json{{"static", list[0]}, {"load", list[1]}, {"dynamic", list[2]}}; };

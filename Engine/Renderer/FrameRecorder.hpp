@@ -22,7 +22,8 @@ struct FrameRecorder {
         std::uint32_t samples = 1;
         std::optional<gpu::Format> depth{};
         render::SceneQueue queue = render::SceneQueue::All;
-        bool background = true, keepDepth = false;
+        Background background = Background::Draw;
+        bool sky = true, keepDepth = false;
         const SceneOutput* output = nullptr;
         std::uint32_t inputs = 0;
     };

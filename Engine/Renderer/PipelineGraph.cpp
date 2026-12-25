@@ -146,6 +146,23 @@ Result<std::uint32_t> PipelineGraphBuilder::shadowSlot(GraphTexture image) const
     return impl.device->bindless(graph.texture(image));
 }
 
+void PipelineGraphBuilder::addBackground() {
+    PassNode node;
+    node.name = "scene.background";
+    node.textures = {{currentColor, GraphAccess::ColorWrite}, {depthImage, GraphAccess::DepthWrite}};
+    node.textures.insert(node.textures.end(), ctx.skyReads.texAccesses.begin(), ctx.skyReads.texAccesses.end());
+    node.buffers = ctx.skyReads.bufAccesses;
+    node.after = barrierAfter;
+    // A pass that comes later reads or writes linear colour, so nothing is encoded here.
+    node.run = [this, colour = currentColor, format = currentColorFmt](gpu::CommandList& l) -> Status {
+        const auto clear = ctx.clearColour(true);
+        const SceneDraw draw{.into = {{{graph.texture(colour), clear}}, gpu::DepthAttachment{graph.texture(depthImage), std::nullopt}},
+                             .clear = clear, .format = format, .queue = render::SceneQueue::None, .keepDepth = true};
+        return ctx.drawScene(l, draw, {});
+    };
+    graph.addPass(std::move(node));
+}
+
 Status PipelineGraphBuilder::addScene(bool needIntermediate, bool split, bool canvasLast) {
     using Queue = render::SceneQueue;
     const auto queue = opt.pipeline.scene;
@@ -158,7 +175,7 @@ Status PipelineGraphBuilder::addScene(bool needIntermediate, bool split, bool ca
         GraphTexture msColour, msDepth;
         // The background alone has no edges to smooth.
         if (part != Queue::None) {
-            useSamples(!first, !first || depthDrawn);
+            useSamples(!first || backgroundDrawn, !first || depthDrawn);
             msColour = samples.colour, msDepth = samples.depth;
         }
         PassNode node;
@@ -171,13 +188,13 @@ Status PipelineGraphBuilder::addScene(bool needIntermediate, bool split, bool ca
         readSceneInputs(node, {});
         node.after = barrierAfter;
         node.run = [this, colour = currentColor, msColour, msDepth, format = currentColorFmt, encode = !needIntermediate && unorm, part, first,
-                    keepDepth = depthDrawn, canvas = last && !canvasLast](gpu::CommandList& l) -> Status {
+                    kept = backgroundDrawn, keepDepth = depthDrawn, canvas = last && !canvasLast](gpu::CommandList& l) -> Status {
             if (auto e = bindFog()) return e;
             HANIYA_TRY(shadowMap, shadowSlot(shadowImage));
             const auto clear = ctx.clearColour(!encode);
-            const auto cleared = first ? std::optional(clear) : std::nullopt;
+            const auto cleared = first && !kept ? std::optional(clear) : std::nullopt;
             const auto far = first && !keepDepth ? std::optional(1.0f) : std::nullopt;
-            SceneDraw draw{.clear = clear, .format = format, .encode = encode, .shadowMap = shadowMap, .queue = part, .background = first, .keepDepth = keepDepth, .canvas = canvas};
+            SceneDraw draw{.clear = clear, .format = format, .encode = encode, .shadowMap = shadowMap, .queue = part, .background = !first ? Background::None : kept ? Background::Kept : Background::Draw, .keepDepth = keepDepth, .canvas = canvas};
             if (msColour) {
                 draw.samples = ctx.samples;
                 draw.into = {{{graph.texture(msColour), cleared, graph.texture(colour)}}, gpu::DepthAttachment{graph.texture(msDepth), far, graph.texture(depthImage)}};

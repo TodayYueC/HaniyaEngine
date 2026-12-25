@@ -134,9 +134,17 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
                       static_cast<float>(w.rect.height));
         Rect currentScissor = w.rect;
         l.setScissor(currentScissor.x, currentScissor.y, currentScissor.width, currentScissor.height);
-        if (!w.canvas && !w.shadow && pass.background && !motion) {
+        const auto liesOnAnother = [&] {
+            for (const auto& under : works) {
+                if (&under == &w) return false;
+                const auto &a = under.rect, &b = w.rect;
+                if (!under.canvas && !under.shadow && !under.offscreen && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) return true;
+            }
+            return false;
+        };
+        if (!w.canvas && !w.shadow && !motion && (pass.background == Background::Draw || (pass.background == Background::Kept && liesOnAnother()))) {
             if (!w.offscreen) l.clearRect(clear, pass.keepDepth ? std::nullopt : std::optional(1.0f), w.rect.x, w.rect.y, w.rect.width, w.rect.height);
-            if (!ids && w.view && (!w.offscreen || options.pipeline.passes[w.offscreenIndex].renderSky)) {
+            if (!ids && w.view && pass.sky) {
                 if (auto e = drawSky(l, w, pass)) return e;
                 current = {};
                 clockwise = false;

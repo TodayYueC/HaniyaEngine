@@ -33,6 +33,17 @@ Result<std::string> requireRelPath(const Json& obj, const char* key, const std::
     return val;
 }
 
+// A name nobody reads would look as if it had been understood.
+std::optional<Error> onlyKnown(const Json& object, const std::string& at, std::initializer_list<std::string_view> names) {
+    for (const auto& [key, value] : object.items()) {
+        if (std::ranges::find(names, key) != names.end()) continue;
+        std::string known;
+        for (const auto name : names) (known += known.empty() ? "" : ", ") += name;
+        return Error{ErrorCode::InvalidValue, at + key, "unknown setting; use " + known};
+    }
+    return std::nullopt;
+}
+
 std::optional<Error> readLimits(const Json& doc, ProjectLimits& out) {
     if (!doc.contains("limits")) return std::nullopt;
     const auto& limits = doc.at("limits");
@@ -305,6 +316,8 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
     if (!doc.contains("format") || !doc.at("format").is_number_integer() || doc.at("format").get<int>() != 2)
         return Error{ErrorCode::Unsupported, "format", "expected v2 project manifest with format == 2"};
 
+    if (auto err = onlyKnown(doc, "", {"format", "id", "projectId", "name", "version", "entry", "source", "modulesDir", "shadersDir", "assetsDir", "tickHz", "window", "actions", "fonts",
+                                       "sounds", "extensions", "scenes", "startScene", "assets", "limits", "build", "optimize", "built"})) return *err;
     if (!doc.contains("id") || !doc.at("id").is_string())
         return Error{ErrorCode::InvalidId, "id", "project id string is required"};
     auto idRes = base::parseId<ProjectId>(doc.at("id").get<std::string>(), "id");
@@ -359,6 +372,7 @@ Result<ProjectManifest> loadProject(const fs::path& path) {
         if (!doc.at("window").is_object())
             return Error{ErrorCode::InvalidValue, "window", "window must be a JSON object"};
         const auto& w = doc.at("window");
+        if (auto err = onlyKnown(w, "window.", {"title", "width", "height", "resizable", "fullscreen", "vsync", "maxFps", "loading"})) return *err;
         if (w.contains("title")) {
             if (!w.at("title").is_string())
                 return Error{ErrorCode::InvalidValue, "window.title", "title must be a string"};

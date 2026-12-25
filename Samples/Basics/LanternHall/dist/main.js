@@ -57,6 +57,7 @@ defineSystem({
   writes: [Transform, Orbit],
   run(ctx) {
     if (ctx.tick === 0n) {
+      ctx.setRenderSettings({ antialias: { taa: true } });
       ctx.setAtmosphere(atmosphere);
       ctx.setRenderPipeline(pipeline);
     }

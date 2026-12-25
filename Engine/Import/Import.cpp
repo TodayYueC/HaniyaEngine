@@ -128,6 +128,7 @@ Result<Value> load(const assets::Importers& table, const Source& source, Kind ki
     };
     auto decoded = decoder->decode(source, settings, lost);
     if (auto* error = std::get_if<Error>(&decoded)) return failed(*error);
+    if (auto* model = std::get_if<ModelAsset>(&std::get<Value>(decoded))) leaveUnmapped(*model, lost);
     if (!settings.layer.empty() && decoder->name() != "exr") return failed({ErrorCode::InvalidValue, {}, "has no layers to choose from"});
     if (settings.size != 0 && decoder->name() != "svg") return failed({ErrorCode::InvalidValue, {}, "has a size of its own; { size } is for drawings"});
     if (settings.strict && !lost.empty()) return failed({ErrorCode::Unsupported, lost.front().where, lost.front().what + " (strict)"});

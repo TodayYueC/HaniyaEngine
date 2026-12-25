@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -19,6 +20,7 @@ struct SoundFeed {
     std::vector<float> samples{};  // Channels take turns.
 };
 inline std::string madeSound(std::uint64_t id) { return "made/" + std::to_string(id); }
+inline bool isMadeSound(std::string_view name) { return name.starts_with("made/"); }
 
 // Below the folder of the player. Paths have been checked: relative, "/" between the parts, no "..".
 struct FileRequest {

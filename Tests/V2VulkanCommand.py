@@ -156,6 +156,15 @@ def main():
         esc = subprocess.run([str(haniya), "v2", *val_flags, str(project), str(bad_req)], capture_output=True, text=True, timeout=60)
         assert esc.returncode != 0 and "escapes" in (esc.stdout + esc.stderr), f"path traversal should fail: {esc.stdout}\n{esc.stderr}"
 
+        # A name that nobody reads is told, also one level further down.
+        for request, name in (({"ops": [{"op": "step", "cuont": 3}]}, "cuont"), ({"ops": [], "viewprot": [64, 64]}, "viewprot"),
+                              ({"ops": [{"op": "input", "keyDown": ["KeyD"]}]}, "keyDown"), ({"ops": [{"op": "atmosphere", "fog": {"densty": 1}}]}, "densty"),
+                              ({"ops": [], "launch": {"sever": True}}, "sever")):
+            wrong_req = d / "wrong_field.json"
+            wrong_req.write_text(json.dumps(request), encoding="utf8")
+            r = subprocess.run([str(haniya), "v2", *val_flags, str(project), str(wrong_req)], capture_output=True, text=True, timeout=60)
+            assert r.returncode != 0 and f"there is no field {name}; fields are " in r.stdout, r.stdout
+
         # Malformed handle strings must not wrap around or parse as a prefix.
         for bad in ("-1", "4294967297abc", ""):
             handle_req = d / "bad_handle.json"

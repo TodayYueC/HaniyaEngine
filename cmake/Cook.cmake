@@ -26,6 +26,7 @@ haniya_source_digest("${cook_digest}" engineDigest ${digested} "${CMAKE_CURRENT_
 add_library(haniya_cook STATIC
   Engine/Cook/Files.cpp
   Engine/Cook/Process.cpp
+  Engine/Cook/Compilers.cpp
   Engine/Cook/TypeScript.cpp
   Engine/Cook/Packages.cpp
   Engine/Cook/Zip.cpp

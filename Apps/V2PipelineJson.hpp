@@ -1,5 +1,6 @@
 #pragma once
 // JSON parsers for `haniya v2` CLI `atmosphere` and `pipeline` observation operations.
+#include "Fields.hpp"
 #include "V2Pipeline.hpp"
 #include <haniya/render/Names.hpp>
 #include <nlohmann/json.hpp>
@@ -33,11 +34,7 @@ inline render::Vec3 reqVec3(const nlohmann::json& j, const char* key, render::Ve
 // The same names as RenderSettings in TypeScript.
 inline script::RenderSettings jsonToSettings(const nlohmann::json& j) {
     script::RenderSettings s;
-    const auto known = [](const nlohmann::json& o, std::initializer_list<std::string_view> names) {
-        for (const auto& [key, value] : o.items())
-            if (std::find(names.begin(), names.end(), key) == names.end()) throw std::invalid_argument("unknown setting '" + key + "'");
-    };
-    known(j, {"antialias", "renderScale", "levelOfDetail", "shadows", "ambient", "interpolate"});
+    onlyFields(j, "settings", {"antialias", "renderScale", "levelOfDetail", "shadows", "ambient", "interpolate"});
     s.renderScale = reqFinite(j, "renderScale", s.renderScale);
     s.levelOfDetail = reqFinite(j, "levelOfDetail", s.levelOfDetail);
     if (s.levelOfDetail < 0) throw std::invalid_argument("levelOfDetail must be 0 or more pixels");
@@ -45,14 +42,14 @@ inline script::RenderSettings jsonToSettings(const nlohmann::json& j) {
     s.interpolate = j.value("interpolate", s.interpolate);
     if (j.contains("antialias")) {
         const auto& a = j.at("antialias");
-        known(a, {"msaa", "taa", "fxaa"});
+        onlyFields(a, "antialias", {"msaa", "taa", "fxaa"});
         s.msaa = a.value("msaa", s.msaa);
         s.taa = a.value("taa", s.taa);
         s.fxaa = a.value("fxaa", s.fxaa);
     }
     if (j.contains("shadows")) {
         const auto& v = j.at("shadows");
-        known(v, {"enabled", "distance", "cascades", "resolution", "bias", "normalBias"});
+        onlyFields(v, "shadows", {"enabled", "distance", "cascades", "resolution", "bias", "normalBias"});
         s.shadows.enabled = v.value("enabled", s.shadows.enabled);
         s.shadows.distance = reqFinite(v, "distance", s.shadows.distance);
         s.shadows.cascades = v.value("cascades", s.shadows.cascades);
@@ -82,7 +79,7 @@ inline render::Handle<Tag> parseJsonHandle(const nlohmann::json& v) {
 }
 
 inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
-    if (!j.is_object()) throw std::invalid_argument("atmosphere must be an object");
+    onlyFields(j, "atmosphere", {"op", "hdr", "toneMap", "exposure", "bloom", "fog", "sky", "ibl", "lut"});
     renderer::Atmosphere a;
     if (j.contains("hdr")) a.hdr = j.at("hdr").get<bool>();
     if (j.contains("toneMap")) {
@@ -96,6 +93,7 @@ inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
     a.exposure = reqFinite(j, "exposure", a.exposure);
     if (j.contains("bloom")) {
         const auto& b = j.at("bloom");
+        onlyFields(b, "bloom", {"enabled", "threshold", "softKnee", "intensity", "iterations"});
         if (b.contains("enabled")) a.bloom.enabled = b.at("enabled").get<bool>();
         a.bloom.threshold = reqFinite(b, "threshold", a.bloom.threshold);
         a.bloom.softKnee = reqFinite(b, "softKnee", a.bloom.softKnee);
@@ -104,6 +102,7 @@ inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
     }
     if (j.contains("fog")) {
         const auto& f = j.at("fog");
+        onlyFields(f, "fog", {"enabled", "shader", "density", "start", "end", "height", "heightFalloff", "color", "sunScatter", "sunColor"});
         if (f.contains("enabled")) a.fog.enabled = f.at("enabled").get<bool>();
         a.fog.shader = f.value("shader", a.fog.shader);
         a.fog.density = reqFinite(f, "density", a.fog.density);
@@ -117,6 +116,7 @@ inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
     }
     if (j.contains("sky")) {
         const auto& s = j.at("sky");
+        onlyFields(s, "sky", {"mode", "shader", "texture", "zenith", "horizon", "ground", "sunDirection", "sunColor", "sunIntensity", "exposure"});
         if (s.contains("mode")) {
             const auto m = s.at("mode").get<std::string>();
             if (m == "gradient") a.sky.mode = renderer::SkyMode::Gradient;
@@ -138,6 +138,7 @@ inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
     }
     if (j.contains("ibl")) {
         const auto& i = j.at("ibl");
+        onlyFields(i, "ibl", {"enabled", "intensity", "envSize", "irradianceSize", "prefilterSize", "irradiance", "reflections", "version"});
         if (i.contains("enabled")) a.ibl.enabled = i.at("enabled").get<bool>();
         a.ibl.intensity = reqFinite(i, "intensity", a.ibl.intensity);
         if (i.contains("envSize")) a.ibl.envSize = i.at("envSize").get<std::uint32_t>();
@@ -149,6 +150,7 @@ inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
     }
     if (j.contains("lut")) {
         const auto& l = j.at("lut");
+        onlyFields(l, "lut", {"texture", "intensity", "encoded"});
         if (l.contains("texture")) a.lut.texture = parseJsonHandle<render::TextureTag>(l.at("texture"));
         a.lut.intensity = reqFinite(l, "intensity", a.lut.intensity);
         a.lut.encoded = l.value("encoded", a.lut.encoded);
@@ -157,10 +159,11 @@ inline renderer::Atmosphere jsonToAtmosphere(const nlohmann::json& j) {
 }
 
 inline renderer::RenderPipelineDesc jsonToPipeline(const nlohmann::json& j) {
-    if (!j.is_object()) throw std::invalid_argument("pipeline must be an object");
+    onlyFields(j, "pipeline", {"op", "targets", "passes"});
     renderer::RenderPipelineDesc p;
     if (j.contains("targets")) {
         for (const auto& t : j.at("targets")) {
+            onlyFields(t, "pipeline.targets", {"name", "width", "height", "scale", "format"});
             renderer::RenderTargetDesc td;
             td.name = t.at("name").get<std::string>();
             if (t.contains("width")) td.width = t.at("width").get<std::uint32_t>();
@@ -176,6 +179,7 @@ inline renderer::RenderPipelineDesc jsonToPipeline(const nlohmann::json& j) {
     }
     if (j.contains("passes")) {
         for (const auto& jp : j.at("passes")) {
+            onlyFields(jp, "pipeline.passes", {"name", "kind", "slot", "shader", "after", "before", "dispatch", "outputTarget", "outputTexture", "renderScene", "renderSky", "textures"});
             renderer::RenderPassDesc rp;
             rp.name = jp.at("name").get<std::string>();
             if (jp.contains("kind")) {

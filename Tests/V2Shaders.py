@@ -2,6 +2,7 @@
 what the build cannot have seen is said, and build.shaderCompiler brings the compiler along."""
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -93,6 +94,18 @@ defineTest("one", function* () { yield 1; });
     assert "1 left, 2 middle, 3 right" in ask([{"op": "input", "mouseDown": [0]}])
     capture = {"op": "capture", "path": str(d/"twice.png")}
     assert "is there already" in ask([{"op": "input", "mouseDown": ["right"]}, {"op": "step", "count": 1}, capture, capture])
+    # Told to, it takes the place of the old one, also under a name that is not ASCII, and a failure leaves that as it is.
+    old = b"not a picture"
+    for name in ("twice.png", "图片.png"):
+        (d/name).write_bytes(old)
+        again = {**capture, "path": str(d/name), "overwrite": True}
+        (d/(name + ".new")).mkdir()  # Where the new one is made, so that it cannot be.
+        (d/(name + ".new")/"kept").touch()
+        assert "cannot write" in ask([{"op": "step"}, again]) and (d/name).read_bytes() == old
+        shutil.rmtree(d/(name + ".new"))
+        (d/"ask.json").write_text(json.dumps({"viewport": [64, 64], "ops": [{"op": "step"}, again, again]}), encoding="utf8")
+        run(haniya, "v2", *flags, project, d/"ask.json")
+        assert (d/name).read_bytes().startswith(b"\x89PNG") and not (d/(name + ".new")).exists()
 
 
 def main():

@@ -63,9 +63,15 @@ public:
         std::uint32_t triangle{}, slot{};  // slot: of the material.
     };
     // Anything may have changed since the last ray.
-    void look() noexcept { looked_ = false; }
-    // Only this one moved, with everything below it.
-    void moved(world::EntityHandle entity) { moved_.push_back(entity); }
+    void look() noexcept { looked_ = false, moved_.clear(); }
+    // Only this one moved, with everything below it. Games may move things for hours and never cast a ray, so there are never
+    // more notes than things to look at.
+    void moved(world::EntityHandle entity) {
+        if (!looked_) return;
+        if (moved_.size() > items_.size()) return look();
+        moved_.push_back(entity);
+    }
+    std::size_t noted() const noexcept { return moved_.size(); }
     // The nearest hit of each entity, nearest first; only the first of them unless `all`. What is on the canvas has no place in space.
     std::vector<Hit> cast(world::World& world, const Resources& resources, const Query& query, bool all);
 

@@ -1,7 +1,7 @@
 #include <haniya/cook/TypeScript.hpp>
+#include "Compilers.hpp"
 #include "Files.hpp"
 #include "Packages.hpp"
-#include "Process.hpp"
 #include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
 #include <haniya/runtime/Session.hpp>
@@ -135,9 +135,13 @@ public:
         }
         if (types.valid()) {
             auto found = types.get();
+            made_.notes.insert(made_.notes.end(), typeNotes_.begin(), typeNotes_.end());
             if (stopped()) return quiet();
             if (auto* error = std::get_if<Error>(&found)) return *error;
-            if (!std::get<0>(found).empty()) return wrong(std::get<0>(std::move(found)));
+            if (auto& mistakes = std::get<0>(found); !mistakes.empty()) {
+                for (const auto& note : typeNotes_) mistakes += "\n" + note;
+                return wrong(std::move(mistakes));
+            }
         }
         if (job_.check) {
             if (auto error = compare()) return *error;
@@ -162,7 +166,7 @@ private:
         return textOf(file) == text ? Status{} : put(file, text);
     }
     // What is wrong, or nothing.
-    Result<std::string> check(const std::atomic<bool>& enough) const {
+    Result<std::string> check(const std::atomic<bool>& enough) {
         Json options{{"target", "ES2022"}, {"module", "ESNext"}, {"moduleResolution", "bundler"}, {"strict", true}, {"skipLibCheck", false}, {"noEmit", true}, {"types", Json::array()},
                      {"paths", {{"@haniya/engine", {shown(kept_ / "engine.d.ts")}}}}};
         if (!job_.check) options["incremental"] = true, options["tsBuildInfoFile"] = shown(kept_ / "types.json");
@@ -170,12 +174,14 @@ private:
         if (auto error = put(config, Json{{"compilerOptions", options}, {"include", {shown(places_.source) + "/**/*.ts"}}}.dump())) return *error;
         Command command{job_.tools / compilerName, {"-p", shown(config), "--pretty", "false"}, places_.root};
         command.stop = [&] { return enough || stopped(); };
-        auto ran = cook::run(command);
+        // What it kept for the next time may be half written.
+        const auto forget = [&] { std::error_code ec; fs::remove(kept_ / "types.json", ec); };
+        auto ran = cook::run({"the TypeScript compiler", "error TS", logs_ / "tsc.log", forget}, command, typeNotes_);
         if (auto* error = std::get_if<Error>(&ran)) return *error;
         const auto& [code, said, ended] = std::get<0>(ran);
-        if (!code || ended) return std::string{};
-        return said.empty() ? "the type checker ended with code " + std::to_string(code) : typeErrors(said, places_.root);
+        return !code || ended ? std::string{} : typeErrors(said, places_.root);
     }
+    Result<Ran> esbuild(const Command& command) { return cook::run({"esbuild", "[ERROR] ", logs_ / "esbuild.log"}, command, made_.notes); }
 
     Status transpile() {
         const auto out = work_.path() / "dist";
@@ -187,7 +193,7 @@ private:
                 command.arguments.push_back("./" + sources_[at]);
             }
             command.stop = [&] { return stopped(); };
-            auto ran = cook::run(command);
+            auto ran = esbuild(command);
             if (auto* error = std::get_if<Error>(&ran)) return *error;
             if (std::get<0>(ran).code) return wrong(syntaxErrors(std::get<0>(ran).output));
         }
@@ -207,13 +213,14 @@ private:
             auto bundled = packages::bundle(uses, places_.root, work_.path(), [&](const std::vector<std::string>& arguments, bool& good) -> Result<std::string> {
                 Command command{job_.tools / esbuildName, arguments, places_.root};
                 command.stop = [&] { return stopped(); };
-                auto ran = cook::run(command);
+                auto ran = esbuild(command);
                 if (auto* error = std::get_if<Error>(&ran)) return *error;
                 good = std::get<0>(ran).code == 0;
                 return std::get<0>(std::move(ran)).output;
             });
             if (auto* error = std::get_if<Error>(&bundled)) return *error;
-            made_.notes = std::get<0>(bundled).notes;
+            const auto& more = std::get<0>(bundled).notes;
+            made_.notes.insert(made_.notes.end(), more.begin(), more.end());
             files_.merge(std::get<0>(bundled).files);
         }
         const auto installed = installedIn(places_.root);
@@ -271,7 +278,8 @@ private:
     const ScriptJob& job_;
     const WorkFolder work_{"typescript"};
     const fs::path kept_ = job_.check ? work_.path() : places_.root / ".haniya";  // From one time to the next.
-    std::vector<std::string> sources_;
+    const fs::path logs_ = places_.root / ".haniya";
+    std::vector<std::string> sources_, typeNotes_;  // The latter while the types are checked beside the rest.
     Files files_;
     ScriptsMade made_;
 };

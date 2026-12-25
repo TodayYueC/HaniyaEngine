@@ -53,6 +53,13 @@ struct PackedPass {
     std::vector<std::pair<GraphBuffer, GraphAccess>> bufAccesses;
 };
 
+// What a drawing of the scene does first where its views are.
+enum class Background {
+    Draw,   // Clears and draws the sky.
+    Kept,   // Passes drew it. Only a view that lies on another one still gets its own.
+    None,
+};
+
 // One drawing of the scene into images.
 struct SceneDraw {
     gpu::RenderPass into{};
@@ -61,7 +68,8 @@ struct SceneDraw {
     bool encode = false;
     std::uint32_t samples = 1, shadowMap = noTexture;
     render::SceneQueue queue = render::SceneQueue::All;
-    bool background = true;  // Clears what each view covers and draws the sky.
+    Background background = Background::Draw;
+    bool sky = true;         // Part of the background.
     bool keepDepth = false;  // The background leaves the depth.
     bool canvas = false;     // On top of it.
     std::optional<SceneOutput> output{};

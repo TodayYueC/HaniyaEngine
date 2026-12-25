@@ -218,6 +218,7 @@ std::string buildModuleDts(const content::Registry& registry,
    *   Three of them serve the scene instead of a material: "fog" and "sky" through setAtmosphere, and "output",
    *   Outputs output(Surface s, SurfaceContext ctx), through a pass with renderScene. It says what the pass keeps of
    *   every surface it draws; shadedColor(s) there is the colour the scene shows, standardLighting(s) the engine's light.
+   *   The scene's own colour is light and never below 0: keep marks and negative numbers in a target of your own this way.
    * - "pass" (full-screen passes and renderTexture): float4 effect(float2 uv).
    * - "compute": [shader("compute")] csMain. "raw": vsMain and fsMain, where y = 1 of a position is the top of the picture; each of
    *   both calls bindMaterial(0u) before it reads an input.
