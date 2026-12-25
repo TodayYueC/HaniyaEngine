@@ -126,7 +126,10 @@ void run(const fs::path& at) {
             if (const auto at = text.find("/* dist/mix.js:1 mix */"); at != text.npos) name = text.substr(text.rfind('m', text.rfind("(HnUnit", at)), 40), name.resize(name.find('('));
         need(!name.empty(), "no C function for mix");
         writeFile(project / "dist/mix.js", mix);
-        setCompiler(("cc -D" + name + "=0").c_str());
+        // The body begins with a macro that is no C, which the compiler reports at the macro and not in the script.
+        const auto cc = project.parent_path() / "wrong.sh";
+        writeFile(cc, "[ -f scripts.c ] && sed -i 's|^JSValue " + name + "(.*{  /.*|& WRONG|' scripts.c\nexec cc '-DWRONG=0 0;' \"$@\"\n");
+        setCompiler(("sh '" + cc.string() + "'").c_str());
         const auto partly = made(BuildOptions::Scripts::Compiled);
         need(std::ranges::any_of(partly.released->interpreted, [](const auto& line) { return has(line, "dist/mix.js:1 mix: ") && has(line, "error"); }), "a function that did not compile was not told");
         const auto heard = play(out);

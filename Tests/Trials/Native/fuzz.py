@@ -100,7 +100,7 @@ class Fn:
         if k < 0.30:
             pattern, names = self.pattern()
             text = f"let {pattern} = {self.source()}; "
-            if r.random() < 0.25:  # Into variables that there are.
+            if names and r.random() < 0.25:  # Into variables that there are.
                 text = f"let {', '.join(names)}; (" + f"{pattern} = {self.source()}); "
             self.vars += names
             return text

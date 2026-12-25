@@ -55,7 +55,8 @@ int runLines(const fs::path& folder, const std::string& lines, const Variables& 
     return int(code);
 #else
     (void)variables;
-    writeText(folder / "run.sh", "cd \"$(dirname \"$0\")\" || exit 1\n(\n" + lines + "\n) > log.txt 2>&1\n");
+    // In English, whatever the system speaks: `wrongLines` reads it.
+    writeText(folder / "run.sh", "cd \"$(dirname \"$0\")\" || exit 1\nexport LC_ALL=C\n(\n" + lines + "\n) > log.txt 2>&1\n");
     return std::system(("/bin/sh '" + base::pathText(folder / "run.sh") + "'").c_str());
 #endif
 }
@@ -140,14 +141,18 @@ private:
     Variables variables_;
 };
 
-// Where a compiler says something is wrong: "scripts.c(86): error" or "scripts.c:86:12: error".
+// Where a compiler says something is wrong: "scripts.c(86): error" or "scripts.c:86:12: error". Of an error inside a macro
+// GCC and Clang name the place in the script in a note below it: "scripts.c:86:9: note: in expansion of macro".
 std::vector<int> wrongLines(const std::string& log) {
     std::vector<int> out;
     std::istringstream lines(log);
+    bool elsewhere = false;  // The last error is not in the script itself.
     for (std::string line; std::getline(lines, line);) {
+        const bool error = line.find("error") != line.npos;
+        if (error || line.find("warning") != line.npos) elsewhere = error;
         const auto at = line.find("scripts.c");
-        if (at == line.npos || line.find("error") == line.npos) continue;
-        if (const int n = std::atoi(line.c_str() + std::min(at + 10, line.size())); n > 0) out.push_back(n);
+        if (at == line.npos || !elsewhere) continue;
+        if (const int n = std::atoi(line.c_str() + std::min(at + 10, line.size())); n > 0) out.push_back(n), elsewhere = false;
     }
     return out;
 }
