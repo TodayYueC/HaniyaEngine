@@ -6,46 +6,21 @@
 #include <haniya/render/Components.hpp>
 #include <haniya/runtime/Project.hpp>
 #include <haniya/schema/Registry.hpp>
+#include <haniya/world/Replay.hpp>
 #include <haniya/world/World.hpp>
 #include <array>
 #include <set>
 
 namespace haniya::runtime {
+using content::Status;
 using base::AssetId;
 using base::ObjectId;
 
-struct SceneObject {
-    ObjectId id;
-    std::string name{};
-    std::optional<ObjectId> parent{};
-    bool flat = false;       // 2D: pixels, x to the right and y down, clockwise angles.
-    world::Transform local{}; // In world axes, y up.
-    std::optional<AssetId> asset{};
-    bool visible = true;
-    std::optional<render::Lens> camera{};
-    std::optional<render::Light> light{};
-};
+using SceneObject = content::FileObject;
+using content::MemberEdit;
+using content::MemberKey;
+using Scene = content::SceneFile;
 
-// What a person changed on a member of an object's model or map. It is used whatever the code or the
-// file says now; `base` is what that said at the time. Fields are "translation", "rotation", "scale",
-// "tint", "visible", "deleted", "material" (the key of its content, for all slots), "material/2" (for
-// one), "component:Health" (whether it has it) and "component:Health/points" (one of its fields).
-struct MemberEdit {
-    std::string field;
-    schema::Value base, edited;
-    bool pinned = false;     // It is to stay even when the code changes there.
-};
-using MemberKey = std::pair<ObjectId, std::string>;  // "window/3"
-
-struct Scene {
-    SceneId id;
-    std::string path;
-    std::string digest;
-    std::vector<SceneObject> objects{}; // Parents first, otherwise in the order of the file.
-    std::map<MemberKey, std::vector<MemberEdit>> edits{};
-    // Members that are objects of their own now, with everything below them, and those objects.
-    std::map<MemberKey, ObjectId> extracted{};
-};
 // How a change by hand stands to what the code says now.
 struct EditState {
     ObjectId object;
@@ -92,16 +67,24 @@ struct Taken {
 [[nodiscard]] ObjectId mapObject(std::string_view contentKey);
 [[nodiscard]] Result<Scene> parseScene(std::string_view text, const std::string& path);
 
-// The scene the project starts with; none when it has no scenes.
-[[nodiscard]] Result<std::optional<Scene>> startScene(const ProjectManifest&);
-// The content that shows an asset of the project's table, and the member of it when it is a part only.
+// What scene files call by the ids of project.haniya: the content that shows an asset, and the member of it when it is a part only.
 struct ShownAsset {
     std::string content, member;
 };
-[[nodiscard]] Result<ShownAsset> shownAsset(const ProjectManifest&, AssetId);
-[[nodiscard]] std::vector<std::string> shownBy(const ProjectManifest&, const Scene&);  // The content its objects show, by key.
-// Content for the files that objects of the scene show. Those of modules are declared by the modules.
-[[nodiscard]] Result<std::vector<content::Node>> sceneContent(const ProjectManifest&, const Scene&, const assets::Importers&);
+[[nodiscard]] Result<ShownAsset> shownAsset(const std::vector<AssetEntry>&, AssetId);
+[[nodiscard]] Status resolve(Scene&, const std::vector<AssetEntry>&);  // Fills in what its objects show.
+
+// The scene files of a project by the name that project.haniya gives them, which is the key of their content.
+using Scenes = std::map<std::string, Scene>;
+[[nodiscard]] Result<Scene> readScene(const ProjectManifest&, const SceneEntry&, const content::FileReader& = {});
+[[nodiscard]] Result<Scenes> readScenes(const ProjectManifest&);
+std::string startScene(const ProjectManifest&);  // The name of the one the game starts with; empty when there is none.
+[[nodiscard]] Status startWith(ProjectManifest&, const std::string& scene);  // Another one, by its name.
+// Content for scene files and for the files that their objects show, which the game loads when it opens them. What modules
+// make is declared by the modules.
+[[nodiscard]] std::vector<content::Node> sceneContent(const Scenes&, const std::vector<AssetEntry>&, const assets::Importers&);
+// One for each scene file among the content, so that a recording knows which ones the game had.
+[[nodiscard]] std::vector<world::Binding> sceneBindings(std::span<const content::Node>);
 // "scene.sprite": an image as a model with one upright rectangle, a unit for each pixel. 3D objects show
 // 100 pixels per meter.
 [[nodiscard]] content::Status addSceneOperators(content::Registry&);

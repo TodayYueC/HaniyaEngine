@@ -45,7 +45,7 @@ template<class Fn> Json withHost(const Arguments& args, bool measure, Fn&& use) 
 }
 
 void prepare(V2Host& host, const Json& request) {
-    onlyFields(request, "the request", {"seed", "viewport", "data", "launch", "play", "bindings", "ops"});
+    onlyFields(request, "the request", {"seed", "scene", "viewport", "data", "launch", "play", "bindings", "ops"});
     if (request.contains("viewport")) {
         const auto& vp = request.at("viewport");
         if (!vp.is_array() || vp.size() != 2) throw std::invalid_argument("viewport must be [width, height]");
@@ -53,6 +53,7 @@ void prepare(V2Host& host, const Json& request) {
         host.height = vp.at(1).get<std::uint32_t>();
         host.checkViewport();
     }
+    host.scene = request.value("scene", std::string{});
     if (request.contains("data")) host.data = base::pathOf(request.at("data").get<std::string>());
     if (request.contains("launch")) {
         onlyFields(request.at("launch"), "launch", {"server", "arguments"});

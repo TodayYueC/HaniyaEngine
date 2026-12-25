@@ -1,6 +1,7 @@
 #include <haniya/content/Scene.hpp>
 #include <haniya/base/Digest.hpp>
 #include <haniya/content/Codec.hpp>
+#include <haniya/content/SceneFile.hpp>
 #include <algorithm>
 #include <set>
 
@@ -17,17 +18,17 @@ render::MaterialData filled(render::MaterialData data, const std::vector<Surface
     return data;
 }
 
-Result<Value> encoded(const Request& request, std::string_view kind) {
+template<class T> Result<Value> encoded(const Request& request) {
     const auto* bytes = request.blob("value");
-    if (!bytes) return wrong({}, "is made by defineScene and defineMaterial");
+    if (!bytes) return wrong({}, "is made by defineScene, defineMaterial and scene files");
     auto value = decodeValue(*bytes, std::string(request.key));
     if (auto* error = std::get_if<Error>(&value)) return *error;
-    if (valueKind(std::get<Value>(value)) != kind) return wrong({}, "holds another kind of content");
+    if (!std::holds_alternative<T>(std::get<Value>(value))) return wrong({}, "holds another kind of content");
     return value;
 }
 
 Result<Value> surface(const Request& request) {
-    auto value = encoded(request, "material");
+    auto value = encoded<SurfaceAsset>(request);
     if (auto* error = std::get_if<Error>(&value)) return *error;
     const auto& textures = std::get<SurfaceAsset>(std::get<Value>(value)).textures;
     for (std::size_t i = 0; i < request.inputs.size() && i < textures.size(); ++i)
@@ -37,14 +38,15 @@ Result<Value> surface(const Request& request) {
 }
 
 Result<Value> scene(const Request& request) {
-    auto value = encoded(request, "scene");
+    auto value = encoded<SceneAsset>(request);
     if (auto* error = std::get_if<Error>(&value)) return *error;
     const auto& scene = std::get<SceneAsset>(std::get<Value>(value));
     const auto kindOf = [&](std::size_t asset) { return asset < request.inputs.size() ? valueKind(*request.inputs[asset]) : "missing"; };
     for (const auto& object : scene.objects) {
-        for (const auto shown : {object.model, object.mesh})
-            if (shown >= 0 && kindOf(std::size_t(shown)) != "model")
-                return wrong(object.key, scene.assets.at(std::size_t(shown)) + " is " + std::string(kindOf(std::size_t(shown))) + " content, not a model");
+        if (const auto m = std::size_t(object.model); object.model >= 0 && kindOf(m) != "model" && kindOf(m) != "scene")
+            return wrong(object.key, scene.assets.at(m) + " is " + std::string(kindOf(m)) + " content, not a model or a scene");
+        if (const auto m = std::size_t(object.mesh); object.mesh >= 0 && kindOf(m) != "model")
+            return wrong(object.key, scene.assets.at(m) + " is " + std::string(kindOf(m)) + " content, not a model" + (kindOf(m) == "scene" ? "; show a scene with model: instead of mesh:" : ""));
         for (const auto material : object.materials)
             if (kindOf(material) != "material" && kindOf(material) != "model")
                 return wrong(object.key + ".material", scene.assets.at(material) + " is " + std::string(kindOf(material)) + " content, not a material");
@@ -57,7 +59,14 @@ Result<Value> scene(const Request& request) {
     }
     return value;
 }
+
 }  // namespace
+
+std::vector<std::string> shownBy(const SceneFile& scene) {
+    std::set<std::string> out;
+    for (const auto& object : scene.objects) if (!object.content.empty()) out.insert(object.content);
+    return {out.begin(), out.end()};
+}
 
 bool same(const std::optional<render::Light>& x, const std::optional<render::Light>& y) noexcept {
     return x.has_value() == y.has_value() && (!x || (x->kind == y->kind && x->color == y->color && x->intensity == y->intensity && x->range == y->range &&
@@ -126,6 +135,16 @@ Status validate(const SceneAsset& a) {
     return {};
 }
 
+Status validate(const SceneFile& a) {
+    std::set<base::ObjectId> known;
+    for (const auto& o : a.objects) {
+        if (o.parent && !known.contains(*o.parent)) return wrong(o.name, "parents must come before their children");
+        if (!known.insert(o.id).second) return wrong(o.name, "its id is used twice", ErrorCode::Conflict);
+        if (!o.local.valid()) return wrong(o.name, "its transform is not finite or its rotation is no unit quaternion");
+    }
+    return {};
+}
+
 // The encoded bytes hold every field, so they are what tells two of them apart.
 std::uint64_t digest(const SurfaceAsset& a) {
     const auto bytes = encode(Value{a});
@@ -138,8 +157,14 @@ std::uint64_t digest(const SceneAsset& a) {  // Of what is there, wherever it is
     return base::Hasher{}.text({reinterpret_cast<const char*>(bytes.data()), bytes.size()}).value();
 }
 
+bool SceneFile::operator==(const SceneFile& o) const { return encode(Value{*this}) == encode(Value{o}); }
+std::uint64_t digest(const SceneFile& a) {
+    const auto bytes = encode(Value{a});
+    return base::Hasher{}.text({reinterpret_cast<const char*>(bytes.data()), bytes.size()}).value();
+}
+
 Status addSceneContent(Registry& registry) {
-    const auto add = [&](const char* name, const char* kind, const char* summary, auto evaluate) {
+    const auto add = [&](const char* name, const char* kind, const char* summary, auto evaluate, Options options = {}) {
         Operator op;
         op.version = 1;
         op.category = "scene";
@@ -148,9 +173,12 @@ Status addSceneContent(Registry& registry) {
         op.outputKind = kind;
         op.blobs["value"] = Element::Bytes;
         op.evaluate = evaluate;
+        op.stringDefaults = std::move(options);
         return registry.add(name, std::move(op));
     };
     if (auto error = add("scene.material", "material", "A material that defineMaterial declares.", surface)) return error;
-    return add("scene.map", "scene", "The objects that defineScene places.", scene);
+    if (auto error = add("scene.map", "scene", "The objects that defineScene places.", scene)) return error;
+    // Recordings name the files by these.
+    return add("scene.file", "scene", "The objects of a scene file.", encoded<SceneFile>, {{"path", ""}, {"digest", ""}});
 }
 }

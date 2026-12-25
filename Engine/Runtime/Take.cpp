@@ -83,7 +83,7 @@ Result<Taken> Placement::take(std::string_view object, std::string_view member) 
     const auto& shown = *found->second;
     auto made = edited(shown);
     if (auto* error = std::get_if<Error>(&made)) return *error;
-    const auto& parts = std::get<std::vector<Part>>(made);
+    const auto& parts = std::get<Parts>(made);
     const auto where = shown.object.name + (member.empty() ? "" : "/" + std::string(member));
     const auto top = std::find_if(parts.begin(), parts.end(), [&](const Part& p) { return p.member == member; });
     if (top == parts.end()) return Error{ErrorCode::MissingInput, where, "there is no such member"};
@@ -128,7 +128,7 @@ Result<Taken> Placement::take(std::string_view object, std::string_view member) 
             for (auto& [field, value] : c.fields) {
                 auto* to = std::get_if<content::SceneMember>(&value);
                 if (!to || to->key.empty()) continue;
-                const auto it = keys.find(to->key == shown.only ? std::string{} : to->key);
+                const auto it = keys.find(to->key == shown.object.only ? std::string{} : to->key);
                 if (it == keys.end()) out.losses.push_back({node.name, c.name + "." + field + " named " + to->key + ", which is not taken along, and names nothing now"});
                 to->key = it == keys.end() ? std::string{} : it->second;
             }

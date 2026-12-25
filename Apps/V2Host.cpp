@@ -170,6 +170,7 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
         debugLines->add(lines, session->simulation().tick().value, session->manifest().tickHz);
     };
     callbacks.tests = tests;
+    callbacks.scene = scene;
     if (measuring) callbacks.partTime = [this](std::string_view system, std::string_view part, double ms) {
         if (onPart) onPart(system, part, ms);
     };

@@ -38,6 +38,6 @@ private:
 
 // Takes the outcome into the game. What cannot be taken in leaves the game as it was.
 Status adopt(Instance& inst, Demand::Outcome& outcome);
-// Lets go of assets, and of what they alone were made of.
+// Lets go of assets that nothing asks for any more, and of what they alone were made of.
 void letGo(Instance& inst, const std::vector<std::string>& assets);
 }  // namespace haniya::script

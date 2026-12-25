@@ -214,6 +214,8 @@ void emitStepContextDts(std::ostream& out) {
     setTransform(entity: EntityId, transform: TransformData): void;
     setParent(child: EntityId, parent: EntityId | null): void;
     parent(entity: EntityId): EntityId | null;
+    /** Where it is in the world, with all of its parents, for Mat4.decompose or Mat4.transformPoint; needs Transform in reads. */
+    worldMatrix(entity: EntityId): Mat4;
     children(entity: EntityId): EntityId[];
     /**
      * The nearest triangle of a mesh in the game that the ray meets, or null. The answer is exact and the same on every computer, also on a
@@ -253,6 +255,7 @@ void emitStepContextDts(std::ostream& out) {
     readonly files: PlayerFiles;
     readonly tasks: BackgroundTasks;
     readonly assets: AssetLoading;
+    readonly scenes: Scenes;
     readonly net: Network;
     /**
      * The chosen components of entities as plain values: of all that have every component of the first list, or of the entities in it.
@@ -337,7 +340,8 @@ void emitStepContextDts(std::ostream& out) {
     image(asset: string | ContentNode): ImageInfo;
     /** Everything a model asset holds. */
     model(asset: string | ContentNode): ModelInfo;
-    /** Makes a model's hierarchy: a root placed by the options, and below it one entity per node. */
+    /** Makes a model's hierarchy: a root placed by the options, and below it one entity per node. A scene works too, as what other engines call a
+        prefab: one entity per object with its components, and `named` has them by path, such as "hall/lamp". */
     spawnModel(asset: string | ContentNode, opts?: SpawnModelOptions): SpawnedModel;
     /** An object of the scene file by name or id, or a scene of defineScene; with `member` something in it: "village/house0", or a node of its
         model. Undefined when there is none or it was destroyed. */

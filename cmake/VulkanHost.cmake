@@ -216,6 +216,8 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   set_tests_properties(V2Shaders PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME Bake COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/Bake.py" $<TARGET_FILE:haniya> $<TARGET_FILE:player> ${v2_validation_args})
   set_tests_properties(Bake PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  add_test(NAME V2Scenes COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Scenes.py" $<TARGET_FILE:haniya> ${v2_validation_args})
+  set_tests_properties(V2Scenes PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Release COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Release.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:starter_ext> ${v2_validation_args})
   set_tests_properties(V2Release PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")

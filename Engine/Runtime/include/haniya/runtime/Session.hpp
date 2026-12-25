@@ -70,6 +70,7 @@ struct HostCallbacks {
     std::function<void(std::span<const script::DebugLine>)> debugLines;
     std::function<void(std::string_view system, std::string_view part, double milliseconds)> partTime;
     bool tests = false;
+    std::string scene;  // Starts with this scene file instead of the one that project.haniya names.
     std::shared_ptr<script::Opening> opening;  // When another thread waits for Session::open. That one calls moveHere before it goes on.
     // Where ctx.files keeps what a game writes, see UserFiles. Without it nothing is kept.
     std::filesystem::path userFolder;
@@ -106,7 +107,7 @@ render::Limits resourceLimits(const ProjectLimits& limits, const DeviceLimits& d
 
 class ActionMap;
 class UserFiles;
-class Placement;
+class OpenScenes;
 
 class Session {
 public:
@@ -164,7 +165,11 @@ public:
     [[nodiscard]] Result<std::vector<PlacedThing>> placed();  // Everything the scene and maps of modules place.
     // Shows another state of the scene, with the assets it names. What did not change stays as the game left it.
     // After an error everything is as before.
-    [[nodiscard]] Status changeScene(std::optional<Scene> scene, std::vector<AssetEntry> assets);
+    [[nodiscard]] Status changeScene(std::optional<Scene> scene, std::vector<SceneEntry> scenes, std::vector<AssetEntry> assets);
+    // Reads the other scene files again and shows what is different about them.
+    [[nodiscard]] Status refreshScenes();
+    // Loads a scene and looks up everything in it without placing it: what is wrong with it, and how its changes by hand stand.
+    [[nodiscard]] Result<std::vector<EditState>> examineScene(const std::string& name);
     static Result<std::string> dumpDts(const std::filesystem::path& projectPath);
     static Result<std::string> dumpDts();  // What every project has.
 
@@ -174,6 +179,7 @@ private:
     Result<std::vector<std::uint8_t>> findFile(std::string_view path) const;  // The extension may be missing.
     [[nodiscard]] Status loadBuilt(script::Services&) const;
     static Result<std::string> declarationsOf(const ProjectManifest*);
+    [[nodiscard]] Status showScenes();
     [[nodiscard]] Status loadSounds();  // Those of the manifest.
     void restoreBindings();
     void saveBindings();
@@ -215,7 +221,8 @@ private:
     std::unique_ptr<world::Recorder> recorder_;
     std::optional<world::Playback> playback_;
     std::optional<Scene> scene_;
-    std::unique_ptr<Placement> placement_;
+    Scenes sceneFiles_;  // As the files have them; none in a release.
+    std::unique_ptr<OpenScenes> scenes_;
     std::optional<std::string> lastRecordedInput_, lastRecordedSystem_;
 };
 }

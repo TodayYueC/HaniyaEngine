@@ -8,9 +8,10 @@
 haniya edit <工程> '{"op":"list"}'
 haniya edit <工程> requests.json
 haniya edit --dry-run <工程> -
+haniya edit --scene cave <工程> requests.json
 ```
 
-请求是一个对象或一个数组，也可以从标准输入读取（`-`）。数组中任何一条失败，整批都不保存，文件保持原样。没有场景的工程在第一次修改时得到第一个场景文件。
+请求是一个对象或一个数组，也可以从标准输入读取（`-`）。数组中任何一条失败，整批都不保存，文件保持原样。没有场景的工程在第一次修改时得到第一个场景文件。`--scene` 编辑起始场景以外的场景，见 [Scenes.md](Scenes.md)。
 
 `object` 写场景对象的名字或 id，或 `defineScene` 的键；`member` 是其中的成员，如 `village/house2`，省略时指对象本身。写错的字段名会报错并列出可用的字段。
 
@@ -22,8 +23,10 @@ haniya edit --dry-run <工程> -
 | `detach` | `object` `member` `file` | 断开与代码的联系，写成工程内的 `.glb`，返回 `losses` |
 | `revert` | `object` `member` `field` | 撤回人工改动；不写 `field` 时连同下面的物体全部撤回，也会重新接上已断开的物体 |
 | `keep` | `object` `member` `field` `pin` | 代码的值变了，仍以人工的值为准，以后不再提示这次差异；`pin` 为真时永不再提示 |
-| `add` | `shows` `name` `parent` `translation` `rotation` `scale` `components` | 新对象，显示脚本的内容键、工程中的文件，或什么都不显示 |
+| `add` | `shows` `name` `parent` `translation` `rotation` `scale` `components` | 新对象，显示脚本的内容键、另一个场景的名字、工程中的文件，或什么都不显示 |
 | `rename` | `object` `name` | 给场景对象改名 |
+| `addScene` | `name` | 新建空场景 `Scenes/<name>.json` |
+| `scenes` | | 全部场景文件，标出起始的与正在编辑的 |
 | `undo` `redo` | | 同一批请求内的撤销与重做 |
 | `list` | | 全部人工改动与断开的物体 |
 | `objects` | `object` `member` | 场景中的物体、位置、组件与源码行 |

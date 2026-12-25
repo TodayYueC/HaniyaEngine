@@ -7,6 +7,7 @@
 #include <haniya/render/Components.hpp>
 #include <algorithm>
 #include <chrono>
+#include <set>
 
 namespace haniya::cook {
 namespace fs = std::filesystem;
@@ -17,14 +18,20 @@ std::string reportName(const runtime::ProjectManifest& manifest) {
     return base::Sha256{}.text(manifest.id.text()).text(std::string_view(reinterpret_cast<const char*>(root.data()), root.size())).hex();
 }
 
-// Content of the start scene joins that of the modules.
-Status addScene(const Opened& project, script::Program& program) {
-    auto scene = runtime::startScene(project.manifest);
-    if (auto* error = std::get_if<Error>(&scene)) return *error;
-    if (!std::get<0>(scene)) return {};
-    auto nodes = runtime::sceneContent(project.manifest, *std::get<0>(scene), *project.importers);
-    if (auto* error = std::get_if<Error>(&nodes)) return *error;
-    for (auto& node : std::get<0>(nodes)) program.nodes.push_back(std::move(node));
+// Content of the scene files joins that of the modules.
+Status addScenes(const Opened& project, script::Program& program) {
+    auto scenes = runtime::readScenes(project.manifest);
+    if (auto* error = std::get_if<Error>(&scenes)) return *error;
+    for (auto& node : runtime::sceneContent(std::get<runtime::Scenes>(scenes), project.manifest.assets, *project.importers)) {
+        const auto same = std::find_if(program.nodes.begin(), program.nodes.end(), [&](const auto& n) { return n.key == node.key; });
+        if (same != program.nodes.end()) return Error{ErrorCode::Conflict, node.location, "the scene is called " + node.key + ", and so is content at " + same->location + "; give the scene another \"name\" in project.haniya"};
+        program.nodes.push_back(std::move(node));
+    }
+    // One may name what the modules do not define any more. Whoever places it says so.
+    std::set<std::string> known;
+    for (const auto& node : program.nodes) known.insert(node.key);
+    for (auto& node : program.nodes)
+        if (node.op == "scene.file") std::erase_if(node.inputs, [&](const auto& key) { return !known.contains(key); });
     return {};
 }
 
@@ -142,7 +149,7 @@ Result<Report> build(const fs::path& path, const Hosting& hosting, const BuildOp
     if (auto* error = std::get_if<Error>(&evaluated)) return *error;
     const auto& [scripts, generators] = std::get<Evaluation>(evaluated);
     auto program = scripts;
-    if (auto error = addScene(project, program)) return *error;
+    if (auto error = addScenes(project, program)) return *error;
     std::vector<Node> nodes;
     if (auto error = contentNodes(project, program, nodes)) return *error;
     if (auto error = soundNodes(project, nodes)) return *error;

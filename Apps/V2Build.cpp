@@ -138,10 +138,6 @@ std::string textHost() {
 }
 
 namespace {
-std::string option(const Arguments& args, const char* name, const std::string& fallback = {}) {
-    const auto it = args.options.find(name);
-    return it == args.options.end() ? fallback : it->second;
-}
 // What build and pack have in common.
 cook::BuildOptions optionsOf(const Arguments& args) {
     cook::BuildOptions options;

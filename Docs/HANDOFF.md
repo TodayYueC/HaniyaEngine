@@ -5,6 +5,7 @@
 
 ## 当前状态：`M3` 全部完成，`M4` 进行中（维护者 2026-12-25 已发话继续）
 
+- **`M4-J`** ✅：预制体、场景的打开、切换与叠加，契约见 [Scenes.md](Contracts/Scenes.md)。
 - **`M4-A`** ✅：可选扩展包与裁剪，契约见 [Packages.md](Contracts/Packages.md)。
 
 - **`M3-F`** ✅：退出验收、全部数据、未测与未达到的内容见 [M3Report.md](Contracts/M3Report.md)。
@@ -42,6 +43,8 @@
 
 ## 纠偏警报记录与工作区
 
+- **A4**（`M4-J`）：测试时发现脚本读不到嵌套物体的世界位置 → 补 `ctx.worldMatrix`。
+- **A1**（`M4-J`）：`Session.cpp`、`ModelApi.cpp` 变长 → 拆出 `SessionScenes.cpp`、`SpawnApi.cpp`。
 - **A4**（`M3-F`）：核对自由度时发现脚本读不到导入模型的几何 → 补 `ctx.readMesh` 与 `g.readModel`。
 - **A6**（`M3-E`）：测试发现被略过的物体补上时残留旧画面 → 修正时间抗锯齿的历史，没有放宽测试。
 - **A1**（`M3-B`）：`Engine/Cook/Strip.cpp` 写到 578 行 → 拆出 `Watcher` 与 `Rewriter`。
@@ -78,7 +81,7 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M4-J`（预制体与场景切换，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
+做 `M4-B`（物理包，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
 
 `M3` 留下、需要记住的：
 

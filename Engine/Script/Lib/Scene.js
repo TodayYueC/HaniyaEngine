@@ -28,7 +28,7 @@
     return native.material(plain, textures);
   };
   lib.defineMaterial = (key, desc, options) => {
-    native.begin();
+    native.begin(!!options?.onDemand);
     return typeof desc === "function"
       ? native.defineThrough((make, generator) => material(make(generator), key), key, desc, options)
       : native.defineAsset(key, material(desc, key), options);
@@ -95,14 +95,14 @@
   const run = (options, key) => (build, generator) => {
     const scene = { key, objects: [], places: [] };
     build(new SceneNode(scene, "", null, {}), generator);
-    native.begin();
+    native.begin(!!options?.onDemand);
     const assets = new Map(), indices = new Map(scene.objects.map((node, i) => [node, i]));
     const records = scene.objects.map(record(scene, assets, indices));
-    return native.scene([...assets.keys()], records, options?.place !== false);
+    return native.scene([...assets.keys()], records, options?.place !== false && !options?.onDemand);
   };
   lib.defineScene = (key, build, options) => {
     if (typeof build !== "function") fail("defineScene: expected (name, scene => { scene.add(...) })");
-    if (options?.onDemand) fail(`defineScene "${key}": onDemand is for what a scene shows; scenes themselves are loaded with the game`);
+    if (options?.onDemand && options.place) fail(`defineScene "${key}": a scene on demand is not there from the start, so it cannot be placed by itself; open it with ctx.scenes`);
     return native.defineThrough(run(options, key), key, build, options, true);
   };
 }

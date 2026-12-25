@@ -1,5 +1,6 @@
 #include "Events.hpp"
 #include "Demand.hpp"
+#include "Scenes.hpp"
 #include <haniya/content/Bake.hpp>
 #include <algorithm>
 #include <set>
@@ -89,24 +90,29 @@ Result<std::unique_ptr<Instance>> compileCandidate(Host::Impl& impl, std::vector
         for (const auto& s : inst->sources)
             if (s.path.ends_with(".test.js"))
                 if (auto err = evalModule(*inst, s.path)) return *err;
+    for (const auto& node : impl.services.content) {
+        if (const auto* other = findNodeByKey(*inst, node.key))
+            return Error{ErrorCode::Conflict, node.location, node.op == "scene.file" ? "the scene is called " + node.key + ", and so is content at " + other->location + "; give the scene another \"name\" in project.haniya"
+                                                                                     : "the modules declare the content " + node.key + " too"};
+        inst->contentKeys.emplace(node.key, inst->contentNodes.size());
+        inst->contentNodes.push_back(node);
+    }
+    leaveOutMissing(*inst);
     settleOnDemand(*inst);
     if (impl.active)  // What the game has asked for stays.
         for (const auto& asset : impl.active->asked)
             if (const auto* node = findNodeByKey(*inst, asset); node && node->onDemand) inst->asked.insert(asset);
     auto roots = startRoots(*inst);
     roots.insert(roots.end(), inst->asked.begin(), inst->asked.end());
+    for (auto& scene : sceneRoots(impl, false)) roots.push_back(std::move(scene));
     if (auto err = runWaiting(*inst, roots)) return *err;
+    if (auto err = findSceneCycle(*inst)) return *err;
     inst->registering = false;
     if (auto err = findBakedShaders(*inst)) return *err;
     if (watch) watch->loaded();
     inst->build = nullptr;
     watch.reset();
     releaseClocks(*inst);
-    for (const auto& node : impl.services.content) {
-        if (!inst->contentKeys.emplace(node.key, inst->contentNodes.size()).second)
-            return Error{ErrorCode::Conflict, node.location, "the modules declare the content " + node.key + " too"};
-        inst->contentNodes.push_back(node);
-    }
     return inst;
 }
 
@@ -150,7 +156,9 @@ void Host::Impl::finishStepTx(bool committed) {
         else stepTx->rollback();
         stepTx.reset();
     }
+    settleScenes(*this, committed);
     if (committed) {
+        for (const auto& asset : leaving) active->asked.erase(asset);
         if (!leaving.empty()) letGo(*active, std::exchange(leaving, {}));
         textureJobs.insert(textureJobs.end(), std::make_move_iterator(stepTextureJobs.begin()), std::make_move_iterator(stepTextureJobs.end()));
         sweepResources();
@@ -193,6 +201,7 @@ Result<std::unique_ptr<Host>> Host::load(Simulation& simulation, std::vector<Sou
     if (!impl.registry.operators().contains("bake.image"))
         if (auto err = content::addBakeContent(impl.registry)) return *err;
 
+    impl.scenes.push_back({.name = impl.services.startScene, .state = OpenScene::State::Open});
     auto candRes = compileCandidate(impl, std::move(sources), std::move(entry));
     if (auto* err = std::get_if<Error>(&candRes)) return *err;
     auto candidate = std::get<std::unique_ptr<Instance>>(std::move(candRes));
@@ -345,9 +354,15 @@ Status Host::reload(std::vector<Source> sources, std::string entry) {
     addWork(impl.work, *candidate);
     impl.active = std::move(candidate);
     ++impl.reloads;
+    ++impl.contentTurn;
     if (impl.services.resources && oldActive) {
         releaseUnusedAssets(*impl.services.resources, oldActive->uploadedAssets, impl.active->uploadedAssets);
         impl.sweepResources();
+    }
+    for (auto& scene : impl.scenes) {  // What they were waiting for went with the old modules.
+        if (scene.state != OpenScene::State::Loading || scene.closing) continue;
+        if (findNodeByKey(*impl.active, scene.name)) loadScene(impl, scene);
+        else scene.waits.clear(), scene.state = OpenScene::State::Failed, scene.error = "the project has no scene " + scene.name + " any more";
     }
     return {};
 }
@@ -382,6 +397,10 @@ std::optional<Host::Model> Host::model(const std::string& key) const {
     return Model{value, model, uploaded->second.meshes, uploaded->second.materials};
 }
 
+bool Host::declares(const std::string& key) const {
+    const auto* node = impl_->active ? findNodeByKey(*impl_->active, key) : nullptr;
+    return node && !node->internal;
+}
 std::shared_ptr<const content::Value> Host::content(const std::string& key) const {
     const auto* inst = impl_->active.get();
     if (!inst || !inst->contentGraph) return {};

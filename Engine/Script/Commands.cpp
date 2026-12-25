@@ -167,6 +167,23 @@ JSValue jsParent(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return p ? packEntity(ctx, *p) : JS_NULL;
 }
 
+JSValue jsWorldMatrix(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "worldMatrix", "outside step"});
+    auto h = unpackLive(ctx, argc ? argv[0] : JS_UNDEFINED, *inst, "worldMatrix");
+    if (auto* err = std::get_if<Error>(&h)) return throwError(ctx, *err);
+    auto world = inst->stepCtx->worldTransform(std::get<EntityHandle>(h));
+    if (auto* err = std::get_if<Error>(&world)) return throwError(ctx, *err);
+    const auto& m = std::get<world::Affine>(world);
+    JSValue out = JS_NewArray(ctx);
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        const auto& column = i < 3 ? m.axis[i] : m.origin;
+        const double all[4]{column.x, column.y, column.z, i == 3 ? 1. : 0.};
+        for (std::uint32_t k = 0; k < 4; ++k) JS_SetPropertyUint32(ctx, out, i * 4 + k, JS_NewFloat64(ctx, all[k]));
+    }
+    return out;
+}
+
 JSValue jsChildren(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->stepCtx) return throwError(ctx, Error{ErrorCode::Locked, "children", "outside step"});
@@ -223,6 +240,7 @@ static JSValue contextMethods(JSContext* ctx, Instance& inst) {
     JS_SetPropertyStr(ctx, obj, "setTransform", JS_NewCFunction(ctx, jsSetTransform, "setTransform", 2));
     JS_SetPropertyStr(ctx, obj, "setParent", JS_NewCFunction(ctx, jsSetParent, "setParent", 2));
     JS_SetPropertyStr(ctx, obj, "parent", JS_NewCFunction(ctx, jsParent, "parent", 1));
+    JS_SetPropertyStr(ctx, obj, "worldMatrix", JS_NewCFunction(ctx, jsWorldMatrix, "worldMatrix", 1));
     JS_SetPropertyStr(ctx, obj, "children", JS_NewCFunction(ctx, jsChildren, "children", 1));
     JS_SetPropertyStr(ctx, obj, "alive", JS_NewCFunction(ctx, jsAlive, "alive", 1));
     JS_SetPropertyStr(ctx, obj, "random", JS_NewCFunction(ctx, jsRandom, "random", 1));

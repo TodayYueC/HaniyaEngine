@@ -1,5 +1,6 @@
 // ctx.assets; see Lib/Assets.js.
 #include "Demand.hpp"
+#include "Scenes.hpp"
 #include <ostream>
 
 namespace haniya::script {
@@ -13,7 +14,8 @@ JSValue jsParts(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc && key.empty() && JS_IsObject(argv[0])) key = jsReadStringProp(ctx, argv[0], "__sky");
     if (key.empty()) return throwError(ctx, Error{ErrorCode::InvalidValue, "assets", "expected an asset by its key or by what defineAsset, asset.*, defineMaterial or defineSky returned"});
     std::vector<std::string> keys{key};
-    if (!inst.contentKeys.contains(key)) {
+    if (const auto* node = findNodeByKey(inst, key); node && (node->op == "scene.file" || node->op == "scene.map")) keys = partsOfScene(inst, key);
+    else if (!node) {
         keys = {key + "/sky", key + "/irradiance", key + "/reflections"};
         if (!std::all_of(keys.begin(), keys.end(), [&](const auto& each) { return inst.contentKeys.contains(each); })) return throwError(ctx, noAsset(inst, key));
     }
@@ -77,7 +79,7 @@ void emitAssetLoadingDts(std::ostream& out) {
    *   else if (this.boss.state === "done") ctx.spawnModel(boss);
    */
   export interface AssetLoading {
-    /** With all that the assets are made of. Those that are there are "done" at once. */
+    /** With all that the assets are made of; for a scene, with all that it shows. Those that are there are "done" at once. */
     load(assets: AssetName | readonly AssetName[]): LoadingAssets;
     /** Gives the memory back at the end of the step, also that of what the assets alone used. Entities that still show them keep what they
         show until they are gone. Fonts stay. Loading that is under way fails with "cancelled". */

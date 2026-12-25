@@ -149,7 +149,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
 #endif
     if (!replayPath.empty() && !recordPath.empty()) throw std::invalid_argument("--replay and --record are not for the same run");
     const auto replay = replayPath.empty() ? nullptr : recordings::load(replayPath);
-    V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, {}, replay, 0, 0, seed, hidden}, std::move(materials));
+    V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, {}, replay, 0, 0, seed, {}, hidden}, std::move(materials));
     play.input().system.arguments = std::move(arguments);
     play.extend = [](runtime::HostCallbacks& callbacks) {
         callbacks.print = [](std::string_view level, std::string_view line) {

@@ -73,13 +73,25 @@ std::vector<std::string> levels(const runtime::PlacedThing& thing, const std::st
     std::reverse(out.begin(), out.end());
     return out;
 }
+// Which one, and how to edit it.
+std::string elsewhere(runtime::Session& session, world::EntityHandle entity) {
+    const auto open = session.host().openScenes();
+    for (std::optional<world::EntityHandle> at = entity; at; at = session.world().parent(*at))
+        for (const auto& s : open)
+            if (s.id && s.root == *at) {
+                const auto& files = session.manifest().scenes;
+                const bool file = std::any_of(files.begin(), files.end(), [&](const auto& f) { return f.name == s.name; });
+                return ", " + s.name + (file ? "; open the preview with --scene " + s.name + " to edit that" : ", which the code makes; change it there");
+            }
+    return "";
+}
 }  // namespace
 
 runtime::HostCallbacks SceneEditing::prepare(runtime::HostCallbacks callbacks) {
     moving_.reset();
     if (!editor_ || (!editor_->dirty() && editor_->changedOutside())) {
         editor_.reset();
-        auto opened = operations::SceneEditor::open(project_);
+        auto opened = operations::SceneEditor::open(project_, scene_);
         if (auto* error = std::get_if<base::Error>(&opened)) closed_ = shown(*error);
         else editor_ = std::get<std::unique_ptr<operations::SceneEditor>>(std::move(opened));
     }
@@ -94,9 +106,18 @@ render::Status SceneEditing::attach() {
     return {};
 }
 
+bool SceneEditing::others(const std::vector<std::filesystem::path>& changed) const {
+    const auto& manifest = play_.session()->manifest();
+    return std::any_of(manifest.scenes.begin(), manifest.scenes.end(), [&](const auto& s) {
+        return s.id != manifest.startScene && std::any_of(changed.begin(), changed.end(), [&](const auto& file) { return base::pathText(file.filename()) == base::pathText(base::pathOf(s.path).filename()); });
+    });
+}
+
 render::Status SceneEditing::follow() {
     finishDrag();
-    auto error = editor_->rebase(*play_.session());
+    // The scene that is edited, with what is not saved yet, and then the others.
+    auto error = editor_->changedOutside() ? editor_->rebase(*play_.session()) : render::Status{};
+    if (!error) error = play_.session()->refreshScenes();
     refresh();
     return error;
 }
@@ -224,7 +245,11 @@ void SceneEditing::touch(float x, float y) {
     }
     const auto things = get(play_.session()->placed());
     const auto thing = std::find_if(things.begin(), things.end(), [&](const auto& t) { return t.id.text() == origin->object; });
-    if (thing == things.end()) return clear();
+    if (thing == things.end()) {
+        clear();
+        wrong("This belongs to another scene than the one being edited" + elsewhere(*play_.session(), hit->entity) + ".");
+        return;
+    }
     auto chain = levels(*thing, origin->member);
     if (chain.empty()) return clear();
     wrong({});

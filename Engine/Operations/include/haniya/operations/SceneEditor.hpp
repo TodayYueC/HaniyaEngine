@@ -24,7 +24,8 @@ struct Change {
 class SceneEditor {
 public:
     // The project as it is on disk. A project without scenes gets its first one with the first change.
-    static Result<std::unique_ptr<SceneEditor>> open(const std::filesystem::path& project);
+    // Edits the scene the game starts with, or another one by its name; the session has to start with the same.
+    static Result<std::unique_ptr<SceneEditor>> open(const std::filesystem::path& project, const std::string& scene = {});
     ~SceneEditor();
 
     // For the session the editor works on: files that are not saved yet are read from the editor.
@@ -49,7 +50,7 @@ public:
     [[nodiscard]] Status revert(runtime::Session&, const Target&, const std::string& field = {});
     // Settles a difference to what the code says now: the change by hand is meant. Pinned, it never asks again.
     [[nodiscard]] Status keep(runtime::Session&, const Target&, const std::string& field, bool pin = false);
-    // A new object that shows content of a module (by key), a file of the project (by path) or nothing yet.
+    // A new object that shows content of a module (by key), another scene (by name), a file of the project (by path) or nothing yet.
     struct Added {
         std::string shows, name;
         world::Transform place{};
@@ -57,6 +58,8 @@ public:
         std::string components{};  // More components of the file, as JSON: {"engine.Light": {"kind": "point"}}
     };
     [[nodiscard]] Result<std::string> add(runtime::Session&, const Added&);
+    // An empty scene file, Scenes/<name>.json, for ctx.scenes.open, for objects to show, and to be edited itself.
+    [[nodiscard]] Status addScene(runtime::Session&, const std::string& name);
     [[nodiscard]] Status rename(runtime::Session&, const Target&, const std::string& name);
 
     bool canUndo() const noexcept;

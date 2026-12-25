@@ -68,6 +68,7 @@ public:
     };
     std::optional<Model> model(const std::string& key) const;
     std::shared_ptr<const content::Value> content(const std::string& key) const;  // Null when there is none.
+    bool declares(const std::string& content) const;  // Also when it is not loaded.
     // The content a resource was made from: a model and which of its meshes or materials, or a material.
     struct Made {
         std::string key;
@@ -87,8 +88,34 @@ public:
     // Gives an entity a component of the modules, or other values for it. `member` finds objects of the same scene.
     [[nodiscard]] Status setComponent(EntityHandle, const content::SceneComponent&, const std::function<std::optional<EntityHandle>(const std::string&)>& member);
     void removeComponent(EntityHandle, const std::string& name);
-    // Services::content, startContent and extraBindings for another state of the scene. True when modules have to be loaded anew for it.
-    [[nodiscard]] bool setSceneContent(std::vector<content::Node>, std::vector<std::string> shown, std::vector<world::Binding>);
+    // Services::content, startScene and extraBindings for another state of the scene files. True when modules have to be loaded anew for it.
+    [[nodiscard]] bool setSceneContent(std::vector<content::Node>, std::string start, std::vector<world::Binding>);
+
+    // ctx.scenes. After each step whoever runs the game carries out the work: scenes whose content is there go into the
+    // world, and those that are not wanted any more leave it. Scene 0 is the one from the start.
+    struct SceneWork {
+        std::uint64_t id{};
+        std::string name{};  // The key of its content.
+        world::Transform place{};
+        std::optional<EntityHandle> parent{};
+        std::string location{};
+        bool close = false;
+    };
+    std::vector<SceneWork> sceneWork();
+    std::vector<std::uint64_t> sceneOpened(std::uint64_t id, EntityHandle root);  // Returns those it replaces, which are to be closed now.
+    void sceneFailed(std::uint64_t id, const Error&);
+    void sceneGone(std::uint64_t id);
+    std::optional<std::string> startOpen() const;  // The name of scene 0 as long as it is there.
+    struct SceneStatus {
+        std::uint64_t id{};
+        std::string name;
+        bool open = false;  // Otherwise it is loading.
+        EntityHandle root{};
+    };
+    std::vector<SceneStatus> openScenes() const;
+    std::size_t contentTurn() const noexcept;  // Changes whenever content comes or goes.
+    [[nodiscard]] Status loadNow(const std::string& asset);  // For tools: content on demand, with all it needs, as if a script had asked for it.
+    void unload(const std::string& asset);
 
     const ComponentDesc* component(std::string_view name) const;
     // Services::tests. resumeTest runs a test up to its next yield and returns what it wants, as JSON: "ops" to apply

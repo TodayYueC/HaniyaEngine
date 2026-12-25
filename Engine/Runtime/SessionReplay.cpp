@@ -55,6 +55,7 @@ Result<world::ReplayReport> Session::verifyReplay(const world::Recording& record
     seeNothing(callbacks);
     callbacks.print = nullptr;
     callbacks.device = callbacks_.device;
+    callbacks.scene = callbacks_.scene;
     callbacks.replay = {std::shared_ptr<const world::Recording>(), &recording};
     auto fresh = Session::open(manifest_.manifestPath, recording.seed, std::move(callbacks), budget_);
     if (auto* err = std::get_if<Error>(&fresh)) return *err;

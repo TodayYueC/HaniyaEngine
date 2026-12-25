@@ -2,7 +2,7 @@
 #include "InputCodec.hpp"
 #include <haniya/runtime/UserFiles.hpp>
 #include <haniya/net/Network.hpp>
-#include "Placement.hpp"
+#include "OpenScenes.hpp"
 #include <haniya/base/Paths.hpp>
 #include <haniya/base/Sha256.hpp>
 #include <haniya/content/Archive.hpp>
@@ -121,6 +121,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     auto mRes = loadProject(projectPath);
     if (auto* err = std::get_if<Error>(&mRes)) return *err;
     auto manifest = std::get<ProjectManifest>(std::move(mRes));
+    if (!callbacks.scene.empty()) if (auto err = startWith(manifest, callbacks.scene)) return *err;
 
     auto srcRes = loadSources(manifest, callbacks.tests);
     if (auto* err = std::get_if<Error>(&srcRes)) return *err;
@@ -251,18 +252,21 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.shaderFolder = session->manifest_.shadersDir;
     if (session->manifest_.built)
         if (auto err = session->loadBuilt(services)) return *err;
-    auto scene = startScene(session->manifest_);
-    if (auto* err = std::get_if<Error>(&scene)) return *err;
-    session->scene_ = std::get<std::optional<Scene>>(std::move(scene));
-    if (session->scene_) {
-        if (!session->manifest_.built) {  // A release has it.
-            auto content = sceneContent(session->manifest_, *session->scene_, *session->importers_);
-            if (auto* err = std::get_if<Error>(&content)) return *err;
-            services.content = std::get<std::vector<content::Node>>(std::move(content));
-        }
-        services.extraBindings.push_back({"scene", session->scene_->path, session->scene_->digest});
-        services.startContent = shownBy(session->manifest_, *session->scene_);
+    if (!session->manifest_.built) {  // A release has them among its content.
+        auto scenes = readScenes(session->manifest_);
+        if (auto* err = std::get_if<Error>(&scenes)) return *err;
+        session->sceneFiles_ = std::get<Scenes>(std::move(scenes));
+        services.content = sceneContent(session->sceneFiles_, session->manifest_.assets, *session->importers_);
+        for (auto& binding : sceneBindings(services.content)) services.extraBindings.push_back(std::move(binding));
+    } else {
+        std::vector<content::Node> packed;
+        for (const auto& each : *services.packed) if (each.node.op == "scene.file") packed.push_back(each.node);
+        for (auto& binding : sceneBindings(packed)) services.extraBindings.push_back(std::move(binding));
     }
+    services.startScene = startScene(session->manifest_);
+    const auto start = services.startScene;
+    services.sceneAt = [raw](std::uint64_t scene, std::string_view path) { return raw->scenes_->at(scene, path); };
+    services.sceneParts = [raw](const std::string& scene) { return raw->scenes_->parts(scene); };
     services.sceneObject = [raw](std::string_view object, std::string_view member) { return raw->sceneEntity(object, member); };
     services.uncompress = importers::uncompress;
     services.assetFormats = formatsOf(*session->importers_);
@@ -277,8 +281,9 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     if (auto* err = std::get_if<Error>(&hostRes)) return *err;
     session->host_ = std::get<std::unique_ptr<script::Host>>(std::move(hostRes));
     session->extensions_->attach(*session->host_);
-    session->placement_ = std::make_unique<Placement>(session->world_, session->resources_, *session->host_, session->manifest_, session->scene_, session->callbacks_.warn);
-    if (auto err = session->placement_->place()) return *err;
+    if (!start.empty()) session->scene_ = std::get<Scene>(*session->host_->content(start));
+    session->scenes_ = std::make_unique<OpenScenes>(session->world_, session->resources_, *session->host_, session->manifest_, session->scene_, session->callbacks_.warn);
+    if (auto err = session->scenes_->start()) return *err;
 
     if (auto err = session->simulation_->start()) return *err;
     if (session->callbacks_.replay)
@@ -499,6 +504,8 @@ Result<world::StepReport> Session::step() {
     const auto tick = simulation_->tick();
     auto rep = simulation_->step();
     if (recorder_ && !clock_.said.empty()) recorder_->change(tick, {"input", "clock", encodeClock(std::exchange(clock_.said, {}))});
+    if (!std::holds_alternative<Error>(rep))
+        if (auto err = scenes_->settle()) rep = *err;
     auto broken = std::holds_alternative<Error>(rep) ? Status(std::get<Error>(rep)) : syncLabels();
     if (!broken) broken = renderTextures();
     if (broken) {
@@ -551,42 +558,9 @@ Status Session::reload(std::optional<std::vector<script::Source>> overrideSource
             return Error{ErrorCode::Locked, p.name, "the scripts use this package only now; open the game again"};
     }
     if (auto err = host_->reload(std::move(*overrideSources), manifest_.entry)) return err;
-    return placement_->follow();
+    return scenes_->follow();
 }
 
-std::optional<world::EntityHandle> Session::sceneEntity(std::string_view object, std::string_view member) const {
-    return placement_ ? placement_->find(object, member) : std::nullopt;
-}
-
-Result<Taken> Session::take(std::string_view object, std::string_view member) { return placement_->take(object, member); }
-Result<FieldState> Session::field(std::string_view object, std::string_view member, const std::string& name) { return placement_->field(object, member, name); }
-Result<PlacedThing> Session::thing(std::string_view object) const { return placement_->thing(object); }
-Result<world::Transform> Session::placeOf(std::string_view object, std::string_view member) { return placement_->placeOf(object, member); }
-Result<std::vector<PlacedThing>> Session::placed() { return placement_->placed(); }
-
-Status Session::changeScene(std::optional<Scene> scene, std::vector<AssetEntry> assets) {
-    const auto show = [this] {
-        std::vector<content::Node> nodes;
-        std::vector<world::Binding> bindings;
-        if (scene_) {
-            auto content = sceneContent(manifest_, *scene_, *importers_);
-            if (auto* err = std::get_if<Error>(&content)) return Status{*err};
-            nodes = std::get<std::vector<content::Node>>(std::move(content));
-            bindings.push_back({"scene", scene_->path, scene_->digest});
-        }
-        if (host_->setSceneContent(std::move(nodes), scene_ ? shownBy(manifest_, *scene_) : std::vector<std::string>{}, std::move(bindings))) return reload();
-        return placement_->follow();
-    };
-    std::swap(scene_, scene);
-    std::swap(manifest_.assets, assets);
-    auto error = show();
-    if (!error) return {};
-    std::swap(scene_, scene);
-    std::swap(manifest_.assets, assets);
-    if (auto again = show()) return again;
-    return error;
-}
-const std::vector<EditState>& Session::edits() const noexcept { return placement_->edits(); }
 
 std::vector<systems::AudioCue> Session::drainAudio() {
     std::vector<systems::AudioCue> out;

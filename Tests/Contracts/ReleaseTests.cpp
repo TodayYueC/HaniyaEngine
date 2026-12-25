@@ -341,7 +341,8 @@ void scenes(bool script) {
     need(before.content() == after.content(), "content differs:\n" + before.content() + "but the release has\n" + after.content());
     need(after.work().generators[0] == 0 && after.work().evaluated[0] == 0, "the release made static content");
     need(before.session->world().size() == after.session->world().size(), "the release has other entities");
-    need(!fs::exists(folder / "Art") && !fs::exists(folder / "Scenes/other.json") && fs::exists(folder / "Scenes/main.json"), "wrong files were packed");
+    need(!fs::exists(folder / "Art") && !fs::exists(folder / "Scenes"), "files were packed that are among the content");
+    need(report.released->scenes == std::vector<std::string>{"main", "other"} || report.released->scenes == std::vector<std::string>{"other", "main"}, "a scene is missing");
     if (script) need(!has(all(folder), "gen.box"), "a generator is in the release");
     const auto found = Json::parse(take(trace(readFile(report.released->map), "000000000000000000000000000000b1/tri")));
     need(found.at("asset") == "file:Art/box.gltf" && found.at("scene") == "Scenes/main.json" && found.at("name") == "Thing", "an object leads to " + found.dump());

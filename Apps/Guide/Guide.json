@@ -14,7 +14,7 @@
     "project.haniya window": "title, width, height, resizable, fullscreen, vsync, maxFps, and loading: what the window shows while the game opens, {\"image\": \"Art/title.png\", \"fit\": \"cover\" or \"contain\", \"background\": \"#102030\", \"bar\": \"#ffcc00\" or false for none}. What the game does not need at once is better loaded later, see onDemand and ctx.assets.",
     "src/": "TypeScript, main.ts is the entry; *.test.ts hold tests. import from \"@haniya/engine\", from other files, and from npm packages that only calculate (npm install <name> in the project).",
     "Shaders/": "Slang: water.slang is the material shader \"water\"; water.shader.json beside it says what it is, such as {\"mode\": \"hooks\", \"hooks\": [\"vertex\", \"surface\"], \"uniforms\": {\"speed\": \"float\"}}",
-    "Scenes/": "objects placed by hand; optional",
+    "Scenes/": "objects placed by hand; optional. haniya edit makes and changes these files. The game starts with one of them; ctx.scenes.open brings others in while it runs, and any scene can be shown inside of others or spawned with ctx.spawnModel. defineScene is the same in code",
     "Extensions/": "C++ libraries; optional",
     "licenses/": "texts that have to come with what others made, such as models and libraries; they go into the release",
     "dist/": "written by haniya scripts; never edit it",
@@ -61,8 +61,8 @@
       "does": "The TypeScript declarations of @haniya/engine, with what the native extensions of a project add. --find gives only the declarations that contain the text."
     },
     "preview": {
-      "usage": "preview [--validation] [--require-validation] [--gpu <index or part of its name>] [--size WxH] [--seed <n>] [--camera x,y,z,yaw,pitch] [--record <folder>] [--events <n>] [--hidden] [--control] <project.haniya|dir> [-- <arguments for the game>]",
-      "does": "The game in a window. Saved TypeScript, shaders and scenes take effect at once while the game goes on. F6 edits the scene with the mouse.",
+      "usage": "preview [--validation] [--require-validation] [--gpu <index or part of its name>] [--size WxH] [--seed <n>] [--camera x,y,z,yaw,pitch] [--record <folder>] [--events <n>] [--hidden] [--control] [--scene <name>] <project.haniya|dir> [-- <arguments for the game>]",
+      "does": "The game in a window. Saved TypeScript, shaders and scenes take effect at once while the game goes on. F6 edits the scene with the mouse. --scene starts with another scene file than the game does, to see and edit that.",
       "output": "One JSON object a line, as things happen: started, reloaded, checked (the types are right), error, edited, and log for every line the scripts print with console. --record adds a picture to each but log.",
       "control": "With --control one JSON object a line is read from standard input, and each gets an answer event: any request of haniya edit, or one of these.",
       "state": "What is selected, and in frames the mean and the slowest frame time since it was last asked.",
@@ -75,7 +75,7 @@
     },
     "v2": {
       "usage": "v2 [--validation] [--require-validation] [--gpu <index or part of its name>] <project.haniya|dir> <request.json>",
-      "does": "Plays without a window and answers questions about it. The request is a JSON file; its operations run in order in one game. What the scripts print with console is in log of the operation that ran them. What the game keeps with ctx.files is gone afterwards; \"data\": \"<folder>\" beside ops keeps it there (a release with --data <folder> has it in files/ of that folder), and \"launch\": {\"server\": true, \"arguments\": [\"--port\", \"7777\"]} is what ctx.input.launch says. \"play\": \"run.replay\" plays a recording instead of input: step to any moment of it and look.",
+      "does": "Plays without a window and answers questions about it. The request is a JSON file; its operations run in order in one game. What the scripts print with console is in log of the operation that ran them. What the game keeps with ctx.files is gone afterwards; \"data\": \"<folder>\" beside ops keeps it there (a release with --data <folder> has it in files/ of that folder), and \"launch\": {\"server\": true, \"arguments\": [\"--port\", \"7777\"]} is what ctx.input.launch says. \"scene\": \"cave\" starts with that scene file. \"play\": \"run.replay\" plays a recording instead of input: step to any moment of it and look.",
       "example": {"seed": 1, "viewport": [1280, 720], "ops": [{"op": "step", "count": 60}, {"op": "capture", "path": "picture.png", "overwrite": true}, {"op": "query", "x": 640, "y": 360}]},
       "operations": {
         "step": {"takes": {"op": "step", "count": 60, "render": false}, "does": "Fixed steps of the game, as many as count. Gives the tick and the metrics of the scripts. Nothing is drawn before render is true or a picture is asked for, and the first one takes a while: a game that is connected to others better draws one step before it joins."},
@@ -86,7 +86,7 @@
         "action": {"takes": {"op": "action", "name": "right", "value": 1}, "does": "One value of an action of project.haniya for the next step only, whatever is bound to it."},
         "capture": {"takes": {"op": "capture", "path": "picture.png", "overwrite": true}, "does": "The picture as PNG. One that is there already is an error unless overwrite is true; it is replaced only when the new one is whole. alpha, 0 to 1, shows a moment between the last two steps."},
         "query": {"takes": {"op": "query", "x": 640, "y": 360}, "does": "What is at a pixel: entity, mesh, material, depth, color and the line of code that made it. {\"mesh\": \"name\"} finds a pixel of a mesh instead."},
-        "describe": {"takes": {"op": "describe"}, "does": "What the running game consists of: components, systems, events, assets, generators."},
+        "describe": {"takes": {"op": "describe"}, "does": "What the running game consists of: components, systems, events, assets, generators, scenes and which of them are open."},
         "dts": {"takes": {"op": "dts"}, "does": "The declarations, as haniya dts gives them."},
         "viewport": {"takes": {"op": "viewport", "width": 1920, "height": 1080}, "does": "Another size of the picture."},
         "audio": {"takes": {"op": "audio", "keep": true}, "does": "Sounds since the last time, and in heard how loud it was: peak and rms from 0 to 1, and how often a sound stream ranOut of samples. keep has what follows recorded; \"path\": \"heard.wav\" on a later one writes that."},
@@ -125,8 +125,8 @@
       "does": "Splits the time of a frame into systems, parts of scripts, drawing and passes of the GPU, slowest first. The request, as for v2, brings the game to the place of interest first."
     },
     "edit": {
-      "usage": "edit [--dry-run] <project.haniya|dir> <requests.json | - | '{\"op\": \"list\"}'>",
-      "does": "Changes objects of the scene without a window, also those that code made; the changes stay when the code runs again. Takes one request or a list, which is saved as a whole or not at all.",
+      "usage": "edit [--dry-run] [--scene <name>] <project.haniya|dir> <requests.json | - | '{\"op\": \"list\"}'>",
+      "does": "Changes objects of the scene without a window, also those that code made; the changes stay when the code runs again. Takes one request or a list, which is saved as a whole or not at all. Without --scene it is the scene the game starts with.",
       "fields": "object: name or id of an object, or the key of defineScene. member: a part of it, such as village/house2.",
       "requests": {
         "objects": {"op": "objects", "object": "yard"},
@@ -135,6 +135,8 @@
         "copy": {"op": "copy", "object": "tree", "name": "tree2", "translation": [2, 0, 5]},
         "delete": {"op": "delete", "object": "yard", "member": "towers/tower4"},
         "rename": {"op": "rename", "object": "tree2", "name": "oak"},
+        "addScene": {"op": "addScene", "name": "cave"},
+        "scenes": {"op": "scenes"},
         "list": {"op": "list"},
         "revert": {"op": "revert", "object": "yard", "member": "towers/tower2"},
         "keep": {"op": "keep", "object": "yard", "member": "towers/tower2", "field": "translation"},

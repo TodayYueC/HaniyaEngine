@@ -45,7 +45,7 @@
 - `ctx.spawn({ member })` 自动填充 `core.Origin`（含模块、系统、`file:line` 调用点、tick 与 `member`）。
 
 - **内容的生命周期**：`defineAsset` 的 `lifetime` 为 `static`（默认，由 `haniya build` 提前算好）、`load`（开局时执行）或 `dynamic`（随游戏变化）。生成器函数收到一个参数 `g`：`g.seed`、`g.readText(路径)`、`g.readBytes(路径)`（文件须写在 `files` 中）、`g.sessionSeed`（`static` 不可用）、`g.tick`（只有 `dynamic` 可用），以及 `g.readModel(路径, { scale, origin })`：读出 `.glb`、`.gltf`、`.obj`、`.fbx` 等模型的节点与每个网格的几何，可以改造后交给 `gen.mesh`；主文件写在 `files` 中，它引用的 `.bin` 等自动登记，任一个变化都会重新构建，`load` 生成器用到的文件随发行版带走。`static` 生成器读取时间、`Math.random`、未声明的文件或运行时状态时报 `access.undeclared`，路径为 TS 行列：构建中全部 `static` 都检查；直接运行时只检查明写 `lifetime: "static"` 的，原有工程不受影响。发行输出不含 `static` 的代码，`load` 与 `dynamic` 保留，规则见 [Cook.md](Cook.md)。`onDemand: true` 的资源不在开局载入，由 `ctx.assets` 在后台载入与卸载，见 [Outside.md](Outside.md)。`Host::contentWork()` 与 `describe` 的 `content` 按生命周期分别给出生成器执行次数、求值次数，以及直接取自构建的产物数。
-- **场景文件与脚本混用**：`ctx.sceneObject(对象名或 id, 成员?)` 返回起始场景中对象的实体，没有时为 `undefined`；场景里的资产可以引用脚本用 `defineAsset` 声明的键。格式与规则见 [Runtime.md](Runtime.md)。
+- **场景文件与脚本混用**：`ctx.sceneObject(对象名或 id, 成员?)` 返回打开着的场景中对象的实体，没有时为 `undefined`；场景里的资产可以引用脚本用 `defineAsset` 声明的键。格式与规则见 [Runtime.md](Runtime.md)；预制体、打开与切换场景见 [Scenes.md](Scenes.md)。
 - **静态地图与材质（`M3-K`）**：`defineScene(键, (scene, g) => …)` 用 `scene.add(名字, {…})` 与 `.with(组件, 值)` 声明固定的地图，`defineMaterial(键, {…})` 声明固定的材质；两者与 `defineAsset` 的静态内容规则相同，读取时间、随机数或运行状态会报错到行列。放好的物体是普通实体，`ctx.sceneObject(地图, "village/house0")` 可以找到，之后随意移动、换材质或销毁；`ctx.material(键)` 取得材质。人工修改见 [Editing.md](Editing.md)。
 
 ## 5. 交互原语与运行时接入（`M1-C`）

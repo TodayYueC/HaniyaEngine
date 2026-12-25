@@ -230,6 +230,7 @@ struct Arriving {
     std::vector<render::MaterialData> materials;
 };
 
+struct ScenePart;   // See ModelParts.hpp.
 class LoadWatch;  // For tools; see watchLoads in Build.hpp.
 // What Date and performance.now told the game, in order. Recordings keep it, and a replay hears the same again.
 struct ClockLog {
@@ -290,7 +291,7 @@ struct Services {
     // which text of the project, so that recordings fit both.
     std::shared_ptr<const std::vector<content::Packed>> packed;
     std::function<Result<std::shared_ptr<const content::Value>>(const content::Packed&)> readPacked;  // Of those that were made. Any thread.
-    std::vector<std::string> startContent;  // Assets that are there from the start although they are declared with onDemand.
+    std::string startScene;  // The scene file the game starts with, by the key of its content; empty when there is none.
     // Any thread: brings what an asset on demand holds to the graphics card before the game hears that it is there.
     std::function<void(const Arriving& what, const std::function<bool()>& stopped)> prepareGpu;
     std::shared_ptr<Opening> opening;
@@ -302,6 +303,10 @@ struct Services {
     std::shared_ptr<const void> compiled;
     // An object of a scene file by name or id, or a member of its model.
     std::function<std::optional<EntityHandle>(std::string_view object, std::string_view member)> sceneObject;
+    // The same in one of the open scenes, by the number of the scene and the path of the object. Without it scenes cannot be opened.
+    std::function<std::optional<EntityHandle>(std::uint64_t scene, std::string_view path)> sceneAt;
+    // What a scene consists of, for ctx.spawnModel.
+    std::function<Result<std::shared_ptr<const std::vector<ScenePart>>>(const std::string& scene)> sceneParts;
     // The texels of a compressed image, for ctx.gpu.readTexture.
     std::function<Result<content::ImageAsset>(const content::ImageAsset&)> uncompress;
     std::vector<AssetFormat> assetFormats;  // What asset.* can read, for describe().

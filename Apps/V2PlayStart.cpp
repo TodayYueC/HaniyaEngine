@@ -70,6 +70,7 @@ runtime::HostCallbacks V2Play::callbacks() {
     callbacks.compileShader = [this](const script::ShaderCompileRequest& request) { return materials_->compile(request); };
     callbacks.renderTexture = [this](const script::TextureJob& job, render::Resources& resources) { return bakeTexture(*device_, *materials_, resources, job.data, job.pass); };
     callbacks.prepareGpu = [this](const script::Arriving& what, const std::function<bool()>& stopped) { stage_->loader.load(what, stopped); };
+    callbacks.scene = options_.scene;
     if (extend) extend(callbacks);
     return callbacks;
 }

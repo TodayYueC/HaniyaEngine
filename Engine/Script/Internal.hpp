@@ -194,6 +194,7 @@ struct Instance {
     BuildRun* build{};
     bool clockInGenerator = false;  // Of load or dynamic content, which may differ from run to run.
     std::map<std::string, std::string> recipes, sharedContent;  // Of the scene being made: by node, and names by recipe.
+    bool sharedOnDemand = false;                // Whether that is loaded with the scene.
     // Generators of content that is made while the game runs, by asset. The node in contentNodes has no operator until then.
     struct Waiting { Generating about; std::string module; JSValue fn = JS_UNDEFINED, options = JS_UNDEFINED; };
     std::map<std::string, Waiting> waiting;
@@ -226,6 +227,22 @@ struct Instance {
     void appendLog(std::string_view line, std::size_t cap, std::string_view level = "log");
 };
 
+// See Scenes.hpp.
+struct OpenScene {
+    enum class State { Loading, Ready, Open, Failed };
+    std::uint64_t id{};
+    std::string name{};
+    State state = State::Loading;
+    bool closing = false;
+    Host::SceneWork work{};                 // For whoever places it.
+    std::set<std::uint64_t> waits{};        // Requests for the content it still needs,
+    std::size_t parts{};                    // and how many there were with those that are there.
+    std::vector<std::uint64_t> replaces{};
+    bool replacesAll = false;
+    std::string error{};
+    EntityHandle root{};
+};
+
 class Tasks;
 class Demand;
 struct Host::Impl {
@@ -251,6 +268,9 @@ struct Host::Impl {
     std::unique_ptr<Demand> demand;  // Likewise. After `tasks`, which it uses to the end.
     std::map<std::string, std::uint64_t> fonts;  // Those the text library has, which keeps them when assets are unloaded.
     std::vector<std::string> leaving;  // Assets that ctx.assets.unload was called for in this step.
+    std::vector<OpenScene> scenes;             // In the order they were asked for.
+    std::vector<std::uint64_t> scenesTouched;  // In this step, which may still fail.
+    std::size_t contentTurn{};
     bool observerInstalled{};
     // What the renderer was last told to use; keeps released resources alive while it does.
     std::optional<AtmosphereDesc> atmosphere;
@@ -420,6 +440,7 @@ void releaseClocks(Instance& inst);
 
 // ModelApi.cpp
 void attachModelMethods(JSContext* ctx, JSValue obj);
+JSValue jsSpawnModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);  // SpawnApi.cpp
 
 // Outside.cpp
 void attachOutsideNatives(JSContext* ctx, JSValue native);
@@ -437,6 +458,9 @@ void attachTaskNatives(JSContext* ctx, JSValue native);
 // AssetsApi.cpp
 void attachAssetNatives(JSContext* ctx, JSValue native);
 void emitAssetLoadingDts(std::ostream& out);
+// ScenesApi.cpp
+void attachScenesNatives(JSContext* ctx, JSValue native);
+void emitScenesDts(std::ostream& out);
 
 // StateApi.cpp
 void attachStateNatives(JSContext* ctx, JSValue native);

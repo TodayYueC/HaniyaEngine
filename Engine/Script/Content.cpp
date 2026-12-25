@@ -392,7 +392,7 @@ std::vector<std::size_t> madeOf(const Instance& inst, const std::vector<std::str
 }
 
 std::vector<std::string> startRoots(const Instance& inst) {
-    std::vector<std::string> out = inst.host->services.startContent;
+    std::vector<std::string> out;
     for (const auto& node : inst.contentNodes) if (!node.internal && !node.onDemand) out.push_back(node.key);
     return out;
 }

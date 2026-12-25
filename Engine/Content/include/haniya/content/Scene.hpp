@@ -28,8 +28,8 @@ struct PlacedObject : ObjectData {
     std::string key;           // Its own name behind those of the groups it is in: "village/house0".
     std::int32_t parent = -1;  // Parents come first.
     world::Transform local{};
-    std::int32_t model = -1;   // All of a model as children, or the first mesh of one on the object itself.
-    std::int32_t mesh = -1;    // These and materials are indices into SceneAsset::assets.
+    std::int32_t model = -1;   // All of a model, or of another scene, as children.
+    std::int32_t mesh = -1;    // The first mesh of a model on the object itself. These and materials are indices into SceneAsset::assets.
     std::vector<std::uint32_t> materials{};  // By slot; for a model one that everything in it wears.
     std::string location{};    // The TypeScript that placed it; empty in a release.
 
@@ -49,6 +49,6 @@ std::optional<base::Error> validate(const SceneAsset&);
 std::uint64_t digest(const SurfaceAsset&);
 std::uint64_t digest(const SceneAsset&);
 
-// "scene.material" and "scene.map". Each takes its value as encoded bytes and the content it names as inputs.
+// "scene.material", "scene.map" and "scene.file". Each takes its value as encoded bytes and the content it names as inputs.
 [[nodiscard]] std::optional<base::Error> addSceneContent(Registry&);
 }

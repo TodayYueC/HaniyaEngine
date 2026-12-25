@@ -124,6 +124,9 @@ Json V2Host::run(const Json& op) {
         Json m = session->host().metrics();
         for (const auto& [k, v] : session->extensions().metrics()) m[k] = v;
         doc["metrics"] = std::move(m);
+        doc["scenes"] = {{"files", Json::array()}, {"open", Json::array()}};
+        for (const auto& s : session->manifest().scenes) doc["scenes"]["files"].push_back(s.name);
+        for (const auto& s : session->host().openScenes()) doc["scenes"]["open"].push_back({{"name", s.name}, {"state", s.open ? "open" : "loading"}});
         doc["packages"] = Json::array();
         const auto asked = session->host().packages();
         for (const auto& p : session->manifest().packages)

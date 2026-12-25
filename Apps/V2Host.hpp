@@ -52,6 +52,7 @@ struct V2Host {
     bool server = false;                 // Set these before open.
     std::vector<std::string> arguments;
     std::shared_ptr<const world::Recording> replay;  // Played by the steps instead of input. Set before open.
+    std::string scene;       // The one to start with, by name; otherwise what project.haniya says. Set before open.
     bool tests = false;      // Load *.test.js modules. Set before open.
     bool measuring = false;  // The device has timestamps, so `profile` works.
     std::function<void(std::string_view system, std::string_view part, double ms)> onPart;

@@ -21,6 +21,7 @@ std::size_t bytesUsed(const SoundAsset& sound) { return sound.samples.size() * s
 std::size_t bytesUsed(const FontAsset& font) { return font.bytes.size(); }
 std::size_t bytesUsed(const SurfaceAsset&) { return sizeof(SurfaceAsset); }
 std::size_t bytesUsed(const SceneAsset& scene) { return scene.objects.size() * sizeof(PlacedObject); }
+std::size_t bytesUsed(const SceneFile& scene) { return scene.objects.size() * sizeof(FileObject); }
 
 base::AssetId identity(std::string_view scope, std::string_view key) {
     const auto hi = base::Hasher{}.text("generator").text(scope).text(key).value();

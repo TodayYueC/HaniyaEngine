@@ -25,8 +25,9 @@ renderer = root/"Engine/Renderer"
 text = root/"Engine/Text"
 # target -> (module directory, public include directory, allowed link targets, readable public headers)
 modules = {
-    "haniya_content": ("Content", content, content/"include", {"haniya_render", "haniya_meshopt"},
-                       [content/"include", render/"include", world/"include", base/"include"]),
+    "haniya_content": ("Content", content, content/"include", {"haniya_render", "haniya_schema", "haniya_meshopt"},
+                       [content/"include", render/"include", world/"include", base/"include",
+                        root/"Engine/Schema/include"]),  # The fields of scene files.
     "haniya_import": ("Import", importers, importers/"include", {"haniya_assets", "haniya_content", "haniya_codecs", "haniya_vorbis", "haniya_wuffs", "haniya_meshopt", "nlohmann_json::nlohmann_json", "${CMAKE_DL_LIBS}"},
                       [importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
     # M3-G: one library for each of the less common formats. Tools and players load them when a file needs them, and nothing links them.

@@ -1,4 +1,5 @@
 #include "Demand.hpp"
+#include "Scenes.hpp"
 #include <haniya/base/Digest.hpp>
 #include <condition_variable>
 #include <mutex>
@@ -351,7 +352,7 @@ Status adopt(Instance& inst, Demand::Outcome& outcome) {
         node.op = std::move(outcome.generated->op);
         node.inputs = std::move(outcome.generated->inputs);
     }
-    inst.asked.insert(outcome.asset);
+    ++host.contentTurn;
     return {};
 }
 
@@ -371,6 +372,20 @@ Status Host::tryOnDemand() {
     return {};
 }
 
+Status Host::loadNow(const std::string& asset) {
+    Demand demand(*impl_);
+    demand.load(0, asset);
+    auto outcome = demand.result(0);
+    if (!outcome->failed) outcome->failed = adopt(*impl_->active, *outcome);
+    if (outcome->failed) return outcome->failed;
+    impl_->active->asked.insert(asset);
+    return {};
+}
+void Host::unload(const std::string& asset) {
+    impl_->active->asked.erase(asset);
+    letGo(*impl_->active, {asset});
+}
+
 namespace {
 // The keys of what `roots` are made of. What a generator named itself is known by the inputs of its asset only.
 std::set<std::string> namesOf(const Instance& inst, const std::vector<std::string>& roots) {
@@ -386,9 +401,10 @@ std::set<std::string> namesOf(const Instance& inst, const std::vector<std::strin
 
 void letGo(Instance& inst, const std::vector<std::string>& assets) {
     auto& host = *inst.host;
-    for (const auto& asset : assets) inst.asked.erase(asset);
+    ++host.contentTurn;
     auto roots = startRoots(inst);
     roots.insert(roots.end(), inst.asked.begin(), inst.asked.end());
+    for (auto& scene : sceneRoots(host, true)) roots.push_back(std::move(scene));
     if (host.demand)
         for (auto& asset : host.demand->loading()) roots.push_back(std::move(asset));
     const auto stays = namesOf(inst, roots);

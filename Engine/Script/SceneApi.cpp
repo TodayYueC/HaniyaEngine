@@ -1,6 +1,7 @@
 // What Lib/Scene.js needs: descriptions of materials and scenes as content nodes, and for the host the
 // way back from content to entities.
-#include "Internal.hpp"
+#include "Scenes.hpp"
+#include <haniya/content/Evaluate.hpp>
 #include <haniya/base/Sha256.hpp>
 #include <haniya/content/Codec.hpp>
 
@@ -39,13 +40,16 @@ JSValue jsName(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
     if (!node || !node->internal) return JS_DupValue(ctx, argv[1]);
     const auto [it, fresh] = inst->sharedContent.try_emplace(recipe(*inst, from), jsReadString(ctx, argv[0]));
     if (!fresh) return makeNodeRef(ctx, it->second, node->op);
-    return defineAsset(ctx, 2, argv, JS_UNDEFINED, false);
+    JSValue made = defineAsset(ctx, 2, argv, JS_UNDEFINED, false);
+    if (!JS_IsException(made)) inst->contentNodes.back().onDemand = inst->sharedOnDemand;
+    return made;
 }
-// begin(): a new scene or material, whose content is shared inside it.
-JSValue jsBegin(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+// begin(on demand): a new scene or material, whose content is shared inside it.
+JSValue jsBegin(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     inst->recipes.clear();
     inst->sharedContent.clear();
+    inst->sharedOnDemand = JS_ToBool(ctx, argv[0]) != 0;
     return JS_UNDEFINED;
 }
 
@@ -251,7 +255,7 @@ void attachSceneNatives(JSContext* ctx, JSValue native) {
     JS_SetPropertyStr(ctx, native, "material", JS_NewCFunction(ctx, jsMaterial, "material", 2));
     JS_SetPropertyStr(ctx, native, "scene", JS_NewCFunction(ctx, jsScene, "scene", 3));
     JS_SetPropertyStr(ctx, native, "name", JS_NewCFunction(ctx, jsName, "name", 2));
-    JS_SetPropertyStr(ctx, native, "begin", JS_NewCFunction(ctx, jsBegin, "begin", 0));
+    JS_SetPropertyStr(ctx, native, "begin", JS_NewCFunction(ctx, jsBegin, "begin", 1));
     JS_SetPropertyStr(ctx, native, "here", JS_NewCFunction(ctx, jsHere, "here", 0));
     JS_SetPropertyStr(ctx, native, "mesh", operatorFunction(ctx, "mesh"));
 }
@@ -287,14 +291,53 @@ Status Host::setComponent(EntityHandle entity, const content::SceneComponent& co
     return {};
 }
 
-bool Host::setSceneContent(std::vector<content::Node> nodes, std::vector<std::string> shown, std::vector<world::Binding> bindings) {
+bool Host::setSceneContent(std::vector<content::Node> nodes, std::string start, std::vector<world::Binding> bindings) {
     auto& services = impl_->services;
+    auto& inst = *impl_->active;
     services.extraBindings = std::move(bindings);
-    services.startContent = std::move(shown);
-    const bool there = std::all_of(services.startContent.begin(), services.startContent.end(), [&](const auto& key) { return content(key) != nullptr; });
-    if (there && content::encode(nodes) == content::encode(services.content)) return false;
-    services.content = std::move(nodes);
-    return true;
+    services.startScene = start;
+    for (auto& scene : impl_->scenes) if (!scene.id) scene.name = start;
+    const auto before = std::exchange(services.content, std::move(nodes));
+    const auto split = [](const std::vector<content::Node>& all) {
+        std::pair<std::vector<content::Node>, std::map<std::string, const content::Node*>> out;
+        for (const auto& node : all) node.op == "scene.file" ? void(out.second.emplace(node.key, &node)) : out.first.push_back(node);
+        return out;
+    };
+    const auto [filesBefore, scenesBefore] = split(before);
+    const auto [files, scenes] = split(services.content);
+    if (content::encode(filesBefore) != content::encode(files)) return true;
+    for (const auto& [key, node] : scenesBefore) if (!scenes.contains(key)) return true;
+    // Only what the scenes say is different, so the modules can stay as they are.
+    std::vector<std::string> changed;
+    for (const auto& [key, node] : scenes) {
+        if (const auto old = scenesBefore.find(key); old == scenesBefore.end()) {
+            if (!inst.contentKeys.emplace(key, inst.contentNodes.size()).second) return true;
+            inst.contentNodes.push_back(*node);
+        } else if (content::encode(std::vector{*old->second}) != content::encode(std::vector{*node})) {
+            inst.contentNodes[inst.contentKeys.at(key)] = *node;
+            changed.push_back(key);
+        }
+    }
+    leaveOutMissing(inst);
+    if (findSceneCycle(inst)) return true;
+    const auto there = [&](const std::string& key) { return inst.contentGraph && inst.contentGraph->products().contains(key); };
+    for (const auto i : madeOf(inst, sceneRoots(*impl_, false))) if (const auto& node = inst.contentNodes[i]; !node.internal && !there(node.key)) return true;
+    for (const auto& key : changed) {
+        if (!there(key)) continue;
+        const auto& node = inst.contentNodes[inst.contentKeys.at(key)];
+        std::vector<const content::Product*> inputs;
+        for (const auto& input : node.inputs) {
+            if (!there(input)) return true;
+            inputs.push_back(&inst.contentGraph->products().at(input));
+        }
+        content::Files none;
+        auto product = content::makeProduct({impl_->registry, inst.entry, impl_->sessionSeed, {}, {}}, node, inputs, {}, none, contentLimit(inst));
+        if (std::holds_alternative<Error>(product)) return true;  // Which says what is wrong.
+        inst.contentGraph->remove(key);
+        if (inst.contentGraph->add({std::get<0>(std::move(product))}, {key})) return true;
+    }
+    ++impl_->contentTurn;
+    return false;
 }
 
 void Host::removeComponent(EntityHandle entity, const std::string& name) {

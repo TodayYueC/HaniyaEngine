@@ -65,7 +65,7 @@ haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 
 
 `haniya build --out <目录>` 写出玩家运行的工程：
 
-- `project.haniya`：去掉只有开发用的字段（`source`、`build` 等），只留起始场景和它用到的资产，`built` 段记录静态产物的摘要与各模块剥离前后的摘要。
+- `project.haniya`：去掉只有开发用的字段（`source`、`build` 等），全部场景与它们用到的资产都进入内容文件，不再带 `Scenes/*.json`，每个场景都打开检查过（[Scenes.md](Scenes.md)），`built` 段记录静态产物的摘要与各模块剥离前后的摘要。
 - `dist/`：剥离后的脚本，没有 source map 和测试。
 - `built/content.bin`：全部静态产物，格式见下文“内容文件”。内容与模块的摘要在加载时核对，损坏时明确报错。
 - `built/scripts.dll`（Linux 为 `.so`）：脚本的机器码，`built.scripts` 记录它的摘要与平台。见下文“脚本编译”。
@@ -171,7 +171,6 @@ haniya trace <发行来源表> <dist/main.js:行:列 | 资产[/部件] | 对象 
 
 ## 已知边界
 
-- 只输出起始场景，切换场景属于 `M4-J`。
 - 关闭 Vulkan 的工具不含 `haniya build`：它没有字体与 Slang。构建库本身不需要两者，`CookProjectTests <工程> <缓存目录> [线程数] [显示]` 可在任何平台构建不使用文字的工程。
 - 模块顶层读取 `Date.now()`、`Math.random()`、`performance.now()` 的工程，`script` 节点每次都执行，`reason` 写明位置。
 

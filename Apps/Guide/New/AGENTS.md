@@ -11,4 +11,4 @@ A game for HaniyaEngine, written in TypeScript and Slang. The program `haniya` d
 - `haniya preview .` is a window that follows every saved file.
 - `haniya pack --out <folder> .` makes the folder and the ZIP file that players get, and starts the game out of it.
 
-Static content belongs in `defineAsset`, `defineMaterial` and `defineScene`: it is made once by the build. What moves belongs in `defineSystem`. Random numbers differ with every start of the game (`--seed` fixes them); tests and recordings repeat them, and what the clock said.
+Static content belongs in `defineAsset`, `defineMaterial` and `defineScene`: it is made once by the build. What moves belongs in `defineSystem`. Levels, menus and things that come many times are scenes of their own: `ctx.scenes.open` changes levels, `ctx.spawnModel` spawns copies, and a scene can show others. Random numbers differ with every start of the game (`--seed` fixes them); tests and recordings repeat them, and what the clock said.

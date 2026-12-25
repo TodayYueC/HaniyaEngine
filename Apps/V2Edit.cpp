@@ -13,7 +13,7 @@ namespace fs = std::filesystem;
 
 Json editCommand(int argc, char** argv) {
     const auto usage = usageOf("edit");
-    const auto args = parse(argc, argv, usage, {}, {"--dry-run"});
+    const auto args = parse(argc, argv, usage, {"--scene"}, {"--dry-run"});
     if (args.positional.size() != 2) throw std::invalid_argument(usage);
     const auto& given = args.positional[1];
     const auto start = given.find_first_not_of(" \t\r\n");
@@ -25,12 +25,14 @@ Json editCommand(int argc, char** argv) {
     if (!requests.is_array()) requests = Json::array({requests});
 
     (void)freshScripts(args.positional[0], false);  // Objects and their members come from the code.
-    const auto editor = v2host::require(operations::SceneEditor::open(args.positional[0]));
+    const auto scene = option(args, "--scene");
+    const auto editor = v2host::require(operations::SceneEditor::open(args.positional[0], scene));
     const auto manifest = v2host::require(runtime::loadProject(args.positional[0]));
     const auto fonts = v2host::executableDirectory() / "fonts";
     V2TextBridge bridge(fonts / "NotoSans-Regular.ttf", fonts / "NotoSansSC-Regular.otf");
     Json warnings = Json::array(), results = Json::array();
     auto callbacks = editor->withFiles(bridge.callbacks(manifest));
+    callbacks.scene = scene;
     callbacks.warn = [&](const std::string& what) {
         if (std::find(warnings.begin(), warnings.end(), what) == warnings.end()) warnings.push_back(what);
     };

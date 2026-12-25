@@ -1,12 +1,12 @@
 // What code and files say about a placed object, and what people changed about it.
+#include "Expander.hpp"
 #include "PlacedFields.hpp"
-#include <haniya/script/ModelParts.hpp>
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
 
 namespace haniya::runtime {
-Status Placement::wear(render::MeshInstance& mesh, const std::vector<std::string>& materials) const {
+Status Expander::wear(render::MeshInstance& mesh, const std::vector<std::string>& materials) const {
     if (materials.empty()) return {};
     const auto slots = std::max<std::size_t>(mesh.materials.size(), 1);
     for (std::size_t slot = 0; slot < slots; ++slot) {
@@ -19,8 +19,8 @@ Status Placement::wear(render::MeshInstance& mesh, const std::vector<std::string
     return {};
 }
 
-Status Placement::addModel(std::vector<Part>& out, std::int32_t under, const std::string& prefix, const script::Host::Model& model, const render::MeshInstance& look,
-                           const std::vector<std::string>& materials, bool meters) const {
+Status Expander::addModel(Parts& out, std::int32_t under, const std::string& prefix, const script::Host::Model& model, const Look& as, bool meters) const {
+    const auto& look = as.mesh;
     const auto base = std::int32_t(out.size());
     const auto name = [&](const std::string& member) { return prefix.empty() ? member : prefix + "/" + member; };
     for (const auto& each : script::modelParts(*model.model)) {
@@ -53,17 +53,18 @@ Status Placement::addModel(std::vector<Part>& out, std::int32_t under, const std
             part.mesh->mesh = model.meshes[std::size_t(each.mesh)];
             const auto& own = model.model->meshes[std::size_t(each.mesh)].materials;
             for (std::size_t slot = 0; slot < own.size(); ++slot) part.mesh->materials[slot] = model.materials[own[slot]];
-            part.materials = materials;
-            if (auto error = wear(*part.mesh, materials)) return error;
+            part.materials = as.materials;
+            if (auto error = wear(*part.mesh, part.materials)) return error;
         }
         out.push_back(std::move(part));
     }
     return {};
 }
 
-Status Placement::addMap(std::vector<Part>& out, const Shown& shown, const content::SceneAsset& map) const {
+Status Expander::addMap(Parts& out, const Shown& shown, const content::SceneAsset& map) {
     std::vector<std::optional<script::Host::Model>> models;
     for (const auto& key : map.assets) models.push_back(host_.model(key));
+    std::int32_t order = shown.order;
     std::vector<std::int32_t> at;
     for (const auto& object : map.objects) {
         Part part;
@@ -80,7 +81,9 @@ Status Placement::addMap(std::vector<Part>& out, const Shown& shown, const conte
         look.castShadows = object.castShadows, look.pickable = object.pickable;
         const auto wrong = [&](const Error& e) { return Error{e.code, part.location, object.key + ": " + e.path + ": " + e.message}; };
         const auto shows = object.mesh >= 0 ? object.mesh : object.model;
-        if (shows >= 0 && !models[std::size_t(shows)]) return wrong({ErrorCode::MissingInput, "model", "no model named " + map.assets[std::size_t(shows)] + " is defined"});
+        const auto other = object.model >= 0 && !models[std::size_t(shows)] ? host_.content(map.assets[std::size_t(shows)]) : nullptr;
+        const bool scene = other && content::valueKind(*other) == "scene";
+        if (shows >= 0 && !models[std::size_t(shows)] && !scene) return wrong({ErrorCode::MissingInput, "model", "no model named " + map.assets[std::size_t(shows)] + " is defined"});
         if (object.mesh >= 0) {
             const auto& model = *models[std::size_t(object.mesh)];
             part.mesh = look;
@@ -92,15 +95,18 @@ Status Placement::addMap(std::vector<Part>& out, const Shown& shown, const conte
         at.push_back(std::int32_t(out.size()));
         auto worn = object.model >= 0 ? std::exchange(part.materials, {}) : std::vector<std::string>{};
         out.push_back(std::move(part));
-        if (object.model >= 0)
-            if (auto error = addModel(out, at.back(), object.key, *models[std::size_t(object.model)], look, worn, true)) return wrong(*error);
+        if (object.model < 0) continue;
+        const auto first = out.size();
+        if (auto error = scene ? addNested(out, at.back(), object.key, map.assets[std::size_t(shows)], {look, worn}, out[std::size_t(at.back())].location, order)
+                               : addModel(out, at.back(), object.key, *models[std::size_t(object.model)], {look, worn}, true)) return wrong(*error);
+        for (auto i = first; i < out.size(); ++i) if (scene && out[i].canvas) order = std::max(order, out[i].canvas->order + 1);
     }
     return {};
 }
 
-Result<std::vector<Part>> Placement::partsOf(const Shown& shown) const {
+Result<Parts> Expander::code(const Shown& shown) {
     const auto& object = shown.object;
-    std::vector<Part> out(1);
+    Parts out(1);
     auto& root = out[0];
     root.local = object.local;
     root.hidden = !object.visible;
@@ -108,26 +114,27 @@ Result<std::vector<Part>> Placement::partsOf(const Shown& shown) const {
     root.lens = object.camera;
     root.moves = false;
     root.location = shown.location;
-    if (shown.content.empty()) return out;
+    if (object.content.empty()) return out;
     const auto where = shown.location + ": object \"" + object.name + "\"";
-    if (const auto model = host_.model(shown.content)) {
-        if (auto error = addModel(out, 0, {}, *model, {}, {}, !object.flat)) return Error{error->code, where, error->path + ": " + error->message};
+    const auto value = host_.content(object.content);
+    if (const auto model = host_.model(object.content)) {
+        if (auto error = addModel(out, 0, {}, *model, {{}, {}}, !object.flat)) return Error{error->code, where, error->path + ": " + error->message};
+    } else if (const auto* file = value ? std::get_if<Scene>(value.get()) : nullptr) {
+        if (auto error = addFile(out, 0, {}, *file, {{}, {}}, shown.order)) return *error;
+    } else if (const auto* map = value ? std::get_if<content::SceneAsset>(value.get()) : nullptr) {
+        if (auto error = addMap(out, shown, *map)) return *error;
+    } else if (object.id == mapObject(object.content) || !object.only.empty()) {  // Only what a person did with it is left.
+        warn(where + " stands for " + (object.only.empty() ? "" : object.only + " of ") + "the scene " + object.content + ", which no module defines any more, so it is empty");
+        return out;
     } else {
-        const auto maps = host_.scenes();
-        const auto map = std::find_if(maps.begin(), maps.end(), [&](const auto& m) { return m.key == shown.content; });
-        if (map == maps.end() && (object.id == mapObject(shown.content) || !shown.only.empty())) {  // Only what a person did with it is left.
-            warn(where + " stands for " + (shown.only.empty() ? "" : shown.only + " of ") + "the scene " + shown.content + ", which no module defines any more, so it is empty");
-            return out;
-        }
-        if (map == maps.end()) return Error{ErrorCode::MissingInput, where + " engine.Visual.asset", "no model or scene named " + shown.content + " is defined"};
-        if (auto error = addMap(out, shown, *map->scene)) return *error;
+        return Error{ErrorCode::MissingInput, where + " engine.Visual.asset", "no model or scene named " + object.content + " is defined"};
     }
-    if (!shown.only.empty()) {
+    if (!object.only.empty()) {
         // The object stands where the member stood, with everything below it.
-        std::vector<Part> kept{std::move(out[0])};
+        Parts kept{std::move(out[0])};
         std::vector<std::int32_t> index(out.size(), -1);
         for (std::size_t i = 1; i < out.size(); ++i) {
-            if (out[i].member == shown.only) {
+            if (out[i].member == object.only) {
                 auto& to = kept[0];
                 to.owner = out[i].owner;
                 to.hidden = to.hidden || out[i].hidden;
@@ -144,14 +151,14 @@ Result<std::vector<Part>> Placement::partsOf(const Shown& shown) const {
                 kept.push_back(std::move(out[i]));
             }
         }
-        if (kept[0].owner.empty()) warn(where + " shows " + shown.only + " of " + shown.content + ", which is not there any more, so it is empty");
+        if (kept[0].owner.empty()) warn(where + " shows " + object.only + " of " + object.content + ", which is not there any more, so it is empty");
         out = std::move(kept);
     }
     if (object.flat) for (auto& part : out) if (part.mesh && !part.canvas) part.canvas = render::Canvas{0, shown.order};
     return out;
 }
 
-Status Placement::apply(Part& part, const Part& code, const MemberEdit& change, EditState& state) const {
+Status Expander::apply(Part& part, const Part& code, const MemberEdit& change, EditState& state) const {
     const auto gone = [&](std::string why) -> Status {
         state.state = EditState::State::Gone;
         state.why = std::move(why);
@@ -188,49 +195,47 @@ Status Placement::apply(Part& part, const Part& code, const MemberEdit& change, 
     return wear(*part.mesh, worn);
 }
 
-Status Placement::edit(std::vector<Part>& parts, const Shown& shown) {
+Status Expander::edit(Parts& parts, const Scene& scene, const Shown& shown, Notes& notes) {
     const auto& id = shown.object.id;
     std::vector<char> gone(parts.size());
-    if (scene_) {
-        const auto first = scene_->edits.lower_bound({id, {}});
-        const bool any = first != scene_->edits.end() && first->first.first == id;
-        const auto extracted = scene_->extracted.lower_bound({id, {}});
-        const bool taken = extracted != scene_->extracted.end() && extracted->first.first == id;
-        for (std::size_t i = 0; (any || taken) && i < parts.size(); ++i) {
-            const MemberKey key{id, parts[i].owner};
-            if (parts[i].owner.empty()) continue;
-            if (scene_->extracted.contains(key)) gone[i] = 1, used_.insert(key);
-            const auto edits = scene_->edits.find(key);
-            if (edits == scene_->edits.end()) continue;
-            const auto code = parts[i];
-            const bool report = used_.insert(key).second;
-            // Whether it has a component comes before what the component holds.
-            const auto last = [&](const MemberEdit& e) { return e.field.starts_with("component:") && !std::holds_alternative<bool>(e.edited); };
-            for (const bool second : {false, true})
-                for (const auto& e : edits->second) {
-                    if (last(e) != second) continue;
-                    EditState state{id, shown.object.name, key.second, e.field, e.base, e.edited, {}, {}, code.location, {}};
-                    if (e.field == "deleted") {
-                        state.code = false;
-                        gone[i] = std::get<bool>(e.edited);
-                    } else if (auto error = apply(parts[i], code, e, state)) {
-                        return Error{error->code, scene_->path + ": " + shown.object.name + "/" + key.second, error->path + ": " + error->message};
-                    }
-                    // Of a node with several meshes the first part speaks for all.
-                    if (!report) continue;
-                    const auto where = scene_->path + ": " + shown.object.name + "/" + key.second + ": ";
-                    if (state.state == EditState::State::CodeChanged) warn(where + "its " + e.field + " was changed by hand and by its generator; the change by hand is used: " + valueText(e.edited) + ", not " +
-                             valueText(*state.code) + " as in " + (code.location.empty() ? "the code" : code.location));
-                    if (state.state == EditState::State::Gone) warn(where + state.why + "; what was changed there by hand stays in the file");
-                    edits_.push_back(std::move(state));
+    const auto first = scene.edits.lower_bound({id, {}});
+    const bool any = first != scene.edits.end() && first->first.first == id;
+    const auto extracted = scene.extracted.lower_bound({id, {}});
+    const bool taken = extracted != scene.extracted.end() && extracted->first.first == id;
+    for (std::size_t i = 0; (any || taken) && i < parts.size(); ++i) {
+        const MemberKey key{id, parts[i].owner};
+        if (parts[i].owner.empty()) continue;
+        if (scene.extracted.contains(key)) gone[i] = 1, notes.used.insert(key);
+        const auto edits = scene.edits.find(key);
+        if (edits == scene.edits.end()) continue;
+        const auto code = parts[i];
+        const bool report = notes.used.insert(key).second;
+        // Whether it has a component comes before what the component holds.
+        const auto last = [&](const MemberEdit& e) { return e.field.starts_with("component:") && !std::holds_alternative<bool>(e.edited); };
+        for (const bool second : {false, true})
+            for (const auto& e : edits->second) {
+                if (last(e) != second) continue;
+                EditState state{id, shown.object.name, key.second, e.field, e.base, e.edited, {}, {}, code.location, {}};
+                if (e.field == "deleted") {
+                    state.code = false;
+                    gone[i] = std::get<bool>(e.edited);
+                } else if (auto error = apply(parts[i], code, e, state)) {
+                    return Error{error->code, scene.path + ": " + shown.object.name + "/" + key.second, error->path + ": " + error->message};
                 }
-            if (parts[i].light) if (auto error = render::validate(*parts[i].light)) return Error{error->code, scene_->path + ": " + shown.object.name + "/" + key.second, error->path + ": " + error->message};
-            if (parts[i].lens) if (auto error = render::validate(*parts[i].lens)) return Error{error->code, scene_->path + ": " + shown.object.name + "/" + key.second, error->path + ": " + error->message};
-        }
+                // Of a node with several meshes the first part speaks for all.
+                if (!report) continue;
+                const auto where = scene.path + ": " + shown.object.name + "/" + key.second + ": ";
+                if (state.state == EditState::State::CodeChanged) warn(where + "its " + e.field + " was changed by hand and by its generator; the change by hand is used: " + valueText(e.edited) + ", not " +
+                         valueText(*state.code) + " as in " + (code.location.empty() ? "the code" : code.location));
+                if (state.state == EditState::State::Gone) warn(where + state.why + "; what was changed there by hand stays in the file");
+                notes.edits.push_back(std::move(state));
+            }
+        if (parts[i].light) if (auto error = render::validate(*parts[i].light)) return Error{error->code, scene.path + ": " + shown.object.name + "/" + key.second, error->path + ": " + error->message};
+        if (parts[i].lens) if (auto error = render::validate(*parts[i].lens)) return Error{error->code, scene.path + ": " + shown.object.name + "/" + key.second, error->path + ": " + error->message};
     }
     // What hangs on something deleted goes with it.
     std::vector<std::int32_t> index(parts.size());
-    std::vector<Part> kept;
+    Parts kept;
     for (std::size_t i = 0; i < parts.size(); ++i) {
         auto& part = parts[i];
         const auto parent = i ? std::size_t(part.parent) : 0;
@@ -244,7 +249,7 @@ Status Placement::edit(std::vector<Part>& parts, const Shown& shown) {
     return {};
 }
 
-void Placement::hide(std::vector<Part>& parts) {
+void Expander::hide(Parts& parts) {
     for (std::size_t i = 0; i < parts.size(); ++i) {
         auto& part = parts[i];
         if (i && parts[std::size_t(part.parent)].hidden) part.hidden = true;
@@ -254,10 +259,10 @@ void Placement::hide(std::vector<Part>& parts) {
     }
 }
 
-Result<std::vector<Part>> Placement::edited(const Shown& shown) {
-    auto made = partsOf(shown);
-    if (auto* parts = std::get_if<std::vector<Part>>(&made))
-        if (auto error = edit(*parts, shown)) return *error;
+Result<Parts> Expander::edited(const Scene* scene, const Shown& shown, Notes& notes) {
+    auto made = code(shown);
+    if (auto* parts = std::get_if<Parts>(&made); parts && scene)
+        if (auto error = edit(*parts, *scene, shown, notes)) return *error;
     return made;
 }
 }

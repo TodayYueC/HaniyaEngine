@@ -69,6 +69,7 @@ struct Released {
     script::Host::ContentWork work{};         // What loading it cost: no static generators.
     std::vector<std::string> decoders{};      // Libraries of "formats" that came along, for files read while the game runs.
     std::vector<std::pair<std::string, std::string>> packages{};  // Optional packages it comes with: names and versions.
+    std::vector<std::string> scenes{};        // Scene files, by name.
     std::size_t shaders{};                    // Programs in its shader library.
     std::vector<runtime::EditState> edits{};  // Changes by hand, and what the code has there.
     std::vector<Standing> standing{};

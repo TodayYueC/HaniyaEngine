@@ -24,9 +24,10 @@ void emitSceneDts(std::ostream& out) {
     position?: ReadonlyVec3; rotation?: ReadonlyVec4; scale?: ReadonlyVec3 | number;
     /** One mesh on the object itself: content, or arrays as geometry.* returns them. */
     mesh?: ContentNode | string | StandardMeshDesc;
-    /** Everything in a model as children: asset.model(path) or another asset. */
+    /** Everything in a model as children, or in another scene: what defineScene returned, or the name of a scene file. Changing that scene changes
+        it everywhere, except for what was changed by hand on this object. */
     model?: ContentNode | string;
-    /** Worn instead of its own: by the mesh, or by everything in the model. */
+    /** Worn instead of its own: by the mesh, or by everything in the model or scene. */
     material?: ContentNode | string | StaticMaterialDesc;
     /** By slot of the mesh. */
     materials?: readonly (ContentNode | string | StaticMaterialDesc)[];
@@ -48,7 +49,11 @@ void emitSceneDts(std::ostream& out) {
     with(component: LensRef, data?: LensData): this;
     with(component: CanvasRef, data?: CanvasData): this;
   }
-  export interface SceneOptions extends Omit<AssetOptions, "onDemand"> { /** False keeps it out of the world until a scene file shows it. */ place?: boolean; }
+  export interface SceneOptions extends AssetOptions {
+    /** False keeps it out of the world until something shows it: ctx.scenes.open, ctx.spawnModel, or an object of another scene with it as model.
+        That is also what onDemand means, which keeps it out of memory as well. */
+    place?: boolean;
+  }
   /**
    * A place built with code, as with Three.js: loops, functions and groups. The build runs the function once and keeps the objects; the game loads
    * them without running it. Every object can be moved, replaced, copied and deleted by hand, and stays so when the code changes.

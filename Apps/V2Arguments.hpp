@@ -61,6 +61,11 @@ inline Arguments parse(int argc, char** argv, const std::string& usage, const st
     return out;
 }
 
+inline std::string option(const Arguments& args, const char* name, const std::string& fallback = {}) {
+    const auto it = args.options.find(name);
+    return it == args.options.end() ? fallback : it->second;
+}
+
 template<class T> T number(const Arguments& args, const std::string& name, T fallback) {
     const auto it = args.options.find(name);
     if (it == args.options.end()) return fallback;

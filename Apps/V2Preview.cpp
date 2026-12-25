@@ -50,7 +50,7 @@ public:
     explicit Preview(const Settings& settings)
         : settings_(settings), compiler_(v2host::require(gpu::ShaderCompiler::create())),
           play_(settings.play, v2host::require(renderer::bakedMaterials())), root_(play_.manifest().root), painter_(&play_.device()),
-          lines_(play_.device(), *compiler_), handles_(play_.device(), *compiler_), editing_(play_, settings.play.project), panels_(play_.device(), *compiler_, settings.play.fonts),
+          lines_(play_.device(), *compiler_), handles_(play_.device(), *compiler_), editing_(play_, settings.play.project, settings.play.scene), panels_(play_.device(), *compiler_, settings.play.fonts),
           scripts_(root_ / "src", {".ts"}), packages_(root_ / "Packages", {".ts"}), shaders_(root_ / play_.manifest().shadersDir, {".slang", ".shader.json"}),
           project_(root_, {"project.haniya"}), scenes_(root_ / "Scenes", {".json"}),
           build_(root_, v2host::executableDirectory() / "typescript") {
@@ -310,14 +310,15 @@ private:
             if (!play_.session() || halted_) restart();
             else event({{"event", "reloaded"}, {"shaders", good}, {"ms", since(start)}});
         }
-        const bool scenes = !scenes_.changed().empty(), project = !project_.changed().empty();
+        const auto files = scenes_.changed();
+        const bool scenes = !files.empty(), project = !project_.changed().empty();
         if (project && rest() != rest_) {
             declare();
             reuse();
             restart();
         } else if (scenes || project) {
             if (!play_.session() || halted_ || !editing_.ready()) restart();
-            else if (editing_.changedOutside() || broken_) follow();  // Not what was saved here.
+            else if (editing_.changedOutside() || editing_.others(files) || broken_) follow();  // Not what was saved here.
         }
     }
 
@@ -490,7 +491,7 @@ private:
 
 nlohmann::json previewCommand(int argc, char** argv) {
     const auto usage = usageOf("preview");
-    const auto args = parse(argc, argv, usage, {"--size", "--seed", "--camera", "--record", "--events"}, {"--hidden", "--control", "--"});
+    const auto args = parse(argc, argv, usage, {"--size", "--seed", "--camera", "--record", "--events", "--scene"}, {"--hidden", "--control", "--"});
     if (args.positional.size() != 1) throw std::invalid_argument(usage);
     Settings settings;
     auto& play = settings.play;
@@ -499,6 +500,7 @@ nlohmann::json previewCommand(int argc, char** argv) {
     play.gpu = args.gpu;
     play.hidden = args.options.contains("--hidden");
     play.validation = args.validation;
+    play.scene = option(args, "--scene");
     settings.control = args.options.contains("--control");
     play.loader = args.validation ? envLoader() : "";
     play.timing = true;

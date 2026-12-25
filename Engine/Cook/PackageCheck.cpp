@@ -127,7 +127,6 @@ private:
         if (!manifest_->entry.empty()) needed.push_back(manifest_->entry);
         if (manifest_->built->shaders) needed.push_back(manifest_->built->shaders->path);
         for (const auto* files : {&manifest_->sounds, &manifest_->fonts}) for (const auto& [name, path] : *files) needed.push_back(path);
-        for (const auto& scene : manifest_->scenes) needed.push_back(scene.path);
         if (!manifest_->window.loading.image.empty()) needed.push_back(manifest_->window.loading.image);
         for (const auto& extension : manifest_->extensions)
             if (std::ranges::none_of(names_, [&](const auto& name) { return name == extension.path || name.starts_with(extension.path + "."); })) needed.push_back(extension.path);

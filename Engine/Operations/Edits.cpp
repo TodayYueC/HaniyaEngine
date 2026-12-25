@@ -1,6 +1,7 @@
 // The operations on a scene.
 #include "Editor.hpp"
 #include <haniya/base/Paths.hpp>
+#include <haniya/base/Sha256.hpp>
 #include <haniya/import/Import.hpp>
 #include <algorithm>
 #include <fstream>
@@ -285,9 +286,9 @@ Result<std::string> SceneEditor::add(Session& session, const Added& added) {
                 SceneText text(state);
                 std::string asset;
                 if (!added.shows.empty()) {
-                    if (s.host().content(added.shows)) asset = text.assetOfContent(added.shows, {});
+                    if (s.host().declares(added.shows)) asset = text.assetOfContent(added.shows, {});
                     else if (runtime::isCleanRelativePath(added.shows) && fs::is_regular_file(root / fs::path(std::u8string(added.shows.begin(), added.shows.end())))) asset = text.assetOfPath(added.shows, {});
-                    else fail(ErrorCode::MissingInput, added.shows, "is neither content that a module declares nor a file of the project");
+                    else fail(ErrorCode::MissingInput, added.shows, "is neither content that a module declares nor a scene or a file of the project");
                 }
                 Json parent;
                 if (!added.parent.empty()) parent = owner(s, state, added.parent);
@@ -301,6 +302,26 @@ Result<std::string> SceneEditor::add(Session& session, const Added& added) {
             });
         })) return *error;
     return *id;
+}
+
+Status SceneEditor::addScene(Session& session, const std::string& name) {
+    return guarded([&] {
+        impl_->apply(session, [name, root = impl_->root](Session& s, State& state) {
+            const auto path = "Scenes/" + name + ".json";
+            if (name.empty() || !runtime::isCleanRelativePath(path)) fail(ErrorCode::InvalidValue, name, "a scene needs a name that a file can have");
+            auto& scenes = state.project["scenes"];
+            if (s.host().declares(name)) fail(ErrorCode::Conflict, name, "there is a scene or other content with this name");
+            const auto id = base::sha256("haniya scene " + name + " of " + state.project.at("id").get<std::string>()).substr(0, 32);
+            for (const auto& each : scenes) if (each.at("id") == id || each.at("path") == path) fail(ErrorCode::Conflict, path, "is another scene of project.haniya");
+            if (fs::exists(root / base::pathOf(path))) fail(ErrorCode::Conflict, path, "a file with this name is there already");
+            Json entry{{"id", id}, {"path", path}};
+            if (base::pathText(base::pathOf(path).stem()) != name) entry["name"] = name;
+            if (!state.project.contains("startScene")) state.project["startScene"] = scenes[0].at("id");  // Which it was as the only one.
+            scenes.push_back(std::move(entry));
+            const auto text = pretty({{"version", 2}, {"sceneId", id}, {"revision", 0}, {"objects", Json::array()}});
+            state.files[path] = std::make_shared<const Bytes>(text.begin(), text.end());
+        });
+    });
 }
 
 Status SceneEditor::rename(Session& session, const Target& target, const std::string& name) {

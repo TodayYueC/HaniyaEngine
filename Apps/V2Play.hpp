@@ -27,6 +27,7 @@ struct PlayOptions {
     std::shared_ptr<const world::Recording> replay;  // What the player does comes from it; see runtime::HostCallbacks::replay.
     std::uint32_t width = 0, height = 0;  // Instead of the project's.
     std::uint64_t seed = newSeed();
+    std::string scene{};  // The one to start with, by name; otherwise what project.haniya says.
     bool hidden = false, validation = false, timing = false;
 };
 

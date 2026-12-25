@@ -161,6 +161,20 @@ Result<std::string> SceneEditor::run(Session& session, std::string_view text) {
             const Request r(json, {"shows", "name", "parent", "translation", "rotation", "scale", "components"});
             const auto id = take(add(session, {r.text("shows"), r.text("name"), r.place().value_or(world::Transform{}), r.text("parent"), r.has("components") ? r["components"].dump() : std::string{}}));
             answer["object"] = take(session.thing(id)).name, answer["id"] = id;
+        } else if (op == "addScene") {
+            const Request r(json, {"name"});
+            take(addScene(session, r.text("name", true)));
+        } else if (op == "scenes") {
+            const Request r(json, {});
+            auto& list = answer["scenes"] = Json::array();
+            const auto& project = impl_->now->project;
+            const auto start = project.value("startScene", project.at("scenes")[0].at("id").get<std::string>());
+            for (const auto& s : session.manifest().scenes) {
+                Json row{{"name", s.name}, {"path", s.path}};
+                if (s.id.text() == start) row["start"] = true;
+                if (s.path == impl_->now->scenePath) row["edited"] = true;
+                list.push_back(std::move(row));
+            }
         } else if (op == "rename") {
             const Request r(json, {"object", "name"});
             take(rename(session, r.target(), r.text("name", true)));
@@ -179,7 +193,7 @@ Result<std::string> SceneEditor::run(Session& session, std::string_view text) {
             answer["file"] = file;
             answer["losses"] = lossesJson(take(exportGlb(session, r.target(), std::filesystem::path(std::u8string(file.begin(), file.end())))));
         } else {
-            fail(ErrorCode::Unsupported, "op", "\"" + op + "\" is not one of set, delete, copy, detach, revert, keep, add, rename, undo, redo, list, objects and export");
+            fail(ErrorCode::Unsupported, "op", "\"" + op + "\" is not one of set, delete, copy, detach, revert, keep, add, addScene, scenes, rename, undo, redo, list, objects and export");
         }
     });
     if (error) return *error;

@@ -1,11 +1,13 @@
 #include <haniya/runtime/Scene.hpp>
 #include <haniya/base/Digest.hpp>
 #include <haniya/base/Sha256.hpp>
+#include <haniya/content/Codec.hpp>
 #include <haniya/runtime/Session.hpp>
 #include <haniya/schema/Registry.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 namespace haniya::runtime {
 namespace {
@@ -254,69 +256,113 @@ ObjectId mapObject(std::string_view key) {
     return *ObjectId::decode(base::sha256("haniya scene " + std::string(key)).substr(0, 32));
 }
 
-Result<std::optional<Scene>> startScene(const ProjectManifest& manifest) {
-    if (manifest.scenes.empty()) return std::optional<Scene>{};
-    const auto it = std::find_if(manifest.scenes.begin(), manifest.scenes.end(), [&](const SceneEntry& s) { return s.id == *manifest.startScene; });
-    auto bytes = readProjectFile(manifest.root, it->path, {});
-    if (auto* error = std::get_if<Error>(&bytes)) return *error;
-    const auto& data = std::get<0>(bytes);
-    auto scene = parseScene({reinterpret_cast<const char*>(data.data()), data.size()}, it->path);
-    if (auto* error = std::get_if<Error>(&scene)) return *error;
-    if (std::get<Scene>(scene).id != it->id) return Error{ErrorCode::Conflict, it->path + ": sceneId", "differs from the id that project.haniya gives this scene"};
-    return std::optional<Scene>{std::get<Scene>(std::move(scene))};
-}
-
-Result<ShownAsset> shownAsset(const ProjectManifest& manifest, AssetId id) {
-    const auto it = std::find_if(manifest.assets.begin(), manifest.assets.end(), [&](const AssetEntry& a) { return a.id == id; });
-    if (it == manifest.assets.end()) return Error{ErrorCode::MissingInput, id.text(), "project.haniya lists no asset with this id"};
+Result<ShownAsset> shownAsset(const std::vector<AssetEntry>& assets, AssetId id) {
+    const auto it = std::find_if(assets.begin(), assets.end(), [&](const AssetEntry& a) { return a.id == id; });
+    if (it == assets.end()) return Error{ErrorCode::MissingInput, id.text(), "project.haniya lists no asset with this id"};
     if (!it->content.empty()) return ShownAsset{it->content, it->member};
     return ShownAsset{"file:" + it->path, it->member};
 }
 
-std::vector<std::string> shownBy(const ProjectManifest& manifest, const Scene& scene) {
-    std::set<std::string> out;
-    for (const auto& object : scene.objects)
-        if (object.asset)
-            if (auto shown = shownAsset(manifest, *object.asset); auto* asset = std::get_if<ShownAsset>(&shown)) out.insert(asset->content);
-    return {out.begin(), out.end()};
+Status resolve(Scene& scene, const std::vector<AssetEntry>& assets) {
+    for (auto& object : scene.objects) {
+        if (!object.asset) continue;
+        auto shown = shownAsset(assets, *object.asset);
+        if (auto* error = std::get_if<Error>(&shown)) return Error{error->code, scene.path + ": object \"" + object.name + "\" engine.Visual.asset", error->message + ": " + error->path};
+        std::tie(object.content, object.only) = std::pair(std::get<ShownAsset>(shown).content, std::get<ShownAsset>(shown).member);
+    }
+    return {};
 }
 
-Result<std::vector<content::Node>> sceneContent(const ProjectManifest& manifest, const Scene& scene, const assets::Importers& importers) {
+Result<Scene> readScene(const ProjectManifest& manifest, const SceneEntry& entry, const content::FileReader& reader) {
+    auto bytes = reader ? reader(entry.path) : readProjectFile(manifest.root, entry.path, {});
+    if (auto* error = std::get_if<Error>(&bytes)) return *error;
+    const auto& data = std::get<0>(bytes);
+    auto scene = parseScene({reinterpret_cast<const char*>(data.data()), data.size()}, entry.path);
+    if (std::holds_alternative<Error>(scene)) return scene;
+    if (std::get<Scene>(scene).id != entry.id) return Error{ErrorCode::Conflict, entry.path + ": sceneId", "differs from the id that project.haniya gives this scene"};
+    if (auto error = resolve(std::get<Scene>(scene), manifest.assets)) return *error;
+    return scene;
+}
+
+Result<Scenes> readScenes(const ProjectManifest& manifest) {
+    Scenes out;
+    for (const auto& entry : manifest.scenes) {
+        auto scene = readScene(manifest, entry);
+        if (auto* error = std::get_if<Error>(&scene)) return *error;
+        out.emplace(entry.name, std::get<Scene>(std::move(scene)));
+    }
+    return out;
+}
+
+std::string startScene(const ProjectManifest& manifest) {
+    const auto it = std::find_if(manifest.scenes.begin(), manifest.scenes.end(), [&](const SceneEntry& s) { return s.id == manifest.startScene; });
+    return it == manifest.scenes.end() ? std::string{} : it->name;
+}
+
+Status startWith(ProjectManifest& manifest, const std::string& scene) {
+    std::string all;
+    for (const auto& s : manifest.scenes) {
+        if (s.name == scene) return manifest.startScene = s.id, Status{};
+        all += (all.empty() ? "" : ", ") + s.name;
+    }
+    return Error{ErrorCode::MissingInput, scene, all.empty() ? "the project has no scene files" : "there is no scene file with this name; the project has " + all};
+}
+
+std::vector<content::Node> sceneContent(const Scenes& scenes, const std::vector<AssetEntry>& assets, const assets::Importers& importers) {
     std::vector<content::Node> out;
     std::set<std::string> known;
-    for (const auto& object : scene.objects) {
-        if (!object.asset) continue;
-        const auto where = scene.path + ": object \"" + object.name + "\" engine.Visual.asset";
-        auto shown = shownAsset(manifest, *object.asset);
-        if (auto* error = std::get_if<Error>(&shown)) return Error{error->code, where, error->message + ": " + error->path};
-        const auto entry = std::find_if(manifest.assets.begin(), manifest.assets.end(), [&](const AssetEntry& a) { return a.id == *object.asset; });
-        const auto& key = std::get<ShownAsset>(shown).content;
-        if (entry->path.empty() || !known.insert(key).second) continue;
-        const auto* importer = importers.find(entry->path);
-        content::Node node;
-        node.location = scene.path;
-        node.options["path"] = entry->path;
-        if (importer && importer->kind() == assets::Kind::Image) {
-            // Seen from the front as it is in the file; a model needs a mesh to show it on.
-            node.key = "image:" + entry->path;
-            node.op = "asset.texture";
-            node.options["wrap"] = "clamp";
-            node.internal = true;
-            content::Node sprite;
-            sprite.key = key;
-            sprite.op = "scene.sprite";
-            sprite.location = scene.path;
-            sprite.inputs = {node.key};
-            sprite.memberPath = {key};
-            out.push_back(std::move(node));
-            out.push_back(std::move(sprite));
-        } else {
-            node.key = key;
-            node.op = "asset.model";
-            node.memberPath = {key};
-            out.push_back(std::move(node));
+    for (const auto& [name, scene] : scenes) {
+        for (const auto& object : scene.objects) {
+            if (!object.asset) continue;
+            const auto entry = std::find_if(assets.begin(), assets.end(), [&](const AssetEntry& a) { return a.id == *object.asset; });
+            const auto& key = object.content;
+            if (entry->path.empty() || !known.insert(key).second) continue;
+            const auto* importer = importers.find(entry->path);
+            content::Node node;
+            node.location = scene.path;
+            node.options["path"] = entry->path;
+            node.onDemand = true;
+            if (importer && importer->kind() == assets::Kind::Image) {
+                // Seen from the front as it is in the file; a model needs a mesh to show it on.
+                node.key = "image:" + entry->path;
+                node.op = "asset.texture";
+                node.options["wrap"] = "clamp";
+                node.internal = true;
+                content::Node sprite;
+                sprite.key = key;
+                sprite.op = "scene.sprite";
+                sprite.location = scene.path;
+                sprite.inputs = {node.key};
+                sprite.memberPath = {key};
+                sprite.onDemand = true;
+                out.push_back(std::move(node));
+                out.push_back(std::move(sprite));
+            } else {
+                node.key = key;
+                node.op = "asset.model";
+                node.memberPath = {key};
+                out.push_back(std::move(node));
+            }
         }
     }
+    for (const auto& [name, scene] : scenes) {
+        content::Node node;
+        node.key = name;
+        node.op = "scene.file";
+        node.location = scene.path;
+        node.options = {{"path", scene.path}, {"digest", scene.digest}};
+        node.memberPath = {name};
+        node.onDemand = true;
+        node.inputs = content::shownBy(scene);
+        node.blobs["value"] = content::encode(content::Value{scene});
+        out.push_back(std::move(node));
+    }
+    return out;
+}
+
+std::vector<world::Binding> sceneBindings(std::span<const content::Node> nodes) {
+    std::vector<world::Binding> out;
+    for (const auto& node : nodes) if (node.op == "scene.file") out.push_back({"scene", node.options.at("path"), node.options.at("digest")});
     return out;
 }
 

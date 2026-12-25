@@ -64,6 +64,15 @@ std::unique_ptr<authoring::DocumentLock> lockOf(const fs::path& root) {
 }
 
 runtime::Scene sceneOf(const SceneEditor::State& state) { return take(runtime::parseScene(pretty(state.scene), state.scenePath)); }
+std::vector<runtime::SceneEntry> scenesOf(const SceneEditor::State& state, bool without) {
+    std::vector<runtime::SceneEntry> out;
+    for (const auto& s : state.project.at("scenes")) {
+        const auto path = s.at("path").get<std::string>();
+        if (without && path == state.scenePath) continue;
+        out.push_back({*base::SceneId::decode(s.at("id").get<std::string>()), path, s.value("name", base::pathText(base::pathOf(path).stem()))});
+    }
+    return out;
+}
 std::vector<runtime::AssetEntry> assetsOf(const SceneEditor::State& state) {
     std::vector<runtime::AssetEntry> out;
     if (state.project.contains("assets"))
@@ -90,21 +99,24 @@ SceneEditor::Impl::Loaded SceneEditor::Impl::load() const {
         out.fresh = true;
         return out;
     }
-    const auto start = project.value("startScene", project["scenes"][0].at("id").get<std::string>());
+    const auto start = scene.empty() ? project.value("startScene", project["scenes"][0].at("id").get<std::string>()) : scene;
     for (const auto& s : project["scenes"]) if (s.at("id") == start) out.state.scenePath = s.at("path").get<std::string>();
+    if (out.state.scenePath.empty()) fail(ErrorCode::MissingInput, "project.haniya", "the scene that was edited is not in it any more");
     out.disk[out.state.scenePath] = readText(pathOf(root, out.state.scenePath));
     out.state.scene = parse(out.disk[out.state.scenePath], out.state.scenePath);
     return out;
 }
 
-Result<std::unique_ptr<SceneEditor>> SceneEditor::open(const fs::path& project) try {
-    const auto manifest = take(runtime::loadProject(project));
+Result<std::unique_ptr<SceneEditor>> SceneEditor::open(const fs::path& project, const std::string& scene) try {
+    auto manifest = take(runtime::loadProject(project));
+    if (!scene.empty()) take(runtime::startWith(manifest, scene));
     if (manifest.built) fail(ErrorCode::Unsupported, base::pathText(project), "is a release; change the project and build it again");
     if (manifest.manifestPath.filename() != "project.haniya") fail(ErrorCode::Unsupported, base::pathText(manifest.manifestPath), "only a project.haniya can be changed");
     auto out = std::unique_ptr<SceneEditor>(new SceneEditor);
     auto& impl = *out->impl_;
     impl.root = fs::canonical(manifest.root);
     impl.assetsDir = manifest.assetsDir;
+    if (!scene.empty()) impl.scene = manifest.startScene->text();
     const auto lock = lockOf(impl.root);
     auto loaded = impl.load();
     impl.now = std::make_shared<const State>(std::move(loaded.state));
@@ -148,7 +160,7 @@ void SceneEditor::Impl::present(runtime::Session& session, const std::shared_ptr
     files->from(next);
     // A scene that holds nothing yet is no scene for the session, as it is none for the game.
     const bool empty = fresh && next->scene.at("objects").empty();
-    const auto error = session.changeScene(empty ? std::nullopt : std::optional{sceneOf(*next)}, assetsOf(*next));
+    const auto error = session.changeScene(empty ? std::nullopt : std::optional{sceneOf(*next)}, scenesOf(*next, empty), assetsOf(*next));
     if (!error) return;
     files->from(now);
     throw *error;

@@ -4,6 +4,12 @@
 
 ## 重构起点与本地验证
 
+- **`M4-J` 预制体与场景切换（2026-12-25，[Scenes.md](Contracts/Scenes.md)）**。
+  - **预制体**：任何场景都能显示在另一个场景里，也能用 `ctx.spawnModel` 大量生成；改一处处处更新，人工改过的字段保留。
+  - **切换**：`ctx.scenes.open` 在后台载入，与旧场景在同一步交替；失败时旧场景不变。
+  - **发行版**：带上全部场景，构建时逐个检查。
+  - **实测**（RTX 4070 SUPER）：在三个场景间往返 12 轮，显存每轮都是 17.69 MiB，进程内存 519–520 MiB；工程与发行版画面逐字节相同。
+  - **测试**：`OpenScenes`、`V2Scenes`（Vulkan 校验层）、全部 125 项非图形测试与 `V2Release`、`V2Preview`、`V2PreviewEdit`、`V2Guide`、`V2Develop`、`V2Starter`、`V2Edit`、`V2Packages` 通过（Windows，RTX 4070 SUPER）。**未测**：Linux 与 UHD 770，留到 `M4-F`。
 - **`M4-A` 可选扩展包（2026-12-25，[Packages.md](Contracts/Packages.md)）**。
   - **包**：`package.haniya` 描述脚本、C++ 库、依赖、许可证与用途；工程写一行 `packages` 即可导入，也可以自带或改写包。
   - **裁剪**：没有用到的包不进入发行版；构建包只留下它做出的内容，游戏运行时仍用到它就构建失败并指出源码行。

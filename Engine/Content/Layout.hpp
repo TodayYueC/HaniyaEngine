@@ -142,7 +142,7 @@ template<class S> void item(S& s, render::MeshData& m) {
 }
 template<class S> void item(S& s, MeshAsset& m) { all(s, m.key, m.name, m.data, m.materials); }
 template<class S> void item(S& s, render::Light& l) { all(s, l.kind, l.color, l.intensity, l.range, l.inner, l.outer, l.castShadows, l.natural, l.layers); }
-template<class S, std::size_t N> void item(S& s, std::array<float, N>& v) { for (auto& each : v) flat(s, each); }
+template<class S, class T, std::size_t N> void item(S& s, std::array<T, N>& v) { for (auto& each : v) flat(s, each); }
 template<class S> void item(S& s, render::Lens& l) { all(s, l.orthographic, l.fovY, l.height, l.nearPlane, l.farPlane, l.layers, l.viewport, l.order, l.projection); }
 template<class S> void item(S& s, render::Canvas& c) { all(s, c.layer, c.order, c.clip, c.scissor); }
 template<class S> void item(S& s, SceneMember& m) { item(s, m.key); }
@@ -164,6 +164,43 @@ template<class S> void item(S& s, PlacedObject& o) {
     all(s, o.key, o.parent, o.local, o.model, o.mesh, o.materials, static_cast<ObjectData&>(o), o.location);
 }
 template<class S> void item(S& s, SceneAsset& a) { all(s, a.assets, a.objects, a.automatic); }
+template<class S, class Tag> void item(S& s, base::Id<Tag>& v) {
+    auto text = S::reads ? std::string{} : v.text();
+    item(s, text);
+    if constexpr (S::reads) {
+        const auto id = base::Id<Tag>::decode(text);
+        if (!id) throw Damaged{};
+        v = *id;
+    }
+}
+template<class S, class Tag> void item(S& s, std::optional<base::Id<Tag>>& v) {
+    bool has = v.has_value();
+    flat(s, has);
+    if (!has) return v.reset();
+    if (!v) v = base::Id<Tag>::decode("ffffffffffffffffffffffffffffffff");
+    item(s, *v);
+}
+template<class S> void item(S& s, schema::Value& v) { variant(s, v); }
+template<class S> void item(S& s, FileObject& o) { all(s, o.id, o.name, o.parent, o.flat, o.local, o.asset, o.content, o.only, o.visible, o.camera, o.light); }
+template<class S> void item(S& s, MemberEdit& e) { all(s, e.field, e.base, e.edited, e.pinned); }
+template<class S, class V> void item(S& s, std::map<MemberKey, V>& v) {
+    const V fresh = [] { if constexpr (std::is_default_constructible_v<V>) return V{}; else return *V::decode("ffffffffffffffffffffffffffffffff"); }();
+    if constexpr (S::reads) {
+        for (auto n = s.count(1); n; --n) {
+            MemberKey key{FileObject{}.id, {}};
+            all(s, key.first, key.second);
+            item(s, v.try_emplace(std::move(key), fresh).first->second);
+        }
+    } else {
+        s.size(v);
+        for (auto& [key, value] : v) {
+            auto name = key;
+            all(s, name.first, name.second);
+            item(s, value);
+        }
+    }
+}
+template<class S> void item(S& s, SceneFile& f) { all(s, f.id, f.path, f.digest, f.objects, f.edits, f.extracted); }
 template<class S> void item(S& s, Node& n) {
     all(s, n.key, n.op, n.params, n.inputs, n.lifetime, n.seed, n.location, n.rings, n.options, n.arrays, n.declaredFiles, n.memberPath,
         n.internal, n.blobs, n.onDemand);

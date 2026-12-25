@@ -155,9 +155,6 @@ private:
             if (auto error = copyFolder("licenses")) return error;
         if (manifest.build.shaderCompiler)  // New shaders may include them.
             if (auto error = copyFolder(manifest.shadersDir)) return error;
-        const auto start = std::find_if(manifest.scenes.begin(), manifest.scenes.end(), [&](const auto& s) { return s.id == manifest.startScene; });
-        if (start != manifest.scenes.end())
-            if (auto error = copy(start->path)) return error;
         manifest_ = manifestJson(std::get<0>(content));
         return writeManifest();
     }
@@ -213,9 +210,10 @@ private:
                 made = std::get<0>(std::move(value));
                 if (!stripped_.copied.contains(node.key)) {  // Nobody asks how it was made.
                     n.inputs.clear(), n.rings.clear(), n.arrays.clear(), n.blobs.clear(), n.declaredFiles.clear();
-                    if (!asset) n.params.clear(), n.options.clear();
+                    if (!asset && node.op != "scene.file") n.params.clear(), n.options.clear();
                     // What is there only by its name has to be there.
                     if (const auto* scene = std::get_if<content::SceneAsset>(&*made)) n.inputs = scene->assets;
+                    else if (std::holds_alternative<content::SceneFile>(*made)) n.inputs = node.inputs;
                     else if (const auto* surface = std::get_if<content::SurfaceAsset>(&*made))
                         for (const auto& t : surface->textures) n.inputs.push_back(t.image);
                 }
@@ -243,25 +241,13 @@ private:
         doc["format"] = 2;
         doc["id"] = m.id.text();
         doc["name"] = m.name;
-        for (const char* key : {"source", "build", "scenes", "startScene", "assets", "assetsDir", "packages"}) doc.erase(key);
+        for (const char* key : {"source", "build", "assets", "assetsDir", "packages"}) doc.erase(key);
         // Those of packages first, as in the project.
         auto libraries = packages_.libraries;
         for (const auto& file : m.extensions) if (file.package.empty()) libraries.push_back(file.path);
         if (libraries.empty()) doc.erase("extensions");
         else doc["extensions"] = libraries;
-        for (const auto& s : m.scenes) {
-            if (s.id != *m.startScene) continue;
-            doc["scenes"] = Json::array({{{"id", s.id.text()}, {"path", s.path}}});
-            doc["assets"] = Json::array();
-            for (const auto& a : m.assets) {
-                if (!shown_.contains(a.id)) continue;
-                Json entry{{"id", a.id.text()}};
-                if (a.content.empty()) entry["path"] = a.path;
-                else entry["content"] = a.content;
-                if (!a.member.empty()) entry["member"] = a.member;
-                doc["assets"].push_back(std::move(entry));
-            }
-        }
+        if (m.startScene) doc["startScene"] = m.startScene->text();
         Json modules = Json::array();
         for (const auto& [path, text] : originals_) {
             const auto it = stripped_.modules.find(path);
@@ -298,6 +284,14 @@ private:
         auto& session = *std::get<0>(opened);
         out_.work = session.host().contentWork();
         out_.edits = session.edits();
+        for (const auto& entry : project_.manifest.scenes) {
+            out_.scenes.push_back(entry.name);
+            if (entry.id == project_.manifest.startScene) continue;
+            auto edits = session.examineScene(entry.name);
+            if (failed) return failed;
+            if (auto* error = std::get_if<Error>(&edits)) return Error{error->code, error->path, "the scene " + entry.name + " cannot be opened: " + error->message};
+            for (auto& edit : std::get<0>(edits)) out_.edits.push_back(std::move(edit));
+        }
         for (auto& edit : out_.edits) edit.location = placeOf(edit);
         const auto broken = session.host().tryOnDemand();
         if (failed) return failed;
@@ -366,22 +360,15 @@ public:
             for (const auto& object : std::get<content::SceneAsset>(std::get<0>(value)).objects) members.emplace(object.key, object.location);
             objects_.emplace(runtime::mapObject(node.key).text(), Json{{"scene", ""}, {"name", node.key}, {"asset", node.key}});
         }
-        auto scene = runtime::startScene(project_.manifest);
-        if (auto* error = std::get_if<Error>(&scene)) return *error;
-        const auto& start = std::get<0>(scene);
-        if (!start) return {};
-        auto nodes = runtime::sceneContent(project_.manifest, *start, *project_.importers);
-        if (auto* error = std::get_if<Error>(&nodes)) return *error;
-        for (const auto& node : std::get<0>(nodes)) if (!node.internal) scene_.insert(node.key);
-        for (const auto& object : start->objects) {
-            Json about{{"scene", start->path}, {"name", object.name}};
-            if (object.asset) {
-                shown_.insert(*object.asset);
-                auto shows = runtime::shownAsset(project_.manifest, *object.asset);
-                if (const auto* asset = std::get_if<runtime::ShownAsset>(&shows)) about["asset"] = asset->content, about["part"] = asset->member;
+        auto scenes = runtime::readScenes(project_.manifest);
+        if (auto* error = std::get_if<Error>(&scenes)) return *error;
+        for (const auto& node : runtime::sceneContent(std::get<0>(scenes), project_.manifest.assets, *project_.importers)) if (!node.internal) scene_.insert(node.key);
+        for (const auto& [name, scene] : std::get<0>(scenes))
+            for (const auto& object : scene.objects) {
+                Json about{{"scene", scene.path}, {"name", object.name}};
+                if (!object.content.empty()) about["asset"] = object.content, about["part"] = object.only;
+                objects_.insert_or_assign(object.id.text(), std::move(about));
             }
-            objects_.insert_or_assign(object.id.text(), std::move(about));
-        }
         return {};
     }
 
@@ -399,7 +386,6 @@ private:
     ReleasedPackages packages_;
     fs::path work_;
     std::set<std::string> copied_, scene_;
-    std::set<base::AssetId> shown_;
     std::map<std::string, std::string> originals_;
     std::map<std::string, Json> objects_;
     std::map<std::string, std::map<std::string, std::string>> maps_;  // Where the objects of scenes in modules are written.

@@ -35,6 +35,7 @@ struct SceneEditor::Impl {
 
     std::filesystem::path root;
     std::string assetsDir;
+    std::string scene;                           // The id of the one it edits, when that is not the one the game starts with.
     std::shared_ptr<const State> now, saved;
     std::shared_ptr<Files> files = std::make_shared<Files>();
     std::map<std::string, std::string> disk;     // The files as they were read or written last.

@@ -12,6 +12,23 @@ struct ModelPart {
     int mesh = -1;          // Index into the model's meshes, or -1.
     bool isNode = false;    // The part that moves the node; the others only hang on it.
 };
+// One entity to be of a scene or of what an object of it shows, after everything in it was looked up.
+struct ScenePart {
+    std::string member;     // Empty for what stands for the whole.
+    std::string owner;      // The member whose edits count: the node, for a mesh hanging on it.
+    std::int32_t parent = -1;
+    bool moves = true;      // Edits move it; false for what only hangs on its owner.
+    bool hidden = false;    // By itself.
+    world::Transform local{};
+    std::optional<render::MeshInstance> mesh{};
+    std::vector<std::string> materials{};  // What it was told to wear instead of the mesh's own: one for all, or by slot.
+    std::optional<render::Light> light{};
+    std::optional<render::Lens> lens{};
+    std::optional<render::Canvas> canvas{};
+    std::vector<content::SceneComponent> components{};
+    std::string location{};
+};
+
 // Parents come first.
 std::vector<ModelPart> modelParts(const content::ModelAsset& model);
 }

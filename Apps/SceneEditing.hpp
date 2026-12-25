@@ -12,7 +12,7 @@ namespace haniya {
 class SceneEditing {
 public:
     using Json = nlohmann::json;
-    explicit SceneEditing(V2Play& play, std::filesystem::path project) : play_(play), project_(std::move(project)) {}
+    SceneEditing(V2Play& play, std::filesystem::path project, std::string scene) : play_(play), project_(std::move(project)), scene_(std::move(scene)) {}
 
     std::function<void(Json)> tell;                 // What was changed, as the request that does it.
     std::function<void(const std::string&)> wrong;  // Why something was not done; empty when all is well again.
@@ -22,6 +22,7 @@ public:
     render::Status attach();
     // Whether somebody else changed the scene; then `follow` takes it over, below the changes made here.
     bool changedOutside() const { return editor_ && editor_->changedOutside(); }
+    bool others(const std::vector<std::filesystem::path>& changed) const;  // Whether files of other scenes are among them.
     render::Status follow();
     bool ready() const { return editor_ != nullptr; }
     bool unsaved() const { return editor_ && editor_->dirty(); }
@@ -85,6 +86,7 @@ private:
 
     V2Play& play_;
     std::filesystem::path project_;
+    std::string scene_;
     std::unique_ptr<operations::SceneEditor> editor_;
     std::string closed_;             // Why there is no editor.
     bool on_ = false, looking_ = false, ctrl_ = false, shift_ = false;

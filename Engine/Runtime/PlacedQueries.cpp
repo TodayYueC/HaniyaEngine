@@ -1,10 +1,11 @@
 // What tools ask about placed objects: their fields, their places and what there is.
 #include "PlacedFields.hpp"
+#include "Placement.hpp"
 #include <algorithm>
 
 namespace haniya::runtime {
 PlacedThing Placement::about(const Shown& shown) const {
-    PlacedThing out{shown.object.id, shown.object.name, shown.content, shown.only};
+    PlacedThing out{shown.object.id, shown.object.name, shown.object.content, shown.object.only};
     out.automatic = !scene_ || std::none_of(scene_->objects.begin(), scene_->objects.end(), [&](const SceneObject& o) { return o.id == shown.object.id; });
     return out;
 }
@@ -20,7 +21,7 @@ Result<world::Transform> Placement::placeOf(std::string_view object, std::string
     if (found == names_.end()) return Error{ErrorCode::MissingInput, std::string(object), "the scene has no such object"};
     auto made = edited(*found->second);
     if (auto* error = std::get_if<Error>(&made)) return *error;
-    const auto& parts = std::get<std::vector<Part>>(made);
+    const auto& parts = std::get<Parts>(made);
     const auto part = std::find_if(parts.begin(), parts.end(), [&](const Part& p) { return p.member == member; });
     if (part == parts.end()) return Error{ErrorCode::MissingInput, std::string(object) + "/" + std::string(member), "there is no such member"};
     base::Affine place;
@@ -32,19 +33,19 @@ Result<world::Transform> Placement::placeOf(std::string_view object, std::string
 Result<FieldState> Placement::field(std::string_view object, std::string_view member, const std::string& name) {
     const auto found = names_.find(object);
     if (found == names_.end()) return Error{ErrorCode::MissingInput, std::string(object), "the scene has no such object"};
-    auto code = partsOf(*found->second), now = edited(*found->second);
+    auto code = expander_.code(*found->second), now = edited(*found->second);
     if (auto* error = std::get_if<Error>(&code)) return *error;
     if (auto* error = std::get_if<Error>(&now)) return *error;
     FieldState out;
-    const auto read = [&](const std::vector<Part>& parts, std::optional<schema::Value>& to) {
+    const auto read = [&](const Parts& parts, std::optional<schema::Value>& to) {
         const auto part = std::find_if(parts.begin(), parts.end(), [&](const Part& p) { return p.owner == member || (member.empty() && p.member.empty()); });
         if (part == parts.end()) return false;
         out.location = part->location;
         to = fieldOf(*part, name, host_);
         return true;
     };
-    if (!read(std::get<std::vector<Part>>(code), out.code)) return Error{ErrorCode::MissingInput, std::string(object) + "/" + std::string(member), "there is no such member"};
-    if (!read(std::get<std::vector<Part>>(now), out.now) && name == "deleted") out.now = true;
+    if (!read(std::get<Parts>(code), out.code)) return Error{ErrorCode::MissingInput, std::string(object) + "/" + std::string(member), "there is no such member"};
+    if (!read(std::get<Parts>(now), out.now) && name == "deleted") out.now = true;
     return out;
 }
 
@@ -54,7 +55,7 @@ Result<std::vector<PlacedThing>> Placement::placed() {
         auto parts = edited(*shown);
         if (auto* error = std::get_if<Error>(&parts)) return *error;
         auto thing = about(*shown);
-        for (const auto& p : std::get<std::vector<Part>>(parts)) {
+        for (const auto& p : std::get<Parts>(parts)) {
             PlacedMember member{p.member, p.location, p.local, p.moves || p.member.empty(), p.mesh.has_value(), p.light.has_value(), p.lens.has_value(), !p.hidden};
             for (const auto& c : p.components) member.components.push_back(c.name);
             member.owner = p.owner;

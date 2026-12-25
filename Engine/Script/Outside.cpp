@@ -1,5 +1,6 @@
 // ctx.files and the way what scripts asked for comes back to them; see Lib/Outside.js.
 #include "Demand.hpp"
+#include "Scenes.hpp"
 #include <haniya/base/Digest.hpp>
 #include <array>
 #include <cstring>
@@ -100,9 +101,12 @@ Status Host::deliver(std::span<Arrival> arrivals) {
             inst.appendLog(outcome->log, impl_->budget.log);
             if (!outcome->failed) outcome->failed = adopt(inst, *outcome);
             const auto& failed = outcome->failed;
+            const auto asset = outcome->asset;
             a.kind = failed ? Arrival::Kind::Failed : Arrival::Kind::Done;
             a.code = failed ? "failed" : "";
-            a.text = failed ? toSource(inst.maps, (failed->path.empty() ? "" : failed->path + ": ") + failed->message) : base::hex(inst.contentGraph->products().at(outcome->asset).fingerprint);
+            a.text = failed ? toSource(inst.maps, (failed->path.empty() ? "" : failed->path + ": ") + failed->message) : base::hex(inst.contentGraph->products().at(asset).fingerprint);
+            if (sceneHears(*impl_, a.id, failed ? &a.text : nullptr)) continue;
+            if (!failed) inst.asked.insert(asset);
         } else if (a.task) {
             auto outcome = impl_->tasks ? impl_->tasks->result(a.id) : std::nullopt;
             if (!outcome) continue;

@@ -68,8 +68,9 @@ struct OptimizeSettings {
 struct SceneEntry {
     SceneId id;
     std::string path;
+    std::string name;  // What scripts and other scenes call it: that of the file, unless project.haniya says otherwise.
 };
-// What scene files call by an id: a file, or content that modules declare with defineAsset. With
+// What scene files call by an id: a file, content that modules declare, or another scene file by its name. With
 // `member` only that part of a model.
 struct AssetEntry {
     AssetId id;

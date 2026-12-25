@@ -147,10 +147,17 @@ std::optional<Error> readScenes(const Json& doc, const char* start, ProjectManif
     if (auto error = entries("scenes", [&](const Json& item, const std::string& id, const std::string& where) -> std::optional<Error> {
             auto parsed = base::parseId<SceneId>(id, where + ".id");
             if (auto* error = std::get_if<Error>(&parsed)) return *error;
-            SceneEntry entry{std::get<SceneId>(parsed), {}};
+            SceneEntry entry{std::get<SceneId>(parsed), {}, {}};
             if (std::any_of(m.scenes.begin(), m.scenes.end(), [&](const SceneEntry& s) { return s.id == entry.id; }))
                 return Error{ErrorCode::Conflict, where + ".id", "used twice"};
             if (auto error = file(item, where, entry.path)) return error;
+            entry.name = base::pathText(base::pathOf(entry.path).stem());
+            if (item.contains("name")) {
+                if (!item.at("name").is_string() || item.at("name").template get<std::string>().empty()) return Error{ErrorCode::InvalidValue, where + ".name", "expected text"};
+                entry.name = item.at("name").template get<std::string>();
+            }
+            if (std::any_of(m.scenes.begin(), m.scenes.end(), [&](const SceneEntry& s) { return s.name == entry.name; }))
+                return Error{ErrorCode::Conflict, where, "two scenes are called " + entry.name + "; give this one another \"name\""};
             m.scenes.push_back(std::move(entry));
             return std::nullopt;
         })) return error;

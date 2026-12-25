@@ -1,5 +1,6 @@
 // What content becomes for a running game: resources to draw with, fonts and sounds.
 #include "Internal.hpp"
+#include "Scenes.hpp"
 #include <haniya/content/Evaluate.hpp>
 #include <haniya/content/Parallel.hpp>
 #include <set>
@@ -223,6 +224,7 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
     const auto& services = inst.host->services;
     auto roots = startRoots(inst);
     roots.insert(roots.end(), inst.asked.begin(), inst.asked.end());
+    for (auto& scene : sceneRoots(*inst.host, false)) roots.push_back(std::move(scene));
     const auto indices = madeOf(inst, roots);
     std::set<std::string_view> wanted;
     for (const auto i : indices) if (!inst.contentNodes[i].internal) wanted.insert(inst.contentNodes[i].key);
