@@ -45,7 +45,8 @@ void emitPipelineDts(std::ostream& out) {
     out << "    outputTarget?: string; outputTexture?: TextureHandle | null; outputMip?: number; outputLayer?: number;\n";
     out << "    /** For a shader that declares outputs, by their names, instead of outputTarget and outputTexture. All have the same size. */\n";
     out << "    outputs?: Record<string, PassOutputInput>;\n";
-    out << "    /** A \"d32f\" target or \"sceneDepth\" to test and write depth in. clearDepth: by default only with renderScene. */\n";
+    out << "    /** A \"d32f\" target or \"sceneDepth\" to test and write depth in. clearDepth: by default only with renderScene.\n"
+           "        With render.antialias.samples \"sceneDepth\" has the depth of the first sample; on thin edges it is not that of a pass that draws without multisample. */\n";
     out << "    depthTarget?: string; clearDepth?: boolean;\n";
     out << "    clearColor?: [number, number, number, number] | null;\n";
     out << "    /** Draws the scene as it looks; with a shader that has the \"output\" hook, what that keeps of every surface, such as normals for later passes.\n"

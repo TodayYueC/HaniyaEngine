@@ -368,6 +368,7 @@ std::string assetKeyOf(JSContext* ctx, JSValueConst v);  // Of a key or a conten
 JSValue operatorFunction(JSContext* ctx, std::string_view name);
 JSValue declareNode(JSContext* ctx, Instance& inst, content::Node node);  // Without a name of its own.
 const content::Node* findNodeByKey(const Instance& inst, const std::string& key);
+Error keyTaken(const Instance& inst, const std::string& key);
 JSValue makeNodeRef(JSContext* ctx, const std::string& key, const std::string& op);
 // defineAsset(key, node or function, options); `through` and `places` as in Generating.
 JSValue defineAsset(JSContext* ctx, int argc, JSValueConst* argv, JSValueConst through, bool places);

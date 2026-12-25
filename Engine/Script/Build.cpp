@@ -194,7 +194,7 @@ public:
             for (auto& input : node.inputs) input = absolute(input, base);
             if (inst_.contentKeys.contains(node.key)) {
                 generating_ = nullptr;
-                return throwError(ctx, Error{ErrorCode::Conflict, node.key, "duplicate content node key"});
+                return throwError(ctx, keyTaken(inst_, node.key));
             }
             node.location = call.location;
             inst_.contentKeys.emplace(node.key, inst_.contentNodes.size());

@@ -194,11 +194,42 @@ void graphs() {
 }
 }
 
+// A tree of leaves that are no pixel wide each stays a tree; rivets may go one by one.
+void leaves() {
+    MeshData tree;
+    const auto leaf = [&](MeshData& to, base::Vec3 at, float size) {
+        const auto first = std::uint32_t(to.positions.size());
+        for (const auto [x, y] : {std::pair{-1.f, -1.f}, {1.f, -1.f}, {1.f, 1.f}, {-1.f, 1.f}}) to.positions.push_back(at + base::Vec3{x * size, y * size, 0});
+        for (const auto i : {0u, 1u, 2u, 0u, 2u, 3u}) to.indices.push_back(first + i);
+    };
+    for (int i = 0; i < 4000; ++i) leaf(tree, {std::sin(float(i) * 12.9f) * 2, std::sin(float(i) * 78.2f) * 2, std::sin(float(i) * 37.7f) * 2}, .02f + .0001f * float(i % 200));
+    const auto area = [](const MeshData& m, const std::uint32_t* at, std::size_t count) {
+        double sum = 0;
+        for (std::size_t i = 0; i < count; i += 3) sum += base::length(base::cross(m.positions[at[i + 1]] - m.positions[at[i]], m.positions[at[i + 2]] - m.positions[at[i]])) / 2;
+        return sum;
+    };
+    ok(content::addLevels(tree));
+    show("leaves", tree);
+    const auto all = area(tree, tree.indices.data(), tree.indices.size());
+    for (const auto& l : tree.levels) {
+        const auto lost = all - area(tree, &tree.levelIndices[l.first], l.count);
+        CHECK(lost <= all / 9 || l.error >= .99 * std::sqrt(lost));
+    }
+
+    auto ball = value(content::sphere(1, 96, 48, plenty));
+    for (int i = 0; i < 200; ++i) leaf(ball, {std::sin(float(i)), std::cos(float(i)), 1.1f}, .004f);
+    ball.normals.clear(), ball.uvs.clear(), ball.tangents.clear();
+    ok(content::addLevels(ball));
+    show("ball with rivets", ball);
+    CHECK(ball.levels.size() >= 5 && ball.levels.front().error < .02f);
+}
+
 int main() {
     try {
         chains();
         clusters();
         graphs();
+        leaves();
     } catch (const std::exception& e) {
         std::cerr << e.what() << "\n";
         return 1;

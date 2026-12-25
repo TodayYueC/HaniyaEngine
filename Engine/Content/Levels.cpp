@@ -5,6 +5,8 @@
 #include <array>
 #include <atomic>
 #include <cfloat>
+#include <cmath>
+#include <map>
 #include <span>
 #include <thread>
 
@@ -20,6 +22,27 @@ float uvWeight(const render::MeshData& m, const std::vector<render::Vec2>& uvs) 
         area += std::abs(double(b.x - a.x) * (c.y - a.y) - double(c.x - a.x) * (b.y - a.y)) / 2;
     }
     return area > 0 ? float(1 / std::sqrt(area / double(m.indices.size() / 3))) : 0;
+}
+
+double areaOf(const std::vector<base::Vec3>& positions, const std::uint32_t* t) {
+    return base::length(base::cross(positions[t[1]] - positions[t[0]], positions[t[2]] - positions[t[0]])) / 2;
+}
+
+// The connected piece that each vertex belongs to, by the number of one of its vertices.
+std::vector<std::uint32_t> pieces(const std::vector<base::Vec3>& positions, const std::vector<std::uint32_t>& indices) {
+    std::vector<std::uint32_t> up(positions.size());
+    meshopt_generatePositionRemap(up.data(), &positions[0].x, positions.size(), sizeof(base::Vec3));
+    const auto top = [&](std::uint32_t i) {
+        while (up[i] != i) i = up[i] = up[up[i]];
+        return i;
+    };
+    for (std::size_t i = 0; i < indices.size(); i += 3) {
+        const auto a = top(indices[i]);
+        up[top(indices[i + 1])] = a;
+        up[top(indices[i + 2])] = a;
+    }
+    for (std::uint32_t i = 0; i < up.size(); ++i) up[i] = top(i);
+    return up;
 }
 
 // The triangles in groups of at most `most` that lie together: halves along the longest side, again and again.
@@ -107,6 +130,7 @@ Status addLevels(render::MeshData& m, const LevelSettings& settings) {
         }
     };
     std::vector<Chain> chains;
+    const auto piece = pieces(positions, m.indices);
     for (std::uint32_t part = 0; part < parts.size(); ++part) {
         const auto full = std::span(m.indices).subspan(parts[part].first, parts[part].count);
         const auto triangles = full.size() / 3;
@@ -132,6 +156,22 @@ Status addLevels(render::MeshData& m, const LevelSettings& settings) {
         unsigned options = meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPermissive | meshopt_SimplifyPrune | meshopt_SimplifyErrorClamped;
         if (chains.size() > 1) options |= meshopt_SimplifySparse;
         if (c.cluster != render::MeshLevel::whole) c.add(c.source, vertices, 0);
+        std::map<std::uint32_t, double> areas;  // Of its pieces.
+        double whole = 0;
+        for (std::size_t i = 0; i < c.source.size(); i += 3) {
+            const auto area = areaOf(positions, &c.source[i]);
+            areas[piece[c.source[i]]] += area;
+            whole += area;
+        }
+        // Pieces that are left out are too small to see one by one, but not the thousand leaves of a tree. Up to a tenth of all
+        // may be missing; more counts with its whole area.
+        const auto missing = [&](const std::vector<std::uint32_t>& made) {
+            auto lost = areas;
+            for (std::size_t i = 0; i < made.size() && !lost.empty(); i += 3) lost.erase(piece[made[i]]);
+            double area = 0;
+            for (const auto& [_, each] : lost) area += each;
+            return area > whole / 10 ? float(std::sqrt(area)) : 0.f;
+        };
         std::vector<std::uint32_t> made;
         std::size_t before = c.source.size();
         float error = 0, start = 0;
@@ -143,7 +183,7 @@ Status addLevels(render::MeshData& m, const LevelSettings& settings) {
             // Shapes that cannot get simpler have no use for more levels.
             if (made.empty() || made.size() > before - before / 8) break;
             before = made.size();
-            error = std::max(error, start + off);
+            error = std::max({error, start + off, missing(made)});
             c.add(made, vertices, error);
             if (c.source.size() / 3 > 65536) c.source = made, start = error;
         }

@@ -146,7 +146,7 @@ void namedFunctions() {
     game.reload();
     runs(game.reload(), 3, "a function made while loading was taken for known");
     need(game.slow.empty(), "what takes no time was called slow");
-    game.change("dist/numbers.js", "(x) => tools", "(x) => { for (let i = 0; i < 2e7; ++i); return 1; }, was = (x) => tools");
+    game.change("dist/numbers.js", "(x) => tools", "(x) => { for (let i = 0; i < 1e8; ++i); return 1; }, was = (x) => tools");
     game.reload();
     need(game.slow.size() == 1 && game.slow[0].find("lerp of dist/numbers.js, which holds a function made while loading") != std::string::npos,
          "slow content was not told: " + (game.slow.empty() ? "nothing" : game.slow[0]));

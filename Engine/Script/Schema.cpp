@@ -219,7 +219,8 @@ std::string buildModuleDts(const content::Registry& registry,
    *   Outputs output(Surface s, SurfaceContext ctx), through a pass with renderScene. It says what the pass keeps of
    *   every surface it draws; shadedColor(s) there is the colour the scene shows, standardLighting(s) the engine's light.
    * - "pass" (full-screen passes and renderTexture): float4 effect(float2 uv).
-   * - "compute": [shader("compute")] csMain. "raw": vsMain and fsMain.
+   * - "compute": [shader("compute")] csMain. "raw": vsMain and fsMain, where y = 1 of a position is the top of the picture; each of
+   *   both calls bindMaterial(0u) before it reads an input.
    * Inputs appear as u.<uniform>, sample_<texture>(uv), sampleLevel_<texture>(uv, lod), load_<texture>(int2 texel, mip),
    * extent_<texture>(), buffer_<name> and attr_<name>.
    */

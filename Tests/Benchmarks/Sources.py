@@ -62,8 +62,9 @@ def main():
                 said = haniya("v2", "--gpu", args.gpu, root / f"{world}-{name}", request)
                 out["device"], found[name]["gpuBytes"] = said["device"], said["results"][-1]["gpuBytes"]
                 a, b = Picture(root / f"{world}-coded.png"), Picture(shot)
-                worst = max(max(abs(p - q) for p, q in zip(a.rgb(x, y), b.rgb(x, y))) for y in range(0, size[1], 3) for x in range(0, size[0], 3))
-                found[name]["largestDifferenceToCoded"] = worst
+                # A file holds turned things as matrices, so the last bit of a place can be another and an edge falls on the pixel beside it.
+                apart = [max(abs(p - q) for p, q in zip(a.rgb(x, y), b.rgb(x, y))) for y in range(size[1]) for x in range(size[0])]
+                found[name]["pixelsUnlikeCoded"], found[name]["largestDifferenceToCoded"] = sum(d > 8 for d in apart), max(apart)
             for _ in range(args.rounds):  # In turns, so that whatever else the computer does meets all of them.
                 for name in VARIANTS:
                     seen = haniya("profile", "--gpu", args.gpu, "--size", args.size, "--warmup", 120, "--steps", 600, root / f"{world}-{name}")

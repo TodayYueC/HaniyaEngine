@@ -172,7 +172,7 @@ JSValue jsGenOp(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
                inst->contentNodes[it->second].params == node.params) {
         return makeNodeRef(ctx, node.key, opName);  // The build has loaded this file.
     } else if (hasNodeKey(*inst, node.key))
-        return throwError(ctx, Error{ErrorCode::Conflict, node.key, "duplicate content node key"});
+        return throwError(ctx, keyTaken(*inst, node.key));
     if (node.memberPath.empty() && !node.internal) node.memberPath.push_back(node.key);
     const std::string key = node.key;
     addNode(ctx, *inst, std::move(node));
@@ -210,6 +210,11 @@ Result<content::Node> nameNode(JSContext* ctx, const Instance& inst, const std::
 }
 }  // namespace
 
+Error keyTaken(const Instance& inst, const std::string& key) {
+    const auto& first = inst.contentNodes[inst.contentKeys.at(key)];
+    return {ErrorCode::Conflict, key, "duplicate asset key: " + (first.location.empty() ? first.op + " has it" : first.op + " at " + first.location + " has it") + "; meshes, images, sounds and models share their keys"};
+}
+
 JSValue defineAsset(JSContext* ctx, int argc, JSValueConst* argv, JSValueConst through, bool places) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->registering)
@@ -217,8 +222,8 @@ JSValue defineAsset(JSContext* ctx, int argc, JSValueConst* argv, JSValueConst t
     if (argc < 2 || !JS_IsString(argv[0]))
         return throwError(ctx, Error{ErrorCode::InvalidValue, "defineAsset", "expected defineAsset(key, nodeOrFn, opts?)"});
     const std::string key = jsReadString(ctx, argv[0]);
-    if (key.empty() || hasNodeKey(*inst, key))
-        return throwError(ctx, Error{ErrorCode::Conflict, key, "empty or duplicate asset key"});
+    if (key.empty()) return throwError(ctx, Error{ErrorCode::InvalidValue, "defineAsset", "the key is empty"});
+    if (hasNodeKey(*inst, key)) return throwError(ctx, keyTaken(*inst, key));
     JSValue target = JS_UNDEFINED;
     if (JS_IsFunction(ctx, argv[1])) {
         auto generator = readGenerator(ctx, key, argc >= 3 ? argv[2] : JS_UNDEFINED);
@@ -324,7 +329,7 @@ JSValue jsGroupAdd(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
         joined += fullPath[i];
     }
     if (hasNodeKey(*inst, joined))
-        return throwError(ctx, Error{ErrorCode::Conflict, joined, "duplicate group asset key"});
+        return throwError(ctx, keyTaken(*inst, joined));
     const content::Node* found = findNodeByKey(*inst, srcKey);
     if (!found)
         return throwError(ctx, Error{ErrorCode::MissingInput, joined, "content node not found"});
