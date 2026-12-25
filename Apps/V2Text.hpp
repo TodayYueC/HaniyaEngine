@@ -22,21 +22,41 @@ public:
             if (auto err = text::install(world)) return err;
             return state->ensureLoaded(resources);
         };
-        cb.measureText = [state](std::string_view utf8, const script::TextStyle& style) -> base::Result<script::TextMetrics> {
-            auto font = state->fontNamed(style.font, "measureText");
-            if (auto* err = std::get_if<base::Error>(&font)) return *err;
-            auto layout = state->library->layout(utf8, std::get<text::FontId>(font), styleOf(style));
-            if (auto* err = std::get_if<base::Error>(&layout)) return *err;
-            return metricsOf(std::get<text::Layout>(layout));
+        cb.measureText = [state](const script::TextContent& content) -> base::Result<script::TextMetrics> {
+            auto spans = state->spansOf(content, "measureText");
+            if (auto* err = std::get_if<base::Error>(&spans)) return *err;
+            const auto& [font, list] = std::get<Spans>(spans);
+            auto details = state->library->details(list, font, styleOf(content.style));
+            if (auto* err = std::get_if<base::Error>(&details)) return *err;
+            const auto& d = std::get<text::Details>(details);
+            return metricsOf(d, d.lines.size());
         };
-        cb.textOutline = [state](std::string_view utf8, const script::TextStyle& style) -> base::Result<script::TextOutline> {
-            auto font = state->fontNamed(style.font, "CanvasTexture.text");
-            if (auto* err = std::get_if<base::Error>(&font)) return *err;
-            auto outline = state->library->outline(utf8, std::get<text::FontId>(font), styleOf(style));
+        cb.layoutText = [state](const script::TextContent& content) -> base::Result<script::TextLayout> {
+            auto spans = state->spansOf(content, "layoutText");
+            if (auto* err = std::get_if<base::Error>(&spans)) return *err;
+            const auto& [font, list] = std::get<Spans>(spans);
+            auto details = state->library->details(list, font, styleOf(content.style));
+            if (auto* err = std::get_if<base::Error>(&details)) return *err;
+            const auto& d = std::get<text::Details>(details);
+            script::TextLayout out;
+            out.metrics = metricsOf(d, d.lines.size());
+            for (const auto& l : d.lines) out.lines.push_back({l.from, l.to, l.left, l.right, l.baseline, l.top, l.bottom, l.backwards});
+            for (const auto& l : d.letters) out.letters.push_back({l.at, l.line, l.left, l.right, l.backwards});
+            for (const auto& o : d.objects) out.objects.push_back({o.span, o.x0, o.y0, o.x1, o.y1});
+            return out;
+        };
+        cb.textOutline = [state](const script::TextContent& content) -> base::Result<script::TextOutline> {
+            auto spans = state->spansOf(content, "CanvasTexture.text");
+            if (auto* err = std::get_if<base::Error>(&spans)) return *err;
+            const auto& [font, list] = std::get<Spans>(spans);
+            auto outline = state->library->outline(list, font, styleOf(content.style), content.pixels > 0 ? content.pixels * content.style.size : float(text::Library::picturesPerEm));
             if (auto* err = std::get_if<base::Error>(&outline)) return *err;
             auto& o = std::get<text::Outline>(outline);
-            const auto metrics = metricsOf(o);
-            return script::TextOutline{std::move(o.commands), metrics};
+            script::TextOutline out;
+            out.metrics = metricsOf(o, o.lines);
+            for (auto& part : o.parts) out.parts.push_back({part.span, std::move(part.commands)});
+            for (auto& p : o.pictures) out.pictures.push_back({{p.x0, p.y0, p.x1, p.y1}, p.width, p.height, p.span, std::move(p.pixels)});
+            return out;
         };
         cb.prepareFont = [state](const std::string& name, const content::FontAsset& font) -> base::Result<std::function<void()>> {
             auto loaded = state->library->load(font.bytes, name, font.face);
@@ -45,17 +65,18 @@ public:
             return std::function<void()>([state, name, id] { state->use(name, id); });
         };
         cb.setLabel = [state](world::StepContext& ctx, world::Target target, const script::LabelDesc& desc) -> world::Status {
-            auto font = state->fontNamed(desc.font, "setLabel");
-            if (auto* err = std::get_if<base::Error>(&font)) return *err;
+            auto spans = state->spansOf(desc.content, "setLabel");
+            if (auto* err = std::get_if<base::Error>(&spans)) return *err;
+            auto& [font, list] = std::get<Spans>(spans);
+            const auto style = styleOf(desc.content.style);
+            if (auto err = state->library->validate(list, font, style)) return err;
             text::Label label;
-            label.text = desc.text;
-            label.size = desc.size;
-            label.align = desc.align == 1 ? text::Align::Center : desc.align == 2 ? text::Align::Right : text::Align::Left;
-            label.lineHeight = desc.lineHeight;
-            label.maxWidth = desc.maxWidth;
-            label.baseline = text::Baseline(desc.baseline);
+            label.size = style.size, label.align = style.align, label.lineHeight = style.lineHeight, label.maxWidth = style.maxWidth, label.baseline = style.baseline;
+            label.direction = style.direction, label.anywhere = style.anywhere, label.language = style.language;
+            if (list.size() == 1 && list[0] == text::Span{list[0].text}) label.text = std::move(list[0].text);
+            else label.spans = std::move(list);
             label.color = desc.color;
-            label.font = std::get<text::FontId>(font);
+            label.font = font;
             label.layers = desc.layers;
             label.pickable = desc.pickable;
             if (auto err = text::validate(label)) return err;
@@ -87,17 +108,21 @@ public:
             }
             state->pendingUpdates.clear();
             if (!state->labels) return {};
-            return state->labels->update(world);
+            if (auto err = state->labels->update(world)) return err;
+            if (const auto& skipped = state->labels->skipped(); !skipped.empty()) return skipped.front().error;
+            return {};
         };
         return cb;
     }
 
 private:
+    using Spans = std::pair<text::FontId, std::vector<text::Span>>;
+
     static text::Style styleOf(const script::TextStyle& s) {
-        return {s.size, s.align == 1 ? text::Align::Center : s.align == 2 ? text::Align::Right : text::Align::Left, s.lineHeight, s.maxWidth, text::Baseline(s.baseline)};
+        return {s.size, text::Align(s.align), s.lineHeight, s.maxWidth, text::Baseline(s.baseline), text::Direction(s.direction), s.breakWords, s.language};
     }
-    template<class T> static script::TextMetrics metricsOf(const T& t) {
-        return {t.right - t.left, t.top - t.bottom, t.left, t.right, t.bottom, t.top, t.lines, t.missing};
+    template<class T> static script::TextMetrics metricsOf(const T& t, std::size_t lines) {
+        return {t.right - t.left, t.top - t.bottom, t.left, t.right, t.bottom, t.top, std::uint32_t(lines), t.missing};
     }
 
     using PendingKey = std::pair<std::uint64_t, std::uint32_t>;
@@ -142,6 +167,30 @@ private:
                                              : "no font named '" + name + "'; project.haniya and asset.font have " + known};
         }
 
+        // Sizes in em, as the library has them.
+        base::Result<Spans> spansOf(const script::TextContent& content, const char* user) const {
+            auto font = fontNamed(content.style.font, user);
+            if (auto* err = std::get_if<base::Error>(&font)) return *err;
+            Spans out{std::get<text::FontId>(font), {}};
+            const float em = content.style.size;
+            for (const auto& s : content.spans) {
+                text::Span span{s.text};
+                if (!s.font.empty()) {
+                    auto own = fontNamed(s.font, user);
+                    if (auto* err = std::get_if<base::Error>(&own)) return *err;
+                    span.font = std::get<text::FontId>(own);
+                }
+                if (s.size) span.scale = *s.size / em;
+                span.rise = s.rise / em, span.spacing = s.spacing / em;
+                span.color = s.color, span.features = s.features;
+                if (s.outline) span.edge = text::Span::Edge{s.outline->width / em, s.outline->color};
+                if (s.shadow) span.shadow = text::Span::Shadow{s.shadow->x / em, s.shadow->y / em, s.shadow->blur / em, s.shadow->color};
+                if (s.object) span.object = text::Span::Object{(*s.object)[0] / em, (*s.object)[1] / em, (*s.object)[2] / em};
+                out.second.push_back(std::move(span));
+            }
+            return out;
+        }
+
         // Makes a loaded font available, in place of an earlier one with its name.
         void use(const std::string& name, text::FontId id) {
             if (const auto old = fonts.find(name); old != fonts.end()) std::replace(order.begin(), order.end(), old->second, id);
@@ -161,7 +210,7 @@ private:
         }
 
         world::Status ensureLoaded(render::Resources& resources) {
-            auto libRes = text::Library::create(1024, 16384);
+            auto libRes = text::Library::create(1024, 4096);
             if (auto* err = std::get_if<base::Error>(&libRes)) return *err;
             library = std::get<std::unique_ptr<text::Library>>(std::move(libRes));
 

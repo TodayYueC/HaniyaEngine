@@ -19,7 +19,7 @@
 
 ```json
 { "format": 1, "name": "@me/kit", "version": "1.0.0", "summary": "一句话说明", "use": "runtime",
-  "entry": "src/index.ts", "library": "my_kit", "abi": 6,
+  "entry": "src/index.ts", "library": "my_kit", "abi": 7,
   "dependencies": { "@haniya/other": "^1.0" }, "license": "MIT", "licenses": ["LICENSE.txt"] }
 ```
 
@@ -32,6 +32,8 @@
 | `licenses` | 至少一个许可证文件，随使用它的游戏发行 |
 
 `entry` 与 `library` 至少有一个。写错的字段名会报错。
+
+**包可以自带素材**：`asset.font("@me/kit/fonts/icons.ttf")` 这样以包名开头的路径从包的文件夹读取，包自己与使用它的工程都能写。素材与工程自己的一样处理，只有真正声明过的才进发行版。包没有写进 `project.haniya` 时报错会说明。
 
 ## 3. 怎样进入游戏
 

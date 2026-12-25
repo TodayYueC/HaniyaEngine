@@ -101,12 +101,15 @@ void randomNumbers() {
 
 void textures() {
     Rig rig;
-    rig.services.textOutline = [](std::string_view text, const script::TextStyle& style) -> base::Result<script::TextOutline> {
+    rig.services.textOutline = [](const script::TextContent& content) -> base::Result<script::TextOutline> {
         // One box per byte, a third of the size apart.
         script::TextOutline out;
+        const auto& text = content.spans.at(0).text;
+        const auto& style = content.style;
+        out.parts.push_back({0, {}});
         for (std::size_t i = 0; i < text.size(); ++i) {
             const double x = double(i) * style.size / 2, w = style.size / 4;
-            for (double v : {0., x, 0., 1., x + w, 0., 1., x + w, double(style.size) / 2, 1., x, double(style.size) / 2, 4.}) out.commands.push_back(v);
+            for (double v : {0., x, 0., 1., x + w, 0., 1., x + w, double(style.size) / 2, 1., x, double(style.size) / 2, 4.}) out.parts[0].commands.push_back(v);
         }
         out.metrics = {float(text.size()) * style.size / 2, style.size, 0, 0, -style.size / 4, style.size / 2, 1, 0};
         return out;

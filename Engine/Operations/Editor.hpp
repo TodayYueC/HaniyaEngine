@@ -5,6 +5,7 @@
 
 namespace haniya::operations {
 struct SceneEditor::Impl {
+    std::optional<runtime::ProjectManifest> manifest;  // As it was opened, for its packages.
     // Changes the document, asking the session that shows the state before it.
     using Operation = std::function<void(runtime::Session&, State&)>;
     struct Step {

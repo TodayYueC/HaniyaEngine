@@ -155,11 +155,14 @@ void run(const std::filesystem::path& folder) {
         files["cut.fnt"] = whole.substr(0, whole.size() - 9);
         check(!open("cut.fnt").value, std::string(name) + " cut short should not load");
     }
-    // Colours have no place in text that takes the colour of its label.
+    // Colours stay, as pictures beside the outlines.
     auto coloured = tga(drawing);
     coloured[18] = 0;
     files["tiny.tga"] = coloured;
-    check(open("text.fnt").losses.size() == 1 && !open("text.fnt", {{"strict", "1"}}).value, "lost colours are told");
+    const auto seen = open("text.fnt");
+    check(seen.losses.empty() && good(seen).bytes != tiny.bytes, "colours are kept");
+    const std::string bytes(good(seen).bytes.begin(), good(seen).bytes.end());
+    check(bytes.find("sbix") != bytes.npos && bytes.find("\x89PNG") != bytes.npos && std::string(tiny.bytes.begin(), tiny.bytes.end()).find("sbix") == bytes.npos, "pictures are in the font");
 }
 }
 

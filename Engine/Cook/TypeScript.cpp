@@ -179,7 +179,7 @@ private:
     Result<std::string> check(const std::atomic<bool>& enough) {
         Json paths{{"@haniya/engine", {shown(kept_ / "engine.d.ts")}}};
         for (const auto& p : places_.packages) if (!p.entry.empty()) paths[p.name] = {shown(p.folder / base::pathOf(p.entry))};
-        Json options{{"target", "ES2022"}, {"module", "ESNext"}, {"moduleResolution", "bundler"}, {"strict", true}, {"skipLibCheck", false}, {"noEmit", true}, {"types", Json::array()},
+        Json options{{"target", "ES2023"}, {"module", "ESNext"}, {"moduleResolution", "bundler"}, {"strict", true}, {"skipLibCheck", false}, {"noEmit", true}, {"types", Json::array()},
                      {"paths", std::move(paths)}};
         if (!job_.check) options["incremental"] = true, options["tsBuildInfoFile"] = shown(kept_ / "types.json");
         const auto config = kept_ / "tsconfig.json";

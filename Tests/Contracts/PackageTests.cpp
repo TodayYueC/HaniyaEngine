@@ -31,8 +31,8 @@ Files game() {
     Files out{{"Game.exe", "MZ"}, {"dist/main.js", "export {};\n"}, {"dist/npm/a.js", "export {};\n"}, {"built/content.bin", std::string(300000, 'c')}, {"Extensions/lib.dll", "x"}, {"formats/webp.dll", "x"},
               {"formats/webp.txt", "license"}, {"licenses/npm.txt", "license"}};
     out["project.haniya"] = R"({"format":2,"id":"66666666666666666666666666666666","name":"Game","entry":"dist/main.js","extensions":["Extensions/lib"],"built":{"content":"built/content.bin","sha256":")" + std::string(64, '0') + R"(","modules":[]}})";
-    for (const char* name : {"LICENSE", "ThirdParty.md", "Noto-OFL.txt", "cgltf.txt", "curl.txt", "dr_libs.txt", "earcut.txt", "enet.txt", "freetype.txt", "harfbuzz.txt", "jsmn.txt", "json.txt", "lua.txt",
-                             "meshoptimizer.txt", "ogg.txt", "opus.txt", "quickjs-ng.txt", "sdl3.txt", "stb.txt", "vma.txt", "volk.txt", "vorbis.txt", "vulkan-headers.txt", "wuffs.txt"})
+    for (const char* name : {"LICENSE", "ThirdParty.md", "Noto-OFL.txt", "cgltf.txt", "curl.txt", "dr_libs.txt", "earcut.txt", "enet.txt", "freetype.txt", "harfbuzz.txt", "jsmn.txt", "libunibreak.txt", "json.txt", "lua.txt",
+                             "meshoptimizer.txt", "ogg.txt", "opus.txt", "quickjs-ng.txt", "sdl3.txt", "sheenbidi.txt", "stb.txt", "vma.txt", "volk.txt", "vorbis.txt", "vulkan-headers.txt", "wuffs.txt"})
         out[std::string("licenses/") + name] = "license";
     return out;
 }

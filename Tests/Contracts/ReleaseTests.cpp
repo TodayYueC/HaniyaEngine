@@ -240,12 +240,14 @@ const kit = {
   later: () => defineAsset("later", gen.box({ width: 9 }), { lifetime: "load" }),
   double: (x) => x * 2,
 };
+const sizes = new Map(), icon = (name, shape) => { sizes.set(name, defineAsset("icon/" + name, shape).key); };
+icon("key", gen.box({ width: 0.17 }));  // Made from what is made on the way in, by a function that also changes what the game reads.
 const rock = kit.rock("rock", 3), trees = ["a", "b"].map((n) => kit.tree(n)), later = kit.later();
-defineSystem({ name: "uses", reads: [], writes: [], run() { kit.double(2); } });
-console.log(rock.key, trees.map((t) => t.key).join(), later.key, kit.double(4));
+defineSystem({ name: "uses", reads: [], writes: [], run() { kit.double(2); sizes.size; } });
+console.log([...sizes].join(), rock.key, trees.map((t) => t.key).join(), later.key, kit.double(4));
 )");
     const auto js = same(f, release(f, cache));
-    need(has(js, "double: (x)") && has(js, "kit.later()") && !has(js, "kit.rock("), "wrong parts are left:\n" + js);
+    need(has(js, "double: (x)") && has(js, "kit.later()") && !has(js, "kit.rock(") && has(js, "icon(\"key\"") && !has(js, "0.17"), "wrong parts are left:\n" + js);
 }
 
 void shared() {

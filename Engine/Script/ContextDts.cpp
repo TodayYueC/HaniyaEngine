@@ -156,10 +156,34 @@ void emitContextDts(std::ostream& out) {
   }
   export interface SoundChange { gain?: number; pan?: number; rate?: number; loop?: boolean; /** Seconds over which gain, pan and rate move to the new values. */ fade?: number; }
   export interface BusOptions { gain?: number; paused?: boolean; fade?: number; }
-  export interface TextStyle { size?: number; /** A name from "fonts" in project.haniya or the key of an asset.font; the default font otherwise. */ font?: string; align?: "left" | "center" | "right"; lineHeight?: number; maxWidth?: number;
-    /** What of the text stands on y = 0: the line the first letters stand on (alphabetic, the default), or the top, the middle or the bottom of all lines. */ baseline?: "alphabetic" | "top" | "middle" | "bottom"; }
+  export interface TextStyle { size?: number; /** A name from "fonts" in project.haniya or the key of an asset.font; the default font otherwise. */ font?: string; /** Which part of the lines is at x = 0. start and end are left and right, and the other way round for text that is read from the right. */ align?: TextAlign; lineHeight?: number; maxWidth?: number;
+    /** What of the text stands on y = 0: the line the first letters stand on (alphabetic, the default), or the top, the middle or the bottom of all lines. */ baseline?: "alphabetic" | "top" | "middle" | "bottom";
+    /** Where paragraphs begin: "auto", the default, goes by the first letter. */ direction?: "auto" | "ltr" | "rtl";
+    /** Lets words that are wider than maxWidth go on in the next line. */ breakWords?: boolean;
+    /** Such as "ja" or "zh-Hans": picks between forms of a letter, and where lines may break. */ language?: string;
+    /** Added between characters, in the unit of size. */ letterSpacing?: number;
+    /** Of OpenType, such as "tnum, -liga". */ features?: string;
+    /** Around the letters of a label, up to about a seventh of the size wide. Black by default. */ outline?: TextOutline | null;
+    /** Behind the letters of a label; blur is how soft it is, up to a seventh of the size. */ shadow?: TextShadow | null; }
+  export interface TextOutline { width: number; color?: Vec4Tuple; }
+  export interface TextShadow { x?: number; /** Up; below the letters it is negative. */ y?: number; blur?: number; color?: Vec4Tuple; }
+  export type TextAlign = "left" | "center" | "right" | "start" | "end";
+  /** A part of a text that looks different. With a width it is room for something else, such as an icon; layoutText says where. Sizes are in the unit of TextStyle.size. */
+  export interface TextSpan { text?: string; font?: string; size?: number; /** Linear, as for labels. */ color?: Vec4Tuple; /** Of its baseline. */ rise?: number; letterSpacing?: number; features?: string; /** null for none, where the text has one. */ outline?: TextOutline | null; shadow?: TextShadow | null;
+    width?: number; /** Above the baseline. */ height?: number; /** Below it. */ depth?: number; }
+  export type TextContent = string | readonly (string | TextSpan)[];
+  /** Where all is, with y up as in labels. Characters are counted like those of a string, over all spans; room for something else counts as one. */
+  export interface TextLayout {
+    readonly width: number; readonly height: number; readonly left: number; readonly right: number; readonly top: number; readonly bottom: number; readonly missing: number;
+    /** `to` is behind the last character of the line, spaces included and a newline not. */
+    readonly lines: readonly { readonly from: number; readonly to: number; readonly left: number; readonly right: number; readonly baseline: number; readonly top: number; readonly bottom: number; readonly rtl: boolean }[];
+    /** What a reader sees as one letter, which may be several characters, in the order of the text. */
+    readonly letters: readonly { readonly at: number; readonly line: number; readonly left: number; readonly right: number; readonly rtl: boolean }[];
+    /** Of spans with a width. */
+    readonly objects: readonly { readonly span: number; readonly left: number; readonly right: number; readonly top: number; readonly bottom: number }[];
+  }
   export interface TextMetrics { width: number; height: number; lines: number; missing: number; }
-  export interface LabelDesc extends TextStyle { text: string; color?: Vec4Tuple; layers?: number; pickable?: boolean; }
+  export interface LabelDesc extends TextStyle { text: TextContent; /** Of parts without their own. Its alpha counts for all, and the pictures of emoji keep their colours. */ color?: Vec4Tuple; layers?: number; pickable?: boolean; }
   /** Pixels of the texture, and of an animated file its frames. With columns they are in rows from the top left of one picture, without they are its layers. */
   export interface ImageInfo {
     readonly width: number; readonly height: number; readonly layers: number; /** As in createTexture, or a compressed one such as "bc7". */ readonly format: string; readonly alpha: boolean;
@@ -289,7 +313,9 @@ void emitStepContextDts(std::ostream& out) {
      * replace names components: entities that have them all and are not in the state are destroyed.
      */
     restore(state: WorldState, options?: { replace?: readonly QueryableRef[] }): { entities: (EntityId | undefined)[]; lost: string[] };
-    measureText(text: string, style?: TextStyle): TextMetrics;
+    measureText(text: TextContent, style?: TextStyle): TextMetrics;
+    /** Lines, letters and room for icons: for carets, selections, links and text that appears letter by letter. */
+    layoutText(text: TextContent, style?: TextStyle): TextLayout;
     setLabel(entity: EntityId, desc: LabelDesc): void;
     /** Starts with this step's commit. The handle stays harmless after the sound has ended. A name, an asset, or what the next two return. */
     playSound(sound: string | ContentNode | MadeSound | SoundStream, opts?: SoundOptions): SoundHandle;

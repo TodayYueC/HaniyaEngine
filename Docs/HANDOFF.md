@@ -5,7 +5,7 @@
 
 ## 当前状态：`M3` 全部完成，`M4` 进行中（维护者 2026-12-25 已发话继续）
 
-- **`M4-E`**（分三步提交）：① 寻路包 `navigation-recast` 已完成，契约见 [Navigation.md](Contracts/Navigation.md)；② 声音包 `audio-streaming` 已完成，扩展接口升到 ABI 7，契约见 [Audio.md](Contracts/Audio.md)；③ `text-extended` 未开始。
+- **`M4-E`** ✅（分三步提交）：① 寻路包 `navigation-recast` 已完成，契约见 [Navigation.md](Contracts/Navigation.md)；② 声音包 `audio-streaming` 已完成，扩展接口升到 ABI 7，契约见 [Audio.md](Contracts/Audio.md)；③ 文字已完成：双向排版、断行、分段样式与彩色字形在内核，标记、图标与链接在 `text-extended`，契约见 [Text.md](Contracts/Text.md)。
 - **`M4-C`** ✅：骨骼动画包，扩展接口升到 ABI 6，契约见 [Animation.md](Contracts/Animation.md)。
 - **`M4-B`** ✅：3D 与 2D 物理包，扩展接口升到 ABI 5，契约见 [Physics.md](Contracts/Physics.md) 与 [Extensions.md](Contracts/Extensions.md) 第 3b 节。
 - **`M4-J`** ✅：预制体、场景的打开、切换与叠加，契约见 [Scenes.md](Contracts/Scenes.md)。
@@ -46,6 +46,9 @@
 
 ## 纠偏警报记录与工作区
 
+- **A6**（`M4-E`）：函数用传入的图片定义素材时，发行构建失败，查明是把参数当成了制作它的调用 → 只选真正做出它的调用，测试在 `ReleaseTests` 的 `kits`。
+- **A6**（`M4-E`）：CI 发现 `player.exe` 里有构建目录的路径，来自 libopus 的检查代码 → 编译时去掉路径，检查保留。
+- **A6**（`M4-E`）：无法排版的标签以前被悄悄跳过 → `ctx.setLabel` 在调用处报错。
 - **A6**（`M4-E`）：由对象里的函数制作的静态内容会使构建失败，查明是检查时把观察代码当成了函数的内容 → 比较前去掉，测试在 `ReleaseTests` 的 `kits`。
 - **A4**（`M4-E`）：原料文件与加工结果会一起进发行版 → 通用选项 `{ input: true }`，没有为声音写专用代码。
 - **A4**（`M4-E`）：两个可选包都移动物体时，调度器要求声明先后，而写了对方的名字又会在对方不存在时报错 → `after` 与 `before` 支持 `"名字?"`。
@@ -55,17 +58,9 @@
 - **A4**（`M4-B`）：原生系统只能读列，拿不到世界位置、网格与文字 → 作为通用接口补进扩展 ABI，没有为物理写专用代码。
 - **A4**（`M4-J`）：测试时发现脚本读不到嵌套物体的世界位置 → 补 `ctx.worldMatrix`。
 - **A1**（`M4-J`）：`Session.cpp`、`ModelApi.cpp` 变长 → 拆出 `SessionScenes.cpp`、`SpawnApi.cpp`。
-- **A4**（`M3-F`）：核对自由度时发现脚本读不到导入模型的几何 → 补 `ctx.readMesh` 与 `g.readModel`。
-- **A6**（`M3-E`）：测试发现被略过的物体补上时残留旧画面 → 修正时间抗锯齿的历史，没有放宽测试。
-- **A1**（`M3-B`）：`Engine/Cook/Strip.cpp` 写到 578 行 → 拆出 `Watcher` 与 `Rewriter`。
-- **A1**（`M3-M`）：`Engine/Script/Native/Abi.h` 写到 501 行 → 拆出 `Inline.h`。
-- **A1**（`M3-L`）：`Apps/SceneEditing.cpp` 写到 487 行 → 拆出 `SceneEditingView.cpp`。
-- **A1**（`M3-K`）：`Gltf.cpp` 与 `Placement.cpp` 过长 → 拆出 `GltfMesh`、`Extras`、`PlacedParts`、`PlacedFields`、`PlacedQueries`、`Take`。
-- **A1**：`Device.cpp`、`Session.cpp`、`V2Command.cpp`、`V2Host.cpp`、`SmoothingTests.cpp` 过长 → 按职责拆分后再加功能。
 - **已知风险**：
   - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；复用同一图像的临时纹理也一样；`PassGraph` 与 `Graph` 的 `execute` 已加全局内存屏障规避，成因未确认。
   - 升级 QuickJS-ng 时，`cmake/QuickJs.cmake` 的补丁位置可能变化，配置阶段会报错，须逐处核对。
-- **A2**（`M3-F`）：查 NVIDIA 驱动内存增长时继续放大单个调用已无助于验收 → 停止，如实写进报告。
 - **本机选显卡**：`haniya` 的命令用 `--gpu`；测 `player` 时在它旁边放 `build-vvl` 的 `vulkan-1.dll`。
 - **未重现的失败**：`V2Shaders` 在一次串行测试中失败，之后 7 次都通过，当时的输出没有留下；再失败时先存下完整输出。
 - **程序崩溃时**：Windows 的崩溃转储在 `%LOCALAPPDATA%\CrashDumps`。用环境变量 `_LINK_=/MAP:文件` 重新链接同一份代码得到符号地址，就能把转储里的地址对应到函数。
@@ -91,7 +86,7 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M4-E` 剩下的 `text-extended`（文字排版在内核 `Engine/Text` 补齐，富文本在可选包，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
+做 `M4-I`（2D 包，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
 
 `M3` 留下、需要记住的：
 

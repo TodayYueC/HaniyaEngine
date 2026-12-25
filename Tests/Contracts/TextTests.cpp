@@ -145,10 +145,12 @@ void atlas() {
         }
     }
     CHECK(std::equal(replay.begin(), replay.end(), next.pixels.begin()));
-    // A small atlas fills up and says so.
+    // Only a glyph that is larger than a page has no place.
     auto small = value(t::Library::create(64));
     const auto font = value(small->loadFile(HANIYA_FONT_SANS_SC));
-    const auto full = small->layout("一二三四五六七八九十", font);
+    const auto many = value(small->layout("一二三四五六七八九十", font));
+    CHECK(many.quads.size() == 10 && small->pages() > 1);
+    const auto full = small->layout("⸻", font);  // The dash of three letters' width.
     CHECK(codeOf(full) == t::ErrorCode::Exhausted);
     // It also says what to do about it.
     CHECK(std::get<t::Error>(full).message.find("CanvasTexture") != std::string::npos);
@@ -198,10 +200,18 @@ void growth() {
     std::cout << "atlas grew to " << view.width << " for " << f.library->glyphs() << " glyphs, " << layout.missing << " missing\n";
     CHECK(layout.quads.size() == 400 && f.library->glyphs() + layout.missing >= 400);
     CHECK(patch(early) == before && view.x0 == 0 && view.x1 == view.width);  // Kept in place, and all of it is new to a device.
-    // Without room to grow the error is still readable.
+    // Without room to grow there are more pages, and none of the glyphs gets lost.
     auto small = value(t::Library::create(256, 256));
     const auto font = value(small->loadFile(HANIYA_FONT_SANS_SC));
-    CHECK(codeOf(small->layout(text, font)) == t::ErrorCode::Exhausted);
+    const auto paged = value(small->layout(text, font));
+    CHECK(paged.quads.size() == layout.quads.size() && small->pages() > 10 && paged.quads.back().page == small->pages() - 1);
+    for (std::size_t i = 0; i < paged.quads.size(); ++i) {
+        const auto &a = paged.quads[i], &b = layout.quads[i];
+        const auto page = small->atlas(a.page);
+        CHECK(a.x0 == b.x0 && a.aw == b.aw && a.ax + a.aw <= 256 && a.ay + a.ah <= 256);
+        for (std::size_t y = 0; y < a.ah; ++y)
+            CHECK(std::equal(&page.pixels[(a.ay + y) * 256 + a.ax], &page.pixels[(a.ay + y) * 256 + a.ax] + a.aw, &view.pixels[(b.ay + y) * view.width + b.ax]));
+    }
 }
 
 void outlines() {
@@ -210,21 +220,24 @@ void outlines() {
     style.size = 100;
     style.align = t::Align::Center;
     const auto text = std::string("Ag \xe4\xb8\x96\nx");
-    const auto shape = value(f.library->outline(text, f.sans, style));
+    const t::Span one{text};
+    const auto shape = value(f.library->outline(std::span(&one, 1), f.sans, style));
+    CHECK(shape.parts.size() == 1 && shape.pictures.empty());
+    const auto& commands = shape.parts[0].commands;
     const auto layout = value(f.library->layout(text, f.sans, style));
     // Same metrics as the drawn text, and the curves stay within them.
     CHECK(shape.lines == 2 && shape.missing == 0 && shape.left == layout.left && shape.right == layout.right && shape.top == layout.top);
     const std::size_t counts[] = {2, 2, 4, 6, 0};
     std::size_t moves = 0, closes = 0;
     double low = 1e9, high = -1e9;
-    for (std::size_t i = 0; i < shape.commands.size();) {
-        const int op = int(shape.commands[i++]);
+    for (std::size_t i = 0; i < commands.size();) {
+        const int op = int(commands[i++]);
         CHECK(op >= 0 && op <= 4);
         moves += op == 0;
         closes += op == 4;
         for (std::size_t k = 1; k < counts[op]; k += 2) {
-            low = std::min(low, shape.commands[i + k]);
-            high = std::max(high, shape.commands[i + k]);
+            low = std::min(low, commands[i + k]);
+            high = std::max(high, commands[i + k]);
         }
         i += counts[op];
     }
@@ -232,7 +245,7 @@ void outlines() {
     // The atlas is left alone: outlines have no size to run out of.
     auto fresh = value(t::Library::create());
     const auto font = value(fresh->loadFile(HANIYA_FONT_SANS));
-    CHECK(!value(fresh->outline("Big", font, style)).commands.empty() && fresh->glyphs() == 0);
+    CHECK(!value(fresh->outline(std::span(&one, 1), font, style)).parts.empty() && fresh->glyphs() == 0);
 }
 }
 

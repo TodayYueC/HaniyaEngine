@@ -27,8 +27,9 @@ using Bake = std::function<Status(const runtime::ProjectManifest&, const script:
 
 // What the application adds to a build. The engine's builder has neither fonts nor a device.
 struct Hosting {
-    std::function<script::Result<script::TextMetrics>(std::string_view, const script::TextStyle&)> measureText;
-    std::function<script::Result<script::TextOutline>(std::string_view, const script::TextStyle&)> textOutline;
+    std::function<script::Result<script::TextMetrics>(const script::TextContent&)> measureText;
+    std::function<script::Result<script::TextOutline>(const script::TextContent&)> textOutline;
+    std::function<script::Result<script::TextLayout>(const script::TextContent&)> layoutText;
     std::string fonts;  // Tells apart what the two answer with.
     std::optional<ShaderTool> shaders;
     std::function<content::Painter(const runtime::ProjectManifest&)> painter;  // Of images that shaders draw.

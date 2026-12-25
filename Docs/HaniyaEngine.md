@@ -83,7 +83,7 @@ HaniyaEngine 是一款采用 MIT 协议开源、面向 AI 原生开发、个人�
 | 平台与窗口 | SDL3（zlib） | [D-003](Decisions/D-003-ModernRendering.md) |
 | 图形与 RHI | 自有薄 RHI (`haniya_gpu`) + Vulkan 1.3+（volk + VMA） | [D-003](Decisions/D-003-ModernRendering.md)（OpenGL 仅作显式兼容，不拖累上限） |
 | 着色与计算 | Slang（开发/构建期编译为 SPIR-V，发行包不携带编译器） | [D-003](Decisions/D-003-ModernRendering.md) · [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) |
-| 字体与排版 | FreeType + HarfBuzz（SDF） | [D-005](Decisions/D-005-Text.md) |
+| 字体与排版 | FreeType + HarfBuzz（SDF 与彩色字形）、SheenBidi、libunibreak | [D-005](Decisions/D-005-Text.md) |
 | 主力脚本/创作语言（v2） | **TypeScript**（开发时用轻量嵌入式 JS 运行时 QuickJS-ng 直接执行，发行构建编译成机器码，`M3-M`） | [D-006](Decisions/D-006-OpenCoreAndTypeScript.md)（取代 D-001，v2 弃用 Lua） |
 | 高性能原生扩展 | **C++20 项目级扩展**（版本化 C ABI，`Extensions/<Name>/`） | [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) |
 

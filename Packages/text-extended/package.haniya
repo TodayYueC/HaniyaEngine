@@ -1,0 +1,6 @@
+{
+  "format": 1, "name": "@haniya/text-extended", "version": "1.0.0", "use": "runtime",
+  "summary": "Text with markup: colours, sizes, icons between the words, links, letters that appear one by one, dots where it is too long; carets and selections for text fields; and a font with all emoji.",
+  "entry": "src/index.ts",
+  "license": "MIT", "licenses": ["LICENSE.txt", "licenses/NotoColorEmoji.txt"]
+}

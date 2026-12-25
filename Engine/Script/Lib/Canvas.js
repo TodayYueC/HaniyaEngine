@@ -101,6 +101,10 @@
     transparent: [0, 0, 0, 0], black: [0, 0, 0, 1], white: [1, 1, 1, 1], gray: [128 / 255, 128 / 255, 128 / 255, 1], red: [1, 0, 0, 1],
     green: [0, 128 / 255, 0, 1], blue: [0, 0, 1, 1], yellow: [1, 1, 0, 1], cyan: [0, 1, 1, 1], magenta: [1, 0, 1, 1], orange: [1, 165 / 255, 0, 1],
   };
+  // Colours of parts are those of a canvas.
+  const spans = (text) => Array.isArray(text)
+    ? { text: text.map((s) => (s && typeof s === "object" ? { ...s, color: undefined } : s)), colors: text.map((s) => s?.color) }
+    : { text: String(text), colors: [] };
   const color = (value) => {
     if (Array.isArray(value) && (value.length === 3 || value.length === 4) && value.every(Number.isFinite)) return [value[0], value[1], value[2], value[3] ?? 1];
     if (typeof value === "string") {
@@ -239,14 +243,20 @@
 
     fillText(text, x, y, options) {
       const line = this.#text(text, x, y, options);
-      native.fill(this.pixels, this.width, this.height, this.#clip, this.#state.globalAlpha, line.path, false, this.#paint(this.#state.fillStyle), line.matrix);
+      for (const { span, path } of line.parts)
+        native.fill(this.pixels, this.width, this.height, this.#clip, this.#state.globalAlpha, path, false, this.#paint(line.colors[span] ?? this.#state.fillStyle), line.matrix);
+      for (const { left, top, right, bottom, width, height, pixels } of line.pictures) {
+        const matrix = multiply(line.matrix, [right - left, 0, 0, bottom - top, left, top]);
+        native.fill(this.pixels, this.width, this.height, this.#clip, this.#state.globalAlpha, [0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 4], false,
+          { kind: "picture", pixels, width, height, matrix }, matrix);
+      }
     }
     strokeText(text, x, y, options) {
       const line = this.#text(text, x, y, options);
-      this.#stroke(line.path, line.matrix);
+      for (const { span, path } of line.parts) this.#stroke(path, line.matrix, line.colors[span]);
     }
     measureText(text, options) {
-      const { width, height, lines, missing, top, bottom } = native.text(String(text), this.#style(options));
+      const { width, height, lines, missing, top, bottom } = native.text(spans(text).text, this.#style(options));
       return { width, height, lines, missing, ascent: top, descent: -bottom };
     }
 
@@ -289,23 +299,25 @@
       return { kind: "solid", color: color(style) };
     }
     #draw(path, paint, evenOdd) { native.fill(this.pixels, this.width, this.height, this.#clip, this.#state.globalAlpha, path, evenOdd, paint); }
-    #stroke(path, matrix) {
+    #stroke(path, matrix, color) {
       const s = this.#state;
-      native.stroke(this.pixels, this.width, this.height, this.#clip, s.globalAlpha, path, this.#paint(s.strokeStyle), matrix, this.#matrix,
+      native.stroke(this.pixels, this.width, this.height, this.#clip, s.globalAlpha, path, this.#paint(color ?? s.strokeStyle), matrix, this.#matrix,
         s.lineWidth, s.lineCap, s.lineJoin, s.miterLimit);
     }
     #style(options = {}) {
       const s = this.#state;
-      return { size: s.fontSize, font: s.font, align: s.textAlign, lineHeight: options.lineHeight ?? s.lineHeight, maxWidth: options.maxWidth ?? 0 };
+      return { size: s.fontSize, font: s.font, align: s.textAlign, lineHeight: options.lineHeight ?? s.lineHeight, maxWidth: options.maxWidth ?? 0,
+        letterSpacing: options.letterSpacing, features: options.features, direction: options.direction, language: options.language, breakWords: options.breakWords };
     }
     #text(text, x, y, options) {
-      const t = native.text(String(text), this.#style(options)), base = this.#state.textBaseline;
+      const [a, b, c, d] = this.#matrix, parts = spans(text);
+      const t = native.text(parts.text, { ...this.#style(options), pixels: Math.sqrt(Math.abs(a * d - b * c)) }), base = this.#state.textBaseline;
       const shift = base === "top" ? t.top : base === "bottom" ? t.bottom : base === "middle" ? (t.top + t.bottom) / 2 : 0;
-      return { path: t.path, matrix: multiply(this.#matrix, [1, 0, 0, -1, x, y + shift]) };
+      return { parts: t.parts, pictures: t.pictures, colors: parts.colors, matrix: multiply(this.#matrix, [1, 0, 0, -1, x, y + shift]) };
     }
   };
 
-  const choices = { lineCap: ["butt", "round", "square"], lineJoin: ["miter", "round", "bevel"], textAlign: ["left", "center", "right"], textBaseline: ["alphabetic", "top", "middle", "bottom"] };
+  const choices = { lineCap: ["butt", "round", "square"], lineJoin: ["miter", "round", "bevel"], textAlign: ["left", "center", "right", "start", "end"], textBaseline: ["alphabetic", "top", "middle", "bottom"] };
   const checked = (name, value) => {
     if (name === "fillStyle" || name === "strokeStyle") {
       if (!(value instanceof CanvasGradient)) color(value);

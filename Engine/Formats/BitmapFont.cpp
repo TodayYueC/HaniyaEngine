@@ -235,6 +235,19 @@ float covered(const float* v, const Description& d, const Page& page, int channe
     if (d.red == 0 && (d.alpha == 1 || d.alpha == 2)) return v[0];  // Alpha has a border around them too.
     return page.transparent ? v[3] : std::max({v[0], v[1], v[2]});
 }
+
+OutlineGlyph::Picture picture(const Page& page, const Character& c, int base) {
+    OutlineGlyph::Picture out{c.xOffset, base - c.yOffset - c.height, c.width, c.height, {}};
+    out.rgba.reserve(std::size_t(c.width) * std::size_t(c.height) * 4);
+    for (int y = 0; y < c.height; ++y)
+        for (int x = 0; x < c.width; ++x) {
+            const auto* v = &page.values[(std::size_t(c.y + y) * page.width + std::size_t(c.x + x)) * 4];
+            const float light = std::max({v[0], v[1], v[2]}), alpha = page.transparent ? v[3] : light;  // On black, black is nothing.
+            for (std::size_t k = 0; k < 3; ++k) out.rgba.push_back(std::uint8_t(std::lround(std::clamp(page.transparent ? v[k] : light > 0 ? v[k] / light : 0.f, 0.f, 1.f) * 255)));
+            out.rgba.push_back(std::uint8_t(std::lround(std::clamp(alpha, 0.f, 1.f) * 255)));
+        }
+    return out;
+}
 }
 
 assets::Scan scanBitmapFont(std::string_view bytes) {
@@ -249,10 +262,10 @@ FontAsset readBitmapFont(const Source& source, const Settings& settings, std::ve
     for (std::size_t i = 0; i < d.pages.size(); ++i) {
         const auto where = "pages/" + std::to_string(i);
         pages.push_back(load(source, d.pages[i], where, settings, losses));
-        const bool packed = std::any_of(d.characters.begin(), d.characters.end(), [](const Character& c) { return c.channels != 15 && c.channels != 0; });
-        if (pages.back().coloured && d.field.empty() && !packed) losses.push_back({where, "its colours are left out; text has the colour of its label"});
     }
-    if (d.red == 0 && (d.alpha == 1 || d.alpha == 2)) losses.push_back({"common", "the border around the characters is left out"});
+    const bool packed = std::any_of(d.characters.begin(), d.characters.end(), [](const Character& c) { return c.channels != 15 && c.channels != 0; });
+    const bool coloured = d.field.empty() && !packed && std::any_of(pages.begin(), pages.end(), [](const Page& p) { return p.coloured; });
+    if (!coloured && d.red == 0 && (d.alpha == 1 || d.alpha == 2)) losses.push_back({"common", "the border around the characters is left out"});
     if (d.foreignCodes && std::any_of(d.characters.begin(), d.characters.end(), [](const Character& c) { return c.code > 127 && c.code != UINT32_MAX; }))
         losses.push_back({"info", "its characters have the numbers of an old character set, which are taken for Unicode"});
 
@@ -267,6 +280,7 @@ FontAsset readBitmapFont(const Source& source, const Settings& settings, std::ve
     require(font.unitsPerEm >= 16 && font.unitsPerEm <= 16384, "info", "the characters are larger than 2048 pixels", ErrorCode::Unsupported);
     font.ascender = d.base * unit;
     font.descender = (d.base - d.lineHeight) * unit;
+    if (coloured) font.pixelsPerEm = d.size;
     font.glyphs.emplace_back().advance = d.size * unit / 2;
     for (const auto& c : d.characters) {
         const auto where = "chars/" + (c.code == UINT32_MAX ? "missing" : std::to_string(c.code));
@@ -277,6 +291,7 @@ FontAsset readBitmapFont(const Source& source, const Settings& settings, std::ve
             const auto& page = pages[std::size_t(c.page)];
             require(c.x >= 0 && c.y >= 0 && std::size_t(c.x) + std::size_t(c.width) <= page.width && std::size_t(c.y) + std::size_t(c.height) <= page.height, where,
                     "lies outside of its picture; does the picture belong to this file?");
+            if (coloured) glyph.picture = picture(page, c, d.base);
             std::vector<float> values;
             values.reserve(std::size_t(c.width) * std::size_t(c.height));
             for (int y = 0; y < c.height; ++y)

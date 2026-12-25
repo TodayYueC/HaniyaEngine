@@ -70,6 +70,7 @@ Developers can also use the preview window to see changes live and adjust scenes
 | **Networking** | Reliable and unreliable messages, WebSocket, HTTP, headless server, poor network simulation |
 | **Input** | Keyboard, mouse, gamepad, touch, key bindings, Chinese input methods |
 | **Audio** | Sound and music playback, 3D spatial audio, procedural sound |
+| **Text** | Chinese, Arabic and other scripts, right-to-left text, colour emoji, outlines and shadows, markup with icons and links |
 | **System** | Save files, background threads, on-demand asset loading, window and quality settings |
 | **Debugging and testing** | Hot reload, automated tests, recording and replay, CPU and GPU profiling |
 | **Release** | One-command packaging, license collection, integrity checks, automatic test run |

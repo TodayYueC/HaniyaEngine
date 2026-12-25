@@ -1,5 +1,6 @@
 #include <haniya/text/Labels.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <unordered_map>
 
@@ -7,10 +8,14 @@ namespace haniya::text {
 namespace {
 bool finite(float v) { return std::isfinite(v); }
 
-// What a label's mesh depends on; colour, layers and picking go to the instance instead.
+// What a label's mesh depends on; layers and picking go to the instance instead, and so does the colour unless parts have their own.
 std::uint64_t shapeKey(const Label& l, const Library& library) {
     base::Hasher h;
-    h.text(l.text).f32(l.size).u64(std::uint64_t(l.align)).f32(l.lineHeight).f32(l.maxWidth).u64(std::uint64_t(l.baseline)).u64(l.font).u64(library.fallbackVersion(l.font)).u64(library.atlas().width);
+    Label shape = l;
+    shape.color = {}, shape.layers = 1, shape.pickable = true;
+    hashValue(h, shape);
+    h.u64(library.fallbackVersion(l.font)).u64(library.growth());
+    for (const auto& s : l.spans) if (s.font) h.u64(library.fallbackVersion(*s.font));
     return h.value();
 }
 }
@@ -40,13 +45,19 @@ struct Labels::Impl {
         render::MeshHandle mesh;  // empty while the label has nothing to draw
         std::uint64_t key = 0;
         bool laidOut = false;
+        bool coloured = false;             // Its colours are in the mesh.
+        std::optional<render::Color> color{};  // The one that is there.
+        std::vector<std::uint32_t> pages;  // One for each slot of the mesh.
+    };
+    struct Sheet {
+        render::TextureHandle texture;
+        render::MaterialHandle material;
+        std::uint64_t version = ~0ull;
     };
     Library* library{};
     render::Resources* resources{};
     std::unordered_map<std::uint32_t, Entry> entries;  // by entity slot
-    render::TextureHandle atlas;
-    render::MaterialHandle material;
-    std::uint64_t atlasVersion = ~0ull;
+    std::vector<Sheet> sheets;  // For each page.
     std::vector<Skipped> skipped;
     Stats stats;
 
@@ -54,26 +65,71 @@ struct Labels::Impl {
         for (auto& [slot, e] : entries)
             if (e.mesh)
                 (void)resources->release(e.mesh);
-        if (material)
-            (void)resources->release(material);
-        if (atlas)
-            (void)resources->release(atlas);
+        for (const auto& s : sheets) {
+            if (s.material)
+                (void)resources->release(s.material);
+            if (s.texture)
+                (void)resources->release(s.texture);
+        }
     }
 
-    render::MeshData meshOf(const Layout& layout) const {
+    // The glyphs of each page after those of the one before. Within a page they keep the order of the text.
+    render::MeshData meshOf(const Layout& layout, const Label& label, Entry& entry) const {
         render::MeshData m;
-        const auto view = library->atlas();
-        const float w = static_cast<float>(view.width), h = static_cast<float>(view.height);
-        for (const auto& q : layout.quads) {
-            const auto first = static_cast<std::uint32_t>(m.positions.size());
-            const float u0 = q.ax / w, u1 = (q.ax + q.aw) / w, v0 = q.ay / h, v1 = (q.ay + q.ah) / h;  // v0 is the glyph's top
-            m.positions.insert(m.positions.end(), {{q.x0, q.y0, 0}, {q.x1, q.y0, 0}, {q.x1, q.y1, 0}, {q.x0, q.y1, 0}});
-            m.uvs.insert(m.uvs.end(), {{u0, v1}, {u1, v1}, {u1, v0}, {u0, v0}});
-            m.normals.insert(m.normals.end(), 4, render::Vec3{0, 0, 1});
-            m.indices.insert(m.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+        entry.pages.clear();
+        const bool edged = std::ranges::any_of(label.spans, [](const Span& s) { return s.edge || s.shadow; });
+        entry.coloured = edged || std::ranges::any_of(layout.quads, [](const Quad& q) { return q.coloured; }) || std::ranges::any_of(label.spans, [](const Span& s) { return s.color.has_value(); });
+        constexpr float distance = float(Library::pixelsPerEm) * 128 / (255 * float(Library::spread));  // Of what the pages hold, for each em.
+        entry.color = entry.coloured ? std::optional(label.color) : std::nullopt;
+        for (const auto& q : layout.quads)
+            if (std::ranges::find(entry.pages, q.page) == entry.pages.end()) entry.pages.push_back(q.page);
+        for (std::uint32_t slot = 0; slot < entry.pages.size(); ++slot) {
+            const auto size = static_cast<float>(library->atlas(entry.pages[slot]).width);
+            const auto begin = static_cast<std::uint32_t>(m.indices.size());
+            const auto add = [&](const Quad& q, float x, float y, const render::Color* color, render::Vec2 edge) {
+                const auto first = static_cast<std::uint32_t>(m.positions.size());
+                const float u0 = q.ax / size, u1 = (q.ax + q.aw) / size, v0 = q.ay / size, v1 = (q.ay + q.ah) / size;  // v0 is the glyph's top
+                m.positions.insert(m.positions.end(), {{q.x0 + x, q.y0 + y, 0}, {q.x1 + x, q.y0 + y, 0}, {q.x1 + x, q.y1 + y, 0}, {q.x0 + x, q.y1 + y, 0}});
+                m.uvs.insert(m.uvs.end(), {{u0, v1}, {u1, v1}, {u1, v0}, {u0, v0}});
+                m.normals.insert(m.normals.end(), 4, render::Vec3{0, 0, 1});
+                m.indices.insert(m.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+                if (color) m.colors.insert(m.colors.end(), 4, *color);
+                if (edged) m.uvs1.insert(m.uvs1.end(), 4, edge);
+            };
+            // Shadows are behind the edges, and those behind all letters.
+            const auto behind = [&](auto&& of) {
+                for (const auto& q : layout.quads)
+                    if (edged && q.page == entry.pages[slot] && !q.coloured) of(q, label.spans[q.span]);
+            };
+            const auto shown = [&](const std::array<float, 4>& c) { return render::Color{c[0], c[1], c[2], c[3] * label.color.a}; };
+            behind([&](const Quad& q, const Span& s) {
+                if (!s.shadow) return;
+                const float em = label.size, soft = s.shadow->blur / s.scale * distance;
+                const auto color = shown(s.shadow->color);
+                add(q, s.shadow->x * em, s.shadow->y * em, &color, {s.edge ? s.edge->width / s.scale * distance : 0, soft});
+            });
+            behind([&](const Quad& q, const Span& s) {
+                if (!s.edge) return;
+                const auto color = shown(s.edge->color);
+                add(q, 0, 0, &color, {s.edge->width / s.scale * distance, 0});
+            });
+            for (const auto& q : layout.quads) {
+                if (q.page != entry.pages[slot]) continue;
+                render::Color color = label.color;
+                if (q.span < label.spans.size())
+                    if (const auto& own = label.spans[q.span].color) color = shown(*own);
+                if (q.coloured) color = {1, 1, 1, color.a};  // It has its own.
+                add(q, 0, 0, entry.coloured ? &color : nullptr, {});
+            }
+            m.submeshes.push_back({begin, static_cast<std::uint32_t>(m.indices.size()) - begin, slot});
         }
         return m;
     }
+    void dress(render::MeshInstance& instance, const Entry& entry) const {
+        for (std::size_t slot = 0; slot < entry.pages.size(); ++slot) instance.materials[slot] = sheets[entry.pages[slot]].material;
+    }
+    // Colours in the mesh are those that the label had then.
+    bool current(const Entry& entry, const Label& label) const { return entry.key == shapeKey(label, *library) && (!entry.coloured || entry.color == label.color); }
 };
 
 Labels::Labels(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -97,15 +153,15 @@ Status Labels::update(World& world) {
     // Place the glyphs of changed labels before any mesh is built: when the atlas grows, places stay
     // but every label needs new coordinates.
     std::unordered_map<std::uint32_t, Result<Layout>> layouts;
-    for (std::uint32_t width = 0; width != d.library->atlas().width;) {
-        width = d.library->atlas().width;
+    for (std::uint64_t growth = ~0ull; growth != d.library->growth();) {
+        growth = d.library->growth();
         for (const auto e : labelled) {
             const auto& label = *world.find<Label>(e);
             const auto found = d.entries.find(e.slot);
             if (layouts.contains(e.slot) || validate(label) ||
-                (found != d.entries.end() && found->second.entity == e && found->second.key == shapeKey(label, *d.library)))
+                (found != d.entries.end() && found->second.entity == e && d.current(found->second, label)))
                 continue;
-            layouts.emplace(e.slot, d.library->layout(label.text, label.font, {label.size, label.align, label.lineHeight, label.maxWidth, label.baseline}));
+            layouts.emplace(e.slot, label.spans.empty() ? d.library->layout(label.text, label.font, label.style()) : d.library->layout(label.spans, label.font, label.style()));
         }
     }
 
@@ -116,21 +172,20 @@ Status Labels::update(World& world) {
         const auto& label = *world.find<Label>(e);
         const auto found = d.entries.find(e.slot);
         auto entry = found != d.entries.end() && found->second.entity == e
-            ? found->second : Impl::Entry{e, {}, 0, false};
+            ? found->second : Impl::Entry{e};
         if (auto error = validate(label)) {
             d.skipped.push_back({e, *error});
             continue;
         }
-        const auto key = shapeKey(label, *d.library);
-        if (entry.laidOut && entry.key == key)
+        if (entry.laidOut && d.current(entry, label))
             continue;
         const auto& layout = layouts.at(e.slot);
         if (auto* error = std::get_if<Error>(&layout)) {
             d.skipped.push_back({e, *error});
             continue;
         }
-        auto data = d.meshOf(std::get<Layout>(layout));
-        entry.key = key;
+        auto data = d.meshOf(std::get<Layout>(layout), label, entry);
+        entry.key = shapeKey(label, *d.library);
         entry.laidOut = true;
         if (data.indices.empty()) {
             entry.mesh = {};
@@ -145,37 +200,38 @@ Status Labels::update(World& world) {
         }
         changes.push_back(entry);
     }
-    // New glyphs: a new atlas texture and material; the old ones go once nothing uses them.
-    const auto view = d.library->atlas();
-    auto oldAtlas = d.atlas;
-    auto oldMaterial = d.material;
-    auto nextAtlas = oldAtlas;
-    auto nextMaterial = oldMaterial;
-    const bool newAtlas = view.version != d.atlasVersion && view.version != 0;
-    if (newAtlas) {
+    // New glyphs: a new texture and material for their page; the old ones go once nothing uses them.
+    auto sheets = d.sheets;
+    std::vector<Impl::Sheet> old;
+    sheets.resize(d.library->pages());
+    for (std::size_t page = 0; page < sheets.size(); ++page) {
+        const auto view = d.library->atlas(page);
+        auto& sheet = sheets[page];
+        if (view.version == sheet.version || view.version == 0)
+            continue;
         render::TextureData texture;
         texture.width = view.width;
         texture.height = view.height;
-        texture.format = render::PixelFormat::R8;
-        texture.srgb = false;
+        texture.format = view.coloured ? render::PixelFormat::RGBA8 : render::PixelFormat::R8;
+        texture.srgb = view.coloured;
         texture.wrap = render::Wrap::Clamp;
         texture.pixels.assign(view.pixels.begin(), view.pixels.end());
-        const auto* before = oldAtlas ? d.resources->texture(oldAtlas) : nullptr;
-        if (before && before->width == view.width && view.x0 < view.x1 && view.y0 < view.y1)
-            texture.append = {oldAtlas, view.x0, view.y0, view.x1, view.y1};
+        const auto* before = sheet.texture ? d.resources->texture(sheet.texture) : nullptr;
+        if (!view.coloured && before && before->width == view.width && view.x0 < view.x1 && view.y0 < view.y1)
+            texture.append = {sheet.texture, view.x0, view.y0, view.x1, view.y1};
         auto atlas = tx.texture(std::move(texture), "glyph atlas");
         if (auto* error = std::get_if<Error>(&atlas))
             return *error;
         render::MaterialData m;
-        nextAtlas = std::get<render::TextureHandle>(atlas);
-        m.baseTexture = nextAtlas;
+        m.baseTexture = std::get<render::TextureHandle>(atlas);
         m.alpha = render::AlphaMode::Blend;
         m.unlit = true;
-        m.distanceField = true;
+        m.distanceField = !view.coloured;
         auto material = tx.material(std::move(m), "label");
         if (auto* error = std::get_if<Error>(&material))
             return *error;
-        nextMaterial = std::get<render::MaterialHandle>(material);
+        old.push_back(sheet);
+        sheet = {std::get<render::TextureHandle>(atlas), std::get<render::MaterialHandle>(material), view.version};
     }
     if (auto error = tx.commit())
         return error;
@@ -188,13 +244,11 @@ Status Labels::update(World& world) {
         previous = entry;
     }
     d.stats.rebuilt = changes.size();
-    d.atlas = nextAtlas;
-    d.material = nextMaterial;
-    if (newAtlas) {
-        d.atlasVersion = view.version;
-        ++d.stats.atlases;
+    d.sheets = std::move(sheets);
+    d.stats.pages = d.sheets.size();
+    d.stats.atlases += old.size();
+    if (!old.empty())
         d.library->clean();
-    }
 
     // Instances follow the meshes; labels that went away give theirs up.
     d.stats.labels = 0;
@@ -207,7 +261,7 @@ Status Labels::update(World& world) {
             if (it != d.entries.end() && it->second.entity == e && it->second.mesh) {
                 ++d.stats.labels;
                 if (auto* instance = world.find<render::MeshInstance>(e))
-                    instance->materials[0] = d.material;
+                    d.dress(*instance, it->second);
             }
             continue;
         }
@@ -223,8 +277,8 @@ Status Labels::update(World& world) {
         ++d.stats.labels;
         render::MeshInstance instance;
         instance.mesh = entry.mesh;
-        instance.materials[0] = d.material;
-        instance.tint = label.color;
+        d.dress(instance, entry);
+        if (!entry.coloured) instance.tint = label.color;
         instance.layers = label.layers;
         instance.castShadows = false;
         instance.pickable = label.pickable;
@@ -248,9 +302,11 @@ Status Labels::update(World& world) {
             (void)d.resources->release(entry.mesh);
         it = d.entries.erase(it);
     }
-    if (newAtlas && oldMaterial) {
-        (void)d.resources->release(oldMaterial);
-        (void)d.resources->release(oldAtlas);
+    for (const auto& sheet : old) {
+        if (sheet.material)
+            (void)d.resources->release(sheet.material);
+        if (sheet.texture)
+            (void)d.resources->release(sheet.texture);
     }
     return {};
 }
@@ -263,7 +319,7 @@ Labels::Stats Labels::stats() const {
     return impl_->stats;
 }
 
-render::MaterialHandle Labels::material() const {
-    return impl_->material;
+render::MaterialHandle Labels::material(std::size_t page) const {
+    return page < impl_->sheets.size() ? impl_->sheets[page].material : render::MaterialHandle{};
 }
 }

@@ -92,7 +92,7 @@ void testStrictBoundaryErrors() {
     Services svc;
     svc.resources = &res;
     svc.playSound = [](const SoundPlay&) -> Status { return {}; };
-    svc.measureText = [](std::string_view, const TextStyle&) -> Result<TextMetrics> { return TextMetrics{10, 10, 0, 10, 0, 10, 1, 0}; };
+    svc.measureText = [](const TextContent&) -> Result<TextMetrics> { return TextMetrics{10, 10, 0, 10, 0, 10, 1, 0}; };
     svc.setLabel = [](world::StepContext&, world::Target, const LabelDesc&) -> Status { return {}; };
 
     auto e1 = expectStepFail(R"(import { defineSystem } from "@haniya/engine"; defineSystem({ name: "g.s", run(ctx) { ctx.playSound("a", { gain: "loud" }); } });)", svc);

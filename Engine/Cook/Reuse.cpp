@@ -38,7 +38,7 @@ struct Parts {  // Of one load; the observer refers to them.
           }()),
           sources([this](std::string_view path) -> Result<Bytes> {
               if (const auto it = modules.find(std::string(path)); it != modules.end()) return it->second;
-              return runtime::readProjectFile(memory->manifest.root, path, memory->limit);
+              return runtime::readProjectFile(memory->manifest, path, memory->limit);
           }),
           context(sources, {}, nullptr), reading(&context) {
         const auto& manifest = memory->manifest;

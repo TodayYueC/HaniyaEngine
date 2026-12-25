@@ -50,7 +50,7 @@ modules = {
     "haniya_renderer": ("Renderer", renderer, renderer/"include", {"haniya_render", "haniya_gpu"},
                         [renderer/"include", render/"include", world/"include", base/"include", gpu/"include", platform/"include"]),
     # D-005: fonts, shaping and labels. FreeType and HarfBuzz stay out of its public headers.
-    "haniya_text": ("Text", text, text/"include", {"haniya_render", "freetype", "harfbuzz"},
+    "haniya_text": ("Text", text, text/"include", {"haniya_render", "freetype", "harfbuzz", "harfbuzz-raster", "haniya_lines", "haniya_codecs"},
                     [text/"include", render/"include", world/"include", base/"include"]),
     "haniya_gameapi": ("GameAPI", gameapi, gameapi/"include", {"haniya_world", "haniya_render", "haniya_content", "haniya_lua", "nlohmann_json::nlohmann_json"},
                        [gameapi/"include", content/"include", render/"include", world/"include", base/"include"]),
@@ -91,7 +91,7 @@ external = {"Base": {"immintrin.h", "cpuid.h", "intrin.h"},  # SHA-256 in hardwa
             "Formats": {"webp/decode.h", "webp/demux.h", "lunasvg.h", "plutovg.h", "openexr.h", "basisu_transcoder.h", "basisu_astc_helpers.h", "basisu_astc_hdr_core.h", "zstd.h", "bcdec.h", "etcdec.h", "bc7enc.h", "rgbcx.h", "woff2/decode.h", "libdeflate.h", "ufbx.h", "pugixml.hpp", "draco/compression/decode.h"},
             "Import": {"windows.h", "dlfcn.h", "unistd.h", "nlohmann/json.hpp", "stb_image_write.h", "stb_image.h", "wuffs-v0.4.c", "vorbis/codec.h", "ogg/ogg.h", "opus_multistream.h", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h", "meshoptimizer.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
-            "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftoutln.h", "freetype/ftmodapi.h", "hb.h"},
+            "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftoutln.h", "freetype/ftmodapi.h", "hb.h", "hb-ot.h", "hb-raster.h", "stb_image.h", "SheenBidi/SheenBidi.h", "linebreak.h", "graphemebreak.h"},
             "Gpu": {"dlfcn.h", "volk.h", "vk_mem_alloc.h", "SDL3/SDL_vulkan.h", "slang.h", "slang-com-ptr.h", "tracy/Tracy.hpp"}}
 
 

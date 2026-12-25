@@ -159,3 +159,9 @@ if(UNIX)
 endif()
 haniya_package(audio-streaming audio_streaming "${dr_libs_SOURCE_DIR}/LICENSE=licenses/dr_libs.txt" "${ogg_SOURCE_DIR}/COPYING=licenses/libogg.txt"
   "${vorbis_SOURCE_DIR}/COPYING=licenses/libvorbis.txt" "${opus_SOURCE_DIR}/COPYING=licenses/libopus.txt")
+
+# Scripts only, and a font with all emoji. Its curves are read and kept as they are.
+haniya_fetch_files(noto_emoji https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051
+  fonts/Noto-COLRv1.ttf 0ae57fe58645638523ba35f388d93739d292539a9acb84df5700c81b1e1a28d2
+  fonts/LICENSE 6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2)
+haniya_package(text-extended "" "${noto_emoji_SOURCE_DIR}/fonts/Noto-COLRv1.ttf=fonts/NotoColorEmoji.ttf" "${noto_emoji_SOURCE_DIR}/fonts/LICENSE=licenses/NotoColorEmoji.txt")

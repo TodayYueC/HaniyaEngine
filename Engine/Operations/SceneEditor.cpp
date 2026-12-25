@@ -117,6 +117,7 @@ Result<std::unique_ptr<SceneEditor>> SceneEditor::open(const fs::path& project, 
     impl.root = fs::canonical(manifest.root);
     impl.assetsDir = manifest.assetsDir;
     if (!scene.empty()) impl.scene = manifest.startScene->text();
+    impl.manifest = std::move(manifest);
     const auto lock = lockOf(impl.root);
     auto loaded = impl.load();
     impl.now = std::make_shared<const State>(std::move(loaded.state));
@@ -132,7 +133,7 @@ Result<std::unique_ptr<SceneEditor>> SceneEditor::open(const fs::path& project, 
 }
 
 runtime::HostCallbacks SceneEditor::withFiles(runtime::HostCallbacks callbacks) const {
-    auto next = callbacks.readFile ? callbacks.readFile : content::FileReader([root = impl_->root](std::string_view path) { return runtime::readProjectFile(root, path, {}); });
+    auto next = callbacks.readFile ? callbacks.readFile : content::FileReader([manifest = *impl_->manifest](std::string_view path) { return runtime::readProjectFile(manifest, path, {}); });
     callbacks.readFile = [files = impl_->files, next = std::move(next)](std::string_view path) -> Result<Bytes> {
         const auto state = files->state();
         const auto it = state->files.find(std::string(path));

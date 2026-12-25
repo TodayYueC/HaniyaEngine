@@ -69,13 +69,16 @@ render::Status TextPanels::paint(Panel& panel) {
     std::vector<Piece> pieces;
     double width = 0, y = margin;
     for (const auto& line : panel.lines) {
-        auto made = library_->outline(line.text, font_, {size, text::Align::Left, 1.35f, float(panel.limit) - 2 * margin});
+        const text::Span span{line.text};
+        auto made = library_->outline(std::span(&span, 1), font_, {size, text::Align::Left, 1.35f, float(panel.limit) - 2 * margin});
         if (auto* error = std::get_if<base::Error>(&made)) return *error;
         const auto& outline = std::get<text::Outline>(made);
-        auto path = canvas::flatten(outline.commands, 1);
-        if (auto* error = std::get_if<base::Error>(&path)) return *error;
+        for (const auto& part : outline.parts) {
+            auto path = canvas::flatten(part.commands, 1);
+            if (auto* error = std::get_if<base::Error>(&path)) return *error;
+            pieces.push_back({std::get<canvas::Path>(std::move(path)), line.color, y + size});
+        }
         width = std::max(width, double(outline.right));
-        pieces.push_back({std::get<canvas::Path>(std::move(path)), line.color, y + size});
         y += double(gap) * std::max(1u, outline.lines);
     }
     panel.width = std::min(panel.limit, std::uint32_t(std::ceil(width + 2 * margin)));

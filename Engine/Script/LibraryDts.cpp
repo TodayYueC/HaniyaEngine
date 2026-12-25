@@ -293,7 +293,9 @@ void emitLibraryDts(std::ostream& out) {
   /** "#rgb", "#rrggbb", "#rrggbbaa", "rgb(...)", "hsl(...)", a basic colour name, or 0..1 numbers. sRGB, as in an image editor. */
   export type CanvasColor = string | ReadonlyVec3 | ReadonlyVec4;
   export interface CanvasGradient { addColorStop(offset: number, color: CanvasColor): this; }
-  export interface CanvasTextOptions { /** Wraps lines longer than this many pixels. */ maxWidth?: number; lineHeight?: number; }
+  export interface CanvasTextOptions { /** Wraps lines longer than this many pixels. */ maxWidth?: number; lineHeight?: number; letterSpacing?: number; features?: string; direction?: "auto" | "ltr" | "rtl"; language?: string; breakWords?: boolean; }
+  /** Like TextSpan of a label, with a colour of the canvas. */
+  export type CanvasText = string | readonly (string | (Omit<TextSpan, "color" | "outline" | "shadow"> & { color?: CanvasColor }))[];
   /**
    * A picture drawn by the script, like an HTML canvas: y points down and drawing happens at once.
    * Pass it to createTexture, replaceTexture or gen.image; after more drawing, replaceTexture updates the texture.
@@ -307,7 +309,7 @@ void emitLibraryDts(std::ostream& out) {
     lineWidth: number; lineCap: "butt" | "round" | "square"; lineJoin: "miter" | "round" | "bevel"; miterLimit: number;
     /** A name from "fonts" in project.haniya; empty is the default font. */
     font: string; fontSize: number; /** In multiples of fontSize. */ lineHeight: number;
-    textAlign: "left" | "center" | "right"; textBaseline: "alphabetic" | "top" | "middle" | "bottom";
+    textAlign: TextAlign; textBaseline: "alphabetic" | "top" | "middle" | "bottom";
     save(): void; restore(): void;
     translate(x: number, y: number): void; scale(x: number, y?: number): void; rotate(angle: number): void;
     transform(a: number, b: number, c: number, d: number, e: number, f: number): void; resetTransform(): void;
@@ -328,9 +330,10 @@ void emitLibraryDts(std::ostream& out) {
     clear(color?: CanvasColor): void;
     createLinearGradient(x0: number, y0: number, x1: number, y1: number): CanvasGradient;
     createRadialGradient(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): CanvasGradient;
-    fillText(text: string, x: number, y: number, opts?: CanvasTextOptions): void;
-    strokeText(text: string, x: number, y: number, opts?: CanvasTextOptions): void;
-    measureText(text: string, opts?: CanvasTextOptions): { width: number; height: number; lines: number; /** Characters that no font has. */ missing: number; ascent: number; descent: number };
+    /** Emoji and the like have the colours of their font. */
+    fillText(text: CanvasText, x: number, y: number, opts?: CanvasTextOptions): void;
+    strokeText(text: CanvasText, x: number, y: number, opts?: CanvasTextOptions): void;
+    measureText(text: CanvasText, opts?: CanvasTextOptions): { width: number; height: number; lines: number; /** Characters that no font has. */ missing: number; ascent: number; descent: number };
     /** At x, y in its own size; scaled to a rectangle; or a source rectangle into a destination rectangle. */
     drawImage(image: { readonly width: number; readonly height: number; readonly pixels: ArrayBufferView }, x: number, y: number, width?: number, height?: number): void;
     drawImage(image: { readonly width: number; readonly height: number; readonly pixels: ArrayBufferView }, sx: number, sy: number, sw: number, sh: number, x: number, y: number, width: number, height: number): void;

@@ -171,6 +171,7 @@ Json build(const std::string& path, const cook::BuildOptions& options, const std
     cook::Hosting hosting;
     hosting.measureText = callbacks.measureText;
     hosting.textOutline = callbacks.textOutline;
+    hosting.layoutText = callbacks.layoutText;
     hosting.fonts = textHost();
     hosting.session = [&](const runtime::ProjectManifest& m) { return text.callbacks(m); };
     hosting.shaders = shaderTool(manifest);

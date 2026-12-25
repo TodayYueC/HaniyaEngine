@@ -28,7 +28,7 @@ bool glyphRun(const Frame& frame, const DrawItem& item) {
     if (!m.layout.empty() || m.topology != render::Topology::Triangles) return false;
     if (item.first || !item.count || item.count != m.indices.size() || item.count % 6 ||
         m.positions.size() != item.count / 6 * 4 || m.uvs.size() != m.positions.size() ||
-        m.normals.size() != m.positions.size() || !m.colors.empty()) return false;
+        m.normals.size() != m.positions.size() || !m.colors.empty() || !m.uvs1.empty()) return false;
     for (std::uint32_t i = 0; i < item.count; i += 6) {
         const auto v = i / 6 * 4;
         const std::array indices{v, v + 1, v + 2, v, v + 2, v + 3};

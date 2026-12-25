@@ -103,11 +103,34 @@ struct Budget {
 
 struct TextStyle {
     float size = 16.0f;
-    std::uint8_t align = 0;     // 0 Left, 1 Center, 2 Right
+    std::uint8_t align = 0;     // 0 Left, 1 Center, 2 Right, 3 Start, 4 End
     std::uint8_t baseline = 0;  // 0 Alphabetic, 1 Top, 2 Middle, 3 Bottom
     float lineHeight = 1.25f;
     float maxWidth = 0.0f;
     std::string font;  // Name in the project's fonts; empty means "default".
+    std::uint8_t direction = 0; // 0 Auto, 1 LeftToRight, 2 RightToLeft
+    bool breakWords = false;
+    std::string language;
+};
+
+// A part of a text with a look of its own; sizes are in the unit of TextStyle::size.
+struct TextSpan {
+    std::string text;
+    std::string font;                 // Empty for that of the style.
+    std::optional<float> size;
+    float rise = 0, spacing = 0;
+    std::optional<std::array<float, 4>> color;
+    std::string features;
+    struct Edge { float width = 0; std::array<float, 4> color{0, 0, 0, 1}; };
+    struct Shadow { float x = 0, y = 0, blur = 0; std::array<float, 4> color{0, 0, 0, 1}; };
+    std::optional<Edge> outline;
+    std::optional<Shadow> shadow;
+    std::optional<std::array<float, 3>> object;  // Width, height and depth of what is there instead of text.
+};
+struct TextContent {
+    TextStyle style;
+    std::vector<TextSpan> spans;
+    float pixels = 0;                 // Of pictures in one unit of size, for textOutline.
 };
 
 struct TextMetrics {
@@ -120,18 +143,25 @@ struct TextMetrics {
 // Text as curves for drawing into textures. Commands are 0 move x y, 1 line x y, 2 quadratic
 // (4 numbers), 3 cubic (6 numbers) and 4 close, with y up and the first baseline at 0.
 struct TextOutline {
-    std::vector<double> commands;
+    struct Part { std::uint32_t span; std::vector<double> commands; };
+    struct Picture { std::array<float, 4> box; std::uint32_t width, height, span; std::vector<std::uint8_t> pixels; };  // Straight sRGB, from the top.
+    std::vector<Part> parts;
+    std::vector<Picture> pictures;
+    TextMetrics metrics;
+};
+struct TextLayout {
+    struct Line { std::uint32_t from, to; float left, right, baseline, top, bottom; bool backwards; };
+    struct Letter { std::uint32_t at, line; float left, right; bool backwards; };
+    struct Object { std::uint32_t span; float left, bottom, right, top; };
+    std::vector<Line> lines;
+    std::vector<Letter> letters;
+    std::vector<Object> objects;
     TextMetrics metrics;
 };
 
 struct LabelDesc {
-    std::string text;
-    float size = 16.0f;
-    std::uint8_t align = 0, baseline = 0;  // As in TextStyle.
-    float lineHeight = 1.25f;
-    float maxWidth = 0.0f;
+    TextContent content;
     render::Color color{};
-    std::string font;
     std::uint32_t layers = 1;
     bool pickable = true;
 };
@@ -245,8 +275,9 @@ struct Services {
     std::function<Result<render::ModelData>(std::string_view path)> importModel;
     std::function<Status(content::Registry&)> registerOperators;
     content::FileReader readFile;
-    std::function<Result<TextMetrics>(std::string_view text, const TextStyle& style)> measureText;
-    std::function<Result<TextOutline>(std::string_view text, const TextStyle& style)> textOutline;
+    std::function<Result<TextMetrics>(const TextContent& text)> measureText;
+    std::function<Result<TextOutline>(const TextContent& text)> textOutline;
+    std::function<Result<TextLayout>(const TextContent& text)> layoutText;
     std::function<Status(world::StepContext& ctx, world::Target target, const LabelDesc& desc)> setLabel;
     std::function<Status(const SoundPlay& sound)> playSound;
     std::function<Status(const SoundControl& control)> controlSound;

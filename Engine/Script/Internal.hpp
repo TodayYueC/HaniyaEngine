@@ -526,7 +526,8 @@ std::optional<Status> tryAddCoreComponent(JSContext* ctx, Instance& inst, world:
 std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, EntityHandle handle,
                                           std::string_view name, JSValueConst data);
 bool tryRemoveCoreComponent(world::Commands& cmds, world::Target tgt, std::string_view name);
-Status parseTextStyle(JSContext* ctx, JSValueConst obj, TextStyle& style, std::string_view prefix);
+// A string, or an array of strings and spans, with the style of `style` unless that is undefined.
+Status parseText(JSContext* ctx, JSValueConst text, JSValueConst style, TextContent& out, std::string_view prefix);
 // Records where the entity comes from. Its id is final: it names the entity in later steps too.
 struct Spawned {
     world::Pending token;

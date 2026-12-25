@@ -278,6 +278,7 @@ Result<script::Program> loadModules(Opened& project, const Hosting& hosting, Con
     auto services = project.services;
     services.measureText = hosting.measureText;
     services.textOutline = hosting.textOutline;
+    services.layoutText = hosting.layoutText;
     services.readFile = [&](std::string_view path) { return readerOf(project, *reading)(path); };
     return script::loadForBuild(*project.simulation, std::move(modules), project.manifest.entry, runtime::scriptBudget(project.manifest.limits),
                                 std::move(services), plan, observer, known);

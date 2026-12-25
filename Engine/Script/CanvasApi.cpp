@@ -171,9 +171,9 @@ JSValue jsText(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     if (!inst || !inst->host->services.textOutline)
         return throwError(ctx, Error{ErrorCode::Unsupported, "CanvasTexture.text", "text service is not enabled"});
-    TextStyle style;
-    if (auto err = parseTextStyle(ctx, argv[1], style, "CanvasTexture.text")) return throwError(ctx, *err);
-    auto res = inst->host->services.textOutline(jsReadString(ctx, argv[0]), style);
+    TextContent text;
+    if (auto err = parseText(ctx, argv[0], argv[1], text, "CanvasTexture.text")) return throwError(ctx, *err);
+    auto res = inst->host->services.textOutline(text);
     if (auto* err = std::get_if<Error>(&res)) return throwError(ctx, *err);
     const auto& outline = std::get<TextOutline>(res);
     const auto& m = outline.metrics;
@@ -185,7 +185,24 @@ JSValue jsText(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
     put("bottom", m.bottom);
     put("lines", m.lines);
     put("missing", double(m.missing));
-    JS_SetPropertyStr(ctx, out, "path", jsNewTypedArray(ctx, JS_TYPED_ARRAY_FLOAT64, outline.commands.data(), outline.commands.size() * sizeof(double)));
+    JSValue parts = JS_NewArray(ctx), pictures = JS_NewArray(ctx);
+    for (std::uint32_t i = 0; i < outline.parts.size(); ++i) {
+        const auto& part = outline.parts[i];
+        JSValue one = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, one, "span", JS_NewUint32(ctx, part.span));
+        JS_SetPropertyStr(ctx, one, "path", jsNewTypedArray(ctx, JS_TYPED_ARRAY_FLOAT64, part.commands.data(), part.commands.size() * sizeof(double)));
+        JS_SetPropertyUint32(ctx, parts, i, one);
+    }
+    for (std::uint32_t i = 0; i < outline.pictures.size(); ++i) {
+        const auto& picture = outline.pictures[i];
+        JSValue one = JS_NewObject(ctx);
+        for (const auto& [key, value] : {std::pair{"left", picture.box[0]}, {"bottom", picture.box[1]}, {"right", picture.box[2]}, {"top", picture.box[3]}, {"width", float(picture.width)}, {"height", float(picture.height)}})
+            JS_SetPropertyStr(ctx, one, key, JS_NewFloat64(ctx, value));
+        JS_SetPropertyStr(ctx, one, "pixels", jsNewTypedArray(ctx, JS_TYPED_ARRAY_UINT8, picture.pixels.data(), picture.pixels.size()));
+        JS_SetPropertyUint32(ctx, pictures, i, one);
+    }
+    JS_SetPropertyStr(ctx, out, "parts", parts);
+    JS_SetPropertyStr(ctx, out, "pictures", pictures);
     return out;
 }
 

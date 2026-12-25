@@ -194,6 +194,7 @@ private:
             for (const auto& call : chains_[d.place]) {
                 if (call.depth) break;
                 const auto at = index_.at(call);
+                if (!watcher_->sites[at].nodes.contains(i)) continue;  // Only what it is made from.
                 if (why[at].empty() && !watcher_->sites[at].runs.empty()) {
                     found = at;
                     break;

@@ -160,6 +160,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     services.levels = session->manifest_.optimize.levels && !session->manifest_.built;  // A release has them in its content.
     services.measureText = session->callbacks_.measureText;
     services.textOutline = session->callbacks_.textOutline;
+    services.layoutText = session->callbacks_.layoutText;
     services.setLabel = session->callbacks_.setLabel;
     services.compileShader = session->callbacks_.compileShader;
     services.print = session->callbacks_.print;
@@ -338,6 +339,19 @@ Result<std::vector<std::uint8_t>> readProjectFile(const fs::path& root, std::str
     return bytes;
 }
 
+Result<std::vector<std::uint8_t>> readProjectFile(const ProjectManifest& manifest, std::string_view rel, content::ByteLimit limit) {
+    for (const auto& package : manifest.packages)
+        if (rel.starts_with(package.name) && rel.substr(package.name.size()).starts_with('/')) {
+            auto bytes = readProjectFile(package.folder, rel.substr(package.name.size() + 1), limit);
+            if (const auto* err = std::get_if<Error>(&bytes)) return Error{err->code, std::string(rel), err->message + " in the package"};
+            return bytes;
+        }
+    auto bytes = readProjectFile(manifest.root, rel, limit);
+    if (const auto* err = std::get_if<Error>(&bytes); err && err->code == ErrorCode::MissingInput && rel.starts_with('@') && !manifest.built)
+        return Error{err->code, err->path, err->message + "; its package is not among \"packages\" in project.haniya"};
+    return bytes;
+}
+
 Result<render::TextureData> loadingImage(const ProjectManifest& manifest) {
     const auto wrong = [](const Error& err) { return Error{err.code, "window.loading.image", err.path + ": " + err.message}; };
     const auto& path = manifest.window.loading.image;
@@ -352,7 +366,7 @@ Result<render::TextureData> loadingImage(const ProjectManifest& manifest) {
 }
 
 Result<std::vector<std::uint8_t>> Session::readFile(std::string_view rel) const {
-    return readProjectFile(manifest_.root, rel, {std::size_t(resources_.limits().bytes)});
+    return readProjectFile(manifest_, rel, {std::size_t(resources_.limits().bytes)});
 }
 
 Result<std::vector<std::uint8_t>> Session::findFile(std::string_view rel) const {

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <utility>
 
+extern "C" int haniyaWritePng(void (*write)(void* to, void* data, int size), void* to, int width, int height, const void* rgba);
+
 namespace haniya::importers {
 namespace {
 struct Out {
@@ -16,6 +18,27 @@ struct Out {
     Out& u32(std::int64_t v) { return n(v, 4); }
 };
 void padded(std::vector<std::uint8_t>& b) { b.resize((b.size() + 3) / 4 * 4); }
+
+// The pictures as PNG files, all of one size.
+std::vector<std::uint8_t> sbix(const OutlineFont& font) {
+    Out table, places, data;
+    table.u16(1).u16(1).u32(1).u32(12).u16(font.pixelsPerEm).u16(72);
+    const auto first = 4 + (font.glyphs.size() + 1) * 4;
+    for (const auto& glyph : font.glyphs) {
+        places.u32(std::int64_t(first + data.bytes.size()));
+        if (!glyph.picture) continue;
+        const auto& p = *glyph.picture;
+        data.u16(p.left).u16(p.bottom);
+        for (const char c : {'p', 'n', 'g', ' '}) data.n(c, 1);
+        haniyaWritePng([](void* to, void* from, int size) {
+            auto& out = *static_cast<std::vector<std::uint8_t>*>(to);
+            out.insert(out.end(), static_cast<std::uint8_t*>(from), static_cast<std::uint8_t*>(from) + size);
+        }, &data.bytes, p.width, p.height, p.rgba.data());
+    }
+    places.u32(std::int64_t(first + data.bytes.size()));
+    for (const auto* part : {&places, &data}) table.bytes.insert(table.bytes.end(), part->bytes.begin(), part->bytes.end());
+    return table.bytes;
+}
 }
 
 std::string fontFile(std::uint32_t flavour, std::vector<Table> tables) {
@@ -100,6 +123,7 @@ std::string write(const OutlineFont& font) {
     name.u16(0).u16(1).u16(18).u16(3).u16(1).u16(0x409).u16(1).u16(std::int64_t(font.family.size() * 2)).u16(0);
     for (const char c : font.family) name.u16(std::uint8_t(c));
     std::vector<Table> tables{{"head", head.bytes}, {"hhea", hhea.bytes}, {"maxp", maxp.bytes}, {"hmtx", hmtx.bytes}, {"cmap", cmap.bytes}, {"name", name.bytes}, {"loca", loca.bytes}, {"glyf", glyf.bytes}};
+    if (font.pixelsPerEm) tables.push_back({"sbix", sbix(font)});
     if (!font.kerning.empty()) {
         constexpr std::size_t part = 10000;  // The length of a subtable has 16 bits.
         kern.u16(0).u16(std::int64_t((font.kerning.size() + part - 1) / part));

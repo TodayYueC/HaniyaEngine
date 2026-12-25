@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,10 +23,15 @@ struct FontPoint {
 struct OutlineGlyph {
     int advance = 0;
     std::vector<std::vector<FontPoint>> contours;  // In font units, y up, with the inside on the right.
+    // Colours of its own, in place of the contours where text shows them: straight sRGB pixels from the top, `pixelsPerEm` of the font in one em.
+    // left and bottom are from the pen on the baseline, in pixels.
+    struct Picture { int left = 0, bottom = 0, width = 0, height = 0; std::vector<std::uint8_t> rgba; };
+    std::optional<Picture> picture{};
 };
 struct OutlineFont {
     std::string family;
     int unitsPerEm = 1024, ascender = 0, descender = 0;
+    int pixelsPerEm = 0;                                // Of the pictures.
     std::vector<OutlineGlyph> glyphs;                    // The first stands for characters that the font lacks.
     std::map<std::uint32_t, std::uint32_t> characters;   // To glyphs.
     std::map<std::pair<std::uint32_t, std::uint32_t>, int> kerning;  // Of glyphs.

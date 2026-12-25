@@ -98,7 +98,8 @@ target_include_directories(haniya_opus PRIVATE "${opus_SOURCE_DIR}" "${opus_SOUR
 target_compile_definitions(haniya_opus PRIVATE OPUS_BUILD ENABLE_HARDENING PACKAGE_VERSION="1.6.1")
 if(MSVC)
   target_compile_definitions(haniya_opus PRIVATE USE_ALLOCA)
-  target_compile_options(haniya_opus PRIVATE /W0)
+  cmake_path(NATIVE_PATH opus_SOURCE_DIR opus_folder)
+  target_compile_options(haniya_opus PRIVATE /W0 "/d1trimfile:${opus_folder}\\")  # What it checks names its file: no folder of this computer in a game.
 else()
   target_compile_definitions(haniya_opus PRIVATE VAR_ARRAYS HAVE_LRINT HAVE_LRINTF)
   target_compile_options(haniya_opus PRIVATE -w)

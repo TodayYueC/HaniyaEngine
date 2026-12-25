@@ -36,8 +36,9 @@ struct HostCallbacks {
     // Supplies the project's files; by default they are read below the project's folder. Assets with onDemand ask from several threads at once.
     content::FileReader readFile;
     std::function<Status(world::World&, render::Resources&)> installExtra;
-    std::function<Result<script::TextMetrics>(std::string_view, const script::TextStyle&)> measureText;
-    std::function<Result<script::TextOutline>(std::string_view, const script::TextStyle&)> textOutline;
+    std::function<Result<script::TextMetrics>(const script::TextContent&)> measureText;
+    std::function<Result<script::TextOutline>(const script::TextContent&)> textOutline;
+    std::function<Result<script::TextLayout>(const script::TextContent&)> layoutText;
     std::function<Status(world::StepContext&, world::Target, const script::LabelDesc&)> setLabel;
     std::function<Status(world::World&)> updateLabels;
     // Sounds of the manifest and of asset.sound, by name, before the first cue that names them.
@@ -99,10 +100,11 @@ void seeNothing(HostCallbacks& callbacks);
 
 // Project limits with the engine's choice filled in for everything left open.
 script::Budget scriptBudget(const ProjectLimits& limits);
-// A file below a project root, no larger than the limit.
 // A file that BuiltContent names, checked against its digest.
 Result<std::vector<std::uint8_t>> readBuiltFile(const content::FileReader& read, const std::string& path, const std::string& sha256);
-Result<std::vector<std::uint8_t>> readProjectFile(const std::filesystem::path& root, std::string_view path, content::ByteLimit limit);
+Result<std::vector<std::uint8_t>> readProjectFile(const std::filesystem::path& root, std::string_view path, content::ByteLimit limit);  // Below a root, no larger than the limit.
+// What scripts name: a file of the project, or one that a package brings, as "@haniya/some-package/fonts/icons.ttf".
+Result<std::vector<std::uint8_t>> readProjectFile(const ProjectManifest& manifest, std::string_view path, content::ByteLimit limit);
 // The picture of window.loading. Any thread.
 Result<render::TextureData> loadingImage(const ProjectManifest& manifest);
 render::Limits resourceLimits(const ProjectLimits& limits, const DeviceLimits& device);

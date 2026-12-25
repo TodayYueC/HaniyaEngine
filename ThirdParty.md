@@ -55,9 +55,12 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   of the optional package `@haniya/navigation-recast`. Its `DetourMath.h` is replaced by one whose sines are the same on every
   computer, and `dtNodeIndex` has 32 bits.
 
+* [Noto Color Emoji 2.051](https://github.com/googlefonts/noto-emoji/tree/v2.051): SIL OFL 1.1, Google LLC. The font that the optional
+  package `@haniya/text-extended` brings, unmodified, for games that call `text.emoji()`.
+
 * The optional package `@haniya/audio-streaming` holds dr_libs, libogg, libvorbis and libopus, which are listed below.
 
-  Jolt, V-HACD, Box2D and Recast are pinned by SHA-256 in `cmake/Packages.cmake`. Their notices are in `packages/<name>/licenses` of the Tools
+  Jolt, V-HACD, Box2D, Recast and Noto Color Emoji are pinned by SHA-256 in `cmake/Packages.cmake`. Their notices are in `packages/<name>/licenses` of the Tools
   installation, and in `licenses/packages` of games that use the package; other games contain nothing of them.
 
 ## Format libraries
@@ -185,7 +188,11 @@ component installs the two unmodified fonts and the following notices.
 
 * FreeType 2.15.0, The FreeType Project, under the FreeType License
   (`licenses/freetype.txt`). Glyph outlines and distance fields.
-* HarfBuzz 15.2.0, Old MIT (`licenses/harfbuzz.txt`). Text shaping.
+* HarfBuzz 15.2.0, Old MIT (`licenses/harfbuzz.txt`). Text shaping, and painting glyphs with colours (`harfbuzz-raster`).
+* [SheenBidi 3.1.0](https://github.com/Tehreer/SheenBidi/tree/v3.1.0), Apache-2.0, Muhammad Tayyab Akram (`licenses/sheenbidi.txt`,
+  with its NOTICE). The order of text that is read from the right, and scripts.
+* [libunibreak 8.0.1](https://github.com/adah1972/libunibreak/tree/libunibreak_8_0_1), zlib, Wu Yongwei, Tom Hacohen and others
+  (`licenses/libunibreak.txt`). Where lines may break, and what is one letter.
 * Noto Sans Regular (notofonts.github.io revision
   0e03236297f1d4827976821753e93efc2bce365a) and Noto Sans SC Regular
   (noto-cjk Sans2.004), SIL OFL 1.1 (`licenses/Noto-OFL.txt`).

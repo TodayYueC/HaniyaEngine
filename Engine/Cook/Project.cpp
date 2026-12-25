@@ -117,7 +117,7 @@ Result<std::unique_ptr<Opened>> openProject(const fs::path& path, const Hosting&
 }
 
 Sources::Reader readerOf(const Opened& project) {
-    return [&project](std::string_view path) { return runtime::readProjectFile(project.manifest.root, path, project.limit); };
+    return [&project](std::string_view path) { return runtime::readProjectFile(project.manifest, path, project.limit); };
 }
 content::FileReader readerOf(const Opened& project, Context& context) {
     return [&](std::string_view path) {

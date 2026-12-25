@@ -206,8 +206,9 @@ float4 albedoOfNoMask(MaterialData m, float4 uvs, float4 color) {
         float4 texel = textures[NonUniformResourceIndex(m.texture)].Sample(samplers[NonUniformResourceIndex(m.sampler)], uv);
         if ((m.flags & 2u) != 0u) {
             // Signed distance: 0.5 on the outline. Coverage ramps over about one pixel at any scale.
-            float width = max(fwidth(texel.r), 1e-5);
-            albedo.a *= saturate((texel.r - 0.5) / width + 0.5);
+            // The second set, where a mesh has it, moves the outline out and makes its edge soft.
+            float width = max(max(fwidth(texel.r), 1e-5), uvs.w);
+            albedo.a *= saturate((texel.r - 0.5 + uvs.z) / width + 0.5);
         } else {
             albedo *= texel;
         }
