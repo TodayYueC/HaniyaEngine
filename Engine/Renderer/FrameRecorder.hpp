@@ -83,6 +83,8 @@ private:
     std::vector<TemporalView> temporalViews;
     std::uint32_t motionSlot = noTexture;
     bool motionAnything = false;
+    std::uint64_t poseBytes = 0;
+    std::vector<std::shared_ptr<const render::PoseData>> pastPoses;  // by Frame::poses, where it was another one
     std::vector<std::uint32_t> pastMeshes;  // by mesh of the frame: a buffer of positions, or noTexture
 
     using Clock = std::chrono::steady_clock;
@@ -93,6 +95,8 @@ private:
     Status prepareTarget();
     void resolveShaders();
     Status resolveMeshes();
+    void placePoses();     // Bend.cpp
+    Status uploadPoses();  // also what is left of the previous frame's
 
     // Earlier draws into this list may still read a dropped plan, so the list frees its buffers.
     void retire(Work& w);

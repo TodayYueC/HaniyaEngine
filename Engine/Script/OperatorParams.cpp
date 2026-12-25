@@ -100,6 +100,7 @@ Status readOperatorParams(JSContext* ctx, JSValueConst obj, const std::string& o
         if (JS_IsUndefined(v) || k == "key" || k == "lifetime" || k == "seed" || k == "member") return {};
         const std::string path = op + "." + k;
         if (k == "rings" && (desc.contours || desc.optionalContours)) return parseRings(ctx, v, node.rings, path);
+        if (auto bends = readRigParams(ctx, obj, k, op, desc, node)) return *bends;
         const auto blob = desc.blobs.find(k);
         if (JS_IsNumber(v) || JS_IsBool(v)) {
             double d = JS_IsBool(v) ? JS_ToBool(ctx, v) : 0;

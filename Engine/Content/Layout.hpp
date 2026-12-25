@@ -62,7 +62,7 @@ template<class S> void item(S& s, std::string& v) {
     s.raw(v.data(), v.size());
 }
 // Blocks of numbers without padding, copied as they are.
-template<class T> inline constexpr bool block = std::is_same_v<T, std::uint8_t> || std::is_same_v<T, std::uint32_t> || std::is_same_v<T, float> ||
+template<class T> inline constexpr bool block = std::is_same_v<T, std::uint8_t> || std::is_same_v<T, std::uint16_t> || std::is_same_v<T, std::uint32_t> || std::is_same_v<T, float> ||
     std::is_same_v<T, double> || std::is_same_v<T, base::Vec3> || std::is_same_v<T, render::Vec2> || std::is_same_v<T, render::Vec4> ||
     std::is_same_v<T, render::Color> || std::is_same_v<T, render::Submesh> || std::is_same_v<T, render::VertexStream>;
 template<class S, class T> void item(S& s, std::vector<T>& v);
@@ -136,9 +136,11 @@ template<class S> void item(S& s, MaterialAsset& m) { all(s, m.key, m.name, m.da
 template<class S> void item(S& s, render::VertexAttribute& a) { all(s, a.name, a.format, a.components, a.offset, a.stream); }
 template<class S> void item(S& s, render::MeshCluster& c) { all(s, c.part, c.low, c.high); }
 template<class S> void item(S& s, render::MeshLevel& l) { all(s, l.part, l.cluster, l.first, l.count, l.error); }
+template<class S> void item(S& s, render::MeshSkin::Bind& b) { all(s, b.joint, b.inverse); }
+template<class S> void item(S& s, render::MeshMorph& m) { all(s, m.name, m.channel, m.first, m.positions, m.normals, m.tangents); }
 template<class S> void item(S& s, render::MeshData& m) {
     all(s, m.positions, m.normals, m.uvs, m.uvs1, m.colors, m.tangents, m.indices, m.submeshes, m.layout.streams, m.layout.attributes,
-        m.vertexStreams, m.topology, m.vertexCount, m.clusters, m.levels, m.levelIndices, m.levelsChosen);
+        m.vertexStreams, m.topology, m.vertexCount, m.clusters, m.levels, m.levelIndices, m.levelsChosen, m.skin.binds, m.skin.perVertex, m.skin.joints, m.skin.weights, m.morphs);
 }
 template<class S> void item(S& s, MeshAsset& m) { all(s, m.key, m.name, m.data, m.materials); }
 template<class S> void item(S& s, render::Light& l) { all(s, l.kind, l.color, l.intensity, l.range, l.inner, l.outer, l.castShadows, l.natural, l.layers); }
@@ -151,14 +153,18 @@ template<class S> void item(S& s, SceneComponent& c) { all(s, c.name, c.fields);
 template<class S> void item(S& s, ObjectData& o) {
     all(s, o.tint, o.params, o.layers, o.castShadows, o.pickable, o.visible, o.light, o.lens, o.canvas, o.components);
 }
-template<class S> void item(S& s, NodeAsset& n) { all(s, n.key, n.name, n.parent, n.local, n.meshes, n.mirrored, n.object); }
+template<class S> void item(S& s, NodeAsset& n) { all(s, n.key, n.name, n.parent, n.local, n.meshes, n.mirrored, n.object, n.joint); }
 template<class S> void item(S& s, ModelFacts& f) { all(s, f.units, f.scale, f.up, f.front, f.axisConversion, f.origin, f.offset, f.bounds); }
-template<class S> void item(S& s, ModelAsset& m) { all(s, m.nodes, m.meshes, m.materials, m.images, m.facts); }
+template<class S> void item(S& s, world::Transform& t) { all(s, t.position, t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w, t.scale); }
+template<class S> void item(S& s, Joint& j) { all(s, j.name, j.parent, j.rest); }
+template<class S> void item(S& s, Rig& r) { all(s, r.base, r.joints, r.morphs, r.morphRest); }
+template<class S> void item(S& s, Track& t) { all(s, t.of, t.between, t.index, t.times, t.values); }
+template<class S> void item(S& s, Clip& c) { all(s, c.name, c.seconds, c.tracks); }
+template<class S> void item(S& s, ModelAsset& m) { all(s, m.nodes, m.meshes, m.materials, m.images, m.facts, m.rig, m.clips); }
 template<class S> void item(S& s, ContourSet& c) { all(s, c.rings, c.closed); }
 template<class S> void item(S& s, SoundAsset& a) { all(s, a.sampleRate, a.channels, a.frames, a.seconds, a.sourceFormat, a.loop, a.samples); }
 template<class S> void item(S& s, DataAsset& d) { all(s, d.bytes, d.type); }
 template<class S> void item(S& s, FontAsset& f) { all(s, f.bytes, f.face, f.faces, f.sourceFormat, f.family); }
-template<class S> void item(S& s, world::Transform& t) { all(s, t.position, t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w, t.scale); }
 template<class S> void item(S& s, SurfaceTexture& t) { all(s, t.name, t.ofShader, t.image); }
 template<class S> void item(S& s, SurfaceAsset& a) { all(s, a.data, a.data.textures, a.textures); }
 template<class S> void item(S& s, PlacedObject& o) {

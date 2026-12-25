@@ -18,6 +18,11 @@ struct Between {
         const auto* blended = motion ? motion->at(h, alpha) : nullptr;
         return blended ? blended : world.cachedTransform(h);
     }
+    Posed pose(const World& world, EntityHandle h, const MeshData& mesh) const {
+        auto posed = poseOf(world, h, mesh);
+        if (motion && posed) posed.data = motion->pose(posed.entity, posed.data, alpha);
+        return posed;
+    }
 };
 
 struct ItemWriter {
@@ -54,6 +59,16 @@ Bounds transformBounds(const Bounds& local, const Affine& m) {
         out.high = {std::max(out.high.x, p.x), std::max(out.high.y, p.y), std::max(out.high.z, p.z)};
     }
     return out;
+}
+
+// A skin in a pose stands where the entity with the pose does.
+EntityHandle standsAt(EntityHandle own, const Posed& posed, const MeshData& mesh) {
+    return posed && !posed.data->joints.empty() && !mesh.skin.empty() ? posed.entity : own;
+}
+Bounds boundsOf(const Resources& resources, const DrawItem& item, const Posed* posed, Vec3 displacement) {
+    if (posed && *posed) return transformBounds(bentBounds(*item.data, *resources.measures(item.mesh), item.part, *posed->data, displacement), item.world);
+    const auto& local = resources.rangeBounds(item.mesh)[item.part];
+    return transformBounds({local.low - displacement, local.high + displacement}, item.world);
 }
 
 bool slab(const Bounds& b, Vec3 o, Vec3 d, float far) {
@@ -134,10 +149,11 @@ std::optional<Hit> hitItem(const Frame& frame, const DrawItem& item, const Ray& 
     if (mesh.topology != Topology::Triangles) return {};
     float best = std::numeric_limits<float>::infinity();
     std::uint32_t triangleIndex = 0;
+    std::vector<Vec3> moved;
+    if (item.pose && frame.poses[item.pose - 1]) moved = bent(mesh, *frame.poses[item.pose - 1].data);
+    const auto position = [&](std::uint32_t v) { return moved.empty() ? vertexPosition(mesh, v) : moved[v]; };
     for (std::uint32_t i = item.first; i < item.first + item.count; i += 3) {
-        const float t = triangle(o, d, vertexPosition(mesh, mesh.indices[i]),
-                                 vertexPosition(mesh, mesh.indices[i + 1]),
-                                 vertexPosition(mesh, mesh.indices[i + 2]));
+        const float t = triangle(o, d, position(mesh.indices[i]), position(mesh.indices[i + 1]), position(mesh.indices[i + 2]));
         if (t >= ray.near && t <= ray.far && t < best) {
             best = t;
             triangleIndex = i;
@@ -304,6 +320,8 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
     bool blendChanged = look(frame) != look(old);
     std::size_t rebuilt = 0;
     frame.items = old.items;
+    frame.poses = old.poses;
+    std::vector<bool> reposed(old.poses.size());
     const ItemWriter edits{frame.items};
     for (std::size_t i = 0; i < old.items.size(); ++i) {
         const auto& prior = old.items[i];
@@ -316,11 +334,18 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
                 resources.version(prior.material) != old.materialVersions[prior.materialIndex])
                 return false;
         }
-        const auto* m = between.transform(world, prior.entity);
+        auto* posed = prior.pose ? &frame.poses[prior.pose - 1] : nullptr;
+        if (posed && !reposed[prior.pose - 1]) {
+            reposed[prior.pose - 1] = true;
+            static_cast<Posed&>(*posed) = between.pose(world, prior.entity, *prior.data);
+            if (*posed && posed->data != old.poses[prior.pose - 1].data && fits(*posed->data, *prior.data)) return false;
+        }
+        const bool bends = posed && posed->data != old.poses[prior.pose - 1].data;
+        const auto* m = between.transform(world, posed ? standsAt(prior.entity, *posed, *prior.data) : prior.entity);
         if (!m) return false;
         const auto* canvas = world.find<Canvas>(prior.entity);
         if (prior.canvas != bool(canvas)) return false;
-        const bool moved = *m != prior.world;
+        const bool moved = bends || *m != prior.world;
         const bool order = canvas && (canvas->layer != prior.layer || canvas->order != prior.order);
         const bool clipChanged = canvas && (canvas->clip != prior.hasScissor || (canvas->clip && canvas->scissor != prior.scissor));
         const bool style = source->tint != prior.tint || source->params != prior.params;
@@ -349,12 +374,8 @@ bool refreshItems(Frame& frame, const Frame& old, World& world, const Resources&
         }
         if (moved || rebind) {
             item.world = *m;
-            Bounds local = resources.rangeBounds(item.mesh)[item.part];
-            if (const auto* mat = resources.material(item.material)) {
-                local.low = local.low - mat->displacementBounds;
-                local.high = local.high + mat->displacementBounds;
-            }
-            item.bounds = transformBounds(local, *m);
+            const auto* mat = resources.material(item.material);
+            item.bounds = boundsOf(resources, item, posed, mat ? mat->displacementBounds : Vec3{});
             if (moved && !canvas) blendChanged = true;
         }
         item.layers = source->layers;
@@ -548,6 +569,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
             return std::shared_ptr<const Frame>(std::move(frame));
         }
         frame->items = DrawItems{};
+        frame->poses.clear();
         frame->changedItems.clear();
         frame->meshes.clear();
         frame->meshSources.clear();
@@ -573,12 +595,18 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
             frame->skipped.push_back({h, *error});
             continue;
         }
-        const auto m = affine(h);
+        auto data = resources.share(instance.mesh);
+        const auto posed = between.pose(world, h, *data);
+        if (posed)
+            if (auto error = fits(*posed.data, *data)) {
+                frame->skipped.push_back({h, *error});
+                continue;
+            }
+        const auto m = affine(standsAt(h, posed, *data));
         if (!m) {
             frame->skipped.push_back({h, Error{ErrorCode::MissingComponent, "core.Transform", "instance has no transform"}});
             continue;
         }
-        auto data = resources.share(instance.mesh);
         const auto meshKey = std::pair{instance.mesh.slot, instance.mesh.generation};
         auto [meshIt, newMesh] = meshIndex.try_emplace(meshKey, std::uint32_t(frame->meshes.size()));
         if (newMesh) {
@@ -586,8 +614,9 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
             frame->meshSources.push_back({resources.version(instance.mesh), data, resources.meshDeltas(instance.mesh)});
         }
         const auto first = geometry.try_emplace(data.get(), meshIt->second).first->second;
-        const auto bounds = resources.rangeBounds(instance.mesh);
-        for (std::size_t part = 0; part < bounds.size(); ++part) {
+        if (data->bends()) frame->poses.push_back({posed, h, meshIt->second});
+        const auto parts = resources.rangeBounds(instance.mesh).size();
+        for (std::size_t part = 0; part < parts; ++part) {
             const auto range = data->submeshes.empty() ? Submesh{0, std::uint32_t(data->indices.size()), 0} : data->submeshes[part];
             const auto material = instance.materials[range.slot];
             DrawItem item;
@@ -599,6 +628,7 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
             item.data = data;
             item.slot = range.slot;
             item.part = std::uint32_t(part);
+            item.pose = data->bends() ? std::uint32_t(frame->poses.size()) : 0;
             item.first = range.first;
             item.count = range.count;
             item.material = material;
@@ -616,11 +646,8 @@ Result<std::shared_ptr<const Frame>> extractImpl(World& world, const Resources& 
                 item.hasScissor = c->clip;
                 item.scissor = c->scissor;
             }
-            Bounds local = bounds[part];
             const auto& matData = frame->materials[item.materialIndex].second;
-            local.low = local.low - matData.displacementBounds;
-            local.high = local.high + matData.displacementBounds;
-            item.bounds = transformBounds(local, *m);
+            item.bounds = boundsOf(resources, item, &posed, matData.displacementBounds);
             const bool blend = matData.isBlended() || instance.tint.a < 1;
             (item.canvas ? canvas : blend ? blended : opaque).push_back(std::move(item));
         }

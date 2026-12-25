@@ -51,12 +51,13 @@
 
 ## 组件
 
-`install(world)` 注册以下四个组件。灯光和镜头的朝向取自 `core.Transform`：局部 -Z 为前、+Y 为上。
+`install(world)` 注册以下六个组件。灯光和镜头的朝向取自 `core.Transform`：局部 -Z 为前、+Y 为上。
 
 - **`core.MeshInstance`**：网格句柄、每个材质槽的材质、色调（实例唯一的颜色差异）、层掩码、是否投射阴影、是否可拾取，以及 4 个每实例着色器参数。
 - **`core.Canvas`**：把同实体的实例放入 2D 画布通道，带画布层和层内顺序（R08）。
 - **`core.Light`**：平行光、点光或聚光；线性颜色、强度、范围、聚光的内外半角，以及照哪些图层（`layers`，默认全部）。
 - **`core.Lens`**：透视、正交或自定义矩阵投影（`projection`，见 [Renderer.md](Renderer.md)）；垂直视角、正交高度、近远平面、可见层掩码、目标内的视口和绘制顺序。
+- **`core.Pose`** 与 **`core.Bone`**：骨架的姿势，以及跟着关节移动的物体，见 [Animation.md](Animation.md)。
 
 `validate(instance, resources)` 要求网格存活，且网格用到的每个材质槽都有存活材质，错误路径如 `core.MeshInstance.materials[2]`。灯光要求非负颜色和强度、点光与聚光范围大于 0、`0 <= inner <= outer < pi/2`。镜头要求 `0 < near < far`、至少看见一层，并且视口是 0–1 内的非空矩形。实例和材质参数必须有限。
 

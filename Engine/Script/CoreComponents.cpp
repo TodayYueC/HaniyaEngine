@@ -1,5 +1,6 @@
 #include "Internal.hpp"
 #include <haniya/render/Components.hpp>
+#include <haniya/render/Pose.hpp>
 #include <cmath>
 
 namespace haniya::script {
@@ -20,6 +21,40 @@ Status patchCanvas(JSContext* ctx, render::Canvas& c, JSValueConst data) {
         c.clip = true;
     }
     JS_FreeValue(ctx, sc);
+    return {};
+}
+
+// { joints, morphs }: twelve numbers for each joint, which are its axes and its place, and one for each shape. What is left out stays.
+Status patchPose(JSContext* ctx, render::Pose& pose, JSValueConst data) {
+    if (JS_IsUndefined(data)) return {};
+    if (!JS_IsObject(data)) return Error{ErrorCode::InvalidValue, "core.Pose", "expected { joints, morphs }"};
+    auto next = pose.data ? *pose.data : render::PoseData{};
+    std::vector<float> flat;
+    for (const char* name : {"joints", "morphs"}) {
+        JSValue v = JS_GetPropertyStr(ctx, data, name);
+        const bool given = !JS_IsUndefined(v), ok = !given || jsReadFloats(ctx, v, flat);
+        JS_FreeValue(ctx, v);
+        if (!given) continue;
+        const bool joints = name[0] == 'j';
+        if (!ok || (joints && flat.size() % 12)) return Error{ErrorCode::InvalidValue, std::string("core.Pose.") + name, joints ? "expected a Float32Array with 12 numbers for each joint: its axes x, y and z, and its place" : "expected a Float32Array or numbers"};
+        if (!joints) next.morphs = flat;
+        else {
+            next.joints.resize(flat.size() / 12);
+            for (std::size_t i = 0; i < next.joints.size(); ++i) {
+                const float* f = &flat[i * 12];
+                next.joints[i] = {{{{f[0], f[1], f[2]}, {f[3], f[4], f[5]}, {f[6], f[7], f[8]}}}, {f[9], f[10], f[11]}};
+            }
+        }
+    }
+    if (auto error = render::validate(next)) return Error{error->code, "core.Pose." + error->path, error->message};
+    pose.data = std::make_shared<const render::PoseData>(std::move(next));
+    return {};
+}
+
+Status patchBone(JSContext* ctx, render::Bone& bone, JSValueConst data) {
+    if (!JS_IsObject(data)) return Error{ErrorCode::InvalidValue, "core.Bone", "expected { joint }"};
+    if (auto e = jsOptInt32(ctx, data, "joint", bone.joint, "core.Bone.joint")) return e;
+    if (bone.joint < 0) return Error{ErrorCode::OutOfRange, "core.Bone.joint", "expected the number of a joint"};
     return {};
 }
 
@@ -208,6 +243,18 @@ std::optional<Status> tryAddCoreComponent(JSContext* ctx, Instance& inst, world:
         cmds.add<render::Light>(tgt, light);
         return Status{};
     }
+    if (name == "core.Pose") {
+        render::Pose pose{};
+        if (auto err = patchPose(ctx, pose, data)) return Status{*err};
+        cmds.add<render::Pose>(tgt, pose);
+        return Status{};
+    }
+    if (name == "core.Bone") {
+        render::Bone bone{};
+        if (auto err = patchBone(ctx, bone, data)) return Status{*err};
+        cmds.add<render::Bone>(tgt, bone);
+        return Status{};
+    }
     return std::nullopt;
 }
 
@@ -244,6 +291,11 @@ std::optional<Status> trySetCoreComponent(JSContext* ctx, Instance& inst, Entity
         if (!JS_IsObject(data)) return Status{Error{ErrorCode::InvalidValue, "core.Light", "expected Light object"}};
         return setCoreImpl<render::Light>(step, handle, name, [&](render::Light& l) { return patchLight(ctx, l, data); });
     }
+    if (name == "core.Pose") {
+        inst.host->rays.moved(handle);
+        return setCoreImpl<render::Pose>(step, handle, name, [&](render::Pose& p) { return patchPose(ctx, p, data); });
+    }
+    if (name == "core.Bone") return setCoreImpl<render::Bone>(step, handle, name, [&](render::Bone& b) { return patchBone(ctx, b, data); });
     return std::nullopt;
 }
 
@@ -253,6 +305,8 @@ bool tryRemoveCoreComponent(world::Commands& cmds, world::Target tgt, std::strin
     if (name == "core.MeshInstance") { cmds.remove<render::MeshInstance>(tgt); return true; }
     if (name == "core.Lens") { cmds.remove<render::Lens>(tgt); return true; }
     if (name == "core.Light") { cmds.remove<render::Light>(tgt); return true; }
+    if (name == "core.Pose") { cmds.remove<render::Pose>(tgt); return true; }
+    if (name == "core.Bone") { cmds.remove<render::Bone>(tgt); return true; }
     return false;
 }
 

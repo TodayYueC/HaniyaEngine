@@ -31,6 +31,8 @@ Status Expander::addModel(Parts& out, std::int32_t under, const std::string& pre
         part.moves = each.isNode;
         part.local = each.local;
         part.location = out[std::size_t(under)].location;
+        if (each.joint >= 0) part.bone = render::Bone{each.joint};
+        if (!model.model->rig.empty()) part.skeleton = under;
         if (const auto& own = model.model->nodes[std::size_t(each.node)].object; own && each.isNode) {
             part.hidden = !own->visible;
             part.light = own->light, part.lens = own->lens, part.canvas = own->canvas;
@@ -144,9 +146,11 @@ Result<Parts> Expander::code(const Shown& shown) {
                 if (out[i].light) to.light = out[i].light;
                 if (out[i].lens) to.lens = out[i].lens;
                 to.components = std::move(out[i].components);
+                if (out[i].skeleton >= 0) to.skeleton = index[std::size_t(out[i].skeleton)];
                 index[i] = 0;
             } else if (out[i].parent > 0 && index[std::size_t(out[i].parent)] >= 0) {
                 index[i] = std::int32_t(kept.size());
+                if (out[i].skeleton >= 0) out[i].skeleton = index[std::size_t(out[i].skeleton)];
                 out[i].parent = index[std::size_t(out[i].parent)];
                 kept.push_back(std::move(out[i]));
             }

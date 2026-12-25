@@ -102,6 +102,7 @@ Result<ModelAsset> combine(const ModelAsset& left, const ModelAsset& right) {
         if (source->nodes.size() != 1 || source->meshes.size() != 1 ||
             source->nodes[0].local != base::Affine{} || source->nodes[0].meshes != std::vector<std::uint32_t>{0})
             return invalid("inputs","combine expects a single mesh at the origin");
+        if (!source->rig.empty() || !source->clips.empty()) return invalid("inputs","combine takes no models with a skeleton");
         const auto& part = source->meshes[0];
         const auto& src = part.data;
         if (source == &left) mesh.topology = src.topology;

@@ -10,6 +10,7 @@ add_library(haniya_extensions STATIC
   Engine/Extensions/ContentSink.cpp
   Engine/Extensions/ContentKeep.cpp
   Engine/Extensions/ContentView.cpp
+  Engine/Extensions/RigView.cpp
   Engine/Extensions/Events.cpp
   Engine/Extensions/NativeParts.cpp
   Engine/Extensions/Contents.cpp)

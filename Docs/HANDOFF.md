@@ -1,10 +1,11 @@
-# HaniyaEngine 交接 · 2026-12-25
+# HaniyaEngine 交接 · 2026-12-26
 
 > **强制启动顺序**：[AGENTS.md](../AGENTS.md) → 本文件 → [ImplementationPlan.md](ImplementationPlan.md) → [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) → [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) → [D-007](Decisions/D-007-JsRuntime.md)。完整文档索引见 [Docs/README.md](README.md)。
 > **立刻停止旧任务**：**严禁**重启 P02 内置几何算子、向 `Engine/GameAPI`（Lua）新增绑定、给旧 v1 加功能、抢跑桌面编辑器或新增 `build-*` 跑分目录。
 
 ## 当前状态：`M3` 全部完成，`M4` 进行中（维护者 2026-12-25 已发话继续）
 
+- **`M4-C`** ✅：骨骼动画包，扩展接口升到 ABI 6，契约见 [Animation.md](Contracts/Animation.md)。
 - **`M4-B`** ✅：3D 与 2D 物理包，扩展接口升到 ABI 5，契约见 [Physics.md](Contracts/Physics.md) 与 [Extensions.md](Contracts/Extensions.md) 第 3b 节。
 - **`M4-J`** ✅：预制体、场景的打开、切换与叠加，契约见 [Scenes.md](Contracts/Scenes.md)。
 - **`M4-A`** ✅：可选扩展包与裁剪，契约见 [Packages.md](Contracts/Packages.md)。
@@ -39,11 +40,14 @@
 ## 未测与未达到
 
 - **未测**：Windows 上真实写满的磁盘（`ctx.files` 的 `full`）；跨互联网的真人联机；无显示器的 Linux 主机上的 `player --server`；高刷新率显示器；实体手柄与触摸屏；原生 Ubuntu 硬件 GPU；超过 2^31 个顶点的 OBJ。
-- **未达到**：UHD 770 在 1080p 默认画质下约 19 帧（渲染分辨率 0.75、FXAA、低阴影时 P95 约 32 帧）；与 Three.js 相比的核心缺口见 `M2Report.md` 第 3 节，由 `M3-H`、`M4-C` 与 `M4-K` 补齐。
+- **未达到**：UHD 770 在 1080p 默认画质下约 19 帧（渲染分辨率 0.75、FXAA、低阴影时 P95 约 32 帧）；与 Three.js 相比的核心缺口见 `M2Report.md` 第 3 节，由 `M4-K` 补齐。
 - RTX 4070 SUPER 的垂直同步节奏：该机上 FIFO 呈现不限帧，原因未查明；需要稳定帧率时用 `maxFps`。
 
 ## 纠偏警报记录与工作区
 
+- **A1**（`M4-C`）：`ext_abi.h` 与各导入器变长 → 拆出 `ext_content.h`、`GltfRig`、`FbxRig`、`DaeRig`、`GltfWriteRig`；`DaeRig.cpp` 为 414 行，是单一职责的读取器，不再拆。
+- **A6**（`M4-C`）：`Background` 测试在驱动缓存为空时偶尔失败，查明是新出现的物体先于它的运动向量管线画出，残留旧画面 → 两条管线都就绪才开始画，测试改为每次使用新着色器，稳定走到这条路。
+- **A6**（`M4-C`）：CI 上 `V2Scenes` 报内存增长，查明是 glibc 给每个线程各留一块内存，80 轮后稳定 → 测试在 Linux 上只用一块来测，容差不变。
 - **A4**（`M4-B`）：原生系统只能读列，拿不到世界位置、网格与文字 → 作为通用接口补进扩展 ABI，没有为物理写专用代码。
 - **A4**（`M4-J`）：测试时发现脚本读不到嵌套物体的世界位置 → 补 `ctx.worldMatrix`。
 - **A1**（`M4-J`）：`Session.cpp`、`ModelApi.cpp` 变长 → 拆出 `SessionScenes.cpp`、`SpawnApi.cpp`。
@@ -83,7 +87,7 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M4-C`（骨骼动画包，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
+做 `M4-E`（寻路、长音乐、文字扩展三个包，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
 
 `M3` 留下、需要记住的：
 

@@ -218,14 +218,14 @@ The current version is a **0.1 developer preview**. Interfaces may change, and i
 | --- | --- | --- |
 | **M1** | TypeScript runtime, hot reload, C++ extensions, standalone packaging | Complete |
 | **M2** | Open rendering, procedural creation, input, audio, preview window | Complete |
-| **M3** | Content builds, scene editing, script compilation, networking, save files, development kit | In acceptance testing |
-| **M4** | Physics, skeletal animation, navigation, 2D tools, prefabs, large worlds, advanced lighting, video | Planned |
+| **M3** | Content builds, scene editing, script compilation, networking, save files, development kit | Complete |
+| **M4** | Physics, skeletal animation, navigation, 2D tools, prefabs, large worlds, advanced lighting, video | In progress |
 | **M5** | Desktop editor | Planned |
 | **M6** | Showcase games, stability, platform releases, v1.0 | Planned |
 
 **Known limitations**
 
-- Physics and skeletal animation are not available yet, and point and spot lights do not cast shadows. All are planned for M4.
+- Point and spot lights do not cast shadows yet. That is planned for M4.
 - Windows is the main development platform. Linux is currently tested with software rendering only.
 - Performance on integrated graphics at high resolutions is still being improved.
 

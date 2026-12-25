@@ -11,6 +11,7 @@ struct ModelPart {
     int node{};             // Index into the model's nodes.
     int mesh = -1;          // Index into the model's meshes, or -1.
     bool isNode = false;    // The part that moves the node; the others only hang on it.
+    int joint = -1;         // Of the model's rig, which moves the part.
 };
 // One entity to be of a scene or of what an object of it shows, after everything in it was looked up.
 struct ScenePart {
@@ -25,6 +26,8 @@ struct ScenePart {
     std::optional<render::Light> light{};
     std::optional<render::Lens> lens{};
     std::optional<render::Canvas> canvas{};
+    std::optional<render::Bone> bone{};
+    std::int32_t skeleton = -1;  // The part that the pose of its model belongs to, for parts of a model with a rig.
     std::vector<content::SceneComponent> components{};
     std::string location{};
 };

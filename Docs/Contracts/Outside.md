@@ -66,6 +66,7 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 
 - `ctx.capture(范围, 组件, { random })` 得到普通对象，可以直接 `JSON.stringify`。范围是一组组件或一组实体；`random` 带上 `ctx.random` 各序列的位置。
 - 实体之间的引用存为序号，地图中的物体存为名字，网格与材质存为 `defineAsset`、`defineMaterial` 的键。没有稳定名字的内容记入 `lost`，不会悄悄丢掉。
+- 父子关系也一并保存：地图中的物体挂到了运行中创建的物体下，恢复后仍在它下面；保存时没有父级的，恢复后也没有。数组一律存成普通数组。
 - `ctx.restore(状态, { replace })` 在步末恢复，`replace` 指明先删除哪些旧实体。组件或字段已不存在时整体拒绝并指明位置，世界不变。
 - 存档文件的结构、版本号与升级由游戏自己写，做法见 `Samples/Basics/SavedGame/src/save.ts`。
 

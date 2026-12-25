@@ -1,7 +1,8 @@
 // glTF 2.0 and GLB to normalized models: hierarchy, every PBR texture slot, all primitive modes,
-// instancing and the common material extensions. Skins and animations are imported at rest (M4-C).
+// instancing and the common material extensions. Skins, shapes and animations are in GltfRig.cpp.
 #include "Extras.hpp"
 #include "GltfMaterial.hpp"
+#include "GltfRig.hpp"
 #include "ImageParts.hpp"
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,7 @@ struct Builder {
     std::vector<Loss>& losses;
     ModelAsset model{};
     std::vector<std::vector<std::uint32_t>> parts{};
+    std::vector<std::int32_t> places{};  // Of the nodes of the file among those of the model, or -1.
     bool ours = false;  // Written by writeGlb and by nobody since, so what the engine says about its parts holds.
     double used = 0;    // Bytes decoded so far.
     std::optional<std::uint32_t> fallback{};
@@ -44,14 +46,11 @@ struct Builder {
         const auto cameras = data->cameras_count - std::min(data->cameras_count, own([](const cgltf_node& n) { return n.camera != nullptr; }));
         for (auto name : std::span(data->extensions_used, data->extensions_used_count))
             if (!known(name)) losses.push_back({"extensionsUsed", "optional extension not used: " + std::string(name)});
-        if (data->animations_count)
-            losses.push_back({"animations", std::to_string(data->animations_count) + " animation(s) left out; the model is imported at rest (planned for M4-C)"});
         if (lights && !settings.lights) losses.push_back({"lights", std::to_string(lights) + " light(s) left out; { lights: true } brings them along"});
         const bool blender = data->asset.generator && std::string_view(data->asset.generator).starts_with("Khronos glTF Blender I/O");
         if (settings.lights && blender && settings.lightScale == 1 && std::any_of(data->lights, data->lights + data->lights_count, [](const cgltf_light& l) { return l.intensity > 500; }))
             losses.push_back({"lights", "Blender writes 683 for every watt unless its lighting mode is Unitless, which is far brighter than it shows them; { lightScale: 1 / 683 } makes up for it"});
         if (cameras && !settings.cameras) losses.push_back({"cameras", std::to_string(cameras) + " camera(s) left out; { cameras: true } brings them along"});
-        if (data->skins_count) losses.push_back({"skins", "skinning left out; meshes keep their rest pose (planned for M4-C)"});
     }
 
     std::uint32_t plain(bool unlit) {
@@ -229,7 +228,7 @@ struct Builder {
             for (unsigned k = 0; k < 3; ++k) node.local.axis[k] = {matrix[4 * k], matrix[4 * k + 1], matrix[4 * k + 2]};
             node.local.origin = {matrix[12], matrix[13], matrix[14]};
             node.parent = parent;
-            const auto self = std::int32_t(model.nodes.size());
+            const auto self = places[index] = std::int32_t(model.nodes.size());
             const auto key = node.key;
             const std::vector<std::uint32_t> meshes = n->mesh ? parts[std::size_t(n->mesh - data->meshes)] : std::vector<std::uint32_t>{};
             if (!n->has_mesh_gpu_instancing) node.meshes = meshes;
@@ -249,7 +248,9 @@ ModelAsset readGltf(const Source& source, bool binary, const assets::Scan& scan,
     builder.materials.emplace(data, source, settings, losses, builder.model, builder.ours, [&](const std::string& where, double bytes) { builder.spend(where, bytes); });
     builder.materials->read();
     for (std::size_t i = 0; i < data->meshes_count; ++i) builder.mesh(i);
+    builder.places.assign(data->nodes_count, -1);
     builder.nodes();
+    readRig(data, {builder.places, builder.parts}, [&](const std::string& where, double bytes) { builder.spend(where, bytes); }, losses, builder.model);
     if (auto error = normalize(builder.model, settings.scale, settings.origin)) throw *error;
     return std::move(builder.model);
 }

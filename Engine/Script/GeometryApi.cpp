@@ -30,6 +30,7 @@ JSValue meshObject(JSContext* ctx, const render::MeshData& mesh) {
         }
         JS_SetPropertyStr(ctx, out, "submeshes", list);
     }
+    putBends(ctx, out, mesh);
     return out;
 }
 
@@ -113,22 +114,8 @@ JSValue jsTransform(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
         return throwError(ctx, Error{ErrorCode::InvalidValue, "geometry.transform", "expected a transform or a Mat4"});
     return changed(ctx, argv[0], [&](render::MeshData& mesh) -> Status {
         const base::Affine affine{{{{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}}}, {m[12], m[13], m[14]}};
-        const auto inverse = affine.inverse();
-        if (!inverse) return Error{ErrorCode::InvalidValue, "geometry.transform", "the transform cannot be inverted"};
-        const bool mirrored = affine.determinant() < 0;
-        const auto unit = [](base::Vec3 v) {
-            const float length = base::length(v);
-            return length > 0 ? v * (1 / length) : v;
-        };
-        for (auto& p : mesh.positions) p = affine.point(p);
-        for (auto& n : mesh.normals)  // By the inverse transpose, so uneven scales keep them upright.
-            n = unit({base::dot(inverse->axis[0], n), base::dot(inverse->axis[1], n), base::dot(inverse->axis[2], n)});
-        for (auto& t : mesh.tangents) {
-            const auto d = unit(affine.direction({t.x, t.y, t.z}));
-            t = {d.x, d.y, d.z, mirrored ? -t.w : t.w};
-        }
-        if (mirrored && mesh.topology == render::Topology::Triangles)
-            for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) std::swap(mesh.indices[i + 1], mesh.indices[i + 2]);
+        if (!affine.inverse()) return Error{ErrorCode::InvalidValue, "geometry.transform", "the transform cannot be inverted"};
+        content::moveMesh(mesh, affine);
         return {};
     });
 }

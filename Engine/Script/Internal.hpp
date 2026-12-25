@@ -637,8 +637,14 @@ Status forEachJsOwnProp(JSContext* ctx, JSValueConst obj, std::string_view path,
 Result<render::UniformValue> parseUniformInput(JSContext* ctx, JSValueConst v, std::string_view path);
 Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh);
 JSValue meshObject(JSContext* ctx, const render::MeshData& mesh);
+bool jsReadFloats(JSContext* ctx, JSValueConst v, std::vector<float>& out);  // From a Float32Array or numbers.
+// RigParams.cpp: skins and shapes of meshes, and what gen.mesh and gen.rig say about them. The last one leaves other parameters alone.
+Status parseBends(JSContext* ctx, JSValueConst obj, render::MeshData& mesh);
+void putBends(JSContext* ctx, JSValue out, const render::MeshData& mesh);
+std::optional<Status> readRigParams(JSContext* ctx, JSValueConst obj, const std::string& key, const std::string& op, const content::Operator& desc, content::Node& node);
 JSValue modelNodes(JSContext* ctx, const content::ModelAsset& model);
 JSValue modelBounds(JSContext* ctx, const content::ModelAsset& model);
+void modelRig(JSContext* ctx, const content::ModelAsset& model, JSValue out);  // Its joints, morphs and clips.
 JSValue modelGeometry(JSContext* ctx, const content::ModelAsset& model);
 JSValue jsReadMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReadData(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);

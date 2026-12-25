@@ -1,6 +1,6 @@
 #pragma once
 // What one extension registers, kept aside until all of it is accepted.
-#include "Internal.hpp"
+#include "RigView.hpp"
 #include <haniya/import/Import.hpp>
 #include <deque>
 
@@ -49,6 +49,8 @@ struct WorldAccess {
     std::deque<std::vector<HaniyaText>> texts{};
     std::deque<std::vector<float>> positions{};
     std::deque<std::shared_ptr<const content::Value>> held{};
+    std::deque<RigView> rigs{};
+    std::deque<std::shared_ptr<const render::PoseData>> poses{};
     std::string name{};
 
     static void offer(HaniyaSystemCtx&);  // Fills in the functions; ctx is a WorldAccess.
@@ -85,11 +87,13 @@ private:
     // What is kept of an input; index -> index here. ContentKeep.cpp
     struct Kept {
         std::map<std::uint32_t, std::uint32_t> images, materials, meshes;
+        std::optional<content::RigPlace> rig{};
     };
     const content::ModelAsset& model(std::uint32_t input) const;
     std::uint32_t keepImage(std::uint32_t input, std::uint32_t index);
     std::uint32_t keepMaterial(std::uint32_t input, std::uint32_t index);
     std::uint32_t keepMesh(std::uint32_t input, std::uint32_t index);
+    const content::RigPlace& keepRig(std::uint32_t input, const base::Affine& place);
     std::uint32_t keepModel(std::uint32_t input, const HaniyaNodeDesc& place);
     content::Value decoded(assets::Kind, const std::string& where, const void* bytes, std::size_t size, importers::Settings);
     std::string key(std::string_view kind, const char* name, std::size_t index);

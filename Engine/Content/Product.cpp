@@ -9,6 +9,8 @@ std::size_t bytesUsed(const ModelAsset& model) {
     std::size_t size = model.nodes.size() * sizeof(NodeAsset) + model.materials.size() * sizeof(MaterialAsset);
     for (const auto& image : model.images) size += bytesUsed(image);
     for (const auto& mesh : model.meshes) size += render::bytes(mesh.data);
+    for (const auto& clip : model.clips)
+        for (const auto& track : clip.tracks) size += (track.times.size() + track.values.size()) * sizeof(float);
     return size;
 }
 std::size_t bytesUsed(const ContourSet& profile) {

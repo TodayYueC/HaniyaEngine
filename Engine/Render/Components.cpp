@@ -1,4 +1,5 @@
 #include <haniya/render/Components.hpp>
+#include <haniya/render/Pose.hpp>
 #include <haniya/render/Projection.hpp>
 
 #include <algorithm>
@@ -13,6 +14,8 @@ Status install(World& world) {
     if (auto error = world.registerComponent<MeshInstance>("core.MeshInstance")) return error;
     if (auto error = world.registerComponent<Light>("core.Light")) return error;
     if (auto error = world.registerComponent<Lens>("core.Lens")) return error;
+    if (auto error = world.registerComponent<Pose>("core.Pose")) return error;
+    if (auto error = world.registerComponent<Bone>("core.Bone")) return error;
     return world.registerComponent<Canvas>("core.Canvas");
 }
 

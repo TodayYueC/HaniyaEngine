@@ -52,7 +52,7 @@ struct Constants {
     uint vertexBase;     // byte offset of the vertices in the mesh buffer
     uint materials;      // material buffer
     uint hasShadowMap;   // bit 0: this pass reads the cascade atlas; above it the buffer with the inputs of its output hook
-    uint encode;         // 1: gamma-encode for an 8-bit UNORM target, 2: canvas, 4: alpha is coverage; from bit 8: point size in 1/16 pixel
+    uint encode;         // 1: gamma-encode for an 8-bit UNORM target, 2: canvas, 4: alpha is coverage, 8: meshes may be in a pose; from bit 8: point size in 1/16 pixel
     uint shadowMap;      // bindless slot of the cascade atlas when hasShadowMap is set
     uint views;          // view records, or 0xffffffff when lights are not clustered
     uint view;           // this view's record
@@ -67,7 +67,7 @@ struct InstanceData {
     float4 normal0, normal1, normal2;  // inverse-transpose rows
     float4 tint;
     float4 params;
-    uint layers, vertices, vertexBase, pad;  // the middle two: where the vertices of the mesh are
+    uint layers, vertices, vertexBase, pose;  // the middle two: where the vertices of the mesh are
     float4 low, high;  // world bounds
 };
 struct MaterialData {

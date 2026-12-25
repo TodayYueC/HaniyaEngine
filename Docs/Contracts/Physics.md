@@ -51,7 +51,7 @@
 
 ## 布娃娃与骨骼
 
-布娃娃是一组 `Body` 加 `swingTwist` 关节；`motor: "place"` 配合 `targetTurn` 让它尽力保持姿势。与骨架的对接在 `M4-C` 完成。
+布娃娃是一组 `Body` 加 `swingTwist` 关节；`motor: "place"` 配合 `targetTurn` 让它尽力保持姿势。与骨架的对接由动画包的 `Drives` 组件完成，可以直接复制的源码是 `Packages/animation-gltf/examples/ragdoll.ts`，见 [Animation.md](Animation.md)。
 
 ## 实测（2026-12-25，Windows，本机处理器）
 
@@ -80,4 +80,4 @@
 
 Linux（WSL 的 Ubuntu 24.04，GCC 13，软件显卡）上 `V2Physics` 也通过。
 
-**未测**：原生 Linux 显卡；分区加载与远离原点（`M4-N`）；与骨架联调（`M4-C`）。
+**未测**：原生 Linux 显卡；分区加载与远离原点（`M4-N`）。

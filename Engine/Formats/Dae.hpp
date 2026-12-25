@@ -1,6 +1,7 @@
 #pragma once
 #include "ModelParts.hpp"
 #include <pugixml.hpp>
+#include <functional>
 #include <memory>
 
 namespace haniya::formats::dae {
@@ -19,6 +20,7 @@ public:
     std::vector<float> numbers(Node) const;
     std::vector<float> numbers(Node, std::size_t count) const;
     std::vector<std::uint32_t> indices(Node) const;
+    std::vector<std::string> names(Node) const;  // Words between spaces.
 
 private:
     std::string own_;  // UTF-16 turned into UTF-8.
@@ -67,7 +69,40 @@ struct Shown {
     Node geometry;
     std::map<std::string, Node> materials;                       // By symbol.
     std::map<std::string, std::map<std::string, std::string>> sets;  // By symbol: names of texture coordinates to set numbers.
-    std::optional<base::Affine> bind;                            // Of a skin.
+    Node skin;                                                   // Whose joints were all found, or none.
+    Node morph;
 };
+// Values that a <source> gives, `stride` numbers for every index.
+struct Stream {
+    std::vector<float> values;
+    std::size_t stride = 1, first = 0, count = 0;
+    std::vector<std::size_t> parts;  // Which numbers of an element count, those with a named parameter.
+    float at(std::size_t index, std::size_t part) const { return part < parts.size() ? values[first + index * stride + parts[part]] : 0; }
+};
+Stream readStream(const File&, Node source);
+Node inputOf(const File&, Node parent, std::string_view semantic);  // The <source> of an <input>, or nothing.
+
+// Weights and shapes of vertices, which are those `from` of the file. Joints are those of the skin and shapes those of the
+// morph until readRig.
+void addBends(const File&, const Shown&, const std::vector<std::uint32_t>& from, float meters, const std::string& key, render::MeshData&, std::vector<Loss>&);
+
+// The joints of a skin for a node that shows it. Nothing if one is missing.
+std::optional<std::vector<Node>> jointsOf(const File&, Node instance, Node skin);
+using Values = std::map<Node, std::vector<float>>;  // The numbers of elements such as <rotate> at some moment.
+struct Places {
+    struct One {
+        std::int32_t node;
+        base::Affine before;  // Between its parent and what its own elements say.
+    };
+    std::map<Node, std::vector<One>> nodes;  // Of the file, in the model.
+    struct Bent {
+        Node skin, morph;
+        std::vector<Node> joints;
+        std::vector<std::uint32_t> parts;
+    };
+    std::vector<Bent> meshes;
+    std::function<base::Affine(Node, const Values&)> transform;
+};
+void readRig(ModelAsset&, const File&, const Places&, float meters, const Settings&, std::vector<Loss>&);
 std::vector<std::uint32_t> addMesh(ModelAsset&, const File&, const Shown&, const std::string& key, float meters, Looks&, const Settings&, double& used, std::vector<Loss>&);
 }

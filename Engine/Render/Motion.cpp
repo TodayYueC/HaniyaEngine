@@ -61,8 +61,8 @@ bool Motion::jumpsNow(const world::World& world, EntityHandle entity) {
 }
 
 void Motion::visit(world::World& world, EntityHandle entity, bool anyJump) {
-    if (entity.slot >= poses_.size()) poses_.resize(std::size_t(entity.slot) + 1);
-    auto& p = poses_[entity.slot];
+    if (entity.slot >= places_.size()) places_.resize(std::size_t(entity.slot) + 1);
+    auto& p = places_[entity.slot];
     if (p.step == step_) return;
     const auto* now = world.cachedTransform(entity);
     if (!now) return;
@@ -96,7 +96,7 @@ void Motion::record(world::World& world, std::span<const EntityHandle> jumped) {
     each("core.Light", [&](EntityHandle e) { visit(world, e, anyJump); });
     each("core.Lens", [&](EntityHandle e) {
         visit(world, e, anyJump);
-        const bool jump = e.slot < poses_.size() && poses_[e.slot].jumped;
+        const bool jump = e.slot < places_.size() && places_[e.slot].jumped;
         cameraJumped_ |= jump;
         const auto& lens = *world.find<Lens>(e);
         const auto it = std::find_if(cameras_.begin(), cameras_.end(), [&](const Camera& c) { return c.entity == e; });
@@ -108,12 +108,25 @@ void Motion::record(world::World& world, std::span<const EntityHandle> jumped) {
             it->step = step_;
         }
     });
+    each("core.Pose", [&](EntityHandle e) {
+        if (e.slot >= bent_.size()) bent_.resize(std::size_t(e.slot) + 1);
+        auto& b = bent_[e.slot];
+        const auto& now = world.find<Pose>(e)->data;
+        const bool known = b.generation == e.generation && b.step + 1 == step_;
+        b.generation = e.generation;
+        b.step = step_;
+        if (known && now == b.now) return;
+        b.past = b.now;
+        b.between.reset();
+        if (known && !(anyJump && jumpsNow(world, e))) b.changed = step_;
+        b.now = now;
+    });
     std::erase_if(cameras_, [&](const Camera& c) { return c.step != step_; });
 }
 
-Motion::Pose* Motion::find(EntityHandle entity) {
-    if (entity.slot >= poses_.size() || poses_[entity.slot].generation != entity.generation) return nullptr;
-    return &poses_[entity.slot];
+Motion::Place* Motion::find(EntityHandle entity) {
+    if (entity.slot >= places_.size() || places_[entity.slot].generation != entity.generation) return nullptr;
+    return &places_[entity.slot];
 }
 
 const Affine* Motion::at(EntityHandle entity, float alpha) {
@@ -134,12 +147,20 @@ void Motion::lens(EntityHandle camera, float alpha, Lens& lens) const {
         for (std::size_t i = 0; i < 16; ++i) (*lens.projection)[i] = mix((*it->past.projection)[i], (*lens.projection)[i], alpha);
 }
 
+std::shared_ptr<const PoseData> Motion::pose(EntityHandle entity, const std::shared_ptr<const PoseData>& now, float alpha) {
+    if (alpha >= 1 || entity.slot >= bent_.size()) return now;
+    auto& b = bent_[entity.slot];
+    if (b.generation != entity.generation || b.changed != step_ || b.now != now) return now;
+    if (!b.between || b.alpha != alpha) b.between = blend(b.past, b.now, alpha), b.alpha = alpha;
+    return b.between;
+}
+
 bool Motion::jumped(EntityHandle entity) const {
-    return entity.slot < poses_.size() && poses_[entity.slot].jumped && poses_[entity.slot].generation == entity.generation;
+    return entity.slot < places_.size() && places_[entity.slot].jumped && places_[entity.slot].generation == entity.generation;
 }
 
 void Motion::clearJumps() {
-    for (const auto slot : jumps_) poses_[slot].jumped = false;
+    for (const auto slot : jumps_) places_[slot].jumped = false;
     jumps_.clear();
     cameraJumped_ = false;
 }

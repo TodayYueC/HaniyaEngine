@@ -22,7 +22,7 @@ add_library(haniya_systems STATIC Engine/Systems/Physics.cpp Engine/Systems/Pres
 target_include_directories(haniya_systems PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Systems/include")
 target_link_libraries(haniya_systems PUBLIC haniya_world)
 add_library(haniya_render STATIC Engine/Render/Resources.cpp Engine/Render/ResourceTransaction.cpp Engine/Render/Validation.cpp Engine/Render/Components.cpp Engine/Render/Frame.cpp
-  Engine/Render/Device.cpp Engine/Render/TextureQueue.cpp Engine/Render/Motion.cpp Engine/Render/Projection.cpp Engine/Render/Names.cpp Engine/Render/Rays.cpp Engine/Render/Pixels.cpp Engine/Render/Mipmaps.cpp)
+  Engine/Render/Device.cpp Engine/Render/TextureQueue.cpp Engine/Render/Motion.cpp Engine/Render/Pose.cpp Engine/Render/Projection.cpp Engine/Render/Names.cpp Engine/Render/Rays.cpp Engine/Render/Pixels.cpp Engine/Render/Mipmaps.cpp)
 target_include_directories(haniya_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Render/include")
 target_link_libraries(haniya_render PUBLIC haniya_world)
 add_library(haniya_assets STATIC Engine/Assets/Sources.cpp Engine/Assets/Json.cpp Engine/Assets/Importers.cpp
@@ -185,7 +185,7 @@ FetchContent_MakeAvailable(earcut)
 include(cmake/Meshes.cmake)
 add_library(haniya_content STATIC Engine/Content/Content.cpp Engine/Content/Digest.cpp Engine/Content/Levels.cpp
   Engine/Content/Graph.cpp Engine/Content/Product.cpp Engine/Content/Evaluate.cpp Engine/Content/Codec.cpp Engine/Content/Archive.cpp Engine/Content/Bake.cpp Engine/Content/Scene.cpp Engine/Content/Primitives.cpp Engine/Content/Geometry.cpp Engine/Content/Polygon.cpp
-  Engine/Content/Contour.cpp Engine/Content/Shapes.cpp Engine/Content/Raw.cpp
+  Engine/Content/Contour.cpp Engine/Content/Rig.cpp Engine/Content/Joints.cpp Engine/Content/RigOperator.cpp Engine/Content/Shapes.cpp Engine/Content/Raw.cpp
   Engine/Content/Canvas.cpp Engine/Content/CanvasStroke.cpp)
 target_include_directories(haniya_content SYSTEM PRIVATE "${earcut_SOURCE_DIR}/include")
 target_include_directories(haniya_content PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Content/include")

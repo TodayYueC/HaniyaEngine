@@ -20,6 +20,14 @@ void emitComponentDts(std::ostream& out) {
   export interface LensData { orthographic?: boolean; fovY?: number; height?: number; near?: number; far?: number; order?: number; layers?: number; viewport?: Vec4Tuple;
     /** Instead of fovY, height and the shape of the window: a matrix from view to clip space as Mat4.perspective makes it, column by column, x to the right, y up and depth from 0 to 1.
         near and far still say which distances it covers. */ projection?: readonly number[] | null; }
+  /** The pose an entity is in. Meshes with a skin or shapes follow the pose of the closest entity above them that has one, themselves included; a
+      skin then stands where that entity does. joints has 12 numbers for each joint of the model: where its axes x, y and z point and where it is,
+      as the entity with the pose sees them. morphs says how much of each shape is there. The package animation-gltf writes poses for you. */
+  export interface PoseData { joints?: Float32Array | readonly number[]; morphs?: Float32Array | readonly number[]; }
+  /** On what hangs on a skeleton, such as the entities of a model's nodes: which joint of the pose above it moves with. Whoever writes the pose moves it. */
+  export interface BoneData { joint: number; }
+  export interface PoseState { joints: Float32Array; morphs: Float32Array; }
+  export type BoneState = Required<BoneData>;
   export type TransformState = Required<TransformData>;
   export interface MeshInstanceState { mesh: MeshHandle; materials: MaterialHandle[]; tint: Vec4Tuple; params: Vec4Tuple; layers: number; castShadows: boolean; pickable: boolean; }
   export type CanvasState = Required<CanvasData>;
@@ -31,6 +39,8 @@ void emitComponentDts(std::ostream& out) {
   export const Canvas: CanvasRef;
   export const Light: LightRef;
   export const Lens: LensRef;
+  export const Pose: PoseRef;
+  export const Bone: BoneRef;
 
   /** Query columns hold one entry (or 3 or 4 numbers) per entity; handles are packed as in ctx.get. */
   export interface CoreColumns {
@@ -39,6 +49,8 @@ void emitComponentDts(std::ostream& out) {
     "core.Canvas": { readonly layer: Int32Array; readonly order: Int32Array; readonly clip: Uint8Array; readonly scissor: Float32Array };
     "core.Light": { readonly kind: LightKind[]; readonly color: Float32Array; readonly intensity: Float32Array; readonly range: Float32Array; readonly inner: Float32Array; readonly outer: Float32Array; readonly castShadows: Uint8Array; readonly natural: Uint8Array; readonly layers: Uint32Array };
     "core.Lens": { readonly orthographic: Uint8Array; readonly fovY: Float32Array; readonly height: Float32Array; readonly near: Float32Array; readonly far: Float32Array; readonly order: Int32Array; readonly layers: Uint32Array; readonly viewport: Float32Array };
+    "core.Pose": {};
+    "core.Bone": { readonly joint: Int32Array };
   }
   export type TransformColumns = CoreColumns["core.Transform"];
   type QueryEntry<R> = R extends CoreComponentRef<infer N, infer Tag>
@@ -160,6 +172,10 @@ void emitContextDts(std::ostream& out) {
     readonly materials: readonly { readonly key: string; readonly name: string; readonly material: MaterialHandle }[];
     readonly textures: readonly TextureHandle[];
     readonly bounds: { readonly min: Vec3Tuple; readonly max: Vec3Tuple };
+    /** Its skeleton at rest: each joint relative to its parent, which comes before it, or -1. Joints that nothing hangs on have no node and no entity. */
+    readonly joints: readonly { readonly name: string; readonly parent: number; readonly position: Vec3Tuple; readonly rotation: Vec4Tuple; readonly scale: Vec3Tuple }[];
+    /** Other shapes of its meshes, in the order of PoseData.morphs. */ readonly morphs: readonly { readonly name: string; readonly rest: number }[];
+    readonly clips: readonly { readonly name: string; readonly seconds: number }[];
   }
   export interface SpawnModelOptions extends TransformData { parent?: EntityId; /** First part of every entity's origin member; the asset key by default. */ member?: string; layers?: number; castShadows?: boolean; pickable?: boolean; }
   /** nodes matches ModelInfo.nodes; named finds the first node with a name. Destroy root to remove all of it. */
@@ -185,6 +201,8 @@ void emitStepContextDts(std::ostream& out) {
     add(entity: EntityId, component: CanvasRef, data?: CanvasData): void;
     add(entity: EntityId, component: LightRef, data?: LightData): void;
     add(entity: EntityId, component: LensRef, data?: LensData): void;
+    add(entity: EntityId, component: PoseRef, data?: PoseData): void;
+    add(entity: EntityId, component: BoneRef, data: BoneData): void;
     add<N extends string, S extends ComponentSchema>(entity: EntityId, component: ComponentRef<N, S>, data?: ComponentInit<S>): void;
     /** Changes only the given fields, at once: get and later systems of this step see it. Not for
         an entity spawned in this step. For Transform see also setTransform. */
@@ -193,6 +211,8 @@ void emitStepContextDts(std::ostream& out) {
     set(entity: EntityId, component: CanvasRef, data: CanvasData): void;
     set(entity: EntityId, component: LightRef, data: LightData): void;
     set(entity: EntityId, component: LensRef, data: LensData): void;
+    set(entity: EntityId, component: PoseRef, data: PoseData): void;
+    set(entity: EntityId, component: BoneRef, data: BoneData): void;
     set<N extends string, S extends ComponentSchema>(entity: EntityId, component: ComponentRef<N, S>, data: ComponentInit<S>): void;
     /** A copy of the component, or undefined when the entity does not have it. */
     get(entity: EntityId, component: TransformRef): TransformState | undefined;
@@ -200,6 +220,8 @@ void emitStepContextDts(std::ostream& out) {
     get(entity: EntityId, component: CanvasRef): CanvasState | undefined;
     get(entity: EntityId, component: LightRef): LightState | undefined;
     get(entity: EntityId, component: LensRef): LensState | undefined;
+    get(entity: EntityId, component: PoseRef): PoseState | undefined;
+    get(entity: EntityId, component: BoneRef): BoneState | undefined;
     get<N extends string, S extends ComponentSchema>(entity: EntityId, component: ComponentRef<N, S>): ComponentState<S> | undefined;
     /** Sends an event; systems that read it get it in the next step. Fields left out have their defaults. */
     emit<N extends string, S extends ComponentSchema>(event: EventRef<N, S>, data?: ComponentInit<S>): void;

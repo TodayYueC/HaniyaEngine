@@ -7,13 +7,6 @@
 
 namespace haniya::formats::dae {
 namespace {
-// Values that an <input> gives, `width` numbers for every index.
-struct Stream {
-    std::vector<float> values;
-    std::size_t width = 0, stride = 1, first = 0, count = 0;
-    std::vector<std::size_t> parts;  // Which numbers of an element count, those with a named parameter.
-    float at(std::size_t index, std::size_t part) const { return part < parts.size() ? values[first + index * stride + parts[part]] : 0; }
-};
 struct Input {
     const Stream* stream;
     std::size_t offset;
@@ -28,28 +21,12 @@ struct Corner {
 struct Builder {
     const File& file;
     const Shown& shown;
-    float meters;
     std::map<Node, Stream> streams{};
 
     const Stream& stream(Node source) {
         const auto [it, added] = streams.try_emplace(source);
-        auto& out = it->second;
-        if (!added) return out;
-        const auto accessor = file.need(file.need(source, "technique_common"), "accessor");
-        out.values = file.numbers(file.find(accessor.attribute("source").value(), accessor));
-        out.stride = std::max(1u, accessor.attribute("stride").as_uint(1));
-        out.first = accessor.attribute("offset").as_ullong(0);
-        out.count = accessor.attribute("count").as_ullong(0);
-        std::size_t at = 0;
-        for (const auto param : accessor.children("param")) {
-            if (param.attribute("name") || !param.attribute("sid")) out.parts.push_back(at);
-            ++at;
-        }
-        if (out.parts.empty())
-            for (std::size_t i = 0; i < out.stride; ++i) out.parts.push_back(i);
-        if (out.parts.back() >= out.stride || (out.count && (out.first > out.values.size() || out.count > (out.values.size() - out.first) / out.stride)))
-            fail(ErrorCode::OutOfRange, file.at(accessor), "names more numbers than its array has");
-        return out;
+        if (added) it->second = readStream(file, source);
+        return it->second;
     }
 
     Corner corner(Node primitive) {
@@ -117,7 +94,7 @@ std::vector<std::uint32_t> addMesh(ModelAsset& model, const File& file, const Sh
         losses.push_back({key, "is a " + std::string(shown.geometry.first_child().name()) + ", which is left out; convert it to a mesh"});
         return {};
     }
-    Builder builder{file, shown, meters};
+    Builder builder{file, shown};
     // One entry per element such as <triangles>: its corners, the look it wears and its polygons.
     struct Element {
         Node node;
@@ -150,9 +127,11 @@ std::vector<std::uint32_t> addMesh(ModelAsset& model, const File& file, const Sh
     int take[2];
     const auto materials = looks.worn.wear(slots, sets, key, take);
 
+    const bool bends = shown.skin || shown.morph;
     std::vector<std::uint32_t> made;
     for (const bool lines : {false, true}) {
         render::MeshData all;
+        std::vector<std::uint32_t> from;  // The position of the file at every corner.
         MeshAsset out;
         const bool tangents = !lines && std::all_of(elements.begin(), elements.end(), [&](const Element& e) { return e.lines || (!e.corner.tangents.empty() && !e.corner.bitangents.empty()); });
         for (std::size_t i = 0; i < elements.size(); ++i) {
@@ -181,6 +160,7 @@ std::vector<std::uint32_t> addMesh(ModelAsset& model, const File& file, const Sh
             };
             const auto emit = [&](std::initializer_list<std::size_t> corners, base::Vec3 normal) {
                 const float size = base::length(normal);
+                if (bends) for (const auto c : corners) from.push_back(index[c * stride + e.corner.position->offset]);
                 for (const auto c : corners) part.add(&index[c * stride], size > 0 ? normal * (1 / size) : base::Vec3{0, 1, 0}, meters);
             };
             const auto triangle = [&](std::size_t a, std::size_t b, std::size_t c) { emit({a, b, c}, base::cross(place(b) - place(a), place(c) - place(a))); };
@@ -227,8 +207,9 @@ std::vector<std::uint32_t> addMesh(ModelAsset& model, const File& file, const Sh
         }
         if (all.positions.empty()) continue;
         if (all.tangents.size() != all.positions.size()) all.tangents.clear();
-        weld(all);
+        weld(all, bends ? &from : nullptr);
         if (lines) all.topology = render::Topology::Lines;
+        if (bends) addBends(file, shown, from, meters, key, all, losses);
         if (all.submeshes.size() == 1) all.submeshes.clear();
         out.key = lines ? key + "/lines" : key;
         out.name = nameOf(shown.geometry);

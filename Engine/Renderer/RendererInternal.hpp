@@ -29,7 +29,7 @@ struct Instance {
     float normals[3][4];
     float tint[4];
     float params[4];
-    std::uint32_t layers, vertices, vertexBase, pad;  // The middle two are the mesh's bufferSlot and vertexBase.
+    std::uint32_t layers, vertices, vertexBase, pose;  // The middle two are the mesh's bufferSlot and vertexBase; 1 + a 16th of the place of its BendGpu, or 0.
     float low[4], high[4];  // world bounds, for culling
 };
 struct MaterialGpu {
@@ -74,7 +74,8 @@ struct EnvGpu {
     float fogSunDir[4]{0, 1, 0, 0.1f};    // xyz toward sun, w = nearPlane
     float fogSunColor[4]{1, 1, 1, 1000};  // rgb, w = farPlane
     float orthographic = 0;
-    std::uint32_t fogInputs = 0, skyInputs = 0, pad = 0;  // Buffers with what the shaders of the scene declare.
+    std::uint32_t fogInputs = 0, skyInputs = 0;  // Buffers with what the shaders of the scene declare,
+    std::uint32_t poses = 0;                     // and one with the poses of the frame.
 };
 struct Header {
     float ambient[4];  // xyz = ambient, w = time
@@ -145,7 +146,7 @@ struct CullConstants {
 constexpr std::uint32_t cullGroup = 256;
 constexpr std::size_t cullViewFloats = 28;  // six planes, then Work::detail
 static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128 && sizeof(MaterialExtensionGpu) == materialsPerExtension * sizeof(MaterialGpu));
-static_assert(offsetof(Header, env) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112 && offsetof(Header, env.fogInputs) == 148);
+static_assert(offsetof(Header, env) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112 && offsetof(Header, env.fogInputs) == 148 && offsetof(Header, env.poses) == 156);
 static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 160 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
 static_assert(sizeof(SkyConstants) == 96 && sizeof(SkyParamsGpu) == 80 && sizeof(PassConstants) == 64 && sizeof(PassViewGpu) == 192);
 
@@ -265,6 +266,7 @@ struct Renderer::Impl {
     using SlotKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
     std::vector<SlotKey> layout;
     std::vector<std::uint32_t> orderedSlots, changedSlots;
+    std::vector<std::uint32_t> poseAt;  // by Frame::poses, as Instance::pose
     std::vector<std::uint32_t> newSlots;  // given to an item by the last updateScene
     std::uint64_t residentSnapshot{};
     std::shared_ptr<const std::atomic<gpu::SubmissionState>> pendingScene;

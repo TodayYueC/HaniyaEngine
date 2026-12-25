@@ -97,6 +97,7 @@ Result<std::span<const std::uint32_t>> Renderer::Impl::updateScene(const Frame& 
         const auto& mesh = places[frame.items[i].meshIndex];
         next[s].vertices = mesh.slot;
         next[s].vertexBase = mesh.base;
+        next[s].pose = frame.items[i].pose ? poseAt[frame.items[i].pose - 1] : 0;
         ++stats.rebuiltInstances;
         if (s >= onGpu.size() || std::memcmp(&onGpu[s], &next[s], sizeof(Instance)) != 0)
             changedSlots.push_back(s);

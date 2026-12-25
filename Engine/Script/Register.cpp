@@ -214,7 +214,7 @@ Result<FieldValue> jsToFieldValue(JSContext* ctx, JSValueConst val, FieldKind ki
 
 void registerCoreExports(JSContext* ctx, JSModuleDef* mod) {
     for (const char* name : {"defineComponent", "defineSystem", "f32", "f64", "i32", "bool", "vec2", "vec3", "vec4",
-                             "entity", "str", "NULL_ENTITY", "Transform", "MeshInstance", "Canvas", "Light", "Lens"})
+                             "entity", "str", "NULL_ENTITY", "Transform", "MeshInstance", "Canvas", "Light", "Lens", "Pose", "Bone"})
         JS_AddModuleExport(ctx, mod, name);
 }
 
@@ -236,6 +236,8 @@ void attachCoreModule(JSContext* ctx, JSModuleDef* mod, Instance&) {
     JS_SetModuleExport(ctx, mod, "Canvas", makeCompRef(ctx, "core.Canvas"));
     JS_SetModuleExport(ctx, mod, "Light", makeCompRef(ctx, "core.Light"));
     JS_SetModuleExport(ctx, mod, "Lens", makeCompRef(ctx, "core.Lens"));
+    JS_SetModuleExport(ctx, mod, "Pose", makeCompRef(ctx, "core.Pose"));
+    JS_SetModuleExport(ctx, mod, "Bone", makeCompRef(ctx, "core.Bone"));
 }
 
 }  // namespace haniya::script

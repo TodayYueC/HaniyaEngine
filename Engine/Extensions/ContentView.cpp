@@ -54,6 +54,7 @@ ContentView::ContentView(const content::Value& value) {
         for (const auto& each : model->materials) material(each);
         for (const auto& each : model->meshes) mesh(each);
         for (const auto& each : model->nodes) node(each);
+        if (!model->rig.empty() || !model->clips.empty()) rig_.emplace(*model);
     } else if (const auto* picture = std::get_if<content::ImageAsset>(&value)) {
         kind_ = HANIYA_CONTENT_IMAGE;
         image(*picture);
@@ -178,6 +179,7 @@ void ContentView::mesh(const content::MeshAsset& asset) {
         for (const auto& part : m.submeshes) parts.push_back({part.first, part.count, material(part.slot)});
         d.parts = parts.data(), d.part_count = std::uint32_t(parts.size());
     }
+    if (m.bends()) bends_.emplace_back(m, d);
     meshes_.push_back(d);
 }
 
@@ -190,6 +192,7 @@ void ContentView::node(const content::NodeAsset& asset) {
     const float matrix[] = {axis[0].x, axis[0].y, axis[0].z, 0, axis[1].x, axis[1].y, axis[1].z, 0, axis[2].x, axis[2].y, axis[2].z, 0, at.x, at.y, at.z, 1};
     std::copy(std::begin(matrix), std::end(matrix), d.matrix);
     d.meshes = asset.meshes.data(), d.mesh_count = std::uint32_t(asset.meshes.size());
+    d.bone = std::uint32_t(asset.joint + 1);
     nodes_.push_back(d);
 }
 
@@ -211,6 +214,7 @@ HaniyaContentView ContentView::get() {
     v.sound = kind_ == HANIYA_CONTENT_SOUND ? &sound_ : nullptr;
     if (font_) v.font = font_->bytes.data(), v.font_size = font_->bytes.size(), v.font_face = font_->face;
     if (data_) v.data = data_->bytes.data(), v.data_size = data_->bytes.size(), v.data_type = data_->type.c_str();
+    v.rig = rig_ ? &rig_->get() : nullptr;
     v.ctx = this;
     v.texels = [](void* ctx, std::uint32_t index, float* rgba) -> int32_t {
         const auto& textures = static_cast<ContentView*>(ctx)->textures_;

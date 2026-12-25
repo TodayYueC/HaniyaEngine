@@ -20,6 +20,7 @@ JSValue laidOut(JSContext* ctx, const render::MeshData& mesh) {
     plain.indices = mesh.indices;
     plain.submeshes = mesh.submeshes;
     plain.topology = mesh.topology;
+    plain.skin = mesh.skin, plain.morphs = mesh.morphs;
     for (std::uint32_t i = 0; i < count; ++i) plain.positions.push_back(render::vertexPosition(mesh, i));
     JSValue others = JS_NewObject(ctx);
     for (const auto& a : mesh.layout.attributes) {
@@ -95,6 +96,7 @@ JSValue modelGeometry(JSContext* ctx, const content::ModelAsset& model) {
         return each;
     }));
     JS_SetPropertyStr(ctx, out, "bounds", modelBounds(ctx, model));
+    modelRig(ctx, model, out);
     return out;
 }
 }  // namespace haniya::script

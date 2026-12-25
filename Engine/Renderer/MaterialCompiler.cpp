@@ -5,6 +5,7 @@
 #include "ShaderLibrary.hpp"
 #include "ShaderBindings.hpp"
 #include <haniya/render/Names.hpp>
+#include "ShaderBend.hpp"
 #include "ShaderCommon.hpp"
 #include "ShaderLayers.hpp"
 #include "ShaderHookEntries.hpp"
@@ -305,7 +306,7 @@ Result<Materials::Impl::Entry> detail::compileDualLayer(gpu::ShaderCompiler& com
         points = {{"skyVertex", gpu::Stage::Vertex}, {"skyFragment", gpu::Stage::Fragment}};
     } else {
         text = std::string(detail::lightTypes) + detail::prelude + detail::environment + detail::sceneTypes + detail::motionTypes + detail::layeredShading + detail::lighting + detail::shaderLayout +
-               detail::vertexPullHelpers + detail::envContextHelpers + detail::hookPrelude;
+               detail::bendHelpers + detail::vertexPullHelpers + detail::envContextHelpers + detail::hookPrelude;
         text += emitBindingCode(source, plan) + detail::outputCode(source);
         text += "#line 1 \"" + file + "\"\n";
         text += source.code;
@@ -376,7 +377,7 @@ Status Materials::Impl::build(const std::string& name, std::string_view code, co
     if (!compiler)
         return Error{ErrorCode::InvalidValue, "shader." + name, "baked materials cannot compile source"};
     std::string text = effect ? std::string(detail::effectPrelude)
-                              : std::string(detail::lightTypes) + detail::prelude + detail::environment + detail::sceneTypes + detail::motionTypes + detail::layeredShading + detail::lighting + detail::shaderLayout + detail::vertexPullHelpers;
+                              : std::string(detail::lightTypes) + detail::prelude + detail::environment + detail::sceneTypes + detail::motionTypes + detail::layeredShading + detail::lighting + detail::shaderLayout + detail::bendHelpers + detail::vertexPullHelpers;
     static constexpr char lanes[] = "xyzw";
     for (std::size_t i = 0; i < params.size(); ++i)
         text += "#define " + params[i] + " s.material." + lanes[i] + "\n";

@@ -176,7 +176,7 @@ void lossesAndErrors() {
     const auto still = load("hero.gltf", skinned);
     std::string said;
     for (const auto& loss : still.losses) said += loss.where + ": " + loss.what + "; ";
-    check(still.model && still.lost("animation") && still.lost("skin") && still.lost("morph") && still.lost("camera"), "skins, animations, morph targets and cameras are reported: " + said + still.error.path + " " + still.error.message);
+    check(still.model && still.lost("camera") && still.losses.size() == 1 && still.model->meshes[0].data.skin.binds.size() == 1, "cameras are reported: " + said + still.error.path + " " + still.error.message);
     check(load("hero.gltf", skinned, {}, true).error.code == ErrorCode::Unsupported, "strict refuses them");
 
     const std::string plain = R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":5}]}],"nodes":[{"mesh":0}],)" + scene;

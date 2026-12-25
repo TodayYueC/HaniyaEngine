@@ -37,7 +37,7 @@ EnvContext makeEnvContext() {
 }
 )";
 
-// Shared by Legacy, Hooks, and Raw before user code (after shaderLayout).
+// Shared by Legacy, Hooks, and Raw before user code (after shaderLayout and bendHelpers).
 constexpr const char* vertexPullHelpers = R"(
 // From the world to clip space, for SV_Position.
 float4 project(float3 world) {
@@ -138,6 +138,7 @@ VertexData _haniyaVertexAt(uint vertex, uint instance) {
 VertexData vertexAt(uint vertex, uint instance) {
     VertexData v = _haniyaVertexAt(vertex, instance);
     _haniyaPastVertex(vertex, v.position);
+    _haniyaPose(vertex, instance, v);
     return v;
 }
 )";

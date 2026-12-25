@@ -84,7 +84,7 @@ std::uint32_t FrameRecorder::drawnTogether(const Work& w, std::size_t b, const s
         const auto& next = frame.items[w.itemOf[n]];
         const auto* other = meshes[next.meshIndex];
         if (w.kinds[n] != w.kinds[b] || other->indices.buffer.index != mesh->indices.buffer.index ||
-            other->indices.buffer.generation != mesh->indices.buffer.generation || other->topology != mesh->topology || glyphs(n) ||
+            other->indices.buffer.generation != mesh->indices.buffer.generation || bool(other->bend) != bool(mesh->bend) || other->topology != mesh->topology || glyphs(n) ||
             (next.world.determinant() < 0) != mirrored || next.hasScissor != item.hasScissor || (item.hasScissor && next.scissor != item.scissor)) break;
         if (next.materialIndex != item.materialIndex && frame.materialGroups[next.materialIndex] != frame.materialGroups[item.materialIndex] &&
             (!render::samePipeline(frame.materials[item.materialIndex].second, frame.materials[next.materialIndex].second) ||
@@ -187,6 +187,13 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
             }
             HANIYA_TRY(handle, impl.pipeline(*shader, kind, material, pass.format, unlit && !w.shadow,
                                              mesh->topology, activeFog, pass.samples, pass.depth, pass.output, options.leaveUnready));
+            // What can move waits for its motion as well: without it, the average of the frames before would shine through.
+            const auto number = std::uint64_t(handle.generation) << 32 | handle.index;
+            if (handle && options.leaveUnready && temporal && !motion && !w.shadow && !w.canvas && !impl.smoothing->withMotion.contains(number)) {
+                HANIYA_TRY(moves, impl.pipeline(impl.shaderOf(frame, item, Kind::Motion), Kind::Motion, material, gpu::Format::RGBA16Float, unlit, mesh->topology, activeFog, 1, depth->format, nullptr, true));
+                if (moves) impl.smoothing->withMotion.insert(number);
+                else handle = {};
+            }
             if (!handle) {
                 ++stats.leftOut;
                 const auto end = b + w.draws[b];
@@ -227,7 +234,7 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
             }
             // The same rule as the pipeline's: only a mask of a multisampled pass becomes coverage.
             const bool coverage = pass.samples > 1 && kind == Kind::Opaque && material.effectiveAlphaMode() == 1;
-            constants.encode = (constants.encode & 3u) | (coverage ? 4u : 0u) |
+            constants.encode = (constants.encode & 3u) | (coverage ? 4u : 0u) | (mesh->bend ? 8u : 0u) |
                 (points ? std::uint32_t(std::min(material.pointSize, device->adapter().maxPointSize) * 16) << 8 : 0u);
             l.pushConstants(std::as_bytes(std::span(&constants, 1)));
             if (device->adapter().multiDrawIndirect) l.drawIndexedIndirect(w.buffers->args, b * 20, count, 20);

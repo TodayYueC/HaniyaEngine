@@ -1,5 +1,6 @@
 """M4-J: scenes made by command, shown by each other, opened and closed by the game, followed by the preview, and packed."""
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -46,8 +47,9 @@ defineSystem({
 def why(output):
     """What failed in a long report, or its end."""
     try:
-        result = json.loads(output).get("result", {})
-        return json.dumps([result.get("error"), *(n for n in result.get("nodes", []) if n.get("state") not in ("built", "reused"))], ensure_ascii=False)[:4000]
+        answer = json.loads(output)
+        result = answer.get("result", {})
+        return json.dumps([answer.get("error") or result.get("error"), *(n for n in result.get("nodes", []) if n.get("state") not in ("built", "reused"))], ensure_ascii=False)[:4000]
     except (json.JSONDecodeError, AttributeError):
         return output[-3000:]
 
@@ -110,6 +112,8 @@ def tour(exe, flags, project, d, name):
 
 def memory(exe, flags, project, d):
     """Going around again and again ends where it began, in memory and on the GPU."""
+    # glibc keeps memory apart for each thread, and it takes many rounds until every thread has loaded the largest scene once.
+    os.environ["MALLOC_ARENA_MAX"] = "1"
     around = [*go(2, 40), *go(3, 40), *go(1, 40)]
     results = play(exe, flags, project, d, [{"op": "step", "count": 3}, *(around + [{"op": "memory"}]) * 20])["results"]
     rounds = [r for r in results if "processBytes" in r]

@@ -280,9 +280,9 @@ haniya_format_module(exr SOURCES Engine/Formats/Exr.cpp LIBRARIES haniya_exr
   NOTICES "${openexr_SOURCE_DIR}/LICENSE.md" "${imath_SOURCE_DIR}/LICENSE.md" "${openexr_SOURCE_DIR}/external/deflate/COPYING"
     "${openexr_SOURCE_DIR}/external/OpenJPH/LICENSE" "${openexr_SOURCE_DIR}/external/zstd/LICENSE")
 haniya_format_module(psd SOURCES Engine/Formats/Psd.cpp)
-haniya_format_module(fbx SOURCES Engine/Formats/Fbx.cpp Engine/Formats/FbxMesh.cpp Engine/Formats/FbxMaterial.cpp Engine/Formats/ModelParts.cpp LIBRARIES haniya_ufbx
+haniya_format_module(fbx SOURCES Engine/Formats/Fbx.cpp Engine/Formats/FbxMesh.cpp Engine/Formats/FbxRig.cpp Engine/Formats/FbxMaterial.cpp Engine/Formats/ModelParts.cpp LIBRARIES haniya_ufbx
   NOTICES "${ufbx_SOURCE_DIR}/LICENSE")
-haniya_format_module(dae SOURCES Engine/Formats/Dae.cpp Engine/Formats/DaeFile.cpp Engine/Formats/DaeMesh.cpp Engine/Formats/DaeMaterial.cpp Engine/Formats/ModelParts.cpp
+haniya_format_module(dae SOURCES Engine/Formats/Dae.cpp Engine/Formats/DaeFile.cpp Engine/Formats/DaeMesh.cpp Engine/Formats/DaeRig.cpp Engine/Formats/DaeMaterial.cpp Engine/Formats/ModelParts.cpp
   LIBRARIES haniya_pugixml NOTICES "${pugixml_SOURCE_DIR}/LICENSE.md")
 haniya_format_module(draco SOURCES Engine/Formats/Draco.cpp LIBRARIES haniya_draco NOTICES "${draco_SOURCE_DIR}/LICENSE")
 haniya_format_module(fonts SOURCES Engine/Formats/Fonts.cpp Engine/Formats/BitmapFont.cpp Engine/Import/OutlineFont.cpp LIBRARIES haniya_woff2 haniya_deflate

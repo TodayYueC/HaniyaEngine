@@ -63,7 +63,7 @@ add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/
   Engine/Renderer/TextureUpload.cpp Engine/Renderer/TextureFormats.cpp Engine/Renderer/MaterialPipelines.cpp Engine/Renderer/Graph.cpp
   Engine/Renderer/PassGraph.cpp Engine/Renderer/Ibl.cpp Engine/Renderer/Atmosphere.cpp
   Engine/Renderer/PassBinding.cpp Engine/Renderer/CustomPasses.cpp
-  Engine/Renderer/PipelineGraph.cpp Engine/Renderer/Smoothing.cpp Engine/Renderer/SceneSamples.cpp Engine/Renderer/Reads.cpp Engine/Renderer/NativePasses.cpp Engine/Renderer/Motion.cpp)
+  Engine/Renderer/PipelineGraph.cpp Engine/Renderer/Smoothing.cpp Engine/Renderer/SceneSamples.cpp Engine/Renderer/Reads.cpp Engine/Renderer/NativePasses.cpp Engine/Renderer/Motion.cpp Engine/Renderer/Bend.cpp)
 target_include_directories(haniya_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Renderer/include")
 target_link_libraries(haniya_renderer PUBLIC haniya_render haniya_gpu)
 
@@ -236,6 +236,11 @@ if(BUILD_TESTING)
   haniya_slang_runtime(BackgroundTests)
   add_test(NAME Background COMMAND BackgroundTests ${validation_args})
   set_tests_properties(Background PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
+  add_executable(BendTests Tests/Contracts/BendTests.cpp)
+  target_link_libraries(BendTests PRIVATE haniya_material_compiler)
+  haniya_slang_runtime(BendTests)
+  add_test(NAME Bend COMMAND BendTests ${validation_args})
+  set_tests_properties(Bend PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   if(HANIYA_GRAPHICS_TESTS)
     add_executable(WindowTests Tests/Contracts/WindowTests.cpp)
     target_link_libraries(WindowTests PRIVATE haniya_gpu haniya_platform SDL3::SDL3-static)

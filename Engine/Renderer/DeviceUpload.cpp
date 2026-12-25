@@ -1,4 +1,5 @@
 // Mesh and generic GPU buffer uploads and partial dirty-range updates for GpuDevice.
+#include "Bend.hpp"
 #include "DeviceObjects.hpp"
 
 #include <haniya/render/Half.hpp>
@@ -241,7 +242,14 @@ Result<std::uint64_t> GpuDevice::Impl::take(Fresh& fresh) {
     return id;
 }
 
-Result<std::unique_ptr<Fresh>> GpuDevice::Impl::make(gpu::Device& d, const render::MeshData& source, bool aside) {
+Result<std::unique_ptr<Fresh>> GpuDevice::Impl::make(gpu::Device& d, const render::MeshData& mesh, bool aside) {
+    HANIYA_TRY(fresh, makeStill(d, mesh, aside));
+    if (mesh.bends())
+        if (auto e = detail::makeBend(d, *fresh, mesh, aside)) return *e;
+    return std::move(fresh);
+}
+
+Result<std::unique_ptr<Fresh>> GpuDevice::Impl::makeStill(gpu::Device& d, const render::MeshData& source, bool aside) {
     if (!source.layout.empty())
         return makeCustomMesh(d, source, aside);
     render::MeshData mesh = source;

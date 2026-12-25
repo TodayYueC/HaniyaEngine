@@ -3,6 +3,7 @@
 // faster than the simulation shows the world slightly in the past and moves everything evenly.
 // Presentation only: nothing here is read by the simulation, its replays or its digests.
 #include <haniya/render/Components.hpp>
+#include <haniya/render/Pose.hpp>
 #include <span>
 #include <vector>
 
@@ -17,6 +18,8 @@ public:
     // Null for an entity that did not move, or was not there before.
     const world::Affine* at(EntityHandle entity, float alpha);
     void lens(EntityHandle camera, float alpha, Lens& lens) const;
+    // The pose at `alpha` between the last two steps, `now` if it did not change evenly. Asked again for the same it is the same one.
+    std::shared_ptr<const PoseData> pose(EntityHandle entity, const std::shared_ptr<const PoseData>& now, float alpha);
 
     // Whether an entity jumped since the last clearJumps, and whether one of them is a camera.
     bool jumped(EntityHandle entity) const;
@@ -25,7 +28,7 @@ public:
     void clearJumps();
 
 private:
-    struct Pose {
+    struct Place {
         std::uint32_t generation = 0;
         std::uint64_t step = 0;  // of the last record that saw it
         std::uint64_t moved = 0; // of the last record in which it moved evenly
@@ -37,12 +40,19 @@ private:
         std::uint64_t step = 0;
         Lens now, past;
     };
-    Pose* find(EntityHandle entity);
+    struct Bent {
+        std::uint32_t generation = 0;
+        std::uint64_t step = 0, changed = 0;  // As `step` and `moved` above.
+        std::shared_ptr<const PoseData> now, past, between;
+        float alpha = -1;  // Of `between`.
+    };
+    Place* find(EntityHandle entity);
     void visit(world::World& world, EntityHandle entity, bool anyJump);
     std::uint64_t& jumpOf(std::uint32_t slot);
     bool jumpsNow(const world::World& world, EntityHandle entity);
 
-    std::vector<Pose> poses_;  // by entity slot
+    std::vector<Place> places_;  // by entity slot
+    std::vector<Bent> bent_;     // likewise
     std::vector<Camera> cameras_;
     std::vector<std::uint32_t> jumps_;
     std::vector<std::uint64_t> jumpOf_;  // by entity slot: twice the step it was last asked for, and one more if it jumps then

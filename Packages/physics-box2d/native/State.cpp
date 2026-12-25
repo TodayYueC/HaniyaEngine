@@ -1,60 +1,12 @@
 // The whole simulation as bytes, and a world that goes on from them exactly as it would have.
 #include "Physics2D.hpp"
-#include <cstring>
-#include <type_traits>
+#include <haniya/ext_save.hpp>
 
 namespace physics2d {
 namespace {
+using haniya::ext::Reader;
+using haniya::ext::Writer;
 constexpr std::uint32_t kFormat = 1;
-struct Reader {
-    std::string_view bytes;
-    const std::vector<Entity>& entities;
-    template<class T> void operator()(T& v) {
-        static_assert(std::is_trivially_copyable_v<T>);
-        if (bytes.size() < sizeof(T)) wrong("the saved physics is damaged");
-        std::memcpy(&v, bytes.data(), sizeof(T));
-        bytes.remove_prefix(sizeof(T));
-    }
-    Entity named(std::uint64_t at) const {
-        if (std::uint32_t(at) == ~0u) return 0;
-        if (at >= entities.size()) wrong("the saved physics is damaged");
-        return entities[std::size_t(at)];
-    }
-    void entity(Entity& e) {
-        std::uint32_t at = 0;
-        (*this)(at);
-        e = named(at);
-    }
-    template<class List, class Each> void list(List& all, Each&& each) {
-        std::uint32_t n = 0;
-        (*this)(n);
-        for (all.clear(); n--;) {
-            typename List::value_type one{};
-            each(one);
-            all.push_back(std::move(one));
-        }
-    }
-};
-struct Writer {
-    std::string bytes;
-    std::vector<Entity>& entities;
-    std::unordered_map<Entity, std::uint32_t> known{};
-    template<class T> void operator()(const T& v) {
-        static_assert(std::is_trivially_copyable_v<T>);
-        bytes.append(reinterpret_cast<const char*>(&v), sizeof(T));
-    }
-    std::uint32_t numberOf(Entity e) {
-        if (!e) return ~0u;
-        const auto [at, fresh] = known.try_emplace(e, std::uint32_t(entities.size()));
-        if (fresh) entities.push_back(e);
-        return at->second;
-    }
-    void entity(const Entity& e) { (*this)(numberOf(e)); }
-    template<class List, class Each> void list(const List& all, Each&& each) {
-        (*this)(std::uint32_t(all.size()));
-        for (const auto& one : all) each(one);
-    }
-};
 // The same words write and read.
 template<class IO, class T> void thing(IO& io, T& t) {
     io.entity(t.entity), io(t.id), io(t.role), io(t.pose), io(t.moved), io(t.carried), io(t.below);

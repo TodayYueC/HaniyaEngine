@@ -75,7 +75,7 @@ std::vector<ModelPart> modelParts(const content::ModelAsset& model) {
     for (std::size_t i = 0; i < model.nodes.size(); ++i) {
         const auto& n = model.nodes[i];
         const auto pose = poseOf(n.local);
-        out.push_back({n.key, pose.outer, n.parent < 0 ? -1 : insides[std::size_t(n.parent)], int(i), -1, true});
+        out.push_back({n.key, pose.outer, n.parent < 0 ? -1 : insides[std::size_t(n.parent)], int(i), -1, true, n.joint});
         if (pose.inner) out.push_back({n.key + "/shear", *pose.inner, int(out.size()) - 1, int(i)});
         const int inside = int(out.size()) - 1;
         insides.push_back(inside);

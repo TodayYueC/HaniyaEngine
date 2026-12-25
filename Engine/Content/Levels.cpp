@@ -135,7 +135,7 @@ Status addLevels(render::MeshData& m, const LevelSettings& settings) {
         const auto full = std::span(m.indices).subspan(parts[part].first, parts[part].count);
         const auto triangles = full.size() / 3;
         const auto most = settings.clusterTriangles;
-        const bool large = most && triangles > std::size_t(most) * 2;
+        const bool large = !m.bends() && most && triangles > std::size_t(most) * 2;
         auto clusters = large ? split(positions, full, most) : std::vector<std::vector<std::uint32_t>>{};
         // Their outlines keep clusters from getting much simpler than 512 triangles each; the whole part goes on from there.
         chains.push_back({part, render::MeshLevel::whole, {full.begin(), full.end()}, large ? double(clusters.size()) * 512 : double(triangles) * settings.ratio});

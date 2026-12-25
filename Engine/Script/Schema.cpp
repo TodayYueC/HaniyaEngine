@@ -139,7 +139,9 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  export type CanvasRef = CoreComponentRef<\"core.Canvas\", \"Canvas\">;\n";
     out << "  export type LightRef = CoreComponentRef<\"core.Light\", \"Light\">;\n";
     out << "  export type LensRef = CoreComponentRef<\"core.Lens\", \"Lens\">;\n";
-    out << "  export type AnyCoreRef = TransformRef | MeshInstanceRef | CanvasRef | LightRef | LensRef;\n";
+    out << "  export type PoseRef = CoreComponentRef<\"core.Pose\", \"Pose\">;\n";
+    out << "  export type BoneRef = CoreComponentRef<\"core.Bone\", \"Bone\">;\n";
+    out << "  export type AnyCoreRef = TransformRef | MeshInstanceRef | CanvasRef | LightRef | LensRef | PoseRef | BoneRef;\n";
     out << "  export type AnyComponentRef = ComponentRef<string, ComponentSchema> | AnyCoreRef;\n";
     out << "  export type QueryableRef = AnyComponentRef;\n";
     out << "  export type ComponentInit<S extends ComponentSchema> = {\n";
@@ -176,8 +178,22 @@ std::string buildModuleDts(const content::Registry& registry,
     out << "  /** Two indices per line, one per point. MaterialDesc.lineWidth and pointSize size them. Light comes from normals, which default to +Y for both, so unlit materials suit them. */\n";
     out << "  export type MeshTopology = \"triangles\" | \"lines\" | \"points\";\n";
     out << "  /** uvs1 is a second set of texture coordinates; textures choose it with { texture, uv: 1 }. */\n";
-    out << "  export interface StandardMeshDesc { name?: string; positions: Float32Array | number[]; indices: Uint32Array | Uint16Array | number[]; topology?: MeshTopology; normals?: Float32Array | number[]; uvs?: Float32Array | number[]; uvs1?: Float32Array | number[]; colors?: Float32Array | number[]; tangents?: Float32Array | number[]; submeshes?: readonly SubmeshDesc[]; attributes?: Record<string, CustomAttributeDesc>; }\n";
-    out << "  export interface LayoutMeshDesc { name?: string; layout: VertexLayoutDesc; streams: readonly ArrayBufferView[]; vertexCount: number; indices: Uint32Array | Uint16Array | number[]; topology?: MeshTopology; submeshes?: readonly SubmeshDesc[]; }\n";
+    out << R"(  /** Which joints of a pose move each vertex. joints and weights have as many numbers for every vertex, 4 for example; the weights of a vertex are made to add up to 1.
+      joints counts in binds, which names joints of the pose; without it they are the joints themselves. inverse has 12 numbers for each of binds, its axes and its
+      place: from the mesh to the joint, at rest. gen.rig works it out for you. */
+  export interface MeshSkinDesc { joints: Uint16Array | Uint8Array | Uint32Array | readonly number[]; weights: Float32Array | readonly number[]; binds?: Uint32Array | readonly number[]; inverse?: Float32Array | readonly number[]; }
+  /** Another shape: how far each vertex moves when it is there in full, from vertex number first on. channel is its place in the morphs of a pose; its number by default. Normals are worked out when left out. */
+  export interface MeshMorphDesc { name?: string; channel?: number; first?: number; positions: Float32Array | readonly number[]; normals?: Float32Array | readonly number[]; tangents?: Float32Array | readonly number[]; }
+  /** A joint at rest, relative to its parent, which comes before it and is given by name or number. */
+  export interface JointDesc extends TransformData { name: string; parent?: string | number | null; }
+  /** What moves one property of a joint, or how much of a shape is there. times grow, in seconds; values has 3 numbers for each time, 4 for a rotation and 1 for a shape,
+      and three times as many for "cubic": the slope that arrives, the value and the slope that leaves. */
+  export type TrackDesc = { times: Float32Array | readonly number[]; values: Float32Array | readonly number[]; interpolation?: "linear" | "step" | "cubic" }
+    & ({ joint: string | number; property: "position" | "rotation" | "scale"; morph?: undefined } | { morph: string; joint?: undefined; property?: undefined });
+  export interface ClipDesc { name: string; /** Up to the last key by default. */ seconds?: number; tracks: readonly TrackDesc[]; }
+)";
+    out << "  export interface StandardMeshDesc { name?: string; positions: Float32Array | number[]; indices: Uint32Array | Uint16Array | number[]; topology?: MeshTopology; normals?: Float32Array | number[]; uvs?: Float32Array | number[]; uvs1?: Float32Array | number[]; colors?: Float32Array | number[]; tangents?: Float32Array | number[]; submeshes?: readonly SubmeshDesc[]; attributes?: Record<string, CustomAttributeDesc>; skin?: MeshSkinDesc; morphs?: readonly MeshMorphDesc[]; }\n";
+    out << "  export interface LayoutMeshDesc { name?: string; layout: VertexLayoutDesc; streams: readonly ArrayBufferView[]; vertexCount: number; indices: Uint32Array | Uint16Array | number[]; topology?: MeshTopology; submeshes?: readonly SubmeshDesc[]; skin?: MeshSkinDesc; morphs?: readonly MeshMorphDesc[]; }\n";
     out << "  export type MeshDesc = StandardMeshDesc | LayoutMeshDesc;\n";
     out << "  export interface MeshUpdateDesc { vertices?: { offset: number; data: ArrayBufferView; stream?: number }; indices?: { offset: number; data: ArrayBufferView }; }\n";
     out << "  export type PixelFormat = " << render::nameUnion<render::PixelFormat>() << ";\n";

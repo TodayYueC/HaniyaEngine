@@ -1,3 +1,4 @@
+#include "RigView.hpp"
 #include "Staging.hpp"
 #include <haniya/render/Names.hpp>
 #include <algorithm>
@@ -80,12 +81,20 @@ HaniyaContentOutput ContentSink::output() {
     };
     out.keep = [](void* c, std::uint32_t input, std::uint32_t part, std::uint32_t index, std::uint32_t* i) -> int32_t {
         return guard(c, i, [&](ContentSink& s) {
-            require(part <= HANIYA_PART_MESH, "keep", "unknown part");
+            require(part <= HANIYA_PART_RIG, "keep", "unknown part");
+            if (part == HANIYA_PART_RIG) return s.keepRig(input, {}).joints;
             return part == HANIYA_PART_IMAGE ? s.keepImage(input, index) : part == HANIYA_PART_MATERIAL ? s.keepMaterial(input, index) : s.keepMesh(input, index);
         });
     };
     out.keep_model = [](void* c, std::uint32_t input, const HaniyaNodeDesc* place, std::uint32_t* i) -> int32_t {
         return guard(c, i, [&](ContentSink& s) { return s.keepModel(input, known(place, "keep_model")); });
+    };
+    out.rig = [](void* c, const HaniyaRig* rig) -> int32_t {
+        return guard(c, nullptr, [&](ContentSink& s) {
+            require(s.model_.rig.empty() && s.model_.clips.empty(), "rig", "the model has a rig already");
+            readRig(known(rig, "rig"), s.model_);
+            return 0u;
+        });
     };
     out.loss = [](void* c, const char* where, const char* what) -> int32_t {
         return guard(c, nullptr, [&](ContentSink& s) {
@@ -219,6 +228,7 @@ std::uint32_t ContentSink::node(const HaniyaNodeDesc& d) {
     const auto* m = d.matrix;
     require(m[3] == 0 && m[7] == 0 && m[11] == 0 && m[15] == 1, out.key, "the last row of the matrix must be 0 0 0 1");
     out.local = {{base::Vec3{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}}, {m[12], m[13], m[14]}};
+    out.joint = std::int32_t(d.bone) - 1;  // Checked with everything else, since the rig may still come.
     for (std::uint32_t i = 0; i < d.mesh_count; ++i) {
         require(d.meshes[i] < model_.meshes.size(), out.key, "shows a mesh that was not handed over before");
         out.meshes.push_back(d.meshes[i]);
@@ -278,6 +288,11 @@ std::uint32_t ContentSink::mesh(const HaniyaMeshDesc& d) {
     m.topology = render::Topology(d.topology);
     if (m.normals.empty() && m.topology == render::Topology::Triangles)
         if (auto error = render::computeNormals(m)) fail(error->code, out.key, error->message);
+    try {
+        readBends(d, m);
+    } catch (const Error& error) {
+        fail(error.code, out.key + "/" + error.path, error.message);
+    }
     if (d.value_count) addValues(m, d);
     const auto slot = [&](std::int32_t material) {
         require(material < std::int32_t(model_.materials.size()), out.key, "names a material that was not handed over before");
@@ -364,6 +379,9 @@ Result<content::Value> ContentSink::take(HaniyaContentKind kind) {
             }
             material = *plain;
         }
+    for (auto& mesh : model_.meshes)
+        for (auto& morph : mesh.data.morphs)
+            if (morph.channel < model_.rig.morphs.size()) morph.name = model_.rig.morphs[morph.channel];
     if (auto error = content::normalize(model_)) return *error;
     return content::Value{std::move(model_)};
 }

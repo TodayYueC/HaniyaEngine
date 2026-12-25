@@ -16,7 +16,15 @@ class Collector {
 public:
     Collector(const script::Host& host, ModelAsset& out) : host_(host), out_(out) {}
 
-    Result<std::uint32_t> mesh(const render::MeshInstance& shown) {
+    // The skeleton of a model that was placed at `place`, once for each part `of` that its pose would belong to.
+    void skeleton(std::int32_t of, const ModelAsset& model, const base::Affine& place) {
+        const auto [it, added] = skeletons_.try_emplace(of);
+        if (!added) return;
+        it->second = content::joinRig(out_, model, place);
+    }
+
+    // `skeleton` is what `skeleton` was called with; -1 leaves a mesh that bends as it is at rest.
+    Result<std::uint32_t> mesh(const render::MeshInstance& shown, std::int32_t skeleton) {
         const auto from = host_.sourceOf(shown.mesh);
         if (!from) return Error{ErrorCode::MissingInput, "mesh", "is not content of the project"};
         const auto& mesh = std::get<ModelAsset>(*from->value).meshes[from->index];
@@ -26,12 +34,14 @@ public:
             if (auto* error = std::get_if<Error>(&made)) return *error;
             worn.push_back(std::get<std::uint32_t>(made));
         }
-        const auto [it, added] = meshes_.try_emplace({&mesh, worn}, std::uint32_t(out_.meshes.size()));
+        const auto [it, added] = meshes_.try_emplace({&mesh, skeleton, worn}, std::uint32_t(out_.meshes.size()));
         if (!added) return it->second;
         auto copy = mesh;
         copy.name = freeName(names_[0], mesh.name.empty() ? from->key : mesh.name, it->second);
         copy.key = "mesh/" + copy.name;
         copy.materials = std::move(worn);
+        if (skeleton < 0) copy.data.skin = {}, copy.data.morphs.clear();
+        else content::follow(copy.data, out_.rig, skeletons_.at(skeleton));
         out_.meshes.push_back(std::move(copy));
         return it->second;
     }
@@ -70,7 +80,8 @@ private:
     const script::Host& host_;
     ModelAsset& out_;
     std::set<std::string> names_[2];
-    std::map<std::pair<const content::MeshAsset*, std::vector<std::uint32_t>>, std::uint32_t> meshes_;
+    std::map<std::int32_t, content::RigPlace> skeletons_;
+    std::map<std::tuple<const content::MeshAsset*, std::int32_t, std::vector<std::uint32_t>>, std::uint32_t> meshes_;
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> materials_;
     std::map<const content::ImageAsset*, std::uint32_t> images_;
     std::vector<std::shared_ptr<const content::Value>> kept_;
@@ -111,7 +122,19 @@ Result<Taken> Placement::take(std::string_view object, std::string_view member) 
         if (!root) node.local = part.local.matrix();
         auto& own = node.object.emplace();
         if (part.mesh) {
-            auto mesh = content.mesh(*part.mesh);
+            auto skeleton = part.skeleton;
+            const auto from = host_.sourceOf(part.mesh->mesh);
+            const auto* model = from ? std::get_if<ModelAsset>(from->value.get()) : nullptr;
+            if (!model || !model->meshes[from->index].data.bends()) skeleton = -1;
+            else if (skeleton < std::int32_t(first) || (index[std::size_t(skeleton)] < 0 && !(group && skeleton == std::int32_t(first)))) {
+                out.losses.push_back({node.name, "a mesh that bends, without the skeleton it belongs to; it stands still now"});
+                skeleton = -1;
+            } else {
+                base::Affine place;
+                for (auto at = index[std::size_t(skeleton)]; at >= 0; at = out.model.nodes[std::size_t(at)].parent) place = out.model.nodes[std::size_t(at)].local * place;
+                content.skeleton(skeleton, *model, place);
+            }
+            auto mesh = content.mesh(*part.mesh, skeleton);
             if (auto* error = std::get_if<Error>(&mesh)) return Error{error->code, where + ": " + part.member, error->path + " " + error->message};
             node.meshes = {std::get<std::uint32_t>(mesh)};
             const auto& m = *part.mesh;
@@ -138,7 +161,7 @@ Result<Taken> Placement::take(std::string_view object, std::string_view member) 
         for (auto at = std::int32_t(first); at > 0; at = parts[std::size_t(at)].parent) place = parts[std::size_t(at)].local.matrix() * place;
         // What a transform cannot hold, because a parent is scaled unevenly, stays in the model.
         if (const auto whole = world::Transform::decompose(place)) out.place = *whole;
-        else out.place.position = place.origin, place.origin = {}, out.model.nodes.front().local = place;
+        else out.place.position = place.origin, place.origin = {}, out.model.nodes.front().local = out.model.rig.base = place;
     }
     if (auto error = content::normalize(out.model)) return Error{error->code, where, error->path + ": " + error->message};
     return out;

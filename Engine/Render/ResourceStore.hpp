@@ -56,12 +56,44 @@ inline void mergeVertexPatch(std::vector<VertexPatch>& patches, std::uint32_t st
     for (const auto& r : perStream) patches.push_back({stream, r});
 }
 
-inline std::shared_ptr<const std::vector<Bounds>> rangesOf(const MeshData& mesh) {
-    std::vector<Bounds> out;
+// Bounds of what each bind of the skin moves in a range of indices.
+inline std::vector<std::pair<std::uint32_t, Bounds>> bindBounds(const MeshData& mesh, std::uint32_t first, std::uint32_t count) {
+    std::vector<std::optional<Bounds>> each(mesh.skin.binds.size());
+    std::vector<bool> seen(vertexCount(mesh));
+    for (std::size_t i = first; i < std::size_t(first) + count; ++i) {
+        const auto v = mesh.indices[i];
+        if (seen[v]) continue;
+        seen[v] = true;
+        const auto p = vertexPosition(mesh, v);
+        for (auto at = std::size_t(v) * mesh.skin.perVertex, end = at + mesh.skin.perVertex; at < end; ++at) {
+            if (!(mesh.skin.weights[at] > 0)) continue;
+            auto& b = each[mesh.skin.joints[at]];
+            if (!b) b = Bounds{p, p};
+            b->low = {std::min(b->low.x, p.x), std::min(b->low.y, p.y), std::min(b->low.z, p.z)};
+            b->high = {std::max(b->high.x, p.x), std::max(b->high.y, p.y), std::max(b->high.z, p.z)};
+        }
+    }
+    std::vector<std::pair<std::uint32_t, Bounds>> out;
+    for (std::uint32_t i = 0; i < each.size(); ++i)
+        if (each[i]) out.emplace_back(i, *each[i]);
+    return out;
+}
+
+inline std::shared_ptr<const MeshMeasures> measuresOf(const MeshData& mesh) {
+    MeshMeasures measures;
+    auto& out = measures.parts;
     out.reserve(std::max<std::size_t>(1, mesh.submeshes.size()));
     if (mesh.submeshes.empty()) out.push_back(rangeBounds(mesh, 0, std::uint32_t(mesh.indices.size())));
     for (const auto& part : mesh.submeshes) out.push_back(rangeBounds(mesh, part.first, part.count));
-    return std::make_shared<const std::vector<Bounds>>(std::move(out));
+    if (!mesh.skin.empty()) {
+        if (mesh.submeshes.empty()) measures.binds.push_back(bindBounds(mesh, 0, std::uint32_t(mesh.indices.size())));
+        for (const auto& part : mesh.submeshes) measures.binds.push_back(bindBounds(mesh, part.first, part.count));
+    }
+    for (const auto& morph : mesh.morphs) {
+        auto& most = measures.morphs.emplace_back();
+        for (const auto& p : morph.positions) most = {std::max(most.x, std::abs(p.x)), std::max(most.y, std::abs(p.y)), std::max(most.z, std::abs(p.z))};
+    }
+    return std::make_shared<const MeshMeasures>(std::move(measures));
 }
 inline void dropLevels(MeshData& mesh) {  // They no longer look like the mesh.
     mesh.levels.clear();
@@ -85,7 +117,7 @@ enum class State { Free, Pending, Live };
 // What belongs to the data of a slot besides it, for the data itself may be shared.
 template<class T> struct Beside {};
 template<> struct Beside<MeshData> {
-    std::shared_ptr<const std::vector<Bounds>> ranges;
+    std::shared_ptr<const MeshMeasures> measures;
     std::vector<MeshDelta> deltas;
 };
 template<> struct Beside<BufferData> { std::vector<BufferDelta> deltas; };
@@ -104,7 +136,7 @@ struct Store {
         Beside<T> beside;
         std::shared_ptr<const T> next;  // Staged inside one transaction.
         std::shared_ptr<T> own;         // `next` while patches change it: a copy that nothing else holds.
-        std::shared_ptr<const std::vector<Bounds>> nextRanges;  // Of meshes, when they are known already.
+        std::shared_ptr<const MeshMeasures> nextMeasures;  // Of meshes, when they are known already.
         std::uint64_t nextTransaction{};
         std::uint64_t patchFromVersion{};
         std::vector<VertexPatch> stagedVertexPatches;
@@ -137,14 +169,14 @@ struct Store {
         if (!s.own) {
             s.own = std::make_shared<T>(*s.next);
             s.next = s.own;
-            s.nextRanges.reset();
+            s.nextMeasures.reset();
         }
         return *s.own;
     }
     void clearStaged(Slot& s) {
         s.next.reset();
         s.own.reset();
-        s.nextRanges.reset();
+        s.nextMeasures.reset();
         s.nextBytes = 0;
         s.nextTransaction = 0;
         s.patchFromVersion = 0;
@@ -315,7 +347,7 @@ struct Resources::Impl {
             s.bytes = s.nextBytes;
             const auto nextVer = globalVersion ? ++versions : (s.version + 1);
             if constexpr (std::is_same_v<T, MeshData>) {
-                s.beside.ranges = s.nextRanges ? std::move(s.nextRanges) : rangesOf(*s.next);
+                s.beside.measures = s.nextMeasures ? std::move(s.nextMeasures) : measuresOf(*s.next);
                 if (s.patchFromVersion != 0) remember(s.beside.deltas, {s.patchFromVersion, nextVer, std::move(s.stagedVertexPatches), std::move(s.stagedIndexPatches)});
                 else s.beside.deltas.clear();
             } else if constexpr (std::is_same_v<T, BufferData>) {

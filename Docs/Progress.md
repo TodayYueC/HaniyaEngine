@@ -1,9 +1,16 @@
 # HaniyaEngine 当前进度
 
-更新于 2026-12-25。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
+更新于 2026-12-26。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
 
 ## 重构起点与本地验证
 
+- **`M4-C` 骨骼动画（2026-12-26，[Animation.md](Contracts/Animation.md)）**。
+  - **导入**：glTF、FBX 与 COLLADA 的骨架、蒙皮、形变与动作变成同一套数据；也能用代码创建，能写回 `.glb`。
+  - **绘制**：所有通道共用同一段弯曲代码，自定义着色器、阴影、拾取与运动向量自动同步。
+  - **播放**（`@haniya/animation-gltf`）：混合、分层、叠加、根运动、IK、贴地、重定向、事件、布娃娃；附状态机与布娃娃源码。
+  - **实测**（RTX 4070 SUPER）：1,000 个角色同场，动画每步 3.1 ms，整帧 CPU 平均 7.9 ms。
+  - **修复**：读档时挂在临时物体上的地图物体会被一起删掉；存档中的定型数组不能经过 JSON；新出现的物体偶尔残留旧画面。
+  - **测试**：全部 123 项非图形测试与 30 项图形测试通过（Windows，RTX 4070 SUPER，校验层）；`Bend` 在 UHD 770 上也通过；Linux 软件显卡上 8 项相关测试通过。**未测**：Mixamo、Maya 与 3ds Max 实际导出的角色。
 - **`M4-B` 物理包（2026-12-25，[Physics.md](Contracts/Physics.md)）**。
   - **3D**（Jolt）：刚体、十种关节、角色、车辆、布料与软体、射线、分层、触发区；碰撞可在构建时烘焙，也可在运行中分块增删。
   - **2D**（Box2D）：刚体、关节、单向平台、任意轮廓、角色移动。
@@ -290,7 +297,7 @@
 | `Engine/{Base,Schema,World,Platform,Gpu,Text,Assets,Import,Content}` | **可用实现** | 零 Lua 依赖底座（含 `binding 3` 存储图像与 `useStorage`），已端到端接进 v2 独立迷你游戏 `Starter` 并通过 `build-c4` 与 `build-vk` 全部测试（数量见本页第一条） |
 | `Engine/{Render,Renderer}` | **可用实现（`M3` 收盘）** | 多渲染目标、模板与混合、延迟着色、自定义投影、射线与读回、LOD、分块剔除与合并绘制（`M3-H`、`M3-C`）；开放 `VertexLayout` + 局部更新、8 种像素格式/`Cube`/`2DArray`/RT/Storage、通用 `GpuBuffer`、完整 PBR 槽、管线状态、`displacementBounds`、双层 Slang、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/离屏命名 RT 与默认 HDR/AgX/Bloom/IBL/雾/LUT 氛围底座，双 GPU VVL + 同步校验零错误；程序纹理、点线图元、镜像环绕、第二套 UV 与常用 glTF 材质扩展已接入；抗锯齿、阴影设置与渲染缩放，并在 `StylizedBay` 中端到端使用。点光与聚光阴影、环境光遮蔽、多渲染目标与遮挡剔除待 `M3-H` |
 | v2 TypeScript 运行时与 `.d.ts` | **可用实现** | `Engine/Script/` + QuickJS-ng v0.18.0 + 单一来源严格 `.d.ts` + `haniya scripts`（原生 `tsc` + `esbuild`）+ 热重载零泄漏/回滚；数学与几何库、`CanvasTexture`、素材加载、资源释放、手柄/触摸/窗口/声音控制与可调预算；事件、改键、文字输入、`haniya profile`、`haniya test` 与 `haniya preview` |
-| 项目级 C++ 原生扩展与 `Packages/` | **基础实现** | `M1-D` 纯 C11 ABI + C++20 薄包装 + 动态库加载/卸载已在 `ExtensionTests` 与 `Starter/Extensions/starter_ext` 落地；ABI 2 可返回缓冲区并注册 GPU 算子与导入器，ABI 3 可收发事件，ABI 4 的内容算子可以接收其他内容，ABI 5 的系统可以读写世界位置、网格与数据；可选包已有物理（`M4-B`），其余在 `M4` 继续 |
+| 项目级 C++ 原生扩展与 `Packages/` | **基础实现** | `M1-D` 纯 C11 ABI + C++20 薄包装 + 动态库加载/卸载已在 `ExtensionTests` 与 `Starter/Extensions/starter_ext` 落地；ABI 2 可返回缓冲区并注册 GPU 算子与导入器，ABI 3 可收发事件，ABI 4 的内容算子可以接收其他内容，ABI 5 的系统可以读写世界位置、网格与数据，ABI 6 可以读写骨架与姿势；可选包已有物理（`M4-B`）与骨骼动画（`M4-C`），其余在 `M4` 继续 |
 | v2 `player` 运行、键鼠/音频/2D 原语与独立打包 | **可用实现** | 开发包无需编译器即可新建、打包与校验，录制可在发行版中回放（`M3-E`、`M3-F`）；Vulkan `player`、`haniya v2` 无窗口观察、`haniya pack` 与 `Samples/Games/Starter` 全流程实测通过（见 [M1Report.md](Contracts/M1Report.md)）；原生 Ubuntu 硬件与人工可见窗口长时手测仍未测；自定义着色器在打包后不可用（`M3-D`） |
 | 构建期双烘焙（几何 + Shader-to-Texture/IBL/LUT）与零开销发行包 | **可用实现（`M3` 收盘）** | 静态生成器从发行版剥离，运行 0 次；着色器全部预编译，运行时编译 0 次；贴图、材质、天空与调色可以烘焙；`StylizedBay` 与 THAW 的发行包实测（[M3Report.md](Contracts/M3Report.md)）。缺口：静态光照烘焙归 `M4-O` |
 | 统一桌面编辑器（含与 `.glb` 同构拖动） | **未开始（`M5` 后置）** | 旧 v1 编辑器已冻结 |

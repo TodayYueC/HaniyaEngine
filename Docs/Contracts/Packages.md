@@ -19,7 +19,7 @@
 
 ```json
 { "format": 1, "name": "@me/kit", "version": "1.0.0", "summary": "一句话说明", "use": "runtime",
-  "entry": "src/index.ts", "library": "my_kit", "abi": 5,
+  "entry": "src/index.ts", "library": "my_kit", "abi": 6,
   "dependencies": { "@haniya/other": "^1.0" }, "license": "MIT", "licenses": ["LICENSE.txt"] }
 ```
 

@@ -21,8 +21,8 @@ std::vector<std::string> placesOf(std::string_view name);
 std::vector<std::string> placesOf(std::string_view from, std::string_view name);
 
 // Joins vertices that are alike in everything. `mesh` has no indices yet: every three vertices are a triangle, or
-// every two a line.
-void weld(render::MeshData& mesh);
+// every two a line. `from` says which vertex of the file every corner is; those of different ones stay apart.
+void weld(render::MeshData& mesh, std::vector<std::uint32_t>* from = nullptr);
 
 // Where a texture lies, from the matrix that takes coordinates counted from the bottom left to places in the picture:
 // (x y) = (a c; b d) (u v) + (e f). `straight` is false for a shear, which the engine does not have.

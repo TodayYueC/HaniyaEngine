@@ -73,6 +73,10 @@ Status validate(const ModelAsset& model) {
         const auto where = "meshes/" + std::to_string(i);
         if (auto error = key(mesh.key, where)) return error;
         if (auto error = prefixed(render::validate(mesh.data), where + "/")) return error;
+        for (const auto& bind : mesh.data.skin.binds)
+            if (bind.joint >= model.rig.joints.size()) return Error{ErrorCode::OutOfRange, where + "/skin", "there is no joint " + std::to_string(bind.joint)};
+        for (const auto& morph : mesh.data.morphs)
+            if (morph.channel >= model.rig.morphs.size()) return Error{ErrorCode::OutOfRange, where + "/morphs", "there is no shape " + std::to_string(morph.channel)};
         std::uint64_t slots = 1;
         for (const auto& sub : mesh.data.submeshes) slots = std::max(slots, std::uint64_t(sub.slot) + 1);
         if (mesh.materials.size() < slots)
@@ -81,6 +85,9 @@ Status validate(const ModelAsset& model) {
             if (index >= model.materials.size())
                 return Error{ErrorCode::OutOfRange, where + "/materials", "material " + std::to_string(index) + " does not exist"};
     }
+    if (auto error = validate(model.rig)) return error;
+    for (std::size_t i = 0; i < model.clips.size(); ++i)
+        if (auto error = prefixed(validate(model.clips[i], model.rig), "clips/" + std::to_string(i) + "/")) return error;
     for (std::size_t i = 0; i < model.nodes.size(); ++i) {
         const auto& node = model.nodes[i];
         const auto where = "nodes/" + std::to_string(i);
@@ -90,6 +97,7 @@ Status validate(const ModelAsset& model) {
         if (!node.local.finite()) return invalid(where + "/local", "transform is not finite");
         for (const auto mesh : node.meshes)
             if (mesh >= model.meshes.size()) return Error{ErrorCode::OutOfRange, where + "/meshes", "mesh " + std::to_string(mesh) + " does not exist"};
+        if (node.joint < -1 || node.joint >= std::int32_t(model.rig.joints.size())) return Error{ErrorCode::OutOfRange, where + "/joint", "there is no joint " + std::to_string(node.joint)};
         if (!node.object) continue;
         if (auto error = prefixed(validate(*node.object), where + "/")) return error;
         for (const auto& c : node.object->components)
@@ -163,6 +171,8 @@ Status normalize(ModelAsset& model, float scale, std::string_view origin) {
             node.local.origin = node.local.origin + offset;
         }
     }
+    root.origin = offset;
+    model.rig.base = root * model.rig.base;
     model.facts.scale = scale;
     model.facts.origin = origin;
     model.facts.offset = offset;

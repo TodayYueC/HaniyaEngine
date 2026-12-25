@@ -52,20 +52,44 @@ std::uint32_t ContentSink::keepMesh(std::uint32_t input, std::uint32_t index) {
     afford(double(render::bytes(from.meshes[index].data)));
     auto out = from.meshes[index];
     for (auto& material : out.materials) material = keepMaterial(input, material);
+    if (out.data.bends()) {
+        if (const auto& rig = kept_[input].rig) content::follow(out.data, model_.rig, *rig);
+        else {
+            if (losses_) losses_->push_back({out.key, "the joints and shapes that bend it, since the rig was not kept first"});
+            out.data.skin = {}, out.data.morphs.clear();
+        }
+    }
     const auto made = std::uint32_t(model_.meshes.size());
     out.key = key("mesh", out.name.c_str(), made);
     model_.meshes.push_back(std::move(out));
     return kept_[input].meshes[index] = made;
 }
 
+const content::RigPlace& ContentSink::keepRig(std::uint32_t input, const base::Affine& place) {
+    const auto& from = model(input);
+    auto& rig = kept_[input].rig;
+    require(!rig, "input " + std::to_string(input + 1), "the rig was kept before");
+    return rig.emplace(content::joinRig(model_, from, place));
+}
+
 std::uint32_t ContentSink::keepModel(std::uint32_t input, const HaniyaNodeDesc& place) {
     const auto& from = model(input);
     const auto root = node(place);
     const auto first = std::int32_t(model_.nodes.size());
+    auto& kept = kept_[input];
+    if (!from.rig.empty() || !from.clips.empty()) {
+        // Every place has a skeleton of its own, which meshes that bend belong to.
+        kept.rig.reset();
+        std::erase_if(kept.meshes, [&](const auto& mesh) { return from.meshes[mesh.first].data.bends(); });
+        base::Affine at;
+        for (auto n = std::int32_t(root); n >= 0; n = model_.nodes[std::size_t(n)].parent) at = model_.nodes[std::size_t(n)].local * at;
+        keepRig(input, at);
+    }
     for (const auto& each : from.nodes) {
         auto out = each;
         out.key = key("node", out.name.c_str(), model_.nodes.size());
         out.parent = each.parent < 0 ? std::int32_t(root) : first + each.parent;
+        if (out.joint >= 0) out.joint += std::int32_t(kept.rig->joints);
         for (auto& mesh : out.meshes) mesh = keepMesh(input, mesh);
         model_.nodes.push_back(std::move(out));
     }

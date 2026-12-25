@@ -1,5 +1,5 @@
 // Vertices and indices of glTF primitives.
-#include "GltfMesh.hpp"
+#include "GltfRig.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -49,7 +49,6 @@ void readVertices(const GltfData& data, const cgltf_primitive& p, const std::str
     const auto* positions = cgltf_find_accessor(&p, cgltf_attribute_type_position, 0);
     require(positions && positions->type == cgltf_type_vec3, key, "missing VEC3 POSITION");
     require(positions->count < UINT32_MAX, key, "more vertices than 32-bit indices can name", ErrorCode::OutOfRange);
-    if (p.targets_count) losses.push_back({key, "morph targets left out (planned for M4-C)"});
     const auto count = positions->count;
     mesh.topology = topologyOf(p);
     for (const auto& a : std::span(p.attributes, p.attributes_count)) {
@@ -83,6 +82,7 @@ void readVertices(const GltfData& data, const cgltf_primitive& p, const std::str
             for (std::size_t i = 0; i < count; ++i) to[i] = {v[i * 3], v[i * 3 + 1], v[i * 3 + 2]};
         }
     }
+    readBends(data, p, key, spend, mesh);
 }
 
 std::vector<std::uint32_t> readIndices(const GltfData& data, const cgltf_primitive& p, std::size_t count, const std::string& key, const Spend& spend) {
@@ -127,6 +127,7 @@ void readParts(const GltfData& data, std::span<const cgltf_primitive> primitives
         mesh.layout = extras.layout;
         mesh.vertexCount = extras.vertexCount;
         for (const auto view : extras.views) mesh.vertexStreams.push_back(data.view(view, key));
+        readBends(data, primitives[0], key, spend, mesh);
     }
     for (std::size_t i = 0; i < primitives.size(); ++i) {
         const auto indices = readIndices(data, primitives[i], render::vertexCount(mesh), key, spend);

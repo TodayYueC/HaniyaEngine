@@ -154,6 +154,7 @@ Result<Stats> FrameRecorder::run() {
     packed = std::move(materialData);
 
     if (options.measureCpu) phaseStart = Clock::now();
+    placePoses();
     HANIYA_TRY(slots, impl.updateScene(frame, list, stats));
     itemSlots = slots;
     constants.instances = impl.sceneSlot;
@@ -170,6 +171,7 @@ Result<Stats> FrameRecorder::run() {
     for (std::size_t i = workCount; i < works.size(); ++i) retire(works[i]);
     works.resize(workCount);
     fillHeader();
+    if (auto e = uploadPoses()) return *e;
     if (auto e = uploadFrame()) return *e;
     if (temporal)
         if (auto e = uploadMotion()) return *e;

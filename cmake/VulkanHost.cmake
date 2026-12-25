@@ -220,6 +220,8 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   set_tests_properties(V2Scenes PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Physics COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Physics.py" $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(V2Physics PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  add_test(NAME V2Animation COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Animation.py" $<TARGET_FILE:haniya> ${v2_validation_args})
+  set_tests_properties(V2Animation PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
   add_test(NAME V2Release COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Release.py"
     $<TARGET_FILE:haniya> $<TARGET_FILE:starter_ext> ${v2_validation_args})
   set_tests_properties(V2Release PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")

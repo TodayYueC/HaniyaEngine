@@ -1,5 +1,5 @@
 // FBX of every version from 2000 on, text and binary, with ufbx. Meshes, hierarchy, materials, lines, lights and cameras;
-// everything arrives in meters with +Y up.
+// everything arrives in meters with +Y up. Skins, blend shapes and animations are in FbxRig.cpp.
 #include "Fbx.hpp"
 #include <algorithm>
 #include <cmath>
@@ -9,17 +9,8 @@ namespace haniya::formats {
 namespace {
 using namespace fbx;
 
-[[noreturn]] void failed(const ufbx_error& e) {
-    std::string why(text(e.description));
-    if (e.info_length) why += why.empty() ? std::string(e.info, e.info_length) : " (" + std::string(e.info, e.info_length) + ")";
-    const bool memory = e.type == UFBX_ERROR_MEMORY_LIMIT || e.type == UFBX_ERROR_OUT_OF_MEMORY || e.type == UFBX_ERROR_ALLOCATION_LIMIT;
-    fail(memory ? ErrorCode::OutOfRange : e.type == UFBX_ERROR_UNSUPPORTED_VERSION ? ErrorCode::Unsupported : ErrorCode::Corrupt, {},
-         memory ? why + "; raise limits.resourceMemoryMiB in project.haniya" : why);
-}
-
 Scene open(std::string_view bytes, ufbx_load_opts& options) {
     options.file_format = UFBX_FILE_FORMAT_FBX;
-    options.ignore_animation = true;
     options.use_blender_pbr_material = true;
     ufbx_error error;
     Scene scene(ufbx_load_memory(bytes.data(), bytes.size(), &options, &error));
@@ -29,7 +20,7 @@ Scene open(std::string_view bytes, ufbx_load_opts& options) {
 
 assets::Scan scanFbx(std::string_view bytes) {
     ufbx_load_opts options{};
-    options.ignore_geometry = true;
+    options.ignore_geometry = options.ignore_animation = true;
     const auto scene = open(bytes, options);
     assets::Scan out;
     for (const auto* texture : scene->textures) {
@@ -57,6 +48,7 @@ struct Builder {
     Keys keys{};
     // Meshes that several nodes show, unless each wears something of its own.
     std::map<std::pair<const ufbx_element*, std::vector<const ufbx_material*>>, std::vector<std::uint32_t>> meshes{};
+    Places places{};
     double used = 0;
 
     Builder(const Source& source, const Settings& s, std::vector<Loss>& l, const ufbx_scene& read, bool fromBlender)
@@ -73,8 +65,10 @@ struct Builder {
         // Meshes are often without a name of their own; the first node that shows one gives it.
         const auto key = keys.add("mesh", what->name.length ? text(what->name) : text(node.name), what->typed_id);
         ufbx_error error;
-        if (type == UFBX_ELEMENT_MESH) it->second = addMesh(model, *node.mesh, node.materials, key, looks, settings, used, losses);
-        else if (type == UFBX_ELEMENT_LINE_CURVE) it->second = addCurve(model, *ufbx_as_line_curve(what), node.materials, key, looks);
+        if (type == UFBX_ELEMENT_MESH) {
+            it->second = addMesh(model, *node.mesh, node.materials, key, looks, settings, used, losses);
+            places.meshes.emplace_back(node.mesh, it->second);
+        } else if (type == UFBX_ELEMENT_LINE_CURVE) it->second = addCurve(model, *ufbx_as_line_curve(what), node.materials, key, looks);
         else if (type == UFBX_ELEMENT_NURBS_CURVE) {
             const std::unique_ptr<ufbx_line_curve, decltype(&ufbx_free_line_curve)> curve(ufbx_tessellate_nurbs_curve(ufbx_as_nurbs_curve(what), nullptr, &error), &ufbx_free_line_curve);
             if (!curve) failed(error);
@@ -124,6 +118,7 @@ struct Builder {
     }
 
     void nodes() {
+        places.nodes.assign(scene.nodes.count, -1);
         std::vector<std::pair<const ufbx_node*, std::int32_t>> todo;
         const auto below = [&](const ufbx_node& node, std::int32_t self) {
             // Of several versions for different distances the first is the finest; the engine makes its own coarser ones.
@@ -148,7 +143,7 @@ struct Builder {
             if (from->light && settings.lights) light(*from->light, node.key, object);
             if (from->camera && settings.cameras) camera(*from->camera, object);
             if (object != content::ObjectData{}) node.object = std::move(object);
-            const auto self = std::int32_t(model.nodes.size());
+            const auto self = places.nodes[from->typed_id] = std::int32_t(model.nodes.size());
             model.nodes.push_back(std::move(node));
             below(*from, self);
         }
@@ -163,7 +158,6 @@ struct Builder {
             facts.axisConversion = facts.up + " up, " + facts.front + " front to +Y up, +Z front";
         if (scene.lights.count && !settings.lights) losses.push_back({"lights", std::to_string(scene.lights.count) + " light(s) left out; { lights: true } brings them along"});
         if (scene.cameras.count && !settings.cameras) losses.push_back({"cameras", std::to_string(scene.cameras.count) + " camera(s) left out; { cameras: true } brings them along"});
-        if (scene.anim_curves.count || scene.anim_values.count) losses.push_back({"animations", "animation left out (planned for M4-C)"});
         for (const auto& warning : scene.metadata.warnings) losses.push_back({"file", std::string(text(warning.description)) + (warning.count > 1 ? " (" + std::to_string(warning.count) + " times)" : "")});
     }
 };
@@ -190,6 +184,7 @@ Value readFbx(const Source& source, const Settings& settings, std::vector<Loss>&
     reader.about();
     reader.nodes();
     require(!reader.model.nodes.empty(), "nodes", "the file has no objects");
+    readRig(reader.model, *scene, reader.places, settings, losses);
     if (auto error = normalize(reader.model, settings.scale, settings.origin)) throw *error;
     return std::move(reader.model);
 }

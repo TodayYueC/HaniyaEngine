@@ -126,6 +126,34 @@ void models(Project& p, const fs::path& fixtures) {
     p.refused({file, Project::node("tall", "taller", {"lamp"}), Project::node("twice", "taller", {"tall"})}, ErrorCode::InvalidValue, "duplicate attribute name 'aSway'");
 }
 
+// Characters go through an extension with their joints, clips and shapes.
+void rigs(Project& p, const fs::path& fixtures) {
+    p.files = {{"walker.glb", slurp(fixtures / "Formats/models/walker.glb")}};
+    const auto file = Project::node("w", "asset.model", {}, {}, {{"path", "walker.glb"}});
+    const auto made = p.make({file, Project::node("s", "slower", {"w"}), Project::node("t", "twins", {"w"}), Project::node("p", "partly", {"w"})});
+    check(made.error.message.empty(), made.error.path + ": " + made.error.message);
+    const auto &w = made.model("w"), &s = made.model("s"), &t = made.model("t"), &part = made.model("p");
+    const auto& rig = w.rig;
+    check(s.rig.joints.size() == rig.joints.size() + 1 && s.rig.joints.back().name == "Tail" && s.rig.morphs == rig.morphs && s.clips.size() == w.clips.size(), "a rig with one joint more");
+    for (std::size_t i = 0; i < w.clips.size(); ++i) {
+        const auto &a = w.clips[i], &b = s.clips[i];
+        check(b.name == "Slow" + a.name && b.seconds == a.seconds * 2 && b.tracks.size() == a.tracks.size(), "slower clips");
+        for (std::size_t k = 0; k < a.tracks.size(); ++k) check(b.tracks[k].values == a.tracks[k].values && b.tracks[k].times.back() == a.tracks[k].times.back() * 2 && b.tracks[k].of == a.tracks[k].of, "their tracks");
+    }
+    check(s.nodes.back().name == "tail" && s.nodes.back().joint == int(rig.joints.size()), "a node on the new joint");
+    for (std::size_t i = 0; i < w.meshes.size(); ++i) check(s.meshes[i].data.skin == w.meshes[i].data.skin && s.meshes[i].data.morphs == w.meshes[i].data.morphs, "what bends the meshes");
+    check(part.rig == rig && part.clips == w.clips && part.meshes.at(0).data.skin == w.meshes[0].data.skin && part.meshes[0].data.morphs == w.meshes[0].data.morphs, "a rig that is handed on");
+    // The two do not share joints, and each stands in its place.
+    check(t.rig.joints.size() == 2 * rig.joints.size() && t.meshes.size() == 2 * w.meshes.size(), "joints for each");
+    const auto &one = t.meshes[0].data, &two = t.meshes[w.meshes.size()].data;
+    check(one.skin.binds[0].joint + rig.joints.size() == two.skin.binds[0].joint, "bound to their own");
+    const auto a = shapeOf(t), b = shapeOf(w);
+    check(near(a.low, b.low - base::Vec3{1, 0, 0}, 1e-3f) && near(a.high, b.high + base::Vec3{1, 0, 0}, 1e-3f), "side by side");
+    p.refused({Project::node("m", "box"), Project::node("s", "slower", {"m"})}, ErrorCode::InvalidValue, "the model has no rig");
+    p.refused({Project::node("m", "box"), Project::node("w", "wrong", {"m"}, {{"which", 7}})}, ErrorCode::OutOfRange, "joint");
+    p.refused({Project::node("m", "box"), Project::node("w", "wrong", {"m"}, {{"which", 8}})}, ErrorCode::OutOfRange, "joint");
+}
+
 void pictures(Project& p) {
     const auto pattern = Project::node("p", "pattern"), blocks = Project::node("b", "pattern", {}, {{"blocks", 1}});
     const auto made = p.make({pattern, blocks, Project::node("alone", "blend_images", {"p"}), Project::node("both", "blend_images", {"p", "b"})});
@@ -223,6 +251,7 @@ int main(int argc, char** argv) try {
     check(argc == 3, "usage: ExtensionContentTests <extension> <fixtures>");
     Project project(argv[1]);
     models(project, argv[2]);
+    rigs(project, argv[2]);
     pictures(project);
     sounds(project, argv[2]);
     fonts(project);

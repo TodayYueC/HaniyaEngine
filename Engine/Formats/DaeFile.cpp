@@ -97,6 +97,18 @@ template<class T> std::vector<T> parse(const File& file, Node node) {
 }
 }
 std::vector<float> File::numbers(Node node) const { return parse<float>(*this, node); }
+std::vector<std::string> File::names(Node node) const {
+    std::vector<std::string> out;
+    const std::string_view text = node.text().get();
+    for (std::size_t at = 0; at < text.size();) {
+        const auto first = text.find_first_not_of(" \t\r\n", at);
+        if (first == text.npos) break;
+        at = std::min(text.find_first_of(" \t\r\n", first), text.size());
+        out.emplace_back(text.substr(first, at - first));
+    }
+    return out;
+}
+
 std::vector<std::uint32_t> File::indices(Node node) const { return parse<std::uint32_t>(*this, node); }
 std::vector<float> File::numbers(Node node, std::size_t count) const {
     auto out = numbers(node);

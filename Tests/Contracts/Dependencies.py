@@ -160,12 +160,12 @@ def check_headers(file, text):
 
 
 # Optional packages see the public headers for extensions and their own libraries, nothing else of the engine.
-packages = {"physics-jolt": ("Jolt/", "VHACD.h"), "physics-box2d": ("box2d/",)}
+packages = {"physics-jolt": ("Jolt/", "VHACD.h"), "physics-box2d": ("box2d/",), "animation-gltf": ()}
 
 
 def check_package(folder, file, text):
     for name in re.findall(r'^\s*#\s*include\s*[<"]([^">]+)', text, re.M):
-        if not (re.fullmatch("[a-z0-9_]+", name) or name in ("haniya/ext.hpp", "haniya/ext_table.hpp") or name.startswith(packages[folder]) or (file.parent/name).is_file()):
+        if not (re.fullmatch("[a-z0-9_]+", name) or name in ("haniya/ext.hpp", "haniya/ext_table.hpp", "haniya/ext_save.hpp") or name.startswith(packages[folder]) or (file.parent/name).is_file()):
             raise ValueError(f"Packages/{folder} -> {file.name} -> {name}")
 
 

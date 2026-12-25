@@ -6,38 +6,6 @@
 namespace haniya::script {
 namespace {
 
-bool readFloatBuf(JSContext* ctx, JSValueConst val, std::vector<float>& out) {
-    const int taType = JS_GetTypedArrayType(val);
-    if (taType == JS_TYPED_ARRAY_FLOAT32) {
-        std::size_t off = 0, len = 0, bpe = 0;
-        JSValue ab = JS_GetTypedArrayBuffer(ctx, val, &off, &len, &bpe);
-        if (JS_IsException(ab)) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
-            return false;
-        }
-        std::size_t total = 0;
-        const auto* ptr = JS_GetArrayBuffer(ctx, &total, ab);
-        if (!ptr) { JS_FreeValue(ctx, ab); return false; }
-        out.resize(len / sizeof(float));
-        if (len) std::memcpy(out.data(), ptr + off, len);
-        JS_FreeValue(ctx, ab);
-        return true;
-    }
-    if (!JS_IsArray(val)) return false;
-    std::int64_t len = 0;
-    JS_GetLength(ctx, val, &len);
-    out.resize(static_cast<std::size_t>(len));
-    for (std::int64_t i = 0; i < len; ++i) {
-        JSValue e = JS_GetPropertyUint32(ctx, val, static_cast<std::uint32_t>(i));
-        double d = 0;
-        const bool ok = jsReadNumber(ctx, e, d);
-        JS_FreeValue(ctx, e);
-        if (!ok) return false;
-        out[static_cast<std::size_t>(i)] = static_cast<float>(d);
-    }
-    return true;
-}
-
 bool readIndexBuf(JSContext* ctx, JSValueConst val, std::vector<std::uint32_t>& out) {
     const int taType = JS_GetTypedArrayType(val);
     if (taType == JS_TYPED_ARRAY_UINT32 || taType == JS_TYPED_ARRAY_UINT16) {
@@ -289,6 +257,38 @@ Status parseSubmeshes(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) 
 
 }  // namespace
 
+bool jsReadFloats(JSContext* ctx, JSValueConst val, std::vector<float>& out) {
+    const int taType = JS_GetTypedArrayType(val);
+    if (taType == JS_TYPED_ARRAY_FLOAT32) {
+        std::size_t off = 0, len = 0, bpe = 0;
+        JSValue ab = JS_GetTypedArrayBuffer(ctx, val, &off, &len, &bpe);
+        if (JS_IsException(ab)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            return false;
+        }
+        std::size_t total = 0;
+        const auto* ptr = JS_GetArrayBuffer(ctx, &total, ab);
+        if (!ptr) { JS_FreeValue(ctx, ab); return false; }
+        out.resize(len / sizeof(float));
+        if (len) std::memcpy(out.data(), ptr + off, len);
+        JS_FreeValue(ctx, ab);
+        return true;
+    }
+    if (!JS_IsArray(val)) return false;
+    std::int64_t len = 0;
+    JS_GetLength(ctx, val, &len);
+    out.resize(static_cast<std::size_t>(len));
+    for (std::int64_t i = 0; i < len; ++i) {
+        JSValue e = JS_GetPropertyUint32(ctx, val, static_cast<std::uint32_t>(i));
+        double d = 0;
+        const bool ok = jsReadNumber(ctx, e, d);
+        JS_FreeValue(ctx, e);
+        if (!ok) return false;
+        out[static_cast<std::size_t>(i)] = static_cast<float>(d);
+    }
+    return true;
+}
+
 bool parseTopology(std::string_view s, render::Topology& out) noexcept {
     if (s == "triangles") { out = render::Topology::Triangles; return true; }
     if (s == "lines") { out = render::Topology::Lines; return true; }
@@ -315,7 +315,7 @@ Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) {
     } else {
         std::vector<float> pos, norm, uv, col;
         JSValue pProp = JS_GetPropertyStr(ctx, obj, "positions");
-        const bool okPos = readFloatBuf(ctx, pProp, pos) && !pos.empty() && (pos.size() % 3 == 0);
+        const bool okPos = jsReadFloats(ctx, pProp, pos) && !pos.empty() && (pos.size() % 3 == 0);
         JS_FreeValue(ctx, pProp);
         if (!okPos) return Error{ErrorCode::InvalidValue, "mesh.positions", "expected Float32Array/array of length 3*N"};
         mesh.positions.resize(pos.size() / 3);
@@ -324,7 +324,7 @@ Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) {
 
         JSValue nProp = JS_GetPropertyStr(ctx, obj, "normals");
         if (!JS_IsUndefined(nProp)) {
-            if (!readFloatBuf(ctx, nProp, norm) || norm.size() != pos.size()) {
+            if (!jsReadFloats(ctx, nProp, norm) || norm.size() != pos.size()) {
                 JS_FreeValue(ctx, nProp);
                 return Error{ErrorCode::InvalidValue, "mesh.normals", "expected 3*N floats"};
             }
@@ -337,7 +337,7 @@ Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) {
         for (const auto& [key, out] : {std::pair{"uvs", &mesh.uvs}, std::pair{"uvs1", &mesh.uvs1}}) {
             JSValue uProp = JS_GetPropertyStr(ctx, obj, key);
             if (!JS_IsUndefined(uProp)) {
-                if (!readFloatBuf(ctx, uProp, uv) || uv.size() != mesh.positions.size() * 2) {
+                if (!jsReadFloats(ctx, uProp, uv) || uv.size() != mesh.positions.size() * 2) {
                     JS_FreeValue(ctx, uProp);
                     return Error{ErrorCode::InvalidValue, std::string("mesh.") + key, "expected 2*N floats"};
                 }
@@ -349,7 +349,7 @@ Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) {
 
         JSValue cProp = JS_GetPropertyStr(ctx, obj, "colors");
         if (!JS_IsUndefined(cProp)) {
-            if (!readFloatBuf(ctx, cProp, col) || col.size() != mesh.positions.size() * 4) {
+            if (!jsReadFloats(ctx, cProp, col) || col.size() != mesh.positions.size() * 4) {
                 JS_FreeValue(ctx, cProp);
                 return Error{ErrorCode::InvalidValue, "mesh.colors", "expected 4*N floats"};
             }
@@ -362,7 +362,7 @@ Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) {
         JSValue tProp = JS_GetPropertyStr(ctx, obj, "tangents");
         if (!JS_IsUndefined(tProp)) {
             std::vector<float> tan;
-            if (!readFloatBuf(ctx, tProp, tan) || tan.size() != mesh.positions.size() * 4) {
+            if (!jsReadFloats(ctx, tProp, tan) || tan.size() != mesh.positions.size() * 4) {
                 JS_FreeValue(ctx, tProp);
                 return Error{ErrorCode::InvalidValue, "mesh.tangents", "expected 4*N floats (x, y, z, handedness)"};
             }
@@ -383,7 +383,7 @@ Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh) {
     }
 
     if (auto e = parseSubmeshes(ctx, obj, mesh)) return e;
-    return {};
+    return parseBends(ctx, obj, mesh);
 }
 
 JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {

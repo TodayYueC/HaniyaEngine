@@ -77,6 +77,31 @@ JSValue modelNodes(JSContext* ctx, const content::ModelAsset& model) {
     });
 }
 
+void modelRig(JSContext* ctx, const content::ModelAsset& model, JSValue out) {
+    JS_SetPropertyStr(ctx, out, "joints", array(ctx, model.rig.joints, [&](std::size_t i) {
+        const auto& j = model.rig.joints[i];
+        JSValue joint = JS_NewObject(ctx);
+        put(ctx, joint, "name", j.name);
+        JS_SetPropertyStr(ctx, joint, "parent", JS_NewInt32(ctx, j.parent));
+        JS_SetPropertyStr(ctx, joint, "position", numbers(ctx, {j.rest.position.x, j.rest.position.y, j.rest.position.z}));
+        JS_SetPropertyStr(ctx, joint, "rotation", numbers(ctx, {j.rest.rotation.x, j.rest.rotation.y, j.rest.rotation.z, j.rest.rotation.w}));
+        JS_SetPropertyStr(ctx, joint, "scale", numbers(ctx, {j.rest.scale.x, j.rest.scale.y, j.rest.scale.z}));
+        return joint;
+    }));
+    JS_SetPropertyStr(ctx, out, "morphs", array(ctx, model.rig.morphs, [&](std::size_t i) {
+        JSValue morph = JS_NewObject(ctx);
+        put(ctx, morph, "name", model.rig.morphs[i]);
+        JS_SetPropertyStr(ctx, morph, "rest", JS_NewFloat64(ctx, double(model.rig.morphRest[i])));
+        return morph;
+    }));
+    JS_SetPropertyStr(ctx, out, "clips", array(ctx, model.clips, [&](std::size_t i) {
+        JSValue clip = JS_NewObject(ctx);
+        put(ctx, clip, "name", model.clips[i].name);
+        JS_SetPropertyStr(ctx, clip, "seconds", JS_NewFloat64(ctx, double(model.clips[i].seconds)));
+        return clip;
+    }));
+}
+
 JSValue modelBounds(JSContext* ctx, const content::ModelAsset& model) {
     const auto& b = model.facts.bounds;
     JSValue bounds = JS_NewObject(ctx);
@@ -137,6 +162,7 @@ JSValue jsModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     }));
     JS_SetPropertyStr(ctx, out, "textures", array(ctx, asset->textures, [&](std::size_t i) { return packHandle(ctx, asset->textures[i]); }));
     JS_SetPropertyStr(ctx, out, "bounds", modelBounds(ctx, *model));
+    modelRig(ctx, *model, out);
     return out;
 }
 

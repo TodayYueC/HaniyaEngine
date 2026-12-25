@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <tuple>
+#include <unordered_set>
 #include <vector>
 
 namespace haniya::renderer::detail {
@@ -67,6 +68,12 @@ struct SmoothingState {
         std::shared_ptr<const render::MeshData> data;
     };
     std::vector<Mesh> meshes;  // of the previous draw
+    struct Posed {
+        world::EntityHandle entity;  // with the mesh
+        render::MeshHandle mesh;
+        std::shared_ptr<const render::PoseData> data;
+    };
+    std::vector<Posed> poses;  // likewise
 
     gpu::BufferHandle past;
     std::uint32_t pastSlot = 0, capacity = 0;
@@ -74,6 +81,7 @@ struct SmoothingState {
     std::vector<std::uint32_t> recent;        // slots that moved in the previous draw
     std::vector<std::uint32_t> changed, fresh;  // since that draw: rewritten, given to another item
     std::uint64_t snapshot = 0;               // the frame of that draw
+    std::unordered_set<std::uint64_t> withMotion;  // pipelines of the scene whose motion pipeline is ready as well
     std::vector<bool> moving;                 // slots whose previous transform differs from the current one
 
     SmoothingState(gpu::Device& d, Pipelines& p) : device(&d), pipes(&p) {}

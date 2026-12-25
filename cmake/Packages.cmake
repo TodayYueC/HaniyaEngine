@@ -2,7 +2,7 @@
 function(haniya_package folder target)
   set(source "${CMAKE_CURRENT_SOURCE_DIR}/Packages/${folder}")
   set(place "$<TARGET_FILE_DIR:haniya>/packages/${folder}")
-  file(GLOB_RECURSE files CONFIGURE_DEPENDS RELATIVE "${source}" "${source}/src/*" "${source}/*.md" "${source}/*.txt" "${source}/package.haniya")
+  file(GLOB_RECURSE files CONFIGURE_DEPENDS RELATIVE "${source}" "${source}/src/*" "${source}/examples/*" "${source}/*.md" "${source}/*.txt" "${source}/package.haniya")
   set(copies)
   foreach(file ${files})
     list(APPEND copies COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source}/${file}" "${place}/${file}")
@@ -72,6 +72,11 @@ if(UNIX)
   target_link_libraries(physics_jolt PRIVATE Threads::Threads)
 endif()
 haniya_package(physics-jolt physics_jolt "${jolt_SOURCE_DIR}/LICENSE=licenses/JoltPhysics.txt" "${vhacd_SOURCE_DIR}/LICENSE=licenses/V-HACD.txt")
+
+file(GLOB animation_gltf_sources CONFIGURE_DEPENDS Packages/animation-gltf/native/*.cpp Packages/animation-gltf/native/*.hpp)
+add_library(animation_gltf MODULE ${animation_gltf_sources})
+target_compile_options(animation_gltf PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>)  # The same bits everywhere.
+haniya_package(animation-gltf animation_gltf)
 
 FetchContent_Declare(box2d
   URL https://github.com/erincatto/box2d/archive/refs/tags/v3.2.0.tar.gz

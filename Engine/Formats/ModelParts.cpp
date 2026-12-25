@@ -43,12 +43,12 @@ std::vector<std::string> placesOf(std::string_view from, std::string_view name) 
     return out;
 }
 
-void weld(render::MeshData& mesh) {
+void weld(render::MeshData& mesh, std::vector<std::uint32_t>* from) {
     const auto count = mesh.positions.size();
     require(count < UINT32_MAX, "mesh", "more corners than 32-bit indices can name", ErrorCode::OutOfRange);
     const auto same = [&](std::uint32_t a, std::uint32_t b) {
         const auto equal = [&](const auto& values) { return values.empty() || std::memcmp(&values[a], &values[b], sizeof(values[a])) == 0; };
-        return equal(mesh.positions) && equal(mesh.normals) && equal(mesh.uvs) && equal(mesh.uvs1) && equal(mesh.colors) && equal(mesh.tangents);
+        return equal(mesh.positions) && equal(mesh.normals) && equal(mesh.uvs) && equal(mesh.uvs1) && equal(mesh.colors) && equal(mesh.tangents) && (!from || (*from)[a] == (*from)[b]);
     };
     const auto hash = [&](std::uint32_t at) {
         std::uint64_t h = 0;
@@ -59,6 +59,7 @@ void weld(render::MeshData& mesh) {
             for (const auto word : words) h = (h ^ word) * 0x9E3779B97F4A7C15ull, h ^= h >> 29;
         };
         mix(mesh.positions), mix(mesh.normals), mix(mesh.uvs), mix(mesh.uvs1), mix(mesh.colors), mix(mesh.tangents);
+        if (from) mix(*from);
         return std::size_t(h);
     };
     std::unordered_map<std::uint32_t, std::uint32_t, decltype(hash), decltype(same)> first(count / 2, hash, same);
@@ -77,6 +78,7 @@ void weld(render::MeshData& mesh) {
         values.shrink_to_fit();
     };
     pack(mesh.positions), pack(mesh.normals), pack(mesh.uvs), pack(mesh.uvs1), pack(mesh.colors), pack(mesh.tangents);
+    if (from) pack(*from);
 }
 
 render::TextureUv uvFrom(double a, double b, double c, double d, double e, double f, bool& straight) {

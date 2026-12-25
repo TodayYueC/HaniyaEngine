@@ -87,6 +87,7 @@ Result<Value> rawMesh(const Request& r) {
     }
     model.meshes.push_back(std::move(part));
     model.nodes.push_back({"node/body", "body", -1, {}, {0}});
+    if (auto err = addBendsTo(model, r)) return *err;
     if (auto err = normalize(model)) return *err;
     return Value{std::move(model)};
 }
@@ -170,6 +171,7 @@ Result<Value> rawProfile(const Request& r) {
 }
 
 void addRawOperators(Registry& registry) {
+    addRigOperator(registry);
     auto add = [&](const char* name, Operator op) {
         if (auto error = registry.add(name, std::move(op))) throw std::logic_error(error->message);
     };
@@ -181,6 +183,7 @@ void addRawOperators(Registry& registry) {
             (void)unused;
             op.blobs[name] = name == "indices" || name == "submeshes" ? Element::Uint32 : Element::Float32;
         }
+        op.blobs["bends"] = Element::Bytes;
         op.stringDefaults = {{"topology","triangles"}};
         op.paramMeta["topology"] = {"What the indices describe", {}, {}, false, false, {"triangles","lines","points"}};
         op.summary = "Build a model directly from vertex and index arrays, such as the result of geometry.*.";

@@ -1,6 +1,7 @@
 #pragma once
 // Rays against the triangles that stand in a world: the same answer on every computer, without a graphics card.
 #include <haniya/render/Components.hpp>
+#include <haniya/render/Pose.hpp>
 #include <haniya/render/Resources.hpp>
 #include <haniya/world/World.hpp>
 #include <limits>
@@ -78,6 +79,7 @@ public:
 private:
     struct Shape {
         std::weak_ptr<const MeshData> data;
+        std::vector<Vec3> bent;         // Vertices in a pose; of one item alone then.
         std::unique_ptr<BoxTree> tree;  // From the first ray that comes near.
     };
     struct Item {
@@ -88,7 +90,12 @@ private:
         bool pickable{};
         base::Affine world;
         std::shared_ptr<Shape> shape;
+        std::shared_ptr<const PoseData> pose;
     };
+    std::shared_ptr<Shape> shapeOf(const std::shared_ptr<const MeshData>&);
+    bool stand(world::World&, const Resources&, Item&);  // Where it is and in which pose; whether that is new.
+    static Bounds box(const Resources&, const Item&);
+
     void update(world::World&, const Resources&);
     void place(world::World&, const Resources&, std::uint32_t item);
     std::vector<Item> items_;

@@ -59,6 +59,7 @@ void SmoothingState::forget() {
     views.clear();
     uniforms.clear();
     meshes.clear();
+    poses.clear();
     changed.clear();
     fresh.clear();
     snapshot = 0;

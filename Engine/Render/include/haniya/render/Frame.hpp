@@ -4,6 +4,7 @@
 // world and resources move on. Picking resolves to the original instance even after batching.
 #include <haniya/render/Components.hpp>
 #include <haniya/render/Motion.hpp>
+#include <haniya/render/Pose.hpp>
 #include <cstddef>
 #include <memory>
 
@@ -40,7 +41,7 @@ struct DrawItem {
     std::uint32_t slot{}, first{}, count{};
     MaterialHandle material;
     std::uint32_t materialIndex{};  // Into Frame::materials.
-    Affine world;
+    Affine world;  // Of a skin in a pose, that of the entity with the pose.
     Color tint;
     std::uint32_t layers = 1;
     bool castShadows = true, pickable = true;
@@ -51,6 +52,7 @@ struct DrawItem {
     std::array<float, 4> scissor{0, 0, 1, 1};
     Bounds bounds;  // World space.
     std::uint32_t part{};  // Submesh ordinal; multiple ranges may share a material slot.
+    std::uint32_t pose{};  // 1-based index into Frame::poses, 0 for meshes that never bend.
 };
 
 // In blocks that frames share: what changes from one to the next costs the blocks of the changed items, not all of them.
@@ -159,6 +161,11 @@ struct Frame {
         std::vector<MeshDelta> deltas;
     };
     std::vector<MeshSource> meshSources;  // Parallel to meshes, one entry per live version.
+    struct PosedMesh : Posed {      // Without data at rest.
+        EntityHandle shown;         // The entity with the mesh.
+        std::uint32_t meshIndex{};  // Into `meshes`.
+    };
+    std::vector<PosedMesh> poses;  // One for each entity whose mesh can bend.
     // Textures used by the frame's materials, kept alive with the frame.
     std::vector<std::pair<TextureHandle, std::shared_ptr<const TextureData>>> textures;
     std::vector<std::uint64_t> textureVersions;   // Parallel to textures (1 when omitted).

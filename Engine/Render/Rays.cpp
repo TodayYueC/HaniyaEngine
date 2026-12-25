@@ -38,8 +38,9 @@ Bounds placed(const Bounds& local, const base::Affine& m) {
     return {{out.low.x - far, out.low.y - far, out.low.z - far}, {out.high.x + far, out.high.y + far, out.high.z + far}};
 }
 
-std::array<Vec3, 3> corners(const MeshData& mesh, std::uint32_t triangle) {
+std::array<Vec3, 3> corners(const MeshData& mesh, const std::vector<Vec3>& bent, std::uint32_t triangle) {
     const auto* index = &mesh.indices[std::size_t(triangle) * 3];
+    if (!bent.empty()) return {bent[index[0]], bent[index[1]], bent[index[2]]};
     if (mesh.layout.empty()) return {mesh.positions[index[0]], mesh.positions[index[1]], mesh.positions[index[2]]};
     return {vertexPosition(mesh, index[0]), vertexPosition(mesh, index[1]), vertexPosition(mesh, index[2])};
 }
@@ -118,8 +119,8 @@ void BoxTree::set(std::uint32_t box, const Bounds& bounds) {
     }
 }
 
-std::optional<TriangleHit> meets(const MeshData& mesh, std::uint32_t triangle, Vec3 origin, Vec3 direction, double far, bool backFaces) {
-    const auto corner = corners(mesh, triangle);
+namespace {
+std::optional<TriangleHit> meets(const std::array<Vec3, 3>& corner, std::uint32_t triangle, Vec3 origin, Vec3 direction, double far, bool backFaces) {
     const D a = wide(corner[0]), ab = minus(wide(corner[1]), a), ac = minus(wide(corner[2]), a), d = wide(direction);
     const D p = cross(d, ac);
     const double facing = dot(ab, p);  // Positive when the front of the triangle faces the ray.
@@ -134,19 +135,41 @@ std::optional<TriangleHit> meets(const MeshData& mesh, std::uint32_t triangle, V
     if (!(t >= 0 && t <= far)) return {};
     return TriangleHit{t, {1 - u - v, u, v}, triangle};
 }
+}  // namespace
+std::optional<TriangleHit> meets(const MeshData& mesh, std::uint32_t triangle, Vec3 origin, Vec3 direction, double far, bool backFaces) {
+    return meets(corners(mesh, {}, triangle), triangle, origin, direction, far, backFaces);
+}
+
+std::shared_ptr<RayScene::Shape> RayScene::shapeOf(const std::shared_ptr<const MeshData>& data) {
+    auto& shape = shapes_[data.get()];
+    if (!shape || shape->data.lock() != data) shape = std::make_shared<Shape>(Shape{data, {}, {}});
+    return shape;
+}
+
+bool RayScene::stand(world::World& world, const Resources& resources, Item& item) {
+    const auto& mesh = *resources.mesh(item.mesh);
+    auto posed = poseOf(world, item.entity, mesh);
+    if (posed && fits(*posed.data, mesh)) posed = {};  // The picture leaves it out and says why.
+    const bool skin = posed && !posed.data->joints.empty() && !mesh.skin.empty();
+    const auto at = std::get<base::Affine>(world.worldTransform(skin ? posed.entity : item.entity));
+    if (item.shape && at == item.world && posed.data == item.pose) return false;
+    if (!item.shape || posed.data != item.pose) item.shape = posed ? std::make_shared<Shape>() : shapeOf(resources.share(item.mesh));
+    item.world = at, item.pose = posed.data;
+    return true;
+}
+
+Bounds RayScene::box(const Resources& resources, const Item& item) {
+    const auto& measures = *resources.measures(item.mesh);
+    std::optional<Bounds> all;
+    for (std::size_t part = 0; part < measures.parts.size(); ++part) {
+        const auto b = item.pose ? bentBounds(*resources.mesh(item.mesh), measures, part, *item.pose) : measures.parts[part];
+        all = all ? both(*all, b) : b;
+    }
+    return placed(*all, item.world);
+}
 
 void RayScene::place(world::World& world, const Resources& resources, std::uint32_t i) {
-    auto& item = items_[i];
-    const auto at = std::get<base::Affine>(world.worldTransform(item.entity));
-    if (at == item.world) return;
-    item.world = at;
-    Bounds all{};
-    bool first = true;
-    for (const auto& b : resources.rangeBounds(item.mesh)) {
-        all = first ? b : both(all, b);
-        first = false;
-    }
-    tree_.set(i, placed(all, at));
+    if (stand(world, resources, items_[i])) tree_.set(i, box(resources, items_[i]));
 }
 
 void RayScene::update(world::World& world, const Resources& resources) {
@@ -185,29 +208,15 @@ void RayScene::update(world::World& world, const Resources& resources) {
     }
     items_ = std::move(now);
     itemOf_.clear();
-    std::map<const MeshData*, std::shared_ptr<Shape>> shapes;
     std::vector<Bounds> boxes(items_.size());
     for (std::uint32_t i = 0; i < items_.size(); ++i) {
         auto& item = items_[i];
-        const auto data = resources.share(item.mesh);
-        auto& shape = shapes[data.get()];
-        if (!shape) {
-            const auto known = shapes_.find(data.get());
-            shape = known != shapes_.end() && known->second->data.lock() == data ? known->second : std::make_shared<Shape>(Shape{data, {}});
-        }
-        item.shape = shape;
-        item.world = std::get<base::Affine>(world.worldTransform(item.entity));
-        Bounds all{};
-        bool first = true;
-        for (const auto& b : resources.rangeBounds(item.mesh)) {
-            all = first ? b : both(all, b);
-            first = false;
-        }
-        boxes[i] = placed(all, item.world);
+        (void)stand(world, resources, item);
+        boxes[i] = box(resources, item);
         if (itemOf_.size() <= item.entity.slot) itemOf_.resize(std::size_t(item.entity.slot) + 1, none);
         itemOf_[item.entity.slot] = i;
     }
-    shapes_ = std::move(shapes);
+    std::erase_if(shapes_, [](const auto& each) { return each.second.use_count() == 1; });  // Nothing shows them any more.
     tree_ = BoxTree(std::move(boxes), 2);
 }
 
@@ -238,9 +247,10 @@ std::vector<RayScene::Hit> RayScene::cast(world::World& world, const Resources& 
         const auto o = inverse->point(query.origin), d = inverse->direction(direction);
         const auto triangles = std::uint32_t(mesh.indices.size() / 3);
         if (!item.shape->tree) {
+            if (item.pose) item.shape->bent = bent(mesh, *item.pose);
             std::vector<Bounds> boxes(triangles);
             for (std::uint32_t t = 0; t < triangles; ++t) {
-                const auto c = corners(mesh, t);
+                const auto c = corners(mesh, item.shape->bent, t);
                 boxes[t] = {least(least(c[0], c[1]), c[2]), most(most(c[0], c[1]), c[2])};
             }
             item.shape->tree = std::make_unique<BoxTree>(std::move(boxes), 4);
@@ -248,7 +258,7 @@ std::vector<RayScene::Hit> RayScene::cast(world::World& world, const Resources& 
         std::optional<TriangleHit> best;
         double limit = far;
         item.shape->tree->along(o, d, limit, [&](std::uint32_t t) {
-            const auto hit = meets(mesh, t, o, d, limit, query.backFaces);
+            const auto hit = meets(corners(mesh, item.shape->bent, t), t, o, d, limit, query.backFaces);
             if (!hit || (best && std::pair{hit->distance, t} >= std::pair{best->distance, best->triangle})) return;
             best = hit;
             limit = hit->distance;
@@ -267,7 +277,7 @@ std::vector<RayScene::Hit> RayScene::cast(world::World& world, const Resources& 
     for (const auto& [i, hit] : found) {
         const auto& item = items_[i];
         const auto& mesh = *resources.mesh(item.mesh);
-        const auto c = corners(mesh, hit.triangle);
+        const auto c = corners(mesh, item.shape->bent, hit.triangle);
         Hit out{item.entity, item.mesh, float(hit.distance), {}, {}, {}, {}, hit.triangle, 0};
         for (int k = 0; k < 3; ++k) out.weights[k] = float(hit.weights[k]);
         out.point = query.origin + direction * out.distance;

@@ -1,6 +1,6 @@
 #pragma once
 // Content as an operator of an extension sees it: descriptions like those it hands over, pointing into what the graph holds.
-#include "Internal.hpp"
+#include "RigView.hpp"
 #include <haniya/content/Content.hpp>
 #include <deque>
 
@@ -37,5 +37,7 @@ private:
     std::deque<std::vector<float>> floats_;
     std::deque<std::vector<HaniyaSubmesh>> parts_;
     std::deque<std::vector<HaniyaVertexValues>> named_;
+    std::deque<BendView> bends_;
+    std::optional<RigView> rig_;
 };
 }

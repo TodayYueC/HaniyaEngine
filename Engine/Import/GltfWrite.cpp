@@ -1,6 +1,6 @@
 // Models to .glb: what glTF knows as every program reads it, and the rest under "extras.haniya", from
 // which the engine reads the same model again.
-#include "Extras.hpp"
+#include "GltfWriteRig.hpp"
 #include <haniya/render/Half.hpp>
 #include <algorithm>
 #include <cmath>
@@ -34,6 +34,7 @@ public:
         for (const auto& material : model_.materials) materials(material);
         nodes();
         for (std::uint32_t i = 0; i < model_.meshes.size(); ++i) if (!parts_.contains(i)) mesh({i});
+        rig_.animations();
         if (!used_.empty()) doc_["extensionsUsed"] = used_;
         while (bin_.size() % 4) bin_.push_back(0);
         if (bin_.size() > UINT32_MAX) fail(ErrorCode::Unsupported, "buffers/0", "a .glb holds at most 4 GiB; take the scene out in parts");
@@ -300,12 +301,14 @@ private:
         if (!added) return it->second;
         auto out = named("mesh", model_.meshes[list.front()].key);
         auto extras = Json::array();
-        for (const auto index : list) {
-            const auto& from = part(index);
-            for (const auto& primitive : from.primitives) out["primitives"].push_back(primitive);
+        std::vector<std::size_t> partOf;
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const auto& from = part(list[i]);
+            for (const auto& primitive : from.primitives) out["primitives"].push_back(primitive), partOf.push_back(i);
             extras.push_back(from.extras);
         }
         out["extras"] = {{"haniya", {{"parts", std::move(extras)}}}};
+        rig_.bend(list, out, partOf);
         return push("meshes", std::move(out));
     }
 
@@ -320,7 +323,12 @@ private:
             const auto& a = n.local.axis;
             const auto o = n.local.origin;
             if (n.local != base::Affine{}) out["matrix"] = {a[0].x, a[0].y, a[0].z, 0, a[1].x, a[1].y, a[1].z, 0, a[2].x, a[2].y, a[2].z, 0, o.x, o.y, o.z, 1};
-            if (!n.meshes.empty()) out["mesh"] = mesh(n.meshes);
+            if (n.joint >= 0) rig_.place(out, n.joint);
+            if (!n.meshes.empty()) {
+                out["mesh"] = mesh(n.meshes);
+                rig_.shows(i, n.meshes);
+                if (const auto skin = rig_.skinOf(n.meshes)) out["skin"] = *skin;
+            }
             if (n.object) {
                 out["extras"] = {{"haniya", objectExtras(*n.object, index)}};
                 shared(out, n.key, *n.object);
@@ -330,6 +338,7 @@ private:
             else all[std::size_t(n.parent)]["children"].push_back(i);
             all.push_back(std::move(out));
         }
+        rig_.joints(all, roots);
         doc_["nodes"] = std::move(all);
         doc_["scenes"] = {{{"nodes", std::move(roots)}}};
         doc_["scene"] = 0;
@@ -371,6 +380,10 @@ private:
     std::set<std::string> used_;
     std::map<std::uint32_t, Part> parts_;
     std::map<std::vector<std::uint32_t>, std::size_t> meshes_;
+    RigWriter rig_{model_, doc_, [this](const void* data, std::size_t bytes, int component, std::size_t count, const char* type) {
+        const auto at = view(data, bytes);
+        return push("accessors", {{"bufferView", at}, {"componentType", component}, {"count", count}, {"type", type}});
+    }};
 };
 }  // namespace
 

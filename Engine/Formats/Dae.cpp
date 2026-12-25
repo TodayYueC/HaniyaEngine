@@ -1,4 +1,5 @@
 // COLLADA 1.4 and 1.5, with pugixml. Meshes, hierarchy, materials, lights and cameras; everything arrives in meters with +Y up.
+// Skins, morphs and animations are in DaeRig.cpp.
 #include "Dae.hpp"
 #include <algorithm>
 #include <charconv>
@@ -40,13 +41,19 @@ struct Builder {
     float meters = 1;
     double used = 0;
     std::size_t lights = 0, cameras = 0, count = 0;
-    bool skins = false, morphs = false;
+    Places places{};
+    Values moment{};  // Numbers to use instead of those of the file.
     std::set<std::string> unknown{};  // Materials that are not there.
 
     Builder(const File& f, const Source& source, const Settings& s, std::vector<Loss>& l) : file(f), settings(s), losses(l), looks(f, source, s, l, model) {}
 
+    std::vector<float> numbers(dae::Node node, std::size_t size) const {
+        const auto it = moment.find(node);
+        return it == moment.end() ? file.numbers(node, size) : it->second;
+    }
+
     base::Affine matrix(dae::Node node) const {
-        const auto v = file.numbers(node, 16);  // Rows, one after another.
+        const auto v = numbers(node, 16);  // Rows, one after another.
         base::Affine out;
         for (std::size_t k = 0; k < 3; ++k) out.axis[k] = {v[k], v[4 + k], v[8 + k]};
         out.origin = base::Vec3{v[3], v[7], v[11]} * meters;
@@ -60,20 +67,20 @@ struct Builder {
             const std::string_view kind = step.name();
             if (kind == "matrix") out = out * matrix(step);
             else if (kind == "translate") {
-                const auto v = file.numbers(step, 3);
+                const auto v = numbers(step, 3);
                 base::Affine t;
                 t.origin = base::Vec3{v[0], v[1], v[2]} * meters;
                 out = out * t;
             } else if (kind == "rotate") {
-                const auto v = file.numbers(step, 4);
+                const auto v = numbers(step, 4);
                 out = out * turned({v[0], v[1], v[2]}, v[3] * degree);
             } else if (kind == "scale") {
-                const auto v = file.numbers(step, 3);
+                const auto v = numbers(step, 3);
                 base::Affine t;
                 for (std::size_t k = 0; k < 3; ++k) t.axis[k] = t.axis[k] * v[k];
                 out = out * t;
             } else if (kind == "lookat") {
-                const auto v = file.numbers(step, 9);
+                const auto v = numbers(step, 9);
                 const base::Vec3 eye{v[0], v[1], v[2]}, up{v[6], v[7], v[8]};
                 auto back = eye - base::Vec3{v[3], v[4], v[5]};
                 auto right = base::cross(up, back);
@@ -85,7 +92,7 @@ struct Builder {
                 out = out * t;
             } else if (kind == "skew") {
                 // Moves what lies along the second axis by the tangent of the angle along the first.
-                const auto v = file.numbers(step, 7);
+                const auto v = numbers(step, 7);
                 const base::Vec3 along{v[4], v[5], v[6]}, by{v[1], v[2], v[3]};
                 const float slope = std::tan(v[0] * degree) / std::max(1e-12f, base::length(along) * base::length(by));
                 base::Affine t;
@@ -97,7 +104,7 @@ struct Builder {
     }
 
     Shown shown(dae::Node instance, dae::Node geometry) {
-        Shown out{geometry, {}, {}, {}};
+        Shown out{geometry, {}, {}, {}, {}};
         for (const auto bind : instance.child("bind_material").child("technique_common").children("instance_material")) {
             const std::string symbol = bind.attribute("symbol").value();
             const std::string target = bind.attribute("target").value();
@@ -109,11 +116,15 @@ struct Builder {
         return out;
     }
 
-    std::vector<std::uint32_t> mesh(const Shown& what) {
+    std::vector<std::uint32_t> mesh(const Shown& what, dae::Node instance) {
         std::string once = what.geometry.attribute("id").value();
         for (const auto& [symbol, material] : what.materials) once += "|" + symbol + "=" + material.attribute("id").value();
+        if (what.skin) once += "|" + std::to_string(instance.offset_debug());  // Every one has a skeleton of its own.
+        if (what.morph) once += "|" + std::to_string(what.morph.offset_debug());
         const auto [it, added] = meshes.try_emplace(once);
-        if (added) it->second = addMesh(model, file, what, keys.add("mesh", nameOf(what.geometry), meshes.size() - 1), meters, looks, settings, used, losses);
+        if (!added) return it->second;
+        it->second = addMesh(model, file, what, keys.add("mesh", nameOf(what.geometry), meshes.size() - 1), meters, looks, settings, used, losses);
+        if (what.skin || what.morph) places.meshes.push_back({what.skin, what.morph, what.skin ? *jointsOf(file, instance, what.skin) : std::vector<dae::Node>{}, it->second});
         return it->second;
     }
 
@@ -165,10 +176,11 @@ struct Builder {
             node.parent = parent;
             node.local = before * transform(from);
             model.nodes.push_back(std::move(node));
+            places.nodes[from].push_back({self, before});
         }
         afford(settings, file.at(from), used + double(model.nodes.size()) * sizeof(NodeAsset));
-        const auto show = [&](const Shown& what, const base::Affine* bind) {
-            const auto parts = mesh(what);
+        const auto show = [&](const Shown& what, dae::Node instance, const base::Affine* bind) {
+            const auto parts = mesh(what, instance);
             if (!bind || *bind == base::Affine{}) {
                 auto& all = model.nodes[std::size_t(self)].meshes;
                 return void(all.insert(all.end(), parts.begin(), parts.end()));
@@ -185,18 +197,23 @@ struct Builder {
         const auto target = [&](dae::Node instance) { return file.find(instance.attribute("url").value(), instance); };
         for (const auto child : from.children()) {
             const std::string_view kind = child.name();
-            if (kind == "instance_geometry") show(shown(child, target(child)), nullptr);
+            if (kind == "instance_geometry") show(shown(child, target(child)), child, nullptr);
             else if (kind == "instance_controller") {
                 auto controller = target(child);
                 base::Affine bind;
+                dae::Node skinned, morphed;
                 while (std::string_view(controller.name()) == "controller") {
                     const auto skin = controller.child("skin"), morph = controller.child("morph");
-                    skins |= bool(skin), morphs |= bool(morph);
-                    if (const auto shape = skin.child("bind_shape_matrix")) bind = bind * matrix(shape);
+                    if (skin && jointsOf(file, child, skin)) skinned = skin;
+                    else if (skin) losses.push_back({file.at(child), "a joint of its skin is not in the file; the mesh keeps its rest pose"});
+                    if (morph) morphed = morph;
+                    if (const auto shape = skin.child("bind_shape_matrix"); shape && !skinned) bind = bind * matrix(shape);
                     if (!skin && !morph) fail(ErrorCode::Corrupt, file.at(controller), "a controller without skin or morph");
                     controller = file.find((skin ? skin : morph).attribute("source").value(), skin ? skin : morph);
                 }
-                show(shown(child, controller), &bind);
+                auto what = shown(child, controller);
+                what.skin = skinned, what.morph = morphed;
+                show(what, child, &bind);
             } else if (kind == "instance_light") {
                 ++lights;
                 if (settings.lights) light(target(child), file.at(child), object);
@@ -236,9 +253,13 @@ struct Builder {
         require(!model.nodes.empty(), file.at(shownScene), "the scene is empty");
         if (lights && !settings.lights) losses.push_back({"library_lights", std::to_string(lights) + " light(s) left out; { lights: true } brings them along"});
         if (cameras && !settings.cameras) losses.push_back({"library_cameras", std::to_string(cameras) + " camera(s) left out; { cameras: true } brings them along"});
-        if (skins) losses.push_back({"library_controllers", "skinning left out; meshes keep their rest pose (planned for M4-C)"});
-        if (morphs) losses.push_back({"library_controllers", "morph targets left out (planned for M4-C)"});
-        if (root.child("library_animations").child("animation")) losses.push_back({"library_animations", "animation left out (planned for M4-C)"});
+        places.transform = [this](dae::Node node, const Values& values) {
+            moment = values;
+            const auto out = transform(node);
+            moment.clear();
+            return out;
+        };
+        readRig(model, file, places, meters, settings, losses);
     }
 };
 

@@ -146,6 +146,9 @@ Status FrameRecorder::uploadPastMeshes() {
 Status FrameRecorder::uploadMotion() {
     auto& s = *impl.smoothing;
     if (auto e = uploadPast()) return e;
+    if (std::ranges::any_of(pastPoses, [](const auto& p) { return p != nullptr; }))
+        for (std::size_t i = 0; i < frame.items.size(); ++i)
+            if (const auto pose = frame.items[i].pose; pose && pastPoses[pose - 1]) s.moving[itemSlots[i]] = true;
 
     // Materials keep their place in the packed uniforms; only the uniform values go back in time.
     // Textures and buffers stay current, since a replaced one may be gone.

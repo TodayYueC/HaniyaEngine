@@ -107,6 +107,7 @@ JSValue spawnScene(JSContext* ctx, Instance& inst, const std::string& key, const
         if (part.light) commands.add<render::Light>(to, render::Light(*part.light));
         if (part.lens) commands.add<render::Lens>(to, render::Lens(*part.lens));
         if (part.canvas) commands.add<render::Canvas>(to, render::Canvas(*part.canvas));
+        if (part.bone) commands.add<render::Bone>(to, render::Bone(*part.bone));
     }
     const auto member = [&](const std::string& name) -> std::optional<EntityHandle> {
         const auto it = byName.find(name);
@@ -161,6 +162,7 @@ JSValue jsSpawnModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
             nodes.push_back(parts.back());
             hidden.push_back((node.object && !node.object->visible) || (node.parent >= 0 && hidden[std::size_t(node.parent)]));
         }
+        if (part.joint >= 0) commands.add<render::Bone>(parts.back().token, render::Bone{part.joint});
         if (part.mesh >= 0) draw(parts.back(), std::uint32_t(part.mesh), node.object, hidden.back());
         if (!spawn.charged()) return JS_EXCEPTION;
     }

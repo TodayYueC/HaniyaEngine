@@ -15,9 +15,12 @@ struct Builder {
     const ufbx_mesh& mesh;
     const int (&take)[2];
     bool tangents;
+    bool bends;
     render::MeshData out{};
+    std::vector<std::uint32_t> from{};  // The vertex of the file at every corner.
 
     void corner(std::uint32_t at) {
+        if (bends) from.push_back(mesh.vertex_indices.data[at]);
         out.positions.push_back(vec(ufbx_get_vertex_vec3(&mesh.vertex_position, at)));
         const auto normal = unit(vec(ufbx_get_vertex_vec3(&mesh.vertex_normal, at)), {0, 1, 0});
         out.normals.push_back(normal);
@@ -36,7 +39,7 @@ struct Builder {
     }
     void finish() {
         if (!tangents) out.tangents.clear();
-        weld(out);
+        weld(out, bends ? &from : nullptr);
     }
 };
 }
@@ -46,8 +49,6 @@ std::vector<std::uint32_t> addMesh(ModelAsset& model, const ufbx_mesh& mesh, con
     const double corners = double(mesh.num_triangles) * 3 + double(mesh.num_line_faces) * 2;
     used += corners * (sizeof(base::Vec3) * 2 + sizeof(render::Vec2) * 2 + sizeof(render::Color) + sizeof(render::Vec4) + 4);
     afford(settings, key, used);
-    if (mesh.skin_deformers.count) losses.push_back({key, "skinning left out; the mesh keeps its rest pose (planned for M4-C)"});
-    if (mesh.blend_deformers.count) losses.push_back({key, "blend shapes left out (planned for M4-C)"});
     if (mesh.cache_deformers.count) losses.push_back({key, "a cache of moving vertices is left out"});
     if (mesh.color_sets.count > 1) losses.push_back({key, "only the first of " + std::to_string(mesh.color_sets.count) + " sets of vertex colours is used"});
     if (mesh.subdivision_display_mode == UFBX_SUBDIVISION_DISPLAY_SMOOTH || mesh.subdivision_display_mode == UFBX_SUBDIVISION_DISPLAY_HULL_AND_SMOOTH)
@@ -67,7 +68,7 @@ std::vector<std::uint32_t> addMesh(ModelAsset& model, const ufbx_mesh& mesh, con
 
     std::vector<std::uint32_t> made, corner(mesh.max_face_triangles * 3);
     for (const bool lines : {false, true}) {
-        Builder build{mesh, take, !lines && mesh.vertex_tangent.exists && mesh.vertex_bitangent.exists && take[0] == 0};
+        Builder build{mesh, take, !lines && mesh.vertex_tangent.exists && mesh.vertex_bitangent.exists && take[0] == 0, mesh.skin_deformers.count || mesh.blend_deformers.count};
         MeshAsset out;
         for (std::size_t i = 0; i < parts.size(); ++i) {
             const auto first = std::uint32_t(build.out.positions.size());
@@ -88,6 +89,7 @@ std::vector<std::uint32_t> addMesh(ModelAsset& model, const ufbx_mesh& mesh, con
         }
         if (build.out.positions.empty()) continue;
         build.finish();
+        if (build.bends) addBends(mesh, build.from, key, build.out, losses);
         out.key = lines ? key + "/lines" : key;
         out.name = text(mesh.name);
         out.data = std::move(build.out);

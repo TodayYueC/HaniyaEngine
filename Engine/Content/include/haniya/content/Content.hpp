@@ -3,6 +3,7 @@
 // the same Output, so both pass the same validation before anything reaches a device.
 #include <haniya/base/Math.hpp>
 #include <haniya/content/Object.hpp>
+#include <haniya/content/Rig.hpp>
 #include <haniya/render/Resources.hpp>
 #include <cstdint>
 #include <map>
@@ -77,6 +78,7 @@ struct NodeAsset {
     std::vector<std::uint32_t> meshes;   // Parts of the node's source mesh, in order.
     bool mirrored{};               // Negative determinant of the accumulated transform.
     std::optional<ObjectData> object{};  // Of a node that was an object of a scene; its look goes for all of its meshes.
+    std::int32_t joint = -1;       // The joint of the rig that this node is.
 };
 
 // What normalization did, so a reader can tell source units from engine units.
@@ -98,6 +100,8 @@ struct ModelAsset {
     std::vector<MaterialAsset> materials;
     std::vector<ImageAsset> images;
     ModelFacts facts;
+    Rig rig;
+    std::vector<Clip> clips;
 };
 
 struct SoundAsset {

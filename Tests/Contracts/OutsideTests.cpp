@@ -92,6 +92,46 @@ defineSystem({ name: "saga", reads: kept, writes: [Unit], run(ctx) {
 )js" + body + "\n} });\n";
 }
 
+// What the scene placed hangs on something made by the game when it is saved, and those two have changed places since.
+void testParents(const fs::path& tmp) {
+    Game game(tmp / "parents", R"js(import { defineComponent, defineScene, defineSystem, f32, Pose, Transform } from "@haniya/engine";
+defineScene("main", (scene) => { scene.add("sword"); scene.add("shield"); });
+const Kept = defineComponent("Kept", { n: f32() });
+let saved, hand;
+defineSystem({ name: "all", reads: [], writes: [Transform, Kept, Pose], run(ctx) {
+  const sword = ctx.sceneObject("main", "sword"), shield = ctx.sceneObject("main", "shield");
+  const under = (e) => { const p = ctx.parent(e); return p === null ? "nothing" : p === sword ? "sword" : p === shield ? "shield" : ctx.has(p, Kept) ? "hand " + ctx.get(p, Kept).n : "scene"; };
+  if (ctx.tick === 1n) {
+    hand = ctx.spawn();
+    ctx.add(hand, Transform); ctx.add(hand, Kept, { n: 1 }); ctx.add(hand, Pose, { joints: new Float32Array(12).fill(0.5), morphs: [0.25] });
+    ctx.add(sword, Kept); ctx.add(shield, Kept);
+    ctx.setParent(shield, sword); ctx.setParent(sword, hand);
+  }
+  if (ctx.tick === 2n) {
+    saved = JSON.stringify(ctx.capture([Kept], [Transform, Kept, Pose]));
+    ctx.setParent(sword, null); ctx.setParent(shield, null);
+  }
+  if (ctx.tick === 3n) {
+    const other = ctx.spawn();
+    ctx.add(other, Transform); ctx.add(other, Kept, { n: 2 });
+    ctx.setParent(shield, other); ctx.setParent(sword, shield);
+  }
+  if (ctx.tick === 4n) console.log("before " + under(sword) + ", " + under(shield)), console.log("lost [" + ctx.restore(JSON.parse(saved), { replace: [Kept] }).lost + "]");
+  if (ctx.tick === 5n) {
+    ctx.query([Pose], ({ entities }) => { for (const e of entities) console.log("pose " + [...ctx.get(e, Pose).joints].join() + " " + ctx.get(e, Pose).morphs); });
+    let count = 0;
+    ctx.query([Kept], (q) => { count += q.count; });
+    console.log("after " + under(sword) + ", " + under(shield) + ", " + count);
+  }
+} });
+)js", tmp / "saves");
+    const auto log = game.log(7);
+    expect(log, "before shield, hand 2");
+    expect(log, "lost []");
+    expect(log, "after hand 1, sword, 3");
+    expect(log, "pose 0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5 0.25");
+}
+
 void testState(const fs::path& tmp) {
     const auto user = tmp / "saves";
     Game first(tmp / "saga1", saga(1, R"js(
@@ -263,6 +303,7 @@ int main() {
         testEnding(tmp / "b");
         testFiles(tmp / "c");
         testState(tmp / "d");
+        testParents(tmp / "p");
         testTasks(tmp / "e");
         std::cout << "OutsideTests passed\n";
     } catch (const std::exception& e) {

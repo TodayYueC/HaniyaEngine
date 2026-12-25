@@ -30,7 +30,7 @@ private:
 };
 inline std::uint64_t sampleOf(const MeshData& m) {
     Sample s;
-    s(m.positions)(m.normals)(m.uvs)(m.uvs1)(m.colors)(m.tangents)(m.indices)(m.submeshes.size())(m.layout.attributes.size());
+    s(m.positions)(m.normals)(m.uvs)(m.uvs1)(m.colors)(m.tangents)(m.indices)(m.submeshes.size())(m.layout.attributes.size())(m.skin.weights)(m.morphs.size());
     for (const auto& stream : m.vertexStreams) s(stream);
     return s.value();
 }

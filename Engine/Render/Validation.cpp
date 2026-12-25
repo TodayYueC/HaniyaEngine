@@ -153,6 +153,8 @@ std::size_t bytes(const MeshData& m) noexcept {
                         m.levels.size() * sizeof(MeshLevel) + m.clusters.size() * sizeof(MeshCluster) + m.levelIndices.size() * sizeof(std::uint32_t) +
                         m.submeshes.size() * sizeof(Submesh) + std::max<std::size_t>(1, m.submeshes.size()) * sizeof(Bounds);
     for (const auto& s : m.vertexStreams) total += s.size();
+    total += m.skin.binds.size() * sizeof(MeshSkin::Bind) + m.skin.joints.size() * sizeof(std::uint16_t) + m.skin.weights.size() * sizeof(float);
+    for (const auto& morph : m.morphs) total += (morph.positions.size() + morph.normals.size() + morph.tangents.size()) * sizeof(Vec3);
     total += m.layout.streams.size() * sizeof(VertexStream) + m.layout.attributes.size() * sizeof(VertexAttribute);
     return total;
 }
@@ -202,6 +204,36 @@ std::size_t bytes(const MaterialData& m) noexcept {
     for (const auto& [k, v] : m.buffers) { (void)v; total += k.size() + sizeof(BufferHandle); }
     return total;
 }
+
+namespace {
+Status validateSkin(const MeshSkin& s, std::size_t vertices) {
+    if (s.empty()) return s.joints.empty() && s.weights.empty() ? Status{} : invalid("mesh.skin.binds", "joints and weights need them");
+    if (!s.perVertex || s.joints.size() != vertices * s.perVertex || s.weights.size() != s.joints.size())
+        return invalid("mesh.skin", "expected " + std::to_string(s.perVertex) + " joints and weights for each of " + std::to_string(vertices) + " vertices");
+    for (std::size_t i = 0; i < s.binds.size(); ++i)
+        if (!s.binds[i].inverse.finite()) return invalid(at("skin.binds", i), "must be finite");
+    for (std::size_t v = 0; v < vertices; ++v) {
+        float sum = 0;
+        for (std::size_t i = v * s.perVertex; i < (v + 1) * s.perVertex; ++i) {
+            if (!(s.weights[i] >= 0) || !std::isfinite(s.weights[i])) return invalid(at("skin.weights", i), "must be 0 or more");
+            if (s.weights[i] > 0 && s.joints[i] >= s.binds.size())
+                return Error{ErrorCode::OutOfRange, at("skin.joints", i), "there is no joint " + std::to_string(s.joints[i]) + " among " + std::to_string(s.binds.size())};
+            sum += s.weights[i];
+        }
+        if (std::abs(sum - 1) > 1e-3f) return invalid(at("skin.weights", v * s.perVertex), "the weights of vertex " + std::to_string(v) + " add up to " + std::to_string(sum) + ", not to 1");
+    }
+    return {};
+}
+Status validateMorph(const MeshMorph& m, std::size_t vertices, const std::string& path) {
+    if (std::size_t(m.first) + m.positions.size() > vertices) return Error{ErrorCode::OutOfRange, path, "more vertices than the mesh has"};
+    for (const auto* list : {&m.positions, &m.normals, &m.tangents}) {
+        if (list != &m.positions && !list->empty() && list->size() != m.positions.size()) return invalid(path, "normals and tangents must be as many as positions");
+        for (const auto& v : *list)
+            if (!finite(v)) return invalid(path, "must be finite");
+    }
+    return {};
+}
+}  // namespace
 
 Status validate(const MeshData& m) {
     std::size_t n = 0;
@@ -284,6 +316,9 @@ Status validate(const MeshData& m) {
         for (std::uint32_t i = 0; i < n; ++i)
             if (!finite(vertexPosition(m, i))) return invalid(at("positions", i), "position is not finite");
     }
+    if (auto error = validateSkin(m.skin, n)) return error;
+    for (std::size_t i = 0; i < m.morphs.size(); ++i)
+        if (auto error = validateMorph(m.morphs[i], n, at("morphs", i))) return error;
     if (m.indices.empty()) return invalid("mesh.indices", "mesh has no indices");
     if (m.topology > Topology::Points) return invalid("mesh.topology", "unknown topology");
     const auto per = indicesPer(m.topology);

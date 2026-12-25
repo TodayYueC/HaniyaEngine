@@ -242,6 +242,7 @@ Result<MeshData> merge(std::span<const MeshData> parts, bool separateSlots) {
         }
         const auto vertex = std::uint32_t(out.positions.size()), first = std::uint32_t(out.indices.size());
         const auto count = out.positions.size() + part->positions.size();
+        if (auto error = joinBends(out, vertex, *part)) return *error;
         out.positions.insert(out.positions.end(), part->positions.begin(), part->positions.end());
         out.normals.insert(out.normals.end(), part->normals.begin(), part->normals.end());
         out.uvs.insert(out.uvs.end(), part->uvs.begin(), part->uvs.end());

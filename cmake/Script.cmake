@@ -101,6 +101,7 @@ add_library(haniya_script STATIC
   Engine/Script/BakeApi.cpp
   Engine/Script/SceneDts.cpp
   Engine/Script/ModelParts.cpp
+  Engine/Script/RigParams.cpp
   Engine/Script/NativeColumns.cpp
   Engine/Script/OperatorParams.cpp
   Engine/Script/Library.cpp

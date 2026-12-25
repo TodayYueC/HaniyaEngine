@@ -62,6 +62,68 @@ int32_t taller(void*, const HaniyaOpRequest* req, const HaniyaContentOutput* out
     return HANIYA_EXT_OK;
 }
 
+// A character as it is, or with half of it built anew: clips twice as slow under other names, a joint more and a node that hangs on it.
+int32_t slower(void*, const HaniyaOpRequest* req, const HaniyaContentOutput* out, HaniyaExtError* err) {
+    const auto& from = inputsOf(req)[0];
+    if (!from.rig) return fail(err, HANIYA_EXT_INVALID_VALUE, "the model has no rig");
+    auto rig = *from.rig;
+    std::vector<HaniyaJoint> joints(rig.joints, rig.joints + rig.joint_count);
+    joints.push_back({"Tail", 1, {{0, 0, -.5f}, {0, 0, 0, 1}, {1, 1, 1}}});
+    std::vector<HaniyaClip> clips(rig.clips, rig.clips + rig.clip_count);
+    std::vector<std::string> names;
+    std::vector<std::vector<HaniyaTrack>> tracks;
+    std::vector<std::vector<float>> times;
+    for (auto& clip : clips) {
+        names.push_back(std::string("Slow") + clip.name);
+        auto& list = tracks.emplace_back(clip.tracks, clip.tracks + clip.track_count);
+        for (auto& t : list) {
+            auto& at = times.emplace_back(t.times, t.times + t.count);
+            for (auto& v : at) v *= 2;
+            t.times = at.data();
+        }
+        clip.tracks = list.data(), clip.seconds *= 2;
+    }
+    for (size_t i = 0; i < clips.size(); ++i) clips[i].name = names[i].c_str();
+    rig.joints = joints.data(), rig.joint_count = uint32_t(joints.size()), rig.clips = clips.data();
+    TRY(out->rig(out->ctx, &rig));
+    std::vector<uint32_t> materials(from.material_count), meshes(from.mesh_count);
+    for (uint32_t i = 0; i < from.material_count; ++i) TRY(out->keep(out->ctx, 0, HANIYA_PART_MATERIAL, i, &materials[i]));
+    for (uint32_t i = 0; i < from.mesh_count; ++i) {
+        auto mesh = from.meshes[i];
+        std::vector<HaniyaSubmesh> parts(mesh.parts, mesh.parts + mesh.part_count);
+        for (auto& part : parts) part.material = part.material < 0 ? -1 : int32_t(materials[size_t(part.material)]);
+        mesh.parts = parts.data(), mesh.material = mesh.material < 0 ? -1 : int32_t(materials[size_t(mesh.material)]);
+        TRY(out->mesh(out->ctx, &mesh, &meshes[i]));
+    }
+    for (auto each : nodesOf(from)) {
+        std::vector<uint32_t> shown(each.meshes, each.meshes + each.mesh_count);
+        for (auto& mesh : shown) mesh = meshes[mesh];
+        each.meshes = shown.data();
+        TRY(out->node(out->ctx, &each, nullptr));
+    }
+    auto tail = node("tail");
+    tail.bone = uint32_t(joints.size());
+    return out->node(out->ctx, &tail, nullptr);
+}
+// Two of the same character in one model, each bent by joints of its own.
+int32_t twins(void*, const HaniyaOpRequest*, const HaniyaContentOutput* out, HaniyaExtError*) {
+    for (const float x : {-1.f, 1.f}) {
+        auto place = node(x < 0 ? "one" : "two");
+        place.matrix[12] = x;
+        TRY(out->keep_model(out->ctx, 0, &place, nullptr));
+    }
+    return HANIYA_EXT_OK;
+}
+// Its rig and one mesh.
+int32_t partly(void*, const HaniyaOpRequest*, const HaniyaContentOutput* out, HaniyaExtError*) {
+    uint32_t mesh = 0;
+    TRY(out->keep(out->ctx, 0, HANIYA_PART_RIG, 0, nullptr));
+    TRY(out->keep(out->ctx, 0, HANIYA_PART_MESH, 0, &mesh));
+    auto shown = node("body");
+    shown.meshes = &mesh, shown.mesh_count = 1;
+    return out->node(out->ctx, &shown, nullptr);
+}
+
 // The first picture where the second is dark; without a second one its opposite.
 int32_t blend(void*, const HaniyaOpRequest* req, const HaniyaContentOutput* out, HaniyaExtError* err) {
     const auto inputs = inputsOf(req);
@@ -180,6 +242,21 @@ int32_t wrong(void*, const HaniyaOpRequest* req, const HaniyaContentOutput* out,
     case 3: { auto material = haniya::ext::material(); material.like = 5; return out->material(out->ctx, &material, nullptr); }
     case 4: { auto shown = node(); const uint32_t mesh = 3; shown.meshes = &mesh, shown.mesh_count = 1; return out->node(out->ctx, &shown, nullptr); }
     case 5: return shapes(nullptr, out, "wrong", 1);
+    case 7: { TRY(out->keep_model(out->ctx, 0, &place, nullptr)); auto hangs = node(); hangs.bone = 4; return out->node(out->ctx, &hangs, nullptr); }
+    case 8: {
+        static constexpr float p[] = {0, 0, 0, 1, 0, 0, 0, 1, 0}, w[] = {1, 1, 1}, inverse[] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+        static constexpr uint16_t j[] = {0, 0, 0};
+        static constexpr uint32_t i[] = {0, 1, 2}, bind = 5;
+        const HaniyaSkin skin{1, j, w, 1, &bind, inverse};
+        const HaniyaJoint joint{"only", -1, {{0, 0, 0}, {0, 0, 0, 1}, {1, 1, 1}}};
+        HaniyaRig rig{};
+        rig.struct_size = sizeof(rig), rig.base[0] = rig.base[4] = rig.base[8] = 1;
+        rig.joints = &joint, rig.joint_count = 1;
+        TRY(out->rig(out->ctx, &rig));
+        HaniyaMeshDesc mesh{};
+        mesh.struct_size = sizeof(mesh), mesh.vertex_count = 3, mesh.index_count = 3, mesh.indices = i, mesh.positions = p, mesh.material = -1, mesh.node = -1, mesh.skin = &skin;
+        return out->mesh(out->ctx, &mesh, nullptr);
+    }
     default: return out->keep_model(out->ctx, 0, &place, nullptr);
     }
 }
@@ -203,6 +280,9 @@ extern "C" HANIYA_EXT_EXPORT int32_t haniya_extension_register(const HaniyaHostA
     };
     TRY(add("scatter", HANIYA_CONTENT_MODEL, scatter, kScatter, kCount, true));
     TRY(add("taller", HANIYA_CONTENT_MODEL, taller, kModel, kFactor));
+    TRY(add("slower", HANIYA_CONTENT_MODEL, slower, kModel, {}));
+    TRY(add("twins", HANIYA_CONTENT_MODEL, twins, kModel, {}));
+    TRY(add("partly", HANIYA_CONTENT_MODEL, partly, kModel, {}));
     TRY(add("blend_images", HANIYA_CONTENT_IMAGE, blend, kPictures, {}));
     TRY(add("backwards", HANIYA_CONTENT_SOUND, backwards, kSound, {}));
     TRY(add("shape_font", HANIYA_CONTENT_FONT, shapeFont, {}, kWide));

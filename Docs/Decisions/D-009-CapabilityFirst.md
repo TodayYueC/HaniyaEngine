@@ -117,10 +117,10 @@
 | 静态生成器内部每个 `gen.*` 的来源行 | 来源表只到 `defineAsset` 所在的行和生成器函数 | `M5-D` |
 | 后台加载与生成：资源加载和 `load` 生成器不阻塞画面 | 已实现：声明 `onDemand` 的资源由 `ctx.assets` 在其他 CPU 核心上载入与生成，用完可以卸载；渲染管线与显卡上传同样在后台完成，`done` 之后显示不停顿 | `M3-E` |
 | TypeScript 后台任务：脚本随时把任意计算放到其他线程 | 已完成：`defineTask` 与 `ctx.tasks`，线程数可调，执行时间不限（[Outside.md](../Contracts/Outside.md)） | `M3-O` ✅ |
-| 骨骼、蒙皮、形变，可由代码创建；分层与叠加混合、IK、重定向、根运动 | 无 | `M4-C` |
+| 骨骼、蒙皮、形变，可由代码创建；分层与叠加混合、IK、重定向、根运动 | 已完成：引擎保存与绘制，`@haniya/animation-gltf` 播放（[Animation.md](../Contracts/Animation.md)） | `M4-C` ✅ |
 | 物理碰撞与导航网格随分区加载和卸载 | 无 | `M4-N` |
-| 碰撞分层与遮罩、触发区、关节、布娃娃、车辆、布料与软体 | 已完成：`@haniya/physics-jolt` 与 `@haniya/physics-box2d`（[Physics.md](../Contracts/Physics.md)）；布娃娃与骨架的对接在 `M4-C` | `M4-B` ✅ |
-| 扩展读写世界位置、网格与数据，构建时保存任意数据 | 已完成：ABI 5、`gen.data`、`ctx.readData`（[Extensions.md](../Contracts/Extensions.md) 第 3b 节） | `M4-B` ✅ |
+| 碰撞分层与遮罩、触发区、关节、布娃娃、车辆、布料与软体 | 已完成：`@haniya/physics-jolt` 与 `@haniya/physics-box2d`（[Physics.md](../Contracts/Physics.md)） | `M4-B` ✅ |
+| 扩展读写世界位置、网格与数据，构建时保存任意数据 | 已完成：ABI 5 起、`gen.data`、`ctx.readData`（[Extensions.md](../Contracts/Extensions.md) 第 3b 节） | `M4-B` ✅ |
 | 补间、曲线、弹簧与过场时间线 | 只有曲线采样 | 由项目用 TS 编写，`M4-M` 验证接口够用 |
 | 界面的手柄与键盘焦点导航、多语言、字幕与无障碍标签 | 无 | 由项目用 TS 编写，`M4-M` 验证接口够用；富文本与字体回退由 `M4-E` 提供 |
 | 拖尾与条带特效 | 无 | 由项目用动态网格或 Compute 编写，`M4-M` 验证接口够用 |

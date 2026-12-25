@@ -66,6 +66,7 @@ Status Expander::addFile(Parts& out, std::int32_t under, const std::string& pref
                 for (auto& [field, value] : c.fields) if (auto* member = std::get_if<content::SceneMember>(&value)) rename(member->key);
         for (auto& part : parts) {
             const bool root = part.parent < 0;
+            if (part.skeleton >= 0) part.skeleton += base;
             part.parent = !root ? base + part.parent : object.parent ? places.at(*object.parent) : under;
             part.moves = part.moves || root;
             part.owner = root || part.owner.empty() ? path : path + "/" + part.owner;
@@ -87,6 +88,7 @@ Status Expander::addNested(Parts& out, std::int32_t under, const std::string& pr
     for (std::size_t i = 1; i < parts.size(); ++i) {
         auto& part = parts[i];
         part.parent = part.parent == 0 ? under : base + part.parent;
+        if (part.skeleton >= 0) part.skeleton = part.skeleton == 0 ? under : base + part.skeleton;
         part.member = prefix + "/" + part.member, part.owner = prefix + "/" + part.owner;
         for (auto& c : part.components)
             for (auto& [field, member] : c.fields)

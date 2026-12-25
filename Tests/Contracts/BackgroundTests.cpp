@@ -3,6 +3,7 @@
 #include "SmoothingTestSupport.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <thread>
 
 using namespace smoothingtest;
@@ -135,7 +136,9 @@ rr::ShaderSource tinted(const char* name, const char* colour) {
     s.name = name;
     s.mode = rr::ShaderMode::Hooks;
     s.hooks = rr::ShaderHook::Surface;
-    s.code = std::string("void surface(inout Surface s, SurfaceContext ctx) { s.albedo = float4(") + colour + ", 1); }\n";
+    // Another program in every run, which no cache of a driver knows yet: its pipelines are ready one after the other.
+    static const auto run = std::to_string(100 + std::chrono::steady_clock::now().time_since_epoch().count() % 1000000);
+    s.code = std::string("void surface(inout Surface s, SurfaceContext ctx) { s.albedo = float4(") + colour + ", 1) * (s.uv.x > " + run + " ? 0.5 : 1.0); }\n";
     return s;
 }
 

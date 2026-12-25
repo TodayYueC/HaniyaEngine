@@ -3,6 +3,7 @@
 // and the same validation. Resources are created in transactions: nothing becomes visible, and
 // nothing is left behind, unless the transaction commits.
 #include <haniya/render/DrawState.hpp>
+#include <haniya/render/Skin.hpp>
 #include <haniya/world/World.hpp>
 #include <array>
 #include <bit>
@@ -154,11 +155,21 @@ struct MeshData {
     std::vector<std::vector<std::uint8_t>> vertexStreams;
     Topology topology = Topology::Triangles;
     std::uint32_t vertexCount = 0;  // Optional when !layout.empty(); inferred from stream 0 if 0.
+    MeshSkin skin;                   // Both follow the pose of an entity; without one the mesh is as it is.
+    std::vector<MeshMorph> morphs;
+    bool bends() const noexcept { return !skin.empty() || !morphs.empty(); }
 };
 
 struct Bounds {
     Vec3 low, high;
     bool operator==(const Bounds&) const = default;
+};
+// What is measured of a mesh once.
+struct MeshMeasures {
+    std::vector<Bounds> parts;  // In submesh order, one for a full mesh.
+    // Of a skin: for each part the binds that move it, with bounds of the vertices that each of them moves.
+    std::vector<std::vector<std::pair<std::uint32_t, Bounds>>> binds;
+    std::vector<Vec3> morphs;   // The farthest that each shape moves a vertex along x, y and z.
 };
 
 // Values are stored in files: new ones go at the end.
@@ -521,7 +532,7 @@ Bounds bounds(const MeshData& mesh);
 // Data found valid and measured, which any thread can do beforehand; taking it into Resources is quick then. It is shared, not copied.
 struct CheckedMesh {
     std::shared_ptr<const MeshData> data;
-    std::shared_ptr<const std::vector<Bounds>> ranges;  // As Resources::rangeBounds.
+    std::shared_ptr<const MeshMeasures> measures;
     std::uint64_t sample{};
 };
 struct CheckedTexture {
@@ -616,6 +627,7 @@ public:
     std::shared_ptr<const MeshData> share(MeshHandle handle) const;
     // Local bounds in submesh order (one for a full mesh), until replacement or release.
     std::span<const Bounds> rangeBounds(MeshHandle handle) const;
+    const MeshMeasures* measures(MeshHandle handle) const;
     std::vector<MeshDelta> meshDeltas(MeshHandle handle) const;
     std::shared_ptr<const TextureData> share(TextureHandle handle) const;
     const TextureData* texture(TextureHandle handle) const;

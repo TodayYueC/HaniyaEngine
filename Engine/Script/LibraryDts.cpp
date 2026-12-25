@@ -32,6 +32,8 @@ std::string operatorParamsDts(const content::Operator& op) {
         out += name + "?: " + type + "; ";
     }
     if (op.contours || op.optionalContours) out += "rings?: readonly Ring[]; ";
+    if (op.blobs.contains("bends")) out += "skin?: MeshSkinDesc; morphs?: readonly MeshMorphDesc[]; ";
+    if (op.blobs.contains("rig")) out += "joints?: readonly JointDesc[]; clips?: readonly ClipDesc[]; ";
     return out;
 }
 
@@ -111,7 +113,9 @@ void emitGpuDts(std::ostream& out, const std::vector<ShaderCompileRequest>& oper
 
 void emitGeometryDts(std::ostream& out, const content::Registry& registry) {
     out << R"(  /** What geometry.* returns. Give it to ctx.createMesh or gen.mesh, or change the arrays first. */
-  export interface Mesh { positions: Float32Array; normals?: Float32Array; uvs?: Float32Array; colors?: Float32Array; tangents?: Float32Array; indices: Uint32Array; submeshes?: SubmeshDesc[]; }
+  export interface Mesh { positions: Float32Array; normals?: Float32Array; uvs?: Float32Array; colors?: Float32Array; tangents?: Float32Array; indices: Uint32Array; submeshes?: SubmeshDesc[]; skin?: MeshSkin; morphs?: MeshMorph[]; }
+  export interface MeshSkin { joints: Uint16Array; weights: Float32Array; binds: Uint32Array; inverse: Float32Array; }
+  export interface MeshMorph { name: string; channel: number; first: number; positions: Float32Array; normals?: Float32Array; tangents?: Float32Array; }
   /** What ctx.readMesh returns: every array there is, and the attributes of its own that the mesh has. createMesh and gen.mesh take it back. */
   export interface ReadMesh extends Mesh { uvs1?: Float32Array; topology?: MeshTopology; attributes?: Record<string, { data: Float32Array | Uint32Array | Uint16Array | Uint8Array; format: VertexAttributeFormat; components: 1 | 2 | 3 | 4 }>; }
   export interface RayHit { distance: number; point: Vec3; /** Of the flat triangle, whichever side was hit. */ normal: Vec3; uv: Vec2; /** Barycentric weights of the triangle's corners. */ weights: Vec3; triangle: number; }

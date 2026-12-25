@@ -1,6 +1,7 @@
 // Built-in render components as query columns and as plain objects for ctx.get.
 #include "Internal.hpp"
 #include <haniya/render/Components.hpp>
+#include <haniya/render/Pose.hpp>
 #include <cstring>
 
 namespace haniya::script {
@@ -87,6 +88,16 @@ const std::vector<Column<render::Lens>>& columnsOf(const render::Lens*) {
     };
     return list;
 }
+// Poses are lists of any length, so queries only find them; ctx.get and ctx.set read and write them.
+const std::vector<Column<render::Pose>>& columnsOf(const render::Pose*) {
+    static const std::vector<Column<render::Pose>> list;
+    return list;
+}
+const std::vector<Column<render::Bone>>& columnsOf(const render::Bone*) {
+    using T = render::Bone;
+    static const std::vector<Column<T>> list{HANIYA_I32(T, "joint", joint)};
+    return list;
+}
 #undef HANIYA_F32
 #undef HANIYA_BOOL
 #undef HANIYA_I32
@@ -105,6 +116,12 @@ Status checkValue(const Instance&, const render::Canvas& next, const render::Can
 }
 Status checkValue(const Instance&, const render::Light& next, const render::Light&) { return render::validate(next); }
 Status checkValue(const Instance&, const render::Lens& next, const render::Lens&) { return render::validate(next); }
+
+Status checkValue(const Instance&, const render::Pose&, const render::Pose&) { return {}; }
+Status checkValue(const Instance&, const render::Bone& next, const render::Bone&) {
+    if (next.joint < 0) return Error{ErrorCode::OutOfRange, "core.Bone.joint", "expected the number of a joint"};
+    return {};
+}
 
 template<class T> class ColumnsOf final : public CoreColumns {
 public:
@@ -233,6 +250,23 @@ JSValue toObject(JSContext* ctx, const render::Lens& l) {
     w.put("projection", l.projection ? jsNewFloats(ctx, {l.projection->data(), 16}) : JS_NULL);
     return w.out;
 }
+JSValue toObject(JSContext* ctx, const render::Pose& p) {
+    static const render::PoseData none;
+    const auto& data = p.data ? *p.data : none;
+    std::vector<float> flat;
+    for (const auto& j : data.joints) {
+        for (const auto& v : {j.axis[0], j.axis[1], j.axis[2], j.origin}) flat.insert(flat.end(), {v.x, v.y, v.z});
+    }
+    Writer w{ctx};
+    w.put("joints", jsNewTypedArray(ctx, JS_TYPED_ARRAY_FLOAT32, flat.data(), flat.size() * 4));
+    w.put("morphs", jsNewTypedArray(ctx, JS_TYPED_ARRAY_FLOAT32, data.morphs.data(), data.morphs.size() * 4));
+    return w.out;
+}
+JSValue toObject(JSContext* ctx, const render::Bone& b) {
+    Writer w{ctx};
+    w.number("joint", b.joint);
+    return w.out;
+}
 template<class T> std::optional<JSValue> snapshot(JSContext* ctx, const world::World& world, EntityHandle h) {
     const T* value = world.find<T>(h);
     return value ? toObject(ctx, *value) : JS_UNDEFINED;
@@ -245,6 +279,8 @@ std::unique_ptr<CoreColumns> makeCoreColumns(std::string_view component) {
     if (component == "core.Canvas") return std::make_unique<ColumnsOf<render::Canvas>>();
     if (component == "core.Light") return std::make_unique<ColumnsOf<render::Light>>();
     if (component == "core.Lens") return std::make_unique<ColumnsOf<render::Lens>>();
+    if (component == "core.Pose") return std::make_unique<ColumnsOf<render::Pose>>();
+    if (component == "core.Bone") return std::make_unique<ColumnsOf<render::Bone>>();
     return nullptr;
 }
 
@@ -254,6 +290,8 @@ std::optional<JSValue> coreSnapshot(JSContext* ctx, const world::World& world, E
     if (name == "core.Canvas") return snapshot<render::Canvas>(ctx, world, h);
     if (name == "core.Light") return snapshot<render::Light>(ctx, world, h);
     if (name == "core.Lens") return snapshot<render::Lens>(ctx, world, h);
+    if (name == "core.Pose") return snapshot<render::Pose>(ctx, world, h);
+    if (name == "core.Bone") return snapshot<render::Bone>(ctx, world, h);
     return std::nullopt;
 }
 

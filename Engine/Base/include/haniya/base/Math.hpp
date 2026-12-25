@@ -37,6 +37,17 @@ inline float norm(Quat q) noexcept { return std::sqrt(q.x*q.x + q.y*q.y + q.z*q.
 inline bool finite(Quat q) noexcept {
     return std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w);
 }
+// The shorter way from one rotation to another at an even speed, within a thousandth of a degree. Only plain arithmetic, so that every
+// machine gets the same bits. (Correction of the speed: A. Kapoulkine, "Approximating slerp".)
+inline Quat slerp(Quat a, Quat b, float t) noexcept {
+    const float c = a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w, d = c < 0 ? -c : c;
+    const float p = 1.0904f + d*(-3.2452f + d*(3.55645f - d*1.43519f)), q = 0.848013f + d*(-1.06021f + d*0.215638f);
+    const float k = p*(t - .5f)*(t - .5f) + q, even = t + t*(t - .5f)*(t - 1)*k;
+    const float u = 1 - even, v = c < 0 ? -even : even;
+    const Quat m{a.x*u + b.x*v, a.y*u + b.y*v, a.z*u + b.z*v, a.w*u + b.w*v};
+    const float n = norm(m);
+    return n > 0 ? Quat{m.x/n, m.y/n, m.z/n, m.w/n} : a;
+}
 inline Quat axisAngle(Vec3 axis, float radians) noexcept {
     const auto n = length(axis);
     if (!(n > 0)) return {};

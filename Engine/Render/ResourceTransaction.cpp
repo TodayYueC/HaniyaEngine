@@ -20,9 +20,9 @@ Resources::Transaction Resources::begin() { return Transaction(*this); }
 
 Result<CheckedMesh> checked(std::shared_ptr<const MeshData> mesh) {
     if (auto error = validate(*mesh)) return *error;
-    auto ranges = rangesOf(*mesh);
+    auto measures = measuresOf(*mesh);
     const auto sample = sampleOf(*mesh);
-    return CheckedMesh{std::move(mesh), std::move(ranges), sample};
+    return CheckedMesh{std::move(mesh), std::move(measures), sample};
 }
 Result<CheckedTexture> checked(std::shared_ptr<const TextureData> texture) {
     if (auto error = validate(*texture)) return *error;
@@ -42,7 +42,7 @@ Result<MeshHandle> Resources::Transaction::mesh(CheckedMesh ready, std::string n
     const auto size = bytes(*ready.data);
     if (auto error = impl.room(impl.meshes, size, "mesh")) return *error;
     const auto slot = impl.add(impl.meshes, std::move(ready.data), std::move(name), size, id_, true, ready.sample);
-    impl.meshes.slots[slot].beside.ranges = std::move(ready.ranges);
+    impl.meshes.slots[slot].beside.measures = std::move(ready.measures);
     created_.emplace_back(MeshKind, slot);
     return MeshHandle{slot, impl.meshes.slots[slot].generation};
 }
@@ -131,7 +131,7 @@ Status Resources::Transaction::replace(MeshHandle handle, CheckedMesh ready) {
     else created_.emplace_back(ReplaceMeshKind, handle.slot);
     s.own.reset();
     s.next = std::move(ready.data);
-    s.nextRanges = std::move(ready.ranges);
+    s.nextMeasures = std::move(ready.measures);
     s.nextBytes = size;
     s.nextTransaction = id_;
     s.patchFromVersion = 0;

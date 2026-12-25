@@ -76,6 +76,9 @@ struct GpuDevice::Impl {
         std::uint32_t clusterBase = 0;  // of a ClusterGpu for each of the mesh's clusters
         std::uint64_t indexBytes = 0, pagedBytes = 0;  // the latter with levels of detail, 0 if not on a page
         std::uint64_t totalSize = 0;
+        gpu::BufferHandle bend;  // of a mesh that bends: its weights and shapes, see Bend.hpp
+        std::uint32_t bendSlot = detail::noTexture;
+        std::vector<std::uint32_t> morphAt;  // where the shapes are in it
         std::uint32_t legacyVertexCount = 0;
         std::vector<std::uint64_t> streamOffsets;
         std::vector<std::uint64_t> streamSizes;
@@ -97,11 +100,13 @@ struct GpuDevice::Impl {
         ~Fresh() {
             if (!device) return;
             if (object.buffer) device->destroy(object.buffer);
+            if (object.bend) device->destroy(object.bend);
             if (object.texture) device->destroy(object.texture);
         }
     };
     // With `aside` from any thread, not through the ring that the one which draws uses.
     static Result<std::unique_ptr<Fresh>> make(gpu::Device& device, const render::MeshData& mesh, bool aside);
+    static Result<std::unique_ptr<Fresh>> makeStill(gpu::Device& device, const render::MeshData& mesh, bool aside);  // without what bends it
     static Result<std::unique_ptr<Fresh>> make(gpu::Device& device, const render::TextureData& texture, bool aside);
     Result<std::uint64_t> take(Fresh& fresh);
 
@@ -130,6 +135,8 @@ struct GpuDevice::Impl {
             pages.remove(*device, o.indices, o.pagedBytes, o.wideIndices);
         if (o.buffer)
             device->destroy(o.buffer);
+        if (o.bend)
+            device->destroy(o.bend);
         if (o.texture)
             device->destroy(o.texture);
     }

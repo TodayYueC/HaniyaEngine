@@ -235,6 +235,7 @@ Status Placement::spawn(Shown& shown, const Parts& parts, std::size_t index) {
     if (part.light) if (auto error = world_.add(entity, *part.light)) return wrong(*error);
     if (part.lens) if (auto error = world_.add(entity, *part.lens)) return wrong(*error);
     if (part.canvas) if (auto error = world_.add(entity, *part.canvas)) return wrong(*error);
+    if (part.bone) if (auto error = world_.add(entity, *part.bone)) return wrong(*error);
     return {};
 }
 
@@ -254,6 +255,7 @@ Status Placement::change(world::EntityHandle entity, const Part& was, const Part
     if (auto error = put(was.light, now.light, content::same(was.light, now.light))) return error;
     if (auto error = put(was.lens, now.lens, content::same(was.lens, now.lens))) return error;
     if (auto error = put(was.canvas, now.canvas, content::same(was.canvas, now.canvas))) return error;
+    if (auto error = put(was.bone, now.bone, was.bone.has_value() == now.bone.has_value() && (!was.bone || was.bone->joint == now.bone->joint))) return error;
     auto* origin = world_.find<world::Origin>(entity);
     if (origin) origin->location = now.location;
     return {};

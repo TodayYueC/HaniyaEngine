@@ -92,7 +92,7 @@ void collada() {
     const auto concave = shapeOf(file("ConcavePolygon.dae").model);
     check(concave.area > 0, "Lightwave: concave polygons");
     const auto skinned = file("box_nested_animation.dae");
-    check(skinned.lost("skinning left out") && skinned.lost("animation left out") && !skinned.model.meshes.empty(), "Blender: a skin in its rest pose");
+    check(skinned.losses.empty() && !skinned.model.meshes.empty() && skinned.model.clips.size() == 1, "Blender: an animation of nested nodes");
 }
 
 // Written by hand: `mesh` goes into <mesh>, `effect` into the common profile, `nodes` into the scene.

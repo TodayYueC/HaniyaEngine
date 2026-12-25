@@ -70,7 +70,7 @@ std::uint64_t digest(const ModelAsset& a) {
         for (auto axis : n.local.axis) hashValue(h,axis);
         hashValue(h,n.local.origin);
         vector(h,n.meshes);
-        if (n.object) h.text("object/1").text(encoded(ModelAsset{{{"object", {}, -1, {}, {}, false, n.object}}, {}, {}, {}, {}}));
+        if (n.object) h.text("object/1").text(encoded(ModelAsset{{{"object", {}, -1, {}, {}, false, n.object}}, {}, {}, {}, {}, {}, {}}));
     }
     h.u64(a.meshes.size());
     for (const auto& part : a.meshes) {
@@ -143,6 +143,15 @@ std::uint64_t digest(const ModelAsset& a) {
     }
     h.u64(a.images.size());
     for (const auto& i : a.images) image(h,i);
+    if (!a.rig.empty() || !a.clips.empty()) {
+        ModelAsset moves{{}, {}, {}, {}, {}, a.rig, a.clips};
+        for (const auto& part : a.meshes) {
+            auto& bends = moves.meshes.emplace_back();
+            bends.data.skin = part.data.skin, bends.data.morphs = part.data.morphs;
+        }
+        h.text("rig/1").text(encoded(moves));
+        for (const auto& n : a.nodes) h.i64(n.joint);
+    }
     return h.value();
 }
 

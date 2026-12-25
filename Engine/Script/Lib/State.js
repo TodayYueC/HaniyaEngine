@@ -34,7 +34,7 @@
       const at = (what) => `entities[${i}].${what}`;
       const out = { ...native.placeOf(entity), components: {} };
       const parent = this.parent(entity);
-      if (parent !== null && (!out.object || index.has(parent))) out.parent = pointer(parent, at("parent"));
+      out.parent = parent === null ? null : pointer(parent, at("parent"));
       for (const name of names) {
         const value = this.get(entity, name);
         if (!value) continue;
@@ -43,6 +43,7 @@
         for (const field of Object.keys(value)) {
           const what = at(`${name}.${field}`);
           if (pointers.includes(field)) value[field] = pointer(value[field], what);
+          else if (ArrayBuffer.isView(value[field])) value[field] = Array.from(value[field]);  // JSON has no other lists.
           else if (name === "core.MeshInstance" && field in handles) {
             const before = lost.length;
             value[field] = Array.isArray(value[field]) ? value[field].map((h) => resource(1, h, what)) : resource(handles[field], value[field], what);
@@ -79,22 +80,30 @@
       if (!entity) lost.push(`${what}: what it stood for is gone`);
       return entity ?? 0n;
     };
+    // First of all, so that what stays is no longer below something that goes.
+    const moved = [];
+    state.entities.forEach((saved, i) => {
+      const { entity, fresh } = made[i];
+      if (!entity || saved.parent === undefined) return;
+      const parent = pointer(saved.parent, `entities[${i}].parent`), now = fresh ? 0n : this.parent(entity) ?? 0n;
+      if (parent === now) return;
+      if (now !== 0n) this.setParent(entity, null);  // Two that swapped places would be below each other for a moment.
+      if (parent !== 0n) moved.push([entity, parent]);
+    });
+    for (const [entity, parent] of moved) this.setParent(entity, parent);
     if (options.replace) {
       const kept = new Set(made.map((m) => m.entity));
       const others = [];
       this.query(options.replace, (batch) => { for (const entity of batch.entities) if (!kept.has(entity)) others.push(entity); });
-      // Destroying an entity destroys those below it.
-      const under = (entity) => { for (let up = this.parent(entity); up !== null; up = this.parent(up)) if (others.includes(up)) return true; return false; };
+      // Destroying an entity destroys those below it, up to one that stays, which has its own parent again.
+      const gone = new Set(others);
+      const under = (entity) => { for (let up = this.parent(entity); up !== null && !kept.has(up); up = this.parent(up)) if (gone.has(up)) return true; return false; };
       for (const entity of others.filter((e) => !under(e))) this.destroy(entity);
     }
     state.entities.forEach((saved, i) => {
       const { entity, fresh } = made[i];
       if (!entity) return;
       const at = (what) => `entities[${i}].${what}`;
-      if (saved.parent !== undefined) {
-        const parent = pointer(saved.parent, at("parent"));
-        this.setParent(entity, parent === 0n ? null : parent);
-      }
       for (const name of state.components) {
         const has = !fresh && this.has(entity, name), given = saved.components[name];
         if (name === "core.Transform") {
