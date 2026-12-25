@@ -71,6 +71,8 @@ haniya edit --dry-run <工程> -
 - `codeChanged`：代码给出了新值（`code`），画面仍用人工的值。用 `keep` 或 `revert` 处理。
 - `gone`：成员或字段已不存在，`why` 写明原因。改动留在文件里，成员回来时重新生效。
 
+改了代码却因人工改动而看不到变化时，运行结果会直接说明：`haniya v2`、`test`、`profile` 的 `warnings` 与预览窗口的 `warning` 事件写明物体、字段、人工的值、代码的值与源码行，例如 `yard/crate: its translation was changed by hand and by its generator; the change by hand is used: [1, 0, 3], not [0.5, 0, 2.6] as in src/yard.ts:35:3`。
+
 `haniya build` 的报告在 `released.byHand` 中列出同样的差异。成员按名字对应，重名物体依次得到 `tree`、`tree#2`，代码在中间插入一个会让后面的编号移动，所以值得手工调整的物体要有自己的名字。
 
 代码不再定义某张地图时，工程仍能打开，记一条警告，改动保留。

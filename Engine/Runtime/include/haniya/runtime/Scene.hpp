@@ -62,6 +62,7 @@ struct FieldState {
     std::optional<schema::Value> code, now;  // None when the member has no such field.
     std::string location;
 };
+std::string valueText(const schema::Value&);                // As JSON, numbers as short as a file has them.
 bool sameValue(const schema::Value&, const schema::Value&);  // Numbers may differ by what a file loses.
 struct PlacedMember {
     std::string name, location;  // The name is empty for the object itself.

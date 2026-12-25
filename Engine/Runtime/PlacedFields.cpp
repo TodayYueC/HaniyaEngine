@@ -1,6 +1,8 @@
 // The fields of a placed object by the names that changes by hand use.
 #include "PlacedFields.hpp"
+#include <nlohmann/json.hpp>
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 
 namespace haniya::runtime {
@@ -171,6 +173,26 @@ void setField(Part& part, const std::string& field, const Value& value, const sc
     } else setComponentField(part, split(field.substr(10), host), value, host);
 }
 
+std::string valueText(const Value& value) {
+    // Most come from a 32-bit number, whose shortest text is the one that somebody wrote.
+    const auto number = [](double v) {
+        char text[32];
+        const auto end = double(float(v)) == v ? std::to_chars(text, text + sizeof text, float(v)) : std::to_chars(text, text + sizeof text, v);
+        return std::string(text, end.ptr);
+    };
+    return std::visit([&](const auto& v) -> std::string {
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, std::optional<base::AssetId>>) return v ? nlohmann::json(v->text()).dump() : "null";
+        else if constexpr (std::is_same_v<T, bool>) return v ? "true" : "false";
+        else if constexpr (std::is_same_v<T, double>) return number(v);
+        else if constexpr (std::is_same_v<T, std::string>) return nlohmann::json(v).dump();
+        else {
+            std::string out;
+            for (const auto each : v) out += (out.empty() ? "[" : ", ") + number(each);
+            return out + "]";
+        }
+    }, value);
+}
 bool sameValue(const Value& a, const Value& b) {
     if (a.index() != b.index()) return false;
     return std::visit([&](const auto& x) {

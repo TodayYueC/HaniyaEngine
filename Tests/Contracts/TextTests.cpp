@@ -3,13 +3,17 @@
 // and between ideographs; alignment, bounds, the atlas and its dirty rectangle behave; bad input
 // fails readably.
 #include <haniya/text/Text.hpp>
+#include <Distance.hpp>
+#include <freetype/ftmodapi.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 
 #define CHECK(...) do { if (!(__VA_ARGS__)) throw std::runtime_error(std::string(#__VA_ARGS__) + " @ line " + std::to_string(__LINE__)); } while(false)
 
@@ -232,7 +236,51 @@ void outlines() {
 }
 }
 
+// The same distances as FreeType's own renderer for the letters of both fonts, in a fraction of the time.
+void distances() {
+    FT_Library library{};
+    CHECK(FT_Init_FreeType(&library) == 0);
+    FT_UInt spread = 8;
+    FT_Property_Set(library, "sdf", "spread", &spread);
+    for (const auto& [file, first, step] : {std::tuple{HANIYA_FONT_SANS, 0x21, 1}, std::tuple{HANIYA_FONT_SANS_SC, 0x4e00, 97}}) {
+        FT_Face face{};
+        CHECK(FT_New_Face(library, file, 0, &face) == 0 && FT_Set_Pixel_Sizes(face, 0, 48) == 0);
+        double ours = 0, theirs = 0;
+        std::size_t pixels = 0, unlike = 0, broken = 0, brokenTheirs = 0;
+        int most = 0, glyphs = 0;
+        for (int i = 0; i < 200; ++i) {
+            const auto glyph = FT_Get_Char_Index(face, FT_ULong(first + i * step));
+            if (!glyph || FT_Load_Glyph(face, glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) != 0 || !face->glyph->outline.n_points) continue;
+            const auto start = std::chrono::steady_clock::now();
+            const auto field = t::distanceField(face->glyph->outline, spread);
+            const auto middle = std::chrono::steady_clock::now();
+            CHECK(FT_Render_Glyph(face->glyph, FT_RENDER_MODE_SDF) == 0);
+            theirs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - middle).count();
+            ours += std::chrono::duration<double, std::milli>(middle - start).count();
+            const auto& bitmap = face->glyph->bitmap;
+            CHECK(field.width == bitmap.width && field.height == bitmap.rows && field.left == face->glyph->bitmap_left && field.top == face->glyph->bitmap_top);
+            for (std::size_t p = 0; p < field.pixels.size(); ++p) {
+                const int off = std::abs(int(field.pixels[p]) - int(bitmap.buffer[p]));
+                most = std::max(most, off), unlike += off > 2, ++pixels;
+            }
+            // From one pixel to the next a distance changes by a pixel at most: what does not is wrong.
+            for (std::size_t p = 1; p < field.pixels.size(); ++p)
+                if (p % field.width) {
+                    broken += std::abs(int(field.pixels[p]) - int(field.pixels[p - 1])) > 128 / int(spread) + 1;
+                    brokenTheirs += std::abs(int(bitmap.buffer[p]) - int(bitmap.buffer[p - 1])) > 128 / int(spread) + 1;
+                }
+            ++glyphs;
+        }
+        std::cout << "distances: " << glyphs << " glyphs, " << ours / glyphs << " ms each, FreeType " << theirs / glyphs << " ms; " << unlike << " of " << pixels << " pixels differ by more than 2, at most " << most << "; wrong steps " << broken << " and " << brokenTheirs << "\n";
+        CHECK(glyphs > 100 && unlike * 1000 < pixels && broken == 0);
+        FT_Done_Face(face);
+    }
+    FT_Done_FreeType(library);
+}
+
 int main() try {
+    distances();
+
     mixedScripts();
     shaping();
     wrappingAndAlignment();

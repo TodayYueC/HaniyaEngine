@@ -180,6 +180,18 @@ def freedom(exe, project, built=True):
     haniya(exe, "scripts", project)
 
 
+def told(exe, flags, project, d):
+    """Who changes the code of something that was moved by hand hears why nothing moves, in the answer of the same run."""
+    haniya(exe, "edit", project, json.dumps({"op": "set", "object": "yard", "member": "crate", "values": {"translation": [1, 0, 3]}}))
+    code = project/"src/yard.ts"
+    code.write_text(code.read_text(encoding="utf8").replace("asset: crate, position: [0, 0, 2.6]", "asset: crate, position: [0.5, 0, 2.6]"), encoding="utf8")
+    request = d/"told.json"
+    request.write_text(json.dumps({"viewport": [320, 180], "ops": [{"op": "step"}]}), encoding="utf8")
+    warnings = haniya(exe, "v2", *flags, project, request)["warnings"]
+    assert len(warnings) == 1 and "yard/crate: its translation was changed by hand and by its generator" in warnings[0], warnings
+    assert "is used: [1, 0, 3], not [0.5, 0, 2.6] as in src/" in warnings[0], warnings
+
+
 def main():
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
     exe, extension, *only = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -226,6 +238,7 @@ def main():
                 for folder, shot in zip((out, d/"live"), shots):
                     play(exe, flags, 0, folder, d, [CALM, step(60), {"op": "capture", "path": str(shot)}])
                 assert shots[0].read_bytes() == shots[1].read_bytes(), "the map that the build made ends up different"
+                told(exe, flags, project, d)
             if name == "StylizedBay":
                 assert not any((out/"Props").glob("*")) if (out/"Props").exists() else True
                 bay = (out/"dist/buildings.js").read_text("utf8")

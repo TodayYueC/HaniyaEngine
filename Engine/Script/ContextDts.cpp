@@ -102,7 +102,7 @@ void emitContextDts(std::ostream& out) {
     /** A name, or its number from 1: left, middle, right, x1, x2. */
     mouseDown(button: MouseButton): boolean; mousePressed(button: MouseButton): boolean; mouseReleased(button: MouseButton): boolean;
   }
-  export type MouseButton = "left" | "middle" | "right" | "x1" | "x2" | number;
+  export type MouseButton = "left" | "middle" | "right" | "x1" | "x2" | 1 | 2 | 3 | 4 | 5;
   export type CursorStyle = "default" | "pointer" | "text" | "crosshair" | "move" | "wait" | "progress" | "notAllowed" | "resizeX" | "resizeY" | "resizeNwse" | "resizeNesw" | "hidden";
   export interface WindowOptions {
     /** Hides the cursor and reports unbounded mouseDx and mouseDy. Released while the window has no focus. */

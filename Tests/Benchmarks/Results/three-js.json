@@ -1,0 +1,153 @@
+{
+ "what": "E02: the same two pieces and the same six changes (Part1.md, Part2.md), by two agents that had seen neither tool's sources; each had only the public documents. The model was the same, with the same limits.",
+ "date": "2026-12-25",
+ "machine": "RTX 4070 SUPER, 1920x1080, other programs running",
+ "notes": [
+  "Times are read from the clock and include thinking, runs and pictures.",
+  "The two frame times are not measured the same way: HaniyaEngine is a hidden window without a frame limit, Three.js is Chrome headless, drawing plus a readPixels that waits for the card.",
+  "Lines are those of the reports; long lines count as one."
+ ],
+ "haniyaEngine": {
+  "minutes": {
+   "part1": 44,
+   "part2": 21
+  },
+  "lines": {
+   "village": {
+    "typescript": 1231,
+    "slang": 379,
+    "tests": 80
+   },
+   "signal": {
+    "typescript": 388,
+    "slang": 204,
+    "tests": 86
+   }
+  },
+  "changes": {
+   "snow": [
+    80,
+    8
+   ],
+   "house": [
+    11,
+    0
+   ],
+   "inkStyle": [
+    72,
+    4
+   ],
+   "grass": [
+    16,
+    8
+   ],
+   "secondLevelAndGamepad": [
+    103,
+    47
+   ],
+   "replay": [
+    51,
+    10
+   ]
+  },
+  "frameMs": {
+   "villageDay": {
+    "mean": 12.0,
+    "worst": 14.8
+   },
+   "villageNight": {
+    "mean": 12.9,
+    "worst": 31.5
+   },
+   "signal": {
+    "mean": 2.7,
+    "worst": 10.5
+   }
+  },
+  "tokens": {
+   "turns": 102,
+   "output": 239381,
+   "cacheWrite": 857277,
+   "cacheRead": 28560000
+  },
+  "toolErrors": 5,
+  "tests": {
+   "village": 6,
+   "signal": 4,
+   "passedAtHandIn": true
+  }
+ },
+ "threeJs": {
+  "version": "0.188.0",
+  "minutes": {
+   "part1": 48,
+   "part2": 32
+  },
+  "lines": {
+   "village": {
+    "typescript": 2546,
+    "html": 27
+   },
+   "signal": {
+    "typescript": 1017,
+    "html": 10
+   },
+   "testsAndTools": 220
+  },
+  "changes": {
+   "snow": [
+    59,
+    7
+   ],
+   "house": [
+    55,
+    27
+   ],
+   "inkStyle": [
+    46,
+    3
+   ],
+   "grass": [
+    18,
+    8
+   ],
+   "secondLevelAndGamepad": [
+    75,
+    18
+   ],
+   "replay": [
+    96,
+    19
+   ]
+  },
+  "frameMs": {
+   "villagePier": {
+    "median": 9.0,
+    "p99": 12.1,
+    "worst": 13.4
+   },
+   "villageNight": {
+    "median": 7.6,
+    "p99": 15.1,
+    "worst": 24.2
+   },
+   "signal": {
+    "median": 1.6,
+    "p99": 6.0,
+    "worst": 7.8
+   }
+  },
+  "tokens": {
+   "turns": 82,
+   "output": 269016,
+   "cacheWrite": 879075,
+   "cacheRead": 23100000
+  },
+  "toolErrors": 2,
+  "tests": {
+   "village": 14,
+   "signal": 12,
+   "passedAtHandIn": true
+  }
+ }
+}

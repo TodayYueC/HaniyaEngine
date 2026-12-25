@@ -31,8 +31,10 @@ template<class Fn> Json withHost(const Arguments& args, bool measure, Fn&& use) 
         result = use(host);
     } catch (...) {
         if (const auto log = host.takeLog(); !log.is_null()) std::cerr << log.get<std::string>() << "\n";  // Printed before it went wrong.
+        for (const auto& each : host.warnings) std::cerr << each << "\n";
         throw;
     }
+    if (!host.warnings.empty()) result["warnings"] = host.warnings;
     if (!host.slowContent.empty()) result["slowStart"] = host.slowContent;
     host.releaseDevice();
     if (args.validation) {

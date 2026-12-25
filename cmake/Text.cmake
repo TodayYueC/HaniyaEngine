@@ -44,7 +44,7 @@ install(FILES "${CMAKE_CURRENT_LIST_DIR}/Noto-OFL.txt" DESTINATION licenses COMP
 install(FILES "${freetype_SOURCE_DIR}/docs/FTL.TXT" DESTINATION licenses RENAME freetype.txt COMPONENT Editor)
 install(FILES "${harfbuzz_SOURCE_DIR}/COPYING" DESTINATION licenses RENAME harfbuzz.txt COMPONENT Editor)
 
-add_library(haniya_text STATIC Engine/Text/Text.cpp Engine/Text/Shaping.cpp Engine/Text/Labels.cpp)
+add_library(haniya_text STATIC Engine/Text/Text.cpp Engine/Text/Distance.cpp Engine/Text/Shaping.cpp Engine/Text/Labels.cpp)
 target_include_directories(haniya_text PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Text/include")
 target_link_libraries(haniya_text PUBLIC haniya_render PRIVATE freetype harfbuzz)
 if(MSVC)
@@ -55,7 +55,8 @@ endif()
 
 if(BUILD_TESTING)
   add_executable(TextTests Tests/Contracts/TextTests.cpp)
-  target_link_libraries(TextTests PRIVATE haniya_text)
+  target_link_libraries(TextTests PRIVATE haniya_text freetype)
+  target_include_directories(TextTests PRIVATE Engine/Text)
   target_compile_definitions(TextTests PRIVATE "HANIYA_FONT_SANS=\"${HANIYA_FONT_SANS}\"" "HANIYA_FONT_SANS_SC=\"${HANIYA_FONT_SANS_SC}\"")
   add_test(NAME Text COMMAND TextTests)
 endif()

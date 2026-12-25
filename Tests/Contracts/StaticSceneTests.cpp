@@ -201,7 +201,8 @@ void byHand(const fs::path& root) {
     check(moved != edits.end() && moved->state == runtime::EditState::State::CodeChanged && *moved->code == schema::Value{schema::Vec3{6, 0, 0}} && moved->member == "village/house1" &&
               std::count_if(edits.begin(), edits.end(), [](const auto& e) { return e.state != runtime::EditState::State::Applied; }) == 1,
           "what the code would have is reported");
-    check(g.warnings.size() == 1 && g.warnings[0].find("changed by hand and by its generator") != std::string::npos, "and said");
+    check(g.warnings.size() == 1 && g.warnings[0].find("town/village/house1: its translation was changed by hand and by its generator") != std::string::npos &&
+              g.warnings[0].find(", not [6, 0, 0] as in dist/main.js:") != std::string::npos, "and said: " + (g.warnings.empty() ? "" : g.warnings[0]));
     put(root / "dist/main.js", head + "defineScene(\"town\", (scene) => { scene.add(\"lamp\"); });" + idle);
     Game gone(root);
     check(std::count_if(gone.session->edits().begin(), gone.session->edits().end(), [](const auto& e) { return e.state == runtime::EditState::State::Gone; }) == 8,

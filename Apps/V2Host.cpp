@@ -161,7 +161,9 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
         bindings_ = Json::parse(json);
         return {};
     };
-    callbacks.warn = [](const std::string& message) { std::cerr << message << "\n"; };
+    callbacks.warn = [this](const std::string& message) {
+        if (std::find(warnings.begin(), warnings.end(), message) == warnings.end()) warnings.push_back(message);
+    };
     callbacks.print = [this](std::string_view level, std::string_view line) { log.push_back((level == "log" ? "" : std::string(level) + ": ") + std::string(line)); };
     callbacks.debugLines = [this](std::span<const script::DebugLine> lines) {
         debugLines->add(lines, session->simulation().tick().value, session->manifest().tickHz);

@@ -219,7 +219,8 @@ Status Placement::edit(std::vector<Part>& parts, const Shown& shown) {
                     // Of a node with several meshes the first part speaks for all.
                     if (!report) continue;
                     const auto where = scene_->path + ": " + shown.object.name + "/" + key.second + ": ";
-                    if (state.state == EditState::State::CodeChanged) warn(where + "its " + e.field + " was changed by hand and by its generator; the change by hand is used");
+                    if (state.state == EditState::State::CodeChanged) warn(where + "its " + e.field + " was changed by hand and by its generator; the change by hand is used: " + valueText(e.edited) + ", not " +
+                             valueText(*state.code) + " as in " + (code.location.empty() ? "the code" : code.location));
                     if (state.state == EditState::State::Gone) warn(where + state.why + "; what was changed there by hand stays in the file");
                     edits_.push_back(std::move(state));
                 }

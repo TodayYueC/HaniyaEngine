@@ -26,7 +26,7 @@ FreeType 和 HarfBuzz 只出现在源文件中。
 - **结果。**
   - 每个字形一个 `Quad`：文本坐标中的矩形，加图集中的像素矩形。两者都包含扩散区。空格不产生四边形。
   - 行盒范围：最宽行的左右，第一行的上伸部到最后一行的下伸部。
-- **字形缓存。** 字形首次用到时渲染进图集，按行装箱。图集达到 `largest` 后仍放不下才返回 `counter.exhausted`，报错写明已有字形数与办法：减少字体或不同的字，或改用不占图集的 `CanvasTexture`。`player` 与 `haniya v2` 的 `largest` 为 16384，按每个字形约 64 像素估算约 6 万个字形（登记见 [D-009](../Decisions/D-009-CapabilityFirst.md)）。
+- **字形缓存。** 字形首次用到时算出距离场并放进图集（每个字母约 0.03 毫秒、汉字约 0.07 毫秒，`Distance.cpp`；`Text` 测试与 FreeType 的结果逐像素对照），按行装箱。图集达到 `largest` 后仍放不下才返回 `counter.exhausted`，报错写明已有字形数与办法：减少字体或不同的字，或改用不占图集的 `CanvasTexture`。`player` 与 `haniya v2` 的 `largest` 为 16384，按每个字形约 64 像素估算约 6 万个字形（登记见 [D-009](../Decisions/D-009-CapabilityFirst.md)）。
 - **其他错误。** 未知字体、字号或行距不为正、UTF-8 非法（报出字节位置）都返回 `value.invalid`。
 
 **`outline(文本, 字体, Style)`**：同样的排版，但返回精确的字形曲线，不写图集。`CanvasTexture` 的文字由此填充，任意字号都清晰。

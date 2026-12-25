@@ -47,6 +47,7 @@ struct V2Host {
     ObservedFrame image;
     std::vector<std::string> log;  // What the scripts printed; whoever reports it empties it.
     std::vector<std::string> slowContent;  // What the last open made again though nothing changed, and why.
+    std::vector<std::string> warnings;     // Of the engine, each once, for the end of a run.
     Json takeLog();  // As one text, or null.
     bool server = false;                 // Set these before open.
     std::vector<std::string> arguments;

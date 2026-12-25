@@ -1,5 +1,5 @@
-"""Writes random scripts for compare.py: many small functions of numbers, objects, arrays, strings, loops and
-   exceptions, each called with values of many kinds.   fuzz.py folder first-seed count"""
+"""Writes random scripts for compare.py: many small functions of numbers, objects, arrays, strings, classes, patterns,
+   loops and exceptions, each called with values of many kinds.   fuzz.py folder first-seed count"""
 import pathlib, random, sys
 
 BIN = ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>", "+", "-", "*"]
@@ -33,9 +33,47 @@ class Fn:
         if k < 0.93: return f"{{a: {self.expr(d+1)}, b: {self.expr(d+1)}}}".join("()")
         if k < 0.95: return f"((x) => {self.sub('x', d)})({self.expr(d+1)})"
         if k < 0.96: return f"[...{r.choice(['p','q','o'])}]"
-        if k < 0.97: return f"`${{{self.expr(d+1)}}}-`"
+        if k < 0.965: return f"`${{{self.expr(d+1)}}}-`"
+        if k < 0.985: return self.rare(d)
         if self.others: return f"{r.choice(self.others)}({self.expr(d+1)}, {self.expr(d+1)}, {self.expr(d+1)})"
         return r.choice(self.vars)
+
+    # What programs use now and then.
+    def rare(self, d):
+        r, v, e = self.r, self.r.choice(self.vars), lambda: self.expr(d + 1)
+        return r.choice([
+            lambda: f"({e()}, {e()})", lambda: f"({r.choice(['a', 'b', '0', '2']).__repr__()} in Object({v}))", lambda: f"(Object({v}) instanceof {r.choice(['Array', 'Function', 'Point', 'Object'])})",
+            lambda: f"Math.max(...[{e()}, {e()}].map(Number))", lambda: f"new Point({e()}, {e()}).sum({e()})", lambda: f"new Point({e()}, ...[{e()}, {e()}]).twice", lambda: f"Point.of({e()})?.sum?.({e()})",
+            lambda: f"{v}?.map?.((x, i) => {self.sub('x', d)})", lambda: f"{v}?.a?.b?.[{e()}]", lambda: f"{{ ...{v}, a: {e()}, [{r.choice(['1', chr(39) + 'k' + chr(39)])}]: {e()} }}".join("()"),
+            lambda: f"tag`x${{{e()}}}y${{{e()}}}`", lambda: f"((x = {e()}, ...more) => [{self.sub('x', d)}, more.length])({r.choice(['', 'undefined', e(), e() + ', ' + e()])})",
+            lambda: f"(({{ a: x = {e()}, ...more }}) => [{self.sub('x', d)}, more])(Object({v}))", lambda: f"[...count({r.randint(0, 5)})]", lambda: f"(function () {{ return arguments.length + {e()}; }})({e()}, {e()})",
+            lambda: f"({v}?.[{e()}] ?? {e()})", lambda: f"delete ({{ a: {e()} }}).a", lambda: f"(o.a ??= {e()})", lambda: f"(o.b ||= {e()})", lambda: f"(o.{r.choice('abc')} {r.choice(['+=', '-=', '*=', '&='])} {e()})", lambda: f"o.{r.choice('abc')}{r.choice(['++', '--'])}"])()
+
+    # A pattern, and the names it makes.
+    def pattern(self, d=0):
+        r, names, parts = self.r, [], []
+        def target():
+            if d < 2 and r.random() < 0.2:
+                text, more = self.pattern(d + 1)
+                names.extend(more)
+                return text + (f" = {r.choice(['[1, 2]', '{ a: 1 }', '[]', '[[3], { b: 4 }]'])}" if r.random() < 0.8 else "")
+            self.n += 1
+            names.append(f"v{self.n}")
+            return names[-1] + (f" = {self.expr(3)}" if r.random() < 0.4 else "")
+        if r.random() < 0.5:
+            parts = [target() if r.random() < 0.9 else "" for _ in range(r.randint(1, 3))]
+            if r.random() < 0.25:
+                self.n += 1
+                names.append(f"v{self.n}")
+                parts.append(f"...{names[-1]}")
+            return "[" + ", ".join(parts) + "]", names
+        return "{ " + ", ".join(f"{key}: {target()}" for key in r.sample(["a", "b", "c", "length", "0", "['a' + 1]"], r.randint(1, 3))) + " }", names
+
+    def source(self):
+        r = self.r
+        v = r.choice(self.vars)
+        return r.choice([v, f"{v} ?? [1, 0]", f"{v}?.[{self.expr(2)}] ?? {{ a: [1, 2], b: 3 }}", f"[{self.expr(1)}, {self.expr(1)}]", f"({self.expr(1)} ? {v} : [{self.expr(2)}])", f"({{ a: {self.expr(1)}, b: {self.expr(1)} }})",
+                         f"({v} || [[1, 2], {{ a: 5 }}])", f"new Point({self.expr(2)}, 2)", "count(3)"])
 
     def sub(self, name, d):
         self.vars.append(name)
@@ -59,11 +97,35 @@ class Fn:
             e = self.expr()
             self.vars.append(name)
             return f"{'const' if name[0] == 'c' else 'let'} {name} = {e}; "
+        if k < 0.30:
+            pattern, names = self.pattern()
+            text = f"let {pattern} = {self.source()}; "
+            if r.random() < 0.25:  # Into variables that there are.
+                text = f"let {', '.join(names)}; (" + f"{pattern} = {self.source()}); "
+            self.vars += names
+            return text
         if k < 0.42: return f"{r.choice(assignable)} {r.choice(['=','=','+=','-=','*=','|=','^=', '>>>=', '??='])} {self.expr()}; "
         if k < 0.47: return f"{r.choice(assignable)}{r.choice(['++','--'])}; "
         if k < 0.53: return f"o.{r.choice('abc')} = {self.expr()}; "
         if k < 0.57: return f"if (Array.isArray({(v := r.choice(self.vars))})) {{ {r.choice([f'{v}.push({self.expr()})', f'{v}[{r.randint(0, 4)}] = {self.expr()}'])}; }} "
         if k < 0.70: return f"if ({self.expr()}) {self.body(d+1)}" + (f" else {self.body(d+1)} " if r.random() < 0.4 else " ")
+        if k < 0.72:
+            kept = list(self.vars)
+            cases = "".join(f"{r.choice(['case 1: ', 'case 2: case 3: ', 'case ' + chr(34) + 's' + chr(34) + ': ', 'case ' + self.expr(3) + ': ', 'default: '] if n == 1 else ['case 1: ', 'case 0.5: ', 'case ' + self.expr(3) + ': '])}{self.body(d + 1)} {r.choice(['', 'break; '])}" for n in range(3))
+            self.vars = kept
+            return f"switch ({self.expr(1)}) {{ {cases}}} "
+        if k < 0.74:
+            self.n += 2
+            pattern, names = self.pattern()
+            turns, outer = f"t{self.n}", f"l{self.n}"
+            self.vars += names
+            inner = self.body(d + 1)
+            self.loops += 1
+            leave = f"if ({self.expr()}) {r.choice(['continue', 'break'])} {outer}; "
+            self.loops -= 1
+            for n in names: self.vars.remove(n)
+            return (f"{outer}: for (const {pattern} of [[{self.expr(2)}, [1, 2]], {{ a: {self.expr(2)} }}, {self.source()}]) {{ let {turns} = 0; "
+                    f"do {{ {inner[1:-1]}{leave}}} while ({turns}++ < 2 && {self.expr(1)}); }} ")
         if k < 0.80:
             self.n += 1
             i = f"c{self.n}"
@@ -98,6 +160,10 @@ const show = (v, d = 0) => { try { return typeof v === "number" ? (Object.is(v, 
   : typeof v === "function" ? "f" : typeof v === "symbol" ? "symbol" : v === null || typeof v !== "object" ? String(v) : v instanceof RangeError && v.message.includes("stack") ? "too deep" : v instanceof Error ? v.name + ":" + v.message + (v.stack ?? "").split("\\n").slice(0, 3).join("|")
   : d > 3 ? "..." : Array.isArray(v) || ArrayBuffer.isView(v) ? "[" + Array.from(v).slice(0, 20).map((x) => show(x, d + 1)).join() + "]" : "{" + Object.keys(v).map((k) => k + ":" + show(v[k], d + 1)).join() + "}"; } catch (e) { return "?" + e; } };
 let lines = 0;
+class Base { constructor(x) { this.a = x; } get twice() { return this.a * 2; } sum(more) { return this.a + more; } }
+class Point extends Base { #y; static made = 0; constructor(x = 1, y = x) { super(x); this.#y = y; Point.made = (Point.made + 1) % 5; } sum(more) { return super.sum(this.#y) + more; } get b() { return this.#y; } set b(v) { this.#y = v; } static of(x) { return x ? new Point(x) : undefined; } }
+function* count(n) { for (let i = 0; i < n; i++) yield i; }
+const tag = (texts, ...values) => texts.join("|") + values.length;
 const log = (v) => { if (++lines < 60) print(" ", show(v)); };
 """
 

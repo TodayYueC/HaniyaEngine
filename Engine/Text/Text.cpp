@@ -1,7 +1,7 @@
 #include "Library.hpp"
+#include "Distance.hpp"
 #include <haniya/base/Paths.hpp>
 
-#include <freetype/ftmodapi.h>
 #include <freetype/ftoutln.h>
 
 #include <algorithm>
@@ -16,9 +16,9 @@ Result<const Library::Impl::Glyph*> Library::Impl::glyph(FontId id, std::uint32_
     auto& font = *fonts[id];
     Glyph g;
     if (FT_Load_Glyph(font.face, index, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) == 0 && font.face->glyph->format == FT_GLYPH_FORMAT_OUTLINE &&
-        font.face->glyph->outline.n_points > 0 && FT_Render_Glyph(font.face->glyph, FT_RENDER_MODE_SDF) == 0) {
-        const auto& bitmap = font.face->glyph->bitmap;
-        const std::uint32_t w = bitmap.width, h = bitmap.rows;
+        font.face->glyph->outline.n_points > 0) {
+        const auto field = distanceField(font.face->glyph->outline, spread);
+        const std::uint32_t w = field.width, h = field.height;
         if (w > 0 && h > 0) {
             while (w + 2 > size || h + 2 > size)
                 if (!grow())
@@ -37,11 +37,11 @@ Result<const Library::Impl::Glyph*> Library::Impl::glyph(FontId id, std::uint32_
                                      " glyphs; each character of each font takes one place at any text size, so use fewer fonts or"
                                      " different characters, or draw the text with CanvasTexture, which does not use the atlas"};
             for (std::uint32_t row = 0; row < h; ++row)
-                std::copy_n(bitmap.buffer + static_cast<std::ptrdiff_t>(row) * bitmap.pitch, w,
+                std::copy_n(field.pixels.begin() + static_cast<std::ptrdiff_t>(row * w), w,
                             pixels.begin() + static_cast<std::ptrdiff_t>((shelfY + row) * size + shelfX));
             g = {static_cast<std::uint16_t>(shelfX), static_cast<std::uint16_t>(shelfY), static_cast<std::uint16_t>(w),
-                 static_cast<std::uint16_t>(h), static_cast<float>(font.face->glyph->bitmap_left) / pixelsPerEm,
-                 static_cast<float>(font.face->glyph->bitmap_top) / pixelsPerEm};
+                 static_cast<std::uint16_t>(h), static_cast<float>(field.left) / pixelsPerEm,
+                 static_cast<float>(field.top) / pixelsPerEm};
             if (x1 <= x0) {
                 x0 = shelfX, y0 = shelfY, x1 = shelfX + w, y1 = shelfY + h;
             } else {
@@ -78,8 +78,6 @@ Result<std::unique_ptr<Library>> Library::create(std::uint32_t atlasSize, std::u
     auto impl = std::make_unique<Impl>();
     if (FT_Init_FreeType(&impl->library))
         return Error{ErrorCode::Unsupported, "text", "FreeType failed to initialise"};
-    FT_UInt spreadValue = spread;
-    FT_Property_Set(impl->library, "sdf", "spread", &spreadValue);
     impl->size = atlasSize;
     impl->largest = std::max(atlasSize, largest);
     impl->pixels.assign(std::size_t{atlasSize} * atlasSize, 0);

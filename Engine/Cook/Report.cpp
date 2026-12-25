@@ -55,12 +55,7 @@ NodeReport nodeOf(const Json& j) {
     return n;
 }
 
-Json valueJson(const schema::Value& value) {
-    return std::visit([](const auto& v) -> Json {
-        if constexpr (std::is_same_v<std::decay_t<decltype(v)>, std::optional<base::AssetId>>) return v ? Json(v->text()) : Json();
-        else return v;
-    }, value);
-}
+Json valueJson(const schema::Value& value) { return Json::parse(runtime::valueText(value)); }
 Json editJson(const runtime::EditState& e) {
     constexpr const char* states[]{"applied", "codeChanged", "gone"};
     Json out{{"object", e.name}, {"member", e.member}, {"field", e.field}, {"state", states[int(e.state)]}, {"byHand", valueJson(e.edited)}, {"codeBefore", valueJson(e.base)}};

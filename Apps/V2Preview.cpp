@@ -60,8 +60,8 @@ public:
         play_.extend = [this](runtime::HostCallbacks& callbacks) {
             callbacks = editing_.prepare(std::move(callbacks));
             callbacks.painter = painter_.painter(play_.manifest().shadersDir);
-            callbacks.warn = [said = std::set<std::string>(), warn = std::move(callbacks.warn)](const std::string& text) mutable {
-                if (said.insert(text).second) warn(text);  // Every change of the scene finds the same again.
+            callbacks.warn = [said = std::set<std::string>()](const std::string& text) mutable {
+                if (said.insert(text).second) std::cout << Json{{"event", "warning"}, {"text", text}}.dump() << std::endl;  // Every change of the scene finds the same again.
             };
             callbacks.print = [this](std::string_view level, std::string_view text) {
                 const Json line{{"event", "log"}, {"level", level}, {"text", text}, {"tick", play_.session() ? play_.session()->simulation().tick().value : 0}};
