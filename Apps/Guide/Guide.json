@@ -43,6 +43,7 @@
       "--replay <file>": "Plays such a recording, or one of haniya test --record, as fast as it goes and prints whether the game went the same way. Exit code 1 if not.",
       "--times <file>": "Writes the times of every picture as JSON: step, sinceLastMs, gameMs, drawMs.",
       "--startup": "Shows the first picture without a window and prints how long that took and what had to be made for it.",
+      "--gpu <index or part of its name>": "Draws with that one instead of the fastest.",
       "--resize <WxH>": "Changes the size of the window after the first step.",
       "-- <arguments>": "What ctx.input.launch.arguments says, such as -- --join 127.0.0.1:7777"
     },

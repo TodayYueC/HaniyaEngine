@@ -142,7 +142,7 @@ def play_packed(exe, flags, project, d, info, software):
     folder = d/"recordings"
     test = haniya(exe, "test", *flags, "--record", folder, project, "the menu stops time" if software else "a whole evening")["tests"][0]
     quiet = ["--hidden", "--ticks", "100000", "--data", d/"player"]
-    said = json.loads(run([program, *quiet, "--replay", test["replay"], "--times", d/"times.json"]).splitlines()[-1])["replay"]
+    said = json.loads(run([program, *quiet, "--gpu", "0", "--replay", test["replay"], "--times", d/"times.json"]).splitlines()[-1])["replay"]
     assert said["matches"] and not said["rebound"] and said["step"] == said["steps"] == test["steps"] and said["compared"] >= test["steps"] // 60 > 0, said
     assert len(json.loads((d/"times.json").read_text())["rows"]) == test["steps"]
 

@@ -1,0 +1,23 @@
+{
+  "format": 2,
+  "id": "36dad11db5dd4a5cbc4c2d3431777cb9",
+  "name": "Glimmer",
+  "version": "1.0.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "tickHz": 60,
+  "window": { "title": "Glimmer", "width": 1280, "height": 720, "resizable": true, "loading": { "background": "#100d18", "bar": "#ffcf5a" } },
+  "packages": { "@haniya/2d-kit": "^1.0", "@haniya/physics-box2d": "^1.0" },
+  "actions": {
+    "left": ["key:KeyA", "key:ArrowLeft", { "input": "pad:leftX", "scale": -1 }, "pad:left"],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX", "pad:right"],
+    "up": ["key:KeyW", "key:ArrowUp", { "input": "pad:leftY", "scale": -1 }, "pad:up"],
+    "down": ["key:KeyS", "key:ArrowDown", "pad:leftY", "pad:down"],
+    "jump": ["key:Space", "key:KeyK", "pad:south"],
+    "throw": ["key:KeyJ", "mouse:left", "pad:west"],
+    "menu": ["key:Escape", "pad:start"],
+    "confirm": ["key:Enter", "key:Space", "pad:south"],
+    "back": ["key:Escape", "pad:east"]
+  }
+}

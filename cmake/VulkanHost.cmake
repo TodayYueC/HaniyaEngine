@@ -196,6 +196,11 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR) AND BUILD_TESTIN
   add_test(NAME Basics COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/Basics.py"
     $<TARGET_FILE:haniya> ${v2_validation_args})
   set_tests_properties(Basics PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  foreach(game Glimmer)
+    add_test(NAME Game${game} COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/Games.py"
+      $<TARGET_FILE:haniya> ${game} ${v2_validation_args})
+    set_tests_properties(Game${game} PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")
+  endforeach()
   add_test(NAME V2Textures COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/Tests/V2Textures.py"
     $<TARGET_FILE:haniya> "${HANIYA_FONT_SANS_SC}" ${v2_validation_args})
   set_tests_properties(V2Textures PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "${validation_env}")

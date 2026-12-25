@@ -205,6 +205,7 @@ The answer names the object, its material and its place in the source (excerpt):
 | Project | Description |
 | --- | --- |
 | [StylizedBay](Samples/Games/StylizedBay) | Lantern Bay, a complete stylized 3D game with custom water, sky, lighting and GPU particles |
+| [Glimmer](Samples/Games/Glimmer) | A complete 2D platform game with three caves, a boss, light that matters, saves and two languages; a test plays it from the title to the end |
 | [Starter](Samples/Games/Starter) | A small 2D arcade game with a C++ extension |
 | [Together](Samples/Basics/Together) | A multiplayer game that supports reconnecting |
 | [EndlessMap](Samples/Basics/EndlessMap) | An endless map generated on background threads |

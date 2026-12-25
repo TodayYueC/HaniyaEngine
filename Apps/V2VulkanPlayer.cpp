@@ -90,6 +90,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     std::uint64_t maxTicks = 0;
     std::uint32_t resizeW = 0, resizeH = 0;
     fs::path projectPath, dataPath, timesPath, replayPath, recordPath;
+    std::string gpu;
     std::vector<std::string> arguments;
     bool server = false;
     std::uint64_t seed = newSeed();
@@ -112,6 +113,8 @@ int runV2VulkanPlayer(int argc, char** argv) try {
                 throw std::invalid_argument("--ticks expects a positive integer");
         } else if (a == "--seed" && i + 1 < argc) {
             seed = seedOf(argv[++i]);  // The same random numbers again.
+        } else if (a == "--gpu" && i + 1 < argc) {
+            gpu = argv[++i];
         } else if (a == "--data" && i + 1 < argc) {
             dataPath = fs::path(argv[++i]);  // Instead of the user's own folder.
         } else if (a == "--times" && i + 1 < argc) {
@@ -149,7 +152,7 @@ int runV2VulkanPlayer(int argc, char** argv) try {
 #endif
     if (!replayPath.empty() && !recordPath.empty()) throw std::invalid_argument("--replay and --record are not for the same run");
     const auto replay = replayPath.empty() ? nullptr : recordings::load(replayPath);
-    V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, {}, replay, 0, 0, seed, {}, hidden}, std::move(materials));
+    V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, gpu, replay, 0, 0, seed, {}, hidden}, std::move(materials));
     play.input().system.arguments = std::move(arguments);
     play.extend = [](runtime::HostCallbacks& callbacks) {
         callbacks.print = [](std::string_view level, std::string_view line) {
