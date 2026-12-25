@@ -135,8 +135,17 @@ public:
         return variables_;
     }
 
+    // From several threads.
+    void note(std::string text) {
+        const std::lock_guard held(lock_);
+        notes_.push_back(std::move(text));
+    }
+    const std::vector<std::string>& notes() const { return notes_; }  // When everything has run.
+
 private:
     const CCompiler& compiler_;
+    std::mutex lock_;
+    std::vector<std::string> notes_;
     std::once_flag once_;
     Variables variables_;
 };
@@ -158,8 +167,15 @@ std::vector<int> wrongLines(const std::string& log) {
 }
 
 Result<Bytes> run(const CCompiler& compiler, Setup& setup, const fs::path& folder, const std::string& line, const char* product) {
-    if (runLines(folder, line, setup.variables()) != 0)
-        return Error{ErrorCode::Unsupported, "scripts", compiler.name + " cannot compile the scripts of the release; --scripts interpreted builds without it. It says: " + readText(folder / "log.txt").substr(0, 2000)};
+    auto code = runLines(folder, line, setup.variables());
+    // Failing without naming an error is no judgement on the code: the compiler itself broke down, or something ended it.
+    if (code != 0 && readText(folder / "log.txt").find("error") == std::string::npos) {
+        const auto first = code;
+        code = runLines(folder, line, setup.variables());
+        if (code == 0) setup.note(compiler.name + " ended with exit code " + std::to_string(first) + " without naming an error, and was started again");
+    }
+    if (code != 0)
+        return Error{ErrorCode::Unsupported, "scripts", compiler.name + " cannot compile the scripts of the release; --scripts interpreted builds without it. Exit code " + std::to_string(code) + ", it says: " + readText(folder / "log.txt").substr(0, 2000)};
     const auto bytes = readText(folder / product);
     return Bytes(bytes.begin(), bytes.end());
 }
@@ -259,6 +275,7 @@ Result<NativeScripts> compileScripts(const CCompiler& compiler, const std::map<s
         auto library = builder.product("scripts");
         if (auto* error = std::get_if<Error>(&library)) return *error;
         NativeScripts out{std::get<0>(std::move(library)), compiler.name, std::size_t(code.compiled), {}};
+        out.notes = setup.notes();
         for (const auto& each : code.refused)
             if (each.find(" <eval>: ") == each.npos) out.interpreted.push_back(each);  // The body of a module or library runs once.
         return out;

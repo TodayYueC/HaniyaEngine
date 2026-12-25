@@ -191,6 +191,30 @@ void run(const fs::path& at) {
     const auto refused = build(BuildOptions::Scripts::Compiled);
     need(refused.error && has(refused.error->message, "no C compiler"), "compiling without a compiler does not fail");
     need(play(out).log == expected.log, "a failed build damaged the release");
+
+    // One that ends without a word is started once more, and its exit code told when that does not help. Several files compile
+    // at the same time and Windows locks the count, so it may be low.
+    const auto fake = at / "fake";
+    fs::create_directories(fake);
+    const auto starts = [&] {
+        const auto text = readFile(fake / "starts");
+        return std::count(text.begin(), text.end(), 'x');
+    };
+#ifdef _WIN32
+    writeFile(fake / "cc.bat", "@if \"%1\"==\"--version\" (echo Fake 1) else (echo x>>\"%~dp0starts\"& exit /b 3)\r\n");
+    setCompiler(("call \"" + (fake / "cc.bat").string() + "\"").c_str());
+#else
+    writeFile(fake / "cc.sh", "[ \"$1\" = --version ] && { echo Fake 1; exit 0; }\necho x >> \"$(dirname \"$0\")/starts\"\n[ -f \"$(dirname \"$0\")/works\" ] && ! mkdir \"$(dirname \"$0\")/once\" 2>/dev/null && exec cc \"$@\"\nexit 3\n");
+    setCompiler(("sh '" + (fake / "cc.sh").string() + "'").c_str());
+#endif
+    const auto silent = build(BuildOptions::Scripts::Compiled);
+    need(silent.error && has(silent.error->message, "Exit code ") && starts() >= 2, "a compiler that ends without a word: " + (silent.error ? silent.error->message : "no error"));
+#ifndef _WIN32
+    fs::remove(fake / "starts");
+    writeFile(fake / "works", "");
+    const auto second = build(BuildOptions::Scripts::Compiled);
+    need(!second.error && second.released->notes.size() == 1 && has(second.released->notes[0], "was started again"), "a compiler that works the second time: " + (second.error ? second.error->message : std::to_string(starts())));
+#endif
     setCompiler("");
     need(made(BuildOptions::Scripts::Interpreted).released->notes.empty(), "interpreting on request needs no note");
 }

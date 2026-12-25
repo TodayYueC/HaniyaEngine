@@ -125,6 +125,7 @@ private:
         if (scripts_) {
             if (auto error = write(work_ / scriptsFile, *scripts_->library)) return error;
             out_.compiler = scripts_->compiler, out_.compiledFunctions = scripts_->functions, out_.interpreted = scripts_->interpreted, out_.scriptBytes = scripts_->library->size();
+            out_.notes.insert(out_.notes.end(), scripts_->notes.begin(), scripts_->notes.end());
         }
         // The licenses of the npm packages that `haniya scripts` put there.
         const auto packages = manifest.modulesDir + "/npm/";

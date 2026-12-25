@@ -76,7 +76,7 @@
 | **M3-D** ✅ | M3-B | **程序化渲染/光影固化**（原 O02 深化）。① 显式标注的静态程序纹理与静态 `surface` 片元（Shader-to-Texture，审计拒绝 `uTime`/`viewDir`）离线渲染烘焙为普通 PBR 贴图（+ mip，可选 KTX2 BC/ASTC 压缩）；② 静态 `sky` 烘焙为 **Cubemap + Irradiance/Prefilter IBL**；③ 静态调色/卡通色阶烘焙为 **1D/3D LUT**；④ Slang 变体全量预编译 + 管线缓存；⑤ `M3-K` 的 `.glb` 导出带上烘焙后的贴图 | `Tools/Cook/`、`Engine/Renderer/` | 对比“实时多层 FBM + 实时天空”与“烘焙贴图 + 烘焙 IBL”的 GPU 帧时间收益与画质误差；正式包运行时 Shader 编译 = 0；导出的 `.glb` 可重新导入引擎与原场景一致 |
 | **M3-G** ✅ | M3-B | **第二批主流格式与构建期转换**（[D-008](Decisions/D-008-AssetFormats.md)，在 `M3-F` 之前完成）。图片 WebP/EXR/DDS/KTX/KTX2/SVG/PSD 与 GIF、WebP 动画帧，模型 FBX/DAE（静态网格、层级、材质），字体 WOFF/WOFF2/BMFont；所有源格式作为构建图的导入节点，统一转换为少数运行时格式，纹理可选 BC/ASTC 压缩；补齐 Ogg 的剩余缺口（单个 Vorbis 文件超过 2 GiB、64 与 128 样本块、首尾相接但声道数或采样率不同的多段声音、同时播放的多个声音流） | `Engine/Import/`、`Tools/Cook/`、`cmake/`、`ThirdParty.md` | 逐格式满足 D-008 第 6 节的五项证据；FBX 使用真实工具导出的文件验证轴向、单位、材质与层级；HDR/EXR 不丢精度；改一张贴图只重转该贴图；发行包不含工程未启用的导入解码器 |
 | **M3-E** ✅ | M3-C, M3-D, M3-M, M3-O | **二进制分块与 v2 原生发行包**（原 C06/C08）。显式小端定宽二进制资源块、运行清单、按需加载/卸载（块的划分允许以后按网格簇加载；资源加载与 `load` 生成器在后台执行，不阻塞画面）、许可证自动收集、离线调试映射与独立 ZIP 校验。同时提供引擎免编译开发包（工具、`player`、类型声明、2D / 3D 项目模板，以及写给 AI 的使用说明与示例）和 `haniya new` 新建项目命令。发行 `player` **禁止链接** `Authoring`、构建器、Slang 编译器、TS 转译器与构建期专用包（可选静态链入 C++ 扩展） | `Engine/Runtime/`、`Tools/Cook/`、`Tools/ExportV2.py` | 删除全部源码、TS 生成脚本与原始资产后，在干净目录独立启动、游玩与回放；损坏块/缺依赖/缺许可/残留源路径明确拒绝；在没有编译器的机器上，用开发包完成新建、运行与打包 |
-| **M3-F** | M3-C..E, M3-G, M3-H, M3-K..O | **M3 退出验收：能发布的游戏，以及 E01 / E02 对标 Three.js**。① `StylizedBay` 打包后从标题玩到终幕，再由 AI 完成一次修改、复测与重新打包。② 没有接触过本引擎的 AI 只靠开发包，从零做出一个能玩的游戏，并只用公开接口写出完整存档和双人联机。③ 用 1 个真实复杂 3D 混合街区与 1 个 2D 场景，实测程序化 vs 导入 `.glb` vs 混合三版运行效率（E01，目标 Draw Call/三角形/显存在容差内一致，帧时间差初值 ≤ 3%）；由独立 Agent 分别用 HaniyaEngine 与 Three.js 完成同一组 2D/3D 创作与修改任务（E02），记录全部原始数据。④ 逐条核对 [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 7 节 的自由度与 AI 控制力。⑤ 执行 [AGENTS.md](../AGENTS.md) 第 4.5 节的阶段全量验证，包括各任务留下的双显卡、性能、长时间运行与跨平台项目 | `Docs/Contracts/M3Report.md`、`Tests/Benchmarks/` | 报告与原始数据入库；所有门禁（`static` 生成器与地图摆放代码调用 = 0、Shader 编译 = 0）通过；AI 写不出来的部分作为接口缺口登记到 [D-009](Decisions/D-009-CapabilityFirst.md)；如实记录与 Three.js 的胜负项与缺口，尚未完成的点光阴影等写明所属任务；用真实项目测量脚本耗时，核对 `M3-M` 的结论；UHD 770、1080p 输出、渲染分辨率不低于 75% 时，P95 初始目标不低于 30 帧 |
+| **M3-F** ✅ | M3-C..E, M3-G, M3-H, M3-K..O | **M3 退出验收：能发布的游戏，以及 E01 / E02 对标 Three.js**。① `StylizedBay` 打包后从标题玩到终幕，再由 AI 完成一次修改、复测与重新打包。② 没有接触过本引擎的 AI 只靠开发包，从零做出一个能玩的游戏，并只用公开接口写出完整存档和双人联机。③ 用 1 个真实复杂 3D 混合街区与 1 个 2D 场景，实测程序化 vs 导入 `.glb` vs 混合三版运行效率（E01，目标 Draw Call/三角形/显存在容差内一致，帧时间差初值 ≤ 3%）；由独立 Agent 分别用 HaniyaEngine 与 Three.js 完成同一组 2D/3D 创作与修改任务（E02），记录全部原始数据。④ 逐条核对 [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 7 节 的自由度与 AI 控制力。⑤ 执行 [AGENTS.md](../AGENTS.md) 第 4.5 节的阶段全量验证，包括各任务留下的双显卡、性能、长时间运行与跨平台项目 | `Docs/Contracts/M3Report.md`、`Tests/Benchmarks/` | 报告与原始数据入库；所有门禁（`static` 生成器与地图摆放代码调用 = 0、Shader 编译 = 0）通过；AI 写不出来的部分作为接口缺口登记到 [D-009](Decisions/D-009-CapabilityFirst.md)；如实记录与 Three.js 的胜负项与缺口，尚未完成的点光阴影等写明所属任务；用真实项目测量脚本耗时，核对 `M3-M` 的结论；UHD 770、1080p 输出、渲染分辨率不低于 75% 时，P95 初始目标不低于 30 帧 |
 
 - **M3 明确禁止**：抢跑大型停靠编辑器（`M3-L` 只做预览窗口中的直接编辑）；由官方编写成套的存档系统或联机框架；开发复杂的通用编译器自动静态切片（Shader-to-Texture 用显式声明 + 简单依赖审计即可）。
 
@@ -192,7 +192,7 @@
 | `C05` | `M3-B` | 已完成（[Cook.md](Contracts/Cook.md)、[Runtime.md](Contracts/Runtime.md)） |
 | `O01`、`O02`、`C06`、`C08` | `M3-C` / `M3-D` / `M3-E` | 已完成 |
 | `P05` | `M2-C` + `M3-B` + `M4-C`/`M4-E` | 已拆解 |
-| `E01`、`E02` | `M3-F` | 待执行 |
+| `E01`、`E02` | `M3-F` | 已完成（[M3Report.md](Contracts/M3Report.md)） |
 | `T01`–`T07` | `M5-A`–`M5-E` | **后置** |
 | `X01`–`X07` | `M4-B`–`M4-E` | 转为可选扩展包 |
 | `X08` | `M6-B` | 待执行 |

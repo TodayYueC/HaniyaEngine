@@ -1,9 +1,14 @@
 # HaniyaEngine 当前进度
 
-更新于 2026-12-24。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
+更新于 2026-12-25。下方旧版能力表以 [73d3782](https://github.com/TodayYueC/HaniyaEngine/commit/73d3782) 为基线。新框架的验收记录按任务倒序排列。
 
 ## 重构起点与本地验证
 
+- **`M3-F` 退出验收（2026-12-25，[M3Report.md](Contracts/M3Report.md)）**。`M3` 全部完成。
+  - **退出样例**：`StylizedBay` 打包后回放标题到终幕，55 处状态核对一致；全新的 Agent 只凭开发包做出双人合作游戏 THAW；`E01`、`E02` 的数据在 `Tests/Benchmarks/Results`。
+  - **录制与回放**：随机数由种子决定，时钟写进录像；THAW 整局 39,198 步、655 处核对一致。
+  - **收尾时修复**：缺少纹理坐标的部件不再使整个模型被拒绝；`beforeOpaque` 等阶段画进场景的颜色成为背景；TypeScript 编译器自身崩溃时重试一次；`capture` 可以覆盖；不发射线的游戏内存不再随移动次数增长；写错的字段名与声音名会报错。
+  - **测试**：见报告第 13 节。
 - **`M3-E` 第四步：免编译开发包与打包（2026-12-24，[Package.md](Contracts/Package.md)）**。`M3-E` 全部完成。
   - **开发包**：一个文件夹（170 MB），不需要编译器、Python、Node.js 或网络，由 `cmake --install --component Kit` 得到，CI 上传为产物。`haniya new` 有 3D 与 2D 两种模板，附给 AI 的 `AGENTS.md`。
   - **脚本**：`haniya scripts` 使用 TypeScript 7 的原生程序与 esbuild，新工程首次 0.45 秒，无改动 0.17 秒。其他命令发现 `dist/` 过期时自动转译，不会再悄悄运行旧脚本。
@@ -259,16 +264,16 @@
 
 - **全仓库文档重构与防跑偏机制落地（文档，2026-12-17）**。按用户确认的 [D-006](Decisions/D-006-OpenCoreAndTypeScript.md) 与“Three.js 式 AI 创作 + 构建期几何/渲染双烘焙 + `.glb` 零割裂融合”北极星，完成文档全面重组：新建 [Docs/README.md](README.md)（权威层级）、[TechnicalDesign.md](TechnicalDesign.md)（六大核心方案深度分析）；删除 3 份过期/易致跑偏文档（`Need.md`、`StageG.md`、`Development.md`，保留于 Git 历史）；重写 [AGENTS.md](../AGENTS.md)（11 条硬红线（含禁止过度防御性编程）+ 四阶段自我纠偏协议 `A1`–`A7`）、[HaniyaEngine.md](HaniyaEngine.md)、[Roadmap.md](Roadmap.md)（`M0 → M6/v1.0 → Post-1.0`）、[ImplementationPlan.md](ImplementationPlan.md)、[HANDOFF.md](HANDOFF.md) 与 [README.md](../README.md)；为冻结与待升级契约补齐状态头。仅改文档，未改代码、未重跑构建。
 
-### 当前诚实成熟度台账（`M2` 收盘，按 [HaniyaEngine.md §06](HaniyaEngine.md) 评级）
+### 当前诚实成熟度台账（`M3` 收盘，按 [HaniyaEngine.md §06](HaniyaEngine.md) 评级）
 
 | 能力域 | 实际等级 | 真实证据与缺口 |
 | --- | :---: | --- |
 | `Engine/{Base,Schema,World,Platform,Gpu,Text,Assets,Import,Content}` | **可用实现** | 零 Lua 依赖底座（含 `binding 3` 存储图像与 `useStorage`），已端到端接进 v2 独立迷你游戏 `Starter` 并通过 `build-c4` 与 `build-vk` 全部测试（数量见本页第一条） |
-| `Engine/{Render,Renderer}` | **可用实现（`M2` 收盘）** | 开放 `VertexLayout` + 局部更新、8 种像素格式/`Cube`/`2DArray`/RT/Storage、通用 `GpuBuffer`、完整 PBR 槽、管线状态、`displacementBounds`、双层 Slang、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/离屏命名 RT 与默认 HDR/AgX/Bloom/IBL/雾/LUT 氛围底座，双 GPU VVL + 同步校验零错误；程序纹理、点线图元、镜像环绕、第二套 UV 与常用 glTF 材质扩展已接入；抗锯齿、阴影设置与渲染缩放，并在 `StylizedBay` 中端到端使用。点光与聚光阴影、环境光遮蔽、多渲染目标与遮挡剔除待 `M3-H` |
+| `Engine/{Render,Renderer}` | **可用实现（`M3` 收盘）** | 多渲染目标、模板与混合、延迟着色、自定义投影、射线与读回、LOD、分块剔除与合并绘制（`M3-H`、`M3-C`）；开放 `VertexLayout` + 局部更新、8 种像素格式/`Cube`/`2DArray`/RT/Storage、通用 `GpuBuffer`、完整 PBR 槽、管线状态、`displacementBounds`、双层 Slang、升级版 `PassGraph` + 声明式 `GraphicsPass`/`ComputePass`/离屏命名 RT 与默认 HDR/AgX/Bloom/IBL/雾/LUT 氛围底座，双 GPU VVL + 同步校验零错误；程序纹理、点线图元、镜像环绕、第二套 UV 与常用 glTF 材质扩展已接入；抗锯齿、阴影设置与渲染缩放，并在 `StylizedBay` 中端到端使用。点光与聚光阴影、环境光遮蔽、多渲染目标与遮挡剔除待 `M3-H` |
 | v2 TypeScript 运行时与 `.d.ts` | **可用实现** | `Engine/Script/` + QuickJS-ng v0.18.0 + 单一来源严格 `.d.ts` + `haniya scripts`（原生 `tsc` + `esbuild`）+ 热重载零泄漏/回滚；数学与几何库、`CanvasTexture`、素材加载、资源释放、手柄/触摸/窗口/声音控制与可调预算；事件、改键、文字输入、`haniya profile`、`haniya test` 与 `haniya preview` |
 | 项目级 C++ 原生扩展与 `Packages/` | **基础实现** | `M1-D` 纯 C11 ABI + C++20 薄包装 + 动态库加载/卸载已在 `ExtensionTests` 与 `Starter/Extensions/starter_ext` 落地；ABI 2 可返回缓冲区并注册 GPU 算子与导入器，ABI 3 可收发事件，ABI 4 的内容算子可以接收其他内容；可选 `Packages/` 生态待 `M4` |
-| v2 `player` 运行、键鼠/音频/2D 原语与独立打包 | **可用实现** | Vulkan `player`、`haniya v2` 无窗口观察、`haniya pack` 与 `Samples/Games/Starter` 全流程实测通过（见 [M1Report.md](Contracts/M1Report.md)）；原生 Ubuntu 硬件与人工可见窗口长时手测仍未测；自定义着色器在打包后不可用（`M3-D`） |
-| 构建期双烘焙（几何 + Shader-to-Texture/IBL/LUT）与零开销发行包 | **未开始** | 当前 `static` 生成器仍于加载期求值，构建期剥离与双烘焙待 `M3` |
+| v2 `player` 运行、键鼠/音频/2D 原语与独立打包 | **可用实现** | 开发包无需编译器即可新建、打包与校验，录制可在发行版中回放（`M3-E`、`M3-F`）；Vulkan `player`、`haniya v2` 无窗口观察、`haniya pack` 与 `Samples/Games/Starter` 全流程实测通过（见 [M1Report.md](Contracts/M1Report.md)）；原生 Ubuntu 硬件与人工可见窗口长时手测仍未测；自定义着色器在打包后不可用（`M3-D`） |
+| 构建期双烘焙（几何 + Shader-to-Texture/IBL/LUT）与零开销发行包 | **可用实现（`M3` 收盘）** | 静态生成器从发行版剥离，运行 0 次；着色器全部预编译，运行时编译 0 次；贴图、材质、天空与调色可以烘焙；`StylizedBay` 与 THAW 的发行包实测（[M3Report.md](Contracts/M3Report.md)）。缺口：静态光照烘焙归 `M4-O` |
 | 统一桌面编辑器（含与 `.glb` 同构拖动） | **未开始（`M5` 后置）** | 旧 v1 编辑器已冻结 |
 | 旧 v1 单场景路径（5 样例 + `Export.py`） | **🔒 已冻结参考** | 仅作历史回归对照，**不得计入 v2 可用进度**，待 `M6-D` 清理 |
 

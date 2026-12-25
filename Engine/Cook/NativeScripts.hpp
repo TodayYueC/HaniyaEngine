@@ -16,6 +16,7 @@ struct NativeScripts {
     std::string compiler;
     std::size_t functions{};                // Compiled ones.
     std::vector<std::string> interpreted{}; // Those that are not, and why.
+    std::vector<std::string> notes{};       // What the author should know.
 };
 // As the node "scripts" and one for every C file: what is compiled is used again as long as its module stays the same.
 Result<NativeScripts> compileScripts(const CCompiler&, const std::map<std::string, std::string>& modules, Builder&, const KnownNodes&);
