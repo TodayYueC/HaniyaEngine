@@ -515,14 +515,14 @@ Result<world::StepReport> Session::step() {
     if (!all.empty()) {
         auto cues = audioQueue_.collect(std::get<world::StepReport>(rep).tick, all);
         for (const auto& c : cues) {
-            drainedAudio_.push_back(c);
+            if (callbacks_.keepSounds) drainedAudio_.push_back(c);
             if (callbacks_.onAudioCue) callbacks_.onAudioCue(c);
         }
     }
     // After the cues, so a sound can be adjusted in the step that starts it.
     for (auto& control : pendingControls_) {
         if (callbacks_.onSoundControl) callbacks_.onSoundControl(control);
-        drainedControls_.push_back(std::move(control));
+        if (callbacks_.keepSounds) drainedControls_.push_back(std::move(control));
     }
     pendingControls_.clear();
     for (auto feed = released; feed != pendingFeeds_.end(); ++feed) callbacks_.feedSound(std::move(*feed));

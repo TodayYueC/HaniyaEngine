@@ -49,6 +49,7 @@ struct HostCallbacks {
     std::function<void(script::SoundFeed)> feedSound;
     std::function<std::vector<std::pair<std::uint64_t, std::size_t>>()> soundLevels;
     std::function<void(const systems::SoundControl&)> onSoundControl;
+    bool keepSounds = false;  // For drainAudio and drainSoundControls; whoever sets it calls them, or they pile up.
     std::function<Status(const script::WindowRequest&)> setWindow;
     std::function<Status(const script::RumbleRequest&)> rumble;
     // What saveBindings stored when the game ran before, and where to keep it now: the controls the player chose, as JSON.

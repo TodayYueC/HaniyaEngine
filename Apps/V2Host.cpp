@@ -122,6 +122,7 @@ void V2Host::open(const fs::path& projectPath, std::uint64_t seed) {
         return {};
     };
     callbacks.interpolation = true;
+    callbacks.keepSounds = true;  // The operation audio lists them.
     callbacks.painter = painter->painter(manifest.shadersDir);
     reads = std::make_unique<GpuReads>(*device);
     callbacks.askGpu = [this](script::GpuRequest request) { reads->ask(std::move(request)); };

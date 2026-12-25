@@ -116,13 +116,20 @@ defineSystem({
   },
 });
 )");
-    auto session = ok(runtime::Session::open(dir, 99));
+    runtime::HostCallbacks keeps;
+    keeps.keepSounds = true;
+    auto session = ok(runtime::Session::open(dir, 99, std::move(keeps)));
     check(!session->recordStart(1), "recordStart");
     ok(session->step());
     check(!session->simulation().actions().queue(session->simulation().tick(), "go", 1.0f), "queue action");
     ok(session->step());
     const auto cues = session->drainAudio();
     check(cues.size() == 1 && cues[0].cue == "beep", "audio cue drained");
+    auto silent = ok(runtime::Session::open(dir, 99));  // As in a released game, where nobody ever asks for them.
+    ok(silent->step());
+    check(!silent->simulation().actions().queue(silent->simulation().tick(), "go", 1.0f), "queue action");
+    ok(silent->step());
+    check(silent->drainAudio().empty(), "cues that nobody asked for are not kept");
     ok(session->step());
     auto rec = ok(session->recordFinish());
     const std::string encoded = world::encode(rec);
@@ -304,6 +311,7 @@ defineSystem({
 });
 )");
     runtime::HostCallbacks live;
+    live.keepSounds = true;
     int asked = 0, shaken = 0;
     live.setAtmosphere = [](const auto&) -> world::Status { return {}; };
     live.setWindow = [&](const auto&) -> world::Status { ++asked; return {}; };
