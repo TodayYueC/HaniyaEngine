@@ -31,7 +31,7 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 | --- | --- |
 | `ctx.net.fetch(url, { method, headers, body, timeout })` | HTTP 与 HTTPS 请求，得到 `Pending<HttpResponse>` |
 | `ctx.net.socket(url)` | WebSocket 连接 |
-| `ctx.net.host({ port, peers, timeout })` | 让其他电脑加入，走 UDP |
+| `ctx.net.host({ port, address, peers, timeout })` | 让其他电脑加入，走 UDP；`address: "127.0.0.1"` 只让本机的程序加入，适合测试 |
 | `ctx.net.join("192.168.1.5:7777")` | 加入一台主机 |
 
 - **连接的用法相同**：保存返回的对象，每步看 `state`（`opening`、`open`、`closed`），用 `receive()` 取走收到的全部消息。消息在取走之前一直保留，先后不变。
@@ -42,7 +42,7 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 | --- | --- |
 | `fetch`、`socket` | `unreachable` 找不到或没有应答，`timeout` 太久没有数据，`insecure` 证书不可信，`failed` 其他；`socket` 另有 `refused` 与 `lost` |
 | `join` | `unreachable`，`full` 主机已满，`lost` 超过 `timeout` 秒没有音讯 |
-| `host` | `denied` 端口被占用 |
+| `host` | `denied` 端口被占用，或 `address` 不是本机的地址 |
 
 - 服务器返回的 404 等是应答，不是失败，看 `ok` 与 `status`。对方正常关闭时 `error` 为 `null`。
 - **主机的事件**：`receive()` 依次给出 `joined`、`message`、`left`。同一个人断线后再加入，得到新的 `peer`，由游戏用自己发的钥匙认出，做法见 `Samples/Basics/Together/src/room.ts`。
@@ -50,6 +50,8 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 - **加入时会换端口重试**：没有应答时，从新的端口再连，间隔逐次加长，直到 `timeout`。原因是 VPN 与游戏加速器会把部分端口的回应送错地方；开发机上约五分之一的本机 UDP 连接因此失败，与引擎无关。
 - **安全**：HTTPS 与 `wss` 校验证书，Windows 用系统的加密，其他系统用 Mbed TLS 与系统证书。主机与加入者之间**不加密**，不要传密码。脚本只能访问 `http`、`https`、`ws`、`wss` 与自己打开的端口。
 - **互联网直连**需要主机的路由器转发 UDP 端口；引擎不提供打洞与中继。
+- **试坏线路**：`haniya relay <主机端口> --delay 50 --jitter 10 --loss 2` 先打印加入地址，然后转发本机的数据包，每个方向各延迟、打乱和丢弃一部分，按 `Ctrl+C` 或到 `--seconds` 时结束并报告数量。
+- **一台电脑上测试两个玩家**：主机与加入者各开一个程序，中间接 `haniya relay`。打包后的游戏用 `--hidden --data <各自的文件夹> --record <文件> -- <给游戏的参数>`，全部选项见 `haniya describe player`；开发时用 `haniya v2`，请求中写 `"launch": { "arguments": […] }`，并在加入之前先绘制一步（`"render": true`），因为首次绘制要准备着色器。`"data": X` 直接是 `ctx.files` 的目录，发行版的 `--data X` 则把它放在 `X/files`。可参考 `Samples/Basics/Together`。
 - 底层用 libcurl 与 ENet，都在同一个网络线程上，第一次使用时才启动。
 
 ## 服务端：不开窗口、不用显卡
@@ -139,7 +141,6 @@ else if (loading.state === "done") ctx.spawnModel(boss);
 - `Outside`（`OutsideTests.cpp`、`TaskTests.cpp`）：读写、越界路径、写入失败保留旧文件、磁盘满（只在有 `/dev/full` 的 Linux 上，即 CI；Windows 上未测）、状态的读出与升级、任务的数据往返、各种错误、取消、退出、重载与回放，以及声音的次序、错误与录制。
 - `OnDemand`（`OnDemandTests.cpp`）：载入、共用的贴图、卸载后内存回到原值、取消、失败、重载、回放、中途退出、200 个请求同时进行，开发版与发行版逐行相同；内容文件的 200 处损坏与四种长度错误。
 - `Net`（`Tests/Net.py`、`NetTests.cpp`）：对本机的 HTTP、HTTPS 与 WebSocket 服务器，以及一条单程延迟 50 毫秒、抖动 20 毫秒、丢包 5% 的 UDP 线路：300 条可靠消息双向按序到齐，40 万字节完整，人满、端口占用、无人应答、证书不可信、连接中断各有结果，回放一致。
-- `Together`（`Tests/Together.py`）：服务端与两名玩家共三个进程，线路同上；中途一人断线后回来，三方得分相同。
-- `Tests/BadNetwork.py` 可以单独运行，让自己的游戏经过差的线路。
+- `Together`（`Tests/Together.py`）：服务端与两名玩家共三个进程，线路同上；中途一人断线后回来，三方得分相同。其中一条线路用 `haniya relay`。
 - `MixerTests`：声音流与一次给全的声音逐样本相同，断流后继续、停止后接着放、结束与移除。
 - `Basics`（`Tests/Basics.py`）：`Samples/Basics` 中的小样例通过自己的测试，且录制回放一致。

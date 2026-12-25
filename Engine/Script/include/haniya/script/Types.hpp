@@ -210,7 +210,11 @@ struct DebugLine {
     render::Color color{1, 1, 1, 1};
     float seconds = 0;  // Beyond the step it is drawn in.
 };
-struct TestInfo { std::string name, location; };
+struct TestInfo {
+    std::string name, location;
+    std::uint64_t maxSteps{};            // 0 when the test does not say.
+    std::vector<std::string> arguments;  // What the game is started with, after "--".
+};
 
 // How far a game has come that another thread opens.
 struct Opening {

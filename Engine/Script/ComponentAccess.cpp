@@ -172,6 +172,11 @@ JSValue jsGet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 }
 
 JSValue jsHas(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    // What was spawned in this step has nothing yet: like everything commands do, it is there from the end of the step on.
+    if (auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx)); inst && inst->stepCtx && argc >= 2) {
+        const auto target = unpackTarget(ctx, argv[0], *inst, "has");
+        if (const auto* found = std::get_if<world::Target>(&target); found && !std::holds_alternative<EntityHandle>(*found)) return JS_FALSE;
+    }
     const auto access = asked(ctx, argc, argv, "has", 2, "expected (entity, component)");
     if (!access) return JS_EXCEPTION;
     const auto& world = static_cast<Instance*>(JS_GetContextOpaque(ctx))->stepCtx->view();

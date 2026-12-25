@@ -69,6 +69,30 @@ JSValue jsReadFile(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, i
     return jsNewTypedArray(ctx, JS_TYPED_ARRAY_UINT8, data.data(), data.size());
 }
 
+// Reads and records files like readText. Those that a model refers to need no word in the options: what is read decides the cache.
+JSValue jsReadModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    const auto* g = running(ctx);
+    if (!g) return over(ctx);
+    if (argc < 1 || !JS_IsString(argv[0])) return throwError(ctx, Error{ErrorCode::InvalidValue, {}, "expected the path of a model file"});
+    const auto path = jsReadString(ctx, argv[0]);
+    if (std::find(g->files.begin(), g->files.end(), path) == g->files.end())
+        return throwError(ctx, refused(*g, "reads the undeclared file \"" + path + "\"", "add it to the options: { files: [\"" + path + "\"] }"));
+    const auto& registry = inst->host->registry;
+    content::Node node;
+    node.key = "model";
+    node.op = "asset.model";
+    node.location = path;
+    const auto op = registry.operators().find(node.op);
+    if (op == registry.operators().end() || !inst->host->services.readFile) return throwError(ctx, Error{ErrorCode::MissingInput, {}, path + ": this host reads no models"});
+    if (argc > 1 && !JS_IsUndefined(argv[1]))
+        if (auto err = readOperatorParams(ctx, argv[1], path, op->second, node)) return throwError(ctx, *err);
+    node.options["path"] = path;
+    content::Graph graph("geometry", {inst->host->budget.memory, "limits.scriptMemoryMiB"});
+    if (auto err = graph.update(registry, std::span(&node, 1), 0, {}, inst->host->services.readFile)) return throwError(ctx, *err);
+    return modelGeometry(ctx, std::get<content::ModelAsset>(*graph.products().at("model").value));
+}
+
 // What belongs to one run of the game. A static generator has none of it.
 JSValue jsRunState(JSContext* ctx, JSValueConst, int which) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
@@ -84,6 +108,7 @@ JSValue jsRunState(JSContext* ctx, JSValueConst, int which) {
 const JSCFunctionListEntry members[] = {
     JS_CFUNC_MAGIC_DEF("readText", 1, jsReadFile, 1),
     JS_CFUNC_MAGIC_DEF("readBytes", 1, jsReadFile, 0),
+    JS_CFUNC_DEF("readModel", 2, jsReadModel),
     JS_CGETSET_MAGIC_DEF("tick", jsRunState, nullptr, 0),
     JS_CGETSET_MAGIC_DEF("sessionSeed", jsRunState, nullptr, 1),
 };

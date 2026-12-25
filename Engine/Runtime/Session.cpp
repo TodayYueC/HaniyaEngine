@@ -139,7 +139,7 @@ Result<std::unique_ptr<Session>> Session::open(const fs::path& projectPath, std:
     auto limits = resourceLimits(session->manifest_.limits, session->callbacks_.device);
     limits.shareEqual = session->manifest_.optimize.shareEqual;
     session->resources_.setLimits(limits);
-    session->simulation_ = std::make_unique<world::Simulation>(session->world_, 1.0f / float(session->manifest_.tickHz));
+    session->simulation_ = std::make_unique<world::Simulation>(session->world_, 1.0 / session->manifest_.tickHz);
 
     if (auto err = render::install(session->world_)) return *err;
     if (auto err = world::installOrigins(session->world_)) return *err;

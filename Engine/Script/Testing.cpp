@@ -12,8 +12,18 @@ JSValue jsRegisterTest(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
     if (!inst->host->services.tests) return JS_UNDEFINED;
     auto name = jsReadString(ctx, argv[0]);
     for (const auto& t : inst->tests)
-        if (t.name == name) return throwError(ctx, Error{ErrorCode::Conflict, "defineTest", "there are two tests named \"" + name + "\"; the other is at " + t.location});
-    inst->tests.push_back({std::move(name), callerSource(ctx), JS_DupValue(ctx, argv[1])});
+        if (t.about.name == name) return throwError(ctx, Error{ErrorCode::Conflict, "defineTest", "there are two tests named \"" + name + "\"; the other is at " + t.about.location});
+    TestInfo about{std::move(name), callerSource(ctx), 0, {}};
+    std::int64_t steps = 0, count = 0;
+    JS_ToInt64(ctx, &steps, argv[2]);
+    about.maxSteps = std::uint64_t(steps);
+    JS_GetLength(ctx, argv[3], &count);
+    for (std::int64_t i = 0; i < count; ++i) {
+        JSValue each = JS_GetPropertyInt64(ctx, argv[3], i);
+        about.arguments.push_back(jsReadString(ctx, each));
+        JS_FreeValue(ctx, each);
+    }
+    inst->tests.push_back({std::move(about), JS_DupValue(ctx, argv[1])});
     return JS_UNDEFINED;
 }
 
@@ -61,7 +71,7 @@ JSValue stringList(JSContext* ctx, std::span<const std::string> list) {
 }  // namespace
 
 void attachTestNatives(JSContext* ctx, JSValue native, Instance& inst) {
-    JS_SetPropertyStr(ctx, native, "registerTest", JS_NewCFunction(ctx, jsRegisterTest, "registerTest", 2));
+    JS_SetPropertyStr(ctx, native, "registerTest", JS_NewCFunction(ctx, jsRegisterTest, "registerTest", 4));
     JS_SetPropertyStr(ctx, native, "testDriver", JS_NewCFunction(ctx, jsTestDriver, "testDriver", 1));
     JS_SetPropertyStr(ctx, native, "checkInput", JS_NewCFunction(ctx, jsCheckInput, "checkInput", 1));
     JS_SetPropertyStr(ctx, native, "findMember", JS_NewCFunction(ctx, jsFindMember, "findMember", 1));
@@ -77,7 +87,7 @@ std::string Host::source(std::string text) const { return impl_->active ? toSour
 std::vector<TestInfo> Host::tests() const {
     std::vector<TestInfo> out;
     if (impl_->active)
-        for (const auto& t : impl_->active->tests) out.push_back({t.name, t.location});
+        for (const auto& t : impl_->active->tests) out.push_back(t.about);
     return out;
 }
 
@@ -137,7 +147,10 @@ void emitTestingDts(std::ostream& out) {
     until(condition: (ctx: StepContext) => unknown, steps?: number, what?: string): Generator<number, number, JsonValue>;
   }
   /** A test for `haniya test`, run in a fresh game: yield n runs n steps, yield alone one, and yield { op: ... } answers a request.
-      Files named *.test.ts are loaded for tests only and are not packed. */
+      Files named *.test.ts are loaded for tests only and are not packed.
+      maxSteps: how many steps it may take, instead of --max-steps (36000). arguments: what the game is started with, see input.launch. */
+  export function defineTest(name: string, options: { maxSteps?: number; arguments?: readonly string[] },
+    run: (t: TestContext) => Generator<number | void | TestRequest, void, JsonValue>): void;
   export function defineTest(name: string, run: (t: TestContext) => Generator<number | void | TestRequest, void, JsonValue>): void;
 
 )";

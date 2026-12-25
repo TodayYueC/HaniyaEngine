@@ -211,16 +211,24 @@ Status FrameRecorder::planViews() {
                 claimedView[*p.viewIndex] = true;
             }
     // A camera that sees nothing but canvas items, in front of a camera that shows the scene, belongs to the
-    // user interface: with a scene of its own it would cover that picture with sky.
-    std::vector<Rect> scenes;
+    // user interface: with a scene of its own it would cover that picture with sky. It still does while the interface is
+    // hidden and it sees nothing at all, but the camera behind it does.
+    struct Scene {
+        Rect rect;
+        bool filled;
+    };
+    std::vector<Scene> scenes;
     const auto sees = [&](const render::ViewItem& view, std::size_t from, std::size_t to) {
         return std::any_of(frame.items.begin() + std::ptrdiff_t(from), frame.items.begin() + std::ptrdiff_t(to),
                            [&](const auto& item) { return (item.layers & view.lens.layers) != 0; });
     };
     const auto isOverlay = [&](const render::ViewItem& view, const Rect& rect) {
-        return std::any_of(scenes.begin(), scenes.end(), [&](const Rect& r) {
-                   return r.x <= rect.x && r.y <= rect.y && r.x + r.width >= rect.x + rect.width && r.y + r.height >= rect.y + rect.height;
-               }) && !sees(view, 0, frame.canvasBegin) && sees(view, frame.canvasBegin, frame.items.size());
+        if (scenes.empty() || sees(view, 0, frame.canvasBegin)) return false;
+        const bool drawn = sees(view, frame.canvasBegin, frame.items.size());
+        return std::any_of(scenes.begin(), scenes.end(), [&](const Scene& s) {
+            const auto& r = s.rect;
+            return (drawn || s.filled) && r.x <= rect.x && r.y <= rect.y && r.x + r.width >= rect.x + rect.width && r.y + r.height >= rect.y + rect.height;
+        });
     };
     auto plan = [&](bool canvas) {
         for (std::size_t vi = 0; vi < frame.views.size(); ++vi) {
@@ -230,7 +238,7 @@ Status FrameRecorder::planViews() {
             if (rect.width == 0 || rect.height == 0) continue;
             if (!canvas) {
                 if (isOverlay(view, rect)) continue;
-                scenes.push_back(rect);
+                scenes.push_back({rect, sees(view, 0, frame.canvasBegin)});
             }
             auto& w = acquire(canvas, false, view.lens.layers, canvas || !render::needsBlendOrder(frame, view));
             w.rect = rect;

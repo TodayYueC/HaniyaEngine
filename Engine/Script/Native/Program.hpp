@@ -54,6 +54,10 @@ struct Program {
 
     void add(JSContext*, std::string name, JSValueConst compiled);
     void link();  // After the last add.
+    // Where a function begins and its name, for people and comments in C.
+    std::string place(const Function& f) const {
+        return modules[static_cast<std::size_t>(f.module)].name + ":" + std::to_string(f.view.line) + " " + (f.name.find("*/") == std::string::npos ? f.name : "");
+    }
     // The function a variable always holds, or -1.
     int known(const Variable& v) const {
         const auto it = constant.find(v);

@@ -60,6 +60,32 @@ JSValue array(JSContext* ctx, const List& list, Make&& make) {
     return out;
 }
 
+}  // namespace
+
+JSValue modelNodes(JSContext* ctx, const content::ModelAsset& model) {
+    return array(ctx, model.nodes, [&](std::size_t i) {
+        const auto& n = model.nodes[i];
+        JSValue node = JS_NewObject(ctx);
+        put(ctx, node, "key", n.key);
+        put(ctx, node, "name", n.name);
+        JS_SetPropertyStr(ctx, node, "parent", JS_NewInt32(ctx, n.parent));
+        const auto& a = n.local;
+        JS_SetPropertyStr(ctx, node, "matrix", numbers(ctx, {a.axis[0].x, a.axis[0].y, a.axis[0].z, 0, a.axis[1].x, a.axis[1].y, a.axis[1].z, 0,
+                                                             a.axis[2].x, a.axis[2].y, a.axis[2].z, 0, a.origin.x, a.origin.y, a.origin.z, 1}));
+        JS_SetPropertyStr(ctx, node, "meshes", array(ctx, n.meshes, [&](std::size_t k) { return JS_NewUint32(ctx, n.meshes[k]); }));
+        return node;
+    });
+}
+
+JSValue modelBounds(JSContext* ctx, const content::ModelAsset& model) {
+    const auto& b = model.facts.bounds;
+    JSValue bounds = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, bounds, "min", numbers(ctx, {b.low.x, b.low.y, b.low.z}));
+    JS_SetPropertyStr(ctx, bounds, "max", numbers(ctx, {b.high.x, b.high.y, b.high.z}));
+    return bounds;
+}
+
+namespace {
 JSValue jsImage(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     const auto key = argc ? assetKeyOf(ctx, argv[0]) : std::string{};
@@ -92,18 +118,7 @@ JSValue jsModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (auto* err = std::get_if<Error>(&found)) return throwError(ctx, *err);
     const auto& [model, asset, key] = std::get<Loaded>(found);
     JSValue out = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, out, "nodes", array(ctx, model->nodes, [&](std::size_t i) {
-        const auto& n = model->nodes[i];
-        JSValue node = JS_NewObject(ctx);
-        put(ctx, node, "key", n.key);
-        put(ctx, node, "name", n.name);
-        JS_SetPropertyStr(ctx, node, "parent", JS_NewInt32(ctx, n.parent));
-        const auto& a = n.local;
-        JS_SetPropertyStr(ctx, node, "matrix", numbers(ctx, {a.axis[0].x, a.axis[0].y, a.axis[0].z, 0, a.axis[1].x, a.axis[1].y, a.axis[1].z, 0,
-                                                             a.axis[2].x, a.axis[2].y, a.axis[2].z, 0, a.origin.x, a.origin.y, a.origin.z, 1}));
-        JS_SetPropertyStr(ctx, node, "meshes", array(ctx, n.meshes, [&](std::size_t k) { return JS_NewUint32(ctx, n.meshes[k]); }));
-        return node;
-    }));
+    JS_SetPropertyStr(ctx, out, "nodes", modelNodes(ctx, *model));
     JS_SetPropertyStr(ctx, out, "meshes", array(ctx, model->meshes, [&](std::size_t i) {
         const auto& m = model->meshes[i];
         JSValue mesh = JS_NewObject(ctx);
@@ -121,11 +136,7 @@ JSValue jsModel(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         return material;
     }));
     JS_SetPropertyStr(ctx, out, "textures", array(ctx, asset->textures, [&](std::size_t i) { return packHandle(ctx, asset->textures[i]); }));
-    const auto& b = model->facts.bounds;
-    JSValue bounds = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, bounds, "min", numbers(ctx, {b.low.x, b.low.y, b.low.z}));
-    JS_SetPropertyStr(ctx, bounds, "max", numbers(ctx, {b.high.x, b.high.y, b.high.z}));
-    JS_SetPropertyStr(ctx, out, "bounds", bounds);
+    JS_SetPropertyStr(ctx, out, "bounds", modelBounds(ctx, *model));
     return out;
 }
 

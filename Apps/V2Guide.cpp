@@ -60,10 +60,12 @@ Json describe(int argc, char** argv) {
     const auto& commands = guide().at("commands");
     if (argc == 3) {
         if (argv[2] == std::string_view("shaders")) return shaders();
+        if (argv[2] == std::string_view("player")) return guide().at("player");
         if (const auto it = commands.find(argv[2]); it != commands.end()) return *it;
         throw std::invalid_argument("there is no command " + std::string(argv[2]) + "; " + commandNames());
     }
     auto out = guide();
+    out.erase("player");
     for (auto& [name, about] : out["commands"].items()) about = {{"usage", about["usage"]}, {"does", about["does"]}};
     out["folders"] = {{"haniya", base::pathText(v2host::executableDirectory())}};
     const auto file = [](const char* name) { return fs::path("Docs") / name; };

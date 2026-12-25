@@ -40,9 +40,11 @@ def walk(keys):
 def main():
     exe, flags, pictures = str(Path(sys.argv[1]).resolve()), [a for a in sys.argv[2:] if a.startswith("--")], [a for a in sys.argv[2:] if not a.startswith("--")]
     port = free_port()
-    first, second = (BadNetwork(port, seed=seed, delay=0.05, jitter=0.015, loss=0.05) for seed in (1, 2))
-    for each in (first, second):
-        threading.Thread(target=each.run, daemon=True).start()
+    relay = subprocess.Popen([exe, "relay", "--delay", "50", "--jitter", "15", "--loss", "5", str(port)], stdout=subprocess.PIPE, encoding="utf8",
+                             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    first = int(json.loads(relay.stdout.readline())["join"].split(":")[1])
+    second = BadNetwork(port, seed=2, delay=0.05, jitter=0.015, loss=0.05)  # Which can be cut.
+    threading.Thread(target=second.run, daemon=True).start()
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         server = subprocess.Popen([exe, "serve", "--data", str(d / "server"), str(GAME), "--", "--port", str(port)], stdout=subprocess.PIPE, encoding="utf8",
@@ -53,16 +55,19 @@ def main():
         path = [("KeyD", 100), ("KeyS", 40), ("KeyA", 200), ("KeyW", 80), ("KeyD", 200)]
         record = [{"op": "recordStart", "every": 1}, {"op": "step", "count": 90}]
         rest = [{"op": "input", "keysDown": []}, {"op": "step", "count": 120}, {"op": "capture", "path": str(d / "end.png")}]
-        runs = [play(exe, flags, d / "a", first.port, record + walk(path) + rest + [{"op": "recordFinish", "path": str(d / "a.replay")}, {"op": "replay", "path": str(d / "a.replay")}]),
+        runs = [play(exe, flags, d / "a", first, record + walk(path) + rest + [{"op": "recordFinish", "path": str(d / "a.replay")}, {"op": "replay", "path": str(d / "a.replay")}]),
                 play(exe, flags, d / "b", second.port, [{"op": "step", "count": 90}] + walk([("KeyA" if k == "KeyD" else "KeyD" if k == "KeyA" else k, n) for k, n in path])
                      + [{**r, "path": str(d / "b.png")} if r["op"] == "capture" else r for r in rest])]
         try:
             follow(server, runs, second, said, reading, d, pictures)
         finally:
+            relay.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGTERM))
             for each in (server, *runs):
                 if each.poll() is None:
                     each.kill()
-        print(f"packets lost: {first.lost} and {second.lost}")
+        carried = json.loads(relay.communicate(timeout=20)[0])["result"]
+        print(f"packets lost: {carried['lost']} of {carried['lost'] + carried['passed']}, and {second.lost}")
+        assert 0.03 < carried["lost"] / (carried["lost"] + carried["passed"]) < 0.07
 
 
 def follow(server, runs, second, said, reading, d, pictures):

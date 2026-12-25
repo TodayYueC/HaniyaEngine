@@ -205,6 +205,7 @@ void emitStepContextDts(std::ostream& out) {
     emit<N extends string, S extends ComponentSchema>(event: EventRef<N, S>, data?: ComponentInit<S>): void;
     /** What was emitted during the previous step, in the order it was emitted: systems run in the same order every time. */
     events<N extends string, S extends ComponentSchema>(event: EventRef<N, S>): readonly ComponentState<S>[];
+    /** As the step found the world: false for what was spawned or added in this very step, which is there from its end on. */
     has(entity: EntityId, component: AnyComponentRef): boolean;
     remove(entity: EntityId, component: AnyComponentRef): void;
     /** Replaces the whole transform at the end of the step (before Publish systems), over every set or query of this
@@ -288,6 +289,11 @@ void emitStepContextDts(std::ostream& out) {
     rumble(gamepad: number, opts: RumbleOptions): void;
     /** levels: make coarser levels of detail now, which are drawn far away. Static content has them by itself; updateMesh drops them. */
     createMesh(desc: MeshDesc & { levels?: boolean }): MeshHandle;
+    /** A copy of the triangles of a mesh that exists, whether it came from a file, from the build or from createMesh. An asset has one mesh for all who
+        show it, and updateMesh changes it for all; to bend, cut or break a single one, give it its own:
+          const { mesh } = ctx.get(wall, MeshInstance)!, own = ctx.readMesh(mesh);  // change own.positions
+          ctx.set(wall, MeshInstance, { mesh: ctx.createMesh(own) }); */
+    readMesh(handle: MeshHandle): ReadMesh;
     updateMesh(handle: MeshHandle, patch: MeshUpdateDesc): void;
     createTexture(desc: TextureDesc): TextureHandle;
     /**

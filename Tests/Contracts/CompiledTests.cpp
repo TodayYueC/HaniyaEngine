@@ -1,7 +1,9 @@
 // Scripts as machine code: releases do exactly what the project does, and say so when they run interpreted.
 #include <haniya/cook/Project.hpp>
 #include <haniya/runtime/Session.hpp>
+#include <Compile.hpp>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -41,6 +43,7 @@ void setCompiler(const char* command) {
 // Numbers that depend on rounding, a class, closures, exceptions with their places, a generator and a Map.
 constexpr const char* game = R"(import { defineSystem } from "@haniya/engine";
 import { mix } from "./mix.js";
+import { second, walk } from "./pairs.js";
 class Walker {
   constructor(x) { this.x = x; this.seen = new Map(); }
   move(t) { this.x += Math.sin(t * 0.1) / 3; this.seen.set(t % 7, (this.seen.get(t % 7) ?? 0) + this.x); return this; }
@@ -54,8 +57,14 @@ defineSystem({ name: "walk", run() {
   for (const w of walkers) sum += w.move(tick).x * mix(tick, w.x);
   for (const i of odd(9)) sum += i;
   try { if (tick % 3 === 0) null.x; } catch (e) { console.log(e.message, e.stack); }
+  const o = { a: [1, tick], b: { at: [1, 2, 3], x: null }, c: { at: "word" } };
+  console.log(second(o, "a"), second(o, "none"), walk(o, ["b", "c", "none"]));
   console.log(tick, sum, [...walkers[3].seen].join(";"));
 } });
+)";
+// Loops that end in a condition, with a value on the way that is a new object or belongs to another one.
+constexpr const char* pairs = R"(export function second(o, k) { const [a, b] = o[k] ?? [1, 0]; return b; }
+export function walk(o, keys) { let n = 0; for (const k of keys) { const { at, x } = o[k] ?? { at: [k], x: { y: 1 } }; n += at.length + (x?.y ?? 2); } return n; }
 )";
 constexpr const char* mix = "export function mix(a, b) {\n  let h = a | 0;\n  for (let i = 0; i < 8; ++i) h = Math.imul(h ^ (h >>> 13), 1274126177) + (b * 1000 | 0);\n  return (h >>> 0) / 4294967296;\n}\n";
 
@@ -76,6 +85,7 @@ void run(const fs::path& at) {
     writeFile(project / "project.haniya", R"({"format":2,"id":"0123456789abcdef0123456789abcdef","name":"Compiled","entry":"dist/main.js"})");
     writeFile(project / "dist/main.js", game);
     writeFile(project / "dist/mix.js", mix);
+    writeFile(project / "dist/pairs.js", pairs);
     const auto build = [&](BuildOptions::Scripts scripts) {
         BuildOptions options;
         options.cache = at / "cache", options.out = out, options.scripts = scripts;
@@ -106,6 +116,24 @@ void run(const fs::path& at) {
     writeFile(project / "dist/mix.js", std::string(mix).replace(std::string(mix).find("return"), 6, "const more = () => 1;\n  if (!more()) return 0;\n  return"));
     const auto again = compiled(made(BuildOptions::Scripts::Compiled));
     need(again > 0 && again <= 3, "one small module makes " + std::to_string(again) + " files compile");
+
+#ifndef _WIN32
+    // Should haniya write C that does not compile, the release is made with that function interpreted, and says so.
+    {
+        const auto code = take(script::native::compileScripts({{"dist/main.js", game}, {"dist/mix.js", mix}}));
+        std::string name;
+        for (const auto& text : code.sources)
+            if (const auto at = text.find("/* dist/mix.js:1 mix */"); at != text.npos) name = text.substr(text.rfind('m', text.rfind("(HnUnit", at)), 40), name.resize(name.find('('));
+        need(!name.empty(), "no C function for mix");
+        writeFile(project / "dist/mix.js", mix);
+        setCompiler(("cc -D" + name + "=0").c_str());
+        const auto partly = made(BuildOptions::Scripts::Compiled);
+        need(std::ranges::any_of(partly.released->interpreted, [](const auto& line) { return has(line, "dist/mix.js:1 mix: ") && has(line, "error"); }), "a function that did not compile was not told");
+        const auto heard = play(out);
+        need(heard.log == expected.log && heard.compiled.functions > 100, "without one function: " + heard.log);
+        setCompiler("");
+    }
+#endif
 
     // Replacing what is built in works as in the project, and is told.
     writeFile(project / "dist/main.js", std::string("const sine = Math.sin;\nMath.sin = x => sine(x) * 2;\nMath.random = () => 0.5;\n") + game);

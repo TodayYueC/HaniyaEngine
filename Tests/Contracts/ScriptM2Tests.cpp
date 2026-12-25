@@ -225,7 +225,9 @@ void testM2BMaterialAndShaderBindings() {
     };
     const std::string code = R"(
 import { defineSystem, geometry } from "@haniya/engine";
-let matH = 0n;
+let matH = 0n, kept, round, again;
+const kernel = { positions: new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 8]) };
+const mustRefuse = (fn, why) => { try { fn(); } catch (e) { if (e.message.includes(why)) return; throw e; } throw new Error("expected: " + why); };
 defineSystem({
   name: "m2b",
   phase: "PreGame",
@@ -296,6 +298,9 @@ defineSystem({
       const am = ctx.createMesh({ positions: new Float32Array([1,2,3, 4,5,6, 7,8,9]), indices: [0, 1, 2] });
       const grid = geometry.sphere({ radius: 1, segments: 32, rings: 16 });
       const lod = ctx.createMesh({ ...grid, levels: true });
+      round = lod;
+      kept = ctx.createMesh({ positions: kernel.positions, indices: [0, 1, 2],
+        attributes: { aPhase: { data: new Float32Array([0.1, 0.2, 0.3]), components: 1 }, aMask: { data: new Uint32Array([7, 8, 9]), components: 1 } } });
       ctx.metric("lod_slot", Number(lod & 0xffffffffn)); ctx.metric("lod_gen", Number(lod >> 32n));
       mustThrow(() => ctx.createMesh({ ...grid, levels: 1 }));
       mustThrow(() => ctx.createMesh({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0, 1, 9], levels: true }));
@@ -304,8 +309,25 @@ defineSystem({
       mustThrow(() => ctx.updateMesh(am, { vertices: { offset: 0, data: new Float32Array([9,9,9]) }, indices: { offset: 0, data: 123 } }));
       ctx.metric("rej_ok", 1);
     } else if (ctx.tick === 1n) {
+      // What readMesh gives is what createMesh got, and can be given to it again.
+      const same = (a, b) => a.length === b.length && Array.from(b).every((v, i) => Math.abs(a[i] - v) < 1e-6);
+      const need = (ok, what) => { if (!ok) throw new Error("readMesh: " + what); };
+      const own = ctx.readMesh(kept);
+      need(same(own.positions, kernel.positions) && same(own.indices, [0, 1, 2]) && !("normals" in own), "positions");
+      need(same(own.attributes.aPhase.data, [0.1, 0.2, 0.3]) && own.attributes.aMask.data instanceof Uint32Array && same(own.attributes.aMask.data, [7, 8, 9]) &&
+        own.attributes.aMask.format === "u32" && own.attributes.aMask.components === 1, "attributes");
+      own.positions[0] = 5;
+      again = ctx.createMesh(own);
+      const ball = ctx.readMesh(round), grid = geometry.sphere({ radius: 1, segments: 32, rings: 16 });
+      need(same(ball.positions, grid.positions) && same(ball.normals, grid.normals) && same(ball.uvs, grid.uvs) && ball.indices.length === grid.indices.length, "a sphere with levels");
+      mustRefuse(() => ctx.readMesh(again), "from the next one on");
       ctx.replaceMaterial(matH, { blend: "multiply", displacementBounds: [2, 2, 2] });
       ctx.metric("rep_ok", 1);
+    } else if (ctx.tick === 2n) {
+      const own = ctx.readMesh(again);
+      if (own.positions[0] !== 5 || own.attributes.aMask.data[2] !== 9) throw new Error("readMesh: given back");
+      ctx.releaseMesh(again);
+      ctx.metric("read_ok", 1);
     }
   }
 });
@@ -356,6 +378,8 @@ defineSystem({
     check(host->metrics().at("rep_ok") == 1.0 && res.version(mh) == 2 &&
               res.material(mh)->blend == render::BlendMode::Multiply && res.material(mh)->displacementBounds.x == 2.0f,
           "replaceMaterial in place");
+    ok(sim.step());
+    check(host->metrics().at("read_ok") == 1.0, "readMesh of a mesh made from one that was read");
 }
 }  // namespace
 

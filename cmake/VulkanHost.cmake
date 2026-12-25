@@ -87,7 +87,7 @@ if(TARGET haniya AND (vulkan_editor OR NOT HANIYA_BUILD_EDITOR))
     "${PROJECT_SOURCE_DIR}/Apps/V2Text.hpp" "${PROJECT_SOURCE_DIR}/cmake/Text.cmake")
   target_sources(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool/TextDigest.inc")
   target_include_directories(haniya PRIVATE "${PROJECT_BINARY_DIR}/generated/tool")
-  target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_runtime haniya_native haniya_text haniya_bake haniya_cook haniya_scene_operations)
+  target_link_libraries(haniya PRIVATE haniya_material_compiler haniya_gameapi haniya_net haniya_runtime haniya_native haniya_text haniya_bake haniya_cook haniya_scene_operations)
   haniya_slang_runtime(haniya)
   add_dependencies(haniya haniya_script_tools)
   add_custom_command(TARGET haniya POST_BUILD

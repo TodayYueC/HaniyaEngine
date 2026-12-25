@@ -115,7 +115,7 @@ void Writer::body(std::string blocks) {
     if (any) t += ", JSValueConst thisValue, JSValueConst target, int count, JSValueConst* given, int flags";
     else
         for (int i = 0; i < view.arguments; ++i) t += cat(", ", cType(self_.parameters[i]), " a", i);
-    t += cat(") {  /* ", all_.program.modules[f_.module].name, ":", view.line, " ", f_.name.find("*/") == std::string::npos ? f_.name : "", " */\n");
+    t += cat(") {  /* ", all_.program.place(f_), " */\n");
     t += cat("    JSValue M[", base() + view.stack + 1, "];\n    HnVarRef* R[", view.references + 1, "];\n    HnFrame F;\n");
     t += "    HnVarRef** V = HN_VIEW(self)->u.function.variables;\n    uint32_t pc_ = 0; int32_t depth_ = 0; int thrown_ = 0;\n";
     t += cat("    ", cType(returns), " ret_;\n");

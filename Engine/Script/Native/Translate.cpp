@@ -1,7 +1,9 @@
+#include "Compile.hpp"
 #include "Writer.hpp"
 #include <algorithm>
 #include <cctype>
 #include <set>
+#include <sstream>
 
 namespace haniya::script::native {
 namespace {
@@ -141,6 +143,21 @@ Translation Compiler::run(const std::string& runtimeVersion) {
                   atomAt, ", ", constantAt, ", modules, functions, atoms, constants};\n");
     out.files.push_back(declared(tables) + tables);
     return out;
+}
+
+std::vector<std::string> functionsAt(const std::string& source, const std::vector<int>& lines) {
+    std::vector<std::string> out;
+    std::istringstream text(source);
+    std::string line, current;
+    std::set<int> left(lines.begin(), lines.end());
+    for (int n = 1; std::getline(text, line); ++n) {
+        if (const auto at = line.rfind(") {  /* "); at != line.npos && !line.starts_with(' ')) current = line.substr(at + 8, line.size() - at - 11);
+        if (left.erase(n)) {
+            if (current.empty()) return {};
+            if (std::ranges::find(out, current) == out.end()) out.push_back(current);
+        }
+    }
+    return left.empty() ? out : std::vector<std::string>{};
 }
 
 Translation translate(const Program& program, const std::string& runtimeVersion) { return Compiler(program).run(runtimeVersion); }

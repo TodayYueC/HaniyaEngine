@@ -206,6 +206,8 @@ defineSystem({
       ctx.add(child, Link, { target: parent });
       ctx.metric("early", messageOf(() => ctx.get(parent, Transform)).includes("spawned in this step") ? 1 : 0);
       ctx.metric("aliveAtOnce", ctx.alive(parent) ? 1 : 0);
+      ctx.metric("hasLater", !ctx.has(child, Link) ? 1 : 0);
+      ctx.metric("exact", ctx.dt === 1 / 60 ? 1 : 0);
       return;
     }
     if (ctx.tick === 1n) {
@@ -214,6 +216,7 @@ defineSystem({
       ctx.metric("parent", ctx.parent(child) === parent ? 1 : 0);
       let found = 0n;
       ctx.query([Link], (q) => { found = q.entities[0]; });
+      ctx.metric("has", ctx.has(child, Link) && !ctx.has(parent, Link) ? 1 : 0);
       ctx.metric("queried", found === child ? 1 : 0);
       ctx.destroy(old);
       for (let i = 0; i < 3; ++i) ctx.add(ctx.spawn(), Link, { target: child });
@@ -239,7 +242,7 @@ defineSystem({
     check(std::get<world::Affine>(w.worldTransform(*c)).origin.y == 9, "another system of the same step used the id");
     ok(sim.step());
     ok(sim.step());
-    for (const char* name : {"early", "aliveAtOnce", "x", "linked", "parent", "queried", "dead", "told"})
+    for (const char* name : {"early", "aliveAtOnce", "hasLater", "exact", "x", "has", "linked", "parent", "queried", "dead", "told"})
         check(host->metrics().at(name) == 1, name);
     check(host->metrics().at("still") == 3, "id kept over three steps");
     auto res = sim.step();

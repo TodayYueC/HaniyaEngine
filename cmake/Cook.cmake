@@ -65,6 +65,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME ${test} COMMAND ${test}Tests)
   endforeach()
+  target_link_libraries(CompiledTests PRIVATE haniya_script_native)
   # With the programs that check and translate TypeScript, and an extension that adds to its declarations.
   add_executable(TypeScriptTests Tests/Contracts/TypeScriptTests.cpp)
   target_link_libraries(TypeScriptTests PRIVATE haniya_cook)

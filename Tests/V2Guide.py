@@ -26,7 +26,7 @@ def main():
 
     # Without a word, with "describe" and after any error, the way leads to v2.
     start = call()
-    assert start == call("describe") and set(start["commands"]) == {"build", "describe", "dts", "edit", "new", "pack", "preview", "profile", "scripts", "serve", "test", "trace", "v2", "verify"}
+    assert start == call("describe") and set(start["commands"]) == {"build", "describe", "dts", "edit", "new", "pack", "preview", "profile", "relay", "scripts", "serve", "test", "trace", "v2", "verify"}
     assert ".lua" not in json.dumps({k: v for k, v in start.items() if k != "old"}) and "scene.json" not in json.dumps(start)
     assert "commands" in call("describe", "v1") and "simulate scene replay" in call("describe", "v1")["commands"]
     lost = call("fly", good=False)
@@ -48,6 +48,12 @@ def main():
     found = call("dts", "--find", "capsule")["declarations"]
     assert found and all("capsule" in each for each in found) and sum(map(len, found)) < 4000
     assert "no declaration" in call("dts", "--find", "nothing like this", good=False)["error"]
+
+    # The options of a packed game are those that its program reads.
+    code = (ROOT / "Apps/V2VulkanPlayer.cpp").read_text(encoding="utf8")
+    said = {option.split()[0] for option in call("describe", "player")["options"]}
+    assert said == set(re.findall(r'a == "(--[a-z]*)"', code)) - {"--v2", "--smoke"}, said
+    assert "player" not in start and "describe player" in start["more"]
 
     # Shaders: what the guide says about files is what the program reads, and every hook there is has its place.
     shaders = call("describe", "shaders")

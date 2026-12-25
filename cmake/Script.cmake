@@ -103,6 +103,7 @@ add_library(haniya_script STATIC
   Engine/Script/LibraryDts.cpp
   Engine/Script/CanvasApi.cpp
   Engine/Script/GeometryApi.cpp
+  Engine/Script/MeshReadApi.cpp
   Engine/Script/Schema.cpp
   Engine/Script/ContextDts.cpp
   Engine/Script/Host.cpp)

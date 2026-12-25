@@ -1,9 +1,14 @@
 // defineTest and the object tests receive. The host resumes one test between steps; see Testing.cpp.
 (native, lib) => {
   "use strict";
-  lib.defineTest = (name, run) => {
-    if (typeof name !== "string" || !name || typeof run !== "function") throw new TypeError("defineTest: expected a name and a function*(t)");
-    native.registerTest(name, run);
+  lib.defineTest = (name, options, run) => {
+    if (typeof options === "function") [options, run] = [{}, options];
+    if (typeof name !== "string" || !name || options === null || typeof options !== "object" || typeof run !== "function")
+      throw new TypeError("defineTest: expected a name, options if any, and a function*(t)");
+    const { maxSteps = 0, arguments: given = [] } = options;
+    if (options.maxSteps !== undefined && !(Number.isSafeInteger(maxSteps) && maxSteps > 0)) throw new RangeError("defineTest: maxSteps is a number of steps from 1");
+    if (!Array.isArray(given) || given.some((each) => typeof each !== "string")) throw new TypeError("defineTest: arguments is a list of strings");
+    native.registerTest(name, run, maxSteps, given);
   };
 
   // Values as JSON can hold them.

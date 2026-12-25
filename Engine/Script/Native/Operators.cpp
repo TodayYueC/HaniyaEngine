@@ -320,6 +320,7 @@ void Writer::one(const Instruction& i) {
         const Value v = pop();
         const auto t = temp(Rep::Bool, truth(v));
         release(v);
+        if (i.a <= i.pc) settle();  // Not inside the braces: the ways out to the interpreter name what is owned there.
         const auto before = stack_;
         line(cat("if (", i.op == Op::if_true ? "" : "!", t, ") {"));
         jump(i.a, i.pc);

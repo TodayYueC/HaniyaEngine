@@ -4,8 +4,6 @@
 #include <limits>
 
 namespace haniya::script {
-namespace {
-
 JSValue meshObject(JSContext* ctx, const render::MeshData& mesh) {
     JSValue out = JS_NewObject(ctx);
     const auto put = [&](const char* key, const auto& values, JSTypedArrayEnum type = JS_TYPED_ARRAY_FLOAT32) {
@@ -34,6 +32,8 @@ JSValue meshObject(JSContext* ctx, const render::MeshData& mesh) {
     }
     return out;
 }
+
+namespace {
 
 JSValue meshResult(JSContext* ctx, const Result<render::MeshData>& mesh) {
     if (auto* err = std::get_if<Error>(&mesh)) return throwError(ctx, *err);

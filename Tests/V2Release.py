@@ -163,6 +163,23 @@ def play_packed(exe, flags, project, d, info, software):
     assert not said["matches"] and said["divergedAt"] == 60 and said["step"] == 61, said
 
 
+def freedom(exe, project, built=True):
+    """A map that scripts change in every way after the build has made it, or the same map made and changed while the game runs."""
+    shutil.copytree(ROOT/"Tests/Freedom", project, ignore=shutil.ignore_patterns("dist", ".haniya"))
+    (project/"Models").mkdir()
+    shutil.copy2(ROOT/"Samples/Games/StylizedBay/Props/crate.glb", project/"Models/crate.glb")
+    data = (project/"Models/crate.glb").read_bytes()  # The same as two files.
+    length = int.from_bytes(data[12:16], "little")
+    model = json.loads(data[20:20 + length])
+    model["buffers"][0]["uri"] = "box.bin"
+    (project/"Models/box.gltf").write_text(json.dumps(model), encoding="utf8")
+    (project/"Models/box.bin").write_bytes(data[28 + length:28 + length + model["buffers"][0]["byteLength"]])
+    if not built:
+        variant = project/"src/variant.ts"
+        variant.write_text(variant.read_text(encoding="utf8").replace("BUILT = true", "BUILT = false"), encoding="utf8")
+    haniya(exe, "scripts", project)
+
+
 def main():
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
     exe, extension, *only = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -171,12 +188,15 @@ def main():
         d = pathlib.Path(folder)
         gpus = None
         step = lambda n: {"op": "step", "count": n}
-        for name in only or ("scene", "both", "Starter", "StylizedBay"):
+        for name in only or ("scene", "both", "Freedom", "Starter", "StylizedBay"):
             project = d/name
             if name in ("scene", "both"):
                 project.mkdir()
                 scene_project(project, name == "both")
                 inputs = [step(3)]
+            elif name == "Freedom":
+                freedom(exe, project)
+                inputs = [step(60)]
             else:
                 shutil.copytree(ROOT/"Samples/Games"/name, project, ignore=shutil.ignore_patterns("node_modules"))
                 inputs = [step(60)]
@@ -200,6 +220,12 @@ def main():
                 assert traced, "nothing that the module placed was picked"
                 about = haniya(exe, "trace", trace, "tower")
                 assert about["source"].startswith("dist/main.js:3:") and about["memberRef"] == ["tower"], about
+            if name == "Freedom":
+                freedom(exe, d/"live", False)
+                shots = [d/"built.png", d/"live.png"]
+                for folder, shot in zip((out, d/"live"), shots):
+                    play(exe, flags, 0, folder, d, [CALM, step(60), {"op": "capture", "path": str(shot)}])
+                assert shots[0].read_bytes() == shots[1].read_bytes(), "the map that the build made ends up different"
             if name == "StylizedBay":
                 assert not any((out/"Props").glob("*")) if (out/"Props").exists() else True
                 bay = (out/"dist/buildings.js").read_text("utf8")

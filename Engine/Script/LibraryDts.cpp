@@ -112,6 +112,8 @@ void emitGpuDts(std::ostream& out, const std::vector<ShaderCompileRequest>& oper
 void emitGeometryDts(std::ostream& out, const content::Registry& registry) {
     out << R"(  /** What geometry.* returns. Give it to ctx.createMesh or gen.mesh, or change the arrays first. */
   export interface Mesh { positions: Float32Array; normals?: Float32Array; uvs?: Float32Array; colors?: Float32Array; tangents?: Float32Array; indices: Uint32Array; submeshes?: SubmeshDesc[]; }
+  /** What ctx.readMesh returns: every array there is, and the attributes of its own that the mesh has. createMesh and gen.mesh take it back. */
+  export interface ReadMesh extends Mesh { uvs1?: Float32Array; topology?: MeshTopology; attributes?: Record<string, { data: Float32Array | Uint32Array | Uint16Array | Uint8Array; format: VertexAttributeFormat; components: 1 | 2 | 3 | 4 }>; }
   export interface RayHit { distance: number; point: Vec3; /** Of the flat triangle, whichever side was hit. */ normal: Vec3; uv: Vec2; /** Barycentric weights of the triangle's corners. */ weights: Vec3; triangle: number; }
   /** Meshes made at once, at load time or in a step. The generators take the same parameters as gen.*. */
   export const geometry: {

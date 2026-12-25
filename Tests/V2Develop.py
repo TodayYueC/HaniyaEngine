@@ -69,6 +69,11 @@ defineTest("fails on purpose", function* (t) {
   t.hold("right"); yield 10;
   t.check(t.find("hero"), Hero, { speed: 3, jumps: 7 });
 });
+defineTest("says how long it takes", { maxSteps: 40, arguments: ["--easy"] }, function* (t) {
+  yield 1;
+  t.equal(t.ctx.input.launch.arguments, ["--easy"]);
+  yield 60;
+});
 defineTest("has a bug", function* (t) { yield 3; t.find("twin"); });
 defineTest("changes the world", function* (t) { yield 1; t.ctx.destroy(t.find("hero")); });
 """
@@ -84,13 +89,14 @@ def haniya(exe, *args, fails=False):
 def tests(exe, flags, d):
     r = haniya(exe, "test", *flags, d, fails=True)
     by = {t["test"]: t for t in r["tests"]}
-    assert r["passed"] == 2 and r["failed"] == 3, r
+    assert r["passed"] == 2 and r["failed"] == 4, r
     assert by["walks right while the key is held"]["passed"] and by["walks right while the key is held"]["steps"] == 91, by
     failure = by["fails on purpose"]["failure"]
     assert failure["step"] == 15 and failure["what"] == "game.Hero.jumps" and failure["expected"] == 7 and failure["actual"] == 0, failure
     assert '"hero"' in failure["object"] and "game.scene at dist/main.js:" in failure["object"], failure
     line = 1 + TESTS[:TESTS.index("speed: 3, jumps: 7")].count("\n")
     assert failure["location"].startswith(f"dist/game.test.js:{line}:"), failure
+    assert by["says how long it takes"]["failure"]["expected"] == 40 and by["says how long it takes"]["steps"] == 40, by["says how long it takes"]
     assert "2 entities were spawned with" in by["has a bug"]["failure"]["error"] and by["has a bug"]["failure"]["step"] == 3, by["has a bug"]
     assert "cannot change it" in by["changes the world"]["failure"]["error"] or "not change it" in by["changes the world"]["failure"]["error"], by
     only = haniya(exe, "test", *flags, d, "tap")

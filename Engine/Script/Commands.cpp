@@ -247,7 +247,7 @@ JSValue buildStepContext(JSContext* ctx, Instance& inst) {
     if (JS_IsUndefined(inst.inputObject)) inst.inputObject = makeInput(ctx, inst.host->input);
     JSValue obj = JS_NewObjectProto(ctx, inst.contextMethods);
     JS_SetPropertyStr(ctx, obj, "tick", JS_NewBigUint64(ctx, inst.stepCtx->tick().value));
-    JS_SetPropertyStr(ctx, obj, "dt", JS_NewFloat64(ctx, inst.stepCtx->dt()));
+    JS_SetPropertyStr(ctx, obj, "dt", JS_NewFloat64(ctx, inst.stepCtx->exactDt()));
     JS_SetPropertyStr(ctx, obj, "input", JS_DupValue(ctx, inst.inputObject));
     return obj;
 }

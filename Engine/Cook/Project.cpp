@@ -83,7 +83,7 @@ Result<std::unique_ptr<Opened>> openProject(const fs::path& path, const Hosting&
     auto manifest = runtime::loadProject(path);
     if (auto* error = std::get_if<Error>(&manifest)) return *error;
     auto out = std::make_unique<Opened>(std::get<0>(std::move(manifest)));
-    out->simulation.emplace(out->world, 1.0f / float(out->manifest.tickHz));
+    out->simulation.emplace(out->world, 1.0 / out->manifest.tickHz);
     if (auto error = render::install(out->world)) return *error;
     if (auto error = world::installOrigins(out->world)) return *error;
     if (auto error = systems::installAudio(*out->simulation)) return *error;

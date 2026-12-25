@@ -81,7 +81,7 @@ private:
 class Simulation {
 public:
     // dt is the fixed step in seconds that systems receive.
-    explicit Simulation(World& world, float dt = 1.f / 60.f);
+    explicit Simulation(World& world, double dt = 1. / 60);
     Simulation(const Simulation&) = delete;
     Simulation& operator=(const Simulation&) = delete;
 
@@ -124,7 +124,8 @@ public:
     Actions& actions() noexcept { return actions_; }
     const Actions& actions() const noexcept { return actions_; }
     Tick tick() const noexcept { return tick_; }  // The next tick to run.
-    float dt() const noexcept { return dt_; }
+    float dt() const noexcept { return float(dt_); }
+    double exactDt() const noexcept { return dt_; }
     const World& world() const noexcept { return world_; }
     // Seeds every random stream. Only before the first step; later calls return world.locked.
     [[nodiscard]] Status seed(std::uint64_t value);
@@ -180,7 +181,7 @@ private:
 
     Random& stream(const std::string& system, std::string_view name);
     World& world_;
-    float dt_;
+    double dt_;
     std::uint64_t seed_{};
     std::map<std::string, Random, std::less<>> randoms_;
     std::function<void(const System&)> systemObserver_;
@@ -202,7 +203,8 @@ private:
 class StepContext {
 public:
     Tick tick() const noexcept { return simulation_.tick_; }
-    float dt() const noexcept { return simulation_.dt_; }
+    float dt() const noexcept { return simulation_.dt(); }
+    double exactDt() const noexcept { return simulation_.dt_; }  // 1 divided by the steps of a second, as scripts see it.
     const Actions& actions() const noexcept { return simulation_.actions_; }
     Commands& commands() noexcept { return commands_; }
     const std::string& system() const noexcept { return entry_.system.name; }

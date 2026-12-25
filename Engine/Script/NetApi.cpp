@@ -84,6 +84,11 @@ Status readOpening(JSContext* ctx, const std::string& op, JSValueConst address, 
         double port = 0, peers = 32;
         if (auto err = readNumber(ctx, opts, "port", 0, 65535, true, port, path)) return err;
         if (auto err = readNumber(ctx, opts, "peers", 1, 4000, true, peers, path)) return err;  // ENet counts them in 12 bits.
+        JSValue own = JS_GetPropertyStr(ctx, opts, "address");
+        const bool named = JS_IsString(own);
+        if (named) out.own = jsReadString(ctx, own);
+        else if (!JS_IsUndefined(own)) return JS_FreeValue(ctx, own), wrong(path + ".address", "expected an address of this computer, such as \"127.0.0.1\"");
+        JS_FreeValue(ctx, own);
         out.port = std::uint16_t(port);
         out.peers = std::uint32_t(peers);
         return {};
@@ -227,9 +232,10 @@ void emitNetDts(std::ostream& out) {
     socket(url: string, options?: { protocol?: string; headers?: Record<string, string>; timeout?: number }): Socket;
     /**
      * Lets others join over UDP, those in the same network at once; over the internet the router has to pass the port on. Port 0 takes a free one.
+     * address is the one of this computer to listen at (all); at "127.0.0.1" only programs of this computer can join, as tests do.
      * peers is the most at a time (32). timeout is after how many seconds of silence somebody counts as lost (10). Messages are not encrypted.
      */
-    host(options?: { port?: number; peers?: number; timeout?: number }): Host;
+    host(options?: { port?: number; address?: string; peers?: number; timeout?: number }): Host;
     /** "192.168.1.5:7777" or "game.example.org:7777". */
     join(address: string, options?: { timeout?: number }): Link;
   }

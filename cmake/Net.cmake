@@ -88,7 +88,7 @@ function(haniya_net_notices component)
   endif()
 endfunction()
 
-add_library(haniya_net STATIC Engine/Net/Network.cpp Engine/Net/Web.cpp Engine/Net/Links.cpp)
+add_library(haniya_net STATIC Engine/Net/Network.cpp Engine/Net/Web.cpp Engine/Net/Links.cpp Engine/Net/Relay.cpp)
 target_include_directories(haniya_net PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Net/include")
 target_include_directories(haniya_net SYSTEM PRIVATE "${PROJECT_BINARY_DIR}/generated/enet")
 target_link_libraries(haniya_net PUBLIC haniya_script PRIVATE CURL::libcurl nlohmann_json::nlohmann_json)

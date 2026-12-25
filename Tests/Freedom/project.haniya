@@ -1,0 +1,7 @@
+{
+  "format": 2,
+  "id": "f5d0a1c2b3e4958677a1b2c3d4e5f607",
+  "name": "Freedom",
+  "entry": "dist/main.js",
+  "source": "src/main.ts"
+}

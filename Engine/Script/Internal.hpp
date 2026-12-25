@@ -138,7 +138,7 @@ struct KnownComponent {
 };
 
 struct TestEntry {
-    std::string name, location;
+    TestInfo about;
     JSValue fn = JS_UNDEFINED;
 };
 
@@ -588,6 +588,11 @@ Status forEachJsOwnProp(JSContext* ctx, JSValueConst obj, std::string_view path,
                         const std::function<Status(const std::string&, JSValueConst)>& fn);
 Result<render::UniformValue> parseUniformInput(JSContext* ctx, JSValueConst v, std::string_view path);
 Status parseMesh(JSContext* ctx, JSValueConst obj, render::MeshData& mesh);
+JSValue meshObject(JSContext* ctx, const render::MeshData& mesh);
+JSValue modelNodes(JSContext* ctx, const content::ModelAsset& model);
+JSValue modelBounds(JSContext* ctx, const content::ModelAsset& model);
+JSValue modelGeometry(JSContext* ctx, const content::ModelAsset& model);
+JSValue jsReadMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsUpdateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);

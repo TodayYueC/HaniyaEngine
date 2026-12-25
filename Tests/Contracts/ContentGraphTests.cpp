@@ -318,6 +318,15 @@ void p01AuditAndOperators() {
     ok(gr.update(reg, chain));
     CHECK(gr.evaluated() == 0 && gr.products().at("smoothed").value == oldSmoothed);
 
+    // A wrong parameter: what the operator takes, or what this one expects.
+    const auto refused = [&](c::Node n) { return gr.update(reg, one(n))->message; };
+    c::Node misnamed{"m", "box", {}, {}, c::Lifetime::Static, 0, "t:3"};
+    misnamed.arrays["size"] = {2, 2, 2};
+    CHECK(refused(misnamed).starts_with("size is not a parameter of box, which takes ") && refused(misnamed).find("width") != std::string::npos);
+    misnamed.arrays.clear();
+    misnamed.options["width"] = "2";
+    CHECK(refused(misnamed) == "parameter width of box expects a number");
+
     // Audit rejections in C++ Request.
     c::Node badF{"bf", "game.bad_file", {}, {}, c::Lifetime::Static, 0, "t:10"};
     CHECK(gr.update(reg, one(badF), 0, {}, reader)->code == c::ErrorCode::Undeclared);

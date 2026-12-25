@@ -4,7 +4,10 @@
 #include "V2Server.hpp"
 #include "V2Test.hpp"
 #include "Recordings.hpp"
+#include <haniya/net/Relay.hpp>
 #include <algorithm>
+#include <atomic>
+#include <csignal>
 #include <iostream>
 
 namespace haniya {
@@ -127,6 +130,36 @@ Json serve(int argc, char** argv) {
     return {{"event", "ended"}};
 }
 #endif
+// Between two copies of a game on this computer. Says where to join before it begins, and in the end how much it lost.
+Json relay(int argc, char** argv) {
+    const auto usage = usageOf("relay");
+    const auto args = parse(argc, argv, usage, {"--port", "--delay", "--jitter", "--loss", "--seconds"});
+    if (args.positional.size() != 1) throw std::invalid_argument(usage);
+    const auto within = [&](const std::string& what, double value, double most) {
+        if (!(value >= 0 && value <= most)) throw std::invalid_argument(what + " is from 0 to " + Json(most).dump() + "; " + usage);
+        return value;
+    };
+    const auto port = [&](const std::string& what, const std::string& text) {
+        const int n = std::all_of(text.begin(), text.end(), [](unsigned char c) { return c >= '0' && c <= '9'; }) && !text.empty() && text.size() < 6 ? std::stoi(text) : -1;
+        return std::uint16_t(within(what, n, 65535));
+    };
+    net::BadLine line;
+    line.target = port("the port of the host", args.positional[0]);
+    if (const auto it = args.options.find("--port"); it != args.options.end()) line.port = port("--port", it->second);
+    line.delay = within("--delay", number(args, "--delay", 50.0), 60000) / 1000;
+    line.jitter = within("--jitter", number(args, "--jitter", 10.0), 60000) / 1000;
+    line.loss = within("--loss", number(args, "--loss", 2.0), 100) / 100;
+    line.seconds = within("--seconds", number(args, "--seconds", 0.0), 1e9);
+    static std::atomic<bool> stop{false};
+    const auto told = [](int) { stop = true; };
+    std::signal(SIGINT, told);
+    std::signal(SIGTERM, told);
+#ifdef SIGBREAK
+    std::signal(SIGBREAK, told);  // Of Windows, for programs that another one started.
+#endif
+    const auto done = v2host::require(net::relay(line, [](std::uint16_t own) { std::cout << Json{{"event", "ready"}, {"join", "127.0.0.1:" + std::to_string(own)}} << std::endl; }, stop));
+    return {{"event", "ended"}, {"passed", done.passed}, {"lost", done.lost}};
+}
 }  // namespace
 
 bool isV2Command(int argc, char** argv) {
@@ -159,6 +192,7 @@ Json v2Command(int argc, char** argv) {
         throw std::invalid_argument("serve: this build has no player");
 #endif
     }
+    if (command == "relay") return relay(argc, argv);
     if (command == "scripts") return scriptsCommand(argc, argv);
     if (command == "build") return buildCommand(argc, argv);
     if (command == "pack") return packCommand(argc, argv);

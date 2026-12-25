@@ -40,7 +40,7 @@ Status StepContext::deny(std::string_view name, bool write) {
     return error;
 }
 
-Simulation::Simulation(World& world, float dt) : world_(world), dt_(dt) {}
+Simulation::Simulation(World& world, double dt) : world_(world), dt_(dt) {}
 
 Status Simulation::seed(std::uint64_t value) {
     if (tick_.value != 0 || stepping_) return Error{ErrorCode::Locked, "simulation.seed", "seed before the first step"};

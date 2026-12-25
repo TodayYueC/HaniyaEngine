@@ -165,9 +165,13 @@ void Links::open(NetRequest request) {
         address.host = ENET_HOST_ANY;
         address.port = request.port;
         const auto room = std::min<std::size_t>(end.most + turnedAway, ENET_PROTOCOL_MAXIMUM_PEER_ID);
+        if (ready_ && !request.own.empty() && enet_address_set_host_ip_new(&address, request.own.c_str()) != 0) {
+            give_({end.id, Arrival::Kind::Failed, "denied", "\"" + request.own + "\" is not an IP address"});
+            return;
+        }
         if (ready_) end.host = enet_host_create(&address, room, channels, 0, 0);
         if (!end.host) {
-            give_({end.id, Arrival::Kind::Failed, "denied", "port " + std::to_string(request.port) + " cannot be opened; another program may use it"});
+            give_({end.id, Arrival::Kind::Failed, "denied", "port " + std::to_string(request.port) + (request.own.empty() ? "" : " of " + request.own) + " cannot be opened; another program may use it" + (request.own.empty() ? "" : ", or this computer has another address")});
             return;
         }
         ENetAddress real{};

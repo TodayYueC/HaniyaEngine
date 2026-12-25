@@ -63,6 +63,7 @@ haniya pack --out Out/MyGame MyGame
 | 运行游戏自带的测试 | `haniya test <工程>` |
 | 查出一帧中最慢的部分 | `haniya profile <工程>` |
 | 当联机的服务端运行，不开窗口 | `haniya serve <工程> -- <给游戏的参数>` |
+| 在本机模拟延迟与丢包 | `haniya relay <主机端口> --delay 50 --loss 2` |
 | 固化静态内容，输出玩家运行的工程 | `haniya build <工程> --out <目录>` |
 | 不开窗口修改场景，列出或撤回人工改动，导出 `.glb` | `haniya edit <工程> <请求>`，见 [Editing.md](Contracts/Editing.md) |
 | 从发行内容查回源码 | `haniya trace <来源表> <位置或资产>` |

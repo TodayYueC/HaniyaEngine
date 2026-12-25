@@ -522,6 +522,31 @@ void blendedViewports(Gpu& gpu) {
     gpu.complete(1, s.resources);
 }
 
+// The camera of an interface leaves the scene alone, also while the interface is hidden and it sees nothing at all.
+void hiddenInterface(Gpu& gpu) {
+    for (const bool shown : {false, true}) {
+        gpu.fresh();
+        Scene s;
+        const auto thing = s.place({0, 0, 0}, 3, s.flat({1, 0, 0, 1}, "red"));
+        if (shown) s.place({0, 0, 5}, 1, s.flat({0, 0, 1, 1}, "marker"), {}, 2);
+        r::Lens lens;
+        lens.layers = 1;
+        s.camera({0, 0, 8}, lens);
+        lens.layers = 2;
+        lens.order = 1;
+        s.camera({0, 0, 8}, lens);
+        const auto frame = s.frame(1);
+        auto options = black();
+        options.atmosphere.emplace();
+        gpu.draw(*frame, options);
+        const auto seen = gpu.picture().at(W / 2, H / 2);  // Tone mapped.
+        CHECK(shown ? seen[2] > seen[0] + 100 : seen[0] > seen[2] + 100);
+        gpu.drawIds(*frame);
+        CHECK((gpu.idPicture().id(W / 2, H / 2) == pickOf(*frame, thing)) == !shown);
+        gpu.complete(1, s.resources);
+    }
+}
+
 // Blended surfaces draw after opaque ones without writing depth, so they mix with what is behind
 // and vanish behind nearer opaque surfaces. Textures use glTF orientation and are decoded from sRGB.
 void transparencyAndTextures(Gpu& gpu) {
@@ -1524,6 +1549,7 @@ int main(int argc, char** argv) try {
             canvas(gpu);
             viewports(gpu);
             blendedViewports(gpu);
+            hiddenInterface(gpu);
             transparencyAndTextures(gpu);
             normalMapping(gpu);
             minification(gpu);

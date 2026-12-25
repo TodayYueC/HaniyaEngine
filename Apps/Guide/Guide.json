@@ -21,10 +21,28 @@
     ".haniya/engine.d.ts": "the declarations of @haniya/engine, written by haniya scripts, for editors and for reading"
   },
   "examples": "Samples/Basics in the folder of the engine (see folders) has one small game for each: a save file that later versions still read, an endless map made by background tasks, music that is made up while it plays, and two to eight players on their own computers who pick apples together.",
-  "more": "haniya describe <command> says what a command takes, such as haniya describe v2. haniya describe shaders is all about writing Slang for the engine",
+  "more": "haniya describe <command> says what a command takes, such as haniya describe v2. haniya describe shaders is all about writing Slang for the engine. haniya describe player lists the options of a packed game, for trying it out without hands.",
   "old": "haniya describe v1 is about the frozen first version (scenes with .lua scripts). New games do not use it.",
+  "player": {
+    "usage": "\"My Game.exe\" [options] [-- <arguments for the game>]",
+    "does": "The program of a release. Players start it without options; these are for trying a release out, also two of them against each other on one computer.",
+    "options": {
+      "--hidden": "No window appears. Everything else goes on as usual, in real time.",
+      "--data <folder>": "Keeps what belongs to the player there instead of in their own folder: ctx.files in files/ of it, changed keys in controls.json, and pipelines.bin, which only makes the next start quicker. Give every copy that runs at the same time its own. haniya v2 with \"data\": \"<folder>/files\" reads the same saves.",
+      "--ticks <n>": "Ends after so many steps, one with every picture instead of in real time.",
+      "--server": "No window, sound and GPU, for others to join; see haniya describe serve.",
+      "--record <file>": "Keeps what the player does, also when the game breaks. haniya v2 plays it with \"play\".",
+      "--replay <file>": "Plays such a recording, or one of haniya test --record, as fast as it goes and prints whether the game went the same way. Exit code 1 if not.",
+      "--times <file>": "Writes the times of every picture as JSON: step, sinceLastMs, gameMs, drawMs.",
+      "--startup": "Shows the first picture without a window and prints how long that took and what had to be made for it.",
+      "--resize <WxH>": "Changes the size of the window after the first step.",
+      "-- <arguments>": "What ctx.input.launch.arguments says, such as -- --join 127.0.0.1:7777"
+    },
+    "output": "console.log of the scripts goes to standard output, warnings and errors to standard error. Exit code 0 is a normal end, 1 an error.",
+    "together": "haniya relay stands between two copies on this computer as a bad connection."
+  },
   "commands": {
-    "describe": {"usage": "describe [command|shaders]", "does": "This text, or all about one command, or about writing shaders: the kinds, the hooks with an example each, their inputs, and every type and function that Slang code can use."},
+    "describe": {"usage": "describe [command|shaders|player]", "does": "This text, or all about one command, or about the options of a packed game, or about writing shaders: the kinds, the hooks with an example each, their inputs, and every type and function that Slang code can use."},
     "new": {"usage": "new <folder> [--name <name>] [--template 3d|2d]", "does": "Writes a small game that runs: a scene, a player that moves, a test. 3d has models and light, 2d has drawn pictures and points to win. The folder must be new or empty."},
     "scripts": {
       "usage": "scripts [--check] <project.haniya|dir>",
@@ -49,10 +67,10 @@
     },
     "v2": {
       "usage": "v2 [--validation] [--require-validation] [--gpu <index or part of its name>] <project.haniya|dir> <request.json>",
-      "does": "Plays without a window and answers questions about it. The request is a JSON file; its operations run in order in one game. What the scripts print with console is in log of the operation that ran them. What the game keeps with ctx.files is gone afterwards; \"data\": \"<folder>\" beside ops keeps it there, and \"launch\": {\"server\": true, \"arguments\": [\"--port\", \"7777\"]} is what ctx.input.launch says. \"play\": \"run.replay\" plays a recording instead of input: step to any moment of it and look.",
+      "does": "Plays without a window and answers questions about it. The request is a JSON file; its operations run in order in one game. What the scripts print with console is in log of the operation that ran them. What the game keeps with ctx.files is gone afterwards; \"data\": \"<folder>\" beside ops keeps it there (a release with --data <folder> has it in files/ of that folder), and \"launch\": {\"server\": true, \"arguments\": [\"--port\", \"7777\"]} is what ctx.input.launch says. \"play\": \"run.replay\" plays a recording instead of input: step to any moment of it and look.",
       "example": {"seed": 1, "viewport": [1280, 720], "ops": [{"op": "step", "count": 60}, {"op": "capture", "path": "picture.png"}, {"op": "query", "x": 640, "y": 360}]},
       "operations": {
-        "step": {"takes": {"op": "step", "count": 60, "render": false}, "does": "Fixed steps of the game, as many as count. Gives the tick and the metrics of the scripts."},
+        "step": {"takes": {"op": "step", "count": 60, "render": false}, "does": "Fixed steps of the game, as many as count. Gives the tick and the metrics of the scripts. Nothing is drawn before render is true or a picture is asked for, and the first one takes a while: a game that is connected to others better draws one step before it joins."},
         "input": {
           "takes": {"op": "input", "keysDown": ["KeyD", "Space"], "mouse": [640, 360], "mouseDown": ["left"], "wheel": [0, 1], "text": "abc", "gamepads": [{"axes": [1, 0, 0, 0, 0, 0], "buttons": [0]}], "touches": [{"id": 1, "x": 10, "y": 20}], "focus": true},
           "does": "What is held from now on; every field is optional. Keys have the names of KeyboardEvent.code. An empty list lets go."
@@ -84,9 +102,14 @@
       "does": "The game in real time without window, sound and GPU, for others to join over the network. ctx.input.launch.server is true. Ctrl+C ends it after a last step with ctx.input.closing. A release does the same with --server.",
       "output": "One JSON object a line: started, log for what the scripts print, stopped."
     },
+    "relay": {
+      "usage": "relay [--port <n>] [--delay 50] [--jitter 10] [--loss 2] [--seconds <n>] <port of the host>",
+      "does": "A bad connection on this computer, for trying out games that are played together: others join at --port instead of the port of the host. Every packet comes delay milliseconds later, jitter more or less, and loss percent of them never, each way. Ctrl+C ends it, or --seconds.",
+      "output": "{\"event\": \"ready\", \"join\": \"127.0.0.1:50123\"} as soon as it works, and in the end how many packets it passed and lost."
+    },
     "test": {
       "usage": "test [--validation] [--require-validation] [--gpu <index or part of its name>] [--size 640x360] [--max-steps 36000] [--record <folder>] <project.haniya|dir> [part of a test's name]",
-      "does": "Runs what defineTest registers in src/*.test.ts. Failures name the step, the object and the values. --record keeps each run as a recording, which the packed game plays, too: 'My Game.exe' --replay run.replay. Give --size the size of its window then."
+      "does": "Runs what defineTest registers in src/*.test.ts. A test that takes longer than --max-steps says so itself: defineTest(name, {maxSteps: 90000, arguments: [\"--easy\"]}, function* (t) {...}). Failures name the step, the object and the values. --record keeps each run as a recording, which the packed game plays, too: 'My Game.exe' --replay run.replay. Give --size the size of its window then."
     },
     "profile": {
       "usage": "profile [--validation] [--require-validation] [--gpu <index or part of its name>] [--size 1280x720] [--warmup 60] [--steps 120] [--request request.json] <project.haniya|dir>",

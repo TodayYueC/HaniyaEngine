@@ -140,6 +140,18 @@ private:
     Variables variables_;
 };
 
+// Where a compiler says something is wrong: "scripts.c(86): error" or "scripts.c:86:12: error".
+std::vector<int> wrongLines(const std::string& log) {
+    std::vector<int> out;
+    std::istringstream lines(log);
+    for (std::string line; std::getline(lines, line);) {
+        const auto at = line.find("scripts.c");
+        if (at == line.npos || line.find("error") == line.npos) continue;
+        if (const int n = std::atoi(line.c_str() + std::min(at + 10, line.size())); n > 0) out.push_back(n);
+    }
+    return out;
+}
+
 Result<Bytes> run(const CCompiler& compiler, Setup& setup, const fs::path& folder, const std::string& line, const char* product) {
     if (runLines(folder, line, setup.variables()) != 0)
         return Error{ErrorCode::Unsupported, "scripts", compiler.name + " cannot compile the scripts of the release; --scripts interpreted builds without it. It says: " + readText(folder / "log.txt").substr(0, 2000)};
@@ -170,43 +182,81 @@ std::optional<CCompiler> findCompiler() {
     return std::nullopt;
 }
 
+// What a file that did not compile leaves behind instead of an object: its functions that are at fault, and what the compiler said.
+constexpr std::string_view faulty = "functions the C compiler refused\n";
+
 Result<NativeScripts> compileScripts(const CCompiler& compiler, const std::map<std::string, std::string>& modules, Builder& builder, const KnownNodes& before) {
-    auto translated = script::native::compileScripts(modules);
-    if (auto* error = std::get_if<Error>(&translated)) return *error;
-    const auto& code = std::get<script::native::Code>(translated);
     Setup setup(compiler);
-    std::vector<Node> nodes;
-    Node all{"scripts", "scripts", compiler.name, "1"};
-    all.params = {{"command", linkLine(compiler, code.sources.size())}};
-    for (std::size_t i = 0; i < code.sources.size(); ++i) {
-        auto& node = nodes.emplace_back(Node{"scripts/" + std::to_string(i), "scripts", compiler.name, "1"});
-        node.params = {{"command", compileLine(compiler)}, {"code", base::sha256(code.sources[i])}};
-        for (const auto& [name, text] : code.headers) node.params.emplace_back(name, base::sha256(text));
-        node.run = [&, i](Context&) {
+    // Should the C code of a function be wrong, the release is made without that one, which runs interpreted as in the project.
+    std::map<std::string, std::string> unwanted;
+    for (int round = 0;; ++round) {
+        auto translated = script::native::compileScripts(modules, unwanted);
+        if (auto* error = std::get_if<Error>(&translated)) return *error;
+        const auto& code = std::get<script::native::Code>(translated);
+        const auto prefix = round ? "scripts/again " + std::to_string(round) + "/" : std::string("scripts/");
+        std::vector<Node> nodes;
+        std::vector<std::string> ids;
+        for (std::size_t i = 0; i < code.sources.size(); ++i) {
+            auto& node = nodes.emplace_back(Node{prefix + std::to_string(i), "scripts", compiler.name, "2"});
+            node.params = {{"command", compileLine(compiler)}, {"code", base::sha256(code.sources[i])}};
+            for (const auto& [name, text] : code.headers) node.params.emplace_back(name, base::sha256(text));
+            node.run = [&, i](Context&) {
+                return guarded([&]() -> Result<Bytes> {
+                    WorkFolder work("scripts");
+                    for (const auto& [name, text] : code.headers) writeText(work.path() / name, text);
+                    writeText(work.path() / "scripts.c", code.sources[i]);
+                    auto made = run(compiler, setup, work.path(), compileLine(compiler), object);
+                    if (!std::get_if<Error>(&made)) return made;
+                    const auto log = readText(work.path() / "log.txt");
+                    const auto lines = wrongLines(log);
+                    const auto functions = lines.empty() ? std::vector<std::string>{} : script::native::functionsAt(code.sources[i], lines);
+                    if (functions.empty()) return made;
+                    std::string text(faulty);
+                    for (const auto& f : functions) text += f + "\n";
+                    text += "\n" + log.substr(0, 1000);
+                    return Bytes(text.begin(), text.end());
+                });
+            };
+            ids.push_back(node.id);
+        }
+        if (auto error = builder.run(std::move(nodes), before)) return *error;
+        if (auto error = builder.firstError()) return *error;
+        const auto known = unwanted.size();
+        std::string wrong;
+        for (const auto& id : ids) {
+            auto product = builder.product(id);
+            if (auto* error = std::get_if<Error>(&product)) return *error;
+            const auto& bytes = *std::get<0>(product);
+            const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            if (!text.starts_with(faulty)) continue;
+            const auto end = text.find("\n\n");
+            wrong = text.substr(end + 2);
+            std::istringstream names(std::string(text.substr(faulty.size(), end - faulty.size())));
+            for (std::string name; std::getline(names, name);) unwanted.emplace(name, compiler.name + " does not compile what haniya made of it, please report this: " + wrong);
+        }
+        if (unwanted.size() != known) continue;
+        if (!wrong.empty()) return Error{ErrorCode::Unsupported, "scripts", compiler.name + " cannot compile the scripts of the release: " + wrong};
+
+        Node all{"scripts", "scripts", compiler.name, "1"};
+        all.params = {{"command", linkLine(compiler, code.sources.size())}};
+        all.inputs = ids;
+        all.run = [&](Context& context) {
             return guarded([&] {
                 WorkFolder work("scripts");
-                for (const auto& [name, text] : code.headers) writeText(work.path() / name, text);
-                writeText(work.path() / "scripts.c", code.sources[i]);
-                return run(compiler, setup, work.path(), compileLine(compiler), object);
+                for (std::size_t i = 0; i < context.inputs.size(); ++i) writeText(work.path() / (std::to_string(i) + ".obj"), {reinterpret_cast<const char*>(context.inputs[i]->data()), context.inputs[i]->size()});
+                return run(compiler, setup, work.path(), linkLine(compiler, context.inputs.size()), "scripts.bin");
             });
         };
-        all.inputs.push_back(node.id);
+        nodes.clear();
+        nodes.push_back(std::move(all));
+        if (auto error = builder.run(std::move(nodes), before)) return *error;
+        if (auto error = builder.firstError()) return *error;
+        auto library = builder.product("scripts");
+        if (auto* error = std::get_if<Error>(&library)) return *error;
+        NativeScripts out{std::get<0>(std::move(library)), compiler.name, std::size_t(code.compiled), {}};
+        for (const auto& each : code.refused)
+            if (each.find(" <eval>: ") == each.npos) out.interpreted.push_back(each);  // The body of a module or library runs once.
+        return out;
     }
-    all.run = [&](Context& context) {
-        return guarded([&] {
-            WorkFolder work("scripts");
-            for (std::size_t i = 0; i < context.inputs.size(); ++i) writeText(work.path() / (std::to_string(i) + ".obj"), {reinterpret_cast<const char*>(context.inputs[i]->data()), context.inputs[i]->size()});
-            return run(compiler, setup, work.path(), linkLine(compiler, context.inputs.size()), "scripts.bin");
-        });
-    };
-    nodes.push_back(std::move(all));
-    if (auto error = builder.run(std::move(nodes), before)) return *error;
-    if (auto error = builder.firstError()) return *error;
-    auto library = builder.product("scripts");
-    if (auto* error = std::get_if<Error>(&library)) return *error;
-    NativeScripts out{std::get<0>(std::move(library)), compiler.name, std::size_t(code.compiled), {}};
-    for (const auto& each : code.refused)
-        if (each.find(" <eval>: ") == each.npos) out.interpreted.push_back(each);  // The body of a module or library runs once.
-    return out;
 }
 }

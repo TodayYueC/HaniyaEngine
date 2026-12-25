@@ -68,6 +68,30 @@ Result<base::Tick> Request::readTick() const {
     return *tick;
 }
 
+namespace {
+// Why an operator does not take a parameter: it has another name, or its value another kind.
+Error unfit(const std::string& called, const Operator& op, const std::string& name, const std::string& where) {
+    const auto list = [](const std::vector<std::string>& of) {
+        std::string out;
+        for (const auto& each : of) out += (out.empty() ? "" : ", ") + each;
+        return out;
+    };
+    const auto wanted = [&]() -> std::string {
+        if (op.defaults.contains(name)) return "a number";
+        if (op.arrayDefaults.contains(name)) return "a list of numbers";
+        if (const auto it = op.paramMeta.find(name); op.stringDefaults.contains(name)) return it != op.paramMeta.end() && !it->second.choices.empty() ? "one of " + list(it->second.choices) : "a text";
+        return op.blobs.contains(name) ? "a TypedArray" : "";
+    }();
+    if (!wanted.empty()) return {ErrorCode::InvalidValue, where, "parameter " + name + " of " + called + " expects " + wanted};
+    std::vector<std::string> known;
+    const auto add = [&](const auto& of) { for (const auto& each : of) known.push_back(each.first); };
+    add(op.defaults), add(op.stringDefaults), add(op.arrayDefaults), add(op.blobs);
+    std::sort(known.begin(), known.end());
+    known.erase(std::unique(known.begin(), known.end()), known.end());
+    return {ErrorCode::InvalidValue, where, name + " is not a parameter of " + called + (known.empty() ? ", which takes none" : ", which takes " + list(known))};
+}
+}  // namespace
+
 Result<Prepared> prepare(const Registry& registry, const Node& node, std::string where, std::uint64_t sessionSeed) {
     const auto found = registry.operators().find(node.op);
     if (found == registry.operators().end()) return Error{ErrorCode::InvalidValue, where, "unknown operator " + node.op};
@@ -81,8 +105,8 @@ Result<Prepared> prepare(const Registry& registry, const Node& node, std::string
                          : std::to_string(op.inputs) + ".." + std::to_string(maxIn)) + " inputs"};
     Prepared out{&node, &op, {}, op.defaults, op.stringDefaults, op.arrayDefaults};
     for (const auto& [name, value] : node.params) {
-        if (!out.params.contains(name) || !std::isfinite(value))
-            return Error{ErrorCode::InvalidValue, where, "unknown or non-finite parameter " + name};
+        if (!out.params.contains(name)) return unfit(node.op, op, name, where);
+        if (!std::isfinite(value)) return Error{ErrorCode::InvalidValue, where, "parameter " + name + " is not a finite number"};
         if (auto it = op.paramMeta.find(name); it != op.paramMeta.end()) {
             if (it->second.integer && value != std::floor(value))
                 return Error{ErrorCode::InvalidValue, where, "parameter " + name + " must be an integer"};
@@ -94,7 +118,7 @@ Result<Prepared> prepare(const Registry& registry, const Node& node, std::string
         out.params[name] = value;
     }
     for (const auto& [name, value] : node.options) {
-        if (!out.options.contains(name)) return Error{ErrorCode::InvalidValue, where, "unknown option " + name};
+        if (!out.options.contains(name)) return unfit(node.op, op, name, where);
         if (auto it = op.paramMeta.find(name); it != op.paramMeta.end() && !it->second.choices.empty()) {
             if (std::find(it->second.choices.begin(), it->second.choices.end(), value) == it->second.choices.end())
                 return Error{ErrorCode::InvalidValue, where, "invalid value '" + value + "' for option " + name};
@@ -102,13 +126,13 @@ Result<Prepared> prepare(const Registry& registry, const Node& node, std::string
         out.options[name] = value;
     }
     for (const auto& [name, values] : node.arrays) {
-        if (!out.arrays.contains(name)) return Error{ErrorCode::InvalidValue, where, "unknown array " + name};
+        if (!out.arrays.contains(name)) return unfit(node.op, op, name, where);
         if (!std::all_of(values.begin(), values.end(), [](double v) { return std::isfinite(v); }))
             return Error{ErrorCode::InvalidValue, where, "non-finite value in array " + name};
         out.arrays[name] = values;
     }
     for (const auto& [name, data] : node.blobs)
-        if (!op.blobs.contains(name)) return Error{ErrorCode::InvalidValue, where, "parameter " + name + " does not take a TypedArray"};
+        if (!op.blobs.contains(name)) return unfit(node.op, op, name, where);
     out.seed = node.lifetime == Lifetime::Static ? node.seed : base::Hasher{}.u64(node.seed).u64(sessionSeed).value();
     out.where = std::move(where);
     return out;

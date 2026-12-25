@@ -46,6 +46,7 @@ struct NetRequest {
     bool reliable = true;
     std::uint8_t channel = 0;     // Below 64. Reliable messages of one channel arrive in order.
     std::uint16_t port = 0;       // 0 lets the system choose.
+    std::string own;              // The address of this computer that a host listens at; empty is all of them.
     std::uint32_t peers = 32;     // The most that a host takes.
     std::uint32_t peer = everyone;  // Of a host, for Send and Close.
     std::uint32_t code = 1000;    // Of Close, for WebSockets.

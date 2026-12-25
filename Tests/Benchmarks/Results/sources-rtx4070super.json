@@ -1,0 +1,249 @@
+{
+ "gpu": "0",
+ "size": [
+  1920,
+  1080
+ ],
+ "rounds": 7,
+ "worlds": {
+  "Block": {
+   "coded": {
+    "contentBytes": 2823673,
+    "releaseBytes": 5559998,
+    "cpu": {
+     "medianMs": 0.644,
+     "rounds": [
+      0.644,
+      0.689,
+      0.705,
+      0.71,
+      0.614,
+      0.62,
+      0.613
+     ],
+     "toCoded": 0.0
+    },
+    "gpu": {
+     "medianMs": 0.628,
+     "rounds": [
+      0.628,
+      0.624,
+      0.628,
+      0.635,
+      0.636,
+      0.631,
+      0.628
+     ],
+     "toCoded": 0.0
+    },
+    "gpuBytes": 119762288,
+    "pixelsUnlikeCoded": 0,
+    "largestDifferenceToCoded": 0,
+    "draws": {
+     "calls": 15,
+     "dispatches": 12,
+     "instances": 24514,
+     "triangles": 4111043
+    }
+   },
+   "imported": {
+    "contentBytes": 3140690,
+    "releaseBytes": 5877017,
+    "cpu": {
+     "medianMs": 0.707,
+     "rounds": [
+      0.722,
+      0.74,
+      0.728,
+      0.707,
+      0.622,
+      0.667,
+      0.669
+     ],
+     "toCoded": 0.0978
+    },
+    "gpu": {
+     "medianMs": 0.626,
+     "rounds": [
+      0.622,
+      0.626,
+      0.623,
+      0.644,
+      0.63,
+      0.629,
+      0.625
+     ],
+     "toCoded": -0.0032
+    },
+    "gpuBytes": 119762288,
+    "pixelsUnlikeCoded": 7,
+    "largestDifferenceToCoded": 104,
+    "draws": {
+     "calls": 15,
+     "dispatches": 12,
+     "instances": 24514,
+     "triangles": 4111043
+    }
+   },
+   "mixed": {
+    "contentBytes": 2883339,
+    "releaseBytes": 5619664,
+    "cpu": {
+     "medianMs": 0.635,
+     "rounds": [
+      0.672,
+      0.673,
+      0.679,
+      0.628,
+      0.634,
+      0.627,
+      0.635
+     ],
+     "toCoded": -0.014
+    },
+    "gpu": {
+     "medianMs": 0.631,
+     "rounds": [
+      0.624,
+      0.633,
+      0.624,
+      0.631,
+      0.632,
+      0.628,
+      0.638
+     ],
+     "toCoded": 0.0048
+    },
+    "gpuBytes": 119762288,
+    "pixelsUnlikeCoded": 5,
+    "largestDifferenceToCoded": 28,
+    "draws": {
+     "calls": 15,
+     "dispatches": 12,
+     "instances": 24514,
+     "triangles": 4111043
+    }
+   }
+  },
+  "Board": {
+   "coded": {
+    "contentBytes": 3327770,
+    "releaseBytes": 6074021,
+    "cpu": {
+     "medianMs": 1.732,
+     "rounds": [
+      1.951,
+      1.732,
+      1.822,
+      1.702,
+      1.735,
+      1.705,
+      1.702
+     ],
+     "toCoded": 0.0
+    },
+    "gpu": {
+     "medianMs": 0.105,
+     "rounds": [
+      0.105,
+      0.105,
+      0.105,
+      0.104,
+      0.105,
+      0.104,
+      0.105
+     ],
+     "toCoded": 0.0
+    },
+    "gpuBytes": 73296800,
+    "pixelsUnlikeCoded": 0,
+    "largestDifferenceToCoded": 0,
+    "draws": {
+     "calls": 2,
+     "dispatches": 3,
+     "instances": 17400,
+     "triangles": 34800
+    }
+   },
+   "imported": {
+    "contentBytes": 3328798,
+    "releaseBytes": 6075053,
+    "cpu": {
+     "medianMs": 1.761,
+     "rounds": [
+      1.851,
+      1.779,
+      1.761,
+      1.734,
+      1.734,
+      1.718,
+      1.84
+     ],
+     "toCoded": 0.0167
+    },
+    "gpu": {
+     "medianMs": 0.105,
+     "rounds": [
+      0.105,
+      0.105,
+      0.105,
+      0.104,
+      0.105,
+      0.104,
+      0.105
+     ],
+     "toCoded": 0.0
+    },
+    "gpuBytes": 73296800,
+    "pixelsUnlikeCoded": 0,
+    "largestDifferenceToCoded": 0,
+    "draws": {
+     "calls": 2,
+     "dispatches": 3,
+     "instances": 17400,
+     "triangles": 34800
+    }
+   },
+   "mixed": {
+    "contentBytes": 3328283,
+    "releaseBytes": 6074535,
+    "cpu": {
+     "medianMs": 1.717,
+     "rounds": [
+      1.897,
+      1.717,
+      1.705,
+      1.779,
+      1.729,
+      1.712,
+      1.693
+     ],
+     "toCoded": -0.0087
+    },
+    "gpu": {
+     "medianMs": 0.104,
+     "rounds": [
+      0.105,
+      0.104,
+      0.104,
+      0.105,
+      0.104,
+      0.104,
+      0.104
+     ],
+     "toCoded": -0.0095
+    },
+    "gpuBytes": 73296800,
+    "pixelsUnlikeCoded": 0,
+    "largestDifferenceToCoded": 0,
+    "draws": {
+     "calls": 2,
+     "dispatches": 3,
+     "instances": 17400,
+     "triangles": 34800
+    }
+   }
+  }
+ },
+ "device": "NVIDIA GeForce RTX 4070 SUPER"
+}

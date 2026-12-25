@@ -57,6 +57,7 @@ defineSystem({ name: "web", run(ctx) {
     wrong("timeout", () => net.fetch(at, { timeout: -1 }));
     wrong("ws", () => net.socket(at));
     wrong("port", () => net.host({ port: 70000 }));
+    wrong("address", () => net.host({ address: 7 }));
     wrong("fetch", () => fetch(at));
   }
   for (const [name, p] of Object.entries(asked)) if (p.state !== "waiting" && !seen.has(name)) {
@@ -125,11 +126,14 @@ void testSockets(const fs::path& tmp) {
 // 300 reliable messages in order and a large one, both ways, over a connection that loses one packet in twenty.
 // Of 300 unreliable ones about 240 arrive: some are lost and some overtaken. Nothing else may keep them back, however much the delay varies.
 const char* links = R"js(import { defineSystem } from "@haniya/engine";
-let host, a, b, full, taken, nobody, next = 0, back = 0, sent = 0, large = 0, loose = 0, seen = -1, end = 0; const said = new Set();
+let host, a, b, full, taken, nobody, own, near, foreign, noAddress, next = 0, back = 0, sent = 0, large = 0, loose = 0, seen = -1, end = 0; const said = new Set();
 const say = (s) => { if (!said.has(s)) { said.add(s); console.log(s); } };
 defineSystem({ name: "links", run(ctx) {
   const { net } = ctx;
-  if (!host) { host = net.host({ port: $HOST, peers: 2, timeout: 2 }); taken = net.host({ port: $HOST }); nobody = net.join("127.0.0.1:$NOBODY", { timeout: 1 }); }
+  if (!host) { host = net.host({ port: $HOST, peers: 2, timeout: 2 }); taken = net.host({ port: $HOST }); nobody = net.join("127.0.0.1:$NOBODY", { timeout: 1 });
+    own = net.host({ address: "127.0.0.1" }); foreign = net.host({ address: "203.0.113.7" }); noAddress = net.host({ address: "home" }); }
+  if (own.state === "open" && !near) near = net.join("127.0.0.1:" + own.port);
+  if (own.receive().some(e => e.type === "joined")) { say("joined at an address"); own.close(); }
   if (host.state === "open" && !a) { say("port " + (host.port === $HOST) + " " + Array.isArray(host.addresses)); a = net.join("127.0.0.1:$RELAY"); }
   if (a?.state === "open" && !b) { b = net.join("localhost:$HOST"); a.send(new Uint8Array(400000).fill(7), { channel: 1 }); }
   if (host.peers.length === 2 && !full) full = net.join("127.0.0.1:$HOST");
@@ -146,7 +150,7 @@ defineSystem({ name: "links", run(ctx) {
   }
   for (const m of a?.receive() ?? []) if (m === "all") say("a heard all"); else if (Number(m) !== back++) console.log("OUT OF ORDER back " + m);
   for (const m of b?.receive() ?? []) say("b heard " + m);
-  for (const [name, c] of Object.entries({ taken, nobody, full })) if (c?.state === "closed") say(name + " " + c.error?.code);
+  for (const [name, c] of Object.entries({ taken, nobody, full, foreign, noAddress })) if (c?.state === "closed") say(name + " " + c.error?.code);
   if (back === 300 && large && said.has("a heard all") && said.has("b heard all") && full?.state === "closed" && nobody.state === "closed") {
     if (!end) { end = 1; say("counted " + loose); say(`large ${large} loose ${loose > 150 && loose < 300} ping ${a.ping > 0.06 && a.ping < 0.4} peers ${host.peers.length}`); a.close(); host.peers[1].close(); }
     if (end === 1 && a.state === "closed" && b.state === "closed" && host.peers.length === 0) { end = 2; say(`a ${a.error} b ${b.error}`); host.close(); }
@@ -161,7 +165,7 @@ void testLinks(const fs::path& tmp) {
     const auto log = play(game, 40, 16);  // At the pace of a game: messages sent closer together overtake each other more often.
     std::cout << log;
     for (const char* bad : {"OUT OF ORDER", "BROKEN", "OLDER"}) check(log.find(bad) == log.npos, log);
-    for (const char* part : {"port true true", "joined 1 true", "joined 2 true", "taken denied", "nobody unreachable", "full full", "large 400000 loose true ping true peers 2",
+    for (const char* part : {"port true true", "joined 1 true", "joined 2 true", "taken denied", "foreign denied", "noAddress denied", "joined at an address", "nobody unreachable", "full full", "large 400000 loose true ping true peers 2",
                              "left 1 closed false", "a null b null"})
         expect(log, part);
     replayed(game);

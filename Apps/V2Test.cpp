@@ -34,7 +34,7 @@ Json play(V2Host& host, std::size_t index, std::uint64_t maxSteps) {
             const auto steps = turn.at("steps").get<std::uint64_t>();
             for (std::uint64_t i = 0; i < steps; ++i) {
                 if (tick() >= maxSteps)
-                    return {{"step", tick()}, {"what", "the test ended within --max-steps"}, {"expected", maxSteps}, {"actual", "still running"}};
+                    return {{"step", tick()}, {"what", "the test ended in time; --max-steps, or maxSteps of the test, lets it take longer"}, {"expected", maxSteps}, {"actual", "still running"}};
                 host.step();
                 if (tick() == 1) host.checkDrawn();
                 if (i == 0) apply(turn.at("after"));
@@ -67,9 +67,12 @@ Json runTests(V2Host& host, const std::filesystem::path& project, const std::str
             host.close();
             host.open(project, 1);
         }
+        auto input = host.session->input();
+        input.system.arguments = tests[i].arguments;
+        host.session->setInput(input);
         if (!records.empty()) v2host::check(host.session->recordStart(host.session->manifest().tickHz));
         const auto start = std::chrono::steady_clock::now();
-        auto failure = play(host, i, maxSteps);
+        auto failure = play(host, i, tests[i].maxSteps ? tests[i].maxSteps : maxSteps);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         const bool passed = failure.is_null();
         Json item = {{"test", tests[i].name}, {"source", tests[i].location}, {"passed", passed},
