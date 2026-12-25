@@ -51,6 +51,9 @@ HaniyaContentOutput ContentSink::output() {
     out.encoded_image = [](void* c, const char* name, const void* bytes, std::size_t size, std::uint32_t usage, std::uint32_t* i) -> int32_t {
         return guard(c, i, [&](ContentSink& s) { return s.encoded(name, bytes, size, usage); });
     };
+    out.data = [](void* c, const char* type, const void* bytes, std::size_t size) -> int32_t {
+        return guard(c, nullptr, [&](ContentSink& s) { return s.data(type, bytes, size), 0u; });
+    };
     out.material = [](void* c, const HaniyaMaterialDesc* d, std::uint32_t* i) -> int32_t {
         return guard(c, i, [&](ContentSink& s) { return s.material(known(d, "material")); });
     };
@@ -312,8 +315,20 @@ void ContentSink::sound(const HaniyaSoundDesc& d) {
     copy(out.samples, d.samples, std::size_t(d.frames) * d.channels);
 }
 
+void ContentSink::data(const char* type, const void* bytes, std::size_t size) {
+    require(!data_, "data", "only one piece of data can be handed over");
+    require(bytes || !size, "data", "has a size and no bytes");
+    afford(double(size));
+    const auto* from = static_cast<const std::uint8_t*>(bytes);
+    data_.emplace(content::DataAsset{{from, from + size}, type ? type : ""});
+}
+
 Result<content::Value> ContentSink::take(HaniyaContentKind kind) {
     if (failed_) return *failed_;
+    if (kind == HANIYA_CONTENT_DATA) {
+        if (!data_) return Error{ErrorCode::InvalidValue, name_, "handed over no data"};
+        return content::Value{std::move(*data_)};
+    }
     if (kind == HANIYA_CONTENT_SOUND) {
         if (!sound_) return Error{ErrorCode::InvalidValue, name_, "handed over no sound"};
         if (auto error = content::validate(*sound_)) return *error;

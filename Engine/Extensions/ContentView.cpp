@@ -63,7 +63,10 @@ ContentView::ContentView(const content::Value& value) {
     } else if (const auto* font = std::get_if<content::FontAsset>(&value)) {
         kind_ = HANIYA_CONTENT_FONT;
         font_ = font;
-    } else throw Error{ErrorCode::InvalidValue, {}, "extensions take models, images, sounds and fonts, not " + std::string(content::valueKind(value)) + " content"};
+    } else if (const auto* bytes = std::get_if<content::DataAsset>(&value)) {
+        kind_ = HANIYA_CONTENT_DATA;
+        data_ = bytes;
+    } else throw Error{ErrorCode::InvalidValue, {}, "extensions take models, images, sounds, fonts and data, not " + std::string(content::valueKind(value)) + " content"};
 }
 
 void ContentView::image(const content::ImageAsset& asset) {
@@ -123,6 +126,24 @@ const float* ContentView::values(const render::MeshData& m, const render::Vertex
         out.insert(out.end(), v.begin(), v.begin() + std::ptrdiff_t(width));
     }
     return out.data();
+}
+
+HaniyaMeshDesc ContentView::positions(const render::MeshData& m, std::vector<float>& store) {
+    HaniyaMeshDesc d{};
+    d.struct_size = sizeof(d);
+    d.topology = std::uint32_t(m.topology);
+    d.vertex_count = render::vertexCount(m), d.index_count = std::uint32_t(m.indices.size());
+    d.indices = m.indices.data();
+    d.positions = data(m.positions);
+    d.material = -1, d.node = HANIYA_LATER;
+    if (!m.layout.empty()) {
+        for (std::uint32_t i = 0; i < d.vertex_count; ++i) {
+            const auto p = render::vertexPosition(m, i);
+            store.insert(store.end(), {p.x, p.y, p.z});
+        }
+        d.positions = store.data();
+    }
+    return d;
 }
 
 void ContentView::mesh(const content::MeshAsset& asset) {
@@ -189,6 +210,7 @@ HaniyaContentView ContentView::get() {
     v.nodes = nodes_.data(), v.node_count = std::uint32_t(nodes_.size());
     v.sound = kind_ == HANIYA_CONTENT_SOUND ? &sound_ : nullptr;
     if (font_) v.font = font_->bytes.data(), v.font_size = font_->bytes.size(), v.font_face = font_->face;
+    if (data_) v.data = data_->bytes.data(), v.data_size = data_->bytes.size(), v.data_type = data_->type.c_str();
     v.ctx = this;
     v.texels = [](void* ctx, std::uint32_t index, float* rgba) -> int32_t {
         const auto& textures = static_cast<ContentView*>(ctx)->textures_;

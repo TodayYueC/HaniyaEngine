@@ -12,6 +12,8 @@ public:
     ContentView(const ContentView&) = delete;
     ContentView& operator=(const ContentView&) = delete;
     HaniyaContentView get();
+    // Only what is needed to touch a mesh; `store` holds positions that the mesh has in another form.
+    static HaniyaMeshDesc positions(const render::MeshData&, std::vector<float>& store);
 
 private:
     void image(const content::ImageAsset&);
@@ -28,6 +30,7 @@ private:
     std::vector<HaniyaNodeDesc> nodes_;
     HaniyaSoundDesc sound_{};
     const content::FontAsset* font_ = nullptr;
+    const content::DataAsset* data_ = nullptr;
     std::vector<const render::TextureData*> textures_;
     // What the descriptions point to and the content does not hold in that form.
     std::deque<content::ImageAsset> unpacked_;

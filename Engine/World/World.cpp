@@ -167,6 +167,7 @@ void World::unlink(std::uint32_t slot) {
     auto& s = slots_[slot];
     if (s.parent == none) return;
     auto& p = slots_[s.parent];
+    touch(s.parent);
     (s.previous == none ? p.firstChild : slots_[s.previous].next) = s.next;
     (s.next == none ? p.lastChild : slots_[s.next].previous) = s.previous;
     s.parent = s.next = s.previous = none;
@@ -180,6 +181,18 @@ void World::link(std::uint32_t slot, std::uint32_t parent) {
     s.next = none;
     (p.lastChild == none ? p.firstChild : slots_[p.lastChild].next) = slot;
     p.lastChild = slot;
+    touch(parent);
+}
+
+void World::touch(std::uint32_t slot) noexcept {
+    ++moves_;
+    for (; slot != none; slot = slots_[slot].parent) slots_[slot].changed = moves_;
+}
+
+bool World::movedSince(EntityHandle handle, std::uint64_t since) const noexcept {
+    for (auto s = handle.slot; s != none; s = slots_[s].parent)
+        if (slots_[s].moved > since) return true;
+    return false;
 }
 
 void World::markDirty(std::uint32_t slot) {
@@ -222,6 +235,7 @@ Status World::writeTransform(EntityHandle handle, const Transform& local) {
         transforms_->insert(handle, local);
         ++structureVersion_;
     }
+    slots_[handle.slot].moved = ++moves_;
     markDirty(handle.slot);
     return {};
 }
@@ -263,6 +277,7 @@ Status World::setParent(EntityHandle child, std::optional<EntityHandle> parent, 
     unlink(child.slot);
     if (parent) link(child.slot, target);
     slots_[child.slot].dirty = false;  // Force propagation below.
+    slots_[child.slot].moved = ++moves_;
     markDirty(child.slot);
     ++structureVersion_;
     return {};

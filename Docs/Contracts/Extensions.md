@@ -56,6 +56,24 @@
 - **实测**（1920×1080，RTX 4070 SUPER，11 个实体、其中 1 个网格每步重写）：建立加速结构 0.21 ms，带 8 条阴影光线与 1 条反射光线的场景 0.73 ms。UHD 770 不支持光线追踪，同一个游戏改用阴影贴图运行。两块显卡的校验层与同步校验均为 0 错误。
 - **未测**：Linux 上运行；RTX 之外的光追显卡；扩展自己向队列提交命令。
 
+## 3b. 系统读写世界（ABI 5，`M4-B`）
+
+除 `query` 外，`HaniyaSystemCtx` 还提供下面的函数，物理、导航等库靠它们工作。给出的指针到系统返回为止有效；读写仍须事先声明。
+
+| 函数 | 作用 |
+| --- | --- |
+| `entities`、`texts` | `defineComponent` 组件的全部实体，以及文字字段 |
+| `poses`、`set_poses`、`parents` | 世界中的位置与朝向，含全部父级；写入时自动换算到父级之下，缩放不变 |
+| `moves`、`changes` | 某一时刻之后哪些实体被移动、哪些增减了组件或子级，用来跳过没有变化的 |
+| `shown`、`meshes`、`geometry` | 实体及其子级显示的网格、变换与顶点；网格被修改后版本号不同 |
+| `data` | 已载入的 `data` 内容，例如构建时算好的碰撞形状 |
+| `name` | 实体的名字与创建它的源码行，用于报错 |
+
+- **数据内容**：输出种类 `HANIYA_CONTENT_DATA` 保存任意字节与一个说明它是什么的 `type`。脚本用 `gen.data({ bytes, type })` 制作，用 `ctx.readData` 读取。
+- **`haniya/ext_table.hpp`**（可选，只依赖 `ext.hpp`）：把组件的列读成表，指出新增、改变与消失的行；提供按实体查找的 `ByEntity`、带位置的报错 `wrong`、存档用的 `save` / `load` 与 `toText` / `fromText`。两个物理包是完整用法。
+- 注册结束后仍可以用 `Host::log` 写日志。
+- **Linux 上能否卸载**：带析构函数的 `thread_local` 变量和对外可见的模板会让系统一直保留动态库，重载扩展时仍运行旧代码。临时结果请放进扩展自己的状态，并隐藏内部符号；`cmake/Packages.cmake` 的 `haniya_package` 已按此设置。
+
 ## 4. 安全边界与生命周期
 
 - `project.haniya` 的 `extensions` 必须是工程内的干净相对路径，省略后缀时按平台补全。
@@ -64,4 +82,4 @@
 
 ## 5. 验证
 
-`ctest -R Extensions` 覆盖：缓冲区返回、`ext_stripes` 图像算子、读取相邻文件的 `.tri` 导入器、`ext_fill` GPU 算子、对 `core.Transform` 的原生查询，以及 ABI 过新、没有 ABI 符号、注册失败、重复名称与越界路径。`ctest -R ExtensionContent` 覆盖：散布模型时共用网格并保留灯光与清漆、改写网格与材质、16 位浮点与压缩贴图作输入、声音、三种方式做字体与字体导入器、七种用错的写法。`Samples/Games/Starter/Extensions` 是随样例打包的真实用法。
+`ctest -R Extensions` 覆盖：缓冲区返回、`ext_stripes` 图像算子、读取相邻文件的 `.tri` 导入器、`ext_fill` GPU 算子、对 `core.Transform` 的原生查询，以及 ABI 过新、没有 ABI 符号、注册失败、重复名称与越界路径。`ctest -R ExtensionContent` 覆盖：散布模型时共用网格并保留灯光与清漆、改写网格与材质、16 位浮点与压缩贴图作输入、声音、三种方式做字体与字体导入器、七种用错的写法、数据内容作输入与输出、在旋转并缩放过的父级下按世界位置摆放。`Samples/Games/Starter/Extensions` 是随样例打包的真实用法。

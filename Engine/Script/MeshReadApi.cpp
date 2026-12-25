@@ -1,4 +1,4 @@
-// ctx.readMesh and generator.readModel: the geometry of meshes that exist, whoever made them, as the plain arrays that
+// ctx.readMesh, ctx.readData and generator.readModel: the geometry of meshes that exist, whoever made them, as the plain arrays that
 // createMesh, gen.mesh and geometry.* take.
 #include "Internal.hpp"
 
@@ -67,6 +67,17 @@ JSValue jsReadMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     const auto* mesh = inst->host->services.resources->mesh(std::get<render::MeshHandle>(handle));
     if (!mesh) return throwError(ctx, Error{ErrorCode::StaleHandle, "readMesh", "the mesh was released, or was made in this step and can be read from the next one on"});
     return readable(ctx, *mesh);
+}
+
+JSValue jsReadData(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    const auto key = argc ? assetKeyOf(ctx, argv[0]) : std::string{};
+    if (key.empty()) return throwError(ctx, Error{ErrorCode::InvalidValue, "readData", "expected what defineAsset returned, or its key"});
+    const auto value = inst->contentGraph ? inst->contentGraph->products().find(key) : decltype(inst->contentGraph->products().end()){};
+    if (!inst->contentGraph || value == inst->contentGraph->products().end() || value->second.internal) return throwError(ctx, noAsset(*inst, key));
+    const auto* data = std::get_if<content::DataAsset>(value->second.value.get());
+    if (!data) return throwError(ctx, Error{ErrorCode::InvalidValue, key, "is " + std::string(content::valueKind(*value->second.value)) + " content; readData gives what gen.data made"});
+    return jsNewTypedArray(ctx, JS_TYPED_ARRAY_UINT8, data->bytes.data(), data->bytes.size());
 }
 
 JSValue modelGeometry(JSContext* ctx, const content::ModelAsset& model) {

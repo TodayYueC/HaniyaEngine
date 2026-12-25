@@ -208,18 +208,19 @@ std::span<T> column(const HaniyaBatch& batch, const char* component, const char*
     return {static_cast<T*>(view.data), view.count};
 }
 
+// Registers while haniya_extension_register runs; log may be called for as long as the library is loaded.
 class Host {
 public:
-    explicit Host(const HaniyaHostApi* api) noexcept : api_(api) {}
+    explicit Host(const HaniyaHostApi* api) noexcept : api_(*api) {}
 
     bool valid() const noexcept {
-        return api_ && api_->abi_version == HANIYA_EXT_ABI_VERSION && api_->struct_size >= sizeof(HaniyaHostApi);
+        return api_.abi_version == HANIYA_EXT_ABI_VERSION && api_.struct_size >= sizeof(HaniyaHostApi);
     }
 
     int32_t registerFunction(const char* name, const char* dtsSig, HaniyaTsNativeFn fn,
                              void* user = nullptr, HaniyaExtError* err = nullptr) const noexcept {
         HaniyaTsFnDesc d{sizeof(HaniyaTsFnDesc), name, dtsSig, fn, user};
-        return api_->register_ts_function(api_->host_ctx, &d, err);
+        return api_.register_ts_function(api_.host_ctx, &d, err);
     }
 
     int32_t registerOperator(const char* name, uint32_t version, std::span<const HaniyaOpParamDesc> params,
@@ -236,22 +237,22 @@ public:
     // Fills in struct_size. For operators that take other content.
     int32_t registerOperator(HaniyaOperatorDesc desc, HaniyaExtError* err = nullptr) const noexcept {
         desc.struct_size = sizeof(desc);
-        return api_->register_operator(api_->host_ctx, &desc, err);
+        return api_.register_operator(api_.host_ctx, &desc, err);
     }
 
     int32_t registerEvent(const char* name, std::span<const HaniyaEventField> fields, HaniyaExtError* err = nullptr) const noexcept {
         HaniyaEventDesc d{sizeof(HaniyaEventDesc), name, fields.data(), static_cast<uint32_t>(fields.size())};
-        return api_->register_event(api_->host_ctx, &d, err);
+        return api_.register_event(api_.host_ctx, &d, err);
     }
 
     // Fills in struct_size.
     int32_t registerImporter(HaniyaImporterDesc desc, HaniyaExtError* err = nullptr) const noexcept {
         desc.struct_size = sizeof(desc);
-        return api_->register_importer(api_->host_ctx, &desc, err);
+        return api_.register_importer(api_.host_ctx, &desc, err);
     }
     int32_t registerGpuOperator(HaniyaGpuOperatorDesc desc, HaniyaExtError* err = nullptr) const noexcept {
         desc.struct_size = sizeof(desc);
-        return api_->register_gpu_operator(api_->host_ctx, &desc, err);
+        return api_.register_gpu_operator(api_.host_ctx, &desc, err);
     }
 
     int32_t registerSystem(const char* name, HaniyaPhase phase,
@@ -266,15 +267,15 @@ public:
             after.empty() ? nullptr : after.data(), static_cast<uint32_t>(after.size()),
             before.empty() ? nullptr : before.data(), static_cast<uint32_t>(before.size()),
             fn, user};
-        return api_->register_system(api_->host_ctx, &d, err);
+        return api_.register_system(api_.host_ctx, &d, err);
     }
 
     void log(int32_t level, const char* msg) const noexcept {
-        if (api_ && api_->log) api_->log(api_->host_ctx, level, msg);
+        api_.log(api_.host_ctx, level, msg);
     }
 
 private:
-    const HaniyaHostApi* api_{};
+    HaniyaHostApi api_;
 };
 
 }  // namespace haniya::ext

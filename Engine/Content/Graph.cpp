@@ -18,6 +18,7 @@ std::string_view valueKind(const Value& value) noexcept {
     if (std::holds_alternative<FontAsset>(value)) return "font";
     if (std::holds_alternative<SurfaceAsset>(value)) return "material";
     if (std::holds_alternative<SceneAsset>(value) || std::holds_alternative<SceneFile>(value)) return "scene";
+    if (std::holds_alternative<DataAsset>(value)) return "data";
     return "unknown";
 }
 

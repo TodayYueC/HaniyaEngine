@@ -14,7 +14,7 @@ std::vector<std::string> list(const char* const* names) {
 }
 
 const char* kindName(std::uint32_t kind) {
-    constexpr const char* names[] = {"model", "image", "sound", "font", "any"};
+    constexpr const char* names[] = {"model", "image", "sound", "font", "data", "any"};
     return names[kind];
 }
 
@@ -156,7 +156,7 @@ private:
 
 int32_t registerOperator(void* host, const HaniyaOperatorDesc* d, HaniyaExtError* err) {
     auto& self = *static_cast<Staging*>(host);
-    if (!d || d->struct_size < sizeof(*d) || !plainName(d->name) || !d->evaluate || d->output > HANIYA_CONTENT_FONT)
+    if (!d || d->struct_size < sizeof(*d) || !plainName(d->name) || !d->evaluate || d->output > HANIYA_CONTENT_DATA)
         return refuse(err, HANIYA_EXT_INVALID_VALUE, "invalid HaniyaOperatorDesc");
     const std::string name = d->name;
     if (self.registry->operators().contains(name) ||

@@ -19,6 +19,7 @@ std::size_t bytesUsed(const ContourSet& profile) {
 
 std::size_t bytesUsed(const SoundAsset& sound) { return sound.samples.size() * sizeof(float); }
 std::size_t bytesUsed(const FontAsset& font) { return font.bytes.size(); }
+std::size_t bytesUsed(const DataAsset& data) { return data.bytes.size(); }
 std::size_t bytesUsed(const SurfaceAsset&) { return sizeof(SurfaceAsset); }
 std::size_t bytesUsed(const SceneAsset& scene) { return scene.objects.size() * sizeof(PlacedObject); }
 std::size_t bytesUsed(const SceneFile& scene) { return scene.objects.size() * sizeof(FileObject); }

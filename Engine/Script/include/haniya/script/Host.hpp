@@ -34,6 +34,10 @@ public:
     static Result<ColumnView> columnOf(world::StepContext& step, std::string_view component,
                                        std::string_view field, bool write);
 
+    // The entities of such a component and its texts, in the order of the column.
+    static Result<std::span<const EntityHandle>> entitiesOf(world::StepContext& step, std::string_view component);
+    static Result<std::span<const std::string>> textsOf(world::StepContext& step, std::string_view component, std::string_view field);
+
     // ctx.query for native systems: copies of the columns, built-in components included. Changes to
     // declared writes are checked and stored when run returns without an error.
     [[nodiscard]] Status query(world::StepContext& step, const std::vector<std::string>& components,
@@ -68,6 +72,8 @@ public:
     };
     std::optional<Model> model(const std::string& key) const;
     std::shared_ptr<const content::Value> content(const std::string& key) const;  // Null when there is none.
+    std::uint64_t contentVersion(const std::string& key) const;                   // Another number when it was made anew; 0 when there is none.
+    const render::Resources* resources() const noexcept;
     bool declares(const std::string& content) const;  // Also when it is not loaded.
     // The content a resource was made from: a model and which of its meshes or materials, or a material.
     struct Made {

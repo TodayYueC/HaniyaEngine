@@ -43,6 +43,10 @@ std::uint64_t digest(const ImageAsset& a) {
     return h.value();
 }
 
+std::uint64_t digest(const DataAsset& a) {
+    return base::Hasher{}.text("data/1").text(a.type).text({reinterpret_cast<const char*>(a.bytes.data()), a.bytes.size()}).value();
+}
+
 std::uint64_t digest(const SoundAsset& a) {
     base::Hasher h;
     h.text("sound/1").u64(a.sampleRate).u64(a.channels).u64(a.frames).f64(a.seconds).text(a.sourceFormat);

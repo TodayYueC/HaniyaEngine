@@ -1,6 +1,7 @@
 // An extension whose operators take other content, and that reads and makes fonts. Only the public headers are used.
-#include <haniya/ext.hpp>
+#include <haniya/ext_table.hpp>
 #include <cmath>
+#include <optional>
 #include <string>
 
 namespace {
@@ -124,6 +125,51 @@ int32_t readShapes(void* user, const HaniyaImportRequest* req, const HaniyaConte
     return shapes(user, out, "File", float(static_cast<const char*>(req->bytes)[4 + req->face] - '0'));
 }
 
+// The corners of all meshes as data, and data the other way round.
+int32_t corners(void*, const HaniyaOpRequest* req, const HaniyaContentOutput* out, HaniyaExtError*) {
+    std::vector<float> all;
+    for (const auto& mesh : meshesOf(inputsOf(req)[0])) all.insert(all.end(), mesh.positions, mesh.positions + size_t(mesh.vertex_count) * 3);
+    return out->data(out->ctx, "content_ext corners", all.data(), all.size() * sizeof(float));
+}
+int32_t reversed(void*, const HaniyaOpRequest* req, const HaniyaContentOutput* out, HaniyaExtError*) {
+    const auto& from = inputsOf(req)[0];
+    std::string bytes(static_cast<const char*>(from.data), from.data_size);
+    return out->data(out->ctx, (std::string(from.data_type) + " reversed").c_str(), std::string(bytes.rbegin(), bytes.rend()).data(), bytes.size());
+}
+
+// Puts everything one higher in the world, whatever it hangs on, and checks what it is told about it.
+std::optional<Host> host;
+int32_t lift(void*, const HaniyaSystemCtx* ctx, HaniyaExtError* err) {
+    return caught(err, [&] {
+        const uint64_t list[] = {uint64_t{1} << 32, uint64_t{1} << 32 | 1, uint64_t{1} << 32 | 2};  // The first ones of a world.
+        const size_t count = std::size(list);
+        std::vector<HaniyaPose> at(count), now(count);
+        std::vector<uint64_t> above(count);
+        call([&](HaniyaExtError* e) { return ctx->poses(ctx->ctx, list, count, at.data(), e); });
+        call([&](HaniyaExtError* e) { return ctx->parents(ctx->ctx, list, count, above.data(), e); });
+        const auto since = ctx->moves(ctx->ctx);
+        std::vector<uint8_t> moved(count);
+        call([&](HaniyaExtError* e) { return ctx->changes(ctx->ctx, list, count, since, moved.data(), e); });
+        for (const auto one : moved) if (one) wrong("nothing has moved yet");
+        for (auto& pose : at) pose.position[1] += 1;
+        // Parents first.
+        for (size_t i = 0; i < count; ++i) call([&](HaniyaExtError* e) { return ctx->set_poses(ctx->ctx, list + i, 1, &at[i], e); });
+        call([&](HaniyaExtError* e) { return ctx->poses(ctx->ctx, list, count, now.data(), e); });
+        call([&](HaniyaExtError* e) { return ctx->changes(ctx->ctx, list, count, since, moved.data(), e); });
+        size_t hanging = 0;
+        for (size_t i = 0; i < count; ++i) {
+            hanging += above[i] != 0;
+            if (moved[i] != 1) wrong("it was moved, and nothing came or went");
+            for (int k = 0; k < 3; ++k) if (std::abs(now[i].position[k] - at[i].position[k]) > 1e-4f) wrong("it is not where it was put");
+            for (int k = 0; k < 4; ++k) if (std::abs(now[i].rotation[k] - at[i].rotation[k]) > 1e-4f) wrong("it is not turned as it was put");
+        }
+        for (size_t n = 0; n < 6; ++n) if (fromText(toText(std::string("\0\xff\x80z\x01", 5).substr(0, n))) != std::string("\0\xff\x80z\x01", 5).substr(0, n)) wrong("bytes as text");
+        host->log(0, ("lifted " + std::to_string(count) + ", " + std::to_string(hanging) + " of them hanging").c_str());
+        uint64_t gone = list[0] + (uint64_t{7} << 32);
+        if (HaniyaExtError why{}; ctx->poses(ctx->ctx, &gone, 1, now.data(), &why) == HANIYA_EXT_OK) wrong("an entity that is not there has a place");
+    });
+}
+
 // Mistakes, by their number.
 int32_t wrong(void*, const HaniyaOpRequest* req, const HaniyaContentOutput* out, HaniyaExtError*) {
     const auto place = node();
@@ -161,6 +207,12 @@ extern "C" HANIYA_EXT_EXPORT int32_t haniya_extension_register(const HaniyaHostA
     TRY(add("backwards", HANIYA_CONTENT_SOUND, backwards, kSound, {}));
     TRY(add("shape_font", HANIYA_CONTENT_FONT, shapeFont, {}, kWide));
     TRY(add("same_font", HANIYA_CONTENT_FONT, sameFont, kFont, {}));
+    static constexpr HaniyaOpInputDesc kData[] = {{"bytes", HANIYA_CONTENT_DATA, 0}};
+    TRY(add("corners", HANIYA_CONTENT_DATA, corners, kModel, {}));
+    TRY(add("reversed", HANIYA_CONTENT_DATA, reversed, kData, {}));
+    ::host.emplace(api);
+    static constexpr const char* kPlaces[] = {"core.Transform"};
+    TRY(host.registerSystem("content_ext.lift", HANIYA_PHASE_PRE_GAME, kPlaces, kPlaces, lift, nullptr, {}, {}, err));
     TRY(add("wrong", HANIYA_CONTENT_MODEL, wrong, kModel, kWhich));
     static constexpr const char* kShp[] = {".shp", nullptr};
     HaniyaImporterDesc font{};

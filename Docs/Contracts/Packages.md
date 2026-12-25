@@ -19,7 +19,7 @@
 
 ```json
 { "format": 1, "name": "@me/kit", "version": "1.0.0", "summary": "一句话说明", "use": "runtime",
-  "entry": "src/index.ts", "library": "my_kit", "abi": 4,
+  "entry": "src/index.ts", "library": "my_kit", "abi": 5,
   "dependencies": { "@haniya/other": "^1.0" }, "license": "MIT", "licenses": ["LICENSE.txt"] }
 ```
 
@@ -57,6 +57,7 @@ definePackage("@me/kit", {
 
 - `haniya v2` 的 `{ "op": "package", "name": "@me/kit", "question": … }` 在两步之间提问；`describe` 列出游戏使用的包。`question` 可以是什么由包的手册说明。
 - `ctx.capture(…, { packages: true })` 把每个包保存的内容放进 `WorldState.packages`，`ctx.restore` 交还。`keep(实体)` 与 `find(…)` 在实体与存档指针之间转换，已不存在的实体得到 `null`。没有这个包时写进 `lost`，不报错。
+- 与世界本身一样，包的状态在步末恢复，从下一步起生效。
 - 存档要求内容能写成 JSON；只在内存中使用（如回滚）时没有这个要求。
 
 ## 5. 测试

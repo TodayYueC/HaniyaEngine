@@ -641,6 +641,7 @@ JSValue modelNodes(JSContext* ctx, const content::ModelAsset& model);
 JSValue modelBounds(JSContext* ctx, const content::ModelAsset& model);
 JSValue modelGeometry(JSContext* ctx, const content::ModelAsset& model);
 JSValue jsReadMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsReadData(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCreateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsUpdateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);

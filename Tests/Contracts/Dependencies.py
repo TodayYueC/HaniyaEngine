@@ -159,6 +159,16 @@ def check_headers(file, text):
             raise ValueError(f"{label} -> {file.relative_to(root)} -> {name}")
 
 
+# Optional packages see the public headers for extensions and their own libraries, nothing else of the engine.
+packages = {"physics-jolt": ("Jolt/", "VHACD.h"), "physics-box2d": ("box2d/",)}
+
+
+def check_package(folder, file, text):
+    for name in re.findall(r'^\s*#\s*include\s*[<"]([^">]+)', text, re.M):
+        if not (re.fullmatch("[a-z0-9_]+", name) or name in ("haniya/ext.hpp", "haniya/ext_table.hpp") or name.startswith(packages[folder]) or (file.parent/name).is_file()):
+            raise ValueError(f"Packages/{folder} -> {file.name} -> {name}")
+
+
 def rejects(fn, *args):
     try:
         fn(*args)
@@ -176,6 +186,14 @@ if __name__ == "__main__":
         for path in directory.rglob("*"):
             if path.suffix in (".h",".hpp",".cpp",".inl",".cc"):
                 check_headers(path,path.read_text(encoding="utf8"))
+    for folder in (root/"Packages").iterdir():
+        for path in (folder/"native").glob("*.[ch]pp"):
+            check_package(folder.name, path, path.read_text(encoding="utf8"))
+    try:
+        check_package("physics-jolt", root/"Packages/physics-jolt/native/X.cpp", "#include <haniya/world/World.hpp>")
+        raise RuntimeError("a package may include the engine")
+    except ValueError:
+        pass
     rejects(check_target, "target_link_libraries(haniya_base PRIVATE Presentation)")
     rejects(check_target, "add_dependencies(haniya_base haniya_editor)")
     rejects(check_headers,base/"include"/"Public.hpp",'#include "../Base.cpp"')

@@ -39,6 +39,7 @@ void attachResourceMethods(JSContext* ctx, JSValue obj, Instance&) {
     attachModelMethods(ctx, obj);
     JS_SetPropertyStr(ctx, obj, "createMesh", JS_NewCFunction(ctx, jsCreateMesh, "createMesh", 1));
     JS_SetPropertyStr(ctx, obj, "readMesh", JS_NewCFunction(ctx, jsReadMesh, "readMesh", 1));
+    JS_SetPropertyStr(ctx, obj, "readData", JS_NewCFunction(ctx, jsReadData, "readData", 1));
     JS_SetPropertyStr(ctx, obj, "updateMesh", JS_NewCFunction(ctx, jsUpdateMesh, "updateMesh", 2));
     JS_SetPropertyStr(ctx, obj, "createTexture", JS_NewCFunction(ctx, jsCreateTexture, "createTexture", 1));
     JS_SetPropertyStr(ctx, obj, "replaceTexture", JS_NewCFunction(ctx, jsReplaceTexture, "replaceTexture", 2));

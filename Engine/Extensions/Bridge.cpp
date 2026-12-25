@@ -160,35 +160,34 @@ int32_t registerSystem(void* host, const HaniyaSystemDesc* desc, HaniyaExtError*
     ExtensionManager::Impl* mgr = self.manager;
     const std::string sysName = sys.name;
     sys.run = [runPtr, user, mgr, sysName](world::StepContext& step) -> Status {
-        struct SysEnv {
-            world::StepContext* step;
-            ExtensionManager::Impl* mgr;
-        } env{&step, mgr};
+        WorldAccess env{step, *mgr};
         HaniyaSystemCtx cCtx{};
         cCtx.struct_size = sizeof(HaniyaSystemCtx);
         cCtx.tick = step.tick().value;
         cCtx.dt = step.dt();
         cCtx.entity_count = static_cast<uint32_t>(step.view().size());
+        cCtx.structure = step.view().structureVersion();
         cCtx.ctx = &env;
+        WorldAccess::offer(cCtx);
         cCtx.set_metric = [](void* c, const char* name, double value) -> int32_t {
-            auto* e = static_cast<SysEnv*>(c);
+            auto* e = static_cast<WorldAccess*>(c);
             if (!e || !name || !std::isfinite(value)) return HANIYA_EXT_INVALID_VALUE;
-            e->mgr->metrics[name] = value;
+            e->manager.metrics[name] = value;
             return HANIYA_EXT_OK;
         };
         cCtx.query_column = [](void* c, const char* comp, const char* field, uint32_t write,
                                HaniyaMutBufferView* outCol, HaniyaExtError* eBuf) -> int32_t {
-            auto* e = static_cast<SysEnv*>(c);
+            auto* e = static_cast<WorldAccess*>(c);
             if (!e || !comp || !field || !outCol) return refuse(eBuf, HANIYA_EXT_INVALID_VALUE, "invalid query_column arguments");
-            return give(script::Host::columnOf(*e->step, comp, field, write != 0), outCol, eBuf);
+            return give(script::Host::columnOf(e->step, comp, field, write != 0), outCol, eBuf);
         };
         cCtx.query = [](void* c, const char* const* components, uint32_t count, HaniyaBatchFn run, void* data,
                         HaniyaExtError* eBuf) -> int32_t {
-            auto* e = static_cast<SysEnv*>(c);
+            auto* e = static_cast<WorldAccess*>(c);
             if (!e || !components || !run) return refuse(eBuf, HANIYA_EXT_INVALID_VALUE, "invalid query arguments");
-            if (!e->mgr->host) return refuse(eBuf, HANIYA_EXT_UNSUPPORTED, "queries need a running script host");
+            if (!e->manager.host) return refuse(eBuf, HANIYA_EXT_UNSUPPORTED, "queries need a running script host");
             int32_t own = HANIYA_EXT_OK;  // What run returned; its message is already in eBuf.
-            const auto error = e->mgr->host->query(*e->step, {components, components + count}, [&](const script::NativeBatch& batch) -> Status {
+            const auto error = e->manager.host->query(e->step, {components, components + count}, [&](const script::NativeBatch& batch) -> Status {
                 HaniyaBatch view{};
                 view.struct_size = sizeof(view);
                 view.count = static_cast<uint32_t>(batch.entities.size());
@@ -204,10 +203,10 @@ int32_t registerSystem(void* host, const HaniyaSystemDesc* desc, HaniyaExtError*
             return own != HANIYA_EXT_OK ? own : error ? refuse(eBuf, codeOf(error->code), error->path + ": " + error->message) : HANIYA_EXT_OK;
         };
         cCtx.emit = [](void* c, const char* event, const HaniyaNamedValue* fields, uint32_t count, HaniyaExtError* eBuf) -> int32_t {
-            return emitEvent(*static_cast<SysEnv*>(c)->step, event, fields, count, eBuf);
+            return emitEvent(static_cast<WorldAccess*>(c)->step, event, fields, count, eBuf);
         };
         cCtx.events = [](void* c, const char* event, HaniyaEventFn run, void* data, HaniyaExtError* eBuf) -> int32_t {
-            return readEvents(*static_cast<SysEnv*>(c)->step, event, run, data, eBuf);
+            return readEvents(static_cast<WorldAccess*>(c)->step, event, run, data, eBuf);
         };
         ErrorText text;
         const int32_t rc = runPtr(user, &cCtx, &text.raw);

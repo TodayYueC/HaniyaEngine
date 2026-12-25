@@ -152,6 +152,14 @@ Result<Value> rawSound(const Request& r) {
     return Value{std::move(sound)};
 }
 
+Result<Value> rawData(const Request& r) {
+    DataAsset data;
+    if (const auto* bytes = r.blob("bytes")) data.bytes = *bytes;
+    else if (!r.array("bytes").empty()) return invalid("bytes", "give a TypedArray, such as new Float32Array([1, 2])");
+    data.type = r.option("type");
+    return Value{std::move(data)};
+}
+
 Result<Value> rawProfile(const Request& r) {
     ContourSet out;
     out.rings.assign(r.rings.begin(), r.rings.end());
@@ -210,6 +218,17 @@ void addRawOperators(Registry& registry) {
         op.summary = "Build a sound directly from samples between -1 and 1. Play it with ctx.playSound.";
         op.example = "api.gen.sound{rate=8000, samples={0, 0.5, 0, -0.5}}";
         add("sound", std::move(op));
+    }
+    {
+        Operator op{1, {}, 0, rawData};
+        op.outputKind = "data"; op.category = "raw";
+        op.arrayDefaults = {{"bytes",{}}};
+        op.blobs["bytes"] = Element::Bytes;
+        op.stringDefaults = {{"type",""}};
+        op.paramMeta["type"] = {"What the bytes are, for messages", {}, {}, false, false, {}};
+        op.summary = "Keep the bytes of a TypedArray, such as a table that takes long to compute. ctx.readData gives them back.";
+        op.example = "api.gen.data{bytes=table}";
+        add("data", std::move(op));
     }
     {
         Operator op{1, {{"closed",1}}, 0, rawProfile, true};

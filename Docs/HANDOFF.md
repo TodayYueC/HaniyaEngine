@@ -5,6 +5,7 @@
 
 ## 当前状态：`M3` 全部完成，`M4` 进行中（维护者 2026-12-25 已发话继续）
 
+- **`M4-B`** ✅：3D 与 2D 物理包，扩展接口升到 ABI 5，契约见 [Physics.md](Contracts/Physics.md) 与 [Extensions.md](Contracts/Extensions.md) 第 3b 节。
 - **`M4-J`** ✅：预制体、场景的打开、切换与叠加，契约见 [Scenes.md](Contracts/Scenes.md)。
 - **`M4-A`** ✅：可选扩展包与裁剪，契约见 [Packages.md](Contracts/Packages.md)。
 
@@ -43,6 +44,7 @@
 
 ## 纠偏警报记录与工作区
 
+- **A4**（`M4-B`）：原生系统只能读列，拿不到世界位置、网格与文字 → 作为通用接口补进扩展 ABI，没有为物理写专用代码。
 - **A4**（`M4-J`）：测试时发现脚本读不到嵌套物体的世界位置 → 补 `ctx.worldMatrix`。
 - **A1**（`M4-J`）：`Session.cpp`、`ModelApi.cpp` 变长 → 拆出 `SessionScenes.cpp`、`SpawnApi.cpp`。
 - **A4**（`M3-F`）：核对自由度时发现脚本读不到导入模型的几何 → 补 `ctx.readMesh` 与 `g.readModel`。
@@ -81,7 +83,7 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M4-B`（物理包，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
+做 `M4-C`（骨骼动画包，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
 
 `M3` 留下、需要记住的：
 

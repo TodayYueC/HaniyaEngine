@@ -1,0 +1,220 @@
+// What native systems read of the world beside their queries: places, meshes, text and data.
+#include "ContentView.hpp"
+#include "Staging.hpp"
+#include <haniya/render/Components.hpp>
+#include <haniya/world/Replay.hpp>
+#include <algorithm>
+
+namespace haniya::extensions {
+namespace {
+using world::Affine;
+using world::EntityHandle;
+using world::Transform;
+
+WorldAccess& self(void* ctx) { return *static_cast<WorldAccess*>(ctx); }
+int32_t refuse(HaniyaExtError* err, const Error& error) { return extensions::refuse(err, codeOf(error.code), error.path.empty() ? error.message : error.path + ": " + error.message); }
+
+std::uint64_t numberOf(EntityHandle h) { return (std::uint64_t(h.generation) << 32) | h.slot; }
+template<class Tag> std::uint64_t numberOf(render::Handle<Tag> h) { return (std::uint64_t(h.generation) << 32) | h.slot; }
+EntityHandle entityOf(const WorldAccess& w, std::uint64_t number) { return {w.step.view().id(), std::uint32_t(number), std::uint32_t(number >> 32)}; }
+
+// The closest place without shear, which only parents of uneven scale make.
+Transform upright(const Affine& m) {
+    if (auto plain = Transform::decompose(m)) return *plain;
+    Affine r = m;
+    const auto along = [](world::Vec3 v, world::Vec3 other, world::Vec3 instead) {
+        v = v - other * dot(v, other);
+        const float n = base::length(v);
+        return n > 1e-12f ? v * (1 / n) : instead;
+    };
+    const float sizes[]{base::length(m.axis[0]), base::length(m.axis[1]), base::length(m.axis[2])};
+    const auto x = along(m.axis[0], {}, {1, 0, 0});
+    const auto y = along(m.axis[1], x, along({0, 1, 0}, x, {0, 0, 1}));
+    const auto z = cross(x, y);
+    r.axis = {x, y, z};
+    auto out = *Transform::decompose(r);
+    out.scale = {sizes[0], sizes[1], m.determinant() < 0 ? -sizes[2] : sizes[2]};
+    return out;
+}
+
+Result<Transform> placeOf(WorldAccess& w, EntityHandle e) {
+    if (!w.step.alive(e)) return Error{ErrorCode::StaleHandle, "entity", "does not exist any more"};
+    if (!w.step.parent(e)) {
+        if (w.step.violation()) return *w.step.violation();
+        const auto* own = w.step.read<Transform>(e);
+        return own ? *own : Transform{};
+    }
+    auto matrix = w.step.worldTransform(e);
+    if (auto* error = std::get_if<Error>(&matrix)) return *error;
+    return upright(std::get<Affine>(matrix));
+}
+
+int32_t entities(void* ctx, const char* component, const std::uint64_t** out, std::size_t* count, HaniyaExtError* err) {
+    if (!component || !out || !count) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "invalid entities arguments");
+    auto& w = self(ctx);
+    const auto all = script::Host::entitiesOf(w.step, component);
+    if (auto* error = std::get_if<Error>(&all)) return refuse(err, *error);
+    auto& kept = w.entities.emplace_back();
+    for (const auto e : std::get<0>(all)) kept.push_back(numberOf(e));
+    *out = kept.data(), *count = kept.size();
+    return HANIYA_EXT_OK;
+}
+
+int32_t texts(void* ctx, const char* component, const char* field, const HaniyaText** out, std::size_t* count, HaniyaExtError* err) {
+    if (!component || !field || !out || !count) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "invalid texts arguments");
+    auto& w = self(ctx);
+    const auto all = script::Host::textsOf(w.step, component, field);
+    if (auto* error = std::get_if<Error>(&all)) return refuse(err, *error);
+    auto& kept = w.texts.emplace_back();
+    for (const auto& text : std::get<0>(all)) kept.push_back({text.data(), text.size()});
+    *out = kept.data(), *count = kept.size();
+    return HANIYA_EXT_OK;
+}
+
+int32_t poses(void* ctx, const std::uint64_t* list, std::size_t count, HaniyaPose* out, HaniyaExtError* err) {
+    auto& w = self(ctx);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto place = placeOf(w, entityOf(w, list[i]));
+        if (auto* error = std::get_if<Error>(&place)) return refuse(err, *error);
+        const auto& t = std::get<Transform>(place);
+        out[i] = {{t.position.x, t.position.y, t.position.z}, {t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w}, {t.scale.x, t.scale.y, t.scale.z}};
+    }
+    return HANIYA_EXT_OK;
+}
+
+int32_t setPoses(void* ctx, const std::uint64_t* list, std::size_t count, const HaniyaPose* from, HaniyaExtError* err) {
+    auto& w = self(ctx);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto e = entityOf(w, list[i]);
+        if (!w.step.alive(e)) return extensions::refuse(err, HANIYA_EXT_MISSING, "the entity does not exist any more");
+        const auto* own = w.step.read<Transform>(e);
+        const auto& p = from[i];
+        Transform next{{p.position[0], p.position[1], p.position[2]}, {p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]}, own ? own->scale : world::Vec3{1, 1, 1}};
+        if (const auto up = w.step.parent(e)) {
+            auto above = w.step.worldTransform(*up);
+            if (auto* error = std::get_if<Error>(&above)) return refuse(err, *error);
+            const auto back = std::get<Affine>(above).inverse();
+            if (!back) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "a parent has no size, so nothing below it can be placed");
+            const auto scale = next.scale;
+            next.scale = {1, 1, 1};
+            // Its own rotation, without what an uneven scale of the parent would make of it.
+            const auto over = upright(std::get<Affine>(above));
+            const base::Quat q{-over.rotation.x, -over.rotation.y, -over.rotation.z, over.rotation.w};
+            const auto turned = q * next.rotation;
+            const float n = base::norm(turned);
+            next = {back->point(next.position), {turned.x / n, turned.y / n, turned.z / n, turned.w / n}, scale};
+        }
+        if (auto error = w.step.setTransform(e, next)) return refuse(err, *error);
+    }
+    return HANIYA_EXT_OK;
+}
+
+std::uint64_t moves(void* ctx) { return self(ctx).step.view().moves(); }
+
+int32_t changes(void* ctx, const std::uint64_t* list, std::size_t count, std::uint64_t since, std::uint8_t* out, HaniyaExtError* err) {
+    auto& w = self(ctx);
+    if (!w.step.declared("core.Transform", false)) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "the system must read core.Transform");
+    const auto& world = w.step.view();
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto e = entityOf(w, list[i]);
+        if (!w.step.alive(e)) return extensions::refuse(err, HANIYA_EXT_MISSING, "the entity does not exist any more");
+        out[i] = std::uint8_t((world.movedSince(e, since) ? 1 : 0) | (world.changedSince(e, since) ? 2 : 0));
+    }
+    return HANIYA_EXT_OK;
+}
+
+int32_t parents(void* ctx, const std::uint64_t* list, std::size_t count, std::uint64_t* out, HaniyaExtError* err) {
+    auto& w = self(ctx);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto e = entityOf(w, list[i]);
+        if (!w.step.alive(e)) return extensions::refuse(err, HANIYA_EXT_MISSING, "the entity does not exist any more");
+        const auto up = w.step.parent(e);
+        out[i] = up ? numberOf(*up) : 0;
+    }
+    return w.step.violation() ? refuse(err, *w.step.violation()) : HANIYA_EXT_OK;
+}
+
+int32_t shown(void* ctx, std::uint64_t entity, HaniyaShownFn run, void* user, HaniyaExtError* err) {
+    auto& w = self(ctx);
+    const auto* resources = w.manager.host->resources();
+    const std::function<int32_t(EntityHandle)> visit = [&](EntityHandle e) -> int32_t {
+        HaniyaShown item{};
+        item.struct_size = sizeof(item);
+        item.entity = numberOf(e);
+        auto matrix = w.step.worldTransform(e);
+        if (auto* error = std::get_if<Error>(&matrix)) return refuse(err, *error);
+        const auto& m = std::get<Affine>(matrix);
+        const float columns[]{m.axis[0].x, m.axis[0].y, m.axis[0].z, 0, m.axis[1].x, m.axis[1].y, m.axis[1].z, 0, m.axis[2].x, m.axis[2].y, m.axis[2].z, 0, m.origin.x, m.origin.y, m.origin.z, 1};
+        std::copy(std::begin(columns), std::end(columns), item.matrix);
+        const auto* mesh = w.step.read<render::MeshInstance>(e);
+        if (w.step.violation()) return refuse(err, *w.step.violation());
+        if (mesh && resources && resources->mesh(mesh->mesh)) item.mesh = numberOf(mesh->mesh), item.version = resources->version(mesh->mesh);
+        const auto said = run(user, &item);
+        if (said == HANIYA_EXT_MISSING) return HANIYA_EXT_OK;
+        if (said != HANIYA_EXT_OK) return said;
+        for (const auto below : w.step.children(e)) if (const auto code = visit(below)) return code;
+        return HANIYA_EXT_OK;
+    };
+    const auto e = entityOf(w, entity);
+    if (!run || !w.step.alive(e)) return extensions::refuse(err, HANIYA_EXT_MISSING, "the entity does not exist any more");
+    return visit(e);
+}
+
+int32_t meshes(void* ctx, const std::uint64_t* list, std::size_t count, std::uint64_t* meshes, std::uint64_t* versions, HaniyaExtError* err) {
+    auto& w = self(ctx);
+    const auto* resources = w.manager.host->resources();
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto* shows = w.step.read<render::MeshInstance>(entityOf(w, list[i]));
+        const bool there = shows && resources && resources->mesh(shows->mesh);
+        meshes[i] = there ? numberOf(shows->mesh) : 0, versions[i] = there ? resources->version(shows->mesh) : 0;
+    }
+    return w.step.violation() ? refuse(err, *w.step.violation()) : HANIYA_EXT_OK;
+}
+
+int32_t geometry(void* ctx, std::uint64_t number, HaniyaMeshDesc* out, HaniyaExtError* err) {
+    auto& w = self(ctx);
+    const auto* resources = w.manager.host->resources();
+    render::MeshHandle handle;
+    handle.slot = std::uint32_t(number), handle.generation = std::uint32_t(number >> 32);
+    const auto* mesh = resources ? resources->mesh(handle) : nullptr;
+    if (!mesh || !out) return extensions::refuse(err, HANIYA_EXT_MISSING, "there is no such mesh");
+    *out = ContentView::positions(*mesh, w.positions.emplace_back());
+    return HANIYA_EXT_OK;
+}
+
+int32_t data(void* ctx, const char* key, HaniyaBufferView* out, std::uint64_t* version, HaniyaExtError* err) {
+    if (!key || !out) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "invalid data arguments");
+    auto& w = self(ctx);
+    auto value = w.manager.host->content(key);
+    if (!value) return extensions::refuse(err, HANIYA_EXT_MISSING, std::string(key) + (w.manager.host->declares(key) ? " is not loaded; call ctx.assets.load for it first" : " is not defined; defineAsset does that"));
+    const auto* found = std::get_if<content::DataAsset>(value.get());
+    if (!found) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, std::string(key) + " is " + std::string(content::valueKind(*value)) + " content, not data");
+    *out = {found->bytes.data(), found->bytes.size(), HANIYA_DTYPE_U8, 0};
+    if (version) *version = w.manager.host->contentVersion(key);
+    w.held.push_back(std::move(value));
+    return HANIYA_EXT_OK;
+}
+
+int32_t name(void* ctx, std::uint64_t number, HaniyaText* out) {
+    auto& w = self(ctx);
+    const auto e = entityOf(w, number);
+    const auto* origin = w.step.alive(e) ? world::originOf(w.step.view(), e) : nullptr;
+    w.name = "entity " + std::to_string(number);
+    if (origin) {
+        const auto place = w.manager.host->source(origin->location);
+        const auto called = origin->member.empty() ? origin->object : origin->object.empty() ? origin->member : origin->object + "/" + origin->member;
+        w.name = called.empty() ? w.name + (place.empty() ? "" : " of " + place) : called + (place.empty() ? "" : " (" + place + ")");
+    }
+    *out = {w.name.data(), w.name.size()};
+    return HANIYA_EXT_OK;
+}
+}  // namespace
+
+void WorldAccess::offer(HaniyaSystemCtx& to) {
+    to.entities = extensions::entities, to.texts = extensions::texts;
+    to.poses = extensions::poses, to.set_poses = setPoses, to.parents = extensions::parents;
+    to.moves = extensions::moves, to.changes = extensions::changes;
+    to.shown = extensions::shown, to.meshes = extensions::meshes, to.geometry = extensions::geometry;
+    to.data = extensions::data, to.name = extensions::name;
+}
+}  // namespace haniya::extensions

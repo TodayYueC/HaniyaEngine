@@ -297,6 +297,12 @@ public:
     std::vector<EntityHandle> children(EntityHandle handle) const;
     // Entities without Transform contribute identity. Recomputes only dirty ancestors.
     [[nodiscard]] Result<Affine> worldTransform(EntityHandle handle);
+    // Counts every write of a transform and every new parent, so that readers can skip what stayed where it was.
+    std::uint64_t moves() const noexcept { return moves_; }
+    // Whether the entity or something that it hangs on was moved after moves() was `since`.
+    bool movedSince(EntityHandle handle, std::uint64_t since) const noexcept;
+    // Whether components of the entity, or anything that hangs on it, came or went after moves() was `since`.
+    bool changedSince(EntityHandle handle, std::uint64_t since) const noexcept { return slots_[handle.slot].changed > since; }
     void updateTransforms();
     // Borrow after updateTransforms. Never exposes a stale transform; invalidated by writes.
     // The handle that create() returns after `index` further calls, as long as nothing is destroyed first.
@@ -312,6 +318,7 @@ private:
         bool alive{};
         bool dirty{true};
         std::uint32_t parent{none}, firstChild{none}, lastChild{none}, next{none}, previous{none};
+        std::uint64_t moved{}, changed{};  // By the count of moves_.
         Affine world{};
     };
     using Borrow = Freeze;
@@ -328,6 +335,7 @@ private:
     Affine localMatrix(std::uint32_t slot) const;
     void unlink(std::uint32_t slot);
     void link(std::uint32_t slot, std::uint32_t parent);
+    void touch(std::uint32_t slot) noexcept;  // Something about it, or below it, came or went.
     Status writeTransform(EntityHandle handle, const Transform& local);
 
     std::uint64_t id_;
@@ -338,7 +346,7 @@ private:
     std::vector<std::uint8_t> dynamicPools_;
     std::vector<std::uint32_t> scratch_;
     std::size_t alive_{};
-    std::uint64_t structureVersion_{};
+    std::uint64_t structureVersion_{}, moves_{};
     std::uint32_t borrows_{};
     detail::Pool<Transform>* transforms_{};
 };
@@ -381,6 +389,7 @@ Status World::add(EntityHandle handle, T value) {
             return Error{ErrorCode::DuplicateComponent, pool->name(), "entity already has this component"};
         pool->insert(handle, std::move(value));
         ++structureVersion_;
+        touch(handle.slot);
         return {};
     }
 }
@@ -396,6 +405,7 @@ Status World::remove(EntityHandle handle) {
     pool->erase(handle.slot);
     if constexpr (std::is_same_v<T,Transform>) markDirty(handle.slot);
     ++structureVersion_;
+    touch(handle.slot);
     return {};
 }
 

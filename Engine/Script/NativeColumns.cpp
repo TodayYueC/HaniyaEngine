@@ -2,6 +2,32 @@
 #include "Internal.hpp"
 
 namespace haniya::script {
+namespace {
+Result<const TypedPool*> typedPool(world::StepContext& step, std::string_view component) {
+    const auto type = step.view().typeNamed(component);
+    if (!type) return Error{ErrorCode::MissingComponent, std::string(component), "component not registered in world"};
+    const auto* pool = step.readPool(*type);
+    if (step.violation()) return *step.violation();
+    if (const auto* typed = dynamic_cast<const TypedPool*>(pool)) return typed;
+    return Error{ErrorCode::Unsupported, std::string(component), "component is not a typed column pool"};
+}
+}  // namespace
+
+Result<std::span<const EntityHandle>> Host::entitiesOf(world::StepContext& step, std::string_view component) {
+    const auto pool = typedPool(step, component);
+    if (auto* error = std::get_if<Error>(&pool)) return *error;
+    return std::get<const TypedPool*>(pool)->handles();
+}
+Result<std::span<const std::string>> Host::textsOf(world::StepContext& step, std::string_view component, std::string_view field) {
+    const auto pool = typedPool(step, component);
+    if (auto* error = std::get_if<Error>(&pool)) return *error;
+    const auto& typed = *std::get<const TypedPool*>(pool);
+    const auto& fields = typed.desc().fields;
+    for (std::size_t i = 0; i < fields.size(); ++i)
+        if (fields[i].name == field && fields[i].kind == FieldKind::String) return std::span<const std::string>(typed.strCol(i));
+    return Error{ErrorCode::MissingInput, std::string(component) + "." + std::string(field), "there is no such field with text"};
+}
+
 Result<ColumnView> Host::columnOf(world::StepContext& step, std::string_view component,
                                   std::string_view field, bool write) {
     const auto typeOpt = step.view().typeNamed(component);
@@ -36,7 +62,7 @@ Result<ColumnView> Host::columnOf(world::StepContext& step, std::string_view com
         }
         case FieldKind::String:
             return Error{ErrorCode::Unsupported, std::string(component) + "." + std::string(field),
-                         "string columns are not exposed as raw native buffers"};
+                         "holds text, which texts reads"};
         }
     }
     return Error{ErrorCode::MissingInput, std::string(component) + "." + std::string(field), "field not found"};
@@ -68,7 +94,7 @@ Status Host::query(world::StepContext& step, const std::vector<std::string>& com
                 case FieldKind::I32: return view(f.i32, f.unsignedInts ? NativeDType::U32 : NativeDType::I32);
                 case FieldKind::Bool: return view(f.u8, NativeDType::U8);
                 case FieldKind::Entity: return view(f.u64, NativeDType::U64);
-                case FieldKind::String: return Error{ErrorCode::Unsupported, path, "string columns are not exposed as raw native buffers"};
+                case FieldKind::String: return Error{ErrorCode::Unsupported, path, "holds text, which texts reads"};
                 default: return view(f.f32, NativeDType::F32);
                 }
             }

@@ -6,6 +6,7 @@ target_compile_features(haniya_ext_headers INTERFACE cxx_std_20)
 add_library(haniya_extensions STATIC
   Engine/Extensions/Loader.cpp
   Engine/Extensions/Bridge.cpp
+  Engine/Extensions/WorldAccess.cpp
   Engine/Extensions/ContentSink.cpp
   Engine/Extensions/ContentKeep.cpp
   Engine/Extensions/ContentView.cpp

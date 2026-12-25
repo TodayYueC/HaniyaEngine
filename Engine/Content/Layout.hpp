@@ -156,6 +156,7 @@ template<class S> void item(S& s, ModelFacts& f) { all(s, f.units, f.scale, f.up
 template<class S> void item(S& s, ModelAsset& m) { all(s, m.nodes, m.meshes, m.materials, m.images, m.facts); }
 template<class S> void item(S& s, ContourSet& c) { all(s, c.rings, c.closed); }
 template<class S> void item(S& s, SoundAsset& a) { all(s, a.sampleRate, a.channels, a.frames, a.seconds, a.sourceFormat, a.loop, a.samples); }
+template<class S> void item(S& s, DataAsset& d) { all(s, d.bytes, d.type); }
 template<class S> void item(S& s, FontAsset& f) { all(s, f.bytes, f.face, f.faces, f.sourceFormat, f.family); }
 template<class S> void item(S& s, world::Transform& t) { all(s, t.position, t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w, t.scale); }
 template<class S> void item(S& s, SurfaceTexture& t) { all(s, t.name, t.ofShader, t.image); }

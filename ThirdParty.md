@@ -45,6 +45,15 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   MIT, Copyright (c) 2016-2026 Arseny Kapoulkine. Levels of detail of static models and the order of their
   triangles, and compressed meshes in glTF; only its simplifier, vertex cache optimizer and decoders are compiled. Pinned by SHA-256 in
   `cmake/Meshes.cmake`. Tools, Editor, Player and Game installations include `licenses/meshoptimizer.txt`.
+* [Jolt Physics 5.7.0](https://github.com/jrouwe/JoltPhysics/tree/v5.7.0): MIT, Jorrit Rouwe. The library of the optional
+  package `@haniya/physics-jolt`, with [V-HACD 4.1](https://github.com/kmammou/v-hacd/tree/22ec20a7f8ea221ab600df869369b9c6a258cb10):
+  BSD-3-Clause, Khaled Mamou, which splits hollow models into convex parts while a game is built.
+* [Box2D 3.2.0](https://github.com/erincatto/box2d/tree/v3.2.0): MIT, Erin Catto. The library of the optional package
+  `@haniya/physics-box2d`. Compilers older than Visual Studio 17.9 get another form of its `B2_SWAP`.
+
+  All three are pinned by SHA-256 in `cmake/Packages.cmake`. Their notices are in `packages/<name>/licenses` of the Tools
+  installation, and in `licenses/packages` of games that use the package; other games contain nothing of them.
+
 ## Format libraries
 
 Each library in `formats` beside the programs reads some of the less common files. It is loaded when such a file is

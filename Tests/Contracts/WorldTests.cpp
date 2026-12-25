@@ -221,6 +221,26 @@ void transforms() {
     CHECK(near(worldOf(world, reused).origin, {0, 0, 0}));
 }
 
+// What readers skip because it stayed where it was.
+void movesAndChanges() {
+    World world;
+    const auto root = make(world), child = make(world), other = make(world);
+    CHECK(!world.setParent(child, root, false));
+    auto since = world.moves();
+    CHECK(!world.movedSince(root, since) && !world.movedSince(child, since) && !world.changedSince(root, since));
+    CHECK(!world.setTransform(root, {{1, 0, 0}}));
+    CHECK(world.moves() > since && world.movedSince(root, since) && world.movedSince(child, since) && !world.movedSince(other, since));
+    CHECK(!world.changedSince(child, since));
+    since = world.moves();
+    CHECK(!world.setTransform(child, {{0, 1, 0}}) && world.movedSince(child, since) && !world.movedSince(root, since));
+    since = world.moves();
+    const auto leaf = make(world);
+    CHECK(!world.setParent(leaf, child, false));  // Something new hangs on both.
+    CHECK(world.changedSince(child, since) && world.changedSince(root, since) && world.movedSince(leaf, since) && !world.changedSince(other, since));
+    since = world.moves();
+    CHECK(!world.destroy(leaf) && world.changedSince(root, since) && !world.changedSince(other, since));
+}
+
 void deepChain() {
     World world;
     std::vector<EntityHandle> chain;
@@ -316,6 +336,7 @@ int main() {
     queryLock();
     components();
     transforms();
+    movesAndChanges();
     deepChain();
     decomposition();
     scale();

@@ -171,6 +171,32 @@ void fonts(Project& p) {
     p.refused({file("cut.shp", 0)}, ErrorCode::Corrupt, "not a SHP1 file");
 }
 
+void data(Project& p) {
+    const auto box = Project::node("m", "box");
+    const auto made = p.make({box, Project::node("c", "corners", {"m"}), Project::node("r", "reversed", {"c"}), Project::node("again", "reversed", {"r"})});
+    check(made.error.message.empty(), made.error.path + ": " + made.error.message);
+    const auto of = [&](const char* key) { return std::get<content::DataAsset>(*made.values.at(key)); };
+    check(of("c").bytes.size() == 24 * 12 && of("c").type == "content_ext corners" && of("again").type == "content_ext corners reversed reversed", "corners as bytes");
+    check(of("r").bytes != of("c").bytes && of("again").bytes == of("c").bytes, "bytes turned around twice");
+    p.refused({box, Project::node("r", "reversed", {"m"})}, ErrorCode::InvalidValue, "expected data, got model");
+}
+
+// A native system that puts things at places of the world, below parents that are turned and larger.
+void places(Project& p) {
+    const auto quarter = [](float x, float y, float z) { return base::Quat{x * .70710678f, y * .70710678f, z * .70710678f, .70710678f}; };
+    std::vector<world::EntityHandle> all;
+    for (int i = 0; i < 3; ++i) all.push_back(std::get<world::EntityHandle>(p.world.create()));
+    check(!p.world.setTransform(all[0], {{1, 2, 3}, quarter(0, 0, 1), {2, 2, 2}}) && !p.world.setTransform(all[1], {{0, 1, 0}, quarter(1, 0, 0), {1, 3, 1}}) &&
+              !p.world.setTransform(all[2], {{0, 0, 1}, quarter(0, 1, 0), {1, 1, 1}}), "transforms");
+    check(!p.world.setParent(all[1], all[0], false) && !p.world.setParent(all[2], all[1], false), "parents");
+    std::vector<world::Vec3> before;
+    for (const auto e : all) before.push_back(std::get<world::Affine>(p.world.worldTransform(e)).origin);
+    check(!p.simulation.start(), "start");
+    const auto step = p.simulation.step();
+    if (auto* error = std::get_if<base::Error>(&step)) throw std::runtime_error(error->path + ": " + error->message);
+    for (std::size_t i = 0; i < all.size(); ++i) check(near(std::get<world::Affine>(p.world.worldTransform(all[i])).origin, before[i] + world::Vec3{0, 1, 0}), "one higher");
+}
+
 void mistakes(Project& p) {
     const auto box = Project::node("m", "box");
     const auto wrong = [](double which) { return Project::node("w", "wrong", {"m"}, {{"which", which}}); };
@@ -200,6 +226,8 @@ int main(int argc, char** argv) try {
     pictures(project);
     sounds(project, argv[2]);
     fonts(project);
+    data(project);
+    places(project);
     mistakes(project);
     declarations(project);
     std::cout << "ExtensionContentTests: all passed\n";

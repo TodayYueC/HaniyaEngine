@@ -119,6 +119,13 @@ struct FontAsset {
     std::string family;
 };
 
+// Bytes that mean something to whoever made them: a collision shape, a navigation mesh, a table of a game.
+struct DataAsset {
+    bool operator==(const DataAsset&) const = default;
+    std::vector<std::uint8_t> bytes;
+    std::string type;  // For messages when something else is given, such as "physics-jolt collision".
+};
+
 // A degradation that was allowed: what was dropped or reduced, and where.
 struct Loss {
     std::string where;
@@ -130,11 +137,13 @@ Status validate(const ImageAsset&);
 Status validate(const ModelAsset&);
 Status validate(const SoundAsset&);
 Status validate(const FontAsset&);
+inline Status validate(const DataAsset&) { return {}; }  // Any bytes will do.
 
 // Stable diagnostic fingerprints of normalized fields, independent of source
 // paths and live resources. These are not collision-resistant package keys.
 std::uint64_t digest(const ImageAsset&);
 std::uint64_t digest(const ModelAsset&);
+std::uint64_t digest(const DataAsset&);
 std::uint64_t digest(const SoundAsset&);
 std::uint64_t digest(const FontAsset&);
 

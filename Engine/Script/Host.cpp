@@ -397,6 +397,12 @@ std::optional<Host::Model> Host::model(const std::string& key) const {
     return Model{value, model, uploaded->second.meshes, uploaded->second.materials};
 }
 
+std::uint64_t Host::contentVersion(const std::string& key) const {
+    const auto* inst = impl_->active.get();
+    const auto product = inst && inst->contentGraph ? inst->contentGraph->products().find(key) : decltype(inst->contentGraph->products().end()){};
+    return !inst || !inst->contentGraph || product == inst->contentGraph->products().end() ? 0 : product->second.fingerprint;
+}
+const render::Resources* Host::resources() const noexcept { return impl_->services.resources; }
 bool Host::declares(const std::string& key) const {
     const auto* node = impl_->active ? findNodeByKey(*impl_->active, key) : nullptr;
     return node && !node->internal;

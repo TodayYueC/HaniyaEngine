@@ -43,9 +43,18 @@ defineSystem({
 """
 
 
+def why(output):
+    """What failed in a long report, or its end."""
+    try:
+        result = json.loads(output).get("result", {})
+        return json.dumps([result.get("error"), *(n for n in result.get("nodes", []) if n.get("state") not in ("built", "reused"))], ensure_ascii=False)[:4000]
+    except (json.JSONDecodeError, AttributeError):
+        return output[-3000:]
+
+
 def haniya(exe, *args, code=0):
     r = subprocess.run([str(exe), *map(str, args)], capture_output=True, text=True, encoding="utf8", timeout=600)
-    assert r.returncode == code, f"{args}: exit {r.returncode}\n{r.stdout[-3000:]}{r.stderr[-3000:]}"
+    assert r.returncode == code, f"{args}: exit {r.returncode}\n{why(r.stdout)}{r.stderr[-3000:]}"
     data = json.loads(r.stdout)
     return data.get("result", data)
 
@@ -102,13 +111,13 @@ def tour(exe, flags, project, d, name):
 def memory(exe, flags, project, d):
     """Going around again and again ends where it began, in memory and on the GPU."""
     around = [*go(2, 40), *go(3, 40), *go(1, 40)]
-    results = play(exe, flags, project, d, [{"op": "step", "count": 3}, *(around + [{"op": "memory"}]) * 12])["results"]
+    results = play(exe, flags, project, d, [{"op": "step", "count": 3}, *(around + [{"op": "memory"}]) * 20])["results"]
     rounds = [r for r in results if "processBytes" in r]
-    first, last = rounds[2], rounds[-1]
+    first, last = rounds[9], rounds[-1]  # A software driver takes several rounds to have what it keeps.
     print("  GPU MiB per round:", [round(r["gpuBytes"] / 2**20, 2) for r in rounds])
     print("  process MiB per round:", [round(r["processBytes"] / 2**20) for r in rounds])
     assert last["gpuBytes"] <= first["gpuBytes"] and last["resources"] == first["resources"], (first, last)
-    assert last["processBytes"] < first["processBytes"] + 24 * 2**20 and last["scriptBytes"] < first["scriptBytes"] + 2**20, (first, last)
+    assert last["processBytes"] < first["processBytes"] + 8 * 2**20 and last["scriptBytes"] < first["scriptBytes"] + 2**20, (first, last)
 
 
 def preview(exe, flags, project, d):

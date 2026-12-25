@@ -16,7 +16,7 @@
 
 namespace haniya::content {
 enum class Lifetime { Static, Load, Dynamic };
-using Value = std::variant<ImageAsset, ModelAsset, ContourSet, SoundAsset, FontAsset, SurfaceAsset, SceneAsset, SceneFile>;
+using Value = std::variant<ImageAsset, ModelAsset, ContourSet, SoundAsset, FontAsset, SurfaceAsset, SceneAsset, SceneFile, DataAsset>;
 using Params = std::map<std::string, double>;
 using Options = std::map<std::string, std::string>;
 using Arrays = std::map<std::string, std::vector<double>>;

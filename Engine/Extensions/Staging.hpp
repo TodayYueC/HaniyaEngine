@@ -2,6 +2,7 @@
 // What one extension registers, kept aside until all of it is accepted.
 #include "Internal.hpp"
 #include <haniya/import/Import.hpp>
+#include <deque>
 
 namespace haniya::extensions {
 
@@ -39,6 +40,19 @@ struct Staging {
 // Bridge.cpp
 int32_t registerFunction(void* host, const HaniyaTsFnDesc*, HaniyaExtError*);
 int32_t registerSystem(void* host, const HaniyaSystemDesc*, HaniyaExtError*);
+// WorldAccess.cpp
+// What a system reads of the world beside its queries, for as long as it runs.
+struct WorldAccess {
+    world::StepContext& step;
+    ExtensionManager::Impl& manager;
+    std::deque<std::vector<std::uint64_t>> entities{};
+    std::deque<std::vector<HaniyaText>> texts{};
+    std::deque<std::vector<float>> positions{};
+    std::deque<std::shared_ptr<const content::Value>> held{};
+    std::string name{};
+
+    static void offer(HaniyaSystemCtx&);  // Fills in the functions; ctx is a WorldAccess.
+};
 // Events.cpp
 int32_t registerEvent(void* host, const HaniyaEventDesc*, HaniyaExtError*);
 int32_t emitEvent(world::StepContext& step, const char* event, const HaniyaNamedValue* fields, uint32_t count, HaniyaExtError*);
@@ -67,6 +81,7 @@ private:
     std::uint32_t mesh(const HaniyaMeshDesc&);
     void sound(const HaniyaSoundDesc&);
     void font(const HaniyaFontDesc&);
+    void data(const char* type, const void* bytes, std::size_t size);
     // What is kept of an input; index -> index here. ContentKeep.cpp
     struct Kept {
         std::map<std::uint32_t, std::uint32_t> images, materials, meshes;
@@ -90,6 +105,7 @@ private:
     content::ModelAsset model_;
     std::optional<content::SoundAsset> sound_;
     std::optional<content::FontAsset> font_;
+    std::optional<content::DataAsset> data_;
     std::span<const content::Value* const> inputs_;
     std::vector<Kept> kept_;
     Status failed_;

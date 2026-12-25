@@ -1,0 +1,6 @@
+{
+  "format": 1, "name": "@haniya/physics-box2d", "version": "1.0.0", "use": "runtime",
+  "summary": "2D physics: bodies, joints, rays, one-way platforms, steps of a character and outlines, by Box2D.",
+  "entry": "src/index.ts", "library": "physics_box2d", "abi": 5,
+  "license": "MIT", "licenses": ["LICENSE.txt", "licenses/Box2D.txt"]
+}

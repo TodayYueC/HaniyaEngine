@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define HANIYA_EXT_ABI_VERSION 4u
+#define HANIYA_EXT_ABI_VERSION 5u
 
 typedef enum HaniyaExtStatus {
     HANIYA_EXT_OK = 0,
@@ -47,6 +47,11 @@ typedef enum HaniyaDType {
     HANIYA_DTYPE_U8 = 4,
     HANIYA_DTYPE_U64 = 5
 } HaniyaDType;
+
+typedef struct HaniyaText {
+    const char* data;           /* UTF-8, not ended by a zero. */
+    size_t size;
+} HaniyaText;
 
 typedef struct HaniyaBufferView {
     const void* data;
@@ -109,7 +114,8 @@ typedef enum HaniyaContentKind {
     HANIYA_CONTENT_IMAGE = 1,
     HANIYA_CONTENT_SOUND = 2,
     HANIYA_CONTENT_FONT = 3,
-    HANIYA_CONTENT_ANY = 4      /* Only for what an operator takes. */
+    HANIYA_CONTENT_DATA = 4,    /* Bytes that mean something to the extension or the scripts that read them. */
+    HANIYA_CONTENT_ANY = 5      /* Only for what an operator takes. */
 } HaniyaContentKind;
 
 /* A number says how many bits each channel has; F is a float, UI and I are integers, the others go from 0 to 1. */
@@ -277,6 +283,9 @@ typedef struct HaniyaContentView {
     const void* font;                       /* A TrueType or OpenType file, */
     size_t font_size;
     uint32_t font_face;                     /* and which font of a collection. */
+    const void* data;                       /* Of HANIYA_CONTENT_DATA, */
+    size_t data_size;
+    const char* data_type;                  /* and what they are, as whoever made them says. */
     /* Four floats for each texel of an image, whatever its format: as a shader reads them, but colours stay as they are stored. */
     int32_t (*texels)(void* ctx, uint32_t image, float* rgba);
     void* ctx;
@@ -298,6 +307,8 @@ typedef struct HaniyaContentOutput {
     int32_t (*font)(void* ctx, const HaniyaFontDesc* desc);
     /* A font file in memory, in any format the engine or an extension reads. */
     int32_t (*encoded_font)(void* ctx, const char* name, const void* bytes, size_t size, uint32_t face);
+    /* The bytes of HANIYA_CONTENT_DATA. type is for messages when something else is given: "physics-jolt collision". */
+    int32_t (*data)(void* ctx, const char* type, const void* bytes, size_t size);
     /* Hands on a HaniyaContentPart of an input with all that it has: a material with its images, a mesh with its materials
        and for nodes that will name it. Asked for the same again, it gives the same index. */
     int32_t (*keep)(void* ctx, uint32_t input, uint32_t part, uint32_t index, uint32_t* out_index);
@@ -473,11 +484,29 @@ typedef int32_t (*HaniyaEventFn)(void* user, const HaniyaNamedValue* fields, uin
 
 typedef int32_t (*HaniyaBatchFn)(void* user, const HaniyaBatch* batch, HaniyaExtError* err);
 
+/* Where something is in the world, with all of its parents. */
+typedef struct HaniyaPose {
+    float position[3];
+    float rotation[4];          /* xyzw */
+    float scale[3];
+} HaniyaPose;
+
+/* A mesh that an entity shows. */
+typedef struct HaniyaShown {
+    uint32_t struct_size;
+    uint64_t entity;
+    uint64_t mesh;              /* For geometry. */
+    uint64_t version;           /* Another number when the mesh was changed. */
+    float matrix[16];           /* Column-major, from the mesh to the world. */
+} HaniyaShown;
+typedef int32_t (*HaniyaShownFn)(void* user, const HaniyaShown* shown);
+
 typedef struct HaniyaSystemCtx {
     uint32_t struct_size;
     uint64_t tick;
     float dt;
     uint32_t entity_count;
+    uint64_t structure;         /* Another number whenever entities, components or parents came, went or changed place. */
     int32_t (*set_metric)(void* ctx, const char* name, double value);
     /* The whole column of a component made with defineComponent, without a copy, in storage order. */
     int32_t (*query_column)(
@@ -491,6 +520,33 @@ typedef struct HaniyaSystemCtx {
     int32_t (*emit)(void* ctx, const char* event, const HaniyaNamedValue* fields, uint32_t count, HaniyaExtError* err);
     /* Calls run for each event of the previous step, in the order they were emitted, with all fields sorted by name. */
     int32_t (*events)(void* ctx, const char* event, HaniyaEventFn run, void* user, HaniyaExtError* err);
+
+    /* What these hand out stays valid until the system returns. */
+    /* The entities of a component made with defineComponent, in the order of query_column, */
+    int32_t (*entities)(void* ctx, const char* component, const uint64_t** out, size_t* count, HaniyaExtError* err);
+    /* and a field that holds text, in the same order. */
+    int32_t (*texts)(void* ctx, const char* component, const char* field, const HaniyaText** out, size_t* count, HaniyaExtError* err);
+    int32_t (*poses)(void* ctx, const uint64_t* entities, size_t count, HaniyaPose* out, HaniyaExtError* err);
+    /* Moves entities to places in the world; their scale stays. For writes of "core.Transform". */
+    int32_t (*set_poses)(void* ctx, const uint64_t* entities, size_t count, const HaniyaPose* poses, HaniyaExtError* err);
+    /* A count of changes, and what happened to each entity after it was `since`: 1 when it was moved, by itself or by a
+       parent, plus 2 when a component of it or something that hangs on it came or went. */
+    uint64_t (*moves)(void* ctx);
+    int32_t (*changes)(void* ctx, const uint64_t* entities, size_t count, uint64_t since, uint8_t* out, HaniyaExtError* err);
+    /* 0 for those that hang on nothing. */
+    int32_t (*parents)(void* ctx, const uint64_t* entities, size_t count, uint64_t* out, HaniyaExtError* err);
+    /* Calls run for every mesh that the entity and those that hang on it show, parents first. What run returns:
+       HANIYA_EXT_OK to go on, HANIYA_EXT_MISSING to leave out what hangs on this one, anything else to stop with it.
+       An entity that shows nothing comes with mesh 0. For reads of "core.MeshInstance". */
+    int32_t (*shown)(void* ctx, uint64_t entity, HaniyaShownFn run, void* user, HaniyaExtError* err);
+    /* The meshes that entities show by themselves, 0 for none, and their versions. */
+    int32_t (*meshes)(void* ctx, const uint64_t* entities, size_t count, uint64_t* meshes, uint64_t* versions, HaniyaExtError* err);
+    /* Positions, indices and topology of a mesh. */
+    int32_t (*geometry)(void* ctx, uint64_t mesh, HaniyaMeshDesc* out, HaniyaExtError* err);
+    /* Content by its key that is HANIYA_CONTENT_DATA and loaded; version is another number when it was made anew. */
+    int32_t (*data)(void* ctx, const char* key, HaniyaBufferView* out, uint64_t* version, HaniyaExtError* err);
+    /* What people call an entity, for messages: "yard/tower2" and the line of the code that made it. */
+    int32_t (*name)(void* ctx, uint64_t entity, HaniyaText* out);
     void* ctx;
 } HaniyaSystemCtx;
 

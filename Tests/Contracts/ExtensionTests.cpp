@@ -1,3 +1,4 @@
+#include <haniya/ext_abi.h>
 #include <haniya/runtime/Session.hpp>
 #include <cmath>
 #include <filesystem>
@@ -216,7 +217,7 @@ void testNegativeExtensionCases(const fs::path& tmp, const fs::path& badAbi, con
     extensions::ExtensionManager mgr;
 
     auto e1 = mgr.load({dir, pAbi}, sim, reg, table, svc);
-    check(e1.has_value() && e1->code == base::ErrorCode::Unsupported && e1->message.find("ABI 103") != std::string::npos &&
+    check(e1.has_value() && e1->code == base::ErrorCode::Unsupported && e1->message.find("ABI " + std::to_string(HANIYA_EXT_ABI_VERSION + 99)) != std::string::npos &&
           e1->message.find("rebuild") != std::string::npos, "a newer ABI is refused by number before anything is called");
     auto old = mgr.load({dir, copyExt(oldAbi, "old_abi")}, sim, reg, table, svc);
     check(old.has_value() && old->code == base::ErrorCode::Unsupported && old->message.find("rebuild") != std::string::npos,
