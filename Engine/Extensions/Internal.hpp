@@ -34,6 +34,7 @@ struct ExtensionManager::Impl {
     std::vector<LoadedRecord> records;
     std::vector<ExtensionInfo> infos;
     std::vector<NativePart> native;
+    std::vector<Mixing> mixers;
     std::map<std::string, double> metrics;
     script::Host* host{};
 };

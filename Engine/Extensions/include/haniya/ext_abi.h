@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define HANIYA_EXT_ABI_VERSION 6u
+#define HANIYA_EXT_ABI_VERSION 7u
 
 typedef enum HaniyaExtStatus {
     HANIYA_EXT_OK = 0,
@@ -284,6 +284,12 @@ typedef struct HaniyaShown {
 } HaniyaShown;
 typedef int32_t (*HaniyaShownFn)(void* user, const HaniyaShown* shown);
 
+/* Content that stays where it is, even when it is unloaded or made anew, until release is called, from whatever thread. */
+typedef struct HaniyaHeld {
+    void* content;
+    void (*release)(void* content);
+} HaniyaHeld;
+
 typedef struct HaniyaSystemCtx {
     uint32_t struct_size;
     uint64_t tick;
@@ -328,6 +334,10 @@ typedef struct HaniyaSystemCtx {
     int32_t (*geometry)(void* ctx, uint64_t mesh, HaniyaMeshDesc* out, HaniyaExtError* err);
     /* Content by its key that is HANIYA_CONTENT_DATA and loaded; version is another number when it was made anew. */
     int32_t (*data)(void* ctx, const char* key, HaniyaBufferView* out, uint64_t* version, HaniyaExtError* err);
+    /* The same for a sound: HANIYA_CONTENT_SOUND. */
+    int32_t (*sound)(void* ctx, const char* key, HaniyaSoundDesc* out, uint64_t* version, HaniyaExtError* err);
+    /* Keeps what data or sound handed out for this key. */
+    int32_t (*hold)(void* ctx, const char* key, HaniyaHeld* out, HaniyaExtError* err);
     /* What people call an entity, for messages: "yard/tower2" and the line of the code that made it. */
     int32_t (*name)(void* ctx, uint64_t entity, HaniyaText* out);
     /* Skeletons, shapes and clips of a loaded model, by its key. version is another number when the model was made anew;
@@ -393,6 +403,36 @@ typedef struct HaniyaVulkanDesc {
     void (*unavailable)(void* state, const char* why);
 } HaniyaVulkanDesc;
 
+/* 5. Sound: what an extension adds to that of the engine and does with it. It is called from the thread of the sound output
+   for every block, whether the game takes a step or stands still, so it must never wait for the game. */
+typedef enum HaniyaMixStage {
+    HANIYA_MIX_SOUNDS = 0,      /* The sounds of ctx.playSound are on their buses: add others. */
+    HANIYA_MIX_BUSES = 1,       /* All sounds are there: change what is on a bus. */
+    HANIYA_MIX_MASTER = 2       /* All buses have been added to "master", each with its gain. */
+} HaniyaMixStage;
+
+typedef struct HaniyaBusState {
+    float gain;                 /* What ctx.setBus made it, fades and pauses included; that of "master" comes on top. */
+    uint32_t halted;            /* Nonzero when it is paused: what plays there stands still. */
+} HaniyaBusState;
+
+typedef struct HaniyaMixBlock {
+    uint32_t struct_size;
+    uint32_t stage;             /* HaniyaMixStage; each block comes three times. */
+    uint32_t rate, frames;
+    uint32_t patient;           /* Nonzero when nobody listens and the game waits: rather take the time than leave something out. */
+    /* Left and right in turn, before the gain of the bus; an unknown name makes a new one. Valid during the call. */
+    float* (*bus)(void* ctx, const char* name, HaniyaBusState* state);
+    void* ctx;
+} HaniyaMixBlock;
+
+typedef struct HaniyaMixerDesc {
+    uint32_t struct_size;
+    const char* name;
+    void (*mix)(void* user, const HaniyaMixBlock* block);
+    void* user;
+} HaniyaMixerDesc;
+
 typedef struct HaniyaHostApi {
     uint32_t abi_version;
     uint32_t struct_size;
@@ -402,6 +442,7 @@ typedef struct HaniyaHostApi {
     int32_t (*register_importer)(void* host, const HaniyaImporterDesc* desc, HaniyaExtError* err);
     int32_t (*register_gpu_operator)(void* host, const HaniyaGpuOperatorDesc* desc, HaniyaExtError* err);
     int32_t (*register_event)(void* host, const HaniyaEventDesc* desc, HaniyaExtError* err);
+    int32_t (*register_mixer)(void* host, const HaniyaMixerDesc* desc, HaniyaExtError* err);
     void (*log)(void* host, int32_t level, const char* message);
     void* host_ctx;
 } HaniyaHostApi;

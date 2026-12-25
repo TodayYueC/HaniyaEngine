@@ -38,7 +38,8 @@ std::string operatorParamsDts(const content::Operator& op) {
 }
 
 void emitAssetDts(std::ostream& out) {
-    out << R"(  export interface AssetFileOptions { /** Name for ctx.texture, ctx.playSound and the like; the path by default. */ key?: string; /** Fail instead of leaving out what the engine cannot represent. Losses are listed by describe otherwise. */ strict?: boolean; }
+    out << R"(  export interface AssetFileOptions { /** Name for ctx.texture, ctx.playSound and the like; the path by default. */ key?: string; /** Fail instead of leaving out what the engine cannot represent. Losses are listed by describe otherwise. */ strict?: boolean;
+    /** Only what gen.* makes of the file comes into the game: the file itself is not in a release, not in memory, and has no key. */ input?: boolean; }
   /**
    * Block compression: a quarter of the memory or less, and faster to draw, for a small loss. "auto" takes bc7 for colours, bc5 for normal
    * maps, bc4 for one channel and bc6h for HDR without transparency; bc1 is half the size of bc7 and rougher. Pixel art and masks that must be exact stay "none".
@@ -59,6 +60,7 @@ void emitAssetDts(std::ostream& out) {
   export type ModelAsset = ContentNode & { readonly op: "asset.model" };
   export type SoundAsset = ContentNode & { readonly op: "asset.sound" };
   export type FontAsset = ContentNode & { readonly op: "asset.font" };
+  export type DataAsset = ContentNode & { readonly op: "asset.data" };
   /**
    * Project files, loaded with the modules and packed with the game wherever they are. The extension may be left out:
    * "Art/wall" is Art/wall.png today and Art/wall.jpg tomorrow, without a change of code. A file whose content is not
@@ -69,10 +71,12 @@ void emitAssetDts(std::ostream& out) {
     texture(path: string, opts?: TextureFileOptions): TextureAsset;
     /** glTF, GLB, FBX, COLLADA (.dae) or OBJ. Everything arrives in meters with +Y up, whatever the file says. Use it with ctx.spawnModel or ctx.model. */
     model(path: string, opts?: ModelFileOptions): ModelAsset;
-    /** WAV, Ogg Vorbis, MP3 or FLAC. Use it with ctx.playSound. */
+    /** WAV, Ogg Vorbis, Opus, MP3 or FLAC. Use it with ctx.playSound. */
     sound(path: string, opts?: SoundFileOptions): SoundAsset;
     /** TTF, OTF, TTC, OTC, WOFF, WOFF2 or BMFont (.fnt with its pictures, which become outlines). Its key is a font name for labels and canvas text once the modules have loaded. */
     font(path: string, opts?: FontFileOptions): FontAsset;
+    /** Any file as it is: tables, dialogues, levels in a format of your own. Read it with ctx.readText or ctx.readData. */
+    data(path: string, opts?: Pick<AssetFileOptions, "key" | "input">): DataAsset;
   };
 )";
 }

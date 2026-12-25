@@ -10,11 +10,11 @@ constexpr float limiterRelease = 0.1f;
 
 // Four-point Hermite interpolation; exact at whole positions.
 float sample(const SoundClip& clip, double position, std::uint32_t channel, bool loop) {
-    const auto count = std::int64_t(clip.frames());
+    const auto count = std::int64_t(loop && clip.loop ? clip.loop->second + 1 : clip.frames()), first = std::int64_t(loop && clip.loop ? clip.loop->first : 0);
     const auto base = std::int64_t(position);
     const float t = float(position - double(base));
     const auto at = [&](std::int64_t i) {
-        if (loop) i = (i % count + count) % count;
+        if (loop) i = i >= count ? first + (i - first) % (count - first) : i >= 0 ? i : clip.loop ? 0 : (i % count + count) % count;
         else if (i < 0 || i >= count) return 0.0f;
         return clip.at(std::size_t(i), channel);
     };
@@ -44,7 +44,7 @@ void Mixer::Ramp::advance() noexcept {
     }
 }
 
-Mixer::Mixer(std::uint32_t voices, std::uint32_t outputRate) : rate_(outputRate), voices_(voices) { buses_.push_back({"master", {}, {}, false}); }
+Mixer::Mixer(std::uint32_t voices, std::uint32_t outputRate) : rate_(outputRate), voices_(voices) { buses_.push_back({"master"}); }
 
 void Mixer::add(std::string cue, SoundClip clip) {
     std::lock_guard guard(lock_);
@@ -95,7 +95,8 @@ std::size_t Mixer::busNamed(std::string_view name) {
     if (name.empty()) return 0;
     for (std::size_t i = 0; i < buses_.size(); ++i)
         if (buses_[i].name == name) return i;
-    buses_.push_back({std::string(name), {}, {}, false});
+    buses_.push_back({std::string(name)});
+    buses_.back().block.resize(block_);
     return buses_.size() - 1;
 }
 
@@ -149,7 +150,7 @@ void Mixer::play(const AudioCue& cue) {
     voice->pan.to(cue.pan, 0);
     voice->rate.to(cue.rate, 0);
     voice->position = double(cue.startAt) * voice->clip->rate;
-    if (voice->loop) voice->position = std::fmod(voice->position, double(voice->clip->frames()));
+    if (voice->loop && !voice->clip->loop) voice->position = std::fmod(voice->position, double(voice->clip->frames()));
     if (cue.fadeIn > 0) {
         voice->envelope.to(0, 0);
         voice->envelope.to(1, frames(cue.fadeIn));
@@ -203,28 +204,36 @@ bool Mixer::ready(Stream& stream) {
     return false;
 }
 
-void Mixer::mix(std::span<float> out) {
+std::shared_ptr<void> Mixer::attach(MixPart part) {
     std::lock_guard guard(lock_);
-    std::fill(out.begin(), out.end(), 0.0f);
+    const auto kept = parts_.emplace_back(std::make_shared<const MixPart>(std::move(part)));
+    return {nullptr, [this, kept](void*) {
+        std::lock_guard guard(lock_);
+        std::erase(parts_, kept);
+    }};
+}
+void Mixer::run(MixBlock::Stage stage, bool patient) {
+    const auto bus = [this](std::string_view name) {
+        auto& found = buses_[busNamed(name)];
+        return MixBlock::Bus{found.block.data(), found.gain.value * found.envelope.value, found.halted() || buses_[0].halted()};
+    };
+    for (const auto& part : parts_) (*part)({stage, rate_, std::uint32_t(block_ / 2), patient, bus});
+}
+
+void Mixer::mix(std::span<float> out, bool patient) {
+    std::lock_guard guard(lock_);
     const auto count = out.size() / 2;
-    // Bus gains for this block, one row per bus with master already applied.
-    busGains_.resize(buses_.size() * count);
-    for (std::size_t b = 0; b < buses_.size(); ++b) {
-        auto& bus = buses_[b];
-        for (std::size_t i = 0; i < count; ++i) {
-            bus.gain.advance();
-            bus.envelope.advance();
-            busGains_[b * count + i] = bus.gain.value * bus.envelope.value * (b ? busGains_[i] : 1.0f);
-        }
-    }
-    const auto halted = [](const Bus& bus) { return bus.paused && bus.envelope.value == 0; };
+    block_ = count * 2;
+    for (auto& bus : buses_) bus.block.assign(block_, 0.0f);
     for (auto& voice : voices_) {
-        if (!voice.audible() || halted(buses_[voice.bus]) || halted(buses_[0]) || (voice.paused && voice.envelope.value == 0)) continue;
+        if (!voice.audible() || buses_[voice.bus].halted() || buses_[0].halted() || (voice.paused && voice.envelope.value == 0)) continue;
         const auto& clip = *voice.clip;
         const auto stream = voice.stream;
-        const double length = double(clip.frames()), perFrame = double(clip.rate) / rate_;
-        const float* busGain = &busGains_[voice.bus * count];
+        const double perFrame = double(clip.rate) / rate_;
+        float* to = buses_[voice.bus].block.data();
         double& position = stream ? stream->position : voice.position;
+        const bool part = voice.loop && clip.loop;
+        const double length = part ? double(clip.loop->second + 1) : double(clip.frames()), first = part ? double(clip.loop->first) : 0;
         for (std::size_t i = 0; i < count; ++i) {
             if (stream && !ready(*stream)) break;
             if (position >= length) {
@@ -232,16 +241,16 @@ void Mixer::mix(std::span<float> out) {
                     voice = {};
                     break;
                 }
-                position = std::fmod(position, length);
+                position = first + std::fmod(position - first, length - first);
             }
             voice.gain.advance();
             voice.pan.advance();
             voice.rate.advance();
             voice.envelope.advance();
             const float angle = (voice.pan.value + 1.0f) * 0.78539816f;
-            const float gain = voice.gain.value * voice.envelope.value * busGain[i];
-            out[i * 2] += sample(clip, position, 0, voice.loop) * gain * std::cos(angle);
-            out[i * 2 + 1] += sample(clip, position, 1, voice.loop) * gain * std::sin(angle);
+            const float gain = voice.gain.value * voice.envelope.value;
+            to[i * 2] += sample(clip, position, 0, voice.loop) * gain * std::cos(angle);
+            to[i * 2 + 1] += sample(clip, position, 1, voice.loop) * gain * std::sin(angle);
             position += perFrame * voice.rate.value;
             if (voice.envelope.value == 0 && voice.envelope.step == 0) {
                 if (voice.stopping) voice = {};
@@ -257,6 +266,20 @@ void Mixer::mix(std::span<float> out) {
             }
         }
     }
+    run(MixBlock::Stage::Sounds, patient);
+    run(MixBlock::Stage::Buses, patient);
+    auto& all = buses_[0].block;
+    const auto leave = [count](Bus& bus, float* to, const auto& put) {
+        for (std::size_t i = 0; i < count; ++i) {
+            bus.gain.advance();
+            bus.envelope.advance();
+            const float gain = bus.gain.value * bus.envelope.value;
+            for (std::size_t side = i * 2; side < i * 2 + 2; ++side) put(to[side], bus.block[side] * gain);
+        }
+    };
+    for (std::size_t b = 1; b < buses_.size(); ++b) leave(buses_[b], all.data(), [](float& to, float v) { to += v; });
+    run(MixBlock::Stage::Master, patient);
+    leave(buses_[0], out.data(), [](float& to, float v) { to = v; });
     // Hold peaks at full scale instead of clipping them, then recover smoothly.
     const float recover = 1.0f / (limiterRelease * float(rate_));
     for (std::size_t i = 0; i < count; ++i) {

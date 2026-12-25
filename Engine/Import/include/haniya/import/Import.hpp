@@ -86,7 +86,7 @@ std::vector<std::string> references(const assets::Importers&, std::string_view p
 [[nodiscard]] Result<content::ImageAsset> compress(const content::ImageAsset&, std::string_view as, std::vector<Loss>& losses);
 [[nodiscard]] Result<content::ImageAsset> uncompress(const content::ImageAsset&);
 
-// Adds asset.texture, asset.model, asset.sound and asset.font, which read any format in the table.
+// Adds asset.texture, asset.model, asset.sound and asset.font, which read any format in the table, and asset.data.
 [[nodiscard]] content::Status addOperators(content::Registry&, std::shared_ptr<const assets::Importers> table);
 
 // At most two channels, for playback: others are folded into left and right.

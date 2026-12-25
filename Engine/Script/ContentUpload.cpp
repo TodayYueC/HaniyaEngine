@@ -251,7 +251,7 @@ Status evaluateAndUploadContent(Instance& inst, render::Resources::Transaction* 
     if (services.levels) inst.contentGraph->addLevels();
 
     std::vector<const std::pair<const std::string, content::Product>*> shown;
-    for (const auto& each : inst.contentGraph->products()) if (!each.second.internal) shown.push_back(&each);
+    for (const auto& made : inst.contentGraph->products()) if (!made.second.internal) shown.push_back(&made);
     std::vector<Result<ReadyAsset>> ready(shown.size());
     content::inParallel(shown.size(), [&](std::size_t i) { ready[i] = readyAsset(shown[i]->second); });
     for (const bool surfaces : {false, true})

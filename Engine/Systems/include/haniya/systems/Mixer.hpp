@@ -2,7 +2,9 @@
 // Software mixer without a device: voices, buses, fades and a peak limiter. The audio thread
 // calls mix(); every other call may come from the game thread.
 #include <haniya/systems/Audio.hpp>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -16,6 +18,7 @@ struct SoundClip {
     std::vector<std::int16_t> pcm16;
     std::vector<float> pcm;
     std::shared_ptr<const std::vector<float>> shared{};
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> loop{};  // First and last frame of what repeats; all of it without. The start is heard once.
     std::size_t frames() const noexcept { return (shared ? shared->size() : pcm16.empty() ? pcm.size() : pcm16.size()) / channels; }
     double seconds() const noexcept { return double(frames()) / rate; }
     float at(std::size_t frame, std::uint32_t channel) const noexcept {
@@ -23,6 +26,21 @@ struct SoundClip {
         return shared ? (*shared)[i] : pcm16.empty() ? pcm[i] : float(pcm16[i]) * (1.0f / 32768.0f);
     }
 };
+
+// What somebody else adds to the sound and does with it. Called for every block once for each stage, while the mixer is locked.
+struct MixBlock {
+    enum class Stage : std::uint8_t { Sounds, Buses, Master };
+    struct Bus {
+        float* samples;  // Left and right in turn, before the gain of the bus.
+        float gain;      // Fades and pauses included; that of "master" comes on top.
+        bool halted;     // Paused, so what plays there stands still.
+    };
+    Stage stage;
+    std::uint32_t rate, frames;
+    bool patient;  // Nobody listens: rather take the time than leave something out.
+    std::function<Bus(std::string_view name)> bus;
+};
+using MixPart = std::function<void(const MixBlock&)>;
 
 class Mixer {
 public:
@@ -47,8 +65,10 @@ public:
     bool knows(std::string_view cue) const;
     void play(const AudioCue& cue);
     void control(const SoundControl& control);
+    // Takes part in every mix until what it returned is gone.
+    [[nodiscard]] std::shared_ptr<void> attach(MixPart part);
     // Overwrites out with interleaved stereo within -1..1.
-    void mix(std::span<float> out);
+    void mix(std::span<float> out, bool patient = false);
     Stats stats() const;
 
 private:
@@ -79,8 +99,11 @@ private:
         std::string name;
         Ramp gain, envelope;
         bool paused{};
+        std::vector<float> block{};  // What plays there now.
+        bool halted() const noexcept { return paused && envelope.value == 0; }
     };
 
+    void run(MixBlock::Stage stage, bool patient);
     std::size_t busNamed(std::string_view name);
     Voice* claim(std::int32_t priority, float gain);
     bool ready(Stream& stream);
@@ -92,7 +115,8 @@ private:
     std::map<std::string, std::shared_ptr<Stream>, std::less<>> streams_;
     std::vector<Voice> voices_;
     std::vector<Bus> buses_;  // buses_[0] is "master".
-    std::vector<float> busGains_;
+    std::size_t block_{};     // Samples of a block.
+    std::vector<std::shared_ptr<const MixPart>> parts_;
     std::uint64_t order_{};
     float limiter_ = 1;
     Stats stats_;

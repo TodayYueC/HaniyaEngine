@@ -10,6 +10,7 @@
 #include <vector>
 
 struct HaniyaVulkanDesc;  // haniya/ext_abi.h
+struct HaniyaMixBlock;
 namespace haniya::script {
 class Host;
 }
@@ -54,6 +55,13 @@ struct NativePart {
 // Asks extensions without registering them, for the needs of a device that is still to be made.
 [[nodiscard]] Result<std::vector<NativePart>> nativeParts(const std::vector<ExtensionFile>& files);
 
+// What an extension does with the sound; see HaniyaMixerDesc.
+struct Mixing {
+    std::string name;
+    void (*mix)(void* user, const HaniyaMixBlock* block){};
+    void* user{};
+};
+
 // Owns loaded project native extension libraries. Must outlive any Simulation/Host using its callbacks;
 // destructor invokes each extension's unregister(state) and unloads all dynamic libraries in reverse order.
 class ExtensionManager {
@@ -75,6 +83,7 @@ public:
 
     const std::vector<ExtensionInfo>& loaded() const noexcept;
     const std::vector<NativePart>& native() const noexcept;  // Without library: valid as long as they are loaded.
+    const std::vector<Mixing>& mixers() const noexcept;      // Valid as long as they are loaded.
     std::map<std::string, double> metrics() const;
 
     struct Impl;

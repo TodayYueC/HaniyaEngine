@@ -49,6 +49,8 @@ struct HostCallbacks {
     std::function<void(script::SoundFeed)> feedSound;
     std::function<std::vector<std::pair<std::uint64_t, std::size_t>>()> soundLevels;
     std::function<void(const systems::SoundControl&)> onSoundControl;
+    // Lets an extension take part in the mix until what comes back is gone, which is before the extension is.
+    std::function<std::shared_ptr<void>(const extensions::Mixing&)> addMixer;
     bool keepSounds = false;  // For drainAudio and drainSoundControls; whoever sets it calls them, or they pile up.
     std::function<Status(const script::WindowRequest&)> setWindow;
     std::function<Status(const script::RumbleRequest&)> rumble;
@@ -193,6 +195,7 @@ private:
     ProjectManifest manifest_;
     // extensions_ MUST be declared before simulation_ and host_ so DLLs unload last.
     std::unique_ptr<extensions::ExtensionManager> extensions_;
+    std::vector<std::shared_ptr<void>> mixing_;  // From the first step on.
     std::shared_ptr<const assets::Importers> importers_;
     render::Resources resources_;
     world::World world_;

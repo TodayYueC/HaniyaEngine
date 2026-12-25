@@ -321,8 +321,10 @@ void emitStepContextDts(std::ostream& out) {
           const { mesh } = ctx.get(wall, MeshInstance)!, own = ctx.readMesh(mesh);  // change own.positions
           ctx.set(wall, MeshInstance, { mesh: ctx.createMesh(own) }); */
     readMesh(handle: MeshHandle): ReadMesh;
-    /** The bytes that gen.data keeps, or that an operator of a package made: new Float32Array(ctx.readData(table).buffer). */
+    /** The bytes that gen.data or asset.data keeps, or that an operator of a package made: new Float32Array(ctx.readData(table).buffer). */
     readData(asset: string | ContentNode): Uint8Array;
+    /** The same as text in UTF-8: JSON.parse(ctx.readText(levels)). */
+    readText(asset: string | ContentNode): string;
     updateMesh(handle: MeshHandle, patch: MeshUpdateDesc): void;
     createTexture(desc: TextureDesc): TextureHandle;
     /**

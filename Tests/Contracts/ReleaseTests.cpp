@@ -224,6 +224,30 @@ defineSystem({ name: "s", run() { return stones; } });
 }
 
 // What modules change of the things they share stays in the game. What only the build runs can't.
+// Functions of an object make static content, and the game goes on using the object.
+void kits() {
+    Folder f("kits"), cache("kits-cache");
+    f.write("project.haniya", manifest);
+    f.write("dist/main.js", R"(import { defineAsset, defineSystem, gen } from "@haniya/engine";
+const kit = {
+  rock(name, width) { return defineAsset(name, gen.box({ width: width * 2 })); },
+  tree: (name) => {
+    const seen = { name };
+    seen.key = defineAsset(name,
+      gen.sphere({ radius: 0.31 })).key;
+    return seen;
+  },
+  later: () => defineAsset("later", gen.box({ width: 9 }), { lifetime: "load" }),
+  double: (x) => x * 2,
+};
+const rock = kit.rock("rock", 3), trees = ["a", "b"].map((n) => kit.tree(n)), later = kit.later();
+defineSystem({ name: "uses", reads: [], writes: [], run() { kit.double(2); } });
+console.log(rock.key, trees.map((t) => t.key).join(), later.key, kit.double(4));
+)");
+    const auto js = same(f, release(f, cache));
+    need(has(js, "double: (x)") && has(js, "kit.later()") && !has(js, "kit.rock("), "wrong parts are left:\n" + js);
+}
+
 void shared() {
     Folder f("shared"), cache("shared-cache");
     f.write("project.haniya", manifest);
@@ -485,6 +509,7 @@ int main(int argc, char** argv) try {
     if (argc == 4) return outside(argv);
     strips();
     mixtures();
+    kits();
     shared();
     audit();
     traces();

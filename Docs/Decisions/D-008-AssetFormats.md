@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | 图片 | PNG、JPEG、BMP、TGA、GIF、HDR、WebP、EXR、DDS、KTX、KTX2、SVG、PSD；GIF 与 WebP 动画；16 位与 HDR 保持浮点精度（`M3-G`） | 无 |
 | 模型 | glTF、GLB、OBJ + MTL，静态网格、层级与材质 | FBX、DAE；骨骼与动画按静态导入并报告损失 |
-| 音频 | WAV、Ogg Vorbis、MP3、FLAC，整段解码 | 流式播放、Opus |
+| 音频 | WAV、Ogg Vorbis、Opus、MP3、FLAC；长音乐用 `@haniya/audio-streaming` 边播边解码（`M4-E`） | 无 |
 | 视频 | 无 | `M4-G` |
 | 字体 | TTF、TTC、OTF、OTC、WOFF、WOFF2、BMFont，可选集合中的某一个字体（`M3-G`） | 无 |
 
@@ -39,8 +39,8 @@
 | 模型 | glTF / GLB、FBX、DAE：骨骼、蒙皮与动画 | 有 | 必须 | `M4-C` ✅ |
 | 音频 | WAV、Ogg Vorbis、MP3 | 有 | 必须 | `M2-E` 已实现 |
 | 音频 | FLAC | 无 | 必须（v1 已有，不倒退） | `M2-E` 已实现 |
-| 音频 | 以上压缩格式的长音乐流式播放 | 有 | 必须 | `M4-E` |
-| 音频 | Opus | 无 | 必须 | `M4-E` |
+| 音频 | 以上压缩格式的长音乐流式播放 | 有 | 必须 | `M4-E` 已实现 |
+| 音频 | Opus | 无 | 必须 | `M4-E` 已实现 |
 | 视频 | Ogg Theora（`.ogv`，可带 Vorbis 音轨） | 有 | 必须 | `M4-G` |
 | 视频 | WebM（VP9、AV1，可带 Opus / Vorbis 音轨）：包内解码 | 无 | 必须 | `M4-G` |
 | 视频 | MP4、MOV（H.264、H.265、AAC）：调用系统解码器直接播放 | 无 | 必须 | `M4-G` |

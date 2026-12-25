@@ -58,14 +58,14 @@ SoundAsset readWave(std::string_view bytes, const Settings& settings) {
     sound.sourceFormat = pcm ? "pcm" + std::to_string(input.bitsPerSample) : real ? "float" + std::to_string(input.bitsPerSample)
         : format == DR_WAVE_FORMAT_ALAW ? "alaw" : format == DR_WAVE_FORMAT_MULAW ? "mulaw"
         : format == DR_WAVE_FORMAT_ADPCM ? "msAdpcm" : "imaAdpcm";
+    const bool streamed = !riff || riff == UINT32_MAX;
+    pull(sound, settings, streamed ? 0 : input.totalPCMFrameCount, [&](float* out, std::size_t n) { return drwav_read_pcm_frames_f32(&input, n, out); });
     for (unsigned i = 0; i < input.metadataCount && !sound.loop; ++i) {
         const auto& m = input.pMetadata[i];
         if (m.type != drwav_metadata_type_smpl || !m.data.smpl.sampleLoopCount) continue;
         const auto& loop = m.data.smpl.pLoops[0];
-        if (loop.type == drwav_smpl_loop_type_forward) sound.loop = {loop.firstSampleOffset, loop.lastSampleOffset};
+        if (loop.type == drwav_smpl_loop_type_forward) repeat(sound, loop.firstSampleOffset, std::uint64_t(loop.lastSampleOffset) + 1);
     }
-    const bool streamed = !riff || riff == UINT32_MAX;
-    pull(sound, settings, streamed ? 0 : input.totalPCMFrameCount, [&](float* out, std::size_t n) { return drwav_read_pcm_frames_f32(&input, n, out); });
     return sound;
 }
 

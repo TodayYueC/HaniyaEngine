@@ -474,7 +474,7 @@ Importers Importers::standard() {
     media("gif", Kind::Image, {".gif"}, 6, "a GIF image", gif);
     media("hdr", Kind::Image, {".hdr"}, 10, "a Radiance HDR image", hdr);
     media("wav", Kind::Sound, {".wav"}, 12, "a RIFF WAVE sound", wave);
-    media("ogg", Kind::Sound, {".ogg", ".oga"}, 4, "an Ogg sound", [](auto b) { return startsWith(b, "OggS"); });
+    media("ogg", Kind::Sound, {".ogg", ".oga", ".opus"}, 5, "an Ogg sound", [](auto b) { return startsWith(b, "OggS"); });
     media("flac", Kind::Sound, {".flac"}, 4, "a FLAC sound", [](auto b) { return startsWith(b, "fLaC"); });
     media("mp3", Kind::Sound, {".mp3"}, 4, "an MP3 sound", mp3);
     media("font", Kind::Font, {".ttf", ".otf", ".ttc", ".otc"}, 4, "a TrueType or OpenType font", font);

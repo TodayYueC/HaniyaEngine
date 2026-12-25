@@ -498,6 +498,8 @@ Result<world::StepReport> Session::step() {
         for (auto& [action, value] : actionMap_->update(host_->input()))
             if (auto err = simulation_->actions().queue(simulation_->tick(), std::move(action), value)) return *err;
     }
+    if (mixing_.empty() && callbacks_.addMixer)
+        for (const auto& mixer : extensions_->mixers()) mixing_.push_back(callbacks_.addMixer(mixer));
     pendingSounds_.clear();
     pendingControls_.clear();
     jumped_.clear();

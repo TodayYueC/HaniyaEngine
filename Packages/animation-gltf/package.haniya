@@ -1,6 +1,6 @@
 {
   "format": 1, "name": "@haniya/animation-gltf", "version": "1.0.0", "use": "runtime",
   "summary": "Skeletal animation: clips that blend, layers, additive motion, root motion, events, IK, feet on uneven ground, retargeting and ragdolls, for models from any file and from code.",
-  "entry": "src/index.ts", "library": "animation_gltf", "abi": 6,
+  "entry": "src/index.ts", "library": "animation_gltf", "abi": 7,
   "license": "MIT", "licenses": ["LICENSE.txt"]
 }

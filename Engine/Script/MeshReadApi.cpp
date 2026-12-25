@@ -1,6 +1,7 @@
-// ctx.readMesh, ctx.readData and generator.readModel: the geometry of meshes that exist, whoever made them, as the plain arrays that
+// ctx.readMesh, ctx.readData, ctx.readText and generator.readModel: the geometry of meshes that exist, whoever made them, as the plain arrays that
 // createMesh, gen.mesh and geometry.* take.
 #include "Internal.hpp"
+#include <haniya/base/Utf8.hpp>
 
 namespace haniya::script {
 namespace {
@@ -70,14 +71,23 @@ JSValue jsReadMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return readable(ctx, *mesh);
 }
 
-JSValue jsReadData(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+// readData, or readText when asked for text.
+JSValue jsReadData(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int text) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     const auto key = argc ? assetKeyOf(ctx, argv[0]) : std::string{};
-    if (key.empty()) return throwError(ctx, Error{ErrorCode::InvalidValue, "readData", "expected what defineAsset returned, or its key"});
+    if (key.empty()) return throwError(ctx, Error{ErrorCode::InvalidValue, text ? "readText" : "readData", "expected what defineAsset returned, or its key"});
     const auto value = inst->contentGraph ? inst->contentGraph->products().find(key) : decltype(inst->contentGraph->products().end()){};
     if (!inst->contentGraph || value == inst->contentGraph->products().end() || value->second.internal) return throwError(ctx, noAsset(*inst, key));
     const auto* data = std::get_if<content::DataAsset>(value->second.value.get());
-    if (!data) return throwError(ctx, Error{ErrorCode::InvalidValue, key, "is " + std::string(content::valueKind(*value->second.value)) + " content; readData gives what gen.data made"});
+    if (!data) return throwError(ctx, Error{ErrorCode::InvalidValue, key, "is " + std::string(content::valueKind(*value->second.value)) + " content; only gen.data and asset.data make what can be read like this"});
+    if (text) {
+        const std::string_view all(reinterpret_cast<const char*>(data->bytes.data()), data->bytes.size());
+        const std::size_t from = all.starts_with("\xEF\xBB\xBF") ? 3 : 0;  // Some editors mark UTF-8 like this.
+        for (std::size_t at = from; at < all.size();)
+            if (!base::decodeUtf8(all, at))
+                return throwError(ctx, Error{ErrorCode::InvalidValue, key, "is not text in UTF-8 (byte " + std::to_string(at) + "); save the file as UTF-8, or use readData"});
+        return JS_NewStringLen(ctx, all.data() + from, all.size() - from);
+    }
     return jsNewTypedArray(ctx, JS_TYPED_ARRAY_UINT8, data->bytes.data(), data->bytes.size());
 }
 

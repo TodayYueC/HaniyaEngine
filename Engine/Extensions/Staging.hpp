@@ -33,6 +33,7 @@ struct Staging {
     std::vector<std::unique_ptr<assets::Importer>> formats;
     std::vector<script::ShaderCompileRequest> shaders;
     std::vector<script::ComponentDesc> events;
+    std::vector<Mixing> mixers;
 
     HaniyaHostApi api();
 };
@@ -40,6 +41,7 @@ struct Staging {
 // Bridge.cpp
 int32_t registerFunction(void* host, const HaniyaTsFnDesc*, HaniyaExtError*);
 int32_t registerSystem(void* host, const HaniyaSystemDesc*, HaniyaExtError*);
+int32_t registerMixer(void* host, const HaniyaMixerDesc*, HaniyaExtError*);
 // WorldAccess.cpp
 // What a system reads of the world beside its queries, for as long as it runs.
 struct WorldAccess {

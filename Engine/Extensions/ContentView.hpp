@@ -7,6 +7,7 @@
 namespace haniya::extensions {
 class ContentView {
 public:
+    static HaniyaSoundDesc soundOf(const content::SoundAsset&);
     // Unpacks compressed images. Throws base::Error. The value must outlive this.
     explicit ContentView(const content::Value&);
     ContentView(const ContentView&) = delete;
@@ -20,7 +21,6 @@ private:
     void material(const content::MaterialAsset&);
     void mesh(const content::MeshAsset&);
     void node(const content::NodeAsset&);
-    void sound(const content::SoundAsset&);
     const float* values(const render::MeshData&, const render::VertexAttribute&, std::size_t width);
 
     HaniyaContentKind kind_;

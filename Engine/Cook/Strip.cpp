@@ -15,10 +15,20 @@ using script::Declared;
 bool isAsset(const content::Node& node) { return node.op.starts_with("asset."); }
 
 // Names the engine chose depend on how many nodes there are, so they count from the first one mentioned.
+// Functions show their code, without what the build put around calls to watch them.
 std::string plain(const std::string& text) {
+    constexpr std::string_view enter = "(__haniya_enter(", leave = "),__haniya_leave(", close = "/*__haniya*/))";
     std::map<std::string, std::string> seen;
     std::string out;
     for (std::size_t i = 0; i < text.size();) {
+        if (text.compare(i, close.size(), close) == 0) {
+            i += close.size();
+            continue;
+        }
+        if (text.compare(i, enter.size(), enter) == 0) {
+            i = text.find(',', text.find(leave, i) + leave.size()) + 1;
+            continue;
+        }
         if (text.compare(i, 3, "__n") != 0) {
             out += text[i++];
             continue;
@@ -86,8 +96,11 @@ public:
 
 private:
     const ModuleGraph& graph() const { return linked_.graph; }
-    // Files stay: asset.* gives what the build made of them. Not so another name for one, which defineAsset would declare twice.
-    bool taken(std::size_t node) const { return program_.nodes[node].lifetime == Lifetime::Static && (!isAsset(program_.nodes[node]) || !program_.declared[node].from.empty()); }
+    // Files stay: asset.* gives what the build made of them. Not so those that are only inputs, and another name for one, which defineAsset would declare twice.
+    bool taken(std::size_t node) const {
+        const auto& n = program_.nodes[node];
+        return n.lifetime == Lifetime::Static && (!isAsset(n) || n.internal || !program_.declared[node].from.empty());
+    }
 
     // Calls that may stand for the static content they make.
     Status candidates() {
@@ -263,6 +276,8 @@ private:
         }
         if (stubs)
             if (auto error = stub(replacements)) return *error;
+        rewritten_.clear();
+        for (const auto& r : replacements) rewritten_.emplace_back(graph().modules().at(r.module).text.substr(r.from, r.to - r.from), r.code);
         auto made = Rewriter::make(graph(), replacements, functions);
         if (auto* error = std::get_if<Error>(&made)) return *error;
         rewriter_ = std::get<Rewriter>(std::move(made));
@@ -306,6 +321,19 @@ private:
     std::vector<content::Packed> packed() const {
         std::vector<content::Packed> out;
         for (const auto& n : program_.nodes) if (n.lifetime == Lifetime::Static && out_.kept.contains(n.key)) out.push_back({n});
+        return out;
+    }
+
+    // Two functions are the same when they differ only by what was put in the place of static content.
+    std::string sameCode(const std::string& text) const {
+        auto out = plain(text);
+        for (const auto& [was, code] : rewritten_)
+            for (const auto* part : {&was, &code}) {
+                for (std::size_t at = 0; (at = out.find(*part, at)) != out.npos; ++at) {
+                    const auto rest = std::min(out.find_first_not_of(" \t\r\n", at + part->size()), out.size());
+                    out.replace(at, rest - at, "$");
+                }
+            }
         return out;
     }
 
@@ -378,7 +406,7 @@ private:
         for (const auto& [name, now] : checker.finals) {
             const auto was = watcher_->finals.find(name);
             if (was == watcher_->finals.end() || !was->second.why.empty() || !now.why.empty()) continue;
-            if (plain(was->second.text) != plain(now.text)) return fail(name.first, "the variable " + name.second + " has another value");
+            if (sameCode(was->second.text) != sameCode(now.text)) return fail(name.first, "the variable " + name.second + " has another value");
         }
         return {};
     }
@@ -420,6 +448,7 @@ private:
     std::unique_ptr<Watcher> watcher_;
     std::set<std::size_t> chosen_;
     std::map<std::size_t, NameId> refused_;
+    std::vector<std::pair<std::string, std::string>> rewritten_;  // Code, and what stands there now.
     bool varies_ = false;
     std::optional<Rewriter> rewriter_;
     Stripped out_;

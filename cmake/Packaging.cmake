@@ -7,7 +7,7 @@ install(FILES "${lua_SOURCE_DIR}/src/lua.h" DESTINATION licenses RENAME lua.txt 
 foreach(codec stb cgltf dr_libs)
   install(FILES "${${codec}_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME "${codec}.txt" COMPONENT Tools)
 endforeach()
-foreach(codec ogg vorbis)
+foreach(codec ogg vorbis opus)
   install(FILES "${${codec}_SOURCE_DIR}/COPYING" DESTINATION licenses RENAME "${codec}.txt" COMPONENT Tools)
 endforeach()
 install(FILES "${wuffs_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME wuffs.txt COMPONENT Tools)

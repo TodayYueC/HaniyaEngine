@@ -12,7 +12,8 @@
 | 图片（格式库） | WebP、OpenEXR、SVG、PSD 与 PSB、DDS、KTX、KTX2 | 同上；EXR 按文件的 16 或 32 位浮点保留。DDS、KTX 与 KTX2 中的 BC 块原样使用，其他压缩格式转换成显卡支持的格式 |
 | 模型 | glTF、GLB、OBJ + MTL | `ModelAsset`：层级、按材质拆分的网格、材质、图片与包围盒 |
 | 模型（格式库） | FBX（二进制与文本，6100 到 7700）、COLLADA（`.dae`） | 同上，见第 3a、3b 节 |
-| 声音 | WAV、Ogg Vorbis、MP3、FLAC | `SoundAsset`：浮点样本，保留采样率与声道数 |
+| 声音 | WAV、Ogg Vorbis、Opus、MP3、FLAC | `SoundAsset`：浮点样本，保留采样率与声道数；循环区间取自 WAV 的 `smpl` 或 Ogg 注释的 `LOOPSTART`、`LOOPLENGTH`、`LOOPEND`，`loop: true` 播放时生效 |
+| 任意文件 | 全部 | `asset.data`：原样的字节，用 `ctx.readData` 或 `ctx.readText` 读取 |
 | 字体 | TTF、OTF、TTC、OTC | `FontAsset`，`face` 选择集合中的字体 |
 | 字体（格式库） | WOFF、WOFF2、BMFont（`.fnt` 文本、XML 与二进制） | 同上，见第 1d 节 |
 
@@ -21,7 +22,8 @@
 - **缺少纹理坐标的部件**（`Unmapped.cpp`，所有模型格式共用）。材质的贴图所用的那组坐标（`TEXCOORD_0` 或 `TEXCOORD_1`）在某个部件上不存在时，只有这个部件改用去掉这些贴图的同名材质（键加 `/withoutUv`、`/withoutUv1` 或 `/withoutUvs`），颜色、粗糙度等其他参数保留；共用原材质且有坐标的部件不受影响。`Loss` 写明部件、材质与贴图用途，同一材质的多个部件合成一条。使用自定义着色器的材质可能自己计算坐标，不作改动。
 - **警告**。`Loss` 不只在 `describe` 中：素材每次新载入时进入 `haniya v2`、`test`、`preview` 的 `warnings`，`haniya build` 与 `pack` 的结果也有 `warnings`，取自缓存时同样给出。
 - **图片大小**只受可用内存与显卡的贴图边长限制，文件与解码结果都可以超过 2 GiB（`FormatTests huge` 实测 PNG、JPEG、TGA）。PNG 的校验和不符视为损坏。
-- **损坏的 Ogg**（Vorbis 与 FLAC 相同）。先核对每一页的校验和、页序号与流编号，位翻转、缺页、重复页、页序错乱、断在页内的截断都返回 `input.corrupt` 并写明字节位置；校验和正确但内容非法的文件由解码器拒绝，解码中途停下时报错写明已解出的样本数，不返回变短的声音。最后一页之后附加的标签照常忽略。
+- **只作原料的文件**。`asset.*(路径, { input: true })` 只供 `gen.*` 加工：没有名字，不进发行版，也不留在内存中。
+- **损坏的 Ogg**（Vorbis、Opus 与 FLAC 相同）。先核对每一页的校验和、页序号与流编号，位翻转、缺页、重复页、页序错乱、断在页内的截断都返回 `input.corrupt` 并写明字节位置；校验和正确但内容非法的文件由解码器拒绝，解码中途停下时报错写明已解出的样本数，不返回变短的声音。最后一页之后附加的标签照常忽略。
 - **正好断在两页之间的 Ogg**。剩下的每一页都完整，文件本身只能看出缺少结束标记，不能确定少了多少。因此照常读出，记一条损失（“没有结束标记，结尾可能缺失”），`strict` 时报错。
 - **拼接与交错的 Ogg**。首尾相接的多段声音按顺序完整读成一段；各段格式不同时统一为较高的采样率与较多的声道，本来就是该格式的一段不变。同时播放的多个声音用 `asset.sound(path, { track: 1 })` 选择，不写时读第一个并报告还有几个；不是 Vorbis 或 FLAC 的流记为损失。Vorbis 由 `libvorbis` 逐包解码，文件大小与块大小没有另外的限制。
 - **声道顺序**。3 到 8 声道一律按 WAV 的顺序：左、右、中置、低音、后左右（或后中）、侧左右。混成立体声时低音不参与，中置与后中两边都有。

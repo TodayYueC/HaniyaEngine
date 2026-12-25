@@ -40,7 +40,7 @@ void V2Host::hear() {
     const auto frames = std::size_t(h.owed);
     h.owed -= double(frames);
     h.block.resize(frames * 2);
-    h.mixer->mix(h.block);
+    h.mixer->mix(h.block, true);
     h.frames += frames;
     for (const float s : h.block) {
         h.peak = std::max(h.peak, std::abs(s));

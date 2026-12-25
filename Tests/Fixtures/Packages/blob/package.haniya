@@ -1,1 +1,1 @@
-{"format": 1, "name": "@test/blob", "version": "0.3.0", "summary": "A shape for static content.", "use": "build", "abi": 6, "library": "test_blob", "entry": "src/index.ts", "license": "MIT", "licenses": ["LICENSE.txt"]}
+{"format": 1, "name": "@test/blob", "version": "0.3.0", "summary": "A shape for static content.", "use": "build", "abi": 7, "library": "test_blob", "entry": "src/index.ts", "license": "MIT", "licenses": ["LICENSE.txt"]}

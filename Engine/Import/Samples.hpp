@@ -21,4 +21,10 @@ void pull(SoundAsset& sound, const Settings& settings, std::uint64_t expected, R
     require(sound.frames >= expected, "data", "the file ends before the sound does");
     sound.seconds = double(sound.frames) / sound.sampleRate;
 }
+
+// The part that repeats, from its first frame to behind its last. Programs that write files count the end in different ways.
+inline void repeat(SoundAsset& sound, std::uint64_t first, std::uint64_t end) {
+    end = std::min(end, sound.frames);
+    if (first < end) sound.loop = {first, end - 1};
+}
 }

@@ -28,7 +28,7 @@ modules = {
     "haniya_content": ("Content", content, content/"include", {"haniya_render", "haniya_schema", "haniya_meshopt"},
                        [content/"include", render/"include", world/"include", base/"include",
                         root/"Engine/Schema/include"]),  # The fields of scene files.
-    "haniya_import": ("Import", importers, importers/"include", {"haniya_assets", "haniya_content", "haniya_codecs", "haniya_vorbis", "haniya_wuffs", "haniya_meshopt", "nlohmann_json::nlohmann_json", "${CMAKE_DL_LIBS}"},
+    "haniya_import": ("Import", importers, importers/"include", {"haniya_assets", "haniya_content", "haniya_codecs", "haniya_vorbis", "haniya_opus", "haniya_wuffs", "haniya_meshopt", "nlohmann_json::nlohmann_json", "${CMAKE_DL_LIBS}"},
                       [importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
     # M3-G: one library for each of the less common formats. Tools and players load them when a file needs them, and nothing links them.
     "haniya_format_*": ("Formats", formats, formats/"include", set(), [importers, importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
@@ -89,7 +89,7 @@ external = {"Base": {"immintrin.h", "cpuid.h", "intrin.h"},  # SHA-256 in hardwa
             "Cook": {"nlohmann/json.hpp", "windows.h", "fcntl.h", "sys/file.h", "unistd.h", "sys/wait.h", "miniz.h"},  # file locks between processes, and other programs
             "Content": {"mapbox/earcut.hpp", "meshoptimizer.h"},
             "Formats": {"webp/decode.h", "webp/demux.h", "lunasvg.h", "plutovg.h", "openexr.h", "basisu_transcoder.h", "basisu_astc_helpers.h", "basisu_astc_hdr_core.h", "zstd.h", "bcdec.h", "etcdec.h", "bc7enc.h", "rgbcx.h", "woff2/decode.h", "libdeflate.h", "ufbx.h", "pugixml.hpp", "draco/compression/decode.h"},
-            "Import": {"windows.h", "dlfcn.h", "unistd.h", "nlohmann/json.hpp", "stb_image_write.h", "stb_image.h", "wuffs-v0.4.c", "vorbis/codec.h", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h", "meshoptimizer.h"},
+            "Import": {"windows.h", "dlfcn.h", "unistd.h", "nlohmann/json.hpp", "stb_image_write.h", "stb_image.h", "wuffs-v0.4.c", "vorbis/codec.h", "ogg/ogg.h", "opus_multistream.h", "dr_wav.h", "dr_mp3.h", "dr_flac.h", "cgltf.h", "meshoptimizer.h"},
             "Platform": {"SDL3/SDL.h", "SDL3/SDL_vulkan.h"},
             "Text": {"ft2build.h", "freetype/freetype.h", "freetype/ftoutln.h", "freetype/ftmodapi.h", "hb.h"},
             "Gpu": {"dlfcn.h", "volk.h", "vk_mem_alloc.h", "SDL3/SDL_vulkan.h", "slang.h", "slang-com-ptr.h", "tracy/Tracy.hpp"}}
@@ -160,7 +160,8 @@ def check_headers(file, text):
 
 
 # Optional packages see the public headers for extensions and their own libraries, nothing else of the engine.
-packages = {"physics-jolt": ("Jolt/", "VHACD.h"), "physics-box2d": ("box2d/",), "animation-gltf": (), "navigation-recast": ("Recast", "Detour")}
+packages = {"physics-jolt": ("Jolt/", "VHACD.h"), "physics-box2d": ("box2d/",), "animation-gltf": (), "navigation-recast": ("Recast", "Detour"),
+            "audio-streaming": ("dr_", "opus_multistream.h", "vorbis/codec.h")}
 
 
 def check_package(folder, file, text):

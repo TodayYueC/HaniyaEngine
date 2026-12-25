@@ -1,2 +1,2 @@
-{"format": 1, "name": "@test/score", "version": "1.4.0", "summary": "Counts points for entities, in C++.", "use": "runtime", "abi": 6, "library": "test_score", "entry": "src/index.ts",
+{"format": 1, "name": "@test/score", "version": "1.4.0", "summary": "Counts points for entities, in C++.", "use": "runtime", "abi": 7, "library": "test_score", "entry": "src/index.ts",
  "dependencies": {"test-words": "^0.2.1"}, "license": "MIT", "licenses": ["LICENSE.txt"]}

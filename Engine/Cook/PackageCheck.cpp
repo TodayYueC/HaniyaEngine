@@ -16,7 +16,7 @@ namespace {
 using Json = nlohmann::json;
 // Code that is in every player.
 constexpr const char* always[]{"LICENSE", "ThirdParty.md", "Noto-OFL.txt", "cgltf.txt", "curl.txt", "dr_libs.txt", "earcut.txt", "enet.txt", "freetype.txt", "harfbuzz.txt", "jsmn.txt",
-    "json.txt", "lua.txt", "meshoptimizer.txt", "ogg.txt", "quickjs-ng.txt", "sdl3.txt", "stb.txt", "vma.txt", "volk.txt", "vorbis.txt", "vulkan-headers.txt", "wuffs.txt"};
+    "json.txt", "lua.txt", "meshoptimizer.txt", "ogg.txt", "opus.txt", "quickjs-ng.txt", "sdl3.txt", "stb.txt", "vma.txt", "volk.txt", "vorbis.txt", "vulkan-headers.txt", "wuffs.txt"};
 constexpr std::string_view sourceEndings[]{".ts", ".tsx", ".mts", ".cts", ".map", ".pdb", ".lib", ".exp", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".hh", ".slang"};
 constexpr std::string_view sourceNames[]{"tsconfig.json", "package.json", "package-lock.json", "cmakelists.txt"};
 

@@ -1,4 +1,4 @@
-// asset.texture, asset.model, asset.sound and asset.font: files as content nodes, cached and combined
+// asset.texture, asset.model, asset.sound, asset.font and asset.data: files as content nodes, cached and combined
 // like generated ones.
 #include "Readers.hpp"
 #include <algorithm>
@@ -167,6 +167,24 @@ Status addOperators(content::Registry& registry, std::shared_ptr<const assets::I
     font.defaults["face"] = 0;
     font.paramMeta["face"].integer = true;
     font.paramMeta["face"].min = 0;
-    return registry.add("asset.font", std::move(font));
+    if (auto error = registry.add("asset.font", std::move(font))) return error;
+
+    content::Operator data;
+    data.version = 1;
+    data.category = "asset";
+    data.outputKind = "data";
+    data.stringDefaults["path"] = "";
+    data.file = "path";
+    data.paramMeta["path"].description = "Project file, in whatever format.";
+    data.summary = "The bytes of a file as they are, for ctx.readData, ctx.readText and what packages make of them.";
+    data.example = "asset.data(\"Data/words.csv\")";
+    data.evaluate = [](const content::Request& r) -> Result<Value> {
+        const std::string path(r.option("path"));
+        auto bytes = (*r.viewFileFn)(path);
+        if (auto* error = std::get_if<Error>(&bytes)) return *error;
+        const auto view = std::get<std::string_view>(bytes);
+        return Value{content::DataAsset{{view.begin(), view.end()}, assets::extension(path)}};
+    };
+    return registry.add("asset.data", std::move(data));
 }
 }

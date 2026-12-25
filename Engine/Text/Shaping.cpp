@@ -1,30 +1,11 @@
 #include "Library.hpp"
 
+#include <haniya/base/Utf8.hpp>
 #include <algorithm>
 #include <cmath>
 
 namespace haniya::text {
 namespace {
-// Decodes one UTF-8 code point at `at`, advancing it; nullopt on malformed input.
-std::optional<char32_t> decode(std::string_view s, std::size_t& at) {
-    const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(s[i]); };
-    const unsigned char lead = byte(at);
-    std::size_t length = lead < 0x80 ? 1 : (lead >> 5) == 6 ? 2 : (lead >> 4) == 14 ? 3 : (lead >> 3) == 30 ? 4 : 0;
-    if (length == 0 || at + length > s.size())
-        return std::nullopt;
-    char32_t c = length == 1 ? lead : lead & (0x7f >> length);
-    for (std::size_t i = 1; i < length; ++i) {
-        if ((byte(at + i) >> 6) != 2)
-            return std::nullopt;
-        c = (c << 6) | (byte(at + i) & 0x3f);
-    }
-    static constexpr char32_t least[5] = {0, 0, 0x80, 0x800, 0x10000};
-    if (c < least[length] || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff))
-        return std::nullopt;
-    at += length;
-    return c;
-}
-
 // Characters after which (or before which, for ideographs) a line may break.
 bool ideograph(char32_t c) {
     return (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7af) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xffef) ||
@@ -68,7 +49,7 @@ Result<Placement> Library::Impl::place(std::string_view text, FontId primary, co
         std::vector<Char> chars;
         for (std::size_t at = 0; at < paragraph.size();) {
             const std::size_t start = at;
-            auto c = decode(paragraph, at);
+            auto c = base::decodeUtf8(paragraph, at);
             if (!c)
                 return Error{ErrorCode::InvalidValue, "text.layout", "malformed UTF-8 at byte " + std::to_string(paragraphStart + start)};
             auto font = d.fontFor(primary, *c);

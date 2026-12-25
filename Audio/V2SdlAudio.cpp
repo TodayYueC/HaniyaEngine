@@ -15,17 +15,20 @@ void V2SdlAudio::feed(void* self, SDL_AudioStream* stream, int needed, int) {
     SDL_PutAudioStreamData(stream, audio.block_.data(), int(audio.block_.size() * sizeof(float)));
 }
 
+bool V2SdlAudio::open() {
+    initialized_ = SDL_InitSubSystem(SDL_INIT_AUDIO);
+    if (initialized_) {
+        const SDL_AudioSpec target{SDL_AUDIO_F32, 2, outputRate};
+        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &target, feed, this);
+    }
+    if (stream_ && SDL_ResumeAudioStreamDevice(stream_)) return true;
+    close();
+    return false;
+}
+
 std::unique_ptr<V2SdlAudio> V2SdlAudio::create(std::uint32_t voices) {
     auto audio = std::unique_ptr<V2SdlAudio>(new V2SdlAudio(voices));
-    audio->initialized_ = SDL_InitSubSystem(SDL_INIT_AUDIO);
-    if (audio->initialized_) {
-        const SDL_AudioSpec target{SDL_AUDIO_F32, 2, outputRate};
-        audio->stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &target, feed, audio.get());
-    }
-    if (!audio->stream_ || !SDL_ResumeAudioStreamDevice(audio->stream_)) {
-        std::fprintf(stderr, "Audio output unavailable; continuing silently: %s\n", SDL_GetError());
-        audio->close();
-    }
+    if (!audio->open()) std::fprintf(stderr, "Audio output unavailable; continuing silently until there is one: %s\n", SDL_GetError());
     return audio;
 }
 
@@ -33,6 +36,10 @@ V2SdlAudio::~V2SdlAudio() { close(); }
 
 void V2SdlAudio::pass(double seconds) {
     if (available()) return;
+    if ((waited_ += seconds) >= 2) {
+        waited_ = 0;
+        if (open()) return void(std::fprintf(stderr, "Audio output available\n"));
+    }
     owed_ += seconds * outputRate;
     const auto frames = std::size_t(owed_);
     owed_ -= double(frames);

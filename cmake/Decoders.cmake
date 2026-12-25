@@ -27,7 +27,11 @@ FetchContent_Declare(vorbis
   URL https://codeload.github.com/xiph/vorbis/tar.gz/refs/tags/v1.3.7
   URL_HASH SHA256=270c76933d0934e42c5ee0a54a36280e2d87af1de3cc3e584806357e237afd13
   SOURCE_SUBDIR unused)
-FetchContent_MakeAvailable(stb stb_vorbis cgltf dr_libs ogg vorbis)
+FetchContent_Declare(opus
+  URL https://codeload.github.com/xiph/opus/tar.gz/refs/tags/v1.6.1
+  URL_HASH SHA256=bf0b97ec7a65890b8db90ef94c4d6c18de12584c3085031953a10986f5917745
+  SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(stb stb_vorbis cgltf dr_libs ogg vorbis opus)
 # cgltf embeds jsmn; its copyright is in the header rather than the top-level license.
 file(READ "${cgltf_SOURCE_DIR}/cgltf.h" cgltf_header)
 string(FIND "${cgltf_header}" "Copyright (c) 2010 Serge A. Zaitsev" start)
@@ -73,6 +77,35 @@ else()
   target_link_libraries(haniya_vorbis PRIVATE m)
 endif()
 
+# libopus from its own lists of files, without what is written for single processors: a sound decodes hundreds of times
+# faster than it plays anyway.
+set(opus_sources)
+foreach(part "celt;CELT_SOURCES" "silk;SILK_SOURCES" "silk;SILK_SOURCES_FLOAT" "opus;OPUS_SOURCES" "opus;OPUS_SOURCES_FLOAT")
+  list(GET part 0 file)
+  list(GET part 1 list)
+  file(READ "${opus_SOURCE_DIR}/${file}_sources.mk" text)
+  string(REGEX MATCH "(^|\n)${list} *= *\\\\\r?\n(([^\n]*\\\\\r?\n)*[^\n]*)" found "${text}")
+  string(REGEX MATCHALL "[A-Za-z0-9_/]+\\.c" files "${CMAKE_MATCH_2}")
+  if(NOT files)
+    message(FATAL_ERROR "Review ${list} in ${file}_sources.mk of opus")
+  endif()
+  list(APPEND opus_sources ${files})
+endforeach()
+list(TRANSFORM opus_sources PREPEND "${opus_SOURCE_DIR}/")
+add_library(haniya_opus STATIC ${opus_sources})
+target_include_directories(haniya_opus SYSTEM PUBLIC "${opus_SOURCE_DIR}/include")
+target_include_directories(haniya_opus PRIVATE "${opus_SOURCE_DIR}" "${opus_SOURCE_DIR}/celt" "${opus_SOURCE_DIR}/silk" "${opus_SOURCE_DIR}/silk/float")
+target_compile_definitions(haniya_opus PRIVATE OPUS_BUILD ENABLE_HARDENING PACKAGE_VERSION="1.6.1")
+if(MSVC)
+  target_compile_definitions(haniya_opus PRIVATE USE_ALLOCA)
+  target_compile_options(haniya_opus PRIVATE /W0)
+else()
+  target_compile_definitions(haniya_opus PRIVATE VAR_ARRAYS HAVE_LRINT HAVE_LRINTF)
+  target_compile_options(haniya_opus PRIVATE -w)
+  target_link_libraries(haniya_opus PRIVATE m)
+endif()
+set_target_properties(haniya_opus haniya_vorbis haniya_codecs PROPERTIES POSITION_INDEPENDENT_CODE ON)  # The package audio-streaming holds them, too.
+
 # Wuffs is one file: its own header, and with WUFFS_IMPLEMENTATION the code of the modules that are named.
 include("${CMAKE_CURRENT_LIST_DIR}/FetchFiles.cmake")
 haniya_fetch_files(wuffs https://raw.githubusercontent.com/google/wuffs-mirror-release-c/04a296e3ba98e00bcf0476f23a996e409eddc5c6
@@ -89,10 +122,10 @@ endif()
 add_library(haniya_decode STATIC Engine/Glb.cpp Engine/Obj.cpp Engine/AssetInspection.cpp Audio/Mixer.cpp)
 target_link_libraries(haniya_decode PUBLIC haniya_core haniya_assets PRIVATE haniya_codecs)
 add_library(haniya_import STATIC Engine/Import/Import.cpp Engine/Import/Operators.cpp Engine/Import/Image.cpp Engine/Import/ImageParts.cpp Engine/Import/Pictures.cpp Engine/Import/Hdr.cpp Engine/Import/Surface.cpp Engine/Import/Unmapped.cpp Engine/Import/Modules.cpp
-  Engine/Import/Sound.cpp Engine/Import/Ogg.cpp Engine/Import/Vorbis.cpp Engine/Import/Join.cpp Engine/Import/Wave.c Engine/Import/Font.cpp Engine/Import/OutlineFont.cpp Engine/Import/Obj.cpp Engine/Import/Mtl.cpp
+  Engine/Import/Sound.cpp Engine/Import/Ogg.cpp Engine/Import/Vorbis.cpp Engine/Import/Opus.cpp Engine/Import/Join.cpp Engine/Import/Wave.c Engine/Import/Font.cpp Engine/Import/OutlineFont.cpp Engine/Import/Obj.cpp Engine/Import/Mtl.cpp
   Engine/Import/Gltf.cpp Engine/Import/GltfMesh.cpp Engine/Import/GltfRig.cpp Engine/Import/GltfMaterial.cpp Engine/Import/GltfPacked.cpp Engine/Import/GltfData.cpp Engine/Import/GltfWrite.cpp Engine/Import/GltfWriteRig.cpp Engine/Import/Extras.cpp Engine/Import/Png.c)
 target_include_directories(haniya_import PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Import/include")
-target_link_libraries(haniya_import PUBLIC haniya_assets haniya_content PRIVATE haniya_codecs haniya_vorbis haniya_wuffs haniya_meshopt nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
+target_link_libraries(haniya_import PUBLIC haniya_assets haniya_content PRIVATE haniya_codecs haniya_vorbis haniya_opus haniya_wuffs haniya_meshopt nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
 if(HANIYA_BUILD_TOOLS)
   add_executable(contentc Tools/Content.cpp)
   target_link_libraries(contentc PRIVATE haniya_import nlohmann_json::nlohmann_json)
@@ -113,6 +146,9 @@ if(BUILD_TESTING)
   add_executable(SoundFormatTests Tests/Contracts/SoundFormatTests.cpp)
   target_link_libraries(SoundFormatTests PRIVATE haniya_import)
   add_test(NAME SoundFormats COMMAND SoundFormatTests "${PROJECT_SOURCE_DIR}/Tests/Fixtures")
+  add_executable(OpusTests Tests/Contracts/OpusTests.cpp)
+  target_link_libraries(OpusTests PRIVATE haniya_import haniya_opus)
+  add_test(NAME Opus COMMAND OpusTests)
   add_executable(ModuleFormatTests Tests/Contracts/ModuleFormatTests.cpp)
   target_link_libraries(ModuleFormatTests PRIVATE haniya_import)
   add_dependencies(FormatTests haniya_formats)

@@ -56,7 +56,7 @@ bool plainName(const char* text) { return text && *text && !std::strpbrk(text, "
 
 HaniyaHostApi Staging::api() {
     return {HANIYA_EXT_ABI_VERSION, sizeof(HaniyaHostApi), registerFunction, registerOperator, registerSystem, registerImporter,
-            registerGpuOperator, registerEvent, [](void*, int32_t, const char* text) { if (text) std::fprintf(stderr, "[ext] %s\n", text); }, this};
+            registerGpuOperator, registerEvent, registerMixer, [](void*, int32_t, const char* text) { if (text) std::fprintf(stderr, "[ext] %s\n", text); }, this};
 }
 
 int32_t registerFunction(void* host, const HaniyaTsFnDesc* desc, HaniyaExtError* err) {
@@ -217,6 +217,14 @@ int32_t registerSystem(void* host, const HaniyaSystemDesc* desc, HaniyaExtError*
     return HANIYA_EXT_OK;
 }
 
+int32_t registerMixer(void* host, const HaniyaMixerDesc* desc, HaniyaExtError* err) {
+    auto& self = *static_cast<Staging*>(host);
+    if (!desc || desc->struct_size < sizeof(HaniyaMixerDesc) || !plainName(desc->name) || !desc->mix)
+        return refuse(err, HANIYA_EXT_INVALID_VALUE, "a mixer needs its struct_size, a name and mix");
+    self.mixers.push_back({desc->name, desc->mix, desc->user});
+    return HANIYA_EXT_OK;
+}
+
 ExtensionManager::ExtensionManager() : impl_(std::make_unique<Impl>()) {}
 ExtensionManager::~ExtensionManager() { unloadAll(); }
 
@@ -229,8 +237,10 @@ void ExtensionManager::unloadAll() {
     impl_->records.clear();
     impl_->infos.clear();
     impl_->native.clear();
+    impl_->mixers.clear();
 }
 
+const std::vector<Mixing>& ExtensionManager::mixers() const noexcept { return impl_->mixers; }
 const std::vector<ExtensionInfo>& ExtensionManager::loaded() const noexcept { return impl_->infos; }
 void ExtensionManager::attach(script::Host& host) { impl_->host = &host; }
 std::map<std::string, double> ExtensionManager::metrics() const { return impl_->metrics; }
@@ -323,6 +333,7 @@ Status ExtensionManager::load(const ExtensionFile& file,
         services.nativePasses.push_back(native[i].name);
     }
     impl_->native = std::move(native);
+    impl_->mixers.insert(impl_->mixers.end(), staging.mixers.begin(), staging.mixers.end());
     impl_->infos.push_back(info);
     impl_->records.push_back({std::move(lib), unregSym, desc.state, std::move(info)});
     return {};

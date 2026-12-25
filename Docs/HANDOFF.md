@@ -5,7 +5,7 @@
 
 ## 当前状态：`M3` 全部完成，`M4` 进行中（维护者 2026-12-25 已发话继续）
 
-- **`M4-E`**（分三步提交）：① 寻路包 `navigation-recast` 已完成，契约见 [Navigation.md](Contracts/Navigation.md)；② `audio-streaming` 与 ③ `text-extended` 未开始。
+- **`M4-E`**（分三步提交）：① 寻路包 `navigation-recast` 已完成，契约见 [Navigation.md](Contracts/Navigation.md)；② 声音包 `audio-streaming` 已完成，扩展接口升到 ABI 7，契约见 [Audio.md](Contracts/Audio.md)；③ `text-extended` 未开始。
 - **`M4-C`** ✅：骨骼动画包，扩展接口升到 ABI 6，契约见 [Animation.md](Contracts/Animation.md)。
 - **`M4-B`** ✅：3D 与 2D 物理包，扩展接口升到 ABI 5，契约见 [Physics.md](Contracts/Physics.md) 与 [Extensions.md](Contracts/Extensions.md) 第 3b 节。
 - **`M4-J`** ✅：预制体、场景的打开、切换与叠加，契约见 [Scenes.md](Contracts/Scenes.md)。
@@ -46,6 +46,8 @@
 
 ## 纠偏警报记录与工作区
 
+- **A6**（`M4-E`）：由对象里的函数制作的静态内容会使构建失败，查明是检查时把观察代码当成了函数的内容 → 比较前去掉，测试在 `ReleaseTests` 的 `kits`。
+- **A4**（`M4-E`）：原料文件与加工结果会一起进发行版 → 通用选项 `{ input: true }`，没有为声音写专用代码。
 - **A4**（`M4-E`）：两个可选包都移动物体时，调度器要求声明先后，而写了对方的名字又会在对方不存在时报错 → `after` 与 `before` 支持 `"名字?"`。
 - **A1**（`M4-C`）：`ext_abi.h` 与各导入器变长 → 拆出 `ext_content.h`、`GltfRig`、`FbxRig`、`DaeRig`、`GltfWriteRig`；`DaeRig.cpp` 为 414 行，是单一职责的读取器，不再拆。
 - **A6**（`M4-C`）：`Background` 测试在驱动缓存为空时偶尔失败，查明是新出现的物体先于它的运动向量管线画出，残留旧画面 → 两条管线都就绪才开始画，测试改为每次使用新着色器，稳定走到这条路。
@@ -89,7 +91,7 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M4-E` 剩下的两个包（长音乐、文字扩展，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
+做 `M4-E` 剩下的 `text-extended`（文字排版在内核 `Engine/Text` 补齐，富文本在可选包，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
 
 `M3` 留下、需要记住的：
 

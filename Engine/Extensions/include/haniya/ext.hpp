@@ -255,6 +255,11 @@ public:
         return api_.register_gpu_operator(api_.host_ctx, &desc, err);
     }
 
+    int32_t registerMixer(const char* name, void (*mix)(void* user, const HaniyaMixBlock* block), void* user = nullptr, HaniyaExtError* err = nullptr) const noexcept {
+        HaniyaMixerDesc d{sizeof(HaniyaMixerDesc), name, mix, user};
+        return api_.register_mixer(api_.host_ctx, &d, err);
+    }
+
     int32_t registerSystem(const char* name, HaniyaPhase phase,
                            std::span<const char* const> reads, std::span<const char* const> writes,
                            HaniyaSystemRunFn fn, void* user = nullptr,

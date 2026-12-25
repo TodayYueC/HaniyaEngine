@@ -1,6 +1,6 @@
 {
   "format": 1, "name": "@haniya/physics-jolt", "version": "1.0.0", "use": "runtime",
   "summary": "3D physics: bodies, joints, characters, vehicles, cloth, rays and baked collision, by Jolt Physics.",
-  "entry": "src/index.ts", "library": "physics_jolt", "abi": 6,
+  "entry": "src/index.ts", "library": "physics_jolt", "abi": 7,
   "license": "MIT", "licenses": ["LICENSE.txt", "licenses/JoltPhysics.txt", "licenses/V-HACD.txt"]
 }

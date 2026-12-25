@@ -55,7 +55,9 @@ fetches archives pinned by SHA-256 in CMakeLists.txt and cmake/*.cmake.
   of the optional package `@haniya/navigation-recast`. Its `DetourMath.h` is replaced by one whose sines are the same on every
   computer, and `dtNodeIndex` has 32 bits.
 
-  All four are pinned by SHA-256 in `cmake/Packages.cmake`. Their notices are in `packages/<name>/licenses` of the Tools
+* The optional package `@haniya/audio-streaming` holds dr_libs, libogg, libvorbis and libopus, which are listed below.
+
+  Jolt, V-HACD, Box2D and Recast are pinned by SHA-256 in `cmake/Packages.cmake`. Their notices are in `packages/<name>/licenses` of the Tools
   installation, and in `licenses/packages` of games that use the package; other games contain nothing of them.
 
 ## Format libraries
@@ -136,6 +138,9 @@ archives are pinned by SHA-256 in `cmake/Formats.cmake`.
   Vorbis sounds of v2: the decoder without the encoder settings and the file reader, and of libogg only
   `bitwise.c`. Pinned by SHA-256 in `cmake/Decoders.cmake`; installations include `licenses/vorbis.txt` and
   `licenses/ogg.txt`.
+* [libopus 1.6.1](https://github.com/xiph/opus/tree/v1.6.1): BSD-3-Clause, Xiph.Org Foundation, Skype Limited and others; its patent
+  licences are free of charge. It reads Opus sounds of v2, built from its lists of files without the parts for single
+  processors and without neural networks. Pinned by SHA-256 in `cmake/Decoders.cmake`; installations include `licenses/opus.txt`.
 * [dr_libs](https://github.com/mackron/dr_libs/tree/dfbebc36e7a17a0f9511798c1bd77d96f0e74413):
   dr_mp3, dr_flac and dr_wav, MIT-0 option, David Reid and contributors.
   These independent CPU decoders are pinned in `cmake/Decoders.cmake`.

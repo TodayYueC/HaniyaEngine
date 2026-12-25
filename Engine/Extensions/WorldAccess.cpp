@@ -164,16 +164,40 @@ int32_t geometry(void* ctx, std::uint64_t number, HaniyaMeshDesc* out, HaniyaExt
     return HANIYA_EXT_OK;
 }
 
+// Content of a kind by its key, held until the system returns; null after saying what is wrong.
+template<class T> const T* loaded(WorldAccess& w, const char* key, const char* kind, std::uint64_t* version, HaniyaExtError* err, int32_t& code) {
+    const auto& host = *w.manager.host;
+    auto value = host.content(key);
+    code = HANIYA_EXT_MISSING;
+    if (!value) return extensions::refuse(err, code, std::string(key) + (host.declares(key) ? " is not loaded; call ctx.assets.load for it first" : " is not defined; defineAsset does that")), nullptr;
+    const auto* found = std::get_if<T>(value.get());
+    code = found ? HANIYA_EXT_OK : HANIYA_EXT_INVALID_VALUE;
+    if (!found) return extensions::refuse(err, code, std::string(key) + " is " + std::string(content::valueKind(*value)) + " content, not " + kind), nullptr;
+    if (version) *version = host.contentVersion(key);
+    w.held.push_back(std::move(value));
+    return found;
+}
+
 int32_t data(void* ctx, const char* key, HaniyaBufferView* out, std::uint64_t* version, HaniyaExtError* err) {
     if (!key || !out) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "invalid data arguments");
-    auto& w = self(ctx);
-    auto value = w.manager.host->content(key);
-    if (!value) return extensions::refuse(err, HANIYA_EXT_MISSING, std::string(key) + (w.manager.host->declares(key) ? " is not loaded; call ctx.assets.load for it first" : " is not defined; defineAsset does that"));
-    const auto* found = std::get_if<content::DataAsset>(value.get());
-    if (!found) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, std::string(key) + " is " + std::string(content::valueKind(*value)) + " content, not data");
-    *out = {found->bytes.data(), found->bytes.size(), HANIYA_DTYPE_U8, 0};
-    if (version) *version = w.manager.host->contentVersion(key);
-    w.held.push_back(std::move(value));
+    int32_t code;
+    if (const auto* found = loaded<content::DataAsset>(self(ctx), key, "data", version, err, code)) *out = {found->bytes.data(), found->bytes.size(), HANIYA_DTYPE_U8, 0};
+    return code;
+}
+
+int32_t sound(void* ctx, const char* key, HaniyaSoundDesc* out, std::uint64_t* version, HaniyaExtError* err) {
+    if (!key || !out) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "invalid sound arguments");
+    int32_t code;
+    if (const auto* found = loaded<content::SoundAsset>(self(ctx), key, "a sound", version, err, code)) *out = ContentView::soundOf(*found);
+    return code;
+}
+
+int32_t hold(void* ctx, const char* key, HaniyaHeld* out, HaniyaExtError* err) {
+    if (!key || !out) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "invalid hold arguments");
+    auto value = self(ctx).manager.host->content(key);
+    if (!value) return extensions::refuse(err, HANIYA_EXT_MISSING, std::string(key) + " is not loaded");
+    using Held = std::shared_ptr<const content::Value>;
+    *out = {new Held(std::move(value)), [](void* held) { delete static_cast<Held*>(held); }};
     return HANIYA_EXT_OK;
 }
 
@@ -182,14 +206,9 @@ int32_t rig(void* ctx, const char* key, const HaniyaRig** out, std::uint64_t* ve
     auto& w = self(ctx);
     const auto& host = *w.manager.host;
     if (!out && (*version = host.contentVersion(key)) != 0) return HANIYA_EXT_OK;
-    auto value = host.content(key);
-    if (!value) return extensions::refuse(err, HANIYA_EXT_MISSING, std::string(key) + (host.declares(key) ? " is not loaded; call ctx.assets.load for it first" : " is not defined; defineAsset does that"));
-    const auto* model = std::get_if<content::ModelAsset>(value.get());
-    if (!model) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, std::string(key) + " is " + std::string(content::valueKind(*value)) + " content, not a model");
-    if (version) *version = host.contentVersion(key);
-    if (out) *out = &w.rigs.emplace_back(*model).get();
-    w.held.push_back(std::move(value));
-    return HANIYA_EXT_OK;
+    int32_t code;
+    if (const auto* model = loaded<content::ModelAsset>(w, key, "a model", version, err, code); model && out) *out = &w.rigs.emplace_back(*model).get();
+    return code;
 }
 
 int32_t pose(void* ctx, std::uint64_t entity, const float** joints, std::size_t* jointCount, const float** morphs, std::size_t* morphCount, HaniyaExtError* err) {
@@ -257,7 +276,7 @@ void WorldAccess::offer(HaniyaSystemCtx& to) {
     to.poses = extensions::poses, to.set_poses = setPoses, to.parents = extensions::parents;
     to.moves = extensions::moves, to.changes = extensions::changes;
     to.shown = extensions::shown, to.meshes = extensions::meshes, to.geometry = extensions::geometry;
-    to.data = extensions::data, to.name = extensions::name;
+    to.data = extensions::data, to.sound = extensions::sound, to.hold = extensions::hold, to.name = extensions::name;
     to.rig = extensions::rig, to.pose = extensions::pose, to.set_pose = setPose;
     to.transforms = extensions::transforms, to.set_transforms = setTransforms;
 }

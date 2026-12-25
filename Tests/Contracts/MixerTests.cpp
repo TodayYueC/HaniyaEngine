@@ -197,6 +197,68 @@ void streams() {
     mixer.remove("live");
     CHECK(mixer.levels().empty() && !mixer.knows("live"));
 }
+// Somebody else's sounds and effects: what they get, and what becomes of it.
+// A start that is heard once, and the part that repeats.
+void repeats() {
+    Mixer mixer(4);
+    SoundClip clip{48000, 1, {}, std::vector<float>(1000, .1f)};
+    std::fill(clip.pcm.begin() + 400, clip.pcm.begin() + 600, .2f);
+    std::fill(clip.pcm.begin() + 600, clip.pcm.end(), .4f);
+    clip.loop = {400, 599};
+    mixer.add("part", std::move(clip));
+    auto of = cue("part", 1);
+    of.loop = true;
+    mixer.play(of);
+    std::vector<float> out(4000);
+    mixer.mix(out);
+    for (std::size_t i = 0; i < 2000; ++i) CHECK(std::abs(out[i * 2] - (i < 400 ? .1f : .2f) * std::sqrt(.5f)) < 1e-4f);
+    SoundControl end{SoundControl::Kind::Set, 1};
+    end.loop = false;
+    mixer.control(end);
+    mixer.mix(out);
+    CHECK(std::abs(out[250 * 2] - .4f * std::sqrt(.5f)) < 1e-4f && out[700 * 2] == 0);
+}
+
+void parts() {
+    Mixer mixer(2);
+    mixer.add("one", constant(.5f, 48000));
+    auto c = cue("one", 1);
+    c.pan = -1, c.bus = "music";
+    mixer.play(c);
+    std::string seen;
+    bool halted = false;
+    auto part = mixer.attach([&](const MixBlock& block) {
+        CHECK(block.rate == 48000 && block.frames == 100);
+        seen += block.stage == MixBlock::Stage::Sounds ? 's' : block.stage == MixBlock::Stage::Buses ? 'b' : 'm';
+        seen += block.patient ? '!' : '.';
+        const auto music = block.bus("music");
+        halted = music.halted;
+        for (std::uint32_t i = 0; i < 100; ++i) {
+            if (block.stage == MixBlock::Stage::Sounds) block.bus("own").samples[i * 2 + 1] = .25f;  // A bus that nobody named before.
+            if (block.stage == MixBlock::Stage::Buses) {
+                CHECK(near(music.samples[i * 2], .5f));
+                music.samples[i * 2] *= .5f;
+            }
+            if (block.stage == MixBlock::Stage::Master) {
+                CHECK(near(block.bus("master").samples[i * 2], .25f * .5f));
+                block.bus("master").samples[i * 2] += .1f;
+            }
+        }
+    });
+    SoundControl half{SoundControl::Kind::Bus};
+    half.bus = "music", half.gain = .5f;
+    mixer.control(half);
+    half.bus = "master";
+    mixer.control(half);
+    auto out = mix(mixer, 100);
+    CHECK(seen == "s.b.m." && near(out[50], (.125f + .1f) * .5f) && near(out[51], .125f) && !halted);
+    std::vector<float> slow(200);
+    mixer.mix(slow, true);
+    CHECK(seen.ends_with("s!b!m!"));
+    part.reset();
+    seen.clear(), out = mix(mixer, 100);
+    CHECK(seen.empty() && near(out[50], .125f) && out[51] == 0);
+}
 }  // namespace
 
 int main() {
@@ -208,6 +270,8 @@ int main() {
         stealing();
         limiting();
         streams();
+        parts();
+    repeats();
         std::puts("mixer tests passed");
         return 0;
     } catch (const std::exception& e) {

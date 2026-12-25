@@ -37,7 +37,7 @@ std::string fieldsText(const ComponentDesc& c) {
     return out.str();
 }
 
-// The module with what the build adds: nothing moves, because additions follow statements at the end of
+// The module with what the build adds, which Strip.cpp takes out of the text of functions again: nothing moves, because additions follow statements at the end of
 // their lines, and hidden functions come last.
 std::string instrumented(const BuildPlan& plan, const std::string& module, const std::string& text) {
     const auto it = plan.modules.find(module);
@@ -53,7 +53,7 @@ std::string instrumented(const BuildPlan& plan, const std::string& module, const
         closing[plan.sites[i].to].emplace(plan.sites[i].from, i);
     }
     std::map<std::size_t, std::string> inserts;
-    for (const auto& [offset, calls] : closing) for (const auto& each : calls) (void)each, inserts[offset] += "))";
+    for (const auto& [offset, calls] : closing) for (const auto& each : calls) (void)each, inserts[offset] += "/*__haniya*/))";
     for (const auto& [offset, code] : added) inserts[offset] += code;
     for (const auto& [offset, calls] : opening)
         for (const auto& [end, i] : calls) inserts[offset] += "(__haniya_enter(" + std::to_string(i) + "),__haniya_leave(" + std::to_string(i) + ",";

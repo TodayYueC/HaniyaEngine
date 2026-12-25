@@ -60,7 +60,7 @@ ContentView::ContentView(const content::Value& value) {
         image(*picture);
     } else if (const auto* wave = std::get_if<content::SoundAsset>(&value)) {
         kind_ = HANIYA_CONTENT_SOUND;
-        sound(*wave);
+        sound_ = soundOf(*wave);
     } else if (const auto* font = std::get_if<content::FontAsset>(&value)) {
         kind_ = HANIYA_CONTENT_FONT;
         font_ = font;
@@ -196,11 +196,13 @@ void ContentView::node(const content::NodeAsset& asset) {
     nodes_.push_back(d);
 }
 
-void ContentView::sound(const content::SoundAsset& asset) {
-    sound_.struct_size = sizeof(sound_);
-    sound_.sample_rate = asset.sampleRate, sound_.channels = asset.channels, sound_.frames = asset.frames;
-    sound_.samples = asset.samples.data();
-    if (asset.loop) sound_.loop_first = asset.loop->first, sound_.loop_last = asset.loop->second;
+HaniyaSoundDesc ContentView::soundOf(const content::SoundAsset& asset) {
+    HaniyaSoundDesc out{};
+    out.struct_size = sizeof(out);
+    out.sample_rate = asset.sampleRate, out.channels = asset.channels, out.frames = asset.frames;
+    out.samples = asset.samples.data();
+    if (asset.loop) out.loop_first = asset.loop->first, out.loop_last = asset.loop->second;
+    return out;
 }
 
 HaniyaContentView ContentView::get() {

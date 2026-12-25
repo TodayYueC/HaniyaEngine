@@ -244,7 +244,7 @@ private:
         for (const char* key : {"source", "build", "assets", "assetsDir", "packages"}) doc.erase(key);
         // Those of packages first, as in the project.
         auto libraries = packages_.libraries;
-        for (const auto& file : m.extensions) if (file.package.empty()) libraries.push_back(file.path);
+        for (const auto& own : m.extensions) if (own.package.empty()) libraries.push_back(own.path);
         if (libraries.empty()) doc.erase("extensions");
         else doc["extensions"] = libraries;
         if (m.startScene) doc["startScene"] = m.startScene->text();

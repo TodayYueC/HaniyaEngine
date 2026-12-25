@@ -45,7 +45,7 @@ int attachLibrary(JSContext* ctx, JSModuleDef* mod, Instance& inst) {
     attachNetNatives(ctx, args[0]);
     attachStateNatives(ctx, args[0]);
     attachGpuNatives(ctx, args[0]);
-    for (const char* op : {"asset.texture", "asset.model", "asset.sound", "asset.font"})
+    for (const char* op : {"asset.texture", "asset.model", "asset.sound", "asset.font", "asset.data"})
         JS_SetPropertyStr(ctx, args[0], op, operatorFunction(ctx, op));
     bool ok = true;
     for (const auto& file : librarySources) {

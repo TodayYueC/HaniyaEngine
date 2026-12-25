@@ -1,7 +1,10 @@
-// Ogg files with Vorbis or FLAC inside. Every page is checked before a decoder sees it: the decoders
+// Ogg files with Vorbis, Opus or FLAC inside. Every page is checked before a decoder sees it: the decoders
 // skip what they miss, which would turn a damaged file into a shorter sound.
 #include "Ogg.hpp"
+#include <algorithm>
 #include <array>
+#include <charconv>
+#include <optional>
 #include <string>
 
 namespace haniya::importers {
@@ -29,7 +32,8 @@ struct Stream {
     std::string_view first;           // The packet that names the codec.
     std::vector<std::string_view> pages;
     bool ended = false;
-    bool sound() const { return first.starts_with("\x01vorbis") || first.starts_with("\x7F" "FLAC"); }
+    bool sound() const { return first.starts_with("\x01vorbis") || first.starts_with("\x7F" "FLAC") || opus(); }
+    bool opus() const { return first.starts_with("OpusHead"); }
 };
 // Streams that play at the same time. A file is one of these, or several one after the other.
 struct Section {
@@ -110,27 +114,38 @@ SoundAsset readOgg(std::string_view bytes, const Settings& settings, std::vector
             if (stream.sound()) sounds.push_back(&stream);
             else others += !stream.first.starts_with(std::string_view("fishead", 8));
         }
-        if (sounds.empty()) {
-            for (const auto& stream : section.streams)
-                if (stream.first.starts_with("OpusHead"))
-                    fail(ErrorCode::Unsupported, "header", "Ogg Opus is not read yet (planned for M4-E); convert it to Ogg Vorbis");
-            fail(ErrorCode::Unsupported, "header", "expected Ogg Vorbis or Ogg FLAC");
-        }
+        if (sounds.empty()) fail(ErrorCode::Unsupported, "header", "expected Vorbis, Opus or FLAC in the Ogg file");
         const auto where = "the part that begins at byte " + std::to_string(section.at);
         const auto track = settings.track.value_or(0);
         if (track >= sounds.size())
             fail(ErrorCode::OutOfRange, "track", "track " + std::to_string(track) + ": " + where + " has " + std::to_string(sounds.size()) + " sound(s) that play at the same time, counted from 0");
         if (sounds.size() > 1 && !settings.track)
             losses.push_back({"pages", "the first of " + std::to_string(sounds.size()) + " sounds that play at the same time is read; track: 1 reads the next one"});
-        if (others) losses.push_back({"pages", std::to_string(others) + " stream(s) that are no Vorbis or FLAC sound are left out"});
+        if (others) losses.push_back({"pages", std::to_string(others) + " stream(s) that are no Vorbis, Opus or FLAC sound are left out"});
         const auto& chosen = *sounds[track];
         if (!chosen.ended)
             losses.push_back({"pages", "the stream that begins at byte " + std::to_string(section.at) + " has no end marker, so its end may be missing"});
         std::string joined;
-        auto part = chosen.first.starts_with("\x01vorbis") ? readVorbis(chosen.pages, settings) : readFlac(contiguous(chosen.pages, joined), settings);
+        auto part = chosen.first.starts_with("\x01vorbis") ? readVorbis(chosen.pages, settings) : chosen.opus() ? readOpus(chosen.pages, settings) : readFlac(contiguous(chosen.pages, joined), settings);
         if (whole.frames) append(whole, std::move(part), settings);
         else whole = std::move(part);
     }
     return whole;
+}
+
+void loopOf(SoundAsset& sound, const std::vector<std::string_view>& comments) {
+    const auto number = [&](std::string_view name) -> std::optional<std::uint64_t> {
+        for (const auto& c : comments) {
+            const auto same = [](char a, char b) { return (a >= 'a' && a <= 'z' ? a - 32 : a) == b; };
+            if (c.size() <= name.size() || c[name.size()] != '=' || !std::equal(name.begin(), name.end(), c.begin(), [&](char a, char b) { return same(b, a); })) continue;
+            std::uint64_t v = 0;
+            if (std::from_chars(c.data() + name.size() + 1, c.data() + c.size(), v).ec == std::errc{}) return v;
+        }
+        return {};
+    };
+    const auto start = number("LOOPSTART");
+    if (!start) return;
+    const auto length = number("LOOPLENGTH"), end = number("LOOPEND");
+    repeat(sound, *start, length ? *start + *length : end ? *end : sound.frames);
 }
 }
