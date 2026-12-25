@@ -37,6 +37,8 @@ public:
     // The entities of such a component and its texts, in the order of the column.
     static Result<std::span<const EntityHandle>> entitiesOf(world::StepContext& step, std::string_view component);
     static Result<std::span<const std::string>> textsOf(world::StepContext& step, std::string_view component, std::string_view field);
+    // Another number whenever one of these texts may have changed or stand elsewhere.
+    static Result<std::uint64_t> textVersion(world::StepContext& step, std::string_view component, std::string_view field);
 
     // ctx.query for native systems: copies of the columns, built-in components included. Changes to
     // declared writes are checked and stored when run returns without an error.

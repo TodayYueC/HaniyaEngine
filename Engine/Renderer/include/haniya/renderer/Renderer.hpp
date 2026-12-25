@@ -34,7 +34,7 @@ public:
     Result<std::uint64_t> upload(const render::MeshData& mesh) override;
     Result<std::uint64_t> upload(const render::TextureData& texture) override;
     Result<std::uint64_t> upload(const render::BufferData& buffer) override;
-    Result<bool> uploadAtlas(std::uint64_t object, const render::TextureData& texture) override;
+    Result<bool> updateTexture(std::uint64_t object, const render::TextureData& texture, std::span<const render::TextureRegion> regions) override;
     Result<bool> updateMesh(std::uint64_t object, const render::MeshData& mesh,
                             std::span<const render::VertexPatch> vertices,
                             std::span<const render::ByteRange> indices) override;

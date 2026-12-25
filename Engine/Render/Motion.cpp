@@ -124,16 +124,15 @@ void Motion::record(world::World& world, std::span<const EntityHandle> jumped) {
     std::erase_if(cameras_, [&](const Camera& c) { return c.step != step_; });
 }
 
-Motion::Place* Motion::find(EntityHandle entity) {
+const Motion::Place* Motion::find(EntityHandle entity) const {
     if (entity.slot >= places_.size() || places_[entity.slot].generation != entity.generation) return nullptr;
     return &places_[entity.slot];
 }
 
-const Affine* Motion::at(EntityHandle entity, float alpha) {
+std::optional<Affine> Motion::at(EntityHandle entity, float alpha) const {
     const auto* p = find(entity);
-    if (!p || p->moved != step_ || alpha >= 1) return nullptr;
-    blended_ = blend(p->past, p->now, alpha);
-    return &blended_;
+    if (!p || p->moved != step_ || alpha >= 1) return std::nullopt;
+    return blend(p->past, p->now, alpha);
 }
 
 void Motion::lens(EntityHandle camera, float alpha, Lens& lens) const {

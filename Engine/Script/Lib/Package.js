@@ -14,6 +14,15 @@
   };
   // Entities have 64 bits, which JSON cannot hold as numbers.
   const plain = (key, value) => (typeof value === "bigint" ? String(value) : ArrayBuffer.isView(value) ? Array.from(value) : value);
-  native.packageAsker((name, question) => JSON.stringify(hooks.get(name).state(question) ?? null, plain));
+  // So a question names one as an answer does: as text under the key "entity", wherever it stands.
+  const asked = (value, key) => {
+    if (key === "entity" && typeof value === "string") {
+      if (!/^[0-9]+$/.test(value)) throw new TypeError(`"entity" is "${value}"; an entity is its number as text, as describe, query and answers of packages give it`);
+      return BigInt(value);
+    }
+    if (typeof value === "object" && value !== null) for (const [k, each] of Object.entries(value)) value[k] = asked(each, k);
+    return value;
+  };
+  native.packageAsker((name, question) => JSON.stringify(hooks.get(name).state(asked(question)) ?? null, plain));
   native.packages = hooks;
 }

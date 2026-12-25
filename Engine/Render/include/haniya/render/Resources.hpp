@@ -112,6 +112,18 @@ struct BufferDelta {
     bool operator==(const BufferDelta&) const = default;
 };
 
+// Some pixels of the largest level of one layer (or slice), from the upper left corner.
+struct TextureRegion {
+    std::uint32_t x{}, y{}, width{}, height{}, layer{};
+    bool operator==(const TextureRegion&) const = default;
+};
+struct TextureDelta {
+    std::uint64_t fromVersion = 0;
+    std::uint64_t toVersion = 0;
+    std::vector<TextureRegion> regions;
+    bool operator==(const TextureDelta&) const = default;
+};
+
 // Triangles are the default. Lines take two indices each, points one; both are drawn one pixel wide
 // unless the material sets pointSize or lineWidth.
 enum class Topology : std::uint8_t { Triangles, Lines, Points };
@@ -226,12 +238,6 @@ struct TextureData {
     std::optional<Wrap> wrapV;  // Vertical addressing when it differs from wrap.
     std::optional<bool> mipmaps;  // Smaller versions for distant surfaces. Unset: for 2D linear RGBA8 only.
     std::vector<std::uint8_t> pixels;  // Rows from the top, tightly packed; may be empty for RT/Storage/D32F.
-    // Optional hint only. The full snapshot remains authoritative for other devices and replay.
-    struct AtlasAppend {
-        bool operator==(const AtlasAppend&) const = default;
-        TextureHandle previous;
-        std::uint32_t x0{}, y0{}, x1{}, y1{};  // half-open, top-left origin
-    } append{};
     // Optional levels 1..N in the same format, tightly packed from large to small: of a 2D texture or a volume,
     // or of layer after layer. There may be fewer than down to one texel. Level zero remains independently usable for picking and compatibility backends.
     std::vector<std::uint8_t> mipPixels;
@@ -598,6 +604,8 @@ public:
                               std::uint32_t stream = 0);
         Status updateIndices(MeshHandle handle, std::uint64_t byteOffset, std::span<const std::byte> bytes);
         Status updateBuffer(BufferHandle handle, std::uint64_t byteOffset, std::span<const std::byte> bytes);
+        // The pixels are rows from the top, in the format of the texture. Smaller levels are made anew.
+        Status updateTexture(TextureHandle handle, TextureRegion region, std::span<const std::byte> pixels);
         // Gives up a resource once the transaction commits. New uses are refused from then on, but
         // whatever still draws with it keeps working: the memory is freed by the first sweep()
         // that finds no use left. Device copies outlive that until in-flight frames finish.
@@ -639,6 +647,7 @@ public:
     const BufferData* buffer(BufferHandle handle) const;
     std::shared_ptr<const BufferData> share(BufferHandle handle) const;
     std::vector<BufferDelta> bufferDeltas(BufferHandle handle) const;
+    std::vector<TextureDelta> textureDeltas(TextureHandle handle) const;
     std::string name(MeshHandle handle) const;
     std::string name(TextureHandle handle) const;
     std::string name(MaterialHandle handle) const;

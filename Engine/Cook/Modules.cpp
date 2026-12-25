@@ -122,23 +122,30 @@ Result<ModuleGraph> ModuleGraph::link(const std::map<std::string, std::pair<std:
 }
 
 std::optional<NameId> ModuleGraph::origin(const std::string& module, const std::string& exported) const {
+    std::set<NameId> asked;
+    return origin(module, exported, asked);
+}
+
+std::optional<NameId> ModuleGraph::origin(const std::string& module, const std::string& exported, std::set<NameId>& asked) const {
+    if (!asked.insert({module, exported}).second) return {};
     const auto it = modules_.find(module);
     if (it == modules_.end()) return {};
     const auto& m = it->second;
     for (const auto& e : m.exports) {
         if (e.name != exported) continue;
-        if (!e.module.empty()) return e.from == "*" || e.module == engineModule ? std::nullopt : origin(e.module, e.from);
+        if (!e.module.empty()) return e.from == "*" || e.module == engineModule ? std::nullopt : origin(e.module, e.from, asked);
         if (const auto imported = m.imports.find(e.local); imported != m.imports.end())
-            return imported->second.name == "*" || imported->second.module == engineModule ? std::nullopt : origin(imported->second.module, imported->second.name);
+            return imported->second.name == "*" || imported->second.module == engineModule ? std::nullopt : origin(imported->second.module, imported->second.name, asked);
         return NameId{module, e.local};
     }
     for (const auto& e : m.exports)
         if (e.name == "*" && !e.module.empty())
-            if (auto found = origin(e.module, exported)) return found;
+            if (auto found = origin(e.module, exported, asked)) return found;
     return {};
 }
 
 void ModuleGraph::visitExport(Closure& out, const std::string& module, const std::string& exported) const {
+    if (!out.exports.insert({module, exported}).second) return;
     const auto it = modules_.find(module);
     if (it == modules_.end()) return;
     const auto& m = it->second;
@@ -207,7 +214,7 @@ const Statement* ModuleGraph::statementAt(const Place& place, std::size_t* index
 const Call* ModuleGraph::callAt(const Place& place, std::size_t statement) const {
     const Call* best = nullptr;
     for (const auto& call : modules_.at(place.module).calls)
-        if (call.statement == statement && call.start <= place.spot && place.spot < call.end && (!best || call.to - call.from < best->to - best->from)) best = &call;
+        if (call.statement == statement && call.start <= place.spot && place.spot < call.end && (!best || call.to - call.from > best->to - best->from)) best = &call;
     return best && !best->local ? best : nullptr;
 }
 }

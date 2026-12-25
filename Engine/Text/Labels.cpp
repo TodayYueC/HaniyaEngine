@@ -1,6 +1,7 @@
 #include <haniya/text/Labels.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <unordered_map>
 
@@ -200,15 +201,28 @@ Status Labels::update(World& world) {
         }
         changes.push_back(entry);
     }
-    // New glyphs: a new texture and material for their page; the old ones go once nothing uses them.
+    // New glyphs go into the texture of their page; a page that grew gets a larger one.
     auto sheets = d.sheets;
-    std::vector<Impl::Sheet> old;
+    std::uint64_t changed = 0;
     sheets.resize(d.library->pages());
     for (std::size_t page = 0; page < sheets.size(); ++page) {
         const auto view = d.library->atlas(page);
         auto& sheet = sheets[page];
         if (view.version == sheet.version || view.version == 0)
             continue;
+        ++changed;
+        sheet.version = view.version;
+        const auto* before = sheet.texture ? d.resources->texture(sheet.texture) : nullptr;
+        if (before && before->width == view.width && before->height == view.height && view.x0 < view.x1 && view.y0 < view.y1) {
+            const render::TextureRegion region{view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0, 0};
+            const std::size_t texel = view.coloured ? 4 : 1, row = region.width * texel;
+            std::vector<std::uint8_t> pixels(row * region.height);
+            for (std::uint32_t y = 0; y < region.height; ++y)
+                std::memcpy(pixels.data() + y * row, view.pixels.data() + (std::size_t(region.y + y) * view.width + region.x) * texel, row);
+            if (auto error = tx.updateTexture(sheet.texture, region, std::as_bytes(std::span(pixels))))
+                return error;
+            continue;
+        }
         render::TextureData texture;
         texture.width = view.width;
         texture.height = view.height;
@@ -216,9 +230,11 @@ Status Labels::update(World& world) {
         texture.srgb = view.coloured;
         texture.wrap = render::Wrap::Clamp;
         texture.pixels.assign(view.pixels.begin(), view.pixels.end());
-        const auto* before = sheet.texture ? d.resources->texture(sheet.texture) : nullptr;
-        if (!view.coloured && before && before->width == view.width && view.x0 < view.x1 && view.y0 < view.y1)
-            texture.append = {sheet.texture, view.x0, view.y0, view.x1, view.y1};
+        if (sheet.texture) {
+            if (auto error = tx.replace(sheet.texture, std::move(texture)))
+                return error;
+            continue;
+        }
         auto atlas = tx.texture(std::move(texture), "glyph atlas");
         if (auto* error = std::get_if<Error>(&atlas))
             return *error;
@@ -230,8 +246,7 @@ Status Labels::update(World& world) {
         auto material = tx.material(std::move(m), "label");
         if (auto* error = std::get_if<Error>(&material))
             return *error;
-        old.push_back(sheet);
-        sheet = {std::get<render::TextureHandle>(atlas), std::get<render::MaterialHandle>(material), view.version};
+        sheet.texture = std::get<render::TextureHandle>(atlas), sheet.material = std::get<render::MaterialHandle>(material);
     }
     if (auto error = tx.commit())
         return error;
@@ -246,8 +261,8 @@ Status Labels::update(World& world) {
     d.stats.rebuilt = changes.size();
     d.sheets = std::move(sheets);
     d.stats.pages = d.sheets.size();
-    d.stats.atlases += old.size();
-    if (!old.empty())
+    d.stats.atlases += changed;
+    if (changed)
         d.library->clean();
 
     // Instances follow the meshes; labels that went away give theirs up.
@@ -301,12 +316,6 @@ Status Labels::update(World& world) {
         if (entry.mesh)
             (void)d.resources->release(entry.mesh);
         it = d.entries.erase(it);
-    }
-    for (const auto& sheet : old) {
-        if (sheet.material)
-            (void)d.resources->release(sheet.material);
-        if (sheet.texture)
-            (void)d.resources->release(sheet.texture);
     }
     return {};
 }

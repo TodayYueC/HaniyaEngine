@@ -5,6 +5,7 @@
 
 ## 当前状态：`M3` 全部完成，`M4` 进行中（维护者 2026-12-25 已发话继续）
 
+- **`M4-I`** ✅：2D 包 `2d-kit`，扩展接口升到 ABI 8，`ctx.updateTexture` 与分部分的渲染管线，契约见 [2D.md](Contracts/2D.md)。
 - **`M4-E`** ✅（分三步提交）：① 寻路包 `navigation-recast` 已完成，契约见 [Navigation.md](Contracts/Navigation.md)；② 声音包 `audio-streaming` 已完成，扩展接口升到 ABI 7，契约见 [Audio.md](Contracts/Audio.md)；③ 文字已完成：双向排版、断行、分段样式与彩色字形在内核，标记、图标与链接在 `text-extended`，契约见 [Text.md](Contracts/Text.md)。
 - **`M4-C`** ✅：骨骼动画包，扩展接口升到 ABI 6，契约见 [Animation.md](Contracts/Animation.md)。
 - **`M4-B`** ✅：3D 与 2D 物理包，扩展接口升到 ABI 5，契约见 [Physics.md](Contracts/Physics.md) 与 [Extensions.md](Contracts/Extensions.md) 第 3b 节。
@@ -46,6 +47,9 @@
 
 ## 纠偏警报记录与工作区
 
+- **A6**（`M4-I`）：2D 包的报错测试没有报错，查明是引擎用了旧结果：辅助函数的参数里还有别的调用（如 `Array.from(…)`）时，堆栈指向内层调用，外层的改动没有进入缓存键 → 取最外层的调用，测试在 `ReuseTests` 的 `nestedCalls`。
+- **A6**（`M4-I`）：四个包的手册都说可以按 `entity` 提问，实际会报错（JSON 里实体是文字）→ 在引擎提问入口统一还原，测试在 `Tests/Packages.py`。
+- **A4**（`M4-I`）：改贴图的一小块要整张上传、可选包加 Pass 会覆盖游戏的管线、扩展不能成批读写实例 → 都作为通用接口补上。
 - **A6**（`M4-E`）：函数用传入的图片定义素材时，发行构建失败，查明是把参数当成了制作它的调用 → 只选真正做出它的调用，测试在 `ReleaseTests` 的 `kits`。
 - **A6**（`M4-E`）：CI 发现 `player.exe` 里有构建目录的路径，来自 libopus 的检查代码 → 编译时去掉路径，检查保留。
 - **A6**（`M4-E`）：无法排版的标签以前被悄悄跳过 → `ctx.setLabel` 在调用处报错。
@@ -86,7 +90,7 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M4-I`（2D 包，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
+做 `M4-M`（三个能玩完的小游戏，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
 
 `M3` 留下、需要记住的：
 

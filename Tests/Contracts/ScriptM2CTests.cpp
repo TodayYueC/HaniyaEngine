@@ -152,6 +152,58 @@ void testAtmosphereAndPipelineRoundTrip() {
     check(h2.pipelineCalls == 1 && h2.pipeline.empty(), "setRenderPipeline(null) did not reset");
 }
 
+// A package adds passes without touching those of the game, and takes only its own away.
+void testPipelineParts() {
+    M2CHarness h;
+    const auto err = h.runOnce(R"(
+        import { defineSystem } from "@haniya/engine";
+        defineSystem({ name: "parts", phase: "PreGame", run(ctx) {
+            const pass = (name, more) => ({ passes: [{ name, shader: "x", ...more }] });
+            ctx.setRenderPipeline(pass("light"), { part: "kit" });
+            ctx.setRenderPipeline({ scene: "transparent", ...pass("game", { after: ["light"] }) });
+            ctx.setRenderPipeline(pass("glow"), { part: "other" });
+            ctx.setRenderPipeline(pass("light2"), { part: "kit" });
+            let said = "";
+            try { ctx.setRenderPipeline(pass("glow"), { part: "third" }); } catch (e) { said = e.message; }
+            if (!said.includes("two parts of the render pipeline have a pass named glow")) throw new Error("the same name twice: " + said);
+            ctx.setRenderPipeline(null, { part: "other" });
+        } });
+    )");
+    check(!err, err ? err->message.c_str() : "");
+    check(h.pipeline.passes.size() == 2 && h.pipeline.passes[0].name == "game" && h.pipeline.passes[1].name == "light2" && h.pipeline.scene != script::RenderPipelineDesc{}.scene,
+          "the parts of the pipeline");
+}
+
+// Part of a texture is another; the rest and the handle stay.
+void testTexturePart() {
+    M2CHarness h;
+    const auto err = h.runOnce(R"(
+        import { defineSystem } from "@haniya/engine";
+        defineSystem({ name: "patch", phase: "PreGame", run(ctx) {
+            const t = ctx.createTexture({ width: 4, height: 3, pixels: new Uint8Array(48).fill(1) });
+            ctx.updateTexture(t, { x: 1, y: 1, width: 2, height: 1, pixels: new Uint8Array(8).fill(9) });
+            ctx.updateTexture(t, { x: 3, y: 2, width: 1, height: 1, pixels: new Uint8Array(4).fill(7) });
+            const wrong = (words, region) => {
+                let said = "";
+                try { ctx.updateTexture(t, region); } catch (e) { said = e.message; }
+                if (!said.includes(words)) throw new Error(`expected "${words}", not "${said}"`);
+            };
+            wrong("not all inside", { x: 3, y: 0, width: 2, height: 1, pixels: new Uint8Array(8) });
+            wrong("have 8 bytes, not 4", { x: 0, y: 0, width: 2, height: 1, pixels: new Uint8Array(4) });
+            wrong("not all inside", { x: 0, y: 0, width: 1, height: 1, layer: 1, pixels: new Uint8Array(4) });
+            wrong("TypedArray", { x: 0, y: 0, width: 1, height: 1 });
+        } });
+    )");
+    check(!err, err ? err->message.c_str() : "");
+    std::shared_ptr<const render::TextureData> found;
+    for (const auto& data : h.res.textures()) if (data->width == 4 && data->height == 3) found = data;
+    check(found != nullptr, "no texture of 4 x 3");
+    for (std::size_t i = 0; i < 48; ++i) {
+        const auto x = i / 4 % 4, y = i / 16;
+        check(found->pixels[i] == (y == 1 && (x == 1 || x == 2) ? 9 : x == 3 && y == 2 ? 7 : 1), "pixels of a changed texture");
+    }
+}
+
 void testRejections() {
     auto expectFail = [](std::string code, world::ErrorCode expected, bool enableCb = true) {
         M2CHarness h(enableCb);
@@ -192,5 +244,7 @@ void testRejections() {
 
 void runScriptM2CTests() {
     testAtmosphereAndPipelineRoundTrip();
+    testPipelineParts();
+    testTexturePart();
     testRejections();
 }

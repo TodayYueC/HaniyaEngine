@@ -261,20 +261,29 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
     }
 
     auto textureKey = [](TextureHandle h, std::uint64_t ver) { return Key{1, h.slot, h.generation, ver}; };
-    std::size_t pendingAtlas = frame.textures.size();
+    struct PendingTexturePatch {
+        std::size_t index;
+        Key oldKey, newKey;
+        std::vector<TextureRegion> regions;
+    };
+    std::vector<PendingTexturePatch> texturePatches;
     for (std::size_t i = 0; i < frame.textures.size(); ++i) {
         const auto& [handle, data] = frame.textures[i];
         const auto ver = i < frame.textureVersions.size() ? frame.textureVersions[i] : 1u;
-        const auto previous = data->append.previous;
         const auto key = textureKey(handle, ver);
-        if (previous && pendingAtlas == frame.textures.size() && !entries_.contains(key)) {
-            const auto old = entries_.find(textureKey(previous, 1));
-            if (old != entries_.end() && isIdle(old->second) &&
-                std::none_of(frame.textures.begin(), frame.textures.end(), [&](const auto& t) {
-                    const auto idx = static_cast<std::size_t>(&t - frame.textures.data());
-                    return t.first == previous || (t.first == handle && idx != i);
-                })) {
-                pendingAtlas = i;
+        if (i < frame.textureDeltas.size() && !entries_.contains(key)) {
+            // The newest version that no picture in the making needs, and everything that changed since.
+            const auto& deltas = frame.textureDeltas[i];
+            PendingTexturePatch patch{i, {}, key, {}};
+            bool found = false;
+            for (std::uint64_t d = deltas.size(), next = ver; !found && d-- > 0 && deltas[d].toVersion == next; next = deltas[d].fromVersion) {
+                patch.regions.insert(patch.regions.end(), deltas[d].regions.begin(), deltas[d].regions.end());
+                patch.oldKey = textureKey(handle, deltas[d].fromVersion);
+                const auto old = entries_.find(patch.oldKey);
+                found = old != entries_.end() && isIdle(old->second);
+            }
+            if (found) {
+                texturePatches.push_back(std::move(patch));
                 continue;
             }
         }
@@ -342,13 +351,11 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
         }
     }
 
-    if (pendingAtlas < frame.textures.size()) {
-        const auto& [handle, data] = frame.textures[pendingAtlas];
-        const auto ver = pendingAtlas < frame.textureVersions.size() ? frame.textureVersions[pendingAtlas] : 1u;
-        const auto key = textureKey(handle, ver);
-        const auto old = entries_.find(textureKey(data->append.previous, 1));
+    for (const auto& tp : texturePatches) {
+        const auto& data = frame.textures[tp.index].second;
+        const auto old = entries_.find(tp.oldKey);
         const auto start = uploadMs ? Clock::now() : Clock::time_point{};
-        auto patched = device_->uploadAtlas(old->second.object, *data);
+        auto patched = device_->updateTexture(old->second.object, *data, tp.regions);
         if (uploadMs) *uploadMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         if (auto* error = std::get_if<Error>(&patched)) {
             ++cacheMisses_;
@@ -358,11 +365,11 @@ Status DeviceCache::prepare(const Frame& frame, double* uploadMs) {
         if (std::get<bool>(patched)) {
             ++cacheMisses_;
             auto node = entries_.extract(old);
-            node.key() = key;
+            node.key() = tp.newKey;
             node.mapped().lastUsed = frame.key.frame;
             moved(node.mapped().object, data);
             entries_.insert(std::move(node));
-        } else if (auto error = ensure(key, data)) {
+        } else if (auto error = ensure(tp.newKey, data)) {
             rollback();
             return error;
         }

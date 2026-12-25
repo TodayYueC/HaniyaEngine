@@ -1,0 +1,6 @@
+{
+  "format": 1, "name": "@haniya/2d-kit", "version": "1.0.0", "use": "runtime",
+  "summary": "2D games: pictures packed together, sprites and their animations, panels of nine parts, tile maps of any size that change while the game runs, with terrains, collision outlines and ways through them, lights with shadows, pixel art that stays calm, a camera that follows, and files from Aseprite and Tiled.",
+  "entry": "src/index.ts", "library": "kit2d", "abi": 8,
+  "license": "MIT", "licenses": ["LICENSE.txt", "licenses/nlohmann-json.txt"]
+}

@@ -33,7 +33,6 @@ std::optional<render::MaterialTexture> materialTexture(std::string_view role) no
 
 Status validate(const ImageAsset& image) {
     if (usageName(image.usage) == "unknown") return invalid("usage", "unknown image usage");
-    if (image.texture.append.previous) return invalid("texture", "content cannot reference a live atlas");
     if (image.texture.srgb != (image.usage == Usage::Color && render::supportsSrgb(image.texture)))
         return invalid("texture.srgb", "only color images are sRGB; data and normal images are linear");
     return render::validate(image.texture);

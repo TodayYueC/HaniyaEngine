@@ -1310,11 +1310,11 @@ void labels(Gpu& gpu) {
     s.world.find<haniya::text::Label>(text)->color = {1, 1, 0, 1};
     ok(labels->update(s.world));
     CHECK(labels->stats().rebuilt == 0 && labels->stats().atlases == 1 && s.world.find<r::MeshInstance>(text)->tint.b == 0);
-    // New characters: a new atlas, and the old material is released.
+    // New characters go into the same texture, and the material stays.
     const auto oldMaterial = labels->material();
     s.world.find<haniya::text::Label>(text)->text = "Vulkan \xe6\x96\x87\xe5\xad\x97";  // "Vulkan 文字"
     ok(labels->update(s.world));
-    CHECK(labels->stats().rebuilt == 1 && labels->stats().atlases == 2 && !s.resources.material(oldMaterial) &&
+    CHECK(labels->stats().rebuilt == 1 && labels->stats().atlases == 2 && s.resources.material(oldMaterial) && labels->material() == oldMaterial &&
           s.world.find<r::MeshInstance>(text)->materials[0] == labels->material());
     frame = s.frame(2);
     gpu.draw(*frame, black());

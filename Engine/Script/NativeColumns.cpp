@@ -11,6 +11,16 @@ Result<const TypedPool*> typedPool(world::StepContext& step, std::string_view co
     if (const auto* typed = dynamic_cast<const TypedPool*>(pool)) return typed;
     return Error{ErrorCode::Unsupported, std::string(component), "component is not a typed column pool"};
 }
+struct TextField { const TypedPool* pool; std::size_t field; };
+Result<TextField> textField(world::StepContext& step, std::string_view component, std::string_view field) {
+    const auto pool = typedPool(step, component);
+    if (auto* error = std::get_if<Error>(&pool)) return *error;
+    const auto* typed = std::get<const TypedPool*>(pool);
+    const auto& fields = typed->desc().fields;
+    for (std::size_t i = 0; i < fields.size(); ++i)
+        if (fields[i].name == field && fields[i].kind == FieldKind::String) return TextField{typed, i};
+    return Error{ErrorCode::MissingInput, std::string(component) + "." + std::string(field), "there is no such field with text"};
+}
 }  // namespace
 
 Result<std::span<const EntityHandle>> Host::entitiesOf(world::StepContext& step, std::string_view component) {
@@ -19,13 +29,15 @@ Result<std::span<const EntityHandle>> Host::entitiesOf(world::StepContext& step,
     return std::get<const TypedPool*>(pool)->handles();
 }
 Result<std::span<const std::string>> Host::textsOf(world::StepContext& step, std::string_view component, std::string_view field) {
-    const auto pool = typedPool(step, component);
-    if (auto* error = std::get_if<Error>(&pool)) return *error;
-    const auto& typed = *std::get<const TypedPool*>(pool);
-    const auto& fields = typed.desc().fields;
-    for (std::size_t i = 0; i < fields.size(); ++i)
-        if (fields[i].name == field && fields[i].kind == FieldKind::String) return std::span<const std::string>(typed.strCol(i));
-    return Error{ErrorCode::MissingInput, std::string(component) + "." + std::string(field), "there is no such field with text"};
+    const auto found = textField(step, component, field);
+    if (auto* error = std::get_if<Error>(&found)) return *error;
+    const auto& [pool, i] = std::get<TextField>(found);
+    return std::span<const std::string>(pool->strCol(i));
+}
+Result<std::uint64_t> Host::textVersion(world::StepContext& step, std::string_view component, std::string_view field) {
+    const auto found = textField(step, component, field);
+    if (auto* error = std::get_if<Error>(&found)) return *error;
+    return std::get<TextField>(found).pool->textVersion(std::get<TextField>(found).field);
 }
 
 Result<ColumnView> Host::columnOf(world::StepContext& step, std::string_view component,

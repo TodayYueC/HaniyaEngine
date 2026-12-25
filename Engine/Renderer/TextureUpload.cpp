@@ -1,10 +1,11 @@
-// Multi-format/dimension texture upload and atlas patching for GpuDevice.
+// Multi-format/dimension texture upload and changes in place for GpuDevice.
 #include "DeviceObjects.hpp"
 
 #include <haniya/render/Mipmaps.hpp>
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 
 namespace haniya::renderer {
 namespace {
@@ -168,31 +169,32 @@ Result<std::unique_ptr<GpuDevice::Impl::Fresh>> GpuDevice::Impl::make(gpu::Devic
     return fresh;
 }
 
-Result<bool> GpuDevice::uploadAtlas(std::uint64_t object, const render::TextureData& texture) {
+Result<bool> GpuDevice::updateTexture(std::uint64_t object, const render::TextureData& texture, std::span<const render::TextureRegion> regions) {
     const auto* target = impl_->find(object);
-    const auto& a = texture.append;
-    if (!target || !target->texture || !a.previous || texture.format != render::PixelFormat::R8 ||
-        texture.dimension != render::TextureDimension::Tex2D || texture.srgb ||
-        a.x0 >= a.x1 || a.y0 >= a.y1 || a.x1 > texture.width || a.y1 > texture.height ||
-        texture.pixels.size() != std::size_t{texture.width} * texture.height)
-        return false;
-    const auto width = a.x1 - a.x0, height = a.y1 - a.y0;
-    std::vector<std::uint8_t> rgba(std::size_t{width} * height * 4);
-    auto* out = rgba.data();
-    for (auto y = a.y0; y < a.y1; ++y) {
-        const auto* row = texture.pixels.data() + std::size_t{y} * texture.width + a.x0;
-        for (std::uint32_t x = 0; x < width; ++x, out += 4) {
-            out[0] = out[1] = out[2] = row[x];
-            out[3] = 255;
+    // Smaller levels take more around a region than what changed, so all of them are made and sent again.
+    if (!target || !target->texture || regions.empty() || render::hasLevels(texture)) return false;
+    std::uint64_t changed = 0;
+    for (const auto& r : regions) changed += std::uint64_t(r.width) * r.height;
+    if (changed * 2 > std::uint64_t(texture.width) * texture.height * texture.layers) return false;
+    const bool expand = render::expandsR8(texture);
+    const auto texel = render::bytesPerTexel(texture.format), sent = expand ? 4 : texel;
+    std::vector<std::byte> rows;
+    for (const auto& r : regions) {
+        const auto most = std::uint32_t(std::max<std::size_t>(1, (std::size_t(4) << 20) / (r.width * sent)));  // Of rows, which go in one piece.
+        for (std::uint32_t done = 0; done < r.height;) {
+            const auto count = std::min(most, r.height - done);
+            rows.resize(std::size_t(count) * r.width * sent);
+            for (std::uint32_t y = 0; y < count; ++y) {
+                const auto* from = texture.pixels.data() + ((std::size_t(r.layer) * texture.height + r.y + done + y) * texture.width + r.x) * texel;
+                auto* to = reinterpret_cast<std::uint8_t*>(rows.data()) + std::size_t(y) * r.width * sent;
+                if (!expand) std::memcpy(to, from, r.width * texel);
+                else for (std::uint32_t x = 0; x < r.width; ++x, to += 4) to[0] = to[1] = to[2] = from[x], to[3] = 255;
+            }
+            if (auto sentRows = impl_->device->uploadRegion(target->texture, r.x, r.y + done, r.width, count, rows, r.layer); auto* error = std::get_if<Error>(&sentRows)) return *error;
+            impl_->uploadedBytes += rows.size(), ++impl_->partialUploads;
+            done += count;
         }
     }
-    auto result = impl_->device->uploadRegion(target->texture, a.x0, a.y0, width, height, std::as_bytes(std::span(rgba)));
-    if (auto* error = std::get_if<Error>(&result)) {
-        if (error->code == ErrorCode::Unsupported) return false;
-        return *error;
-    }
-    impl_->uploadedBytes += rgba.size();
-    ++impl_->partialUploads;
     return true;
 }
 }

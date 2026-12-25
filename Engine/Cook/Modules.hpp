@@ -73,6 +73,7 @@ struct Closure {
     std::set<NameId> code;             // And functions and classes.
     std::set<std::string> engine;      // Names taken from @haniya/engine.
     std::string obstacle;              // What makes the closure incomplete.
+    std::set<NameId> exports;          // Followed already.
 };
 
 inline constexpr const char* engineModule = "@haniya/engine";
@@ -88,14 +89,17 @@ public:
     const std::map<std::string, ModuleFacts>& modules() const noexcept { return modules_; }
     Closure closure(const std::string& module, const Uses& uses) const;
     const Statement* statementAt(const Place&, std::size_t* index = nullptr) const;
-    // The innermost call around the place, or the whole statement when that is what explains the call.
+    // The outermost call around the place, or none when only the whole statement explains it. A frame of the stack may point into the
+    // arguments of its call, so an inner one could be another call, and leave out what the generator depends on.
     const Call* callAt(const Place&, std::size_t statement) const;
     // The module and name an import or export stands for; no name when it is all of a module or unknown.
     std::optional<NameId> origin(const std::string& module, const std::string& exported) const;
 
 private:
     void visit(Closure& out, const std::string& module, const std::string& name, const std::optional<std::set<std::string>>& members) const;
+    // Modules may import each other, so what was asked of one before is not asked again.
     void visitExport(Closure& out, const std::string& module, const std::string& exported) const;
+    std::optional<NameId> origin(const std::string& module, const std::string& exported, std::set<NameId>& asked) const;
     std::map<std::string, ModuleFacts> modules_;
 };
 }

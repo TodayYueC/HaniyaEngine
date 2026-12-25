@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define HANIYA_EXT_ABI_VERSION 7u
+#define HANIYA_EXT_ABI_VERSION 8u
 
 typedef enum HaniyaExtStatus {
     HANIYA_EXT_OK = 0,
@@ -290,6 +290,16 @@ typedef struct HaniyaHeld {
     void (*release)(void* content);
 } HaniyaHeld;
 
+/* The "core.MeshInstance" of an entity, with the first of its materials. */
+typedef struct HaniyaInstance {
+    uint64_t mesh, material;
+    float tint[4], params[4];
+    uint32_t layers;
+    uint8_t cast_shadows, pickable;
+    uint8_t missing;            /* The entity has no such component; instances says so, set_instances takes only those that have one. */
+    uint8_t reserved;
+} HaniyaInstance;
+
 typedef struct HaniyaSystemCtx {
     uint32_t struct_size;
     uint64_t tick;
@@ -351,6 +361,11 @@ typedef struct HaniyaSystemCtx {
     /* The "core.Transform" of entities as it is: relative to their parents, scale and all. */
     int32_t (*transforms)(void* ctx, const uint64_t* entities, size_t count, HaniyaPose* out, HaniyaExtError* err);
     int32_t (*set_transforms)(void* ctx, const uint64_t* entities, size_t count, const HaniyaPose* transforms, HaniyaExtError* err);
+    /* How entities look, for thousands of them quicker than a query. */
+    int32_t (*instances)(void* ctx, const uint64_t* entities, size_t count, HaniyaInstance* out, HaniyaExtError* err);
+    int32_t (*set_instances)(void* ctx, const uint64_t* entities, size_t count, const HaniyaInstance* instances, HaniyaExtError* err);
+    /* Another number whenever a text that texts hands out may have changed. */
+    int32_t (*text_version)(void* ctx, const char* component, const char* field, uint64_t* out, HaniyaExtError* err);
     void* ctx;
 } HaniyaSystemCtx;
 

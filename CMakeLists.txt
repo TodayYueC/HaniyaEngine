@@ -11,7 +11,9 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # Format modules are shared libraries m
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 option(HANIYA_BASE_ONLY "Build platform-independent foundation and contract tests only" OFF)
 option(HANIYA_BUILD_TOOLS "Build offline commands and assetpack" ON)
-add_library(haniya_base STATIC Engine/Base/Base.cpp Engine/Base/Sha256.cpp)
+find_package(Threads REQUIRED)
+add_library(haniya_base STATIC Engine/Base/Base.cpp Engine/Base/Parallel.cpp Engine/Base/Sha256.cpp)
+target_link_libraries(haniya_base PUBLIC Threads::Threads)
 target_compile_features(haniya_base PUBLIC cxx_std_20)
 target_include_directories(haniya_base PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Base/include")
 add_library(haniya_world STATIC Engine/World/World.cpp Engine/World/Clock.cpp Engine/World/Actions.cpp

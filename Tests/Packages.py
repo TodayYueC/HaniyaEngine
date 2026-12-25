@@ -84,6 +84,9 @@ def main():
         packages = {p["name"]: p for p in told[0]["packages"]}
         assert set(packages) == {"@test/score", "@test/blob", "test-words"} and packages["@test/score"]["answers"] and not packages["@test/blob"]["answers"], packages
         assert len(told[2]["answer"]["players"]) == 1 and told[2]["answer"]["players"][0]["total"] == 52 and isinstance(told[2]["answer"]["players"][0]["entity"], str), told[2]
+        one = told[2]["answer"]["players"][0]
+        asked = {"op": "package", "name": "@test/score", "question": {"of": {"entity": one["entity"]}}}
+        assert play(game, {"op": "step", "count": 4}, asked)[1]["answer"] == {"total": one["total"]}
         assert sorted(p["total"] for p in told[4]["answer"]["players"]) == [1, 2], told[4]
         log = "".join(r.get("log") or "" for r in told)
         assert "word one" in log and "lost 0" in log and "score 2 none" in log, log

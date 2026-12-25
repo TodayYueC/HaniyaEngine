@@ -1,8 +1,15 @@
 #include "Internal.hpp"
 #include <algorithm>
+#include <atomic>
 #include <stdexcept>
 
 namespace haniya::script {
+namespace {
+std::uint64_t nextVersion() noexcept {
+    static std::atomic<std::uint64_t> last{0};
+    return ++last;
+}
+}
 
 TypedPool::TypedPool(ComponentDesc desc) : PoolBase(desc.name), desc_(std::move(desc)) {
     cols_.reserve(desc_.fields.size());
@@ -58,7 +65,7 @@ void TypedPool::insertRow(EntityHandle handle, const std::vector<FieldValue>& va
             break;
         }
         case FieldKind::Entity: col.u64.push_back(std::get<std::uint64_t>(v)); break;
-        case FieldKind::String: col.str.push_back(std::get<std::string>(v)); break;
+        case FieldKind::String: col.str.push_back(std::get<std::string>(v)), col.version = nextVersion(); break;
         }
     }
     try {
@@ -126,7 +133,9 @@ void TypedPool::writeField(std::size_t row, std::size_t field, const FieldValue&
         break;
     }
     case FieldKind::Entity: col.u64[row] = std::get<std::uint64_t>(v); break;
-    case FieldKind::String: col.str[row] = std::get<std::string>(v); break;
+    case FieldKind::String:
+        if (const auto& text = std::get<std::string>(v); col.str[row] != text) col.str[row] = text, col.version = nextVersion();
+        break;
     }
 }
 
@@ -144,7 +153,7 @@ void TypedPool::moveData(std::size_t from, std::size_t to) {
         case FieldKind::I32: col.i32[to] = col.i32[from]; break;
         case FieldKind::Bool: col.u8[to] = col.u8[from]; break;
         case FieldKind::Entity: col.u64[to] = col.u64[from]; break;
-        case FieldKind::String: col.str[to] = std::move(col.str[from]); break;
+        case FieldKind::String: col.str[to] = std::move(col.str[from]), col.version = nextVersion(); break;
         }
     }
 }
@@ -163,7 +172,7 @@ void TypedPool::popData() {
         case FieldKind::I32: col.i32.pop_back(); break;
         case FieldKind::Bool: col.u8.pop_back(); break;
         case FieldKind::Entity: col.u64.pop_back(); break;
-        case FieldKind::String: col.str.pop_back(); break;
+        case FieldKind::String: col.str.pop_back(), col.version = nextVersion(); break;
         }
     }
 }
@@ -194,7 +203,10 @@ std::vector<double>& TypedPool::f64Col(std::size_t f) { return cols_[f].f64; }
 std::vector<std::int32_t>& TypedPool::i32Col(std::size_t f) { return cols_[f].i32; }
 std::vector<std::uint8_t>& TypedPool::boolCol(std::size_t f) { return cols_[f].u8; }
 std::vector<std::uint64_t>& TypedPool::entityCol(std::size_t f) { return cols_[f].u64; }
-std::vector<std::string>& TypedPool::strCol(std::size_t f) { return cols_[f].str; }
+std::vector<std::string>& TypedPool::strCol(std::size_t f) {
+    cols_[f].version = nextVersion();
+    return cols_[f].str;
+}
 const std::vector<float>& TypedPool::f32Col(std::size_t f) const { return cols_[f].f32; }
 const std::vector<double>& TypedPool::f64Col(std::size_t f) const { return cols_[f].f64; }
 const std::vector<std::int32_t>& TypedPool::i32Col(std::size_t f) const { return cols_[f].i32; }

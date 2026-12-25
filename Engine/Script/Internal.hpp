@@ -50,6 +50,8 @@ public:
     const std::vector<std::uint8_t>& boolCol(std::size_t f) const;
     const std::vector<std::uint64_t>& entityCol(std::size_t f) const;
     const std::vector<std::string>& strCol(std::size_t f) const;
+    // Another number, never one of another pool either, whenever a text of the column may have changed or moved.
+    std::uint64_t textVersion(std::size_t f) const noexcept { return cols_[f].version; }
 
     void migrateFrom(const TypedPool& old);
 
@@ -65,6 +67,7 @@ private:
         std::vector<std::uint8_t> u8;
         std::vector<std::uint64_t> u64;
         std::vector<std::string> str;
+        std::uint64_t version = 0;  // Of str.
     };
     ComponentDesc desc_;
     std::vector<Column> cols_;
@@ -155,7 +158,6 @@ struct Instance {
     std::size_t compiled{};  // Functions that have machine code.
 
     // Loader cycle detection.
-    std::map<std::string, std::vector<std::string>> importEdges;
     std::optional<Error> loaderError;
 
     // Interrupt budget.
@@ -274,7 +276,8 @@ struct Host::Impl {
     bool observerInstalled{};
     // What the renderer was last told to use; keeps released resources alive while it does.
     std::optional<AtmosphereDesc> atmosphere;
-    RenderPipelineDesc pipeline;
+    RenderPipelineDesc pipeline;                                           // All parts together.
+    std::vector<std::pair<std::string, RenderPipelineDesc>> pipelineParts;  // By who set them, the game itself without a name, in the order they came.
     render::RayScene rays;  // For ctx.raycast; told of every write to transforms and instances.
     std::vector<TextureJob> stepTextureJobs, textureJobs;  // Of the running step, and of committed ones.
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
@@ -654,6 +657,7 @@ JSValue jsUpdateMesh(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
 JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsUpdateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue jsReplaceTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue jsUpdateTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 // "blend" is a name or { color, alpha }. DrawStateParse.cpp
 // Whether an extension of the project records it; the error names those there are.
 Status knownNative(const Instance& instance, const std::string& name, const std::string& path);

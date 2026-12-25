@@ -39,8 +39,8 @@
 
 ## 4. 模块加载、热重载与预算
 
-- 支持 ES 模块相对 `import`（允许菱形依赖），加载器构建有向依赖图并在 `normalize` 阶段检测**循环 `import`**（返回 `graph.cycle` 与完整环路）。
-- `Host::reload` 在隔离候选 `QuickJS` 运行时内完成编译、内容图求值、调度检查与资源暂存；任何失败（语法错含 `file:line:col`、循环导入、运行异常、超出 `Budget::memory`/`interrupts`/`maxStack` 或调度冲突）均回滚并**保留旧版 VM 与世界数据不变**；成功后按字段 `(name, kind)` 迁移保留组件数据，并复用 `render::Resources::Transaction::replace` 对网格/纹理/材质原地替换以保持已 `spawn` 实体的资源句柄稳定，随后释放不再使用的旧资源句柄（`Phase::Publish` 阶段禁止创建新资源）。
+- 支持 ES 模块相对 `import`，菱形依赖与**互相引用**都可以（`M4-M` 起），规则与标准相同：在对方执行之前就使用它的常量会报错，写明名字与位置；函数里用到则没有问题。
+- `Host::reload` 在隔离候选 `QuickJS` 运行时内完成编译、内容图求值、调度检查与资源暂存；任何失败（语法错含 `file:line:col`、运行异常、超出 `Budget::memory`/`interrupts`/`maxStack` 或调度冲突）均回滚并**保留旧版 VM 与世界数据不变**；成功后按字段 `(name, kind)` 迁移保留组件数据，并复用 `render::Resources::Transaction::replace` 对网格/纹理/材质原地替换以保持已 `spawn` 实体的资源句柄稳定，随后释放不再使用的旧资源句柄（`Phase::Publish` 阶段禁止创建新资源）。
 - **`ctx.spawn()` 返回的就是最终 id**，可以存进变量或组件跨步使用。实体在步末出现，当步只能对它用命令（`add`、`setTransform`、`setParent`、`setLabel`、`destroy` 等）；对应步失败时 id 作废。实体销毁后，槽位换代，再用旧 id 报 `handle.stale`。
 - `ctx.spawn({ member })` 自动填充 `core.Origin`（含模块、系统、`file:line` 调用点、tick 与 `member`）。
 
@@ -63,6 +63,7 @@
 - **开放材质与双层着色编译（`MaterialParse.cpp` / `ShaderParse.cpp`）**：`createMaterial` 与 `replaceMaterial` 可用 `from` 从任一材质（包括导入模型的材质）的全部取值开始，只改写出的字段，贴图写 `null` 表示去掉；同一步内多次替换同一材质或贴图时以最后一次为准，也可以替换本步刚创建的；二者支持全部 PBR 贴图槽、`blend`/`depthTest`/`depthWrite`/`cull`/`polygonOffset`、`displacementBounds`、命名 `uniforms`（13 种类型与标量/数组简写）、命名 `textures`（支持采样过滤/寻址覆盖）与 `buffers`（branded `BufferHandle`）；`compileShader(desc)` 经无后端依赖的 `Services::compileShader` / `HostCallbacks::compileShader`（`ShaderCompileRequest`）转发至宿主编译器，`Phase::Publish` 禁止调用。
 - **`haniya v2` 着色器与 VVL 观察（`Apps/V2Command.cpp` / `Apps/V2Shaders.hpp` / `Apps/V2Pipeline*.hpp`）**：支持 `--validation` / `--require-validation` 退出前校验 VVL 零错误；启动时按序加载 `shadersDir` 内 `.slang` 及可选 `<stem>.shader.json` 伴生元数据；新增 `op: "shader"`（内联 `code` 或根内相对 `path`，支持 `mode: "compute"|"pass"` 与 `storageTextures`，编译失败返回含 `line <N>:<C>:` 的诊断并保留旧管线）、`op: "env"`（`skyShader`/`fogShader`/`time`）、`op: "viewport"`（改变尺寸，保留已设置的 `env`、`atmosphere` 与 `pipeline`）、`op: "atmosphere"` 与 `op: "pipeline"`（当前仅支持 `RenderPassDesc` 子集：`name`/`kind`/`slot`/`shader`/`after`/`before`/`dispatch`/`outputTarget`/`outputTexture`/`renderScene`/`renderSky`/`textures` 的 `target` 或 `texture`；`targets` 不支持 `usage`；`uniforms`、`buffers`、`storageTextures`、`camera`、`draw` 与管线状态请用 TS `setRenderPipeline`）。句柄为 `uint64` 或纯十进制字符串，负号、尾随字符与溢出均报错。
 - **声明式 RenderPipeline 与默认氛围（`M2-C`：`PipelineTypes.hpp` / `AtmosphereParse.cpp` / `PipelineParse.cpp` / `PipelineDts.cpp`）**：`StepContext` 新增 `setAtmosphere(desc | null)` 与 `setRenderPipeline(desc | null)`，并扩展 `compileShader` 支持 `mode: "compute" | "pass"` 与 `storageTextures`；经无后端依赖 DTO 与 `Services` / `HostCallbacks` 转发至 `VulkanObservation`、`V2Command` 与 `V2VulkanPlayer`（`player` 零 Slang 依赖，`V2VulkanPlayer` 不引入 `V2PipelineJson.hpp`；其传递链接闭包仍含既有的 `nlohmann_json` 与 `haniya_lua`）；内联 `camera.lens` 支持 `orthographic`/`fovY`/`height`/`near`/`far`/`layers`。`Phase::Publish` 禁止修改，全部 `TextureHandle`/`BufferHandle` 字段严格要求 branded `bigint`（拒绝裸 JS `number`），`@haniya/engine` `.d.ts` 由 `ScriptTypecheck.py` 强制校验零 `\bany\b`。
+- **管线可以分成几部分（`M4-I`）**：`ctx.setRenderPipeline(desc, { part: "名字" })` 只设定或（`null` 时）去掉这一部分，其余不动；不写 `part` 的是游戏自己的部分。可选包因此能加入自己的 Pass，不会覆盖游戏的管线。各部分的 Pass 可以用 `after` 互相引用；目标或 Pass 重名时报错。
 
 ## 7. 运行时上限、资源释放与输入（`M2-G`）
 
@@ -85,6 +86,7 @@
 ## 8. 纹理、数学与几何（`M2-D`）
 
 - `DataTexture` 按数值读写像素；`CanvasTexture` 在 CPU 上绘制矩形、圆角、路径、描边、渐变与文字，文字取字体轮廓，因此任意字号都清晰。二者交给 `createTexture`、`replaceTexture` 或 `gen.image`。
+- `ctx.updateTexture(贴图, { x, y, width, height, layer?, pixels })` 只换掉一小块（`M4-I`）：同一步可以调用多次，只上传这些矩形，贴图与材质的句柄不变。左上角是 `0, 0`；像素格式与创建时相同，超出贴图或字节数不对时在调用处报错。带 mip 的贴图会重新生成 mip。
 - `ctx.renderTexture` 用 Pass 着色器画一次纹理并生成 mip，发行版中同样可用。
 - `defineShader(desc)` 在模块顶层声明着色器并返回它的名字，第一步之前编译好；字段与 `ctx.compileShader` 相同。热重载只重编改动过的。发行版收进哪些着色器见 [Cook.md](Cook.md)。
 - `Vec2/3/4`、`Quat`、`Mat4`、`Ray`、`Box3`、`SeededRng`、`Curve` 与 `Scalar` 都是普通数组上的函数，结果可以直接写进组件、uniform 与网格。

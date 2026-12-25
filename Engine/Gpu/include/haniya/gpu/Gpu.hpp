@@ -432,7 +432,7 @@ public:
     // Tightly packed patch of a previously uploaded base level. A patch that cannot
     // be recorded in one piece returns Unsupported before touching the texture.
     Result<Ticket> uploadRegion(TextureHandle texture, std::uint32_t x, std::uint32_t y,
-                                std::uint32_t width, std::uint32_t height, std::span<const std::byte> pixels);
+                                std::uint32_t width, std::uint32_t height, std::span<const std::byte> pixels, std::uint32_t layer = 0);
     // The first contents of a new resource, from any thread, which holds up neither the one that draws nor its
     // uploads. Returns once the adapter has them; nothing may use the resource before.
     std::optional<Error> fill(BufferHandle buffer, std::span<const std::byte> bytes);

@@ -32,7 +32,7 @@ modules = {
                       [importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
     # M3-G: one library for each of the less common formats. Tools and players load them when a file needs them, and nothing links them.
     "haniya_format_*": ("Formats", formats, formats/"include", set(), [importers, importers/"include", assets/"include", content/"include", render/"include", world/"include", base/"include"]),
-    "haniya_base": ("Base", base, base/"include", set(), [base/"include"]),
+    "haniya_base": ("Base", base, base/"include", {"Threads::Threads"}, [base/"include"]),
     "haniya_world": ("World", world, world/"include", {"haniya_base"}, [world/"include", base/"include"]),
     "haniya_systems": ("Systems", systems, systems/"include", {"haniya_world"},
                        [systems/"include", world/"include", base/"include"]),
@@ -161,7 +161,7 @@ def check_headers(file, text):
 
 # Optional packages see the public headers for extensions and their own libraries, nothing else of the engine.
 packages = {"physics-jolt": ("Jolt/", "VHACD.h"), "physics-box2d": ("box2d/",), "animation-gltf": (), "navigation-recast": ("Recast", "Detour"),
-            "audio-streaming": ("dr_", "opus_multistream.h", "vorbis/codec.h")}
+            "2d-kit": ("nlohmann/json.hpp",), "audio-streaming": ("dr_", "opus_multistream.h", "vorbis/codec.h")}
 
 
 def check_package(folder, file, text):

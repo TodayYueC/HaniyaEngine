@@ -10,7 +10,8 @@ export function addScore(entity: EntityId, points: number): string {
 export const scoreOf = (entity: EntityId): number => totals.get(entity) ?? 0;
 
 definePackage("@test/score", {
-  state(question?: { over?: number }) {
+  state(question?: { over?: number; of?: { entity: EntityId } }) {
+    if (question?.of) return { total: scoreOf(question.of.entity) };
     return { players: [...totals].filter(([, total]) => total > (question?.over ?? -1)).map(([entity, total]) => ({ entity, total })) };
   },
   capture: (_ctx, keep) => [...totals].map(([entity, total]) => ({ entity: keep(entity), total })),

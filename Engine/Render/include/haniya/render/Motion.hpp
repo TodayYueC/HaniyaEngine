@@ -16,7 +16,7 @@ public:
 
     // The world transform at `alpha` of the way from the previous step to this one, 0..1.
     // Null for an entity that did not move, or was not there before.
-    const world::Affine* at(EntityHandle entity, float alpha);
+    std::optional<world::Affine> at(EntityHandle entity, float alpha) const;
     void lens(EntityHandle camera, float alpha, Lens& lens) const;
     // The pose at `alpha` between the last two steps, `now` if it did not change evenly. Asked again for the same it is the same one.
     std::shared_ptr<const PoseData> pose(EntityHandle entity, const std::shared_ptr<const PoseData>& now, float alpha);
@@ -46,7 +46,7 @@ private:
         std::shared_ptr<const PoseData> now, past, between;
         float alpha = -1;  // Of `between`.
     };
-    Place* find(EntityHandle entity);
+    const Place* find(EntityHandle entity) const;
     void visit(world::World& world, EntityHandle entity, bool anyJump);
     std::uint64_t& jumpOf(std::uint32_t slot);
     bool jumpsNow(const world::World& world, EntityHandle entity);
@@ -59,7 +59,6 @@ private:
     std::vector<std::uint32_t> asked_;
     std::uint64_t step_ = 0;
     bool cameraJumped_ = false;
-    world::Affine blended_;
 };
 
 // Rotates, scales and moves evenly from `a` to `b`; what is sheared or mirrored on the way blends its axes.

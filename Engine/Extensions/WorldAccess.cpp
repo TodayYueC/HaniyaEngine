@@ -5,6 +5,7 @@
 #include <haniya/render/Pose.hpp>
 #include <haniya/world/Replay.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace haniya::extensions {
@@ -256,6 +257,55 @@ int32_t setTransforms(void* ctx, const std::uint64_t* list, std::size_t count, c
     return HANIYA_EXT_OK;
 }
 
+template<class Tag> render::Handle<Tag> handleOf(std::uint64_t number) { return {std::uint32_t(number), std::uint32_t(number >> 32)}; }
+
+int32_t instances(void* ctx, const std::uint64_t* list, std::size_t count, HaniyaInstance* out, HaniyaExtError* err) {
+    auto& w = self(ctx);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto* m = w.step.read<render::MeshInstance>(entityOf(w, list[i]));
+        if (w.step.violation()) return refuse(err, *w.step.violation());
+        auto& o = out[i] = {};
+        if (!m) {
+            o.missing = 1;
+            continue;
+        }
+        o.mesh = numberOf(m->mesh), o.material = numberOf(m->materials[0]), o.layers = m->layers, o.cast_shadows = m->castShadows, o.pickable = m->pickable;
+        o.tint[0] = m->tint.r, o.tint[1] = m->tint.g, o.tint[2] = m->tint.b, o.tint[3] = m->tint.a;
+        std::ranges::copy(m->params, o.params);
+    }
+    return HANIYA_EXT_OK;
+}
+
+int32_t setInstances(void* ctx, const std::uint64_t* list, std::size_t count, const HaniyaInstance* from, HaniyaExtError* err) {
+    auto& w = self(ctx);
+    const auto* resources = w.manager.host->resources();
+    for (std::size_t i = 0; i < count; ++i) {
+        auto* m = w.step.write<render::MeshInstance>(entityOf(w, list[i]));
+        if (w.step.violation()) return refuse(err, *w.step.violation());
+        if (!m) return extensions::refuse(err, HANIYA_EXT_MISSING, "the entity has no core.MeshInstance");
+        const auto& o = from[i];
+        const auto mesh = handleOf<render::MeshTag>(o.mesh);
+        const auto material = handleOf<render::MaterialTag>(o.material);
+        if (resources && ((mesh && mesh != m->mesh && !resources->usable(mesh)) || (material && material != m->materials[0] && !resources->usable(material))))
+            return extensions::refuse(err, HANIYA_EXT_MISSING, "a mesh or material of set_instances was released or never made");
+        for (const float v : o.tint) if (!std::isfinite(v)) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "a tint of set_instances is no number");
+        for (const float v : o.params) if (!std::isfinite(v)) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "params of set_instances are no numbers");
+        if (o.tint[3] < 0 || o.tint[3] > 1) return extensions::refuse(err, HANIYA_EXT_OUT_OF_RANGE, "alpha of a tint is from 0 to 1");
+        m->mesh = mesh, m->materials[0] = material, m->tint = {o.tint[0], o.tint[1], o.tint[2], o.tint[3]};
+        std::copy_n(o.params, 4, m->params.begin());
+        m->layers = o.layers, m->castShadows = o.cast_shadows != 0, m->pickable = o.pickable != 0;
+    }
+    return HANIYA_EXT_OK;
+}
+
+int32_t textVersion(void* ctx, const char* component, const char* field, std::uint64_t* out, HaniyaExtError* err) {
+    if (!component || !field || !out) return extensions::refuse(err, HANIYA_EXT_INVALID_VALUE, "invalid text_version arguments");
+    const auto version = script::Host::textVersion(self(ctx).step, component, field);
+    if (auto* error = std::get_if<Error>(&version)) return refuse(err, *error);
+    *out = std::get<0>(version);
+    return HANIYA_EXT_OK;
+}
+
 int32_t name(void* ctx, std::uint64_t number, HaniyaText* out) {
     auto& w = self(ctx);
     const auto e = entityOf(w, number);
@@ -279,5 +329,6 @@ void WorldAccess::offer(HaniyaSystemCtx& to) {
     to.data = extensions::data, to.sound = extensions::sound, to.hold = extensions::hold, to.name = extensions::name;
     to.rig = extensions::rig, to.pose = extensions::pose, to.set_pose = setPose;
     to.transforms = extensions::transforms, to.set_transforms = setTransforms;
+    to.instances = extensions::instances, to.set_instances = setInstances, to.text_version = extensions::textVersion;
 }
 }  // namespace haniya::extensions

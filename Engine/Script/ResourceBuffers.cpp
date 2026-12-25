@@ -92,6 +92,28 @@ JSValue jsReplaceTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
     return JS_UNDEFINED;
 }
 
+JSValue jsUpdateTexture(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
+    auto* tx = requireResourceTx(ctx, inst, "updateTexture");
+    if (!tx) return JS_EXCEPTION;
+    if (argc < 2 || !JS_IsObject(argv[1])) return throwError(ctx, Error{ErrorCode::InvalidValue, "updateTexture", "expected (handle, { x, y, width, height, pixels })"});
+    auto th = unpackHandle<render::TextureTag>(ctx, argv[0], "updateTexture.handle");
+    if (auto* err = std::get_if<Error>(&th)) return throwError(ctx, *err);
+    render::TextureRegion region;
+    if (auto e = jsOptUint32(ctx, argv[1], "x", region.x, "updateTexture.x")) return throwError(ctx, *e);
+    if (auto e = jsOptUint32(ctx, argv[1], "y", region.y, "updateTexture.y")) return throwError(ctx, *e);
+    if (auto e = jsOptUint32(ctx, argv[1], "width", region.width, "updateTexture.width")) return throwError(ctx, *e);
+    if (auto e = jsOptUint32(ctx, argv[1], "height", region.height, "updateTexture.height")) return throwError(ctx, *e);
+    if (auto e = jsOptUint32(ctx, argv[1], "layer", region.layer, "updateTexture.layer")) return throwError(ctx, *e);
+    std::vector<std::uint8_t> bytes;
+    JSValue pixels = JS_GetPropertyStr(ctx, argv[1], "pixels");
+    const bool read = jsReadByteView(ctx, pixels, bytes);
+    JS_FreeValue(ctx, pixels);
+    if (!read) return throwError(ctx, Error{ErrorCode::InvalidValue, "updateTexture.pixels", "expected TypedArray/ArrayBufferView"});
+    if (auto err = tx->updateTexture(std::get<render::TextureHandle>(th), region, std::as_bytes(std::span(bytes)))) return throwError(ctx, *err);
+    return JS_UNDEFINED;
+}
+
 JSValue jsCreateBuffer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     auto* inst = static_cast<Instance*>(JS_GetContextOpaque(ctx));
     auto* tx = requireResourceTx(ctx, inst, "createBuffer");

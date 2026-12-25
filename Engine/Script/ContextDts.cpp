@@ -359,6 +359,9 @@ void emitStepContextDts(std::ostream& out) {
      */
     renderTexture(desc: RenderTextureDesc): TextureHandle;
     replaceTexture(handle: TextureHandle, desc: TextureDesc): void;
+    /** New pixels for a part of a texture, rows from the top in its own format: a map that is uncovered, paint on a wall, footprints in snow.
+        Only these pixels go to the graphics card, unless the texture has smaller levels: give it mipmaps: false when it changes all the time. */
+    updateTexture(handle: TextureHandle, region: { x: number; y: number; width: number; height: number; /** Or slice, or side of a cube. */ layer?: number; pixels: ArrayBufferView }): void;
     createBuffer(desc: BufferDesc): BufferHandle;
     updateBuffer(handle: BufferHandle, byteOffset: number, data: ArrayBufferView): void;
     createMaterial(desc: MaterialDesc): MaterialHandle;
@@ -376,7 +379,9 @@ void emitStepContextDts(std::ostream& out) {
         "build": {"shaderCompiler": true} in project.haniya for those that are written while the game runs. */
     compileShader(desc: ShaderDesc): void;
     setAtmosphere(desc: AtmosphereDesc | null): void;
-    setRenderPipeline(desc: RenderPipelineDesc | null): void;
+    /** What the frame is drawn with; null for nothing of your own. Each call replaces what the last one for the same part set: a package or
+        a system that adds an effect of its own names it, such as { part: "rain" }, and leaves those of others alone. */
+    setRenderPipeline(desc: RenderPipelineDesc | null, options?: { part?: string }): void;
     /** Antialiasing, render scale, shadows and ambient light; null for the defaults. */
     setRenderSettings(settings: RenderSettings | null): void;
     /** Shows this step's movement of an entity and all below it at once instead of evenly between steps, for teleports.

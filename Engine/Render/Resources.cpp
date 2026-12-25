@@ -48,6 +48,12 @@ std::vector<BufferDelta> Resources::bufferDeltas(BufferHandle h) const {
     return s->beside.deltas;
 }
 
+std::vector<TextureDelta> Resources::textureDeltas(TextureHandle h) const {
+    const auto* s = impl_->textures.find(h);
+    if (!s || s->state != State::Live) return {};
+    return s->beside.deltas;
+}
+
 const MeshData* Resources::mesh(MeshHandle h) const { return live(impl_->meshes, h); }
 const TextureData* Resources::texture(TextureHandle h) const { return live(impl_->textures, h); }
 const std::map<std::string, UniformValue>& Resources::sharedUniforms() const { return impl_->shared; }

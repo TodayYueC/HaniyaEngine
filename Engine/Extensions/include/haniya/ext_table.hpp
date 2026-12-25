@@ -114,8 +114,13 @@ public:
         call([&](HaniyaExtError* err) { return ctx->entities(ctx->ctx, component_, &list, &count, err); });
         for (auto& c : all_) {
             if (c.is.text) {
+                uint64_t version = 0;
+                call([&](HaniyaExtError* err) { return ctx->text_version(ctx->ctx, component_, c.is.name, &version, err); });
+                c.texts = nullptr;
+                if (version == c.version) continue;
                 std::size_t n = 0;
                 call([&](HaniyaExtError* err) { return ctx->texts(ctx->ctx, component_, c.is.name, &c.texts, &n, err); });
+                c.version = version;
                 continue;
             }
             HaniyaMutBufferView view{};
@@ -166,7 +171,7 @@ public:
     // Every row is New at the next read.
     void forget() {
         entities_.clear(), rows_.clear(), states_.clear(), gone_.clear(), fields_.clear();
-        for (auto& c : all_) c.bytes.clear(), c.kept.clear();
+        for (auto& c : all_) c.bytes.clear(), c.kept.clear(), c.version = 0;
     }
 
     // All that this table knows, for a package that saves what it does: after load, the next read finds what the game changed since
@@ -240,7 +245,8 @@ private:
         std::vector<uint8_t> bytes;
         std::vector<std::string> kept;
         uint8_t* live;
-        const HaniyaText* texts;
+        const HaniyaText* texts;   // None when they are those that are kept.
+        uint64_t version = 0;
     };
     static std::size_t stride(const Kept& c) noexcept {
         constexpr std::size_t sizes[]{4, 8, 4, 4, 1, 8};
@@ -256,7 +262,7 @@ private:
         for (std::size_t i = 0; i < all_.size(); ++i) {
             auto& c = all_[i];
             if (c.is.text) {
-                for (std::size_t row = 0; row < size(); ++row) {
+                for (std::size_t row = 0; c.texts && row < size(); ++row) {
                     const std::string_view now{c.texts[row].data, c.texts[row].size};
                     if (c.kept[row] != now) c.kept[row] = now, note(row, i);
                 }

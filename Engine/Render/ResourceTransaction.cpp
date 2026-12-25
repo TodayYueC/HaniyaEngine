@@ -47,33 +47,9 @@ Result<MeshHandle> Resources::Transaction::mesh(CheckedMesh ready, std::string n
     return MeshHandle{slot, impl.meshes.slots[slot].generation};
 }
 
-static bool atlasAppend(const TextureData* old, const TextureData& data) {
-    const auto& a = data.append;
-    if (!old || old->width != data.width || old->height != data.height ||
-        old->format != PixelFormat::R8 || data.format != PixelFormat::R8 || old->srgb || data.srgb ||
-        old->dimension != TextureDimension::Tex2D || data.dimension != TextureDimension::Tex2D ||
-        old->filter != data.filter || old->wrap != data.wrap || old->wrapV != data.wrapV || old->mipmaps != data.mipmaps ||
-        a.x0 >= a.x1 || a.y0 >= a.y1 || a.x1 > data.width || a.y1 > data.height ||
-        (a.x1 - a.x0 == data.width && a.y1 - a.y0 == data.height))
-        return false;
-    const auto* before = old->pixels.data();
-    const auto* after = data.pixels.data();
-    std::size_t start = 0;
-    for (auto y = a.y0; y < a.y1; ++y) {
-        const std::size_t row = std::size_t{y} * data.width;
-        if (!std::equal(before + start, before + row + a.x0, after + start)) return false;
-        for (auto i = row + a.x0; i < row + a.x1; ++i)
-            if (before[i] && before[i] != after[i]) return false;
-        start = row + a.x1;
-    }
-    return std::equal(before + start, before + data.pixels.size(), after + start);
-}
-
 Result<TextureHandle> Resources::Transaction::texture(TextureData data, std::string name) {
     if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
     if (auto error = validate(data)) return *error;
-    if (data.append.previous && !atlasAppend(owner_->texture(data.append.previous), data))
-        data.append = {};
     const auto sample = sampleOf(data);
     return texture(CheckedTexture{std::make_shared<const TextureData>(std::move(data)), sample}, std::move(name));
 }
@@ -142,7 +118,6 @@ Status Resources::Transaction::replace(MeshHandle handle, CheckedMesh ready) {
 }
 
 Status Resources::Transaction::replace(TextureHandle handle, TextureData data) {
-    data.append = {};
     auto ready = checked(std::make_shared<const TextureData>(std::move(data)));
     if (auto* error = std::get_if<Error>(&ready)) return *error;
     return replace(handle, std::get<CheckedTexture>(std::move(ready)));
@@ -160,9 +135,12 @@ Status Resources::Transaction::replace(TextureHandle handle, CheckedTexture read
     // The last replacement in a transaction counts.
     if (s.next) impl.bytes -= s.nextBytes;
     else created_.emplace_back(ReplaceTextureKind, handle.slot);
+    s.own.reset();
     s.next = std::move(ready.data);
     s.nextBytes = size;
     s.nextTransaction = id_;
+    s.patchFromVersion = 0;
+    s.stagedRegions.clear();
     impl.bytes += size;
     return {};
 }
@@ -321,6 +299,49 @@ Status Resources::Transaction::updateBuffer(BufferHandle handle, std::uint64_t b
     if (buffer.data.empty()) buffer.data.assign(std::size_t(buffer.size), 0);
     std::memcpy(buffer.data.data() + byteOffset, patch.data(), patch.size());
     mergeRange(s.stagedBufferPatches, {byteOffset, patch.size()});
+    return {};
+}
+
+Status Resources::Transaction::updateTexture(TextureHandle handle, TextureRegion r, std::span<const std::byte> pixels) {
+    if (!owner_) return Error{ErrorCode::Locked, "resources", "transaction already finished"};
+    auto& impl = *owner_->impl_;
+    if (auto error = checkHandle(impl.textures, handle, "texture", id_)) return error;
+    auto& s = impl.textures.slots[handle.slot];
+    if (s.next && s.nextTransaction != id_)
+        return Error{ErrorCode::Conflict, "texture", "texture " + s.name + " already has a staged replacement in another transaction"};
+    const TextureData& cur = s.next ? *s.next : *s.data;
+    const auto number = [](std::uint64_t v) { return std::to_string(v); };
+    if (imageBytes(cur.format, 1, 1) != imageBytes(cur.format, 4, 4) / 16)
+        return Error{ErrorCode::Unsupported, "texture.format", "a compressed texture cannot be changed in part; load it with compress: \"none\""};
+    if (writtenByGpu(cur) || cur.pixels.empty())
+        return Error{ErrorCode::Unsupported, "texture.usage", "passes draw into this texture; draw what changes with ctx.renderTexture and into"};
+    const auto layers = cur.dimension == TextureDimension::Cube ? 6u : cur.layers;
+    if (std::uint64_t(r.x) + r.width > cur.width || std::uint64_t(r.y) + r.height > cur.height || r.layer >= layers)
+        return Error{ErrorCode::OutOfRange, "texture.region", number(r.width) + " x " + number(r.height) + " pixels from " + number(r.x) + ", " + number(r.y) + " of layer " + number(r.layer) +
+                     " are not all inside of a texture of " + number(cur.width) + " x " + number(cur.height) + " with " + number(layers) + (layers == 1 ? " layer" : " layers")};
+    const auto texel = bytesPerTexel(cur.format);
+    const auto row = std::size_t(r.width) * texel;
+    if (pixels.size() != row * r.height)
+        return Error{ErrorCode::InvalidValue, "texture.pixels", number(r.width) + " x " + number(r.height) + " pixels have " + number(row * r.height) + " bytes, not " + number(pixels.size())};
+    if (pixels.empty()) return {};
+    if (!s.next) {
+        const auto size = s.data->bytes();
+        if (auto error = impl.memory(size, "texture")) return error;
+        s.next = s.data;
+        s.nextBytes = size;
+        s.nextTransaction = id_;
+        s.patchFromVersion = s.version;
+        impl.bytes += size;
+        created_.emplace_back(ReplaceTextureKind, handle.slot);
+    }
+    auto& t = impl.textures.editable(s);
+    if (!t.mipPixels.empty()) {  // They came with the texture; from now on they follow the pixels.
+        impl.bytes -= t.mipPixels.size(), s.nextBytes -= t.mipPixels.size();
+        t.mipPixels.clear(), t.mipmaps = true;
+    }
+    auto* to = t.pixels.data() + ((std::size_t(r.layer) * t.height + r.y) * t.width + r.x) * texel;
+    for (std::uint32_t y = 0; y < r.height; ++y) std::memcpy(to + std::size_t(y) * t.width * texel, pixels.data() + y * row, row);
+    s.stagedRegions.push_back(r);
     return {};
 }
 

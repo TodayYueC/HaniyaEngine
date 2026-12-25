@@ -121,6 +121,7 @@ template<> struct Beside<MeshData> {
     std::vector<MeshDelta> deltas;
 };
 template<> struct Beside<BufferData> { std::vector<BufferDelta> deltas; };
+template<> struct Beside<TextureData> { std::vector<TextureDelta> deltas; };
 
 template<class T>
 struct Store {
@@ -142,6 +143,7 @@ struct Store {
         std::vector<VertexPatch> stagedVertexPatches;
         std::vector<ByteRange> stagedIndexPatches;
         std::vector<ByteRange> stagedBufferPatches;
+        std::vector<TextureRegion> stagedRegions;
     };
     std::vector<Slot> slots;
     Twins<T> twins;  // Only of meshes and textures.
@@ -183,6 +185,7 @@ struct Store {
         s.stagedVertexPatches.clear();
         s.stagedIndexPatches.clear();
         s.stagedBufferPatches.clear();
+        s.stagedRegions.clear();
     }
     void drop(std::uint32_t slot) {
         auto& s = slots[slot];
@@ -352,6 +355,9 @@ struct Resources::Impl {
                 else s.beside.deltas.clear();
             } else if constexpr (std::is_same_v<T, BufferData>) {
                 if (s.patchFromVersion != 0) remember(s.beside.deltas, {s.patchFromVersion, nextVer, std::move(s.stagedBufferPatches)});
+                else s.beside.deltas.clear();
+            } else if constexpr (std::is_same_v<T, TextureData>) {
+                if (s.patchFromVersion != 0) remember(s.beside.deltas, {s.patchFromVersion, nextVer, std::move(s.stagedRegions)});
                 else s.beside.deltas.clear();
             }
             s.data = std::move(s.next);

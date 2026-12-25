@@ -1,6 +1,7 @@
 // Parses JS RenderPipelineDesc descriptors for StepContext::setRenderPipeline.
 #include "Fields.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -267,6 +268,9 @@ JSValue jsSetRenderPipeline(JSContext* ctx, JSValueConst, int argc, JSValueConst
         return throwError(ctx, Error{ErrorCode::Unsupported, "setRenderPipeline", "render pipeline control not enabled"});
     if (argc < 1)
         return throwError(ctx, Error{ErrorCode::InvalidValue, "setRenderPipeline", "expected pipeline descriptor or null"});
+    std::string part;
+    if (argc > 1 && !JS_IsUndefined(argv[1]))
+        if (auto e = jsOptString(ctx, argv[1], "part", part, "setRenderPipeline.part")) return throwError(ctx, *e);
     RenderPipelineDesc pipe;
     if (!JS_IsNull(argv[0])) {
         if (!JS_IsObject(argv[0]) || JS_IsArray(argv[0]))
@@ -303,8 +307,31 @@ JSValue jsSetRenderPipeline(JSContext* ctx, JSValueConst, int argc, JSValueConst
         JS_FreeValue(ctx, passes);
         if (auto e = jsOptName(ctx, argv[0], "scene", pipe.scene, "pipeline.scene")) return throwError(ctx, *e);
     }
-    if (auto e = inst->host->services.setRenderPipeline(pipe)) return throwError(ctx, *e);
-    inst->host->pipeline = std::move(pipe);
+    auto parts = inst->host->pipelineParts;
+    const auto old = std::find_if(parts.begin(), parts.end(), [&](const auto& p) { return p.first == part; });
+    if (JS_IsNull(argv[0])) {
+        if (old != parts.end()) parts.erase(old);
+    } else if (old != parts.end()) old->second = std::move(pipe);
+    else if (part.empty()) parts.insert(parts.begin(), {part, std::move(pipe)});
+    else parts.emplace_back(part, std::move(pipe));
+    RenderPipelineDesc all;
+    const auto unlike = [&](const auto& known, const std::string& name, const char* kind) -> Status {
+        for (const auto& k : known)
+            if (k.name == name) return Error{ErrorCode::Conflict, std::string("pipeline.") + kind + "." + name, "two parts of the render pipeline have a " + std::string(kind == std::string_view("passes") ? "pass" : "target") + " named " + name};
+        return {};
+    };
+    for (const auto& [name, desc] : parts) {
+        if (parts.size() > 1) {
+            for (const auto& t : desc.targets) if (auto e = unlike(all.targets, t.name, "targets")) return throwError(ctx, *e);
+            for (const auto& p : desc.passes) if (auto e = unlike(all.passes, p.name, "passes")) return throwError(ctx, *e);
+        }
+        all.targets.insert(all.targets.end(), desc.targets.begin(), desc.targets.end());
+        all.passes.insert(all.passes.end(), desc.passes.begin(), desc.passes.end());
+        if (desc.scene != RenderPipelineDesc{}.scene) all.scene = desc.scene;
+    }
+    if (auto e = inst->host->services.setRenderPipeline(all)) return throwError(ctx, *e);
+    inst->host->pipeline = std::move(all);
+    inst->host->pipelineParts = std::move(parts);
     return JS_UNDEFINED;
 }
 

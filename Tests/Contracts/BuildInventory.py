@@ -50,7 +50,7 @@ def guard(graph, desktop):
             src = path[-1]
             for dst in graph.get(src, []):
                 if dst not in {"haniya_base", "haniya_assets", "haniya_core", "haniya_lua",
-                               "haniya_operations", "haniya_decode", "haniya_codecs", "nlohmann_json::nlohmann_json", "m"}:
+                               "haniya_operations", "haniya_decode", "haniya_codecs", "nlohmann_json::nlohmann_json", "m", "Threads::Threads"}:  # The last two are of the system.
                     raise ValueError("unexpected offline link: " + " -> ".join(path + [dst]))
 
 

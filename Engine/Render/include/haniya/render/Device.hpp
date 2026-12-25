@@ -21,7 +21,7 @@ public:
     }
     // Patch a completed predecessor in place. False or Unsupported requests a full upload;
     // neither false nor an error may modify the previous contents.
-    virtual Result<bool> uploadAtlas(std::uint64_t, const TextureData&) { return false; }
+    virtual Result<bool> updateTexture(std::uint64_t, const TextureData&, std::span<const TextureRegion>) { return false; }
     virtual Result<bool> updateMesh(std::uint64_t, const MeshData&, std::span<const VertexPatch>,
                                     std::span<const ByteRange>) {
         return Error{ErrorCode::Unsupported, "device.mesh", "partial mesh updates are unsupported by this backend"};

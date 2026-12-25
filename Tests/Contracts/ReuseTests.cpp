@@ -152,6 +152,20 @@ void namedFunctions() {
          "slow content was not told: " + (game.slow.empty() ? "nothing" : game.slow[0]));
 }
 
+// A helper that makes assets is called with other calls among its arguments: all of them decide, not only the last one.
+void nestedCalls() {
+    Game game;
+    game.change("dist/numbers.js", "export const unrelated = 1;", "import { defineAsset, gen } from \"@haniya/engine\";\nexport const kit = { row(key, o) { defineAsset(key, () => gen.box({ width: o.first + o.more.length })); } };");
+    game.change("dist/main.js", "import { height }", "import { height, kit }");
+    game.change("dist/main.js", "export const read", "kit.row(\"row\", { first: 1, more: Array.from({ length: 2 }, () => 0), last: Math.max(1, 2) });\nexport const read");
+    game.start();
+    runs(game.reload(), 1, "an unchanged helper made generators run");
+    game.change("dist/main.js", "first: 1", "first: 5");
+    runs(game.reload(), 2, "a value beside a call among the arguments changed unseen");
+    game.change("dist/main.js", "length: 2", "length: 3");
+    runs(game.reload(), 2, "a value in a call among the arguments changed unseen");
+}
+
 // What generators leave in variables is there for the next ones and for the game, whether they ran or not.
 void memories() {
     Game game;
@@ -222,6 +236,7 @@ int main() {
         sameContent();
         sharedChanges();
         namedFunctions();
+        nestedCalls();
         memories();
         mistakes();
     } catch (const std::exception& e) {

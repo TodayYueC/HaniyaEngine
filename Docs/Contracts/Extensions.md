@@ -1,6 +1,6 @@
 # 项目级 C++ 原生扩展契约（`Engine/Extensions`）
 
-**状态**：已实现，ABI 版本 7（`M1-D` 建立，`M2-E`、`M2-I`、`M3-G`、`M4-B`、`M4-C` 与 `M4-E` 扩充，2026-12-26）· 依据 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)、[D-007](../Decisions/D-007-JsRuntime.md) 与 [D-009](../Decisions/D-009-CapabilityFirst.md)。
+**状态**：已实现，ABI 版本 8（`M1-D` 建立，`M2-E`、`M2-I`、`M3-G`、`M4-B`、`M4-C`、`M4-E` 与 `M4-I` 扩充，2026-12-26）· 依据 [D-006](../Decisions/D-006-OpenCoreAndTypeScript.md)、[D-007](../Decisions/D-007-JsRuntime.md) 与 [D-009](../Decisions/D-009-CapabilityFirst.md)。
 
 ## 1. 模块边界
 
@@ -56,13 +56,15 @@
 - **实测**（1920×1080，RTX 4070 SUPER，11 个实体、其中 1 个网格每步重写）：建立加速结构 0.21 ms，带 8 条阴影光线与 1 条反射光线的场景 0.73 ms。UHD 770 不支持光线追踪，同一个游戏改用阴影贴图运行。两块显卡的校验层与同步校验均为 0 错误。
 - **未测**：Linux 上运行；RTX 之外的光追显卡；扩展自己向队列提交命令。
 
-## 3b. 系统读写世界（ABI 5–7，`M4-B`、`M4-C`、`M4-E`）
+## 3b. 系统读写世界（ABI 5–8，`M4-B`、`M4-C`、`M4-E`、`M4-I`）
 
 除 `query` 外，`HaniyaSystemCtx` 还提供下面的函数，物理、导航等库靠它们工作。给出的指针到系统返回为止有效；读写仍须事先声明。
 
 | 函数 | 作用 |
 | --- | --- |
 | `entities`、`texts` | `defineComponent` 组件的全部实体，以及文字字段 |
+| `text_version` | 某个文字字段可能变化后给出另一个数，没有变化时不必再读；`ext_table.hpp` 已按此处理 |
+| `instances`、`set_instances` | 实体的 `Instance`：网格、材质、颜色、4 个参数、图层与两个开关，成批读写 |
 | `poses`、`set_poses`、`parents` | 世界中的位置与朝向，含全部父级；写入时自动换算到父级之下，缩放不变 |
 | `moves`、`changes` | 某一时刻之后哪些实体被移动、哪些增减了组件或子级，用来跳过没有变化的 |
 | `shown`、`meshes`、`geometry` | 实体及其子级显示的网格、变换与顶点；网格被修改后版本号不同 |

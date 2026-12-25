@@ -160,6 +160,12 @@ endif()
 haniya_package(audio-streaming audio_streaming "${dr_libs_SOURCE_DIR}/LICENSE=licenses/dr_libs.txt" "${ogg_SOURCE_DIR}/COPYING=licenses/libogg.txt"
   "${vorbis_SOURCE_DIR}/COPYING=licenses/libvorbis.txt" "${opus_SOURCE_DIR}/COPYING=licenses/libopus.txt")
 
+file(GLOB kit2d_sources CONFIGURE_DEPENDS Packages/2d-kit/native/*.cpp Packages/2d-kit/native/*.hpp)
+add_library(kit2d MODULE ${kit2d_sources})
+target_link_libraries(kit2d PRIVATE nlohmann_json::nlohmann_json)
+target_compile_options(kit2d PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>)
+haniya_package(2d-kit kit2d "${json_SOURCE_DIR}/LICENSE.MIT=licenses/nlohmann-json.txt")
+
 # Scripts only, and a font with all emoji. Its curves are read and kept as they are.
 haniya_fetch_files(noto_emoji https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051
   fonts/Noto-COLRv1.ttf 0ae57fe58645638523ba35f388d93739d292539a9acb84df5700c81b1e1a28d2

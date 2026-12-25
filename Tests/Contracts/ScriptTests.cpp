@@ -251,7 +251,7 @@ defineSystem({
     check(err->message.find("main.js:") != std::string::npos || err->path.find("main.js:") != std::string::npos, "with its place in the source");
 }
 
-void testImportsAndCircularImport() {
+void testImports() {
     world::World w;
     world::Simulation sim(w);
     // Diamond import succeeds: main -> a, main -> b, a -> leaf, b -> leaf.
@@ -266,17 +266,22 @@ void testImportsAndCircularImport() {
     ok(sim.step());
     check(host->metrics().at("s") == 23.0, "diamond import sum");
 
-    // Circular import fails with graph.cycle and keeps old host running.
-    std::vector<Source> cycle = {
-        {"main.js", "import './a.js';"},
-        {"a.js", "import './b.js';"},
-        {"b.js", "import './a.js';"},
+    // Modules that import each other, as in every other place where TypeScript runs.
+    const std::vector<Source> both = {
+        {"main.js", "import './a.js'; import { defineSystem } from '@haniya/engine'; import { even } from './b.js'; defineSystem({ name: 'g.sum', run(ctx) { ctx.metric('s', even(7) ? 1 : even(8) ? 2 : 3); } });"},
+        {"a.js", "import { even } from './b.js'; export const odd = (n) => n !== 0 && even(n - 1);"},
+        {"b.js", "import { odd } from './a.js'; export const even = (n) => n === 0 || odd(n - 1);"},
     };
-    auto err = host->reload(cycle, "main.js");
-    check(err.has_value() && err->code == ErrorCode::Cycle, "circular import rejected with graph.cycle");
-    check(err->message.find("a.js") != std::string::npos && err->message.find("b.js") != std::string::npos, "cycle chain named");
+    if (const auto wrong = host->reload(both, "main.js")) throw std::runtime_error("modules that import each other: " + wrong->message);
     ok(sim.step());
-    check(host->metrics().at("s") == 23.0, "old host still runs after failed circular reload");
+    check(host->metrics().at("s") == 2.0, "functions of modules that import each other");
+    // What is used before its module has run is told with its place, and the old host goes on.
+    auto early = both;
+    early[2].text += " export const first = odd(1);";
+    const auto err = host->reload(early, "main.js");
+    check(err && (err->message + err->path).find("odd") != std::string::npos && (err->message + err->path).find("b.js:1") != std::string::npos, "used too early");
+    ok(sim.step());
+    check(host->metrics().at("s") == 2.0, "the old host runs on after a failed reload");
 }
 
 void testUnauthorizedWriteAndNaN() {
@@ -417,7 +422,7 @@ int main(int argc, char** argv) {
         testTenThousandBatchAndHighGenHandle();
         testRawNumberEntityRejected();
         testSpawnIdsLast();
-        testImportsAndCircularImport();
+        testImports();
         testUnauthorizedWriteAndNaN();
         testSyntaxReloadAndBudgets();
         testContentGraphAndSingleSourceDts();

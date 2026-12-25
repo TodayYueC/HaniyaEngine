@@ -37,9 +37,9 @@ inline std::uint64_t sampleOf(const MeshData& m) {
 inline std::uint64_t sampleOf(const TextureData& t) {
     return Sample{}(t.width)(t.height)(t.layers)(std::uint64_t(t.format))(t.pixels)(t.mipPixels).value();
 }
-// Passes write into some textures, and glyphs are added to others where they are.
+// Passes write into some textures.
 inline bool shareable(const MeshData&) { return true; }
-inline bool shareable(const TextureData& t) { return !t.pixels.empty() && !writtenByGpu(t) && !t.append.previous; }
+inline bool shareable(const TextureData& t) { return !t.pixels.empty() && !writtenByGpu(t); }
 
 template<class T>
 class Twins {

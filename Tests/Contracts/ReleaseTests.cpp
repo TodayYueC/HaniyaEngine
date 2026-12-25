@@ -250,6 +250,25 @@ console.log([...sizes].join(), rock.key, trees.map((t) => t.key).join(), later.k
     need(has(js, "double: (x)") && has(js, "kit.later()") && !has(js, "kit.rock(") && has(js, "icon(\"key\"") && !has(js, "0.17"), "wrong parts are left:\n" + js);
 }
 
+// Modules that import each other, and pass on what the other has.
+void circles() {
+    Folder f("circles"), cache("circles-cache");
+    f.write("project.haniya", manifest);
+    f.write("dist/walls.js", "import { defineAsset, gen } from \"@haniya/engine\";\nimport { width } from \"./roofs.js\";\nexport * from \"./roofs.js\";\nexport const high = () => 3;\n"
+                             "export const wall = () => defineAsset(\"wall\", () => gen.box({ width: width(), height: 0.43 }));\n");
+    f.write("dist/roofs.js", "import { defineAsset, gen } from \"@haniya/engine\";\nimport { high } from \"./walls.js\";\nexport * from \"./walls.js\";\nexport const width = () => high() * 2;\n"
+                             "export const roof = () => defineAsset(\"roof\", () => gen.box({ width: width(), depth: 0.37 }));\n");
+    f.write("dist/main.js", R"(import { defineSystem } from "@haniya/engine";
+import { roof, wall } from "./walls.js";
+import { high } from "./roofs.js";
+const made = [wall().key, roof().key];
+defineSystem({ name: "uses", reads: [], writes: [], run() { high(); } });
+console.log(made.join(), high());
+)");
+    const auto js = same(f, release(f, cache));
+    need(has(js, "\"wall\"") && !has(js, "0.43") && !has(js, "0.37"), "wrong parts are left:\n" + js);
+}
+
 void shared() {
     Folder f("shared"), cache("shared-cache");
     f.write("project.haniya", manifest);
@@ -512,6 +531,7 @@ int main(int argc, char** argv) try {
     strips();
     mixtures();
     kits();
+    circles();
     shared();
     audit();
     traces();

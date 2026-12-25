@@ -96,7 +96,7 @@ haniya pack --out Out/MyGame MyGame
 引擎只提供 AI 写不出来或写了跑不快的部分，其余都由游戏自己决定，分工见 [D-010](Decisions/D-010-RealAssetsAndNativeScripts.md) 第 2 节。
 
 - **自己写**：玩法规则、存档系统、联机同步、界面控件、多语言、动作状态机、过场、粒子、破碎、天气与画风。
-- **引擎提供**：渲染、输入、声音、文字与自动合批；物理用可选包 `@haniya/physics-jolt`（3D）或 `@haniya/physics-box2d`（2D），骨骼动画用 `@haniya/animation-gltf`：给导入的或代码写的角色播放、混合动作，做 IK、贴地与布娃娃。寻路用 `@haniya/navigation-recast`：导航网格随世界变化，角色互相避让。长音乐、3D 声音、混响与效果用 `@haniya/audio-streaming`。带颜色、图标、链接的文字，表情与文本框的光标用 `@haniya/text-extended`。`haniya describe packages` 列出全部可选包与手册。
+- **引擎提供**：渲染、输入、声音、文字与自动合批；物理用可选包 `@haniya/physics-jolt`（3D）或 `@haniya/physics-box2d`（2D），骨骼动画用 `@haniya/animation-gltf`：给导入的或代码写的角色播放、混合动作，做 IK、贴地与布娃娃。寻路用 `@haniya/navigation-recast`：导航网格随世界变化，角色互相避让。长音乐、3D 声音、混响与效果用 `@haniya/audio-streaming`。带颜色、图标、链接的文字，表情与文本框的光标用 `@haniya/text-extended`。2D 游戏的精灵动画、图集、九宫格、瓦片地图、2D 灯光与相机，以及 Aseprite 和 Tiled 的文件用 `@haniya/2d-kit`。`haniya describe packages` 列出全部可选包与手册。
 - **为此提供的基础接口**：`ctx.files` 读写玩家的文件，`ctx.net` 收发网络消息，`ctx.capture` 与 `ctx.restore` 读出和恢复世界，`defineTask` 把费时的计算放到其他处理器核心。用法见 [Outside.md](Contracts/Outside.md)，可以直接参考的小样例在 `Samples/Basics`：`SavedGame` 是能升级旧版本的存档，`EndlessMap` 是边走边生成的无限地图，`LiveMusic` 是实时合成的音乐，`Together` 是能断线重连的联机。
 - **还没有的接口**：全部缺口与任务编号见 [D-009](Decisions/D-009-CapabilityFirst.md)。
 

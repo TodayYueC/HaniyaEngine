@@ -60,7 +60,7 @@ public:
     struct Stats {
         std::size_t labels = 0;   // with a mesh
         std::size_t rebuilt = 0;  // laid out by the last update
-        std::uint64_t atlases = 0;  // atlas textures made so far
+        std::uint64_t atlases = 0;  // how often a page of the atlas changed so far
         std::size_t pages = 0;
     };
 

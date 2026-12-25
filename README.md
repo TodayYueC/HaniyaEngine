@@ -71,6 +71,7 @@ Developers can also use the preview window to see changes live and adjust scenes
 | **Input** | Keyboard, mouse, gamepad, touch, key bindings, Chinese input methods |
 | **Audio** | Sound and music playback, 3D spatial audio, procedural sound |
 | **Text** | Chinese, Arabic and other scripts, right-to-left text, colour emoji, outlines and shadows, markup with icons and links |
+| **Optional packages** | 3D and 2D physics, skeletal animation, navigation, streamed music with effects, rich text, sprites, tile maps and 2D lights |
 | **System** | Save files, background threads, on-demand asset loading, window and quality settings |
 | **Debugging and testing** | Hot reload, automated tests, recording and replay, CPU and GPU profiling |
 | **Release** | One-command packaging, license collection, integrity checks, automatic test run |
@@ -81,7 +82,8 @@ Developers can also use the preview window to see changes live and adjust scenes
 | --- | --- |
 | **Models** | glTF, GLB, FBX, OBJ, COLLADA |
 | **Images** | PNG, JPEG, WebP, BMP, TGA, GIF, SVG, PSD, HDR, OpenEXR, DDS, KTX, KTX2 |
-| **Audio** | WAV, Ogg Vorbis, MP3, FLAC |
+| **Audio** | WAV, Ogg Vorbis, Opus, MP3, FLAC |
+| **2D** | Aseprite, Tiled |
 | **Fonts** | TTF, OTF, TTC, WOFF, WOFF2, BMFont |
 
 ## Quick start

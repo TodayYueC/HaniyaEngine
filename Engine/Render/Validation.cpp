@@ -364,7 +364,7 @@ static bool canHaveMipmaps(PixelFormat format) noexcept {
 
 bool makesMipmaps(const TextureData& t) noexcept {
     const bool usual = t.format == PixelFormat::RGBA8 && t.dimension == TextureDimension::Tex2D && !writtenByGpu(t);
-    return t.mipmaps.value_or(usual) && canHaveMipmaps(t.format) && t.filter != Filter::Nearest && !t.append.previous && !t.pixels.empty();
+    return t.mipmaps.value_or(usual) && canHaveMipmaps(t.format) && t.filter != Filter::Nearest && !t.pixels.empty();
 }
 
 bool hasLevels(const TextureData& t) noexcept { return makesMipmaps(t) || !t.mipPixels.empty() || (t.mipmaps.value_or(false) && t.pixels.empty() && writtenByGpu(t)); }
@@ -439,13 +439,13 @@ Status validate(const TextureData& t) {
             return invalid("texture.pixels", "has " + std::to_string(t.pixels.size()) + " bytes, expected " + std::to_string(expected));
     }
     if (t.wrap > Wrap::Mirror || (t.wrapV && *t.wrapV > Wrap::Mirror)) return invalid("texture.wrap", "unknown texture wrap");
-    if (traits(t.format).compressed() && (writtenByGpu(t) || t.append.previous))
+    if (traits(t.format).compressed() && writtenByGpu(t))
         return invalid("texture.usage", "compressed formats are for sampling alone");
     if (t.srgb && !supportsSrgb(t))
         return invalid("texture.srgb", "sRGB is only supported for RGBA8 (without Storage), BC1, BC2, BC3 and BC7, and 2D sampled R8 textures with pixel data");
     if (t.mipmaps.value_or(false) && !canHaveMipmaps(t.format) && !hasLevels(t))
         return invalid("texture.mipmaps", "are not made for integer, packed, compressed and depth formats");
-    if (!t.mipPixels.empty() && (t.pixels.empty() || t.append.previous || expandsR8(t) || !preparedLevels(t)))
+    if (!t.mipPixels.empty() && (t.pixels.empty() || expandsR8(t) || !preparedLevels(t)))
         return invalid("texture.mips", "expected whole smaller levels of a texture that has pixels");
     return {};
 }

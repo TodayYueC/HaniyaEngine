@@ -313,14 +313,14 @@ Result<Ticket> Device::upload(TextureHandle h, std::span<const std::byte> pixels
 }
 
 Result<Ticket> Device::uploadRegion(TextureHandle h, std::uint32_t x, std::uint32_t y, std::uint32_t width,
-                                     std::uint32_t height, std::span<const std::byte> pixels) {
+                                     std::uint32_t height, std::span<const std::byte> pixels, std::uint32_t layer) {
     auto& d = *impl_;
     std::unique_lock guard(d.lock);
     auto* t = d.textures.get(h);
     if (!t) return stale("gpu.upload", "texture");
     if (!t->allocation || !width || !height)
         return Error{ErrorCode::InvalidValue, "gpu.upload", "a nonempty patch of an owned texture is required"};
-    auto landed = d.uploadTexture(*t, pixels, 0, x, y, width, height);
+    auto landed = d.uploadTexture(*t, pixels, 0, x, y, width, height, layer);
     if (auto* e = std::get_if<Error>(&landed)) return *e;
     return d.ticket(std::get<QueueValue>(landed));
 }

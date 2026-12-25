@@ -2,6 +2,8 @@
 #include "Smoothing.hpp"
 #include "ViewMath.hpp"
 
+#include <haniya/base/Parallel.hpp>
+
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -91,22 +93,25 @@ Result<std::span<const std::uint32_t>> Renderer::Impl::updateScene(const Frame& 
     // Changed slots, merged into runs across small gaps, staged in one host-visible buffer.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> runs;  // [first, end)
     changedSlots.clear();
-    const auto update = [&](std::size_t i) {
+    const auto update = [&](std::size_t i, std::vector<std::uint32_t>& changed) {
         const auto s = orderedSlots[i];
         next[s] = instanceOf(frame.items[i]);
         const auto& mesh = places[frame.items[i].meshIndex];
         next[s].vertices = mesh.slot;
         next[s].vertexBase = mesh.base;
         next[s].pose = frame.items[i].pose ? poseAt[frame.items[i].pose - 1] : 0;
-        ++stats.rebuiltInstances;
         if (s >= onGpu.size() || std::memcmp(&onGpu[s], &next[s], sizeof(Instance)) != 0)
-            changedSlots.push_back(s);
+            changed.push_back(s);
     };
-    if (delta) {
-        for (auto i : frame.changedItems) update(i);
-    } else if (!same) {
-        for (std::size_t i = 0; i < frame.items.size(); ++i) update(i);
-    }
+    // Every item has a slot of its own.
+    constexpr std::size_t share = 2048;
+    const auto count = delta ? frame.changedItems.size() : same ? 0 : frame.items.size();
+    std::vector<std::vector<std::uint32_t>> parts((count + share - 1) / share);
+    base::parallel(parts.size(), [&](std::size_t part) {
+        for (auto i = part * share; i < std::min(count, (part + 1) * share); ++i) update(delta ? frame.changedItems[i] : i, parts[part]);
+    });
+    for (const auto& part : parts) changedSlots.insert(changedSlots.end(), part.begin(), part.end());
+    stats.rebuiltInstances += count;
     if (!std::is_sorted(changedSlots.begin(), changedSlots.end()))
         std::sort(changedSlots.begin(), changedSlots.end());
     for (auto s : changedSlots) {
@@ -124,11 +129,12 @@ Result<std::span<const std::uint32_t>> Renderer::Impl::updateScene(const Frame& 
         residentSnapshot = frame.snapshot;
         return std::span<const std::uint32_t>(orderedSlots);
     }
-    std::vector<Instance> staged;
-    for (auto [first, last] : runs)
-        staged.insert(staged.end(), next.begin() + first, next.begin() + last);
-    HANIYA_TRY(staging, device->createBuffer({staged.size() * sizeof(Instance), gpu::TransferSource, gpu::Memory::Upload, "scene changes"},
-                                             bytesOf(staged)));
+    std::vector<Instance> gathered;
+    if (runs.size() > 1)
+        for (auto [first, last] : runs)
+            gathered.insert(gathered.end(), next.begin() + first, next.begin() + last);
+    const auto staged = runs.size() > 1 ? std::span<const Instance>(gathered) : std::span<const Instance>(next).subspan(runs[0].first, runs[0].second - runs[0].first);
+    HANIYA_TRY(staging, device->createBuffer({staged.size_bytes(), gpu::TransferSource, gpu::Memory::Upload, "scene changes"}, std::as_bytes(staged)));
     std::uint64_t offset = 0;
     for (auto [first, last] : runs) {
         const std::uint64_t bytes = std::uint64_t{last - first} * sizeof(Instance);

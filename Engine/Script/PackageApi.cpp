@@ -55,7 +55,7 @@ Result<std::string> Host::askPackage(const std::string& name, std::string_view q
 void emitPackageDts(std::ostream& out) {
     out << R"(  /** For the author of a package (package.haniya): called once at the top of its entry, with the name in package.haniya.
       `state` answers { op: "package", name, question } of `haniya v2`: what the package is doing now, as values for JSON;
-      say in its description what may be asked. A package that keeps something between steps has `capture` and `restore`,
+      say in its description what may be asked. Text under the key `entity` of a question arrives as an EntityId. A package that keeps something between steps has `capture` and `restore`,
       which ctx.capture and ctx.restore call with { packages: true }. `keep` and `find` turn entities into what a saved
       world can hold and back; `find` gives null for one that is gone. */
   export function definePackage(name: string, about: {

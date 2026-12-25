@@ -43,23 +43,6 @@ std::string resolveImport(std::string_view base, std::string_view spec) {
 }
 
 namespace {
-bool findPath(const std::map<std::string, std::vector<std::string>>& edges, const std::string& from,
-              const std::string& target, std::set<std::string>& seen, std::vector<std::string>& chain) {
-    if (from == target) {
-        chain.push_back(from);
-        return true;
-    }
-    if (!seen.insert(from).second) return false;
-    chain.push_back(from);
-    if (auto it = edges.find(from); it != edges.end()) {
-        for (const auto& next : it->second) {
-            if (findPath(edges, next, target, seen, chain)) return true;
-        }
-    }
-    chain.pop_back();
-    return false;
-}
-
 char* moduleNormalize(JSContext* ctx, const char* baseName, const char* name, void* opaque) {
     auto& inst = *static_cast<Instance*>(opaque);
     std::string resolved = resolveImport(baseName ? baseName : "", name ? name : "");
@@ -68,30 +51,7 @@ char* moduleNormalize(JSContext* ctx, const char* baseName, const char* name, vo
         JS_ThrowReferenceError(ctx, "import escapes project root: %s", name ? name : "");
         return nullptr;
     }
-    if (resolved != "@haniya/engine") {
-        if (!inst.sourceMap.contains(resolved) && inst.sourceMap.contains(resolved + ".js"))
-            resolved += ".js";
-        const std::string from = baseName ? baseName : "";
-        if (!from.empty() && from != "@haniya/engine") {
-            std::set<std::string> seen;
-            std::vector<std::string> chain;
-            if (resolved == from || findPath(inst.importEdges, resolved, from, seen, chain)) {
-                std::string desc = from + " -> ";
-                if (resolved == from) {
-                    desc += resolved;
-                } else {
-                    for (std::size_t i = 0; i < chain.size(); ++i) {
-                        if (i) desc += " -> ";
-                        desc += chain[i];
-                    }
-                }
-                inst.loaderError = Error{ErrorCode::Cycle, from, "circular module import: " + desc};
-                JS_ThrowReferenceError(ctx, "circular module import: %s", desc.c_str());
-                return nullptr;
-            }
-            inst.importEdges[from].push_back(resolved);
-        }
-    }
+    if (resolved != "@haniya/engine" && !inst.sourceMap.contains(resolved) && inst.sourceMap.contains(resolved + ".js")) resolved += ".js";
     char* out = static_cast<char*>(js_malloc(ctx, resolved.size() + 1));
     if (out) std::memcpy(out, resolved.c_str(), resolved.size() + 1);
     return out;

@@ -276,16 +276,16 @@ void atlasUploads() {
             bytes += data.pixels.size();
             return id;
         }
-        Result<bool> uploadAtlas(std::uint64_t id, const TextureData& data) override {
+        Result<bool> updateTexture(std::uint64_t id, const TextureData& data, std::span<const TextureRegion> regions) override {
             if (!supported) return false;
             if (fail) return Error{ErrorCode::Exhausted, "atlas", "upload failed"};
-            const auto& a = data.append;
-            for (auto y = a.y0; y < a.y1; ++y)
-                for (auto x = a.x0; x < a.x1; ++x) {
-                    const auto i = y * data.width + x;
-                    images.at(id).at(i) = data.pixels.at(i);
-                    ++bytes;
-                }
+            for (const auto& r : regions)
+                for (auto y = r.y; y < r.y + r.height; ++y)
+                    for (auto x = r.x; x < r.x + r.width; ++x) {
+                        const auto i = y * data.width + x;
+                        images.at(id).at(i) = data.pixels.at(i);
+                        ++bytes;
+                    }
             return true;
         }
         void destroy(std::uint64_t id) override {
@@ -301,18 +301,24 @@ void atlasUploads() {
     data.srgb = false;
     data.pixels.resize(20);
     data.pixels[1] = 77;
-    auto publish = [&] {
-        auto tx = resources.begin();
-        const auto handle = value(tx.texture(data));
-        ok(tx.commit());
-        return handle;
+    auto tx = resources.begin();
+    const auto page = value(tx.texture(data));
+    ok(tx.commit());
+    const auto change = [&](TextureRegion region, std::vector<std::uint8_t> pixels) {
+        auto more = resources.begin();
+        auto error = more.updateTexture(page, region, std::as_bytes(std::span(pixels)));
+        if (!error) error = more.commit();
+        return error;
     };
-    const auto old = publish();
-    Frame a, b;
-    a.store = b.store = resources.id();
-    a.key.frame = 1;
-    b.key.frame = 2;
-    a.textures.emplace_back(old, resources.share(old));
+    const auto frameOf = [&](std::uint64_t number) {
+        Frame f;
+        f.store = resources.id(), f.key.frame = number;
+        f.textures.emplace_back(page, resources.share(page));
+        f.textureVersions = {resources.version(page)}, f.textureDeltas = {resources.textureDeltas(page)};
+        return f;
+    };
+    const auto a = frameOf(1);
+    const auto v1 = a.textureVersions[0];
     DeviceCache cache(first), busy(second), fallback(unsupported);
     unsupported.supported = false;
     ok(cache.prepare(a));
@@ -320,40 +326,35 @@ void atlasUploads() {
     ok(fallback.prepare(a));
     cache.complete(1, resources);
     fallback.complete(1, resources);
-    const auto original = cache.object(old);
-    data.append = {old, 2, 1, 4, 3};
-    data.pixels[7] = 41;
-    data.pixels[13] = 99;
-    const auto next = publish();
-    b.textures.emplace_back(next, resources.share(next));
-    CHECK(b.textures[0].second->append.previous == old);
-    data.pixels[19] = 1;  // stale dirty rectangle
-    CHECK(!resources.texture(publish())->append.previous);
-    data.pixels[19] = 0;
-    data.append.y0 = data.append.x0 = 0;
-    data.pixels[1] = 12;  // not append-only
-    CHECK(!resources.texture(publish())->append.previous);
-    ok(resources.release(old));
+    const auto original = cache.object(page, v1);
+    ok(change({2, 1, 2, 1, 0}, {41, 0}));
+    ok(change({2, 2, 2, 1, 0}, {0, 99}));  // A second version, before the first was drawn.
+    CHECK(change({4, 1, 2, 1, 0}, {1, 2})->path == "texture.region" && change({0, 0, 2, 1, 0}, {1})->path == "texture.pixels");
+    const auto b = frameOf(2);
+    const auto v3 = b.textureVersions[0];
+    auto wanted = data.pixels;
+    wanted[7] = 41, wanted[13] = 99;
+    CHECK(b.textures[0].second->pixels == wanted && a.textures[0].second->pixels == data.pixels && b.textureDeltas[0].size() == 2);
 
     first.fail = true;
     CHECK(cache.prepare(b)->code == ErrorCode::Exhausted);
-    CHECK(cache.object(old) == original && !cache.object(next) && !cache.stats().inFlight);
-    CHECK(first.images.at(original) == a.textures[0].second->pixels);
+    CHECK(cache.object(page, v1) == original && !cache.object(page, v3) && !cache.stats().inFlight);
+    CHECK(first.images.at(original) == data.pixels);
     first.fail = false;
     ok(cache.prepare(b));
-    CHECK(first.bytes == 24 && !cache.object(old) && cache.object(next) == original);
-    CHECK(first.images.at(original) == b.textures[0].second->pixels);
-    ok(cache.prepare(a));  // replay an extracted, released version
-    CHECK(cache.object(old) != original && first.bytes == 44);
-    CHECK(first.images.at(cache.object(old)) == a.textures[0].second->pixels);
-    CHECK(first.images.at(original) == b.textures[0].second->pixels);
+    CHECK(first.bytes == 24 && !cache.object(page, v1) && cache.object(page, v3) == original);
+    CHECK(first.images.at(original) == wanted);
+    ok(cache.prepare(a));  // replay an extracted, earlier version
+    CHECK(cache.object(page, v1) != original && first.bytes == 44);
+    CHECK(first.images.at(cache.object(page, v1)) == data.pixels);
+    CHECK(first.images.at(original) == wanted);
     for (auto* other : {&busy, &fallback}) {
         ok(other->prepare(b));
-        CHECK(other->object(next) != other->object(old) && other->object(old));
+        CHECK(other->object(page, v3) != other->object(page, v1) && other->object(page, v1));
     }
     CHECK(second.bytes == 40 && unsupported.bytes == 40);
-    CHECK(second.images.at(busy.object(old)) == a.textures[0].second->pixels);
-    CHECK(second.images.at(busy.object(next)) == b.textures[0].second->pixels);
+    CHECK(second.images.at(busy.object(page, v1)) == data.pixels);
+    CHECK(second.images.at(busy.object(page, v3)) == wanted);
 }
 
 void conflicts() {

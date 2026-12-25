@@ -1,6 +1,6 @@
 {
   "format": 1, "name": "@haniya/audio-streaming", "version": "1.0.0", "use": "runtime",
   "summary": "Music and sound beyond ctx.playSound: long tracks decoded while they play, with loops and exact transitions; sounds with a place in the world, rooms with reverb, and effects such as filters, delay and ducking on every bus.",
-  "entry": "src/index.ts", "library": "audio_streaming", "abi": 7,
+  "entry": "src/index.ts", "library": "audio_streaming", "abi": 8,
   "license": "MIT", "licenses": ["LICENSE.txt", "licenses/dr_libs.txt", "licenses/libogg.txt", "licenses/libvorbis.txt", "licenses/libopus.txt"]
 }

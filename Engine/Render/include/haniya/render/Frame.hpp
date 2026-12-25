@@ -169,6 +169,7 @@ struct Frame {
     // Textures used by the frame's materials, kept alive with the frame.
     std::vector<std::pair<TextureHandle, std::shared_ptr<const TextureData>>> textures;
     std::vector<std::uint64_t> textureVersions;   // Parallel to textures (1 when omitted).
+    std::vector<std::vector<TextureDelta>> textureDeltas;  // Likewise (none when omitted).
     std::vector<std::uint64_t> materialVersions;  // Parallel to materials.
     struct BufferSource {
         BufferHandle handle;
