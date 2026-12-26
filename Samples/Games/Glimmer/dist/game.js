@@ -1,5 +1,6 @@
 import { defineSystem, Lens, NULL_ENTITY, Transform } from "@haniya/engine";
 import { Camera2D, Light2D, lights, Sprite } from "./packages/@haniya/2d-kit/index.js";
+import { halfHeight } from "./draw";
 import { arrive, hero, revive, shine, vanish } from "./hero";
 import { levels } from "./levels";
 import { files, newJourney, progress, save } from "./save";
@@ -68,6 +69,7 @@ defineSystem({
     game.since += ctx.dt;
     game.saying -= ctx.dt;
     const zoom = Math.max(1, Math.round(ctx.input.height / 180));
+    ctx.set(face, Lens, { height: halfHeight(ctx) * 2 });
     ctx.set(eye, Camera2D, { zoom, shake: world.shake, ...hero && hero.since > 0.03 && { follow: game.stage === "won" ? all("great")[0].e : hero.e } });
     if (!world || !hero) {
       if (settle(ctx)) game.dark = Math.max(0, game.dark - ctx.dt * 1.4);

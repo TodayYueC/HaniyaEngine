@@ -206,6 +206,8 @@ The answer names the object, its material and its place in the source (excerpt):
 | --- | --- |
 | [StylizedBay](Samples/Games/StylizedBay) | Lantern Bay, a complete stylized 3D game with custom water, sky, lighting and GPU particles |
 | [Glimmer](Samples/Games/Glimmer) | A complete 2D platform game with three caves, a boss, light that matters, saves and two languages; a test plays it from the title to the end |
+| [Cairn](Samples/Games/Cairn) | A complete 3D action game: an autumn valley, a barrow and a frozen summit, with physics, skeletons, foes that find their way, and a boss |
+| [Skerry](Samples/Games/Skerry) | A complete game for two over the network, or for one with the computer: keep the light burning for three nights |
 | [Starter](Samples/Games/Starter) | A small 2D arcade game with a C++ extension |
 | [Together](Samples/Basics/Together) | A multiplayer game that supports reconnecting |
 | [EndlessMap](Samples/Basics/EndlessMap) | An endless map generated on background threads |

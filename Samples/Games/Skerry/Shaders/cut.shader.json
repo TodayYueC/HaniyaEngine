@@ -1,0 +1,6 @@
+{
+  "mode": "hooks",
+  "levels": true,
+  "hooks": ["vertex", "surface", "light", "ambient"],
+  "uniforms": { "legs": "float", "ground": "float", "surge": "vec4", "ink": "vec4", "lines": "float" }
+}

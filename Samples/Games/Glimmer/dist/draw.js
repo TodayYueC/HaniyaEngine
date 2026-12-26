@@ -1,5 +1,6 @@
 import { Canvas } from "@haniya/engine";
 import { Sprite } from "./packages/@haniya/2d-kit/index.js";
+const halfHeight = (ctx) => Math.max(360, 540 * ctx.input.height / Math.max(1, ctx.input.width));
 const GOLD = [1, 0.78, 0.36, 1], PAPER = [0.95, 0.92, 0.86, 1], DIM = [0.6, 0.57, 0.66, 1];
 const pictures = /* @__PURE__ */ new Map(), labels = /* @__PURE__ */ new Map();
 function image(ctx, key, name, x = 0, y = 0, z = 0, size = [0, 0], color = [1, 1, 1, 1]) {
@@ -37,6 +38,7 @@ export {
   DIM,
   GOLD,
   PAPER,
+  halfHeight,
   image,
   label
 };

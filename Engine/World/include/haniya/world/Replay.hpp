@@ -146,7 +146,8 @@ class Playback {
 public:
     // The simulation must be started and unstepped, set up like the recorded run. Seeds it and queues the inputs.
     static Result<Playback> start(std::shared_ptr<const Recording> recording, Simulation& simulation, ApplyChange apply = {});
-    bool over() const noexcept;  // At the end of the recording, at the first differing digest or after an error.
+    bool over() const noexcept;  // At the end of the recording or after an error.
+    bool differs() const noexcept { return report_.divergedAt.has_value(); }  // From here on the inputs go into another run than the recorded one.
     bool before();               // Applies what changed before the next tick. False when that failed.
     void after();                // Compares the digest of the tick that ran.
     void failed(Error error) { report_.error = std::move(error); }  // The step did.

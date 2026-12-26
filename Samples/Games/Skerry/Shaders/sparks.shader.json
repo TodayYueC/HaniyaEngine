@@ -1,0 +1,1 @@
+{ "mode": "raw", "buffers": ["sparks"], "uniforms": { "right": "vec4", "upward": "vec4" } }

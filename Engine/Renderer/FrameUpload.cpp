@@ -220,9 +220,9 @@ Status FrameRecorder::cull() {
             continue;
         if (!w.buffers)
             if (auto e = uploadPlan(w)) return e;
-        const auto& b = *w.buffers;
-        for (auto handle : {b.records, b.batches, b.scratch, b.visible, b.args, b.glyphs, b.clusters})
-            if (handle) list.use(handle);
+        auto& b = *w.buffers;
+        for (const auto* handle : b.all())
+            if (*handle) list.use(*handle);
         w.visible = slotOf(b.visible);
         culls.push_back({slotOf(planeBuffer), static_cast<std::uint32_t>(v), slotOf(b.records), impl.sceneSlot, slotOf(b.scratch), w.visible,
                          slotOf(b.args), slotOf(b.batches), static_cast<std::uint32_t>(w.records.size() / 4), static_cast<std::uint32_t>(w.batches.size()), w.levels, b.clusters ? slotOf(b.clusters) : noTexture});

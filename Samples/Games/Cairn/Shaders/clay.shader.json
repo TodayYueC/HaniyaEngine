@@ -1,0 +1,6 @@
+{
+  "mode": "hooks",
+  "levels": true,
+  "hooks": ["vertex", "surface", "light"],
+  "uniforms": { "sway": "float", "grain": "float", "cover": "vec4", "lamp": "float", "upright": "float", "slabs": "float", "veil": "float", "heroAt": "vec4", "fineness": "float" }
+}

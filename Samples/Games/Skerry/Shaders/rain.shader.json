@@ -1,0 +1,1 @@
+{ "mode": "raw", "uniforms": { "around": "vec4", "right": "vec4", "wind": "vec4", "colour": "vec4" } }

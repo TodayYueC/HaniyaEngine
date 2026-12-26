@@ -1,0 +1,5 @@
+{
+  "mode": "hooks",
+  "hooks": ["vertex", "surface", "light", "ambient"],
+  "uniforms": { "surge": "vec4", "deep": "vec4", "foam": "vec4", "storm": "float" }
+}

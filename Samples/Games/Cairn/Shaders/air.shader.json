@@ -1,0 +1,1 @@
+{ "mode": "hooks", "hooks": ["fog"], "uniforms": { "airColor": "vec4", "airSun": "vec4", "airLow": "vec4" } }

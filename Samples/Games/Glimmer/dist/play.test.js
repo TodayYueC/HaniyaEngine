@@ -125,6 +125,16 @@ function fight(t, boss) {
     else t.release("jump");
   }
 }
+defineTest("a crate opens the first door", function* (t) {
+  yield* begin(t);
+  yield* walk(t, 38);
+  yield* walk(t, 41.5);
+  t.hold("right");
+  yield* t.until(() => all("crate")[0].on, 700, "the crate is on the plate");
+  t.release("right");
+  yield 90;
+  t.ok(all("door")[0].on, "the door is open");
+});
 defineTest("from the title to the end", { maxSteps: 4e4 }, function* (t) {
   yield* begin(t);
   yield* walk(t, 38);

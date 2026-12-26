@@ -412,7 +412,7 @@ Result<Playback> Playback::start(std::shared_ptr<const Recording> from, Simulati
     return out;
 }
 
-bool Playback::over() const noexcept { return report_.divergedAt || report_.error || simulation_->tick().value >= recording_->ticks; }
+bool Playback::over() const noexcept { return report_.error || simulation_->tick().value >= recording_->ticks; }
 
 bool Playback::before() {
     const auto& changes = recording_->changes;
@@ -433,7 +433,7 @@ bool Playback::before() {
 void Playback::after() {
     const auto& digests = recording_->digests;
     const auto done = simulation_->tick().value - 1;
-    if (digest_ >= digests.size() || digests[digest_].tick.value != done) return;
+    if (report_.divergedAt || digest_ >= digests.size() || digests[digest_].tick.value != done) return;
     const auto now = digest(*simulation_);
     ++report_.compared;
     if (now.total != digests[digest_].total) {
@@ -455,7 +455,7 @@ Result<ReplayReport> replay(const Recording& recording, Simulation& simulation, 
     auto started = Playback::start({std::shared_ptr<const Recording>(), &recording}, simulation, apply);
     if (auto* error = std::get_if<Error>(&started)) return *error;
     auto& playback = std::get<Playback>(started);
-    while (!playback.over()) {
+    while (!playback.over() && !playback.differs()) {
         if (!playback.before()) break;
         auto step = simulation.step();
         auto error = std::holds_alternative<Error>(step) ? Status(std::get<Error>(step)) : afterStep ? afterStep() : Status{};

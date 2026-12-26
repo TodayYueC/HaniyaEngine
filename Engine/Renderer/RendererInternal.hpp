@@ -289,9 +289,10 @@ struct Renderer::Impl {
     struct Buffers {
         gpu::Device* device{};
         gpu::BufferHandle records, batches, scratch, visible, args, glyphs, clusters;
+        std::array<gpu::BufferHandle*, 7> all() { return {&records, &batches, &scratch, &visible, &args, &glyphs, &clusters}; }
         ~Buffers() {
-            for (auto b : {records, batches, scratch, visible, args, glyphs, clusters})
-                if (b) device->destroy(b);
+            for (auto* b : all())
+                if (*b) device->destroy(*b);
         }
     };
     struct Work {

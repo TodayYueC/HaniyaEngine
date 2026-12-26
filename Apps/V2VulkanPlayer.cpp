@@ -154,7 +154,8 @@ int runV2VulkanPlayer(int argc, char** argv) try {
     const auto replay = replayPath.empty() ? nullptr : recordings::load(replayPath);
     V2Play play({projectPath, dataPath, exeDirectory() / "fonts", {}, gpu, replay, 0, 0, seed, {}, hidden}, std::move(materials));
     play.input().system.arguments = std::move(arguments);
-    play.extend = [](runtime::HostCallbacks& callbacks) {
+    play.extend = [counted = maxTicks > 0](runtime::HostCallbacks& callbacks) {
+        callbacks.waitForRequests = counted;  // Counted steps follow no clock, as those of `haniya v2`.
         callbacks.print = [](std::string_view level, std::string_view line) {
             std::fprintf(level == "log" ? stdout : stderr, "%.*s\n", int(line.size()), line.data());
             std::fflush(stdout);

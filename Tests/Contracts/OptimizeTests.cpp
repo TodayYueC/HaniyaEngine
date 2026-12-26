@@ -201,6 +201,22 @@ void scenes(Device& device, rr::Materials& materials) {
         both([z](Scene& s) { s.place(z); });
         compare(shared, own, "distance");
     }
+    // Two pictures of one list between which the plan changes: what the first one reads stays until both are drawn.
+    both([](Scene& s) { s.place(-6); });
+    {
+        const auto color = value(shared.device.createTexture({width, height, Format::RGBA8Unorm, RenderTarget | CopySource, "color"}));
+        auto list = shared.device.commands();
+        for (const std::size_t gone : {13u, 14u}) {
+            auto shot = value(r::extract(shared.s.world, shared.s.resources, ++shared.frame));
+            ok(shared.cache.prepare(*shot));
+            (void)value(shared.renderer.draw(*shot, list, color, with(true, 1)));
+            ok(shared.s.world.destroy(shared.s.small[gone]));
+        }
+        ok(shared.device.submit(std::move(list)));
+        ok(own.s.world.destroy(own.s.small[13]));
+        ok(own.s.world.destroy(own.s.small[14]));
+        compare(shared, own, "one list");
+    }
     // Edited by the game it is drawn in full again, exactly.
     both([](Scene& s) {
         s.place(-6);

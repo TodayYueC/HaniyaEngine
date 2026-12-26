@@ -11,7 +11,7 @@ else if (save.state === "failed" && save.error.code === "missing") startNew();
 - `state` 为 `waiting`、`done`（有 `value`）或 `failed`（有 `error.code` 与 `error.message`），由 TypeScript 按状态收窄类型。`cancel()` 立即变为 `failed`、`cancelled`。
 - **失败不会中断游戏**：磁盘满、没有文件、任务抛错都是 `failed`。只有用法错误（如路径越界）当场抛出。
 - **结果只在两步之间到达**，写入录制。回放时文件取自录制，不读写磁盘；后台任务重新执行，结果的校验值与录制不同时，回放报告 `arrived@<步>`。
-- `haniya v2` 与 `haniya test` 没有真实时钟，每步开始前等所有请求完成，因此结果每次相同。只有与其他电脑保持连接时例外：对方按真实时间运行，所以每步也用真实的时长。`preview` 与 `player` 不等待。
+- `haniya v2` 与 `haniya test` 没有真实时钟，每步开始前等所有请求完成，因此结果每次相同。只有与其他电脑保持连接时例外：对方按真实时间运行，所以每步也用真实的时长。`player --ticks <步数>` 相同；不带它的 `player` 与 `preview` 不等待。
 - 脚本重载后，旧模块提出的请求作废，已经提出的写入仍会完成。
 
 ## 玩家的文件 `ctx.files`

@@ -1,0 +1,1 @@
+{ "mode": "raw", "uniforms": { "kind": "float", "eye": "vec4", "right": "vec4", "upward": "vec4", "wind": "vec4", "amount": "float" } }

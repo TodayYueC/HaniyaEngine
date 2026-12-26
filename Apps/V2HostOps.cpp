@@ -172,7 +172,8 @@ Json V2Host::run(const Json& op) {
         Json m = session->host().metrics();
         for (const auto& [k, v] : session->extensions().metrics()) m[k] = v;
         Json out = {{"tick", session->simulation().tick().value}, {"metrics", std::move(m)}};
-        if (replay && session->replayed()) out["replay"] = recordings::report(session->replayReport());
+        if (replay)
+            if (auto report = session->replayReport(); session->replayed() || report.divergedAt) out["replay"] = recordings::report(report);
         return out;
     }
     if (kind == "capture") {

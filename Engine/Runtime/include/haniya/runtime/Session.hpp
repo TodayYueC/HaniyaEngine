@@ -148,7 +148,7 @@ public:
 
     [[nodiscard]] Status recordStart(std::uint64_t every = 1);
     [[nodiscard]] Result<world::Recording> recordFinish();
-    bool replayed() const noexcept;  // HostCallbacks::replay is over: at its end, or where the game first differed or broke.
+    bool replayed() const noexcept;  // HostCallbacks::replay is over: at its end, or where the game broke. One that differs from the recording goes on with its inputs.
     world::ReplayReport replayReport() const;
     [[nodiscard]] Result<world::ReplayReport> verifyReplay(const world::Recording& recording, HostCallbacks callbacks = {}) const;
 

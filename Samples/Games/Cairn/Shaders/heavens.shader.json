@@ -1,0 +1,1 @@
+{ "mode": "hooks", "hooks": ["sky"], "uniforms": { "airColor": "vec4", "airSun": "vec4", "skyTop": "vec4", "skyMiddle": "vec4", "skyLight": "vec4" } }

@@ -47,7 +47,7 @@ haniya pack --out Out/MyGame MyGame
 
 `haniya new` 写出一个能运行的小游戏：代码生成五座塔组成的场景，用左右键移动一个金色的球，并带一个自动测试。资产、材质、场景、组件、系统各有一处，照着改即可。`--template 2d` 写出 2D 版本：用代码画出图片，左右移动篮子接星星并计分。新工程带有给 AI 的 `AGENTS.md`。
 
-更完整的例子是 [Starter](../Samples/Games/Starter/src/main.ts)（2D 街机小游戏，带 C++ 扩展）和 [StylizedBay](../Samples/Games/StylizedBay/src/main.ts)（风格化 3D 游戏，带自定义着色器、导入模型、界面与自动测试）。
+更完整的例子是 [Starter](../Samples/Games/Starter/src/main.ts)（2D 街机小游戏，带 C++ 扩展）和 [StylizedBay](../Samples/Games/StylizedBay/src/main.ts)（风格化 3D 游戏，带自定义着色器、导入模型、界面与自动测试）。完整的游戏有三个：[Cairn](../Samples/Games/Cairn/src/game.ts)（3D 动作）、[Glimmer](../Samples/Games/Glimmer/src/game.ts)（2D 平台）与 [Skerry](../Samples/Games/Skerry/src/game.ts)（双人联机），做法与数据见 [Games.md](Contracts/Games.md)。
 
 ## 4. 常用命令
 

@@ -1,6 +1,6 @@
 // Over the game: hearts, crystals, what a sign says, title and end, and the dark between the caves.
 import { defineSystem, type StepContext } from "@haniya/engine";
-import { DIM, GOLD, image, label, PAPER } from "./draw";
+import { DIM, GOLD, halfHeight, image, label, PAPER } from "./draw";
 import { Sprite } from "@haniya/2d-kit";
 import { game } from "./state";
 import { hero } from "./hero";
@@ -18,8 +18,8 @@ defineSystem({
   name: "glimmer.hud", phase: "PreGame", after: ["glimmer.foes", "glimmer.menu"], writes: [Sprite],
   run(ctx: StepContext) {
     if (!progress.ready || !ctx.input.height) return;
-    const say = words(ctx), half = (360 * ctx.input.width) / ctx.input.height, j = progress.journey, playing = world !== null && hero !== null && game.stage !== "won";
-    image(ctx, "dark", game.dark > 0 ? "white" : null, 0, 0, 3, [half * 2 + 20, 740], [0.008, 0.006, 0.014, Math.round(game.dark * 60) / 60]);
+    const say = words(ctx), tall = halfHeight(ctx), half = (tall * ctx.input.width) / ctx.input.height, j = progress.journey, playing = world !== null && hero !== null && game.stage !== "won";
+    image(ctx, "dark", game.dark > 0 ? "white" : null, 0, 0, 3, [half * 2 + 20, tall * 2 + 20], [0.008, 0.006, 0.014, Math.round(game.dark * 60) / 60]);
 
     for (let i = 0; i < 3; i++) image(ctx, `heart${i}`, playing ? "heart" : null, -half + 44 + i * 50, 322, 1, [0, 0], i < (hero?.health ?? 0) ? [1, 1, 1, 1] : [0.12, 0.1, 0.16, 0.8]);
     const boss = playing ? all("boss").find((b) => b.state !== "" && b.state !== "asleep") : undefined;

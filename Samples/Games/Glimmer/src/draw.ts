@@ -2,6 +2,9 @@
 import { Canvas, type EntityId, type StepContext, type Vec4Tuple } from "@haniya/engine";
 import { Sprite } from "@haniya/2d-kit";
 
+/** Half of what a window shows from top to bottom: more units in a narrow one, or the words would not fit. */
+export const halfHeight = (ctx: StepContext): number => Math.max(360, (540 * ctx.input.height) / Math.max(1, ctx.input.width));
+
 export const GOLD: Vec4Tuple = [1, 0.78, 0.36, 1], PAPER: Vec4Tuple = [0.95, 0.92, 0.86, 1], DIM: Vec4Tuple = [0.6, 0.57, 0.66, 1];
 const pictures = new Map<string, { e: EntityId; step: bigint; now: string }>(), labels = new Map<string, { e: EntityId; now: string }>();
 

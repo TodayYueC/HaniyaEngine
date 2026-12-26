@@ -5,6 +5,7 @@
 
 ## 当前状态：`M3` 全部完成，`M4` 进行中（维护者 2026-12-25 已发话继续）
 
+- **`M4-M`** ✅：三个能玩完的小游戏 `Cairn`、`Glimmer`、`Skerry`，数据与接口缺口见 [Games.md](Contracts/Games.md)。
 - **`M4-I`** ✅：2D 包 `2d-kit`，扩展接口升到 ABI 8，`ctx.updateTexture` 与分部分的渲染管线，契约见 [2D.md](Contracts/2D.md)。
 - **`M4-E`** ✅（分三步提交）：① 寻路包 `navigation-recast` 已完成，契约见 [Navigation.md](Contracts/Navigation.md)；② 声音包 `audio-streaming` 已完成，扩展接口升到 ABI 7，契约见 [Audio.md](Contracts/Audio.md)；③ 文字已完成：双向排版、断行、分段样式与彩色字形在内核，标记、图标与链接在 `text-extended`，契约见 [Text.md](Contracts/Text.md)。
 - **`M4-C`** ✅：骨骼动画包，扩展接口升到 ABI 6，契约见 [Animation.md](Contracts/Animation.md)。
@@ -47,6 +48,8 @@
 
 ## 纠偏警报记录与工作区
 
+- **A6**（`M4-M`）：截图时报“缓冲已销毁”，查明是视图重建时漏掉了一个缓冲 → 与其他缓冲一起延后，测试在 `OptimizeTests` 的 `one list`。
+- **A6**（`M4-M`）：CI 上 `GameGlimmer` 超时，原因是软件显卡逐帧重放 1.3 万步 → 软件显卡只重放短的测试，完整重放在有显卡的电脑上跑，每个游戏必须有短测试。
 - **A6**（`M4-I`）：2D 包的报错测试没有报错，查明是引擎用了旧结果：辅助函数的参数里还有别的调用（如 `Array.from(…)`）时，堆栈指向内层调用，外层的改动没有进入缓存键 → 取最外层的调用，测试在 `ReuseTests` 的 `nestedCalls`。
 - **A6**（`M4-I`）：四个包的手册都说可以按 `entity` 提问，实际会报错（JSON 里实体是文字）→ 在引擎提问入口统一还原，测试在 `Tests/Packages.py`。
 - **A4**（`M4-I`）：改贴图的一小块要整张上传、可选包加 Pass 会覆盖游戏的管线、扩展不能成批读写实例 → 都作为通用接口补上。
@@ -61,7 +64,6 @@
 - **A6**（`M4-C`）：CI 上 `V2Scenes` 报内存增长，查明是 glibc 给每个线程各留一块内存，80 轮后稳定 → 测试在 Linux 上只用一块来测，容差不变。
 - **A4**（`M4-B`）：原生系统只能读列，拿不到世界位置、网格与文字 → 作为通用接口补进扩展 ABI，没有为物理写专用代码。
 - **A4**（`M4-J`）：测试时发现脚本读不到嵌套物体的世界位置 → 补 `ctx.worldMatrix`。
-- **A1**（`M4-J`）：`Session.cpp`、`ModelApi.cpp` 变长 → 拆出 `SessionScenes.cpp`、`SpawnApi.cpp`。
 - **已知风险**：
   - Intel UHD 770：持久化纹理在同一列表内先画后采时，只有布局转换会采到上一帧内容；复用同一图像的临时纹理也一样；`PassGraph` 与 `Graph` 的 `execute` 已加全局内存屏障规避，成因未确认。
   - 升级 QuickJS-ng 时，`cmake/QuickJs.cmake` 的补丁位置可能变化，配置阶段会报错，须逐处核对。
@@ -90,7 +92,7 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M4-M`（三个能玩完的小游戏，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
+做 `M4-K`（光影与遮挡，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
 
 `M3` 留下、需要记住的：
 

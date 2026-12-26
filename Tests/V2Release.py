@@ -155,12 +155,15 @@ def play_packed(exe, flags, project, d, info, software):
     request.write_text(look({"op": "input", "keysDown": [7]}), encoding="utf8")
     assert "the recording" in run([exe, "v2", *flags, project, request], code=1)
 
-    # A recording of another game does not fit, and the program says where.
+    # A recording of another game does not fit: it goes on with the inputs, and the program says from where on it is another run.
     text = pathlib.Path(test["replay"]).read_text(encoding="utf8")
     first = next(line for line in text.splitlines() if line.startswith("digest 60 "))
     (d/"other.replay").write_text(text.replace(first, " ".join([*first.split()[:2], "0" * 16, first.split()[3]])), encoding="utf8", newline="\n")
     said = json.loads(run([program, *quiet, "--replay", d/"other.replay"], code=1).splitlines()[-1])["replay"]
-    assert not said["matches"] and said["divergedAt"] == 60 and said["step"] == 61, said
+    assert not said["matches"] and said["divergedAt"] == 60 and said["step"] == said["steps"] == test["steps"], said
+    request.write_text(json.dumps({"viewport": [320, 180], "play": str(d/"other.replay"), "ops": [{"op": "step", "count": 50}, {"op": "step", "count": 50}]}), encoding="utf8")
+    results = haniya(exe, "v2", *flags, project, request)["results"]
+    assert results[1]["tick"] == 100 and results[1]["replay"]["divergedAt"] == 60, results
 
 
 def freedom(exe, project, built=True):

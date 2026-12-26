@@ -47,8 +47,7 @@ bool glyphRun(const Frame& frame, const DrawItem& item) {
 
 void FrameRecorder::retire(Work& w) {
     if (!w.buffers) return;
-    auto& b = *w.buffers;
-    for (auto* old : {&b.records, &b.batches, &b.scratch, &b.visible, &b.args, &b.glyphs})
+    for (auto* old : w.buffers->all())
         if (*old) list.release(std::exchange(*old, {}));
 }
 

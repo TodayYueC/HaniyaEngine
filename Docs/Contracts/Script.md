@@ -145,7 +145,7 @@
 - **录像**（实现在 `Engine/World/Replay`、`Engine/Runtime/SessionReplay.cpp`）：
   - `haniya test --record <目录>` 把每个测试存成 `<测试名>.replay`；打包后的程序用 `--replay <录像>` 重放，结束时输出一行 JSON：状态是否一致、哪一步开始不同。加 `--times <文件>` 同时记录每一帧的耗时。录像中的窗口大小取自 `--size`，应与游戏的窗口相同。
   - 种子、`Math.random` 与时钟（`Date`、`performance.now`）的读数都随录像重现，见 [Replay.md](Replay.md)。
-  - 打包后的程序用 `--record <录像>` 记录玩家的操作，游戏出错退出时也会保存。`haniya v2` 的请求写上 `"play": "<录像>"`，就能走到其中任何一步截图、拾取和查询；此时不接受 `input` 等改变这一局的操作。
+  - 打包后的程序用 `--record <录像>` 记录玩家的操作，游戏出错退出时也会保存。`haniya v2` 的请求写上 `"play": "<录像>"`，就能走到其中任何一步截图、拾取和查询；改过代码或画面后仍按录下的操作走到底，`replay.divergedAt` 写明从哪一步起与录像不同；此时不接受 `input` 等改变这一局的操作。
 - **源码位置**：`haniya scripts` 在 `dist/` 旁写出 `*.js.map`（不入库、不打包）。工程里有它时，报错、拾取、性能查询和测试失败都给出 TypeScript 的文件与行列；没有时给出 `dist/*.js` 的位置。损坏的映射文件会报错。实体的 `Origin` 本身仍记录 JS 位置，不影响摘要。
 
 ## 13. npm 包（`M3-N`）

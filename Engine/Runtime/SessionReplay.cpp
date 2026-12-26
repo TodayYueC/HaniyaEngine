@@ -60,7 +60,7 @@ Result<world::ReplayReport> Session::verifyReplay(const world::Recording& record
     auto fresh = Session::open(manifest_.manifestPath, recording.seed, std::move(callbacks), budget_);
     if (auto* err = std::get_if<Error>(&fresh)) return *err;
     auto& s = *std::get<std::unique_ptr<Session>>(fresh);
-    while (!s.playback_->over()) (void)s.step();  // What goes wrong is in the report.
+    while (!s.playback_->over() && !s.playback_->differs()) (void)s.step();  // What goes wrong is in the report.
     return s.replayReport();
 }
 

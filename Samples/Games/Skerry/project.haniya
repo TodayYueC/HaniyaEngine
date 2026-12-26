@@ -1,0 +1,28 @@
+{
+  "format": 2,
+  "id": "4be0b6f2c1d94f35a7710c5d6b8e2f09",
+  "name": "Skerry",
+  "version": "1.0.0",
+  "entry": "dist/main.js",
+  "source": "src/main.ts",
+  "modulesDir": "dist",
+  "shadersDir": "Shaders",
+  "tickHz": 60,
+  "window": { "title": "Skerry", "width": 1280, "height": 720, "resizable": true, "loading": { "background": "#0b1a26", "bar": "#f0a03c" } },
+  "actions": {
+    "up": ["key:KeyW", "key:ArrowUp", { "input": "pad:leftY", "scale": -1 }],
+    "down": ["key:KeyS", "key:ArrowDown", "pad:leftY"],
+    "left": ["key:KeyA", "key:ArrowLeft", { "input": "pad:leftX", "scale": -1 }],
+    "right": ["key:KeyD", "key:ArrowRight", "pad:leftX"],
+    "use": ["key:KeyE", "key:Enter", "pad:south"],
+    "hit": ["key:Space", "mouse:left", "pad:west"],
+    "menu": ["key:Escape", "pad:start"],
+    "confirm": ["key:Enter", "pad:south"],
+    "cancel": ["key:Escape", "pad:east"],
+    "erase": ["key:Backspace"],
+    "menuUp": ["key:ArrowUp", "pad:up"],
+    "menuDown": ["key:ArrowDown", "pad:down"],
+    "menuLeft": ["key:ArrowLeft", "pad:left"],
+    "menuRight": ["key:ArrowRight", "pad:right"]
+  }
+}

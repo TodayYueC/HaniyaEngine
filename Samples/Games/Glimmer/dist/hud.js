@@ -1,5 +1,5 @@
 import { defineSystem } from "@haniya/engine";
-import { DIM, GOLD, image, label, PAPER } from "./draw";
+import { DIM, GOLD, halfHeight, image, label, PAPER } from "./draw";
 import { Sprite } from "./packages/@haniya/2d-kit/index.js";
 import { game } from "./state";
 import { hero } from "./hero";
@@ -17,8 +17,8 @@ defineSystem({
   writes: [Sprite],
   run(ctx) {
     if (!progress.ready || !ctx.input.height) return;
-    const say = words(ctx), half = 360 * ctx.input.width / ctx.input.height, j = progress.journey, playing = world !== null && hero !== null && game.stage !== "won";
-    image(ctx, "dark", game.dark > 0 ? "white" : null, 0, 0, 3, [half * 2 + 20, 740], [8e-3, 6e-3, 0.014, Math.round(game.dark * 60) / 60]);
+    const say = words(ctx), tall = halfHeight(ctx), half = tall * ctx.input.width / ctx.input.height, j = progress.journey, playing = world !== null && hero !== null && game.stage !== "won";
+    image(ctx, "dark", game.dark > 0 ? "white" : null, 0, 0, 3, [half * 2 + 20, tall * 2 + 20], [8e-3, 6e-3, 0.014, Math.round(game.dark * 60) / 60]);
     for (let i = 0; i < 3; i++) image(ctx, `heart${i}`, playing ? "heart" : null, -half + 44 + i * 50, 322, 1, [0, 0], i < (hero?.health ?? 0) ? [1, 1, 1, 1] : [0.12, 0.1, 0.16, 0.8]);
     const boss = playing ? all("boss").find((b) => b.state !== "" && b.state !== "asleep") : void 0;
     const lamps = playing ? all("lantern").filter((l) => !boss || l.x > boss.home.x - 12) : [];
