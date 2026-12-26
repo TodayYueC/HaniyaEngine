@@ -62,9 +62,11 @@ struct MaterialExtensionGpu {
     TextureSlotGpu slots[render::materialTextureCount];
 };
 inline constexpr std::size_t materialsPerExtension = 7;
-struct CascadeGpu {
+// One shadow map: a cascade of a directional light, a spot light, or a side of a point light.
+struct ShadowGpu {
     float rows[4][4];
-    float info[4];  // texel size in world units, radius, normal bias in texels, depth bias
+    float info[4];   // Of a cascade: texel size in world units, depth from 0 to 1, normal bias in texels, depth bias. Of a lamp: texel size at a distance of 1, near plane, normal bias, far plane.
+    float place[4];  // x and y of its corner in the texture and its size, in texels; how far the light spreads per unit, or the radius of the lamp.
 };
 struct EnvGpu {
     std::uint32_t iblSlots[4]{noTexture, noTexture, noTexture, 0};  // irradiance, prefilter, brdfLut, sampler
@@ -79,10 +81,10 @@ struct EnvGpu {
 };
 struct Header {
     float ambient[4];  // xyz = ambient, w = time
-    std::uint32_t lightCount, shadowLight, cascades, shadowSize;
+    std::uint32_t lightCount, lampShadows, cascades, softness;  // cascades: of each directional light, above 8 bits a sampler; softness: how many samples soft shadows take, above 16 bits how they turn
     std::uint32_t directionalCount, pad[3];  // pad[0]=tick, pad[1]=width, pad[2]=height
     EnvGpu env;
-    // lightCount LightGpu follow, then `cascades` CascadeGpu.
+    // lightCount LightGpu follow, then the ShadowGpu that they name.
 };
 struct SkyParamsGpu {
     float zenith[4];   // rgb, w = sunIntensity
@@ -119,7 +121,8 @@ struct LightGpu {
     float vector[4], color[4], spot[4];
     float inner;
     std::uint32_t layers;
-    float pad[2];
+    float natural;
+    std::uint32_t shadows;  // 1 + the first of its ShadowGpu; 0 for none
 };
 struct Constants {
     float view[4][4];
@@ -146,7 +149,7 @@ struct CullConstants {
 constexpr std::uint32_t cullGroup = 256;
 constexpr std::size_t cullViewFloats = 28;  // six planes, then Work::detail
 static_assert(sizeof(Instance) == 176 && sizeof(MaterialGpu) == 128 && sizeof(MaterialExtensionGpu) == materialsPerExtension * sizeof(MaterialGpu));
-static_assert(offsetof(Header, env) == 48 && sizeof(CascadeGpu) == 80 && sizeof(EnvGpu) == 112 && offsetof(Header, env.fogInputs) == 148 && offsetof(Header, env.poses) == 156);
+static_assert(offsetof(Header, env) == 48 && sizeof(ShadowGpu) == 96 && sizeof(EnvGpu) == 112 && offsetof(Header, env.fogInputs) == 148 && offsetof(Header, env.poses) == 156);
 static_assert(sizeof(ViewGpu) == 112 && sizeof(Header) == 160 && sizeof(LightGpu) == 64 && sizeof(Constants) == 128);
 static_assert(sizeof(SkyConstants) == 96 && sizeof(SkyParamsGpu) == 80 && sizeof(PassConstants) == 64 && sizeof(PassViewGpu) == 192);
 
@@ -161,6 +164,7 @@ struct IblState;
 struct AtmosphereState;
 struct CustomPassState;
 struct SmoothingState;
+struct LampShadows;
 
 struct Rect {
     std::int32_t x = 0, y = 0;
@@ -251,14 +255,15 @@ struct Renderer::Impl {
     detail::Pipe clusterer{};
     std::map<std::tuple<std::string, std::uint64_t, int>, detail::Pipe> effectPipelines;
     std::map<std::tuple<std::string, std::uint64_t, int, gpu::Format, std::uint32_t>, detail::Pipe> skyPipelines;
-    gpu::SamplerHandle sampler;
-    std::uint32_t samplerSlot = 0;
+    gpu::SamplerHandle sampler, nearest;
+    std::uint32_t samplerSlot = 0, nearestSlot = 0;
     std::unique_ptr<detail::TexturePool> poolStorage;
     detail::TexturePool& pool = *poolStorage;
     std::unique_ptr<detail::IblState> ibl;
     std::unique_ptr<detail::AtmosphereState> atm;
     std::unique_ptr<detail::CustomPassState> customPasses;
     std::unique_ptr<detail::SmoothingState> smoothing;
+    std::unique_ptr<detail::LampShadows> lampShadows;
 
     gpu::BufferHandle scene;
     std::uint32_t sceneSlot = 0, sceneCapacity = 0;
@@ -271,6 +276,8 @@ struct Renderer::Impl {
     std::uint64_t residentSnapshot{};
     std::shared_ptr<const std::atomic<gpu::SubmissionState>> pendingScene;
     std::uint64_t slotLayout{};
+    std::vector<std::uint64_t> slotTurns;  // By slot: the updateScene that changed it last.
+    std::uint64_t turn{};
     // Where the vertices and indices of the frame's meshes are, and how often that has changed.
     struct Place {
         gpu::BufferHandle indices;
@@ -316,6 +323,15 @@ struct Renderer::Impl {
         std::uint64_t layout{}, slots{}, shaders{}, placed{};  // what the batches were built from
         bool leveled{};  // Built with levels of detail where meshes have them,
         bool levels{};   // and some have.
+        // Several views of their own in one plan, each with some of the batches; their records name the view of the culling pass.
+        struct Face {
+            detail::Rect rect;
+            float rows[4][4]{};
+            render::Vec3 eye{};
+            std::array<float, 4> detail{};
+            std::uint32_t begin{}, end{};
+        };
+        std::vector<Face> faces;
         std::unique_ptr<Buffers> buffers;
     };
     // A deque: planning keeps references to earlier views while it appends shadow cascades.

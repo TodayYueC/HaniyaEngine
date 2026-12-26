@@ -36,6 +36,7 @@ Status validate(const Light& l) {
         return Error{ErrorCode::InvalidValue, "core.Light.intensity", "must be finite and not negative"};
     if (l.kind != LightKind::Directional && !positive(l.range))
         return Error{ErrorCode::OutOfRange, "core.Light.range", "must be above 0"};
+    if (!(l.radius >= 0) || !std::isfinite(l.radius)) return Error{ErrorCode::OutOfRange, "core.Light.radius", "must be 0 or more"};
     if (l.kind == LightKind::Spot && !(l.inner >= 0 && l.inner <= l.outer && l.outer < 1.5707963f))
         return Error{ErrorCode::OutOfRange, "core.Light.outer", "spot angles need 0 <= inner <= outer < pi/2"};
     return {};

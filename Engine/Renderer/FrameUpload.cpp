@@ -37,12 +37,10 @@ void FrameRecorder::fillHeader() {
         std::count_if(frame.lights.begin(), frame.lights.end(), [](const auto& l) { return l.light.kind == render::LightKind::Directional; }));
     header.lightCount = static_cast<std::uint32_t>(frame.lights.size());
     header.directionalCount = directionalCount;
-    header.shadowLight = UINT32_MAX;
-    for (std::uint32_t k = 0; k < lightOrder.size(); ++k)
-        if (lightOrder[k] == shadowLight)
-            header.shadowLight = k;
-    header.cascades = static_cast<std::uint32_t>(cascades.size());
-    header.shadowSize = options.shadowSize;
+    header.lampShadows = lampAtlas ? impl.lampShadows->slot : 0;
+    header.cascades = std::min(options.shadowCascades, 255u) | impl.nearestSlot << 8;
+    // Without an average over frames the pattern of soft shadows has to stand still.
+    header.softness = std::clamp(options.shadowSamples, 1u, 65535u) | (temporal ? std::uint32_t(impl.smoothing->draws % 64) : 0u) << 16;
     if (mainView && mainView->view) {
         header.env.fogSunDir[3] = mainView->view->lens.nearPlane;
         header.env.fogSunColor[3] = mainView->view->lens.farPlane;
@@ -119,9 +117,9 @@ Status FrameRecorder::uploadFrame() {
     }
     if (useM2C && options.atmosphere && options.atmosphere->ibl.enabled && !impl.ibl)
         impl.ibl = std::make_unique<IblState>(*device, impl.pipes);
-    const auto cascadesAt = sizeof(Header) + frame.lights.size() * sizeof(LightGpu);
-    std::vector<std::byte> frameData(cascadesAt + cascades.size() * sizeof(CascadeGpu));
-    std::copy_n(bytesOf(cascades).data(), bytesOf(cascades).size(), frameData.data() + cascadesAt);
+    const auto shadowsAt = sizeof(Header) + frame.lights.size() * sizeof(LightGpu);
+    std::vector<std::byte> frameData(shadowsAt + shadows.size() * sizeof(ShadowGpu));
+    std::copy_n(bytesOf(shadows).data(), bytesOf(shadows).size(), frameData.data() + shadowsAt);
     std::memcpy(frameData.data(), &header, sizeof header);
     for (std::size_t i = 0; i < lightOrder.size(); ++i) {
         const auto& l = frame.lights[lightOrder[i]];
@@ -131,7 +129,7 @@ Status FrameRecorder::uploadFrame() {
                    {l.light.color.x * l.light.intensity, l.light.color.y * l.light.intensity, l.light.color.z * l.light.intensity,
                     l.light.range},
                    {l.direction.x, l.direction.y, l.direction.z, std::cos(l.light.outer)},
-                   std::cos(l.light.inner), l.light.layers, l.light.natural ? 1.f : 0.f, {}};
+                   std::cos(l.light.inner), l.light.layers, l.light.natural ? 1.f : 0.f, shadowsOf.contains(lightOrder[i]) ? shadowsOf.at(lightOrder[i]) : 0u};
         std::memcpy(frameData.data() + sizeof(Header) + i * sizeof(LightGpu), &g, sizeof g);
     }
 
@@ -207,11 +205,17 @@ Status FrameRecorder::uploadPlan(Work& w) {
 // GPU culling: flag the records inside each view's frustum, prefix-sum them per block, then compact
 // the visible slots in draw order and write one indirect draw per batch.
 Status FrameRecorder::cull() {
-    std::vector<float> planes(std::max<std::size_t>(works.size(), 1) * cullViewFloats);
-    for (std::size_t v = 0; v < works.size(); ++v) {
-        if (options.frustumCulling) planesOf(works[v].rows, reinterpret_cast<float(*)[4]>(planes.data() + v * cullViewFloats));
-        std::ranges::copy(works[v].detail, planes.data() + v * cullViewFloats + 24);
-    }
+    std::vector<float> planes;
+    const auto view = [&](const float (&rows)[4][4], const std::array<float, 4>& detail) {
+        const auto at = planes.size();
+        planes.resize(at + cullViewFloats);
+        if (options.frustumCulling) planesOf(rows, reinterpret_cast<float(*)[4]>(planes.data() + at));
+        std::ranges::copy(detail, planes.data() + at + 24);
+    };
+    for (const auto& w : works) view(w.rows, w.detail);
+    for (const auto& w : works)
+        for (const auto& face : w.faces) view(face.rows, face.detail);
+    if (planes.empty()) return {};
     HANIYA_TRY(planeBuffer, transient(bytesOf(planes), planes.size() * sizeof(float), gpu::Storage, "frame frustums"));
     std::vector<CullConstants> culls;
     for (std::size_t v = 0; v < works.size(); ++v) {
@@ -224,7 +228,7 @@ Status FrameRecorder::cull() {
         for (const auto* handle : b.all())
             if (*handle) list.use(*handle);
         w.visible = slotOf(b.visible);
-        culls.push_back({slotOf(planeBuffer), static_cast<std::uint32_t>(v), slotOf(b.records), impl.sceneSlot, slotOf(b.scratch), w.visible,
+        culls.push_back({slotOf(planeBuffer), w.faces.empty() ? static_cast<std::uint32_t>(v) : noTexture, slotOf(b.records), impl.sceneSlot, slotOf(b.scratch), w.visible,
                          slotOf(b.args), slotOf(b.batches), static_cast<std::uint32_t>(w.records.size() / 4), static_cast<std::uint32_t>(w.batches.size()), w.levels, b.clusters ? slotOf(b.clusters) : noTexture});
     }
     if (culls.empty()) return {};

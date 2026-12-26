@@ -49,13 +49,16 @@ inline script::RenderSettings jsonToSettings(const nlohmann::json& j) {
     }
     if (j.contains("shadows")) {
         const auto& v = j.at("shadows");
-        onlyFields(v, "shadows", {"enabled", "distance", "cascades", "resolution", "bias", "normalBias"});
+        onlyFields(v, "shadows", {"enabled", "distance", "cascades", "resolution", "bias", "normalBias", "lampResolution", "lampAtlas", "samples"});
         s.shadows.enabled = v.value("enabled", s.shadows.enabled);
         s.shadows.distance = reqFinite(v, "distance", s.shadows.distance);
         s.shadows.cascades = v.value("cascades", s.shadows.cascades);
         s.shadows.resolution = v.value("resolution", s.shadows.resolution);
         s.shadows.bias = reqFinite(v, "bias", s.shadows.bias);
         s.shadows.normalBias = reqFinite(v, "normalBias", s.shadows.normalBias);
+        s.shadows.lampResolution = v.value("lampResolution", s.shadows.lampResolution);
+        s.shadows.lampAtlas = v.value("lampAtlas", s.shadows.lampAtlas);
+        s.shadows.samples = v.value("samples", s.shadows.samples);
     }
     return s;
 }

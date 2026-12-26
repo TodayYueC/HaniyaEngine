@@ -28,6 +28,7 @@ struct RenderSettings {
         float distance = 60;
         std::uint32_t cascades = 3, resolution = 1024;
         float bias = 1e-4f, normalBias = 1.5f;
+        std::uint32_t lampResolution = 1024, lampAtlas = 4096, samples = 16;
     } shadows;
     bool interpolate = true;
 };

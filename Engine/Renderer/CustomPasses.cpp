@@ -193,7 +193,7 @@ std::optional<std::array<float, 4>> PipelineGraphBuilder::clearOf(const Output& 
 }
 
 void PipelineGraphBuilder::readLights(PassNode& node) const {
-    if (shadowImage) node.textures.push_back({shadowImage, GraphAccess::Sampled});
+    readShadows(node);
     for (auto t : ctx.iblReads) node.textures.push_back({t, GraphAccess::Sampled});
 }
 

@@ -70,7 +70,7 @@ std::vector<std::string> shownBy(const SceneFile& scene) {
 
 bool same(const std::optional<render::Light>& x, const std::optional<render::Light>& y) noexcept {
     return x.has_value() == y.has_value() && (!x || (x->kind == y->kind && x->color == y->color && x->intensity == y->intensity && x->range == y->range &&
-                                                     x->inner == y->inner && x->outer == y->outer && x->castShadows == y->castShadows && x->natural == y->natural && x->layers == y->layers));
+                                                     x->inner == y->inner && x->outer == y->outer && x->castShadows == y->castShadows && x->natural == y->natural && x->layers == y->layers && x->radius == y->radius));
 }
 bool same(const std::optional<render::Lens>& x, const std::optional<render::Lens>& y) noexcept {
     return x.has_value() == y.has_value() && (!x || (x->orthographic == y->orthographic && x->fovY == y->fovY && x->height == y->height && x->nearPlane == y->nearPlane &&

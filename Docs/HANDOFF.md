@@ -5,6 +5,7 @@
 
 ## 当前状态：`M3` 全部完成，`M4` 进行中（维护者 2026-12-25 已发话继续）
 
+- **`M4-K`** 进行中：第一部分已完成——点光与聚光阴影图集、多盏平行光投影、柔和阴影，契约见 [Renderer.md](Contracts/Renderer.md) 的“点光与聚光阴影、柔和阴影”。**还没做**：环境光遮蔽、屏幕空间反射、反射探针、层级深度遮挡剔除。
 - **`M4-M`** ✅：三个能玩完的小游戏 `Cairn`、`Glimmer`、`Skerry`，数据与接口缺口见 [Games.md](Contracts/Games.md)。
 - **`M4-I`** ✅：2D 包 `2d-kit`，扩展接口升到 ABI 8，`ctx.updateTexture` 与分部分的渲染管线，契约见 [2D.md](Contracts/2D.md)。
 - **`M4-E`** ✅（分三步提交）：① 寻路包 `navigation-recast` 已完成，契约见 [Navigation.md](Contracts/Navigation.md)；② 声音包 `audio-streaming` 已完成，扩展接口升到 ABI 7，契约见 [Audio.md](Contracts/Audio.md)；③ 文字已完成：双向排版、断行、分段样式与彩色字形在内核，标记、图标与链接在 `text-extended`，契约见 [Text.md](Contracts/Text.md)。
@@ -48,6 +49,7 @@
 
 ## 纠偏警报记录与工作区
 
+- **A6**（`M4-K`）：正式测试发现只重画一部分灯的阴影图时没有清空原来的内容，物体移走后影子还在 → 重画前清空那几张图，测试在 `ShadowTests` 的 `testKept`。
 - **A6**（`M4-M`）：截图时报“缓冲已销毁”，查明是视图重建时漏掉了一个缓冲 → 与其他缓冲一起延后，测试在 `OptimizeTests` 的 `one list`。
 - **A6**（`M4-M`）：CI 上 `GameGlimmer` 超时，原因是软件显卡逐帧重放 1.3 万步 → 软件显卡只重放短的测试，完整重放在有显卡的电脑上跑，每个游戏必须有短测试。
 - **A6**（`M4-I`）：2D 包的报错测试没有报错，查明是引擎用了旧结果：辅助函数的参数里还有别的调用（如 `Array.from(…)`）时，堆栈指向内层调用，外层的改动没有进入缓存键 → 取最外层的调用，测试在 `ReuseTests` 的 `nestedCalls`。
@@ -92,7 +94,16 @@
 
 ## 下一位 Agent 的第一条具体动作
 
-做 `M4-K`（光影与遮挡，[ImplementationPlan.md](ImplementationPlan.md) 对应行），然后按上面的顺序继续。
+**维护者 2026-12-26 要求暂停**：等维护者发话后再继续。
+
+接着做 `M4-K` 的其余部分（[ImplementationPlan.md](ImplementationPlan.md) 对应行），顺序与方案：
+
+1. **环境光遮蔽**：先画一遍不透明物体的深度，半分辨率计算 GTAO，模糊并放大；只乘在环境光上，写了 `ambient` 钩子的画风不受影响，关闭时没有开销。草稿在维护者电脑的工作区里（`Engine/Renderer/Occlusion.*`、`ScreenShaders.hpp`），未提交、未加入构建、没有编译过；其中改编了 Intel XeGTAO（MIT），入库时要在 `ThirdParty.md` 登记并安装许可证。
+2. **屏幕空间反射**：在材质里对那张深度求交，取上一帧的颜色，找不到时退回环境或探针。
+3. **反射探针**：带范围盒的组件，拍六个面，用现有的 IBL 代码预过滤。
+4. **遮挡剔除**：用上一帧可见的大物体画深度并生成层级深度，再剔除；保持原来的绘制顺序，画面与拾取必须一致。
+
+然后按上面的顺序继续。
 
 `M3` 留下、需要记住的：
 

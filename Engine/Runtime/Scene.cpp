@@ -116,6 +116,7 @@ render::Light lightOf(const Values& v, const std::string& where) {
     light.outer = number(v, "outer");
     light.castShadows = get<bool>(v, "castShadows");
     light.natural = get<bool>(v, "natural");
+    light.radius = number(v, "radius");
     return light;
 }
 

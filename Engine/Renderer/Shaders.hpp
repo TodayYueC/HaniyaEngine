@@ -13,10 +13,10 @@ struct LightData {
     float inner;    // cos
     uint layers;    // of the instances it reaches
     float natural;  // 1: fades with the square of the distance
-    float pad;
+    uint shadows;   // 1 + the first of its ShadowMap; 0 when it casts none
 };
 static const uint fogInputsAt = 148, skyInputsAt = 152;
-static const uint lightsOffset = 160;  // the cascades follow the lights
+static const uint lightsOffset = 160;  // the shadow maps follow the lights
 struct ViewData {
     float4 row0, row1, row2;  // world to view
     float4 lens;              // half extents and centre, perspective at distance 1; 0 where the picture is no such rectangle
@@ -134,12 +134,17 @@ float linearizeDepth(float d) {
 
 // What the engine knows about a frame and what a shader knows about a surface.
 constexpr const char* sceneTypes = R"(
-struct CascadeData { float4 row0, row1, row2, row3; float4 info; };  // texel size in world units, radius, normal bias in texels, depth bias
+// One shadow map: a cascade of a directional light, a spot light, or a side of a point light.
+struct ShadowMap {
+    float4 row0, row1, row2, row3;
+    float4 info;   // cascade: texel size in world units, depth from 0 to 1, normal bias in texels, depth bias; lamp: texel size at a distance of 1, near plane, normal bias, far plane
+    float4 place;  // corner and size in the texture, in texels; how far the light spreads per unit, or the radius of the lamp
+};
 struct FrameHeader {
     float4 ambient;
-    uint lightCount, shadowLight, cascades, shadowSize;
+    uint lightCount, lampShadows, cascades, softness;  // the texture with the maps of lamps; cascades of each directional light, above 8 bits a sampler; how many samples soft shadows take, above 16 bits how they turn
     uint directionalCount, pad0, pad1, pad2;  // directional lights come first
-    // A 112-byte EnvGpu follows at envOffset, the lights at lightsOffset, then `cascades` CascadeData.
+    // A 112-byte EnvGpu follows at envOffset, the lights at lightsOffset, then the ShadowMap that they name.
 };
 // The direction from a point towards the camera. Without perspective it is the same everywhere, against growing depth.
 float3 _haniyaToEye(float3 position) {
@@ -329,9 +334,9 @@ Box boundsOf(uint slot) {
     return {asfloat(buffers[pc.instances].Load3(slot * 176 + 144)), asfloat(buffers[pc.instances].Load3(slot * 176 + 160))};
 }
 
-bool inside(Box box) {
+bool inside(Box box, uint view) {
     for (uint p = 0; p < 6; ++p) {
-        float4 plane = asfloat(buffers[pc.cull].Load4(pc.view * 112 + p * 16));
+        float4 plane = asfloat(buffers[pc.cull].Load4(view * 112 + p * 16));
         float3 corner = float3(plane.x >= 0 ? box.high.x : box.low.x, plane.y >= 0 ? box.high.y : box.low.y, plane.z >= 0 ? box.high.z : box.low.z);
         if (dot(plane.xyz, corner) + plane.w < 0)
             return false;
@@ -353,11 +358,11 @@ bool fits(uint h, float unit, float distance) {
 
 bool drawn(uint i) {
     uint4 record = buffers[pc.records].Load4(i * 16);
-    uint slot = record.x;
+    uint slot = record.x, view = pc.view != 0xffffffff ? pc.view : record.y;  // plans with several views name them in their records
     Box box = boundsOf(slot);
     if (pc.leveled == 0 || record.w == 0)
-        return inside(box);
-    float4 detail = asfloat(buffers[pc.cull].Load4(pc.view * 112 + 96));
+        return inside(box, view);
+    float4 detail = asfloat(buffers[pc.cull].Load4(view * 112 + 96));
     float4 rows[3];
     float3 squares = 0;  // of the lengths of the columns of its transform
     for (uint row = 0; row < 3; ++row) {
@@ -379,7 +384,7 @@ bool drawn(uint i) {
         }
     }
     float distance = distanceTo(box, detail);
-    return fits(record.w & 0xffff, unit, distance) && !fits(record.w >> 16, unit, distance) && inside(box);
+    return fits(record.w & 0xffff, unit, distance) && !fits(record.w >> 16, unit, distance) && inside(box, view);
 }
 
 uint blocks() { return (pc.count + 255) / 256; }

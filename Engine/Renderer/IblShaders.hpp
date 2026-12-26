@@ -267,7 +267,7 @@ struct SkyCubeConstants {
 
 struct FrameHeader {
     float4 ambient;
-    uint lightCount, shadowLight, cascades, shadowSize;
+    uint lightCount, lampShadows, cascades, softness;
     uint directionalCount, pad0, pad1, pad2;
 };
 void _haniyaLookBack(inout float time, inout uint tick, inout float3 eye) {}

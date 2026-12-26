@@ -1,6 +1,6 @@
 #pragma once
-// Slang lighting shared by every material module, after `prelude`: light falloff, cascaded shadows,
-// the BRDF and image based light.
+// Slang lighting shared by every material module, after `prelude`: light falloff, the
+// BRDF and image based light.
 
 namespace haniya::renderer::detail {
 constexpr const char* lighting = R"(
@@ -29,50 +29,6 @@ float3 lightRadiance(LightData l, float3 position, out float3 direction) {
     if (kind > 1.5)
         fade *= smoothstep(l.spot.w, max(l.inner, l.spot.w + 1e-3), dot(-direction, normalize(l.spot.xyz)));
     return l.color.rgb * fade;
-}
-
-// Fraction of light reaching atlas texel position `at` of one cascade: a box three texels wide,
-// weighted by the part of each texel it covers, so the result moves smoothly with the position.
-float cascadeLight(float2 at, float depth, float bias) {
-    float2 corner = at - 0.5;
-    int2 base = int2(floor(corner));
-    float2 part = corner - float2(base);
-    float lit = 0.0;
-    // The atlas descriptor is constant across the draw. Only texel coordinates vary.
-    [unroll] for (int dy = -1; dy <= 2; ++dy)
-        [unroll] for (int dx = -1; dx <= 2; ++dx) {
-            float wx = dx == -1 ? 1.0 - part.x : dx == 2 ? part.x : 1.0;
-            float wy = dy == -1 ? 1.0 - part.y : dy == 2 ? part.y : 1.0;
-            float stored = textures[pc.shadowMap].Load(int3(base + int2(dx, dy), 0)).r;
-            lit += depth <= stored + bias ? wx * wy : 0.0;
-        }
-    return lit / 9.0;
-}
-
-// Fraction of the shadow light reaching a point, from the first cascade that holds it, sampled a
-// texel along the normal to avoid acne. The outer tenth of a cascade blends into the next one, and
-// of the last into full light: 1 outside every cascade.
-float shadowFactor(FrameHeader header, float3 position, float3 normal) {
-    if ((pc.hasShadowMap & 1u) == 0u)
-        return 1.0;
-    float size = float(header.shadowSize);
-    float limit = 1.0 - max(0.03, 6.0 / size);  // keeps the filter inside its part of the atlas
-    float lit = 0.0, left = 1.0;
-    for (uint c = 0; c < header.cascades; ++c) {
-        CascadeData cd = buffers[pc.frame].Load<CascadeData>(lightsOffset + header.lightCount * 64 + c * 80);
-        float4 p = float4(position + normal * cd.info.x * cd.info.z, 1.0);
-        float3 clip = float3(dot(cd.row0, p), dot(cd.row1, p), dot(cd.row2, p));
-        float edge = max(abs(clip.x), abs(clip.y));
-        if (edge > limit || clip.z < 0.0 || clip.z > 1.0)
-            continue;
-        float2 at = float2((clip.x * 0.5 + 0.5 + float(c)) * size, (0.5 - clip.y * 0.5) * size);
-        float share = left * saturate((limit - edge) * 10.0);
-        lit += share * cascadeLight(at, clip.z, cd.info.w);
-        left -= share;
-        if (left < 0.004)
-            break;
-    }
-    return lit + left;
 }
 
 // Metallic-roughness BRDF: Lambert diffuse and GGX specular with Smith visibility and Schlick
@@ -239,7 +195,7 @@ LightSample _haniyaLight(FrameHeader header, uint index, Surface s, float3 norma
         return l;
     }
     l.radiance = lightRadiance(light, s.position, l.direction);
-    l.shadow = index == header.shadowLight ? shadowFactor(header, s.position, normal) : 1.0;
+    l.shadow = _haniyaShadow(header, light, s, normal, l.direction);
     l.kind = uint(light.vector.w + 0.5);
     return l;
 }
@@ -265,8 +221,8 @@ float3 _haniyaDirect(Surface s, _HaniyaBrdf b, FrameHeader header, float3 sum) {
         float nl = dot(b.n, l);
         if (nl <= 0.0)
             continue;
-        if (i == header.shadowLight)
-            radiance *= shadowFactor(header, s.position, b.n);
+        if (light.shadows != 0u)
+            radiance *= _haniyaShadow(header, light, s, b.n, l);
         sum += _haniyaReflected(b, l, nl) * radiance;
     }
     return sum;

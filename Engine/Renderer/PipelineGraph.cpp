@@ -106,21 +106,38 @@ Status PipelineGraphBuilder::build() {
 }
 
 Status PipelineGraphBuilder::addShadows() {
-    if (ctx.shadowLight == UINT32_MAX) return {};
-    shadowImage = graph.createTexture("shadows",
-        {opt.shadowCascades * opt.shadowSize, opt.shadowSize, gpu::Format::D32Float, gpu::DepthTarget | gpu::Sampled, "shadow cascades"});
+    if (ctx.cascadeWidth) {
+        shadowImage = graph.createTexture("shadows",
+            {ctx.cascadeWidth, ctx.cascadeHeight, gpu::Format::D32Float, gpu::DepthTarget | gpu::Sampled, "shadow cascades"});
+        PassNode node;
+        node.name = "shadows";
+        node.textures = {{shadowImage, GraphAccess::DepthWrite}};
+        node.after = barrierAfter;
+        node.run = [this](gpu::CommandList& l) -> Status { return ctx.drawShadows(l, graph.texture(shadowImage)); };
+        graph.addPass(std::move(node));
+        barrierAfter = {"shadows"};
+    }
+    if (!ctx.lampAtlas) return {};
+    lampImage = graph.importTexture(ctx.lampAtlas, "lamp shadows");
+    if (!shadowImage) shadowImage = lampImage;
+    if (!ctx.drawLamps) return {};
     PassNode node;
-    node.name = "shadows";
-    node.textures = {{shadowImage, GraphAccess::DepthWrite}};
+    node.name = "lamp shadows";
+    node.textures = {{lampImage, GraphAccess::DepthWrite}};
     node.after = barrierAfter;
-    node.run = [this](gpu::CommandList& l) -> Status { return ctx.drawShadows(l, graph.texture(shadowImage)); };
+    node.run = [this](gpu::CommandList& l) -> Status { return ctx.drawLamps(l); };
     graph.addPass(std::move(node));
-    barrierAfter = {"shadows"};
+    barrierAfter = {"lamp shadows"};
     return {};
 }
 
-void PipelineGraphBuilder::readSceneInputs(PassNode& node, GraphTexture output) {
+void PipelineGraphBuilder::readShadows(PassNode& node) const {
     if (shadowImage) node.textures.push_back({shadowImage, GraphAccess::Sampled});
+    if (lampImage && lampImage != shadowImage) node.textures.push_back({lampImage, GraphAccess::Sampled});
+}
+
+void PipelineGraphBuilder::readSceneInputs(PassNode& node, GraphTexture output) {
+    readShadows(node);
     for (auto t : ctx.iblReads) node.textures.push_back({t, GraphAccess::Sampled});
     for (const auto* t : ctx.packed.textures)
         if (const auto image = graph.importTexture(t->texture); image != output)

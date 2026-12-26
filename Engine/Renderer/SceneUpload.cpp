@@ -121,6 +121,9 @@ Result<std::span<const std::uint32_t>> Renderer::Impl::updateScene(const Frame& 
             runs.push_back({s, s + 1});
     }
     stats.uploadedInstances = changedSlots.size();
+    slotTurns.resize(slotCount);
+    ++turn;
+    for (const auto s : changedSlots) slotTurns[s] = turn;
     if (smoothing && !smoothing->views.empty()) {
         smoothing->changed.insert(smoothing->changed.end(), changedSlots.begin(), changedSlots.end());
         smoothing->fresh.insert(smoothing->fresh.end(), newSlots.begin(), newSlots.end());

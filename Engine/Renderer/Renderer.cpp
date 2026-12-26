@@ -1,4 +1,5 @@
 // Renderer's lifetime, the pipelines of culling and lights, and its public entry points.
+#include "LampShadows.hpp"
 #include "FrameRecorder.hpp"
 #include "CustomPasses.hpp"
 
@@ -9,6 +10,8 @@ using namespace detail;
 Renderer::Impl::Impl(gpu::Device& d, std::shared_ptr<PipelineStore> store) : device(&d), pipes{std::move(store)}, poolStorage(std::make_unique<TexturePool>(d)) {}
 
 Renderer::Impl::~Impl() {
+    if (nearest)
+        device->destroy(nearest);
     if (sampler)
         device->destroy(sampler);
     for (auto& d : depths)

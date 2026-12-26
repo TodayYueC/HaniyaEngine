@@ -44,7 +44,7 @@ std::string lookOf(const render::Frame& frame, gpu::Format format, const Options
         look << name << (it == materials.entries.end() ? 0 : it->second.generation);
     };
     look << format << o.threeD << o.canvas << o.antialias.samples << o.antialias.temporal << o.antialias.post << (o.renderScale == 1);
-    look << (o.shadows && std::ranges::any_of(frame.lights, [](const auto& l) { return l.light.castShadows && l.light.kind == render::LightKind::Directional; }));
+    look << (o.shadows && std::ranges::any_of(frame.lights, [](const auto& l) { return l.light.castShadows; }));
     look << allUnlit(frame) << o.effects.size();
     for (const auto& name : o.effects) {
         const auto it = materials.effects.find(name);
@@ -153,6 +153,8 @@ bool Renderer::ready(const render::Frame& frame, gpu::Format format, const Optio
         how.measureCpu = how.traceBatches = false;
         how.clusterOverflow = how.depthReadback = {};
         how.shadowSize = std::min(how.shadowSize, 64u);
+        how.shadowAtlas = std::min(how.shadowAtlas, 256u);
+        how.lampShadowSize = std::min(how.lampShadowSize, 32u);
         auto target = impl.device->createTexture({256, 256, format, gpu::RenderTarget | gpu::CopySource, "rehearsal"});
         if (std::holds_alternative<Error>(target)) return true;
         {

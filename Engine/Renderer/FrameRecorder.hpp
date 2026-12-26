@@ -3,18 +3,23 @@
 // in ViewPlan.cpp (what each view draws), FrameUpload.cpp (frame data, culling, light clusters),
 // SceneDraw.cpp (draw calls) and FrameRecorder.cpp (order of the stages and passes).
 #include "CustomPasses.hpp"
+#include "LampShadows.hpp"
 #include "RendererInternal.hpp"
 #include "Smoothing.hpp"
 
 #include <chrono>
+#include <functional>
+#include <map>
+#include <span>
 
 namespace haniya::renderer::detail {
 
+bool castsShadows(const render::Light& light);  // Dark lamps do not.
 bool allUnlit(const render::Frame& frame);  // Such frames can do with simpler pipelines.
 
 struct FrameRecorder {
     using Work = Renderer::Impl::Work;
-    enum class Which { All, ThreeD, Canvas, Shadow, Offscreen, Motion };
+    enum class Which { All, ThreeD, Canvas, Shadow, Lamps, Offscreen, Motion };
     // The open pass that draw calls go into.
     struct PassShape {
         gpu::Format format;
@@ -63,8 +68,10 @@ private:
     std::size_t workCount = 0;
     std::vector<render::ViewItem> offscreenViews;
     const Work* mainView = nullptr;
-    std::uint32_t shadowLight = UINT32_MAX;
-    std::vector<CascadeGpu> cascades;
+    std::vector<ShadowGpu> shadows;
+    std::map<std::uint32_t, std::uint32_t> shadowsOf;  // By light of the frame: 1 + the first of its maps.
+    std::uint32_t cascadeWidth = 0, cascadeHeight = 0;  // Of the texture with the cascades; 0 without any.
+    gpu::TextureHandle lampAtlas{};
 
     // Frame data on the GPU.
     Header header{};
@@ -103,11 +110,16 @@ private:
     Work& acquire(bool canvas, bool shadow, std::uint32_t layers, bool allowReuse, bool offscreen = false,
                   std::size_t offscreenIdx = 0);
     void emitView(Work& w, const render::ViewItem& view, bool canvas, bool jitter);
-    void emitCasters(Work& w);
+    void emitCasters(Work& w, std::span<const std::uint32_t> items, std::uint32_t view);
     // Ends the batch that began at the record `first`, and adds the coarser levels of its mesh.
     void closeBatch(Work& w, std::uint32_t source, std::uint32_t first, Kind kind, bool glyphs, bool leveled);
     Status planViews();
     Status planCascades();
+    Status planLamps();  // LampShadows.cpp
+    Status drawLamps(std::size_t count, const std::function<std::pair<std::uint32_t, LampShadows::Lamp*>(std::size_t)>& at);
+    std::uint64_t lookOf(std::uint32_t item) const;
+    Status drawLampMaps(gpu::CommandList& l);
+    bool lampsToDraw() const { return workCount && !works[workCount - 1].faces.empty(); }
 
     Status beginTemporal();
     Status uploadPast();
@@ -129,7 +141,7 @@ private:
     // The clear colour is what the target shows in the end; a pass that writes linear colour gets it decoded.
     std::array<float, 4> clearOf(bool linear) const;
     Status drawSky(gpu::CommandList& l, const Work& w, const PassShape& pass);
-    std::uint32_t drawnTogether(const Work& w, std::size_t b, const std::string& shader, Kind kind, bool motion) const;
+    std::uint32_t drawnTogether(const Work& w, std::size_t b, std::size_t end, const std::string& shader, Kind kind, bool motion) const;
     // Records the chosen views into the open pass.
     Status drawWorks(gpu::CommandList& l, Which which, const PassShape& pass, std::array<float, 4> clear,
                      std::uint32_t shadowMap, std::size_t offscreenIdx = SIZE_MAX);

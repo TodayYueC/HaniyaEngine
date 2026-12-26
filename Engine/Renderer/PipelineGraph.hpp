@@ -15,7 +15,8 @@ struct PipelineGraphBuilder {
     PassGraph& graph = *ctx.graph;
     const std::uint32_t width = ctx.width, height = ctx.height;
     const bool unorm = isUnorm(ctx.targetDesc.format);
-    GraphTexture finalImage, depthImage, shadowImage;
+    GraphTexture finalImage, depthImage;
+    GraphTexture shadowImage, lampImage;  // The first is there when any lamp or sun casts shadows, once they are drawn.
     GraphTexture displayImage;  // the tone-mapped 3D image: finalImage, or an input of addFinish
     gpu::Format displayFormat = ctx.targetDesc.format;
     std::map<std::string, GraphTexture> namedTargets;
@@ -84,6 +85,7 @@ private:
     // Declares what drawing the scene samples; `output` may itself be a material's texture.
     void readSceneInputs(PassNode& node, GraphTexture output);
     Result<std::uint32_t> shadowSlot(GraphTexture image) const;
+    void readShadows(PassNode& node) const;
     // An explicit output texture or named target; the current scene colour otherwise.
     Result<Output> outputOf(const RenderPassDesc& p) const;
     Result<Output> outputOf(const render::PassOutput& o, const std::string& path) const;

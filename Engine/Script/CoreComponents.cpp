@@ -161,6 +161,7 @@ Status patchLight(JSContext* ctx, render::Light& light, JSValueConst data) {
     if (auto e = jsOptBool(ctx, data, "castShadows", light.castShadows, "core.Light.castShadows")) return e;
     if (auto e = jsOptBool(ctx, data, "natural", light.natural, "core.Light.natural")) return e;
     if (auto e = jsOptUint32(ctx, data, "layers", light.layers, "core.Light.layers")) return e;
+    if (auto e = jsOptFloat(ctx, data, "radius", light.radius, "core.Light.radius")) return e;
     return render::validate(light);
 }
 

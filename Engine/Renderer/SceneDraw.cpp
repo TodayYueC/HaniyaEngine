@@ -72,7 +72,7 @@ Status FrameRecorder::drawSky(gpu::CommandList& l, const Work& w, const PassShap
 
 // How many draws from the batch b on one indirect call can take: those of other meshes too, as long as nothing but the
 // meshes and the uniforms of the materials differ.
-std::uint32_t FrameRecorder::drawnTogether(const Work& w, std::size_t b, const std::string& shader, Kind kind, bool motion) const {
+std::uint32_t FrameRecorder::drawnTogether(const Work& w, std::size_t b, std::size_t end, const std::string& shader, Kind kind, bool motion) const {
     auto count = w.draws[b];
     const auto& item = frame.items[w.itemOf[b]];
     const auto* mesh = meshes[item.meshIndex];
@@ -80,7 +80,7 @@ std::uint32_t FrameRecorder::drawnTogether(const Work& w, std::size_t b, const s
     if (!options.mergeDraws || !device->adapter().multiDrawIndirect || !mesh->pagedBytes || mesh->topology != render::Topology::Triangles || glyphs(b) ||
         (!shader.empty() && materials->entries.at(shader).mode == ShaderMode::Raw) || (motion && pastMeshes[item.meshIndex] != noTexture)) return count;
     const bool mirrored = item.world.determinant() < 0;
-    for (auto n = b + count; n < w.batches.size() && count + w.draws[n] <= device->adapter().maxDraws; n = b + count) {
+    for (auto n = b + count; n < end && count + w.draws[n] <= device->adapter().maxDraws; n = b + count) {
         const auto& next = frame.items[w.itemOf[n]];
         const auto* other = meshes[next.meshIndex];
         if (w.kinds[n] != w.kinds[b] || other->indices.buffer.index != mesh->indices.buffer.index ||
@@ -113,7 +113,7 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
     constants.hasShadowMap = (!motion && shadowMap != noTexture ? 1u : 0u) | pass.inputs << 1;
     constants.shadowMap = shadowMap != noTexture ? shadowMap : 0;
     if (impl.pipes.rehearsing && which != Which::Canvas) {
-        const auto kind = motion ? Kind::Motion : which == Which::Shadow ? Kind::Shadow : Kind::Opaque;
+        const auto kind = motion ? Kind::Motion : which == Which::Shadow || which == Which::Lamps ? Kind::Shadow : Kind::Opaque;
         const Renderer::Impl::Shape shape{kind, pass.format, pass.samples, pass.depth, pass.output ? std::optional(*pass.output) : std::nullopt, pass.queue, unlit && kind != Kind::Shadow, activeFog};
         if (std::ranges::find(impl.shapes, shape) == impl.shapes.end()) impl.shapes.push_back(shape);
     }
@@ -123,17 +123,20 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
             if (!w.offscreen || w.offscreenIndex != offscreenIdx) continue;
         } else {
             if (w.offscreen) continue;
-            if ((which == Which::Shadow) != w.shadow) continue;
+            if ((which == Which::Shadow || which == Which::Lamps) != w.shadow || (which == Which::Lamps) != !w.faces.empty()) continue;
             if ((which == Which::ThreeD || motion) && w.canvas) continue;
             if (which == Which::Canvas && !w.canvas) continue;
         }
         constants.encode = (pass.encode ? 1u : 0u) | (w.canvas ? 2u : 0u);
         if (motion) constants.clusters = w.motionIndex;
         constants.frame = w.canvas ? canvasFrame : lit.first;
-        l.setViewport(static_cast<float>(w.rect.x), static_cast<float>(w.rect.y), static_cast<float>(w.rect.width),
-                      static_cast<float>(w.rect.height));
-        Rect currentScissor = w.rect;
-        l.setScissor(currentScissor.x, currentScissor.y, currentScissor.width, currentScissor.height);
+        Rect currentScissor;
+        const auto enter = [&](const Rect& rect) {
+            l.setViewport(static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.width), static_cast<float>(rect.height));
+            l.setScissor(rect.x, rect.y, rect.width, rect.height);
+            currentScissor = rect;
+        };
+        if (w.faces.empty()) enter(w.rect);
         const auto liesOnAnother = [&] {
             for (const auto& under : works) {
                 if (&under == &w) return false;
@@ -150,25 +153,30 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
                 clockwise = false;
             }
         }
-        std::memcpy(constants.view, w.rows, sizeof w.rows);
-        constants.eye[0] = w.eye.x;
-        constants.eye[1] = w.eye.y;
-        constants.eye[2] = w.eye.z;
-        constants.eye[3] = !w.shadow && render::isParallel(w.view->lens) ? 1.0f : 0.0f;
         constants.visible = w.visible;
         constants.viewRecord = w.viewIndex;
+        const auto look = [&](const float (&rows)[4][4], render::Vec3 eye) {
+            std::memcpy(constants.view, rows, sizeof rows);
+            constants.eye[0] = eye.x, constants.eye[1] = eye.y, constants.eye[2] = eye.z;
+            constants.eye[3] = !w.shadow && render::isParallel(w.view->lens) ? 1.0f : 0.0f;
+        };
+        look(w.rows, w.eye);
         const auto skipped = [&](std::size_t b) {
             using Queue = render::SceneQueue;
             return (w.kinds[b] == Kind::Opaque && (pass.queue == Queue::Transparent || pass.queue == Queue::None)) ||
                    (w.kinds[b] == Kind::Blended && (pass.queue == Queue::Opaque || pass.queue == Queue::None)) || (motion && !movesOnItsOwn(w, b));
         };
+        auto face = w.faces.begin();
         for (std::size_t b = 0; b < w.batches.size();) {
+            for (; face != w.faces.end() && face->begin <= b; ++face)
+                if (face->end > b) look(face->rows, face->eye), enter(face->rect);
+            const auto last = w.faces.empty() ? w.batches.size() : std::prev(face)->end;
             if (skipped(b)) {
                 b += w.draws[b];
                 continue;
             }
             const auto& item = frame.items[w.itemOf[b]];
-            const Rect wantScissor = w.canvas && item.hasScissor ? scissorOf(item, w.rect) : w.rect;
+            const Rect wantScissor = w.canvas && item.hasScissor ? scissorOf(item, w.rect) : w.faces.empty() ? w.rect : currentScissor;
             if (wantScissor.x != currentScissor.x || wantScissor.y != currentScissor.y ||
                 wantScissor.width != currentScissor.width || wantScissor.height != currentScissor.height) {
                 l.setScissor(wantScissor.x, wantScissor.y, wantScissor.width, wantScissor.height);
@@ -222,7 +230,7 @@ Status FrameRecorder::drawWorks(gpu::CommandList& l, Which which, const PassShap
             }
             const bool glyphs = w.canvas && w.records[4 * w.batches[b].first + 3] != 0;
             if (motion) constants.hasShadowMap = pastMeshes[item.meshIndex] == noTexture ? 0u : (pastMeshes[item.meshIndex] + 1) << 1;
-            const auto count = drawnTogether(w, b, *shader, kind, motion);
+            const auto count = drawnTogether(w, b, last, *shader, kind, motion);
             const bool several = count > w.draws[b];
             constants.vertices = glyphs ? slotOf(w.buffers->glyphs) : several ? noTexture : mesh->bufferSlot;
             constants.vertexBase = glyphs ? 5u : mesh->vertexBase; // mesh offsets are 16-byte aligned

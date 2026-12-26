@@ -46,6 +46,9 @@ inline void apply(const script::RenderSettings& s, renderer::Options& options) {
     options.shadowSize = s.shadows.resolution;
     options.shadowBias = s.shadows.bias;
     options.shadowNormalBias = s.shadows.normalBias;
+    options.lampShadowSize = s.shadows.lampResolution;
+    options.shadowAtlas = s.shadows.lampAtlas;
+    options.shadowSamples = s.shadows.samples;
 }
 
 }  // namespace haniya::v2pipeline

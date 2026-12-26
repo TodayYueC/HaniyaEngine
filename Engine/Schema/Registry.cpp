@@ -98,7 +98,7 @@ Registry builtins() {
     registry.add({"engine.Camera",1,{{"orthographic",false},{"fov",1.0471976,"rad"},{"height",10.0,"m"},
                                      {"near",0.1,"m"},{"far",1000.0,"m"},{"order",0.0}}});
     registry.add({"engine.Light",1,{{"kind",std::string("directional")},{"color",Vec3{1,1,1}},{"intensity",1.0},
-                                    {"range",10.0,"m"},{"inner",0.3,"rad"},{"outer",0.5,"rad"},{"castShadows",false},{"natural",false}}});
+                                    {"range",10.0,"m"},{"inner",0.3,"rad"},{"outer",0.5,"rad"},{"castShadows",false},{"natural",false},{"radius",0.0}}});
     return registry;
 }
 }

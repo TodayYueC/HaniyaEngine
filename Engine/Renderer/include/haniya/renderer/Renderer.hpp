@@ -151,9 +151,9 @@ struct Options {
     std::vector<std::string> effects;
     render::Color clear = render::defaultClear;
     render::Vec3 ambient{.25f, .25f, .28f};
-    // Cascaded shadows for the first directional light with castShadows, fitted to the first 3D
+    // Cascaded shadows for the directional lights with castShadows, fitted to the first 3D
     // view up to shadowDistance; shadowCascades maps of shadowSize pixels lie side by side in one
-    // texture, so their product is limited by the adapter's texture size.
+    // texture, a row for each light, so their product is limited by the adapter's texture size.
     bool shadows = true;
     // Point and spot lights use 16 x 9 x 24 clusters. Overflowing cells shade all
     // lights in order. False forces this reference path everywhere.
@@ -163,6 +163,10 @@ struct Options {
     std::uint32_t shadowCascades = 3;
     float shadowBias = 1e-4f;      // light-space depth, 0..1 over a cascade
     float shadowNormalBias = 1.5f; // shadow texels along the surface normal
+    // Point and spot lights with castShadows share one square texture of shadowAtlas pixels, whose maps are as large as their
+    // light is in the picture: up to lampShadowSize for a spot light and for each of the six sides of a point light.
+    std::uint32_t lampShadowSize = 1024, shadowAtlas = 4096;
+    std::uint32_t shadowSamples = 16;  // Of shadows that are soft because their light has a radius; each is taken twice.
     bool measureCpu = false;
     // Optional 4-byte TransferDestination readback. Read only after this list is submitted.
     gpu::BufferHandle clusterOverflow{};
@@ -196,6 +200,7 @@ void viewRows(const render::ViewItem& view, float aspect, float out[4][4]);
 struct Stats {
     // Indirect draws recorded, and instances sent to GPU culling (after layer filtering).
     std::size_t drawCalls{}, instances{};
+    std::size_t lampMaps{};  // Shadow maps of point and spot lights that were drawn again.
     std::size_t dispatches{}, inputTriangles{};  // Includes shadow passes, before GPU culling.
     // Instance records copied into the resident scene; zero when nothing moved or changed.
     std::size_t uploadedInstances{};

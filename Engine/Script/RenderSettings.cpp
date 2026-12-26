@@ -58,13 +58,18 @@ Status parse(JSContext* ctx, JSValueConst o, RenderSettings& s) {
     return part(ctx, o, "shadows", root + ".shadows", [&](JSValueConst v) -> Status {
         const auto path = root + ".shadows";
         auto& d = s.shadows;
-        if (auto r = onlyKnown(ctx, v, path, {"enabled", "distance", "cascades", "resolution", "bias", "normalBias"})) return r;
+        if (auto r = onlyKnown(ctx, v, path, {"enabled", "distance", "cascades", "resolution", "bias", "normalBias", "lampResolution", "lampAtlas", "samples"})) return r;
         if (auto r = jsOptBool(ctx, v, "enabled", d.enabled, path + ".enabled")) return r;
         if (auto r = jsOptFloat(ctx, v, "distance", d.distance, path + ".distance")) return r;
         if (auto r = jsOptUint32(ctx, v, "cascades", d.cascades, path + ".cascades")) return r;
         if (auto r = jsOptUint32(ctx, v, "resolution", d.resolution, path + ".resolution")) return r;
         if (auto r = jsOptFloat(ctx, v, "bias", d.bias, path + ".bias")) return r;
         if (auto r = jsOptFloat(ctx, v, "normalBias", d.normalBias, path + ".normalBias")) return r;
+        if (auto r = jsOptUint32(ctx, v, "lampResolution", d.lampResolution, path + ".lampResolution")) return r;
+        if (auto r = jsOptUint32(ctx, v, "lampAtlas", d.lampAtlas, path + ".lampAtlas")) return r;
+        if (auto r = jsOptUint32(ctx, v, "samples", d.samples, path + ".samples")) return r;
+        if (d.lampResolution < 32 || d.lampAtlas < 32) return Error{ErrorCode::OutOfRange, path, "lampResolution and lampAtlas must be at least 32 pixels"};
+        if (!d.samples || d.samples > 65535) return Error{ErrorCode::OutOfRange, path + ".samples", "must be 1 to 65535"};
         if (!(d.distance > 0)) return Error{ErrorCode::OutOfRange, path + ".distance", "must be above 0"};
         if (!d.cascades || !d.resolution)
             return Error{ErrorCode::OutOfRange, path, "cascades and resolution must be at least 1; turn shadows off with enabled: false"};
@@ -118,17 +123,23 @@ void emitRenderSettingsDts(std::ostream& out) {
     /** One cheap pass over the finished image that blends along visible edges. */
     fxaa?: boolean;
   }
-  /** Shadows of the first directional light with castShadows, near the first camera. */
+  /** Shadows of the lights with castShadows. Give a light a radius to make its shadows soft. */
   export interface ShadowDesc {
     enabled?: boolean;
-    /** How far from the camera shadows reach. Default 60. */
+    /** Directional lights: how far from the first camera shadows reach. Default 60. */
     distance?: number;
-    /** The distance is split into this many maps of resolution x resolution pixels, side by side in one texture, so
-        cascades * resolution is limited by the GPU's texture size. Defaults 3 and 1024. */
+    /** The distance is split into this many maps of resolution x resolution pixels, side by side in one texture with a row for
+        each directional light, so cascades * resolution is limited by the GPU's texture size. Defaults 3 and 1024. */
     cascades?: number; resolution?: number;
     /** Raise these against stripes on lit surfaces, lower them when shadows come loose. bias is a depth from 0 to 1 over a
         cascade (default 0.0001), normalBias a number of shadow pixels along the surface normal (default 1.5). */
     bias?: number; normalBias?: number;
+    /** Point and spot lights: their maps share a square texture of lampAtlas pixels (default 4096, which takes 64 MB). Each map is as
+        large as its light is in the picture, up to lampResolution pixels (default 1024) for a spot light and for each of the six
+        sides of a point light; where they do not all fit they get smaller. A map is drawn again only when something in it changes. */
+    lampResolution?: number; lampAtlas?: number;
+    /** Soft shadows look up this many places twice: more are smoother and slower. antialias.taa smooths them as well. Default 16. */
+    samples?: number;
   }
   /** Every call replaces all settings; what is left out has its default. */
   export interface RenderSettings {

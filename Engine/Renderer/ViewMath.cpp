@@ -21,7 +21,7 @@ render::Vec3 normalized(render::Vec3 v) {
 // One cascade: an orthographic box along the light that holds the bounding sphere of the view
 // slice [near, far], snapped to whole texels so it does not shimmer as the camera moves, and
 // stretched towards the light to keep every caster in front of it.
-CascadeGpu fitCascade(const render::ViewItem& view, float aspect, float near, float far, render::Vec3 forward, const render::Bounds* casters,
+ShadowGpu fitCascade(const render::ViewItem& view, float aspect, float near, float far, render::Vec3 forward, const render::Bounds* casters,
                       std::uint32_t size) {
     std::array<render::Vec3, 8> corners;
     for (int k = 0; k < 8; ++k) {
@@ -64,14 +64,14 @@ CascadeGpu fitCascade(const render::ViewItem& view, float aspect, float near, fl
             nearest = std::min(nearest, dotOf(p, forward) - cz);
         }
     const float depth = radius - nearest;
-    CascadeGpu c{};
+    ShadowGpu c{};
     const float rows[4][4] = {{right.x / radius, right.y / radius, right.z / radius, -cx / radius},
                               {up.x / radius, up.y / radius, up.z / radius, -cy / radius},
                               {forward.x / depth, forward.y / depth, forward.z / depth, (-cz - nearest) / depth},
                               {0, 0, 0, 1}};
     std::memcpy(c.rows, rows, sizeof rows);
     c.info[0] = texel;
-    c.info[1] = radius;
+    c.info[1] = depth;
     return c;
 }
 

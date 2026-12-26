@@ -168,8 +168,14 @@ Result<Stats> FrameRecorder::run() {
     }
     if (auto e = planViews()) return *e;
     if (auto e = planCascades()) return *e;
+    if (auto e = planLamps()) return *e;
     for (std::size_t i = workCount; i < works.size(); ++i) retire(works[i]);
     works.resize(workCount);
+    if (!shadows.empty() && !impl.nearest) {
+        HANIYA_TRY(created, device->createSampler({gpu::Filter::Nearest, gpu::Filter::Nearest, gpu::AddressMode::Clamp, 1.0f, "shadow sampler"}));
+        impl.nearest = created;
+        impl.nearestSlot = std::get<std::uint32_t>(device->bindless(created));
+    }
     fillHeader();
     if (auto e = uploadPoses()) return *e;
     if (auto e = uploadFrame()) return *e;
@@ -196,7 +202,7 @@ Result<Stats> FrameRecorder::run() {
 Result<std::vector<std::string>> FrameRecorder::recordPipeline() {
     HANIYA_TRY(linSmp, impl.linearSampler());
     PipelineRunContext pctx{
-        frame, list, target, desc, options, stats, packed, effects, shadowLight, constants, works,
+        frame, list, target, desc, options, stats, packed, effects, cascadeWidth, cascadeHeight, lampAtlas, constants, works,
         skyParamsBuf, skyParams, activeSky, activeFog, fogInputs, skyReads, linSmp, mainView, hasCanvas(),
         !iblReads.empty(), std::move(iblReads), &graph,
         [&](gpu::CommandList& l, gpu::TextureHandle shTex) -> Status {
@@ -205,6 +211,7 @@ Result<std::vector<std::string>> FrameRecorder::recordPipeline() {
             l.endPass();
             return d;
         },
+        lampsToDraw() ? std::function([&](gpu::CommandList& l) { return drawLampMaps(l); }) : nullptr,
         [&](bool linear) { return clearOf(linear); },
         [&](gpu::CommandList& l, const SceneDraw& d, std::optional<std::size_t> pass) -> Status {
             l.beginPass(d.into);
@@ -246,9 +253,8 @@ Result<std::vector<std::string>> FrameRecorder::recordBasic() {
     const auto sceneImage = post ? basic.create(hdr) : finalImage;
     std::vector<GraphTexture> sceneReads;
     GraphTexture shadowImage;
-    if (shadowLight != UINT32_MAX) {
-        shadowImage = basic.create({options.shadowCascades * options.shadowSize, options.shadowSize, gpu::Format::D32Float,
-                                    gpu::DepthTarget | gpu::Sampled, "shadow cascades"});
+    if (cascadeWidth) {
+        shadowImage = basic.create({cascadeWidth, cascadeHeight, gpu::Format::D32Float, gpu::DepthTarget | gpu::Sampled, "shadow cascades"});
         sceneReads.push_back(shadowImage);
         basic.pass("shadows", {}, {shadowImage}, [&](gpu::CommandList& l) -> Status {
             l.beginPass({{}, gpu::DepthAttachment{basic[shadowImage], 1.0f}});
@@ -256,6 +262,12 @@ Result<std::vector<std::string>> FrameRecorder::recordBasic() {
             l.endPass();
             return drawn;
         });
+    }
+    if (lampAtlas) {
+        const auto lamps = basic.import(lampAtlas);
+        sceneReads.push_back(lamps);
+        if (!shadowImage) shadowImage = lamps;
+        if (lampsToDraw()) basic.pass("lamp shadows", {}, {lamps}, [&](gpu::CommandList& l) { return drawLampMaps(l); });
     }
     basic.pass(ids ? "ids" : post ? "scene" : "frame", sceneReads, {sceneImage, depthImage}, [&](gpu::CommandList& l) -> Status {
         std::uint32_t shadowMap = noTexture;

@@ -42,6 +42,9 @@ struct Light {
     // the last part before the range fades to nothing. Otherwise it is full at the lamp and fades evenly up to its range.
     bool natural = false;
     std::uint32_t layers = ~0u;  // Lights the instances that share one of these, whose shadows it casts.
+    // How large the lamp is, which softens its shadows with the distance from what casts them: of a point or spot light in
+    // meters, of a directional one half the angle in radians that it takes up in the sky (0.0047 for the sun). 0 keeps edges sharp.
+    float radius = 0;
 };
 
 struct Lens {
@@ -85,6 +88,7 @@ inline void hashValue(base::Hasher& h, const Light& l) noexcept {
     hashValue(h, l.color);
     h.f32(l.intensity).f32(l.range).f32(l.inner).f32(l.outer).boolean(l.castShadows);
     if (l.natural) h.text("natural");
+    if (l.radius) h.text("radius").f32(l.radius);
     if (l.layers != ~0u) h.u64(l.layers);
 }
 inline void hashValue(base::Hasher& h, const Lens& l) noexcept {

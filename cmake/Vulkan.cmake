@@ -57,7 +57,7 @@ install(FILES "${slang_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME slang.tx
 
 # G03: draws render frames with haniya_gpu; replaces the raylib FrameRenderer.
 add_library(haniya_renderer STATIC Engine/Renderer/Renderer.cpp Engine/Renderer/PipelineStore.cpp Engine/Renderer/Rehearsal.cpp Engine/Renderer/Materials.cpp Engine/Renderer/ShaderLibrary.cpp
-  Engine/Renderer/FrameRecorder.cpp Engine/Renderer/SceneUpload.cpp Engine/Renderer/ViewPlan.cpp
+  Engine/Renderer/FrameRecorder.cpp Engine/Renderer/SceneUpload.cpp Engine/Renderer/ViewPlan.cpp Engine/Renderer/ShadowPlan.cpp Engine/Renderer/LampShadows.cpp
   Engine/Renderer/FrameUpload.cpp Engine/Renderer/SceneDraw.cpp
   Engine/Renderer/ViewMath.cpp Engine/Renderer/DeviceUpload.cpp
   Engine/Renderer/TextureUpload.cpp Engine/Renderer/TextureFormats.cpp Engine/Renderer/MaterialPipelines.cpp Engine/Renderer/Graph.cpp
@@ -204,6 +204,11 @@ if(BUILD_TESTING)
   haniya_slang_runtime(LensLightTests)
   add_test(NAME LensLight COMMAND LensLightTests ${validation_args})
   set_tests_properties(LensLight PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
+  add_executable(ShadowTests Tests/Contracts/ShadowTests.cpp)
+  target_link_libraries(ShadowTests PRIVATE haniya_material_compiler)
+  haniya_slang_runtime(ShadowTests)
+  add_test(NAME Shadows COMMAND ShadowTests ${validation_args})
+  set_tests_properties(Shadows PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "${validation_env}" RUN_SERIAL TRUE)
   add_executable(RenderGraphTests Tests/Contracts/RenderGraphTests.cpp Tests/Contracts/CustomPassTests.cpp Tests/Contracts/PassCompositionTests.cpp Tests/Contracts/RenderPlanTests.cpp
     Tests/Contracts/PassContractTests.cpp Tests/Contracts/TargetColourTests.cpp)
   target_link_libraries(RenderGraphTests PRIVATE haniya_material_compiler)

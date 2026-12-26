@@ -85,7 +85,8 @@ struct PipelineRunContext {
     Stats& stats;
     const PackedMaterials& packed;
     const std::vector<std::string>& effects;
-    std::uint32_t shadowLight = UINT32_MAX;
+    std::uint32_t cascadeWidth = 0, cascadeHeight = 0;
+    gpu::TextureHandle lampAtlas{};
     const Constants& scene;  // the frame and its light clusters
     const std::deque<Renderer::Impl::Work>& works;
     gpu::BufferHandle skyParamsBuf;
@@ -102,6 +103,7 @@ struct PipelineRunContext {
     PassGraph* graph = nullptr;  // populated before IBL prepare so IBL and passes share one graph
 
     std::function<Status(gpu::CommandList&, gpu::TextureHandle)> drawShadows;
+    std::function<Status(gpu::CommandList&)> drawLamps;  // Empty when their maps are as they were.
     std::function<std::array<float, 4>(bool linear)> clearColour;
     // The views of the frame, or with an index the view of that pass.
     std::function<Status(gpu::CommandList&, const SceneDraw&, std::optional<std::size_t> pass)> drawScene;

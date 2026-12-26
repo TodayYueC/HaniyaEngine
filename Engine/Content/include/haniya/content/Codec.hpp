@@ -4,7 +4,7 @@
 #include <haniya/content/Graph.hpp>
 
 namespace haniya::content {
-inline constexpr std::uint32_t codecVersion = 12;  // Raise it with every change of the layout.
+inline constexpr std::uint32_t codecVersion = 13;  // Raise it with every change of the layout.
 
 using ByteView = std::span<const std::uint8_t>;
 std::vector<std::uint8_t> encode(const Value&);
